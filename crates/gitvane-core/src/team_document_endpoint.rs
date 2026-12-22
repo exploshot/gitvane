@@ -4,11 +4,19 @@ use std::sync::Arc;
 use providers::device_key_vault::KeychainKeyVault;
 use providers::team_document_iroh::{TEAM_RELAY_URL_ENV, TeamDocumentEndpoint};
 use shared_errors::{Error, Result};
+use shared_types::{PresenceSettings, TeamRelay};
+use store::SqlStore;
 use team_docs::DeviceKey;
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::presence::PresenceHost;
+use workspace_runtime::space_presence::SpacePresence;
 use workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT;
 
+use crate::gitvane_account::signed_in_relay;
+
 const RELAY_URL_NOT_UNICODE: &str = "team document relay url variable is not valid UTF-8";
+const RELAY_CHOICE_OPERATION: &str = "team_relay_choice";
 
 pub fn local_key_vault() -> KeychainKeyVault {
     KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT)
@@ -21,19 +29,66 @@ pub fn skipped_entry_text(entry: &git_engine::SkippedTeamDocumentRef) -> String 
     }
 }
 
+fn overridden_relay() -> Result<Option<String>> {
+    match std::env::var(TEAM_RELAY_URL_ENV) {
+        Ok(url) => Ok(Some(url)),
+        Err(VarError::NotPresent) => Ok(None),
+        Err(VarError::NotUnicode(_)) => {
+            Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() })
+        }
+    }
+}
+
+pub(crate) fn uses_account_relay(store: &SqlStore) -> Result<bool> {
+    Ok(overridden_relay()?.is_none() && app_settings(store)?.presence.relay == TeamRelay::Account)
+}
+
+pub fn choose_team_relay(
+    overridden: Option<String>,
+    settings: &PresenceSettings,
+    account: impl FnOnce() -> Result<Option<String>>,
+) -> Result<Option<String>> {
+    if overridden.is_some() {
+        return Ok(overridden);
+    }
+    match settings.relay {
+        TeamRelay::Account => account(),
+        TeamRelay::Own => {
+            Ok(Some(settings.relay_url.clone()).filter(|address| !address.is_empty()))
+        }
+        TeamRelay::Off => Ok(None),
+    }
+}
+
 pub async fn bind_team_endpoint(
     key: &DeviceKey,
     trusted: impl Fn() -> Result<Vec<String>> + Send + Sync + 'static,
+    room: Option<Arc<SpacePresence>>,
+    store: Arc<SqlStore>,
+    baked_account_url: Option<&'static str>,
 ) -> Result<(TeamDocumentEndpoint, Arc<PresenceHost>)> {
-    let relay = match std::env::var(TEAM_RELAY_URL_ENV) {
-        Ok(url) => Some(url),
-        Err(VarError::NotPresent) => None,
-        Err(VarError::NotUnicode(_)) => {
-            return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
-        }
+    let overridden = overridden_relay()?;
+    let chosen = run_blocking(RELAY_CHOICE_OPERATION, move || {
+        let settings = app_settings(&store)?;
+        let offered = overridden.is_none() && settings.presence.relay == TeamRelay::Account;
+        let relay = choose_team_relay(overridden, &settings.presence, || {
+            signed_in_relay(baked_account_url)
+        })?;
+        Ok((relay, offered))
+    })
+    .await;
+    let (relay, offered, unavailable) = match chosen {
+        Ok((relay, offered)) => (relay, offered, None),
+        Err(error) => (None, false, Some(error)),
     };
-    let endpoint = TeamDocumentEndpoint::bind(key, relay.as_deref()).await?;
-    let presence = Arc::new(PresenceHost::new(key.device_id(), trusted));
+    let endpoint = match relay {
+        Some(account) if offered => TeamDocumentEndpoint::bind_offering(key, &account).await?,
+        fixed => TeamDocumentEndpoint::bind(key, fixed.as_deref()).await?,
+    };
+    if let Some(error) = unavailable {
+        endpoint.report_relay_failure(error);
+    }
+    let presence = Arc::new(PresenceHost::new(key.device_id(), trusted).with_room(room));
     Ok((endpoint, presence))
 }
 

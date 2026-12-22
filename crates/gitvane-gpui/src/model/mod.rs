@@ -47,6 +47,7 @@ mod command_palette;
 mod comment_body;
 mod commit_card;
 mod commit_selection;
+mod companion;
 mod compare_files;
 mod compare_form;
 mod composer;
@@ -73,6 +74,7 @@ mod diff_syntax;
 mod diff_threads;
 mod edge_router;
 mod engine;
+mod excalidraw;
 mod feedback;
 mod file_tree;
 mod find;
@@ -124,6 +126,7 @@ mod message_rows;
 mod model_form;
 mod multiplan;
 mod multiplan_approval;
+mod multiplan_edit;
 mod multiplan_panel;
 mod multiplan_scene;
 mod node_canvas;
@@ -135,7 +138,9 @@ mod pr_list_query;
 mod pr_qualifiers;
 mod pr_query_expr;
 mod pr_saved_views;
+mod presence;
 mod preview_comparison;
+mod preview_components;
 mod preview_runtime;
 mod provider_card;
 mod provider_review;
@@ -160,6 +165,7 @@ mod review_drafts;
 mod review_insight;
 mod review_marks;
 mod review_panes;
+mod review_runs;
 mod reviewer_suggestions;
 mod revised;
 mod revision_browser;
@@ -207,8 +213,9 @@ pub use account_form::{
     token_kind_text,
 };
 pub use agent_channels::{
-    APPROVAL_SCOPES, AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING,
-    MAILBOX_MODES, RunBusSnapshot, RunToolingSnapshot,
+    APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread,
+    DETAIL_TAB_BUS, DETAIL_TAB_TOOLING, ExtraBusPages, MAILBOX_MODES, RunBusSnapshot,
+    RunToolingSnapshot,
 };
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
@@ -246,7 +253,9 @@ pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,
 };
-pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus, commit_range};
+pub use code_search::{
+    CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
+};
 pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,
@@ -256,6 +265,7 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use companion::{CompanionReadout, companion_action_line, companion_rows};
 pub use compare_files::{CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
@@ -317,14 +327,14 @@ pub use detail::{
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths,
-    GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache,
-    UassetPreview, UassetReady, diff_read, flatten, image_change_line, image_preview,
-    is_image_path, is_uasset_path, uasset_notice_line, uasset_preview,
+    GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, LoadedImage, PictureId,
+    ReadyImage, TokenCache, UassetPreview, UassetReady, diff_read, flatten, image_change_line,
+    image_preview, is_uasset_path, uasset_notice_line, uasset_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
-pub use diff_sources::{ParsedSources, SourceOrigin, SourceRequest};
+pub use diff_sources::{ParsedSources, ReviewRevisions, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
     CAPTURE_KINDS, EMBEDDED_CAPTURE, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind,
     SyntaxLanguage, TextRun, changed_word_ranges, record_syntax_failure, syntax_emphases,
@@ -333,7 +343,8 @@ pub use diff_syntax::{
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
-pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
+pub use excalidraw::{Drawing, DrawingError, drawing_preview, excalidraw_drawing};
+pub use feedback::{AttachedImage, FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
 pub use flow_canvas::{
@@ -396,7 +407,7 @@ pub use inspection::{
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
-pub use issue_ranges::{comment_issue_ranges, issue_key_texts, issue_ranges};
+pub use issue_ranges::{LinkedIssueKeys, comment_issue_ranges, issue_ranges};
 pub use issues::{
     IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
     IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
@@ -429,7 +440,7 @@ pub use management::{
     InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
     ManagementTab, PRIMARY_FIELD, RequestPlan, SubmoduleInspectorView, SubtreeDraft, SubtreeMode,
-    SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
+    SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
@@ -447,12 +458,16 @@ pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, M
 pub use multiplan::{
     GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanPopover, MultiplanQueue,
-    MultiplanQueueGroup, MultiplanQueueRow, MultiplanRepositoryLabel, MultiplanRowView,
-    MultiplanTab, ShownAnalysis, WindowField, available_stacks,
+    MultiplanQueueGroup, MultiplanQueueRow, MultiplanRepositoryLabel, MultiplanTab, ShownAnalysis,
+    WindowField, available_stacks,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
     ensure_build_started, ensure_pull_request_created,
+};
+pub use multiplan_edit::{
+    EditRequest, PlanAction, PlanCardView, PlanChoice, PlanField, PlanInput, PlanMenu, PlanOpen,
+    RepositoryPick, unorder,
 };
 pub use multiplan_panel::{
     AskAction, AskDraft, AskField, MultiplanCheckView, MultiplanDetailState, MultiplanOptionView,
@@ -469,8 +484,9 @@ pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
     OperationsModel, RebaseTyped, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results,
-    finish_plan, integration_commits_line, integration_label, integration_slug, recovery_plan,
-    recovery_rows, session_from_outcome, session_rows, submit_plan, undo_offer,
+    finish_plan, integration_commits_line, integration_label, integration_leftover,
+    integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
+    submit_plan, undo_offer,
 };
 pub use outbox_conflicts::{OutboxConflictView, OutboxKey, OutboxList};
 pub use ownership_gaps::{
@@ -484,7 +500,9 @@ pub use pr_list_query::{
 };
 pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
+pub use presence::{CanvasPresence, PresenceChange, PresenceMark};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
+pub use preview_components::{PreviewComponents, PreviewFile, PreviewFileView, PreviewStep};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
@@ -509,15 +527,16 @@ pub use pull_request_defer::{
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
+    preview_export_result, preview_pair_refusal,
 };
 pub use pull_requests::{
     CiCounts, LabelView, MergeShortcutKind, OfflineMark, OfflineMarks, PillView,
     PullRequestBarAction, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
     PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
-    RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals,
-    ci_status_kind, filter_label, is_browsable, notice_text, open_offline_synced_at,
-    pull_request_notices, row_has_conflicts, row_offline_texts, row_review_pending, state_pill,
-    sync_failure_detail, updated_ago,
+    RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, StackKey, StackLeads,
+    ViewerSignals, ci_status_kind, collapse_stacks, filter_label, is_browsable, notice_text,
+    open_offline_synced_at, pull_request_notices, row_has_conflicts, row_offline_texts,
+    row_review_pending, stack_lead_of, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
@@ -554,7 +573,7 @@ pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
     RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
-    needs_sync, not_linked_line, replay_held, sync_outcome,
+    local_listing_error, needs_sync, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,
@@ -569,10 +588,11 @@ pub use review_drafts::{
     PendingControls, PendingRow, ReviewDrafts, SubmitRoute, snapshot_route,
 };
 pub use review_insight::{
-    ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
+    ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStack, ReviewStackLayer, ReviewStackNav,
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
 pub use review_panes::ReviewPanes;
+pub use review_runs::{ReviewRunEntry, ReviewRuns, ReviewRunsIntent};
 pub use reviewer_suggestions::{
     REVIEWER_QUERY_MIN_CHARS, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
     rank_reviewer_suggestions,
@@ -625,7 +645,7 @@ pub use stack_plan::{
     PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
 };
 pub use stash_preview::{StashCommand, StashPart, StashPreview};
-pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction};
+pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction, SubmodulePage};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};

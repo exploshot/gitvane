@@ -46,7 +46,8 @@ impl FlowPanes {
             SplitSide::PullRequest
             | SplitSide::Diff
             | SplitSide::ReviewTree
-            | SplitSide::ReviewSide => {}
+            | SplitSide::ReviewSide
+            | SplitSide::ReviewPreview => {}
         }
     }
 
@@ -57,7 +58,8 @@ impl FlowPanes {
             SplitSide::PullRequest
             | SplitSide::Diff
             | SplitSide::ReviewTree
-            | SplitSide::ReviewSide => return,
+            | SplitSide::ReviewSide
+            | SplitSide::ReviewPreview => return,
         };
         self.drag = Some(SplitDrag::begin(side, pointer, size));
     }
@@ -73,7 +75,8 @@ impl FlowPanes {
             SplitSide::PullRequest
             | SplitSide::Diff
             | SplitSide::ReviewTree
-            | SplitSide::ReviewSide => {}
+            | SplitSide::ReviewSide
+            | SplitSide::ReviewPreview => {}
         }
     }
 

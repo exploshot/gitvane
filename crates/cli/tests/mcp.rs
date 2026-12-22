@@ -1014,12 +1014,20 @@ fn initialize_and_list_match_the_clap_tree() {
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
         "mcp",
+        "agent.stop-host",
         "agent.launch-profile.set",
         "agent.launch-profile.clear",
         "account.model.connect",
         "account.model.api-key",
         "account.model.local",
         "account.model.login",
+        "account.model.remove",
+        "account.model.rename",
+        "account.model.enable",
+        "account.model.disable",
+        "account.model.concurrency",
+        "account.model.reorder",
+        "account.model.list",
         "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",
@@ -1042,14 +1050,25 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.oauth.poll",
         "account.provider.oauth.cancel",
         "account.provider.map",
+        "account.gitvane.connect",
+        "account.gitvane.status",
+        "account.gitvane.disconnect",
+        "settings.set",
         "issue.provider.list",
         "issue.provider.show",
+        "issue.jira.transition",
+        "issue.jira.comment",
+        "issue.jira.link-pr",
         "issue.tracker.connect",
+        "issue.tracker.add",
+        "issue.tracker.update",
+        "issue.tracker.forget-credentials",
         "issue.tracker.disconnect",
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "issue.tracker.browse",
         "issue.provider.browse",
+        "issue.provider.transition",
         "issue.comment",
         "issue.set",
         "issue.time",
@@ -1066,6 +1085,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.close",
         "pr.reopen",
         "pr.ready",
+        "pr.draft",
         "pr.rerun-checks",
         "pr.rerun-job",
         "pr.request-reviewers",
@@ -1088,6 +1108,11 @@ fn initialize_and_list_match_the_clap_tree() {
         "device.revert",
         "device.trust",
         "device.untrust",
+        "companion.list",
+        "companion.allow",
+        "companion.deny",
+        "companion.revoke",
+        "companion.serve",
         "space.list",
         "space.create",
         "space.device-code",
@@ -1101,7 +1126,10 @@ fn initialize_and_list_match_the_clap_tree() {
         "space.unlink",
         "space.sync",
         "space.delete",
+        "space.take-version",
+        "space.drop-trust",
         "team-document.create",
+        "team-document.rebind",
         "team-document.sync",
         "team-document.sync-peer",
         "team-document.serve",
@@ -1111,17 +1139,21 @@ fn initialize_and_list_match_the_clap_tree() {
         "store.import",
         "agent.bus.mode",
         "agent.bus.release",
+        "agent.bus.mailbox-mode",
+        "agent.bus.release-run",
         "agent.bus.bridge",
         "agent.tool.grant-approve",
         "agent.tool.server",
         "agent.tool.scope",
         "agent.conflict.discard",
+        "agent.run.attach",
         "agent.conflict.dispatch",
         "agent.conflict.accept",
         "repo.open",
         "repo.store",
         "repo.grant.list",
         "repo.grant.revoke",
+        "repo.grant.regrant",
         "repo.settings.show",
         "repo.settings.set",
         "repo.path.canonicalize",
@@ -1156,7 +1188,47 @@ fn initialize_and_list_match_the_clap_tree() {
         "preview.compare",
         "preview.config.approve",
         "preview.config.authorize",
+        "flow.approve",
+        "flow.reject",
+        "flow.run.approve",
+        "flow.run.reject",
+        "multiplan.approve",
+        "multiplan.answer",
+        "multiplan.reopen",
+        "multiplan.read",
+        "multiplan.suggestion",
+        "multiplan.agent-questions",
         "multiplan.open-pr",
+        "multiplan.edit.title",
+        "multiplan.edit.plan",
+        "multiplan.edit.link",
+        "multiplan.edit.rename",
+        "multiplan.edit.remove",
+        "multiplan.edit.group",
+        "multiplan.edit.rename-group",
+        "multiplan.edit.remove-group",
+        "multiplan.edit.order",
+        "multiplan.edit.unorder",
+        "multiplan.edit.size",
+        "multiplan.edit.estimate",
+        "multiplan.edit.add-step",
+        "multiplan.edit.rename-step",
+        "multiplan.edit.step-done",
+        "multiplan.edit.move-step",
+        "multiplan.edit.remove-step",
+        "multiplan.edit.undo",
+        "push",
+        "subtree.push",
+        "stack.submit",
+        "stack.submit-recover",
+        "stack.land",
+        "stack.land-recover",
+        "stack.bind-provider",
+        "repo.recent.set",
+        "repo.recent.remove",
+        "repo.recent.relocate",
+        "repo.recent.pin",
+        "repo.recent.unpin",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
@@ -1173,6 +1245,21 @@ fn initialize_and_list_match_the_clap_tree() {
     );
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
+    }
+    let delete = actual.iter().find(|tool| tool["name"] == "branch.delete").unwrap();
+    assert!(delete["inputSchema"]["properties"]["on_remote"].is_null());
+    for (id, command) in [
+        (3, json!(["branch", "delete", "--on-remote", "origin", "topic"])),
+        (4, json!(["flow", "run", "approve", "execution", "--revision", "1"])),
+    ] {
+        let refused = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "lease.take", "arguments": {
+                "owner": "marc", "task": "ngg-3710", "command": command
+            }}
+        }));
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
     }
     let list_sync = actual.iter().find(|tool| tool["name"] == "pr.sync").unwrap();
     assert!(list_sync["inputSchema"]["properties"]["number"].is_null());
@@ -1201,24 +1288,6 @@ fn initialize_and_list_match_the_clap_tree() {
     assert!(profiles["inputSchema"]["required"].as_array().unwrap().contains(&json!("intent")));
     assert!(profiles["inputSchema"]["properties"]["profile_id"].is_null());
     assert!(profiles["inputSchema"]["properties"]["input"].is_null());
-    for omitted in [
-        "repo.grant.revoke",
-        "repo.settings.show",
-        "repo.settings.set",
-        "remote-host.connect",
-        "remote-host.reopen",
-        "remote.worker.launch",
-        "remote.worker.logs",
-        "clone.local",
-        "clone.remote",
-        "clone.cancel",
-        "init",
-        "forge.repos",
-        "remote-host.consent.grant",
-        "remote-host.consent.revoke",
-    ] {
-        assert!(!actual.iter().any(|tool| tool["name"] == omitted), "{omitted}");
-    }
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
     assert!(actual.iter().all(|tool| tool["inputSchema"]["properties"]["argv"].is_null()));
     let status = actual.iter().find(|tool| tool["name"] == "status").unwrap();
@@ -1587,6 +1656,7 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
         "git.diff.wip",
         "git.diff.merge-base",
         "git.hunk.discard",
+        "git.hunk.revert",
         "git.history-edit.apply",
         "git.history-edit.preview",
         "git.rebase.parse",

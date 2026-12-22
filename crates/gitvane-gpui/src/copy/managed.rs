@@ -140,11 +140,14 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::EngineRemotes => "Engine and remotes",
+        ManagedPage::Companion => "Phone companion",
         ManagedPage::About => "About and storage",
     }
 }
 pub const MANAGED_TASK_FAILED: &str = "Managed settings task failed";
 pub const JOB_FETCHING_GUEST_LAYER: &str = "Fetching guest layer";
+pub const GUEST_IMAGE_FETCH_FAILED: &str = "The guest image could not be fetched";
+pub const GUEST_LAYER_FETCH_FAILED: &str = "The guest layer could not be fetched";
 pub const JOB_REMOVING_GUEST_LAYER: &str = "Removing guest layer";
 pub const JOB_REMOVING_ALL_GUEST_LAYERS: &str = "Removing all guest layers";
 pub const JOB_PRUNING_GUEST_LAYERS: &str = "Freeing unused guest cache";

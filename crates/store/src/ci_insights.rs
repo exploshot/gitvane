@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::CiCheckAttempt;
 use shared_types::repository_insights::CI_INSIGHT_MAX_ATTEMPTS;
 
+use crate::StoreHandle;
 use crate::cache_retention::CI_INSIGHTS_CACHE_KIND;
 use crate::error::store_err;
 use crate::schema::CI_INSIGHTS_CACHE_TABLE;
@@ -34,7 +35,7 @@ fn key(repository_id: &str, branch: &str, number: u64) -> Result<Vec<u8>> {
 }
 
 pub fn merge_ci_check_attempts(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     branch: &str,
     number: u64,

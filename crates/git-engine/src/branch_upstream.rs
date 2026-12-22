@@ -3,7 +3,8 @@ use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
 use crate::repository::{git_err, open_repository};
-use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
+use crate::sequence_state::repository_operation_in_progress;
+use crate::validation::local_branch_name_is_valid;
 use crate::{
     branch_integration::short_branch_name,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -34,7 +35,7 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
         return Err(refused(Rejection::InvalidTarget));
     }
     let repo = open_repository(repo_path)?;
-    if repository_operation_in_progress(&repo) {
+    if repository_operation_in_progress(&repo)? {
         return Err(refused(Rejection::OperationInProgress));
     }
     let mut local = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {

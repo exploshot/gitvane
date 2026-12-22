@@ -1,5 +1,5 @@
 use gitvane_gpui::model::{
-    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, HunkAction, LineAnchor,
+    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, FileState, HunkAction, LineAnchor,
     SourceEditModel, SourceEffect, SourcePhase, WorkingMutation,
 };
 use shared_errors::Error;
@@ -258,29 +258,19 @@ fn chosen_lines_reach_every_hunk_mutation_as_a_line_selection() {
 
 #[test]
 fn file_view_retains_each_unavailable_reason() {
-    use gitvane_gpui::organisms::FileContent;
+    let mut state = FileState::default();
     let refused =
         Error::FileInspectionRefused { path: "huge.txt".into(), reason: "file exceeds limit" };
     let expected = refused.to_string();
-    let FileContent::Unavailable(reason) =
-        FileContent::from_read(Err(refused)).expect("unavailable pane")
-    else {
-        panic!("refused file became text");
-    };
-    let _: &gpui::SharedString = &reason;
-    assert_eq!(reason, expected);
-    let FileContent::Unavailable(reason) =
-        FileContent::from_read(Ok(vec![255])).expect("unavailable pane")
-    else {
-        panic!("invalid UTF-8 became text");
-    };
-    assert!(!reason.is_empty());
+    assert!(state.settle(Err(refused)).is_none());
+    assert!(matches!(&state, FileState::Unavailable(Some(reason)) if *reason == expected));
+    state = FileState::read("binary.dat", vec![255]);
+    assert!(matches!(&state, FileState::Unavailable(Some(reason)) if !reason.is_empty()));
     assert!(
-        matches!(FileContent::from_read(Ok(b"hello".to_vec())).unwrap(), FileContent::Text(text) if text == "hello")
+        matches!(FileState::read("a.txt", b"hello".to_vec()), FileState::Ready(text) if text == "hello")
     );
-    assert!(
-        FileContent::from_read(Err(Error::Validation { reason: "read failed".into() })).is_err()
-    );
+    assert!(state.settle(Err(Error::Validation { reason: "read failed".into() })).is_some());
+    assert!(matches!(state, FileState::Unavailable(None)));
 }
 
 #[test]

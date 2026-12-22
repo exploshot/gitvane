@@ -11,10 +11,13 @@ use crate::identity::{DeviceId, DeviceKey, KEY_BYTES, SIGNATURE_BYTES};
 
 const MAGIC: &[u8; 4] = b"GVS1";
 const FAMILY: &[u8] = b"GVS";
-const SIGNING_DOMAIN: &[u8] = b"gitvane.space-entry.v1\0";
+pub(crate) const ENTRY_DOMAIN: &[u8] = b"gitvane.space-entry.v1\0";
+pub(crate) const PRESENCE_DOMAIN: &[u8] = b"gitvane.space-presence.v1\0";
+pub(crate) const SPACE_OFFSET: usize = MAGIC.len() + 1;
 const NONCE_BYTES: usize = 24;
 const TAG_BYTES: usize = 16;
-const HEADER_BYTES: usize = MAGIC.len() + 1 + SPACE_ID_BYTES + KEY_BYTES * 2 + NONCE_BYTES;
+const HEADER_BYTES: usize = SPACE_OFFSET + SPACE_ID_BYTES + KEY_BYTES * 2 + NONCE_BYTES;
+pub(crate) const ENVELOPE_BYTES: usize = HEADER_BYTES + TAG_BYTES + SIGNATURE_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryKind {
@@ -40,6 +43,7 @@ impl EntryKind {
 }
 
 pub(crate) struct Draft<'a> {
+    pub(crate) domain: &'static [u8],
     pub(crate) kind: EntryKind,
     pub(crate) space: SpaceId,
     pub(crate) link: [u8; KEY_BYTES],
@@ -57,12 +61,12 @@ impl Draft<'_> {
         out.extend_from_slice(signer.device_id().as_bytes());
         out.extend_from_slice(&nonce);
         out.extend_from_slice(self.clear);
-        let aad = prefixed(&out);
+        let aad = prefixed(self.domain, &out);
         let sealed = XChaCha20Poly1305::new((&**key).into())
             .encrypt(&XNonce::from(nonce), Payload { msg: self.plaintext, aad: &aad })
             .map_err(|_| crypto_failed())?;
         out.extend_from_slice(&sealed);
-        let signature = signer.sign(&prefixed(&out));
+        let signature = signer.sign(&prefixed(self.domain, &out));
         out.extend_from_slice(&signature);
         if out.len() > MAX_ENTRY_BYTES {
             return Err(refuse(RelaySpaceError::TooLarge));
@@ -71,8 +75,8 @@ impl Draft<'_> {
     }
 }
 
-fn prefixed(bytes: &[u8]) -> Vec<u8> {
-    [SIGNING_DOMAIN, bytes].concat()
+fn prefixed(domain: &[u8], bytes: &[u8]) -> Vec<u8> {
+    [domain, bytes].concat()
 }
 
 pub(crate) struct Envelope<'a> {
@@ -80,13 +84,14 @@ pub(crate) struct Envelope<'a> {
     pub(crate) link: [u8; KEY_BYTES],
     pub(crate) author: DeviceId,
     pub(crate) clear: &'a [u8],
+    domain: &'static [u8],
     nonce: [u8; NONCE_BYTES],
     associated: &'a [u8],
     sealed: &'a [u8],
 }
 
 impl<'a> Envelope<'a> {
-    pub(crate) fn parse(bytes: &'a [u8], space: SpaceId) -> Result<Self> {
+    pub(crate) fn parse(bytes: &'a [u8], space: SpaceId, domain: &'static [u8]) -> Result<Self> {
         if bytes.len() > MAX_ENTRY_BYTES {
             return Err(refuse(RelaySpaceError::TooLarge));
         }
@@ -105,7 +110,7 @@ impl<'a> Envelope<'a> {
         let author = DeviceId::from_bytes(reader.array()?);
         let nonce = reader.array()?;
         author
-            .verify(&prefixed(signed), signature)
+            .verify(&prefixed(domain, signed), signature)
             .map_err(|_| refuse(RelaySpaceError::Unauthentic))?;
         if magic != *MAGIC {
             return Err(unsupported());
@@ -122,11 +127,11 @@ impl<'a> Envelope<'a> {
         }
         let associated =
             signed.split_at_checked(HEADER_BYTES + clear_bytes).ok_or_else(malformed)?.0;
-        Ok(Self { kind, link, author, clear, nonce, associated, sealed })
+        Ok(Self { kind, link, author, clear, domain, nonce, associated, sealed })
     }
 
     pub(crate) fn open(&self, key: &Secret) -> Result<Zeroizing<Vec<u8>>> {
-        let aad = prefixed(self.associated);
+        let aad = prefixed(self.domain, self.associated);
         XChaCha20Poly1305::new((&**key).into())
             .decrypt(&XNonce::from(self.nonce), Payload { msg: self.sealed, aad: &aad })
             .map(Zeroizing::new)

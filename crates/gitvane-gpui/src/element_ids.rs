@@ -88,6 +88,8 @@ pub const KEY_V: &str = "v";
 pub const KEY_K: &str = "k";
 pub const KEY_UP: &str = "up";
 pub const KEY_DOWN: &str = "down";
+pub const KEY_MENU: &str = "menu";
+pub const KEY_F10: &str = "f10";
 pub const KEY_HOME: &str = "home";
 pub const KEY_END: &str = "end";
 pub const FOOTER_DETACHED_SELECTOR: &str = "footer-detached";
@@ -421,17 +423,53 @@ pub const MULTIPLAN_TAKE_OFFLINE_ID: &str = "multiplan-take-offline";
 pub const MULTIPLAN_RELEASE_OFFLINE_ID: &str = "multiplan-release-offline";
 pub const MULTIPLAN_ADD_SELECTED_ID: &str = "multiplan-add-selected";
 pub const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
-pub const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-";
 pub const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
 pub const MULTIPLAN_LENS_PREFIX: &str = "multiplan-lens-";
 pub const MULTIPLAN_LENS_ROW_ID: &str = "multiplan-lens-row";
 pub const MULTIPLAN_NODE_PREFIX: &str = "multiplan-node-";
+pub const MULTIPLAN_FOCUS_SELECTOR: &str = "multiplan-focus";
+pub const MULTIPLAN_FOCUS_WAITS_PREFIX: &str = "multiplan-focus-waits-";
+pub const MULTIPLAN_FOCUS_UNBLOCKS_PREFIX: &str = "multiplan-focus-unblocks-";
+pub const MULTIPLAN_FOCUS_OPEN_ID: &str = "multiplan-focus-open";
+pub const MULTIPLAN_FOCUS_DETAILS_ID: &str = "multiplan-focus-details";
+pub const MULTIPLAN_FOCUS_CLEAR_ID: &str = "multiplan-focus-clear";
 pub const MULTIPLAN_PRESENCE_PREFIX: &str = "multiplan-presence-";
+pub const MULTIPLAN_CURSOR_PREFIX: &str = "multiplan-cursor-";
+pub const MULTIPLAN_POINTER_SHOW_ID: &str = "multiplan-pointer-show";
+pub const MULTIPLAN_POINTER_HIDE_ID: &str = "multiplan-pointer-hide";
+pub const MULTIPLAN_OVERLAY_ID: &str = "multiplan-presence-overlay";
 pub const MULTIPLAN_DEPENDS_LINK_PREFIX: &str = "multiplan-depends-";
 pub const MULTIPLAN_UNBLOCKS_LINK_PREFIX: &str = "multiplan-unblocks-";
 pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";
 pub const MULTIPLAN_PREVIOUS_ID: &str = "multiplan-previous";
 pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";
+pub const MULTIPLAN_UNDO_ID: &str = "multiplan-undo";
+pub const MULTIPLAN_RENAME_ID: &str = "multiplan-rename";
+pub const MULTIPLAN_EDITOR_SELECTOR: &str = "multiplan-editor";
+pub const MULTIPLAN_FIELD_PREFIX: &str = "multiplan-field-";
+pub const MULTIPLAN_FIELD_SAVE_ID: &str = "multiplan-field-save";
+pub const MULTIPLAN_FIELD_CANCEL_ID: &str = "multiplan-field-cancel";
+pub const MULTIPLAN_PR_RENAME_PREFIX: &str = "multiplan-pr-rename-";
+pub const MULTIPLAN_PR_REMOVE_PREFIX: &str = "multiplan-pr-remove-";
+pub const MULTIPLAN_PR_LINK_PREFIX: &str = "multiplan-pr-link-";
+pub const MULTIPLAN_PR_ORDER_PREFIX: &str = "multiplan-pr-order-";
+pub const MULTIPLAN_PR_UNORDER_PREFIX: &str = "multiplan-pr-unorder-";
+pub const MULTIPLAN_PR_GROUP_PREFIX: &str = "multiplan-pr-group-";
+pub const MULTIPLAN_PR_SIZE_PREFIX: &str = "multiplan-pr-size-";
+pub const MULTIPLAN_PR_ESTIMATE_PREFIX: &str = "multiplan-pr-estimate-";
+pub const MULTIPLAN_CHOICES_ID: &str = "multiplan-choices";
+pub const MULTIPLAN_GROUP_NEW_ID: &str = "multiplan-group-new";
+pub const MULTIPLAN_GROUP_RENAME_ID: &str = "multiplan-group-rename";
+pub const MULTIPLAN_STEP_ADD_ID: &str = "multiplan-step-add";
+pub const MULTIPLAN_STEP_DONE_PREFIX: &str = "multiplan-step-done-";
+pub const MULTIPLAN_STEP_RENAME_PREFIX: &str = "multiplan-step-rename-";
+pub const MULTIPLAN_STEP_UP_PREFIX: &str = "multiplan-step-up-";
+pub const MULTIPLAN_STEP_DOWN_PREFIX: &str = "multiplan-step-down-";
+pub const MULTIPLAN_STEP_REMOVE_PREFIX: &str = "multiplan-step-remove-";
+pub const MULTIPLAN_NEW_PR_TITLE_ID: &str = "multiplan-new-pr-title";
+pub const MULTIPLAN_REPOSITORIES_ID: &str = "multiplan-repositories";
+pub const MULTIPLAN_REPOSITORY_PREFIX: &str = "multiplan-repository-";
+pub const MULTIPLAN_NEW_PR_ID: &str = "multiplan-new-pr";
 
 pub fn prefixed_id(prefix: &str, id: &str) -> SharedString {
     SharedString::from(format!("{prefix}{id}"))
@@ -700,6 +738,7 @@ pub fn graph_column_handle_id(label: &str) -> SharedString {
 pub const COMMIT_SEARCH_SCOPE_ID: &str = "commit-search-scope";
 pub const CODE_SEARCH_SCOPE_ID: &str = "code-search-scope";
 pub const SEARCH_FIELD_CLEAR_ID_PREFIX: &str = "search-field-clear-";
+pub const CODE_SEARCH_FILES_SCOPE_ID: &str = "code-search-files-scope";
 pub const CODE_SEARCH_HITS_ID: &str = "code-search-hits";
 pub const CODE_SEARCH_PANEL_SELECTOR: &str = "code-search-panel";
 pub const CODE_SEARCH_STATUS_SELECTOR: &str = "code-search-status";
@@ -707,6 +746,10 @@ const CODE_SEARCH_HIT_PREFIX: &str = "code-search-hit-";
 
 pub fn code_search_hit_selector(sha: &str) -> String {
     format!("{CODE_SEARCH_HIT_PREFIX}{sha}")
+}
+
+pub fn code_line_hit_selector(position: usize) -> String {
+    format!("{CODE_SEARCH_HIT_PREFIX}line-{position}")
 }
 
 pub fn code_search_hit_id(sha: &str) -> SharedString {
@@ -1017,6 +1060,11 @@ pub const REBASE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: REBASE_ABORT_CANCEL_ID,
     selector: REBASE_ABORT_CONFIRM_SELECTOR,
 };
+pub const SEQUENCE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "sequence-abort-confirm",
+    cancel_id: "sequence-abort-cancel",
+    selector: "sequence-abort-confirmation",
+};
 pub const UNDO_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: UNDO_CONFIRM_ID,
     cancel_id: UNDO_CANCEL_ID,
@@ -1101,6 +1149,7 @@ pub const OPERATION_REBASE_SLUG: &str = "rebase";
 pub const OPERATION_CONFLICTS_SLUG: &str = "conflicts";
 pub const OPERATION_CONTINUE_SLUG: &str = "continue";
 pub const OPERATION_SKIP_SLUG: &str = "skip";
+pub const OPERATION_FORGET_SLUG: &str = "forget";
 pub const OPERATION_ABORT_SLUG: &str = "abort";
 pub const CONFLICT_PANE_OURS_SLUG: &str = "ours";
 pub const CONFLICT_PANE_RESULT_SLUG: &str = "result";
@@ -1990,6 +2039,16 @@ pub const REVIEW_SIDE_TABS_ID: &str = "review-side-tabs";
 pub const REVIEW_PROGRESS_SELECTOR: &str = "review-progress";
 pub const REVIEW_TREE_HANDLE_ID: &str = "review-tree-handle";
 pub const REVIEW_SIDE_HANDLE_ID: &str = "review-side-handle";
+pub const REVIEW_PREVIEW_HANDLE_ID: &str = "review-preview-handle";
+pub const REVIEW_PREVIEW_DOCK_SELECTOR: &str = "review-preview-dock";
+pub const REVIEW_PREVIEW_PAGE_SELECTOR: &str = "review-preview-page";
+pub const REVIEW_PREVIEW_DETAILS_ID: &str = "review-preview-details";
+pub const REVIEW_PREVIEW_SIDE_PREFIX: &str = "review-preview-side-";
+pub const REVIEW_PREVIEW_BACK_ID: &str = "review-preview-back";
+pub const REVIEW_PREVIEW_FORWARD_ID: &str = "review-preview-forward";
+pub const REVIEW_PREVIEW_RELOAD_ID: &str = "review-preview-reload";
+pub const REVIEW_PREVIEW_FILE_PREVIOUS_ID: &str = "review-preview-file-previous";
+pub const REVIEW_PREVIEW_FILE_NEXT_ID: &str = "review-preview-file-next";
 pub const REVIEW_DRAFTS_ID: &str = "review-drafts";
 pub const REVIEW_DISCARD_ID: &str = "review-discard";
 pub const REVIEW_PENDING_FOOTER_SELECTOR: &str = "review-pending-footer";
@@ -2085,6 +2144,8 @@ pub const REVIEW_SIDE_TAB_PENDING_ID: &str = "review-side-tab-pending";
 pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
 pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
 pub const REVIEW_STACK_CLOSE_ID: &str = "review-stack-close";
+pub const REVIEW_STACK_CHOICE_ID: &str = "review-stack-choice";
+pub const REVIEW_OPEN_RUN_ID: &str = "review-open-run";
 pub const REVIEW_STACK_LINK_ID: &str = "review-stack-link";
 pub const REVIEW_LIST_PREVIOUS_ID: &str = "review-list-previous";
 pub const REVIEW_LIST_NEXT_ID: &str = "review-list-next";
@@ -2096,6 +2157,7 @@ pub const REVIEW_TREE_SCOPE_CLEAR_ID: &str = "review-tree-scope-clear";
 const REVIEW_GROUP_NOTES_PREFIX: &str = "review-group-notes-";
 const REVIEW_GROUP_SECTION_PREFIX: &str = "review-group-section-";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
+const REVIEW_RUN_PREFIX: &str = "review-run-";
 const REVIEW_GROUP_PREFIX: &str = "review-group-";
 const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
@@ -2198,6 +2260,7 @@ pub fn review_group_section_id(file: usize, section: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_GROUP_SECTION_PREFIX}{file}-{section}"))
 }
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX, usize);
+prefixed_id!(review_run_id, REVIEW_RUN_PREFIX, usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX, usize);
 prefixed_id!(review_check_log_group_id, REVIEW_CHECK_LOG_GROUP_PREFIX, usize);
 prefixed_id!(review_check_id, REVIEW_CHECK_PREFIX, usize);
@@ -2242,6 +2305,7 @@ pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
+pub const REPO_PR_QUERY_SUGGESTION_ROWS_ID: &str = "repo-pr-query-suggestion-rows";
 pub const REPO_PR_REVIEWER_SUGGESTIONS_ID: &str = "repo-pr-reviewer-suggestions";
 const REPO_PR_REVIEWER_SUGGESTION_PREFIX: &str = "repo-pr-reviewer-suggestion-";
 pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";
@@ -2288,6 +2352,7 @@ pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
 pub const REPO_PR_CONVERSATION_COMMENT_PREFIX: &str = "repo-pr-conversation-comment-";
 pub const REPO_PR_DETAIL_SCROLL_ID: &str = "repo-pr-detail-scroll";
+pub const REPO_PR_ISSUES_ID: &str = "repo-pr-issues";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
@@ -2328,6 +2393,8 @@ const LOCAL_REVIEW_REJECT_PREFIX: &str = "local-review-reject-";
 pub const PR_PREVIEW_PANEL_SELECTOR: &str = "pr-preview-panel";
 pub const PR_PREVIEW_OPEN_ID: &str = "pr-preview-open";
 pub const PR_PREVIEW_APPROVE_ID: &str = "pr-preview-approve";
+pub const PR_PREVIEW_ALLOW_HOSTS_ID: &str = "pr-preview-allow-hosts";
+pub const PR_PREVIEW_EXPORT_ID: &str = "pr-preview-export";
 pub const PR_PREVIEW_START_ID: &str = "pr-preview-start";
 pub const PR_PREVIEW_STOP_ID: &str = "pr-preview-stop";
 pub const PR_PREVIEW_REFRESH_ID: &str = "pr-preview-refresh";
@@ -2336,6 +2403,7 @@ pub const PR_PREVIEW_BASE_PANEL_SELECTOR: &str = "pr-preview-base-panel";
 pub const PR_PREVIEW_BASE_SUFFIX: &str = "base";
 pub const PR_PREVIEW_COMPARISON_SELECTOR: &str = "pr-preview-comparison";
 pub const PR_PREVIEW_COMPARE_ID: &str = "pr-preview-compare";
+pub const PR_PREVIEW_COMPARE_START_ID: &str = "pr-preview-compare-start";
 pub const PR_PREVIEW_COMPARE_CLOSE_ID: &str = "pr-preview-compare-close";
 pub const CI_PANEL_SELECTOR: &str = "ci-insights";
 pub const CI_REFRESH_ID: &str = "ci-insights-refresh";
@@ -2572,6 +2640,7 @@ pub const FLOW_PALETTE_SELECTOR: &str = "flow-palette";
 pub const FLOW_DELETE_STEP_ID: &str = "flow-delete-step";
 pub const FLOW_UNDO_ID: &str = "flow-undo";
 pub const FLOW_REDO_ID: &str = "flow-redo";
+pub const FLOW_AUTO_LAYOUT_ID: &str = "flow-auto-layout";
 pub const FLOW_YAML_TOGGLE_ID: &str = "flow-yaml-toggle";
 pub const FLOW_YAML_ID: &str = "flow-yaml";
 pub const FLOW_YAML_APPLY_ID: &str = "flow-yaml-apply";
@@ -2760,6 +2829,7 @@ pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
 pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
 pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
 pub const AGENT_BUS_HELD_MORE_ID: &str = "agent-bus-held-more";
+pub const AGENT_BUS_OLDER_ID: &str = "agent-bus-older";
 pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";

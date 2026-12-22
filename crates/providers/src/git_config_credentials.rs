@@ -437,9 +437,10 @@ fn run_helper(
                 ChildCaptureError::Cancelled => {
                     Error::Validation { reason: HELPER_CANCELLED.to_owned() }
                 }
-                ChildCaptureError::TimedOut => {
-                    Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() }
-                }
+                ChildCaptureError::TimedOut => Error::Git {
+                    operation: CREDENTIAL_COMMAND,
+                    detail: HELPER_TIMEOUT_REASON.to_owned(),
+                },
                 ChildCaptureError::OutputLimit => {
                     Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() }
                 }

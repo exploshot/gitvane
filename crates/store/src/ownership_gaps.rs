@@ -1,15 +1,19 @@
 use redb::ReadableDatabase;
-use redb::{Database, TableHandle};
+use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::repository_insights::OwnershipGaps;
 
 use crate::REPOSITORY_CACHE_BUDGET_BYTES;
+use crate::StoreHandle;
 use crate::error::store_err;
 use crate::schema::OWNERSHIP_GAPS_CACHE_TABLE;
 
 const ENCODING_VERSION: u8 = 1;
 
-pub fn get_ownership_gaps(database: &Database, key: &[u8]) -> Result<Option<OwnershipGaps>, Error> {
+pub fn get_ownership_gaps(
+    database: &StoreHandle,
+    key: &[u8],
+) -> Result<Option<OwnershipGaps>, Error> {
     let transaction = database
         .begin_read()
         .map_err(store_err("begin_read", OWNERSHIP_GAPS_CACHE_TABLE.name()))?;
@@ -44,7 +48,7 @@ pub fn get_ownership_gaps(database: &Database, key: &[u8]) -> Result<Option<Owne
 }
 
 pub fn put_ownership_gaps(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     key: &[u8],
     result: &OwnershipGaps,

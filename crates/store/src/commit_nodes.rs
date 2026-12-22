@@ -1,11 +1,12 @@
 use bincode::Options;
 use redb::ReadableDatabase;
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::CommitNode;
 
 use crate::REPOSITORY_CACHE_BUDGET_BYTES;
+use crate::StoreHandle;
 use crate::schema::COMMIT_NODE_CACHE_TABLE;
 
 const NODE_ENCODING_VERSION: u8 = 1;
@@ -14,7 +15,7 @@ const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
 
 pub fn get_repository_cached_commit_nodes(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
 ) -> Result<Vec<CommitNode>, Error> {
     let prefix = repository_prefix(repository_id)?;
@@ -43,7 +44,7 @@ pub fn get_repository_cached_commit_nodes(
 }
 
 pub fn put_cached_commit_nodes(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     nodes: &[CommitNode],
 ) -> Result<(), Error> {

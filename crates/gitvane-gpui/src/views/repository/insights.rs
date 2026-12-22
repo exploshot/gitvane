@@ -64,7 +64,7 @@ impl RepositoryView {
             .await
         });
         self.insights_subscription = Some(subscription);
-        self.spawn_tracked(copy::JOB_LOADING_INSIGHTS, reading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_INSIGHTS, reading, cx, move |view, outcome, cx| {
             view.apply_insights(generation, outcome, cx)
         });
     }

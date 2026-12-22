@@ -42,6 +42,8 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../cli.rs"]
 mod cli;
+#[path = "../code.rs"]
+mod code;
 #[path = "../commit.rs"]
 mod commit;
 #[path = "../commit_git_parity.rs"]
@@ -62,6 +64,9 @@ mod diff;
 mod diff_git_parity;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
+#[cfg(target_os = "linux")]
+#[path = "../feedback.rs"]
+mod feedback;
 #[path = "../fetch.rs"]
 mod fetch;
 #[path = "../file_inspection.rs"]

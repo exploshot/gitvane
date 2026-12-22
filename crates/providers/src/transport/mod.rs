@@ -70,10 +70,11 @@ use headers::{
     poll_interval as read_poll_interval, read_etag, read_first_numeric_header,
 };
 use jitter::{Jitter, SystemJitter};
-use list_pages::{ListPageCache, is_full_page};
+use list_pages::ListPageCache;
 use pagination::{
-    DEFAULT_PAGE_SIZE, FIRST_PROVIDER_PAGE_NUMBER, MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, Page,
-    PageCursor, RateLimit, next_page,
+    DEFAULT_PAGE_SIZE, FIRST_PROVIDER_PAGE_NUMBER, FORGEJO_PAGE_SIZE, FORGEJO_PAGE_SIZE_PARAMETER,
+    MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, Page, PageCursor, RateLimit, continues_by_count,
+    next_page, total_count,
 };
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
@@ -101,15 +102,16 @@ pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 2;
 const CACHED_GITHUB_PULLS: usize = 3;
 pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
     * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);
-const MAX_CACHED_GITHUB_FILE_PAGE_BYTES: usize = 2 * 1024 * 1024;
-const POISONED_FILE_PAGE_CACHE: &str = "provider file page cache is unavailable";
+const MAX_CACHED_DETAIL_PAGES: usize = 32;
+const MAX_CACHED_PAGE_BYTES: usize = 2 * 1024 * 1024;
+const POISONED_PAGE_CACHE: &str = "provider page cache is unavailable";
 const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
 const POISONED_GITHUB_LIMITERS: &str = "provider request concurrency limiters are unavailable";
 const VALIDATOR_ON_CONTINUED_PAGE: &str =
     "a conditional validator applies only to the first provider page";
 const UNAVAILABLE_CONDITIONAL_ENDPOINT: &str =
     "the provider endpoint answered a conditional request as unavailable";
-const STALE_FILE_PAGE: &str = "provider returned an unchanged file page without a cached response";
+const STALE_PAGE: &str = "provider returned an unchanged page without a cached response";
 const INVALID_API_ROUTE: &str = "provider request is outside the configured API origin";
 const PATH_PLACEHOLDER: &str = "{value}";
 const CODE_SEARCH_SEGMENT: &str = "code";
@@ -257,7 +259,9 @@ const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
-const GITHUB_LIST_FIELDS: [&str; 3] = ["check_runs", "jobs", "items"];
+const GITHUB_LIST_FIELDS: [&str; 4] = ["check_runs", "jobs", "workflow_runs", "items"];
+const FORGEJO_LIST_FIELDS: [&str; 1] = ["data"];
+const SINGLE_ROW_PAGE: &str = "1";
 const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
@@ -919,12 +923,15 @@ pub struct ApiClient {
     credential_source: CredentialSource,
     caller: SpendCaller,
     github_requests: Arc<Semaphore>,
-    file_pages: Mutex<BoundedFifoMap<CachedFilePage>>,
+    file_pages: PageCache,
+    detail_pages: PageCache,
     list_pages: ListPageCache,
 }
 
+type PageCache = Mutex<BoundedFifoMap<CachedPage>>;
+
 #[derive(Clone)]
-struct CachedFilePage {
+struct CachedPage {
     validator: CachedValidator,
     response: HttpResponse,
 }
@@ -964,6 +971,7 @@ impl ApiClient {
             caller,
             github_requests,
             file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
+            detail_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_DETAIL_PAGES)?),
             list_pages: ListPageCache::new()?,
         })
     }
@@ -1042,7 +1050,15 @@ impl ApiClient {
         let sweep = cursor.take_sweep();
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if validator.is_none() && self.is_github_file_route(segments) {
-            let page = self.github_file_page(&endpoint, &url, visited_pages).await?;
+            let page = self
+                .revalidated_page(
+                    &endpoint,
+                    &url,
+                    visited_pages,
+                    crate::github::check_changed_file,
+                    &self.file_pages,
+                )
+                .await?;
             return Ok(ConditionalFetch::Fresh { value: page, validator: None, server_at: None });
         }
         let key = RequestKey::for_url(&url)?;
@@ -1057,20 +1073,20 @@ impl ApiClient {
         })?;
         Ok(match fetched {
             ConditionalFetch::Fresh { mut value, validator, server_at } => {
-                let items = value.items.len();
+                let full = self.is_full_page(value.items.len());
                 let validator = if first {
                     match (validator, &value.next) {
                         (Some(etag), Some(next)) => {
                             let now = self.clock.unix_seconds()?;
                             Some(self.list_pages.begin(&key, &url, etag, next, now)?)
                         }
-                        (validator, None) => validator.filter(|_| !is_full_page(items)),
+                        (validator, None) => validator.filter(|_| !full),
                         (None, Some(_)) => None,
                     }
                 } else {
                     if let Some(sweep) = &sweep {
                         let next = value.next.as_ref();
-                        self.list_pages.extend(sweep, &url, validator.clone(), next, items)?;
+                        self.list_pages.extend(sweep, &url, validator.clone(), next, full)?;
                     }
                     validator.filter(|_| value.next.is_none())
                 };
@@ -1255,7 +1271,7 @@ impl ApiClient {
         let login = crate::wire::text(
             &value,
             match self.scope().instance().kind() {
-                ProviderKind::GitHub => "login",
+                ProviderKind::GitHub | ProviderKind::Forgejo => "login",
                 ProviderKind::GitLab => "username",
             },
         )?;
@@ -1470,6 +1486,22 @@ impl ApiClient {
         Ok(CapabilityOutcome::Available(response.body))
     }
 
+    pub(crate) async fn text(&self, segments: &[&str]) -> Result<Vec<u8>> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response =
+            self.request_expecting(Method::GET, url.clone(), None, BodyExpectation::Opaque).await?;
+        self.check_status(&url, &response)?;
+        Ok(response.body)
+    }
+
+    pub(crate) async fn listed_total(&self, segments: &[&str]) -> Result<Option<u64>> {
+        let query = [(FORGEJO_PAGE_SIZE_PARAMETER, SINGLE_ROW_PAGE.to_owned())];
+        let url = self.credential.origin().resolve(segments, &query)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        self.check_status(&url, &response)?;
+        total_count(&response.headers)
+    }
+
     pub async fn page(
         &self,
         segments: &[&str],
@@ -1479,7 +1511,15 @@ impl ApiClient {
         let sweep = cursor.take_sweep();
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if self.is_github_file_route(segments) {
-            return self.github_file_page(&endpoint, &url, visited_pages).await;
+            return self
+                .revalidated_page(
+                    &endpoint,
+                    &url,
+                    visited_pages,
+                    crate::github::check_changed_file,
+                    &self.file_pages,
+                )
+                .await;
         }
         let response = self.request(Method::GET, url.clone(), None).await?;
         let mut page = self.page_from_response(&endpoint, &url, &response, None, visited_pages)?;
@@ -1489,7 +1529,7 @@ impl ApiClient {
                 &url,
                 reading_value(read_etag(&response.headers)),
                 page.next.as_ref(),
-                page.items.len(),
+                self.is_full_page(page.items.len()),
             )?;
             if let Some(next) = page.next.as_mut() {
                 next.set_fragment(Some(&sweep));
@@ -1534,6 +1574,16 @@ impl ApiClient {
         self.page(segments, query, cursor).await
     }
 
+    pub(crate) async fn detail_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+    ) -> Result<Page<Value>> {
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        self.revalidated_page(&endpoint, &url, visited_pages, |_| Ok(()), &self.detail_pages).await
+    }
+
     fn is_github_file_route(&self, segments: &[&str]) -> bool {
         self.scope().instance().kind() == ProviderKind::GitHub
             && matches!(
@@ -1542,19 +1592,17 @@ impl ApiClient {
             )
     }
 
-    async fn github_file_page(
+    async fn revalidated_page(
         &self,
         endpoint: &Url,
         url: &Url,
         visited_pages: BTreeSet<u32>,
+        accept: fn(&Value) -> Result<()>,
+        cache: &PageCache,
     ) -> Result<Page<Value>> {
         let key = RequestKey::for_url(url)?;
-        let cached = self
-            .file_pages
-            .lock()
-            .map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?
-            .get(key.as_str())
-            .cloned();
+        let cached =
+            cache.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?.get(key.as_str()).cloned();
         let conditional = match &cached {
             Some(page) => page.validator.request_headers()?,
             None => HeaderMap::new(),
@@ -1564,7 +1612,7 @@ impl ApiClient {
             .await?;
         if fetched.status == StatusCode::NOT_MODIFIED {
             let mut response =
-                cached.map(|page| page.response).ok_or_else(|| invalid(STALE_FILE_PAGE))?;
+                cached.map(|page| page.response).ok_or_else(|| invalid(STALE_PAGE))?;
             for name in RATE_LIMIT_LIMIT_HEADERS
                 .into_iter()
                 .chain(RATE_LIMIT_REMAINING_HEADERS)
@@ -1581,19 +1629,21 @@ impl ApiClient {
         let response = fetched;
         let page = self.page_from_response(endpoint, url, &response, None, visited_pages)?;
         for item in &page.items {
-            crate::github::parse_changed_file(item)?;
+            accept(item)?;
         }
         if response.status.is_success() {
-            let validator = if response.body.len() <= MAX_CACHED_GITHUB_FILE_PAGE_BYTES {
+            let may_gain_a_successor = page.next.is_none() && self.is_full_page(page.items.len());
+            let validator = if response.body.len() <= MAX_CACHED_PAGE_BYTES && !may_gain_a_successor
+            {
                 CachedValidator::from_headers(&response.headers, self.clock.unix_seconds()?)
             } else {
                 None
             };
-            let mut pages =
-                self.file_pages.lock().map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?;
+            let mut pages = cache.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?;
             match validator {
-                Some(validator) => pages
-                    .insert(key.as_str(), CachedFilePage { validator, response: response.clone() }),
+                Some(validator) => {
+                    pages.insert(key.as_str(), CachedPage { validator, response: response.clone() })
+                }
                 None => {
                     pages.remove(key.as_str());
                 }
@@ -1626,6 +1676,23 @@ impl ApiClient {
             None,
             visited_pages,
         )?))
+    }
+
+    fn is_full_page(&self, items: usize) -> bool {
+        let page_size = match self.scope().instance().kind() {
+            ProviderKind::GitHub | ProviderKind::GitLab => DEFAULT_PAGE_SIZE,
+            ProviderKind::Forgejo => FORGEJO_PAGE_SIZE,
+        };
+        items >= page_size as usize
+    }
+
+    pub(crate) fn page_query(&self) -> Vec<(&'static str, String)> {
+        match self.scope().instance().kind() {
+            ProviderKind::GitHub | ProviderKind::GitLab => crate::github::page_query(),
+            ProviderKind::Forgejo => {
+                vec![(FORGEJO_PAGE_SIZE_PARAMETER, FORGEJO_PAGE_SIZE.to_string())]
+            }
+        }
     }
 
     fn page_url(
@@ -1666,10 +1733,10 @@ impl ApiClient {
         self.check_status(url, response)?;
         let current_page = page_number(url)?;
         visited_pages.insert(current_page);
-        let next = next_page(&response.headers, self.credential.origin())?
+        let linked = next_page(&response.headers, self.credential.origin())?
             .map(|link| self.following_url(endpoint, link, alternate_path))
             .transpose()?;
-        if let Some(next) = &next {
+        if let Some(next) = &linked {
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
                 return Err(Error::ProviderPageRepeated);
@@ -1679,13 +1746,25 @@ impl ApiClient {
             }
         }
         let value = self.decode_response(response, url, Method::GET.as_str())?;
-        let listed = GITHUB_LIST_FIELDS.iter().find(|field| {
-            self.scope().instance().kind() == ProviderKind::GitHub && value.get(**field).is_some()
-        });
-        let items = match listed {
+        let kind = self.scope().instance().kind();
+        let fields: &[&str] = match kind {
+            ProviderKind::GitHub => &GITHUB_LIST_FIELDS,
+            ProviderKind::Forgejo => &FORGEJO_LIST_FIELDS,
+            ProviderKind::GitLab => &[],
+        };
+        let listed = fields.iter().find(|field| value.get(**field).is_some());
+        let mut items = match listed {
             Some(field) => crate::wire::list(&value, field)?.clone(),
             None => crate::wire::root_list(&value, "items")?.clone(),
         };
+        let counted = linked.is_none()
+            && kind == ProviderKind::Forgejo
+            && continues_by_count(&response.headers, url.path(), current_page, items.len())?;
+        let next =
+            if counted { Some(numbered_page_url(endpoint, current_page + 1)) } else { linked };
+        if kind == ProviderKind::Forgejo {
+            items.retain(|item| !item.is_null());
+        }
         Ok(Page {
             items,
             next,
@@ -1766,7 +1845,9 @@ impl ApiClient {
         }
         self.check_write_status(&url, &response, self.call(None))
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
-        if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
+        let may_be_empty = response.status == StatusCode::NO_CONTENT
+            || self.scope().instance().kind() == ProviderKind::Forgejo;
+        if may_be_empty && response.body.is_empty() {
             return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
         }
         match self.decode_response(&response, &url, &operation) {
@@ -2361,7 +2442,7 @@ impl ApiClient {
                 headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
                 headers.insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
             }
-            ProviderKind::GitLab => {
+            ProviderKind::GitLab | ProviderKind::Forgejo => {
                 headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
             }
         }
@@ -2692,7 +2773,8 @@ fn oversized_detail(bytes_read: u64) -> String {
 }
 
 fn oversized_response(bytes_read: u64) -> TransportFault {
-    TransportFault::with_error(ConnectionFailure::Protocol, invalid(&oversized_detail(bytes_read)))
+    let error = Error::ProviderResponseOversized { reason: oversized_detail(bytes_read) };
+    TransportFault::with_error(ConnectionFailure::Protocol, error)
 }
 
 fn decode_body(response: &HttpResponse, context: &str) -> Result<Value> {

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanApproval, MultiplanCiStatus, MultiplanDependency,
     MultiplanDependencyKind, MultiplanGroup, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource,
@@ -28,21 +29,12 @@ const PROVIDER_PR_UNAVAILABLE: MultiplanRepositoryState =
     MultiplanRepositoryState::NotOpenedLocally;
 
 fn provider_ci_status(status: Option<&str>) -> Result<MultiplanCiStatus> {
-    match status {
-        Some("success") => Ok(MultiplanCiStatus::Green),
-        Some("failure" | "canceled") => Ok(MultiplanCiStatus::Red),
-        Some(
-            "created"
-            | "waiting_for_resource"
-            | "preparing"
-            | "pending"
-            | "running"
-            | "expected"
-            | "manual"
-            | "scheduled",
-        ) => Ok(MultiplanCiStatus::Running),
-        None | Some("skipped") => Ok(MultiplanCiStatus::Unknown),
-        Some(_) => Err(rejected(MultiplanRejection::InvalidState)),
+    match status.map(CheckOutcome::of) {
+        Some(CheckOutcome::Passed) => Ok(MultiplanCiStatus::Green),
+        Some(CheckOutcome::Failed | CheckOutcome::Cancelled) => Ok(MultiplanCiStatus::Red),
+        Some(CheckOutcome::Running | CheckOutcome::Pending) => Ok(MultiplanCiStatus::Running),
+        None | Some(CheckOutcome::Neutral) => Ok(MultiplanCiStatus::Unknown),
+        Some(CheckOutcome::Unknown) => Err(rejected(MultiplanRejection::InvalidState)),
     }
 }
 
@@ -55,7 +47,7 @@ pub(crate) fn stable_id(parts: &[&str]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-pub(crate) fn group_id(snapshot: &MultiplanSnapshot) -> String {
+pub fn group_id(snapshot: &MultiplanSnapshot) -> String {
     stable_id(&[&snapshot.multiplan.id, GROUP_LABEL])
 }
 
@@ -307,7 +299,10 @@ pub(crate) async fn refresh_provider_facts(
         }
     }
     for (pr_id, closed) in closed_states {
-        sync_closed_question(snapshot, &pr_id, closed)?;
+        let multiplan_id = snapshot.multiplan.id.clone();
+        if !store.is_multiplan_pr_building(multiplan_id, pr_id.clone()).await? {
+            sync_closed_question(snapshot, &pr_id, closed)?;
+        }
     }
     let prs = &snapshot.prs;
     snapshot

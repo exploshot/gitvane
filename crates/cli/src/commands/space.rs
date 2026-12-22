@@ -1,11 +1,17 @@
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceService};
+use gitvane_core::space_service::{
+    ConflictedDocument, GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceAccountName,
+    SpaceService,
+};
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+use serde::Serialize;
 use shared_errors::{Error, RelaySpaceError};
+use shared_types::{SpaceDevice, SpaceStatus};
 use team_docs::{AdmissionCode, DeviceId, RecoveryKey, Seat, SpaceId, Zeroizing, refuse};
 use workspace_runtime::space_admin::Removal;
 
@@ -28,6 +34,8 @@ const LINK_COMMAND: &str = "space.link";
 const UNLINK_COMMAND: &str = "space.unlink";
 const SYNC_COMMAND: &str = "space.sync";
 const DELETE_COMMAND: &str = "space.delete";
+const TAKE_VERSION_COMMAND: &str = "space.take-version";
+const DROP_TRUST_COMMAND: &str = "space.drop-trust";
 const SPACE_HELP: &str = "Space ID as 32 hex characters";
 const DEVICE_HELP: &str = "Device ID as 64 hex characters";
 const LABEL_HELP: &str = "Name of this device that the other members see";
@@ -87,6 +95,26 @@ pub enum SpaceCommand {
     Members {
         #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
         space: SpaceId,
+        #[arg(long, help = "Ask the relay for the accounts of the devices")]
+        accounts: bool,
+    },
+    #[command(
+        about = "Take the space's version of a conflicting document; your copy is kept in a file"
+    )]
+    TakeVersion {
+        #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
+        space: SpaceId,
+        #[arg(value_parser = crate::parse_text, help = "Document name shown by gv space members")]
+        document: String,
+        #[arg(long, help = YES_HELP)]
+        yes: bool,
+    },
+    #[command(about = "Drop the manual trust in a device that was removed from a space")]
+    DropTrust {
+        #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
+        space: SpaceId,
+        #[arg(value_parser = DeviceId::from_hex, help = DEVICE_HELP)]
+        device: DeviceId,
     },
     #[command(about = "Remove a device or a whole member from a space")]
     Remove {
@@ -162,6 +190,16 @@ impl From<SeatArgs> for Seat {
             None => Self::NewMember,
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberListing {
+    #[serde(flatten)]
+    pub status: SpaceStatus,
+    pub conflicts: Vec<ConflictedDocument>,
+    pub removed_trusted: Vec<SpaceDevice>,
+    pub accounts: BTreeMap<String, SpaceAccountName>,
 }
 
 fn invalid(reason: &str) -> Failure {
@@ -367,6 +405,20 @@ async fn remove(
     Output::new(REMOVE_COMMAND, &outcome, view::removed(&outcome, member, space))
 }
 
+async fn members(
+    service: &SpaceService,
+    space: SpaceId,
+    accounts: bool,
+) -> Result<Output, Failure> {
+    let listing = MemberListing {
+        status: service.members(space).await?,
+        conflicts: service.conflicts(space).await?,
+        removed_trusted: service.removed_trusted(space).await?,
+        accounts: if accounts { service.account_names(space).await? } else { BTreeMap::new() },
+    };
+    Output::new(MEMBERS_COMMAND, &listing, view::listing(&listing)?)
+}
+
 async fn link(
     service: &SpaceService,
     space: SpaceId,
@@ -432,9 +484,15 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         SpaceCommand::Join { fingerprint, replace } => {
             join(&service, fingerprint.as_ref(), replace).await
         }
-        SpaceCommand::Members { space } => {
-            let status = service.members(space).await?;
-            Output::new(MEMBERS_COMMAND, &status, view::members(&status)?)
+        SpaceCommand::Members { space, accounts } => members(&service, space, accounts).await,
+        SpaceCommand::TakeVersion { space, document, yes } => {
+            confirm(view::TAKE_VERSION_QUESTION, yes)?;
+            let taken = service.take_space_version(space, document).await?;
+            Output::new(TAKE_VERSION_COMMAND, &taken, view::version_taken(&taken))
+        }
+        SpaceCommand::DropTrust { space, device } => {
+            service.drop_removed_trust(space, device).await?;
+            Output::new(DROP_TRUST_COMMAND, &device.to_hex(), view::trust_dropped(device))
         }
         SpaceCommand::Remove { space, device, member, yes } => {
             remove(&service, space, device, member, yes).await

@@ -4,11 +4,11 @@ use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTrun
 use serde::{Deserialize, Serialize};
 use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use shared_types::preview::{
-    MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
-    PreviewConfigurationDraft, PreviewConfigurationOutcome, PreviewConfigurationSource,
-    PreviewExportOutcome, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
-    PreviewRejection, PreviewRequirement, PreviewUnavailable, resolve_preview_proposal,
-    validate_preview_path,
+    MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PREVIEW_TOOLCHAIN_REGISTRIES,
+    PreviewCapabilities, PreviewCommand, PreviewConfigurationDraft, PreviewConfigurationOutcome,
+    PreviewConfigurationSource, PreviewExportOutcome, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness, PreviewRejection, PreviewRequirement, PreviewUnavailable,
+    resolve_preview_proposal, validate_preview_path,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 
@@ -100,6 +100,8 @@ struct FileProposal {
     readiness: PreviewReadiness,
     capabilities: PreviewCapabilities,
     requirements: Vec<FileRequirement>,
+    #[serde(default)]
+    egress_hosts: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -107,6 +109,17 @@ struct FileProposal {
 struct FileRequirement {
     name: String,
     seed_data: bool,
+}
+
+fn install_hosts(toolchain: &str, named: Vec<String>) -> Vec<String> {
+    PREVIEW_TOOLCHAIN_REGISTRIES
+        .iter()
+        .filter(|(name, _)| *name == toolchain)
+        .flat_map(|(_, hosts)| hosts.iter().map(|host| (*host).to_owned()))
+        .chain(named)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn proposal_from_file(
@@ -121,6 +134,7 @@ fn proposal_from_file(
         schema_version: proposal.schema_version,
         project_root: proposal.project_root,
         image,
+        egress_hosts: install_hosts(&proposal.toolchain, proposal.egress_hosts),
         toolchain: proposal.toolchain,
         install: proposal.install,
         start: proposal.start,
@@ -216,6 +230,7 @@ pub fn export_preview_yaml(proposal: &PreviewProposal) -> Result<String, Preview
                         seed_data: requirement.seed_data,
                     })
                     .collect(),
+                egress_hosts: proposal.egress_hosts.clone(),
             },
         }],
     };
@@ -371,6 +386,7 @@ fn detect_project(
         readiness: PreviewReadiness { port, route: DEFAULT_ROUTE.to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: true },
         requirements: Vec::new(),
+        egress_hosts: install_hosts(toolchain, Vec::new()),
     };
     proposal.validate()?;
     Ok(Some(proposal))

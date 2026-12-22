@@ -6,15 +6,19 @@ use git_engine::{
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, Result};
+use shared_errors::{
+    AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, LocalReviewRefusal, Result,
+};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState,
+    WorktreeDisposition,
 };
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore};
 
 use crate::agent_runs::RunServices;
+use crate::blocking::run_blocking;
 use crate::dashboard_session::DashboardSession;
 use crate::local_review_quality;
 use crate::reads::ReadOperation;
@@ -27,6 +31,7 @@ pub const REVIEW_TARGET_INSTRUCTION: &str = "Review the commits in this range:";
 pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
+const PULL_REQUEST_LOOKUP_OPERATION: &str = "agent_run_pull_request_lookup";
 const PROJECTION_ATTEMPTS: usize = 3;
 const PROJECTION_OPERATION: &str = "author_projection_compare_and_swap";
 const PROJECTION_TABLE: &str = "local_pull_request_projection";
@@ -423,6 +428,89 @@ pub fn author_artifact(repo_path: &str, record: &AgentRunRecord) -> Result<Autho
 
 pub(crate) fn local_pr_id_for_run(run_id: shared_types::agent_runtime::AgentRunId) -> String {
     format!("{LOCAL_PR_ID_PREFIX}{run_id}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestRef {
+    Local(String),
+    Head(String),
+}
+
+pub fn authored_pull_request(record: &AgentRunRecord) -> Result<Option<String>> {
+    if record.run.kind != RunKind::Author {
+        return Ok(None);
+    }
+    Ok(parse_author_task(&record.task_ref)?.map(|task| match task {
+        AuthorTask::New { id: Some(id), .. } | AuthorTask::Revision { id, .. } => {
+            id.as_str().to_owned()
+        }
+        AuthorTask::New { id: None, .. } => local_pr_id_for_run(record.run.run_id),
+    }))
+}
+
+fn pull_request_ids(repo_path: &str, pull_request: PullRequestRef) -> Result<Vec<String>> {
+    let head = match pull_request {
+        PullRequestRef::Local(id) => return Ok(vec![id]),
+        PullRequestRef::Head(head) => head,
+    };
+    match git_engine::list_local_pull_requests(repo_path)? {
+        git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records
+            .into_iter()
+            .filter(|record| record.head_oid == head)
+            .map(|record| record.id.as_str().to_owned())
+            .collect()),
+        git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
+            Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&refusal) })
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestRunsStamp {
+    repository_id: String,
+    pull_requests: Vec<String>,
+    run_clock: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PullRequestRuns {
+    pub runs: Vec<AgentRun>,
+    pub unreadable: usize,
+    pub stamp: PullRequestRunsStamp,
+}
+
+pub async fn runs_behind_pull_request(
+    store: &SqlStore,
+    repo_path: String,
+    pull_request: PullRequestRef,
+    known: Option<PullRequestRunsStamp>,
+) -> Result<Option<PullRequestRuns>> {
+    let (repository_id, pull_requests) = run_blocking(PULL_REQUEST_LOOKUP_OPERATION, move || {
+        let repository_id = git_engine::repository_identity(&repo_path)?
+            .to_str()
+            .map(str::to_owned)
+            .ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
+        Ok((repository_id, pull_request_ids(&repo_path, pull_request)?))
+    })
+    .await?;
+    let run_clock = store.agent_run_event_clock().await?;
+    let stamp = PullRequestRunsStamp { repository_id, pull_requests, run_clock };
+    if known.as_ref() == Some(&stamp) {
+        return Ok(None);
+    }
+    let mut runs = Vec::new();
+    let mut unreadable = 0;
+    if !stamp.pull_requests.is_empty() {
+        for record in store.agent_run_records(stamp.repository_id.clone()).await? {
+            match record.and_then(|record| Ok((authored_pull_request(&record)?, record.run))) {
+                Ok((Some(id), run)) if stamp.pull_requests.contains(&id) => runs.push(run),
+                Ok(_) => {}
+                Err(_) => unreadable += 1,
+            }
+        }
+    }
+    runs.sort_by_key(|run| std::cmp::Reverse(run.created_at_ms));
+    Ok(Some(PullRequestRuns { runs, unreadable, stamp }))
 }
 
 pub async fn publish_author_run(

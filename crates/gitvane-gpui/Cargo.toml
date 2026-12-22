@@ -12,7 +12,7 @@ test = false
 
 [features]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
-qa-bridge = ["gpui/test-support", "dep:serde"]
+qa-bridge = ["gpui/test-support"]
 
 [[bin]]
 name = "gitvane-gpui"
@@ -29,6 +29,7 @@ path = "tests/qa_bridge_protocol.rs"
 required-features = ["qa-bridge"]
 
 [dependencies]
+base64 = { workspace = true }
 image = { workspace = true }
 chrono = { workspace = true }
 git-engine = { workspace = true }
@@ -38,9 +39,10 @@ gpui-base = { workspace = true }
 gpui-component = { workspace = true }
 gpui-kit-assets = { workspace = true }
 gpui_platform = { workspace = true }
+jiff = { workspace = true }
 providers = { workspace = true }
 review-analysis = { workspace = true }
-serde = { workspace = true, optional = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

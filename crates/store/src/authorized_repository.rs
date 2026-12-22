@@ -92,14 +92,13 @@ fn write_grant(
                 ));
             }
             let mut writes = WriteSet::new();
-            durable_blob::put_versioned(
+            durable_blob::put(
                 &mut writes,
                 &AUTHORIZED_REPOSITORIES,
                 &key,
                 &identity,
                 &value,
                 AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
-                existing,
             )?;
             Ok((writes, ()))
         })
@@ -158,15 +157,14 @@ pub fn rekey_authorized_repository(
                 grant.identity = identity.clone();
                 let value = encode_grant(&grant)?;
                 let mut writes = WriteSet::new();
-                writes.delete_if(&AUTHORIZED_REPOSITORIES, &old_key, old.version)?;
-                durable_blob::put_versioned(
+                writes.delete(&AUTHORIZED_REPOSITORIES, &old_key)?;
+                durable_blob::put(
                     &mut writes,
                     &AUTHORIZED_REPOSITORIES,
                     &new_key,
                     &identity,
                     &value,
                     AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
-                    RecordVersion::ABSENT,
                 )?;
                 Ok((writes, ()))
             })

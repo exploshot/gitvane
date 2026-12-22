@@ -109,8 +109,8 @@ pub fn flow_step_inspector(
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let runs_agents = node.kind == FlowNodeType::AgentsRun;
-    let provider = match node.settings.provider.clone() {
-        Some(provider) => SharedString::from(provider),
+    let provider = match node.settings.provider.as_deref() {
+        Some(provider) => SharedString::from(copy::flow_agent_label(provider).to_owned()),
         None => SharedString::from(copy::FLOW_INSPECTOR_PROVIDER_NONE),
     };
     let provider_row = runs_agents.then(|| {

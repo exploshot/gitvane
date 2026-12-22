@@ -6,9 +6,7 @@ use shared_types::provider::{
 use url::Url;
 
 use crate::SqlStore;
-use crate::engine::{
-    PROVIDER_PROFILE_GENERATION, PROVIDER_PROFILES, RecordKey, RecordVersion, Snapshot, WriteSet,
-};
+use crate::engine::{PROVIDER_PROFILES, RecordKey, RecordVersion, Snapshot, WriteSet};
 use crate::error::{store_err, store_failure};
 
 pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 2;
@@ -59,10 +57,7 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
             "provider profile account identity is invalid",
         ));
     }
-    let kind = match account.kind {
-        ProviderKind::GitHub => "github",
-        ProviderKind::GitLab => "gitlab",
-    };
+    let kind = account.kind.label();
     if account.connection_id != format!("{kind}|{api}|{}", account.account_id) {
         return Err(store_failure(
             VALIDATION_OPERATION,
@@ -79,6 +74,13 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
     }
     if let Some(record) = &profile.oauth {
         validate_grant_record(record)?;
+        let mismatch = || {
+            store_failure(
+                VALIDATION_OPERATION,
+                PROFILE_SUBJECT,
+                "provider OAuth profile does not match its cloud origin, authentication or grant",
+            )
+        };
         let (expected_api, expected_web, grant) = match account.kind {
             ProviderKind::GitHub => (
                 "https://api.github.com:443",
@@ -90,6 +92,7 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
                 "https://gitlab.com:443",
                 ProviderOAuthGrant::AuthorizationCodePkce,
             ),
+            ProviderKind::Forgejo => return Err(mismatch()),
         };
         if profile.token_kind != ProviderTokenKind::OAuth
             || account.deployment != ProviderDeployment::Cloud
@@ -98,11 +101,7 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
                 != canonical_origin(expected_web, false)?
             || record.grant != grant
         {
-            return Err(store_failure(
-                VALIDATION_OPERATION,
-                PROFILE_SUBJECT,
-                "provider OAuth profile does not match its cloud origin, authentication or grant",
-            ));
+            return Err(mismatch());
         }
     }
     Ok(())
@@ -307,10 +306,6 @@ pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Resu
     store.durable().commit_optimistic(|snapshot| {
         let version = admitted_version(snapshot, &key)?;
         let mut writes = WriteSet::new();
-        if version == RecordVersion::ABSENT {
-            let generation = snapshot.version(&PROVIDER_PROFILE_GENERATION, &RecordKey::new())?;
-            writes.put_if(&PROVIDER_PROFILE_GENERATION, &RecordKey::new(), generation, &())?;
-        }
         writes.put_if(&PROVIDER_PROFILES, &key, version, &stored)?;
         Ok((writes, ()))
     })

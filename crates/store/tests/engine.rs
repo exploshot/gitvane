@@ -6,8 +6,8 @@ use std::{
 };
 use store::engine::{
     ADVISORY_REJECTED, AGENT_LOG, COMMIT_COUNTER, CommitLimits, DEFAULT_COMMIT_LIMITS,
-    DurabilityClass, Engine, Keyspace, LEASE_LEDGER, REGISTERED_PREFIXES, RecordKey, RecordVersion,
-    STACK_PLAN_TITLES, WriteSet, prefix_collisions,
+    DurabilityClass, Engine, Keyspace, LEASE_LEDGER, PINNED_REPOSITORIES, REGISTERED_PREFIXES,
+    RecordKey, RecordVersion, STACK_PLAN_TITLES, WriteSet, prefix_collisions,
 };
 
 const ENGINE_FILE: &str = "engine.redb";
@@ -264,4 +264,50 @@ fn registered_keyspaces_have_disjoint_prefixes() {
         assert!(REGISTERED_PREFIXES.contains(&keyspace), "{} is not registered", keyspace.name);
     }
     assert_eq!(prefix_collisions(REGISTERED_PREFIXES), Vec::new());
+}
+
+#[test]
+fn an_optimistic_write_never_overwrites_what_another_writer_changed_after_its_reads() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let engine = open(&directory, DEFAULT_COMMIT_LIMITS);
+    let list = RecordKey::new().text("list");
+    let summary = RecordKey::new().text("summary");
+    let members = RecordKey::new().text("member");
+    let entry = |name: &str| members.clone().text(name);
+    put(&engine, &STACK_PLAN_TITLES, &list, "a");
+    put(&engine, &STACK_PLAN_TITLES, &entry("a"), "a");
+    let foreign_writes: [&dyn Fn(); 3] = [
+        &|| {
+            put(&engine, &STACK_PLAN_TITLES, &list, "ab");
+        },
+        &|| {
+            put(&engine, &STACK_PLAN_TITLES, &entry("b"), "b");
+        },
+        &|| {
+            put(&engine, &PINNED_REPOSITORIES, &list, "unrelated");
+        },
+    ];
+    let mut attempts = 0;
+
+    engine
+        .commit_optimistic(|snapshot| {
+            let stored = snapshot.get(&STACK_PLAN_TITLES, &list)?.expect("stored list").value;
+            let population = snapshot.keys_in_prefix(&STACK_PLAN_TITLES, &members)?.len();
+            if let Some(write) = foreign_writes.get(attempts) {
+                write();
+            }
+            attempts += 1;
+            let mut writes = WriteSet::new();
+            writes.put(&STACK_PLAN_TITLES, &list, &format!("{stored}c"))?;
+            writes.put(&STACK_PLAN_TITLES, &summary, &population.to_string())?;
+            Ok((writes, ()))
+        })
+        .expect("optimistic commit");
+
+    let snapshot = engine.snapshot().expect("snapshot");
+    let value =
+        |key: &RecordKey| snapshot.get(&STACK_PLAN_TITLES, key).expect("get").unwrap().value;
+    assert_eq!(value(&list), "abc");
+    assert_eq!(value(&summary), "2");
+    assert_eq!(attempts, foreign_writes.len(), "an unrelated write must not cause a retry");
 }

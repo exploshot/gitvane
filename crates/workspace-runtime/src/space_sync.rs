@@ -7,13 +7,15 @@ use store::SpaceHash;
 use team_docs::{SpaceId, refuse};
 
 use crate::multiplan::now_ms;
+use crate::space_compaction::compact;
 use crate::space_log::SpaceLog;
 use crate::space_programmes::{local_programmes, state_programmes};
-use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
+use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica, TakenVersion};
 
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_ENTRIES: usize = 100;
 const MAX_LISTED_ENTRIES: usize = 1 << 20;
+const MAX_LISTINGS: usize = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +25,8 @@ pub struct PublishOutcome {
     pub held: Vec<String>,
     pub facts_wait: bool,
     pub unread: BTreeSet<String>,
+    pub oversized: BTreeSet<String>,
+    pub replaced: usize,
 }
 
 fn malformed() -> Error {
@@ -36,7 +40,38 @@ pub async fn pull(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<
 
 pub async fn publish(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<PublishOutcome> {
     let mut outcome = send(replica, log, false).await?;
+    outcome.replaced = compact(replica, log, false).await?;
     outcome.pulled = replica.run(|open| open.finish()).await?;
+    Ok(outcome)
+}
+
+pub async fn take_space_version(
+    replica: &mut SpaceReplica,
+    log: &mut dyn SpaceLog,
+    document: String,
+) -> Result<TakenVersion> {
+    drain(replica, log).await?;
+    let space = replica.space();
+    let store = replica.store()?;
+    let _puller = store.lock_space(space.as_bytes()).await?;
+    replica.run(|open| open.position()).await?;
+    let name = document.clone();
+    let listed = replica.run(move |open| open.version_entries(&name)).await?;
+    let mut read = Vec::with_capacity(listed.len());
+    for (_, hash) in listed {
+        read.push((hash, log.get(space, hash).await?));
+    }
+    replica.run(move |open| open.take_version(&document, read)).await
+}
+
+pub async fn make_room(
+    replica: &mut SpaceReplica,
+    log: &mut dyn SpaceLog,
+) -> Result<PublishOutcome> {
+    drain(replica, log).await?;
+    let replaced = compact(replica, log, true).await?;
+    let mut outcome = publish(replica, log).await?;
+    outcome.replaced += replaced;
     Ok(outcome)
 }
 
@@ -55,6 +90,7 @@ pub(crate) async fn send(
         outcome.held = stated.held;
         outcome.facts_wait = stated.facts_wait;
         outcome.unread = stated.unread;
+        outcome.oversized = stated.oversized;
     }
     for document in replica.run(|open| open.owned_documents()).await? {
         let name = document.name();
@@ -79,52 +115,38 @@ pub(crate) async fn drain(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) ->
     let space = replica.space();
     let store = replica.store()?;
     let _puller = store.lock_space(space.as_bytes()).await?;
-    if !advance(replica, log).await? {
-        restore(replica, log).await?;
+    for _ in 0..MAX_LISTINGS {
         if !advance(replica, log).await? {
-            return Err(malformed());
+            restore(replica, log).await?;
+        } else if !replica.run(|open| open.must_list_again()).await? {
+            return replica.run(|open| open.count_unsaved()).await;
         }
     }
-    Ok(())
+    Err(malformed())
+}
+
+pub(crate) async fn list_again(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<()> {
+    replica
+        .run(|open| {
+            open.doubt_list();
+            Ok(())
+        })
+        .await?;
+    drain(replica, log).await
 }
 
 async fn advance(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<bool> {
-    let space = replica.space();
-    let (cursor, held) = replica.run(|open| open.position()).await?;
-    let mut tail = list_log(space, log, cursor.saturating_sub(1)).await?;
-    if cursor > 0 {
-        if held.is_none_or(|hash| tail.first() != Some(&(cursor, hash))) {
-            return Ok(false);
-        }
-        tail.remove(0);
-    }
-    read(replica, log, cursor, &tail).await?;
-    if !retry_due(replica, log).await? {
-        return Ok(false);
-    }
-    if !replica.run(|open| open.waits_for_missing()).await? {
-        return Ok(true);
-    }
-    let listed = list_log(space, log, 0).await?;
-    let Some(absent) = replica.run(move |open| open.absent(listed)).await? else {
+    let (after, mut cursor) = replica.run(|open| open.position()).await?;
+    let listed = list_log(replica.space(), log, after).await?;
+    let Some(tail) = replica.run(move |open| open.unread((after, cursor), listed)).await? else {
         return Ok(false);
     };
-    read(replica, log, 0, &absent).await?;
-    retry_due(replica, log).await
-}
-
-async fn read(
-    replica: &mut SpaceReplica,
-    log: &mut dyn SpaceLog,
-    mut after: u64,
-    listed: &[(u64, SpaceHash)],
-) -> Result<()> {
-    for part in listed.chunks(BATCH_ENTRIES) {
+    for part in tail.chunks(BATCH_ENTRIES) {
         let entries = part.to_vec();
         let known = replica.run(move |open| open.known(&entries)).await?;
-        after = take(replica, log, after, part, &known).await?;
+        cursor = take(replica, log, cursor, part, &known).await?;
     }
-    Ok(())
+    retry_due(replica, log).await
 }
 
 async fn retry_due(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<bool> {
@@ -212,6 +234,7 @@ async fn restore(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<(
     let mut listed = list_log(space, log, 0).await?;
     let present: BTreeSet<SpaceHash> = listed.iter().map(|(_, hash)| *hash).collect();
     let missing = replica.run(move |open| open.missing_records(&present)).await?;
+    let lost = !missing.records.is_empty();
     for record in missing.records {
         let (seq, hash) = append_record(space, log, &record, missing.claim).await?;
         if listed.last().is_some_and(|(last, _)| seq <= *last) {
@@ -219,5 +242,5 @@ async fn restore(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<(
         }
         listed.push((seq, hash));
     }
-    replica.run(move |open| open.rewind(&listed)).await
+    replica.run(move |open| open.rewind(&listed, lost)).await
 }

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
-use crate::engine::{Keyspace, RecordKey, RecordVersion, Snapshot, WriteSet};
+use crate::engine::{Keyspace, RecordKey, Snapshot, WriteSet};
 use crate::error::store_failure;
 use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 
@@ -174,23 +174,4 @@ pub(crate) fn put_plain(
     payload: &[u8],
 ) -> Result<()> {
     put(writes, keyspace, &plain_key(key), key, payload, DURABLE_RECORD_BUDGET_BYTES)
-}
-
-pub(crate) fn put_versioned(
-    writes: &mut WriteSet,
-    keyspace: &BlobKeyspace,
-    record_key: &RecordKey,
-    key: &str,
-    payload: &[u8],
-    payload_budget: usize,
-    expected: RecordVersion,
-) -> Result<()> {
-    check_key(keyspace, key, DURABLE_RECORD_BUDGET_BYTES)?;
-    check_payload(keyspace, payload, payload_budget)?;
-    writes.put_if(
-        keyspace,
-        record_key,
-        expected,
-        &DurableBlob { key: key.to_owned(), payload: payload.to_vec() },
-    )
 }

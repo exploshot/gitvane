@@ -106,15 +106,26 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
 fn fix_body(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Vec<AnyElement> {
     match &fix.plan {
         Some(plan) => vec![bump_plan(plan, fix.busy, on_action).into_any_element()],
-        None => vec![
-            button(
-                ButtonKind::Secondary,
-                dependencies_part_id(DEPENDENCIES_PART_FIX, "plan"),
-                copy::DEPENDENCY_FIX_PLAN,
-                press_if(!fix.busy, action_click(on_action, DependencyAction::PlanBump)),
-            )
-            .into_any_element(),
-        ],
+        None => {
+            let plan = |part: &'static str, label: &'static str, action| {
+                button(
+                    ButtonKind::Secondary,
+                    dependencies_part_id(DEPENDENCIES_PART_FIX, part),
+                    label,
+                    press_if(!fix.busy, action_click(on_action, action)),
+                )
+                .into_any_element()
+            };
+            let latest = plan("plan", copy::DEPENDENCY_FIX_PLAN, DependencyAction::PlanBump);
+            let wanted = fix.wanted_offered.then(|| {
+                plan(
+                    "plan-wanted",
+                    copy::DEPENDENCY_FIX_PLAN_WANTED,
+                    DependencyAction::PlanWantedBump,
+                )
+            });
+            std::iter::once(latest).chain(wanted).collect()
+        }
     }
 }
 

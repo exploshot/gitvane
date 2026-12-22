@@ -326,6 +326,8 @@ fn commit_after_switch(push: bool, fail: bool) {
     mounted.cx.simulate_input("commit from A");
     mounted.redraw();
     if push {
+        mounted.messages.update(mounted.cx, |messages, cx| messages.clear(cx));
+        mounted.redraw();
         mounted.click(element_ids::COMPOSER_OPTIONS_ID);
         mounted.click(element_ids::COMPOSER_PUSH_AFTER_ID);
     }

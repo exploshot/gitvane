@@ -232,10 +232,14 @@ impl Mounted<'_> {
     }
 
     fn history_failures(&mut self) -> Vec<String> {
+        self.failures(HISTORY_LOAD_FAILED)
+    }
+
+    fn failures(&mut self, summary: &str) -> Vec<String> {
         let entries = self.messages.read_with(&*self.cx, |messages, _| messages.entries().to_vec());
         entries
             .into_iter()
-            .filter(|entry| entry.summary.as_ref() == HISTORY_LOAD_FAILED)
+            .filter(|entry| entry.summary.as_ref() == summary)
             .map(|entry| format!("{:?}", entry.detail))
             .collect()
     }

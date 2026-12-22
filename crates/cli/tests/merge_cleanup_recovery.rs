@@ -32,7 +32,9 @@ const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after 
 const SUBMODULE_BRANCH: &str = "submodule-topic";
 const DIRTY_REASON: &str = "contains modified or untracked files";
 const UNPUSHED_BRANCH: &str = "unpushed-work";
+const NESTED_WORKTREE: &str = "submodule-worktree";
 const SUBMODULE_PATH: &str = "vendor-sub";
+const SUBMODULE_ORIGIN: &str = "submodule-origin";
 const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 const ALLOW_FILE_PROTOCOL: [&str; 2] = ["-c", "protocol.file.allow=always"];
 const EXCLUDE_FILE: &str = "info/exclude";
@@ -250,8 +252,10 @@ fn git_in(directory: &Path, arguments: &[&str]) {
 }
 
 fn submodule_worktree(fixture: &common::Fixture) -> PathBuf {
+    let origin = fixture.temp.path().canonicalize().unwrap().join(SUBMODULE_ORIGIN);
     let remote = common::repository();
-    git_in(&fixture.path, &["submodule", "add", remote.path.to_str().unwrap(), SUBMODULE_PATH]);
+    std::fs::rename(&remote.path, &origin).unwrap();
+    git_in(&fixture.path, &["submodule", "add", origin.to_str().unwrap(), SUBMODULE_PATH]);
     git_in(&fixture.path, &["commit", "-m", "record submodule"]);
     create_contained_branch(fixture, SUBMODULE_BRANCH);
     let worktree = add_worktree(fixture, SUBMODULE_BRANCH);
@@ -263,6 +267,20 @@ fn submodule_worktree(fixture: &common::Fixture) -> PathBuf {
 
 fn hygiene_cleanup(fixture: &common::Fixture) -> Value {
     json(fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"])
+}
+
+#[test]
+fn worktree_remove_takes_the_initialised_submodule_and_its_git_directory_along() {
+    let fixture = common::repository();
+    let worktree = submodule_worktree(&fixture);
+    let modules = fixture.repo.path().join(ADMIN_DIRECTORY).join(SUBMODULE_BRANCH).join("modules");
+    assert!(modules.join(SUBMODULE_PATH).is_dir());
+    let reply = json(&fixture, &fixture.path, &["worktree", "remove", worktree.to_str().unwrap()]);
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!worktree.exists());
+    assert!(!modules.exists());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+    assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
 }
 
 #[test]
@@ -281,12 +299,35 @@ fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() 
 
 #[test]
 fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_branch() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        git_in(submodule, &["switch", "-c", UNPUSHED_BRANCH]);
+        git_in(submodule, &["commit", "--allow-empty", "-m", "unpushed"]);
+        git_in(submodule, &["switch", "--detach", "HEAD~1"]);
+    });
+}
+
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_a_stash() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        std::fs::write(submodule.join(IGNORED_FILE), IGNORED_BYTES).unwrap();
+        git_in(submodule, &["stash", "push", "--include-untracked"]);
+        assert!(!submodule.join(IGNORED_FILE).exists());
+    });
+}
+
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_worktree_holds_a_detached_commit() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        let nested = submodule.ancestors().nth(2).unwrap().join(NESTED_WORKTREE);
+        git_in(submodule, &["worktree", "add", "--detach", nested.to_str().unwrap()]);
+        git_in(&nested, &["commit", "--allow-empty", "-m", "unpushed"]);
+    });
+}
+
+fn assert_cleanup_keeps_submodule_work(leave_work: fn(&Path)) {
     let fixture = common::repository();
     let worktree = submodule_worktree(&fixture);
-    let submodule = worktree.join(SUBMODULE_PATH);
-    git_in(&submodule, &["switch", "-c", UNPUSHED_BRANCH]);
-    git_in(&submodule, &["commit", "--allow-empty", "-m", "unpushed"]);
-    git_in(&submodule, &["switch", "--detach", "HEAD~1"]);
+    leave_work(&worktree.join(SUBMODULE_PATH));
     let population = fixture.repo.worktrees().unwrap().len();
     let reply = hygiene_cleanup(&fixture);
     let refused: Vec<_> = reply["result"]["skipped"]

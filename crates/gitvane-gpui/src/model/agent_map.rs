@@ -157,7 +157,7 @@ impl AgentMapSession {
                             row.worktree.branch_name.as_ref(),
                             &row.worktree.path,
                         ),
-                        path: escape_control(&row.worktree.path),
+                        path: escape_control(&copy::home_relative(&row.worktree.path)),
                     })
                     .collect(),
             ),

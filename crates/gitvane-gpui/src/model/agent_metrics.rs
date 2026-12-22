@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Days, Local, NaiveDate};
 use shared_errors::{AgentHistoryRejection, Error, Result};
+use shared_types::model_pool_history::{
+    ModelAccountWindow, ModelPoolBinding, ModelPoolObservability,
+};
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::{AgentRun, RunStepState};
 
@@ -11,9 +14,11 @@ use super::agent_runs::{
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use super::insights::{StatTile, StatTone, group_thousands};
 use crate::copy;
+use crate::messages::escape_control;
 use crate::theme;
 
 const PERCENT_FULL: u64 = 100;
+const LIST_SEPARATOR: &str = ", ";
 const MIDNIGHT_GAP_HOURS: u32 = 1;
 
 pub const TILE_LABELS: [&str; 4] = [
@@ -178,13 +183,58 @@ fn isolation(runs: &[AgentRun]) -> Vec<ShareRow> {
         .collect()
 }
 
+fn binding_text(binding: &ModelPoolBinding) -> String {
+    let limited = binding.limit_signal.as_ref().map(|_| copy::AGENT_MODEL_POOL_LIMITED);
+    [Some(binding.account_id.as_str()), binding.model.as_deref(), limited]
+        .into_iter()
+        .flatten()
+        .map(escape_control)
+        .collect::<Vec<_>>()
+        .join(LIST_SEPARATOR)
+}
+
+fn account_text(account: &ModelAccountWindow) -> String {
+    let limits = [
+        account.rate_failures,
+        account.spend_cap_failures,
+        account.quota_failures,
+        account.unknown_failures,
+    ]
+    .into_iter()
+    .fold(0, u32::saturating_add);
+    copy::agent_model_pool_window(
+        &escape_control(account.account_id.as_str()),
+        account.lease_count,
+        limits,
+    )
+}
+
+fn pool_facts(pool: &ModelPoolObservability) -> Vec<(&'static str, String)> {
+    let ModelPoolObservability::Available { bindings, accounts, capacity } = pool else {
+        return Vec::new();
+    };
+    let used = |account: &&ModelAccountWindow| {
+        bindings.iter().any(|binding| binding.account_id == account.account_id)
+    };
+    let latest = capacity
+        .iter()
+        .max_by_key(|sample| sample.observed_at_ms)
+        .map(|sample| copy::agent_model_pool_capacity(sample.eligible_slots, sample.cooling_slots));
+    let bound = bindings.iter().map(|row| (copy::AGENT_MODEL_POOL_USED, binding_text(row)));
+    let windows = accounts
+        .iter()
+        .filter(used)
+        .map(|account| (copy::AGENT_MODEL_POOL_WINDOW, account_text(account)));
+    bound.chain(windows).chain(latest.map(|text| (copy::AGENT_MODEL_POOL_CAPACITY, text))).collect()
+}
+
 fn inspection(model: &AgentRunsModel) -> Option<RunInspection> {
     let detail = model.selected_detail()?;
     let run = &detail.run;
     let succeeded = detail.steps.iter().filter(|step| step.state == RunStepState::Succeeded);
     let bytes: u64 = detail.artifacts.iter().map(|artifact| artifact.size_bytes).sum();
     let span = run.updated_at_ms.saturating_sub(run.created_at_ms).max(0);
-    let facts = vec![
+    let mut facts = vec![
         (copy::AGENT_METRICS_LIFECYCLE, run_state_label(run.state).to_owned()),
         (copy::AGENT_RUNS_STEPS_TITLE, detail.steps.len().to_string()),
         (copy::AGENT_METRICS_STEPS_SUCCEEDED, succeeded.count().to_string()),
@@ -192,6 +242,7 @@ fn inspection(model: &AgentRunsModel) -> Option<RunInspection> {
         (copy::AGENT_METRICS_ARTIFACT_BYTES, group_thousands(bytes)),
         (copy::AGENT_METRICS_SPAN, elapsed_label(span / MILLIS_PER_SECOND)),
     ];
+    facts.extend(model.selected_model_pool().into_iter().flat_map(pool_facts));
     Some(RunInspection { title: run_title(run), facts, partial: model.history_notices() })
 }
 

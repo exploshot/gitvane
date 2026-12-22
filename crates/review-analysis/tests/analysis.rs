@@ -226,6 +226,22 @@ fn small_text_pr_builds_real_old_and_new_anchors() {
 }
 
 #[test]
+fn an_unreadable_rust_import_is_named_and_never_fails_the_review() {
+    let cases = [
+        ("pub fn f<'a>() -> impl Sized + use<'a> {\n    value();\n}\n", false),
+        ("use broken::{;\n", true),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (head, named) in cases {
+        let fixture = source_fixture("src/lib.rs", "pub fn old() {}\n", head);
+        let (analysis, _) =
+            analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+                .expect("analyze fixture");
+        assert_eq!(analysis.summary.contains("src/lib.rs"), named);
+    }
+}
+
+#[test]
 fn blank_line_changes_inside_python_triple_strings_are_runtime_changes() {
     let fixture = source_fixture(
         "src/docstring.py",

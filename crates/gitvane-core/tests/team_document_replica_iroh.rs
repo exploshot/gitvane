@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
-use gitvane_core::team_document_endpoint::PeerDocumentReplica;
+use gitvane_core::team_document_endpoint::{PeerDocumentReplica, choose_team_relay};
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
@@ -18,6 +18,7 @@ use shared_types::multiplan::MultiplanSize;
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
+use shared_types::{PresenceSettings, TeamRelay};
 use store::{
     CredentialReference, DocumentHolding, ForeignOwner, LocalDirectoryPath, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment,
@@ -36,6 +37,9 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::team_document_sync::document_repository;
+use workspace_runtime::team_identity::{
+    create_graph_document, list_changes, rebind_documents, rebind_plan,
+};
 
 const DOCUMENT: &str = "multiplan-replica-e2e";
 const THREAD_DOCUMENT: &str = "pr-threads-replica-e2e";
@@ -555,6 +559,58 @@ fn a_programme_document_syncs_only_from_the_repository_that_holds_it() {
     assert_eq!(store::team_document_repository(&store, DOCUMENT).unwrap(), Some(owner));
 }
 
+#[test]
+fn documents_leave_a_repository_only_after_the_user_was_told_which_checkouts_are_unreachable() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let store = store::open_peer_sql_store(&base.join("data")).unwrap();
+    let vault = MemoryVault::default();
+    let scope = RepositoryScope::default();
+    let [first, second] = ["first", "second"].map(|name| {
+        let path = base.join(name);
+        git2::Repository::init(&path).unwrap();
+        let identity = repository_identity_from_directory(&path).unwrap();
+        scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+        (scope.admit(&path).unwrap(), path)
+    });
+    create_graph_document(&store, &vault, &first.0, DOCUMENT).unwrap();
+    let holder = store::team_document_repository(&store, DOCUMENT).unwrap();
+
+    let ungranted = rebind_plan(&store, &second.0, DOCUMENT).unwrap().unwrap();
+    assert!(ungranted.unreachable.is_empty());
+    assert_eq!((ungranted.documents, ungranted.trusted_devices), (1, 1));
+    assert_eq!(store::team_document_repository(&store, DOCUMENT).unwrap(), holder);
+
+    let path = first.1.to_str().unwrap();
+    let identity = repository_identity_from_directory(&first.1).unwrap();
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Cli,
+        identity.as_str(),
+        path,
+    )
+    .unwrap();
+    for refused in [
+        rebind_plan(&store, &second.0, DOCUMENT).err(),
+        rebind_documents(&store, &second.0, &ungranted).err(),
+    ] {
+        assert!(matches!(
+            refused,
+            Some(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere })
+        ));
+    }
+
+    std::fs::remove_dir_all(&first.1).unwrap();
+    let plan = rebind_plan(&store, &second.0, DOCUMENT).unwrap().unwrap();
+    assert_eq!(plan.unreachable, [path]);
+    let rebound = rebind_documents(&store, &second.0, &plan).unwrap();
+
+    assert_eq!(rebound.documents, [DOCUMENT]);
+    assert!(rebound.contested.is_empty());
+    assert!(rebind_plan(&store, &second.0, DOCUMENT).unwrap().is_none());
+    assert_eq!(list_changes(&store, DOCUMENT).unwrap().len(), 1);
+}
+
 struct StoredReview {
     _root: tempfile::TempDir,
     data_dir: PathBuf,
@@ -606,5 +662,25 @@ async fn taking_over_a_contested_document_clears_the_mark_and_syncs_again() {
     assert_eq!(
         store::team_document_holding(&store, &review.document, &review.scope).unwrap(),
         DocumentHolding::Held
+    );
+}
+
+#[test]
+fn the_relay_follows_the_override_then_the_setting() {
+    let account = || Ok(Some("https://account.example.test".to_owned()));
+    let chosen = |overridden: Option<&str>, relay| {
+        let settings = PresenceSettings {
+            relay,
+            relay_url: "https://own.example.test".to_owned(),
+            ..PresenceSettings::default()
+        };
+        choose_team_relay(overridden.map(str::to_owned), &settings, account).unwrap()
+    };
+    assert_eq!(chosen(None, TeamRelay::Account).as_deref(), Some("https://account.example.test"));
+    assert_eq!(chosen(None, TeamRelay::Own).as_deref(), Some("https://own.example.test"));
+    assert_eq!(chosen(None, TeamRelay::Off), None);
+    assert_eq!(
+        chosen(Some("http://127.0.0.1:3340"), TeamRelay::Off).as_deref(),
+        Some("http://127.0.0.1:3340")
     );
 }

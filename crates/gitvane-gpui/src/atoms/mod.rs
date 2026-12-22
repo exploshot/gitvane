@@ -15,6 +15,7 @@ mod markdown_text;
 mod pressable;
 mod progress_bar;
 mod pull_request_state_icon;
+mod qr_code;
 mod rail_item;
 mod ref_chip;
 mod reveal;
@@ -69,10 +70,11 @@ pub use markdown_text::{OpenMarkdownLink, markdown_text};
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     SharedClickHandler, action_click, control_chrome, focus_ring, named, press, press_if,
-    pressable,
+    pressable, tab_reachable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};
+pub use qr_code::qr_code;
 pub use rail_item::rail_item;
 pub use ref_chip::{ChipColors, ref_chip, ref_glyph, tone_colors};
 pub use reveal::{hover_reveal, reveal_spring};

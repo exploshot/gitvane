@@ -15,7 +15,7 @@ pub const MAX_REVIEW_LOCATOR_DEPTH: usize = 32;
 pub const MAX_REVIEW_LOCATOR_SEGMENT_BYTES: usize = 255;
 pub const MAX_REVIEW_LOGIN_BYTES: usize = 255;
 const MIN_REVIEW_LOCATOR_DEPTH: usize = 2;
-const GITHUB_LOCATOR_DEPTH: usize = 2;
+const FLAT_LOCATOR_DEPTH: usize = 2;
 const GITHUB_TOKEN_USERNAME: &str = "x-access-token";
 const GITLAB_OAUTH_USERNAME: &str = "oauth2";
 const GIT_SUFFIX: &str = ".git";
@@ -106,7 +106,7 @@ fn validated_segments(path: &str, kind: ProviderKind) -> Result<Vec<&str>> {
     }
     let segments: Vec<_> = path.split('/').collect();
     if !(MIN_REVIEW_LOCATOR_DEPTH..=MAX_REVIEW_LOCATOR_DEPTH).contains(&segments.len())
-        || (kind == ProviderKind::GitHub && segments.len() != GITHUB_LOCATOR_DEPTH)
+        || (kind != ProviderKind::GitLab && segments.len() != FLAT_LOCATOR_DEPTH)
         || segments.iter().any(|segment| {
             segment.is_empty()
                 || segment.len() > MAX_REVIEW_LOCATOR_SEGMENT_BYTES
@@ -138,7 +138,7 @@ impl ReviewRepositoryCredentialSource {
         let username = match identity.scope().instance().kind() {
             ProviderKind::GitHub => GITHUB_TOKEN_USERNAME,
             ProviderKind::GitLab if oauth => GITLAB_OAUTH_USERNAME,
-            ProviderKind::GitLab => {
+            ProviderKind::GitLab | ProviderKind::Forgejo => {
                 if login.is_empty()
                     || login.len() > MAX_REVIEW_LOGIN_BYTES
                     || !login.bytes().all(|byte| {

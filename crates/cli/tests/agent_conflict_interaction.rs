@@ -1,6 +1,8 @@
 use crate::common;
 use gitvane_cli::target::Local;
-use gitvane_core::conflict_host::{HostClient, HostServices, start as start_conflict_host};
+use gitvane_core::conflict_host::{
+    HostClient, HostServices, RunHost, start as start_conflict_host,
+};
 use serde_json::Value;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
@@ -16,6 +18,7 @@ use store::AgentRunRecord;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::ReadServices;
 const OPERATION_ID: &str = "missing-operation";
 const BRANCH_NAME: &str = "feature/conflict";
 const RUN_ID: &str = "09090909090909090909090909090909";
@@ -285,7 +288,19 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
         &tokio::runtime::Handle::current(),
         &root,
         Some(resources.clone()),
-        HostServices { store, services, scope, leases, history },
+        HostServices {
+            store,
+            runs: RunHost {
+                running: Box::new({
+                    let services = Arc::clone(&services);
+                    move || Some(Arc::clone(&services))
+                }),
+                start: Box::new(move || Ok(Arc::clone(&services))),
+            },
+            scope,
+            scheduler: GitScheduler::new(Default::default()).unwrap(),
+            reads: ReadServices { history_index: Some(history), ..Default::default() },
+        },
     )
     .unwrap();
     let client = HostClient::discover(root.clone()).await.unwrap().unwrap();

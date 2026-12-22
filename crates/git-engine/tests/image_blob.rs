@@ -109,3 +109,29 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
     assert!(previewed >= SNAPSHOT_FLOOR);
     assert_eq!(previewed, SNAPSHOT_COUNT);
 }
+
+#[test]
+fn changed_excalidraw_file_keeps_its_text_diff_and_reads_as_a_drawing() {
+    let _snapshot_test = isolate_snapshots();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let drawing = directory.path().join("flow.excalidraw");
+    std::fs::write(&drawing, r#"{"type":"excalidraw","elements":[]}"#).expect("drawing");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("flow.excalidraw")).expect("stage drawing");
+    index.write().expect("write index");
+    commit_all(&repo, "initial", None);
+    std::fs::write(&drawing, r#"{"type":"excalidraw","elements":[1]}"#).expect("changed drawing");
+    let path = directory.path().to_str().expect("repository path");
+    let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, "flow.excalidraw")
+        .expect("drawing diff");
+    assert!(!file.binary && !file.hunks.is_empty());
+    for blob in [file.old_blob, file.new_blob] {
+        let oid = blob.expect("blob").oid.expect("object id");
+        let read = git_engine::read_image_blob(path, &oid).expect("preview");
+        assert!(matches!(read, ImageBlobRead::Ready { mime_type, .. }
+            if mime_type == git_engine::EXCALIDRAW_MIME));
+    }
+    assert!(git_engine::is_drawing_path(b"docs/Flow.excalidraw.json"));
+    assert!(!git_engine::is_image_path(b"docs/flow.json"));
+}

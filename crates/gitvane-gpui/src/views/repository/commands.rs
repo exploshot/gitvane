@@ -44,7 +44,7 @@ impl RepositoryView {
 
     fn reload_remotes(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.load_remotes(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_REMOTES, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_REMOTES, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(remotes) => {
                     view.management.set_remotes(remotes.clone());

@@ -204,6 +204,29 @@ fn branch_delete_on_remote_refuses_an_unmerged_branch_and_reports_each_ref() {
 }
 
 #[test]
+fn branch_merged_reports_ancestry_and_exit_status() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, "landed");
+    let ahead = common::commit_on(&fixture.repo, "refs/heads/ahead", &[fixture.head], "ahead");
+    let merged = |arguments: &[&str]| {
+        json_in(&fixture.path, ["branch", "merged", "--into"].iter().chain(arguments))
+    };
+    let (exit, reply) = merged(&["HEAD", "landed", "ahead"]);
+    assert_eq!(exit, 1, "{reply}");
+    let rows = reply["result"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["branchName"], "landed");
+    assert_eq!(rows[0]["merged"], true);
+    assert_eq!(rows[1]["branchName"], "ahead");
+    assert_eq!(rows[1]["merged"], false);
+    let (exit, reply) = merged(&[&ahead.to_string(), "ahead"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"][0]["merged"], true);
+    let (exit, reply) = merged(&["HEAD", "missing-branch"]);
+    assert!(exit > 1, "a failed lookup must not read as not merged: {reply}");
+}
+
+#[test]
 fn branch_delete_removes_a_merged_non_current_branch() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();

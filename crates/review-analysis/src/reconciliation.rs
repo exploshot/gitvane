@@ -43,6 +43,7 @@ pub enum ProviderReviewFileStatus {
 pub enum ProviderReviewCandidateSource {
     GithubPinnedCompare,
     GitlabDiffRefs,
+    ForgejoMergeBase,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -755,6 +756,7 @@ fn candidate_source_tag(value: ProviderReviewCandidateSource) -> &'static str {
     match value {
         ProviderReviewCandidateSource::GithubPinnedCompare => "github-pinned-compare",
         ProviderReviewCandidateSource::GitlabDiffRefs => "gitlab-diff-refs",
+        ProviderReviewCandidateSource::ForgejoMergeBase => "forgejo-merge-base",
     }
 }
 
@@ -762,6 +764,7 @@ fn provider_kind_tag(value: shared_types::provider::ProviderKind) -> &'static st
     match value {
         shared_types::provider::ProviderKind::GitHub => "github",
         shared_types::provider::ProviderKind::GitLab => "gitlab",
+        shared_types::provider::ProviderKind::Forgejo => "forgejo",
     }
 }
 

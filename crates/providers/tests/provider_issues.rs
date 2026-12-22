@@ -13,6 +13,7 @@ fn instance(kind: ProviderKind) -> ProviderInstance {
     let (api, web) = match kind {
         ProviderKind::GitHub => ("https://api.github.com", "https://github.com"),
         ProviderKind::GitLab => ("https://gitlab.com/api/v4", "https://gitlab.com"),
+        ProviderKind::Forgejo => ("https://codeberg.org/api/v1", "https://codeberg.org"),
     };
     ProviderInstance::new(
         kind,

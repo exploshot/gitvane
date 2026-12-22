@@ -1,6 +1,4 @@
-use git2::{
-    Config, ErrorCode, Oid, Repository, RepositoryState, StatusOptions, build::CheckoutBuilder,
-};
+use git2::{Config, ErrorCode, Oid, Repository, StatusOptions, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -8,7 +6,7 @@ use shared_types::{
 };
 
 use crate::{
-    checkout_filters::require_unfiltered_checkout,
+    checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
     git_environment::optional_config,
     merge::{abort_merge, fast_forward_merge, start_merge},
@@ -17,6 +15,7 @@ use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
     repository::git_err,
+    sequence_state::repository_operation_in_progress,
 };
 
 const PULL: &str = "pull";
@@ -249,7 +248,7 @@ fn pull_branch_with_conflict_policy(
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| validation(INVALID_UPSTREAM))?;
     outcome.branch_name = Some(branch_name.to_string());
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
     let Some((remote_name, merge_ref)) = branch_upstream_config(&config, branch_name)? else {
@@ -290,7 +289,7 @@ fn pull_branch_with_conflict_policy(
     if !head_matches(&repo, &branch_ref, previous)? {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
     let has_local_changes = dirty(&repo)?;
@@ -310,19 +309,26 @@ fn pull_branch_with_conflict_policy(
         if !head_matches(&repo, &branch_ref, previous)? {
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
         }
-        if has_local_changes {
-            let mut checkout = CheckoutBuilder::new();
-            checkout.dry_run().update_index(false);
-            match require_unfiltered_checkout(&repo, Some(target.as_object()), None, &checkout)?
-                .checkout_tree(target.as_object(), Some(&mut checkout))
-            {
-                Ok(()) => {}
-                Err(error)
-                    if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>
-                {
+        let filtered = requires_filters(&repo, target.as_object())?;
+        if filtered || has_local_changes {
+            if filtered {
+                if switch_would_overwrite(&repo, previous, target.id(), environment)? {
                     return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
                 }
-                Err(error) => return Err(git_err(PULL, error)),
+            } else {
+                let mut checkout = CheckoutBuilder::new();
+                checkout.dry_run().update_index(false);
+                match require_unfiltered_checkout(&repo, Some(target.as_object()), None, &checkout)?
+                    .checkout_tree(target.as_object(), Some(&mut checkout))
+                {
+                    Ok(()) => {}
+                    Err(error)
+                        if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>
+                    {
+                        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+                    }
+                    Err(error) => return Err(git_err(PULL, error)),
+                }
             }
             if !fast_forward_merge(repo_path, &branch_ref, previous, target.id(), environment)? {
                 return Ok(refused(outcome, PullRefusalReason::HeadChanged));

@@ -3,26 +3,28 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Subcommand, ValueEnum};
+use gitvane_core::agent_run_egress::install_gateways;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::preview::{
-    PREVIEW_DEFAULT_MEMORY_BYTES, PreviewComparison, PreviewComparisonIdentityOutcome,
-    PreviewComparisonOutcome, PreviewComparisonSide, PreviewConfigurationOutcome,
-    PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewMappingOutcome, PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase,
-    PreviewProposalLayer, PreviewRouteAvailability, PreviewRouteReport, PreviewRouteSession,
-    PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome,
-    PreviewStartOutcome, PreviewTeardownReport, PreviewTeardownSession, PreviewUnavailable,
-    StartPreviewRequest, validate_preview_route,
+    PreviewApproval, PreviewComparison, PreviewComparisonIdentityOutcome, PreviewComparisonOutcome,
+    PreviewComparisonSide, PreviewConfigurationOutcome, PreviewExportOutcome, PreviewIdentity,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewMappingOutcome,
+    PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase, PreviewProposalLayer,
+    PreviewRouteAvailability, PreviewRouteReport, PreviewRouteSession, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartOutcome,
+    PreviewTeardownReport, PreviewTeardownSession, PreviewUnavailable, StartPreviewRequest,
+    validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
-    PREVIEW_LIVENESS_UNKNOWN, PreviewService, active_preview_session_count, cleanup_pending,
+    PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PREVIEW_LIVENESS_UNKNOWN, PreviewService,
+    active_preview_session_count, cleanup_pending, comparison_session_capacity,
 };
-use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::preview_adapter::existing_source_paths;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -58,15 +60,7 @@ const ENDPOINT: &str = "preview.endpoint";
 const COMPARE: &str = "preview.compare";
 const ROUTE: &str = "preview.route";
 const INVALID_ROUTE: &str = "invalid preview route";
-const PREVIEW_COMPARISON_CONCURRENT_SESSIONS: usize = 2;
-const PREVIEW_COMPARISON_ON_DEMAND_SESSIONS: usize = 1;
-const PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR: u64 = 4;
-#[cfg(target_os = "linux")]
-const PREVIEW_MEMORY_KIB_BYTES: u64 = 1024;
-#[cfg(target_os = "linux")]
-const LINUX_AVAILABLE_MEMORY_LABEL: &str = "MemAvailable:";
-#[cfg(target_os = "linux")]
-const LINUX_MEMORY_INFORMATION: &str = "/proc/meminfo";
+const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts outside the known registries need their own approval (--hosts), because code from the pull request could send your source code there: ";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const COMPARE_TEARDOWN_FAILED: &str = "preview comparison teardown failed";
@@ -194,42 +188,6 @@ pub fn stop_owned_comparison_sessions(
     }
 }
 
-fn comparison_session_capacity() -> Result<usize, Error> {
-    #[cfg(target_os = "macos")]
-    let memory = Some(agents::microvm::host::memory_bytes()?);
-    #[cfg(not(target_os = "macos"))]
-    let memory = available_preview_memory_bytes();
-    Ok(comparison_capacity_for_memory(memory))
-}
-
-pub fn comparison_capacity_for_memory(memory: Option<u64>) -> usize {
-    let required = PREVIEW_DEFAULT_MEMORY_BYTES
-        .saturating_mul(PREVIEW_COMPARISON_CONCURRENT_SESSIONS as u64)
-        .saturating_mul(PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR);
-    if memory.is_some_and(|bytes| bytes >= required) {
-        PREVIEW_COMPARISON_CONCURRENT_SESSIONS
-    } else {
-        PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn available_preview_memory_bytes() -> Option<u64> {
-    std::fs::read_to_string(LINUX_MEMORY_INFORMATION)
-        .ok()?
-        .lines()
-        .find_map(|line| {
-            let amount = line.strip_prefix(LINUX_AVAILABLE_MEMORY_LABEL)?;
-            amount.split_whitespace().next()?.parse::<u64>().ok()
-        })?
-        .checked_mul(PREVIEW_MEMORY_KIB_BYTES)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn available_preview_memory_bytes() -> Option<u64> {
-    None
-}
-
 fn session_exit_class(session: &PreviewSession, must_be_stopped: bool) -> Option<ErrorClass> {
     (session.phase == PreviewPhase::Failed
         || session.cleanup_error
@@ -280,7 +238,7 @@ fn resource_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(PREVIEW_RESOURCE_DIR_ENV) {
         return Some(PathBuf::from(path));
     }
-    let executable = std::env::current_exe().ok()?;
+    let executable = std::env::current_exe().and_then(|path| path.canonicalize()).ok()?;
     let directory = executable.parent()?;
     [
         directory.to_path_buf(),
@@ -337,6 +295,7 @@ pub async fn run_foreground_start(
         &directory,
         Some(&resource_dir),
         guest_layers(&store, &directory)?,
+        install_gateways(Arc::clone(&store)),
     )
     .with_repository_scope(scoped_repository(&repository_path)?);
     let mut cancelled = false;
@@ -562,6 +521,11 @@ pub enum PreviewConfigCommand {
         pr: String,
         #[arg(help = "Digest of the proposal to approve")]
         expected_proposal_digest: String,
+        #[arg(
+            long,
+            help = "Allow the install hosts outside the known registries, after approving the proposal"
+        )]
+        hosts: bool,
     },
     #[command(about = "Save preview proposal layers")]
     Propose {
@@ -780,12 +744,12 @@ async fn run_pr_configuration(
     global: &GlobalArgs,
     pr: &str,
     detection_only: bool,
-    expected_proposal_digest: Option<&String>,
+    approval: Option<(&String, PreviewApproval)>,
     export: bool,
 ) -> Result<Output, Failure> {
     let name = if export {
         CONFIG_EXPORT
-    } else if expected_proposal_digest.is_some() {
+    } else if approval.is_some() {
         CONFIG_APPROVE
     } else if detection_only {
         CONFIG_DETECT
@@ -807,6 +771,7 @@ async fn run_pr_configuration(
         &directory,
         resource_dir().as_deref(),
         guest_layers(&sql, &directory)?,
+        install_gateways(Arc::clone(&sql)),
     )
     .with_repository_scope(scoped_repository(&path)?);
     let id =
@@ -826,18 +791,14 @@ async fn run_pr_configuration(
         return Ok(configuration_unavailable(name, export, reason)?.with_warning(cause));
     };
     if export && let Some(settings) = service.settings(identity.clone())? {
-        let outcome = with_scoped_repository(&path, || {
-            Ok(workspace_runtime::preview_configuration::write_preview_configuration(
-                &path,
-                &settings.proposal,
-            ))
-        })?;
+        let outcome = service.export_configuration(&path, settings.proposal).await?;
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
-    if !export && let Some(expected_proposal_digest) = expected_proposal_digest {
-        service.approve(identity.clone(), expected_proposal_digest.clone())?;
+    if !export && let Some((expected_proposal_digest, approval)) = approval {
+        service.approve(identity.clone(), expected_proposal_digest.clone(), approval)?;
         let settings = service.settings(identity)?;
-        return Output::new(name, &settings, format!("{settings:?}\n"));
+        let text = format!("{settings:?}\n{}", host_warning(settings.as_ref()));
+        return Output::new(name, &settings, text);
     }
     let source = service.read_configuration(&path, &identity, detection_only).await?;
     if let PreviewConfigurationOutcome::Unavailable(reason) = source {
@@ -848,12 +809,8 @@ async fn run_pr_configuration(
             PreviewConfigurationOutcome::Draft(draft) => {
                 let settings = service.settings(identity)?;
                 let proposal =
-                    settings.as_ref().map_or(&draft.proposal, |settings| &settings.proposal);
-                with_scoped_repository(&path, || {
-                    Ok(workspace_runtime::preview_configuration::write_preview_configuration(
-                        &path, proposal,
-                    ))
-                })?
+                    settings.map_or_else(|| draft.proposal.clone(), |settings| settings.proposal);
+                service.export_configuration(&path, proposal).await?
             }
             PreviewConfigurationOutcome::Rejected(reason) => {
                 PreviewExportOutcome::Rejected(*reason)
@@ -866,7 +823,16 @@ async fn run_pr_configuration(
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };
-    Output::new(name, &view, format!("{:?}\n", view.source))
+    let text = format!("{:?}\n{}", view.source, host_warning(view.settings.as_ref()));
+    Output::new(name, &view, text)
+}
+
+fn host_warning(settings: Option<&PreviewSettings>) -> String {
+    settings
+        .filter(|settings| settings.pending_approval() == Some(PreviewApproval::Hosts))
+        .map_or_else(String::new, |settings| {
+            format!("{HOSTS_NOT_ALLOWED}{}\n", settings.proposal.unlisted_hosts().join(", "))
+        })
 }
 
 fn configuration_unavailable(
@@ -922,10 +888,12 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             return run_pr_configuration(global, pr, true, None, false).await;
         }
         PreviewCommand::Config {
-            command: PreviewConfigCommand::Approve { pr, expected_proposal_digest },
+            command: PreviewConfigCommand::Approve { pr, expected_proposal_digest, hosts },
         } => {
-            return run_pr_configuration(global, pr, false, Some(expected_proposal_digest), false)
-                .await;
+            let approval =
+                if *hosts { PreviewApproval::Hosts } else { PreviewApproval::Configuration };
+            let approval = Some((expected_proposal_digest, approval));
+            return run_pr_configuration(global, pr, false, approval, false).await;
         }
         PreviewCommand::Config { command: PreviewConfigCommand::Show { identity } }
             if !identity.starts_with('{') =>
@@ -1035,6 +1003,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 &directory,
                 resource_dir.as_deref(),
                 guest_layers(&store, &directory)?,
+                install_gateways(Arc::clone(&store)),
             )
             .with_repository_scope(scoped_repository(&repository_path)?);
             let (outcome, start_cause) = recover_preview(
@@ -1240,9 +1209,8 @@ fn run_sources(
     let sources = if global.repo.is_some() || global.remote.is_some() {
         Ok(None)
     } else {
-        let mut state = PreviewAdapterState::new(revision_root);
-        match state.source_paths(&changed_paths) {
-            Ok((paths, _)) => Ok((!paths.is_empty()).then_some(paths)),
+        match existing_source_paths(&revision_root, &changed_paths) {
+            Ok(paths) => Ok((!paths.is_empty()).then_some(paths)),
             Err(error) => Err(error),
         }
     };
@@ -1658,6 +1626,7 @@ async fn prepare_comparison(
                 &directory,
                 resource_dir.as_deref(),
                 guest_layers(&store, &directory)?,
+                install_gateways(Arc::clone(&store)),
             )
             .with_repository_scope(scoped_repository(&repository_path)?),
         );

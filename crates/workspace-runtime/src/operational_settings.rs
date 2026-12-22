@@ -5,7 +5,7 @@ use shared_types::durable::{
     DEFAULT_INTERFACE_SCALE_PERCENT, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT,
     MIN_INTERFACE_SCALE_PERCENT,
 };
-use shared_types::{AgentCli, AppSettings};
+use shared_types::{AgentCli, AppSettings, PointerSharing};
 
 pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
     match kind {
@@ -57,6 +57,14 @@ pub fn update_app_settings(
 pub fn remember_feedback_email(store: &store::SqlStore, email: &str) -> Result<AppSettings> {
     update_app_settings(store, |settings| {
         settings.feedback.last_email = email.to_owned();
+        Ok(())
+    })
+}
+
+pub fn answer_pointer_question(store: &store::SqlStore, show: bool) -> Result<AppSettings> {
+    update_app_settings(store, |settings| {
+        settings.presence.show_pointer =
+            if show { PointerSharing::On } else { PointerSharing::Off };
         Ok(())
     })
 }

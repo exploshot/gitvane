@@ -252,12 +252,25 @@ impl SqlStore {
         &self,
         key: PullRequestSnapshotKey,
     ) -> Result<Vec<T>> {
+        self.read_pull_request_snapshot_bodies_when(key, |_| true).await
+    }
+
+    pub async fn read_pull_request_snapshot_bodies_when<T: SnapshotBody + Send + 'static>(
+        &self,
+        key: PullRequestSnapshotKey,
+        admits: impl Fn(Option<&PullRequestSnapshotManifest>) -> bool + Send + 'static,
+    ) -> Result<Vec<T>> {
         require_repository(&key.provider_repository_id)?;
         let durable = self.durable_handle();
         self.read(move || {
-            durable
-                .snapshot()?
-                .scan_prefix(&T::KEYSPACE, &manifest_key(&key))?
+            let snapshot = durable.snapshot()?;
+            let prefix = manifest_key(&key);
+            let manifest = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &prefix)?;
+            if !admits(manifest.as_ref().map(|record| &record.value)) {
+                return Ok(Vec::new());
+            }
+            snapshot
+                .scan_prefix(&T::KEYSPACE, &prefix)?
                 .into_iter()
                 .map(|(_, record)| decode_body(&record.value))
                 .collect()

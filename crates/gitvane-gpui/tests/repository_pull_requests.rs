@@ -1,13 +1,16 @@
 use gitvane_core::repository_pull_requests::RepositoryPullRequests;
-use gitvane_gpui::atoms::ClickHandler;
+use gitvane_gpui::atoms::{ActionHandler, ClickHandler};
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
+use gitvane_gpui::element_ids::{
+    KEY_DOWN, REPO_PR_SEARCH_ID, SCROLLBAR_OVERLAY_SELECTOR, repo_pr_query_suggestion_id,
+};
 use gitvane_gpui::model::{
     AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
     RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
-    ReviewVerdict, qualifier_names,
+    ReviewVerdict, SavedField, SavedPullRequests, Suggestion, qualifier_names,
 };
-use gitvane_gpui::organisms::pull_request_browser;
+use gitvane_gpui::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
+use gitvane_gpui::organisms::{PullRequestRows, SavedHandler, pull_request_browser};
 use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
@@ -19,6 +22,8 @@ use shared_types::pull_request_ipc::{
     PullRequestReviewerDisplayState,
 };
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewOrigin};
+use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::pull_request_support;
 use crate::support;
@@ -34,6 +39,9 @@ const DAY_START: i64 = 1_704_067_200;
 
 const MIN_SAVED_CASES: usize = 30;
 const EXPECTED_ROWS: usize = 2;
+const MANY_SUGGESTIONS: usize = 60;
+const SEARCH_TOP_PX: f32 = 80.0;
+const SEARCH_HEIGHT_PX: f32 = 32.0;
 const FIRST_KEY: u64 = 7;
 const REREQUESTED_REVIEWER: &str = "reviewer";
 const BLOCKING_REVIEWER: &str = "blocker";
@@ -79,7 +87,7 @@ fn a_paged_reload_without_the_selected_row_keeps_the_selection_and_its_detail() 
     };
     reloaded.page.items = vec![pull_request(NUMBER_SECOND, false)];
     reloaded.page.returned = reloaded.page.items.len();
-    reloaded.page.limit = u32::try_from(reloaded.page.returned).expect("one-row page");
+    reloaded.page.has_more = true;
     let generation = model.begin_reload();
     model
         .apply_loaded(generation, &RepositoryPullRequests::Linked(reloaded), NOW)
@@ -94,7 +102,7 @@ fn load_more_rejects_a_page_that_is_not_the_next_one() {
     let RepositoryPullRequests::Linked(mut full) = linked(false, false) else {
         panic!("linked fixture");
     };
-    full.page.limit = EXPECTED_ROWS as u32;
+    full.page.has_more = true;
     load(&mut model, &RepositoryPullRequests::Linked(full.clone()));
     let (generation, _, next) = model.begin_load_more().expect("more pages");
     assert_eq!(next, 1);
@@ -118,13 +126,18 @@ impl Render for ListHost {
         let on_row = |_: &PullRequestRowView| -> ClickHandler {
             Box::new(|_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {})
         };
+        let on_action: SavedHandler = Rc::new(|_, _: &mut App| {});
         div().size_full().flex().flex_col().child(pull_request_browser(
             &[],
-            None,
-            false,
-            &RepositoryOfflineMarks::default(),
-            NOW,
-            &self.scroll,
+            &PullRequestRows {
+                offline: &RepositoryOfflineMarks::default(),
+                now_seconds: NOW,
+                query: "",
+                collapsed_stacks: &HashSet::new(),
+                selected: None,
+                scroll: &self.scroll,
+            },
+            &on_action,
             &on_row,
         ))
     }
@@ -138,6 +151,54 @@ fn the_pull_request_list_renders_inside_the_scrollbar_frame() {
     let overlay = support::bounds(window, SCROLLBAR_OVERLAY_SELECTOR.to_owned());
     let overlay = overlay.expect("the list should carry a scrollbar overlay");
     assert!(overlay.size.height > gpui::px(0.0));
+}
+
+struct QueryHost {
+    scroll: ScrollHandle,
+}
+
+impl Render for QueryHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let suggestions: Vec<Suggestion> = (0..MANY_SUGGESTIONS)
+            .map(|index| Suggestion {
+                label: index.to_string(),
+                description: Some("detail"),
+                count: None,
+                adornment: None,
+                applied: String::new(),
+                caret: 0,
+                completes_term: false,
+            })
+            .collect();
+        let on_action: ActionHandler<()> = Rc::new(|(), _: &mut App| {});
+        let field =
+            div().debug_selector(|| REPO_PR_SEARCH_ID.to_owned()).h(gpui::px(SEARCH_HEIGHT_PX));
+        div().size_full().flex().flex_col().child(div().h(gpui::px(SEARCH_TOP_PX))).child(
+            pr_query_box(
+                field,
+                QueryBoxProps {
+                    suggestions: &suggestions,
+                    suggestions_open: true,
+                    highlighted: None,
+                    scroll: &self.scroll,
+                    hint: None,
+                },
+                QueryBoxActions { pick: |_| (), dismiss: (), replace: |_, _, _| () },
+                &on_action,
+            ),
+        )
+    }
+}
+
+#[test]
+fn a_long_suggestion_list_opens_below_the_search_field() {
+    let mut cx = TestAppContext::single();
+    let (_host, window) = cx.add_window_view(|_, _| QueryHost { scroll: ScrollHandle::new() });
+    support::redraw(window);
+    let field = support::bounds(window, REPO_PR_SEARCH_ID.to_owned()).expect("search field");
+    let first = support::bounds(window, repo_pr_query_suggestion_id(0).to_string())
+        .expect("first suggestion");
+    assert!(first.origin.y >= field.origin.y + field.size.height);
 }
 
 mod github_merge {
@@ -159,7 +220,7 @@ mod github_merge {
         let mut row = model.selected_row().expect("selected PR").clone();
         row.provider_kind = Some(ProviderKind::GitHub);
         row.detail.draft = false;
-        row.head = Some(PullRequestHead { oid: "abc".into(), branch: "topic".into() });
+        row.head = Some(PullRequestHead { oid: "abc".into(), branch: Some("topic".into()) });
         row
     }
 
@@ -194,7 +255,7 @@ mod github_merge {
     #[test]
     fn only_the_confirmed_github_action_is_dispatched() {
         let mut row = row();
-        row.detail.failed_checks = Some(1);
+        row.detail.unsuccessful_checks = Some(1);
         for (mode, action, label) in [
             (Mode::Direct, Action::Merge { method: Method::Squash }, copy::PR_ACTION_BUTTON_SQUASH),
             (
@@ -329,6 +390,16 @@ fn rendered_chip_query(filter: PrQuery) -> String {
         last_sort_order: Some(0),
     }));
     model.view_chips().into_iter().find(|chip| chip.name == OWN_VIEW).expect("view chip").query
+}
+
+#[test]
+fn the_saved_view_list_leaves_other_shortcuts_to_the_pull_requests() {
+    let mut saved = SavedPullRequests::default();
+    saved.focus(Some(SavedField::List));
+    assert!(saved.claims_key(KEY_DOWN));
+    assert!(!saved.claims_key("z"));
+    saved.release_list();
+    assert_eq!(saved.focused(), None);
 }
 
 #[test]
@@ -519,23 +590,15 @@ fn a_collapsed_stack_shows_only_its_first_pull_request() {
     }
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &RepositoryPullRequests::Linked(listing));
-    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
-        panic!("linked body");
-    };
-    let all = view.visible(model.filter());
-    assert!(all.len() > 1);
-    let key = all[0].stack_key().expect("stacked row");
-    assert_eq!(view.shown(model.filter(), model.collapsed_stacks()).len(), all.len());
-    let first = all[0].number;
+    let numbers = visible_numbers(&model);
+    assert!(numbers.len() > 1);
+    assert_eq!(model.shown_rows().len(), numbers.len());
+    let key = model.stacks()[&model.shown_rows()[0].key].key.clone();
     model.toggle_stack(key.clone());
-    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
-        panic!("linked body");
-    };
-    let shown = view.shown(model.filter(), model.collapsed_stacks());
-    assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].number, first);
+    let shown: Vec<u64> = model.shown_rows().iter().map(|row| row.number).collect();
+    assert_eq!(shown, &numbers[..1]);
     model.toggle_stack(key);
-    assert!(model.collapsed_stacks().is_empty());
+    assert_eq!(model.shown_rows().len(), numbers.len());
 }
 
 fn visible_numbers(model: &RepositoryPullRequestsModel) -> Vec<u64> {
@@ -672,7 +735,7 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         let row = &rows[0];
         assert_eq!(
             row.detail.checks,
-            shows_counts.then(|| copy::repo_pr_checks(passed, failed, pending)),
+            shows_counts.then(|| copy::repo_pr_checks(passed, failed, None, pending)),
         );
         let ci = row.detail.ci.as_ref().expect("provider CI verdict");
         assert_eq!(ci.status, status);
@@ -754,7 +817,7 @@ impl Render for LinkedLocalHost {
                     syncing: false,
                     selected: None,
                     marked: self.model.marked(),
-                    collapsed_stacks: self.model.collapsed_stacks(),
+                    stacks: self.model.stacks(),
                     local_form: self.model.local_form(),
                     filter: self.model.filter(),
                     shown: self.model.shown_rows(),
@@ -803,10 +866,13 @@ fn linked_repository_keeps_local_pull_requests() {
     let form = support::bounds(window, REPO_PR_LOCAL_FORM_SELECTOR.into()).expect("local form");
     assert!((local.bottom() - form.bottom()).abs() <= gpui::px(1.0), "{local:?} {form:?}");
     assert!(support::bounds(window, local_pull_request_row_id(0).to_string()).is_some());
-    for state in [PullRequestStateFilter::Closed, PullRequestStateFilter::Open] {
+    for (state, shown) in
+        [(PullRequestStateFilter::Closed, false), (PullRequestStateFilter::Open, true)]
+    {
         host.update(window, |host, _| assert!(host.model.set_state_filter(state)));
         support::redraw(window);
-        assert!(support::bounds(window, local_pull_request_row_id(0).to_string()).is_some());
+        let row = support::bounds(window, local_pull_request_row_id(0).to_string());
+        assert_eq!(row.is_some(), shown);
     }
 }
 
@@ -862,7 +928,7 @@ fn crowded_local_section_scrolls_to_create_without_hiding_remote_rows() {
     let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
         panic!("linked body")
     };
-    assert_eq!(view.local.as_ref().expect("local rows").len(), LOCAL_COUNT);
+    assert_eq!(view.local.len(), LOCAL_COUNT);
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     let (host, window) = cx.add_window_view(move |_, _| LinkedLocalHost {

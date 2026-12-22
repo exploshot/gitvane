@@ -26,6 +26,8 @@ type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
 const COUNT_POLL: Duration = Duration::from_millis(1);
 const REQUEST_BUFFER_COPIES: usize = 2;
+const POLL_RESPONSE_BYTES: usize = 256;
+const POLLS: u32 = 3;
 const CLIENT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CLIENT_HEARTBEAT_EXPIRY: Duration = Duration::from_secs(11);
 const AUTH_SECRET_BYTES: usize = 32;
@@ -64,6 +66,7 @@ enum Operation {
     Immediate { value: u32 },
     Held { value: u32 },
     Stuck { value: u32 },
+    Poll { value: u32 },
     Mutation { value: u32 },
     HeldMutation { value: u32 },
     DatabaseNewer { value: u32 },
@@ -81,10 +84,13 @@ impl RpcOperation for Operation {
             | Self::GitExitMutation { .. }
             | Self::OccupiedMutation { .. } => RpcMethod::RepositoryMutation,
             Self::PaddedMutation { .. } => RpcMethod::RepositoryMutation,
-            Self::Immediate { .. } | Self::Held { .. } | Self::Stuck { .. } => {
+            Self::Immediate { .. } | Self::Held { .. } | Self::Stuck { .. } | Self::Poll { .. } => {
                 RpcMethod::RepositoryRead
             }
         }
+    }
+    fn expected_response_bytes(&self) -> Option<usize> {
+        matches!(self, Self::Poll { .. }).then_some(POLL_RESPONSE_BYTES)
     }
 }
 
@@ -150,6 +156,7 @@ impl ReadHandler for Handler {
             Operation::Immediate { value }
             | Operation::Held { value }
             | Operation::Stuck { value }
+            | Operation::Poll { value }
             | Operation::Mutation { value }
             | Operation::HeldMutation { value }
             | Operation::DatabaseNewer { value }
@@ -195,7 +202,9 @@ impl ReadHandler for Handler {
                     reason: "fixture payload exceeds u32".to_owned(),
                 })?
             }
-            Operation::Held { value } | Operation::HeldMutation { value } => {
+            Operation::Held { value }
+            | Operation::HeldMutation { value }
+            | Operation::Poll { value } => {
                 let release = self.0.release.notified();
                 tokio::pin!(release);
                 release.as_mut().enable();
@@ -981,6 +990,30 @@ async fn mutation_timeout_reports_unknown_without_replaying_or_freeing_worker() 
     count(&state.finished, 1).await?;
     client.close().await?;
     let _connection_result = timeout(WAIT, task).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_polls_leave_the_byte_budget_to_ordinary_reads() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded) * 2;
+    let (client, task) =
+        connect_with(server(Arc::clone(&state), bounded.clone())?, bounded).await?;
+    let client = Arc::new(client);
+    let mut polls = Vec::new();
+    for poll in 0..POLLS {
+        polls.push(spawn_request(&client, Operation::Poll { value: poll }).await);
+        count(&state.started, polls.len()).await?;
+    }
+    let read = timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 9 })).await??;
+    assert_eq!(value(read)?, 9);
+    state.release.notify_waiters();
+    for (poll, expected) in polls.into_iter().zip(0..POLLS) {
+        assert_eq!(value(timeout(WAIT, poll).await???)?, expected);
+    }
+    client.close().await?;
+    timeout(WAIT, task).await???;
     Ok(())
 }
 

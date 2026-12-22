@@ -4,7 +4,7 @@ use shared_types::flow::{
 };
 use workspace_runtime::flow_edit;
 use workspace_runtime::flows::{
-    MAX_FLOW_AGENTS, MAX_FLOW_POSITION, MAX_FLOW_RETRIES, MAX_FLOW_STEPS, SUPPORTED_PROVIDERS,
+    FLOW_AGENT_CHOICES, MAX_FLOW_AGENTS, MAX_FLOW_POSITION, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
 };
 
 use super::node_canvas::{HALF, Point2};
@@ -142,13 +142,13 @@ pub fn cycle_provider(definition: &mut FlowDefinition, id: &str) -> Result<()> {
     let current = settings
         .provider
         .as_deref()
-        .map(|current| SUPPORTED_PROVIDERS.iter().position(|provider| *provider == current));
+        .map(|current| FLOW_AGENT_CHOICES.iter().position(|provider| *provider == current));
     let next = match current {
         Some(Some(index)) => index + 1,
         Some(None) | None => FIRST_PROVIDER,
     };
     let provider =
-        SUPPORTED_PROVIDERS.get(next % SUPPORTED_PROVIDERS.len()).ok_or_else(rejected_settings)?;
+        FLOW_AGENT_CHOICES.get(next % FLOW_AGENT_CHOICES.len()).ok_or_else(rejected_settings)?;
     settings.provider = Some((*provider).to_owned());
     flow_edit::set_settings(definition, id, settings)
 }

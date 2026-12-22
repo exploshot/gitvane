@@ -561,6 +561,75 @@ pub struct FeedbackSettings {
     pub identified: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PointerSharing {
+    #[default]
+    Ask,
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct PresenceSettings {
+    pub show_pointer: PointerSharing,
+    pub relay: TeamRelay,
+    #[serde(deserialize_with = "deserialize_relay_url")]
+    pub relay_url: String,
+}
+
+fn deserialize_relay_url<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(ascii_relay_url)
+}
+
+pub fn ascii_relay_url(raw: String) -> String {
+    match url::Url::parse(&raw) {
+        Ok(url) if !raw.is_ascii() => url.into(),
+        _ => raw,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TeamRelay {
+    #[default]
+    Account,
+    Own,
+    Off,
+}
+
+pub const MAX_TEAM_RELAY_URL_BYTES: usize = 2048;
+const SECURE_SCHEME: &str = "https";
+const PLAIN_SCHEME: &str = "http";
+const LOOPBACK_HOST_NAME: &str = "localhost";
+const ROOT_PATH: &str = "/";
+const INVALID_TEAM_RELAY_URL: &str =
+    "relay address must be an https URL without user name, path or query";
+
+pub fn team_relay_url_valid(raw: &str) -> bool {
+    if raw.len() > MAX_TEAM_RELAY_URL_BYTES {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    let loopback = match url.host() {
+        Some(url::Host::Domain(name)) => name == LOOPBACK_HOST_NAME,
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => return false,
+    };
+    (url.scheme() == SECURE_SCHEME || url.scheme() == PLAIN_SCHEME && loopback)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == ROOT_PATH
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AppSettings {
@@ -584,6 +653,8 @@ pub struct AppSettings {
     pub worktrees: WorktreeSettings,
     #[serde(default)]
     pub feedback: FeedbackSettings,
+    #[serde(default)]
+    pub presence: PresenceSettings,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
@@ -651,6 +722,9 @@ impl AppSettings {
         self.performance.validate()?;
         self.keyboard.validate()?;
         self.worktrees.validate()?;
+        if !self.presence.relay_url.is_empty() && !team_relay_url_valid(&self.presence.relay_url) {
+            return Err(invalid(INVALID_TEAM_RELAY_URL.to_owned()));
+        }
         if !(MIN_CONCURRENT_AGENTS..=MAX_CONCURRENT_AGENTS)
             .contains(&self.agents.max_concurrent_agents)
             || !(MIN_AGENT_VCPUS..=MAX_AGENT_VCPUS).contains(&self.sandboxing.cpu_count)

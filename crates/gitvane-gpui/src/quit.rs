@@ -1,13 +1,19 @@
 use std::cell::Cell;
 use std::future::Future;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity, KeyBinding, Window, actions};
 use shared_errors::{Error, Result};
+use store::{CacheCompaction, CacheInstance, StoreHandle, compact_cache_store, seal_cache_store};
+use tokio::runtime::Handle;
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::jobs::GitScheduler;
 
 use crate::copy;
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, track, track_routine};
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RuntimeFuture, run_on};
@@ -17,6 +23,14 @@ actions!(gitvane, [QuitApplication]);
 
 pub const QUIT_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 pub const QUIT_DRAIN_OPERATION: &str = "quit_drain";
+pub const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(1);
+const EXIT_BUDGET: Duration = Duration::from_secs(3);
+const EXIT_QUIT: i32 = 0;
+const CACHE_SEAL_BUDGET: Duration = Duration::from_secs(1);
+const CACHE_SEAL_OPERATION: &str = "cache_seal";
+const CACHE_IDLE_SPAN: Duration = Duration::from_secs(30);
+const CACHE_COMPACTION_OPERATION: &str = "cache_compaction";
+const CACHE_NOT_SEALED: &str = "the cache was not sealed; the next start repairs it";
 const MAC_QUIT_KEYSTROKE: &str = "cmd-q";
 const OTHER_QUIT_KEYSTROKE: &str = "ctrl-q";
 
@@ -30,7 +44,7 @@ pub async fn bounded<T>(budget: Duration, work: impl Future<Output = Result<T>>)
 pub enum QuitStage {
     Idle,
     Draining,
-    Failed,
+    Forced,
     Drained,
 }
 
@@ -38,7 +52,6 @@ pub enum QuitStage {
 pub enum QuitStep {
     Drain,
     Wait,
-    Force,
 }
 
 pub struct QuitGate {
@@ -58,13 +71,20 @@ impl QuitGate {
                 self.stage.set(QuitStage::Draining);
                 QuitStep::Drain
             }
-            QuitStage::Draining | QuitStage::Drained => QuitStep::Wait,
-            QuitStage::Failed => QuitStep::Force,
+            QuitStage::Draining | QuitStage::Forced | QuitStage::Drained => QuitStep::Wait,
         }
     }
 
     pub fn settle(&self, drained: bool) {
-        self.stage.set(if drained { QuitStage::Drained } else { QuitStage::Failed });
+        self.stage.set(if drained { QuitStage::Drained } else { QuitStage::Idle });
+    }
+
+    pub fn force(&self) {
+        self.stage.set(QuitStage::Forced);
+    }
+
+    pub fn settled(&self) -> bool {
+        matches!(self.stage.get(), QuitStage::Forced | QuitStage::Drained)
     }
 
     pub fn drained(&self) -> bool {
@@ -72,23 +92,98 @@ impl QuitGate {
     }
 }
 
+#[derive(Clone)]
+pub struct CacheSettler {
+    data_dir: PathBuf,
+    cache: Arc<StoreHandle>,
+}
+
+impl CacheSettler {
+    pub fn new(data_dir: PathBuf, cache: Arc<StoreHandle>) -> Self {
+        Self { data_dir, cache }
+    }
+
+    pub async fn seal(self) {
+        let sealing = run_blocking(CACHE_SEAL_OPERATION, move || seal_cache_store(&self.cache));
+        if let Err(error) = bounded(CACHE_SEAL_BUDGET, sealing).await {
+            tracing::warn!(%error, "{CACHE_NOT_SEALED}");
+        }
+    }
+
+    pub fn compact_when_idle(
+        self,
+        handle: Handle,
+        scheduler: GitScheduler,
+        jobs: Entity<BackgroundJobs>,
+        messages: Entity<MessageCentre>,
+        cx: &App,
+    ) {
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let mut seen = self.cache.writes_begun();
+            loop {
+                cx.background_executor().timer(CACHE_IDLE_SPAN).await;
+                let previous = std::mem::replace(&mut seen, self.cache.writes_begun());
+                if previous != seen || scheduler.admitted_count() > 0 {
+                    continue;
+                }
+                let Self { data_dir, cache } = self.clone();
+                let compacting = run_on(
+                    &handle,
+                    run_blocking(CACHE_COMPACTION_OPERATION, move || {
+                        compact_cache_store(&data_dir, &CacheInstance::gui(), &cache)
+                    }),
+                );
+                let label = copy::JOB_COMPACTING_CACHE;
+                match track_routine(
+                    &jobs,
+                    &messages,
+                    label,
+                    compacting,
+                    |_| JobOutcome::Finished,
+                    cx,
+                )
+                .await
+                {
+                    Ok(CacheCompaction::Interrupted) => {}
+                    Ok(CacheCompaction::NotDue | CacheCompaction::Compacted) => return,
+                    Err(error) => {
+                        return messages.update(cx, |messages, cx| {
+                            messages.push_error(copy::CACHE_COMPACTION_FAILED, &error, cx)
+                        });
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+pub fn exit_if_still_running() {
+    std::thread::sleep(EXIT_BUDGET);
+    std::process::exit(EXIT_QUIT)
+}
+
 pub fn drain(
-    remote: &RemoteRuntime,
+    remote: &Arc<RemoteRuntime>,
     runtime: &DashboardRuntime,
+    scheduler: GitScheduler,
+    cache: CacheSettler,
     budget: Duration,
 ) -> RuntimeFuture<()> {
-    let shutdown = remote.shutdown();
-    let deactivated = runtime.deactivate();
-    run_on(
-        runtime.handle(),
-        bounded(budget, async move {
-            let remote = shutdown.await;
-            let dashboard = deactivated.await.map_err(|error| Error::Ipc {
+    let (remote, dashboard) = (Arc::clone(remote), runtime.clone());
+    run_on(runtime.handle(), async move {
+        let drained = bounded(budget, async move {
+            scheduler.mutations_finished().await;
+            remote.shutdown().await?;
+            dashboard.deactivate().await.map_err(|error| Error::Ipc {
                 detail: format!("{}: {error}", copy::QUIT_DEACTIVATE_FAILED),
-            });
-            remote.and(dashboard)
-        }),
-    )
+            })?;
+            scheduler.shutdown_and_drain().await
+        })
+        .await;
+        cache.seal().await;
+        drained
+    })
 }
 
 pub fn quit_keystroke() -> &'static str {
@@ -125,10 +220,8 @@ where
 {
     cx.bind_keys([binding(keystroke, cx)?]);
     cx.on_action(move |_: &QuitApplication, cx: &mut App| {
-        match gate.request() {
-            QuitStep::Wait => return,
-            QuitStep::Force => return terminate(cx),
-            QuitStep::Drain => {}
+        if gate.request() == QuitStep::Wait {
+            return;
         }
         let work = drain();
         let (gate, jobs, messages) = (Rc::clone(&gate), jobs.clone(), messages.clone());
@@ -139,7 +232,10 @@ where
             match outcome {
                 Ok(()) => cx.update(|cx| terminate(cx)),
                 Err(error) => {
-                    let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| terminate(cx));
+                    let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| {
+                        gate.force();
+                        terminate(cx)
+                    });
                     messages.update(cx, |messages, cx| {
                         messages.push_severity(
                             MessageSeverity::Error,

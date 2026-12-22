@@ -176,7 +176,7 @@ async fn sign_in(fixture: &Fixture) -> RecordId {
                 deployment: ProviderDeployment::Cloud,
                 api_origin: API_ORIGIN.to_owned(),
                 web_origin: WEB_ORIGIN.to_owned(),
-                token: TOKEN.to_owned(),
+                token: TOKEN.to_owned().into(),
                 token_kind: ProviderTokenKind::PersonalAccess,
                 proxy: None,
                 trusted_root_pem: None,

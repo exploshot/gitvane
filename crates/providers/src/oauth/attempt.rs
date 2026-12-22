@@ -497,6 +497,7 @@ impl SignInRegistry {
         let outcome = match config.kind() {
             ProviderKind::GitHub => self.drive_device(&attempt, &config, scope_profile).await,
             ProviderKind::GitLab => self.drive_code(&attempt, &config, scope_profile).await,
+            ProviderKind::Forgejo => Err(super::config::unsupported_sign_in()),
         };
         if let Err(error) = outcome {
             attempt.finish(ProviderSignInState::Failed, Some(classify(&error))).await;

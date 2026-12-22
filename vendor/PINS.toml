@@ -76,15 +76,18 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153); the SVG renderer loads no file or address an image element names, only data URLs (NGG-4269); one page script with a one-slot message channel and run_script (NGG-4152)"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/app.rs" = "62f812b94e9b156a20dd8e504da41ca051dc88147124ff3a071f5941c8367e5c"
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
-"src/platform.rs" = "ae651e54ee0ebe30c581c8e473fd79cde4f8b465de24929372b0e31c02a98b12"
-"src/window.rs" = "3511780f5389acae62875fdf14c2f8a02329bc705739f25a4760e31553130f41"
+"src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
+"src/elements/web_view.rs" = "b86746cfb0f3982fef361d35b2b82da976fc6e6340f01e53441b1e6816048917"
+"src/platform.rs" = "00a1aa1ae073384c7f6114613c092c4dab5c9613aea4c044852dc8f7327ced50"
+"src/svg_renderer.rs" = "fd34f6ca8f8f15e5f2e59bcf5f56363b65a7af787dd54892e8c0326e27332a44"
+"src/window.rs" = "20d473a3162028ddf2893ce3f83184aa7533ce9b5a3894a048854b4162e26f7d"
 
 [[crate]]
 name = "gpui-pre-apple"
@@ -146,10 +149,13 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918); WKWebView child view limited to one loopback origin with a non-persistent data store (NGG-4153); user script and size-limited message handler for the main frame (NGG-4152)"
 
 [crate.patched_files]
-"src/window.rs" = "e8d55b4343c3ea070f72562a9a32743b387460f56ca543cebe9292ad46f1d315"
+"Cargo.toml" = "d1cbd26aaa6ff82f6ca8611bc3e8f4d9983dec4a008cb5e297fed0e399d2e3df"
+"src/gpui_macos.rs" = "51da22ec15b7329b1b0b61e466545d665c5a158129a9cab2e7c44f2654f4e0df"
+"src/web_view.rs" = "b8511bd5c386fedfafffcdb4387c9f3538bf274263f761ddec7eb0ef650c60fd"
+"src/window.rs" = "35094f79954b3d8681cf62ec962842dd487bb57054dedf7ab052027471d4fd2c"
 
 [[crate]]
 name = "gpui-pre-macros"

@@ -20,6 +20,7 @@ use crate::runtime::{ReleaseSource, RepositoryRuntime};
 use crate::theme;
 
 pub(crate) type CardOpened<V> = fn(&mut V, &str, &mut Context<V>);
+pub(crate) type CardRedraw<V> = fn(&mut V, &mut Context<V>);
 
 pub(crate) type CardSlot<V> = fn(&mut V) -> &mut CommitCard;
 
@@ -73,6 +74,18 @@ pub(crate) fn drive_hover_card<V: 'static>(
     opened: Option<CardOpened<V>>,
     cx: &mut Context<V>,
 ) {
+    drive_scoped_hover_card(view, slot, key, (entered, pointer), opened, |_, cx| cx.notify(), cx);
+}
+
+pub(crate) fn drive_scoped_hover_card<V: 'static>(
+    view: &mut V,
+    slot: fn(&mut V) -> &mut CommitCard,
+    key: &str,
+    (entered, pointer): (bool, Point<Pixels>),
+    opened: Option<CardOpened<V>>,
+    redraw: CardRedraw<V>,
+    cx: &mut Context<V>,
+) {
     let card = slot(view);
     if entered {
         card.track_pointer(pointer);
@@ -81,14 +94,14 @@ pub(crate) fn drive_hover_card<V: 'static>(
         return;
     };
     let timer = card.widen_close(timer, pointer);
-    spawn_card_timer(slot, timer, key.to_owned(), opened, cx);
+    spawn_card_timer(slot, timer, key.to_owned(), (opened, redraw), cx);
 }
 
 fn spawn_card_timer<V: 'static>(
     slot: fn(&mut V) -> &mut CommitCard,
     timer: CardTimer,
     key: String,
-    opened: Option<CardOpened<V>>,
+    (opened, redraw): (Option<CardOpened<V>>, CardRedraw<V>),
     cx: &mut Context<V>,
 ) {
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
@@ -109,7 +122,7 @@ fn spawn_card_timer<V: 'static>(
                     if let Some(opened) = opened.filter(|_| timer.show) {
                         opened(view, &key, cx);
                     }
-                    cx.notify();
+                    redraw(view, cx);
                 }
                 rest
             });

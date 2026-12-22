@@ -40,8 +40,8 @@ use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanAskRequest,
-    MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
-    ProviderPrIdentity,
+    MultiplanBuildWindow, MultiplanEdit, MultiplanPr, MultiplanQuestionTransitionRequest,
+    MultiplanQueuedBuild, ProviderPrIdentity,
 };
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
@@ -64,6 +64,7 @@ use workspace_runtime::multiplan::{
 use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,
 };
+use workspace_runtime::multiplan_edit::{edit, registered_repository, undo};
 use workspace_runtime::multiplan_imports::{
     add_providers, create_from_stack, current_analysis, nearby,
 };
@@ -87,9 +88,8 @@ use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
     ShownAnalysis,
 };
-use crate::runtime::{
-    PresenceTick, RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on,
-};
+use crate::runtime::companion::CompanionRuntime;
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
@@ -293,13 +293,21 @@ impl PullRequestRuntime {
         }
     }
 
+    pub fn companion(&self) -> Result<CompanionRuntime> {
+        Ok(CompanionRuntime::new(
+            self.repositories()?,
+            Arc::clone(&self.team_documents),
+            Arc::clone(&self.environment),
+        ))
+    }
+
     pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { load_stored_viewer_teams(&environment).await })
     }
 
-    pub fn presence_tick(&self, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
-        self.team_documents.tick(programme)
+    pub fn team_documents(&self) -> &Arc<TeamDocumentRuntime> {
+        &self.team_documents
     }
 
     pub fn sync_wake(&self) -> Arc<Notify> {
@@ -382,6 +390,19 @@ impl PullRequestRuntime {
     pub fn undefer(&self, key: String) -> RuntimeFuture<()> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { undefer_pull_request(environment.store(), &key).await })
+    }
+
+    pub fn pane_widths(&self) -> RuntimeFuture<Option<store::SavedPaneWidths>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { store::get_pull_request_panes(environment.store()) })
+    }
+
+    pub fn save_pane_widths(&self, widths: store::SavedPaneWidths) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(
+            &self.handle,
+            async move { store::put_pull_request_panes(environment.store(), &widths) },
+        )
     }
 
     pub fn saved(&self) -> RuntimeFuture<SavedSnapshot> {
@@ -527,6 +548,41 @@ impl PullRequestRuntime {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
             goal_set(environment.store(), &id, &goal, revision, now_ms()?).await
+        })
+    }
+
+    pub fn edit_multiplan(
+        &self,
+        id: String,
+        edits: Vec<MultiplanEdit>,
+        revision: i64,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            edit(environment.store(), &id, edits, revision, now_ms()?).await
+        })
+    }
+
+    pub fn plan_multiplan_pr(
+        &self,
+        id: String,
+        path: PathBuf,
+        title: String,
+        revision: i64,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let repository = registered_repository(environment.store(), &path).await?;
+            let repository_id = repository.as_str().to_owned();
+            let planned = MultiplanEdit::PlanPr { title, repository_id, branch: None };
+            edit(environment.store(), &id, vec![planned], revision, now_ms()?).await
+        })
+    }
+
+    pub fn undo_multiplan(&self, id: String, revision: i64) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            undo(environment.store(), &id, Some(revision), now_ms()?).await
         })
     }
 

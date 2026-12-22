@@ -20,7 +20,10 @@ impl RepositoryView {
             }
             ReleaseAction::Build => self.build_release(cx),
             ReleaseAction::Export => self.export_release(cx),
-            ReleaseAction::OpenKey(key) => self.open_release_key(key, cx),
+            ReleaseAction::OpenKey(key) => {
+                self.release.close();
+                self.open_issue_in_list(&key, None, cx);
+            }
             ReleaseAction::Copy => {
                 if let Some(report) = self.release.report() {
                     cx.write_to_clipboard(ClipboardItem::new_string(report.markdown.clone()));
@@ -52,21 +55,6 @@ impl RepositoryView {
                     Err(error) => {
                         view.report_operation_error(copy::RELEASE_EXPORT_FAILED, &error, cx)
                     }
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn open_release_key(&mut self, key: String, cx: &mut Context<Self>) {
-        let opening = self.runtime.open_issue_key(self.path.clone(), key);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_OPENING_TICKET, opening, cx).await;
-            if let (Err(error), Some(view)) = (outcome, this.upgrade()) {
-                view.update(cx, |view, cx| {
-                    view.report_operation_error(copy::RELEASE_OPEN_KEY_FAILED, &error, cx)
                 });
             }
         })

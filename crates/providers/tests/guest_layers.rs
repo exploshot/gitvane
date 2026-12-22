@@ -282,23 +282,25 @@ async fn environment_proxy_carries_the_request_without_no_proxy() {
     assert_eq!(proxy_server.join().expect("proxy server"), None);
 }
 
-struct RegistryCredential;
+const REFUSED_ACCOUNT: (&str, &str) = ("refused-user", "refused-token");
+const BLIND_ACCOUNT: (&str, &str) = ("blind-user", "blind-github-token");
+const READING_ACCOUNT: (&str, &str) = ("fixture-user", "fixture-github-token");
 
-impl providers::guest_layers::GuestRegistryCredentials for RegistryCredential {
+struct RegistryCredentials(&'static [(&'static str, &'static str)]);
+
+impl providers::guest_layers::GuestRegistryCredentials for RegistryCredentials {
     fn credentials(
         &self,
     ) -> shared_errors::Result<providers::guest_layers::GuestRegistryCredentialStream<'_>> {
-        Ok(Box::pin(futures_util::stream::iter([
-            providers::contract::auth::ApiToken::new("refused-token")
-                .map(|token| ("fixture-user".to_owned(), token)),
-            providers::contract::auth::ApiToken::new("fixture-github-token")
-                .map(|token| ("fixture-user".to_owned(), token)),
-        ])))
+        Ok(Box::pin(futures_util::stream::iter(self.0.iter().map(|(login, secret)| {
+            providers::contract::auth::ApiToken::new(secret)
+                .map(|token| ((*login).to_owned(), token))
+        }))))
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn private_registry_fetch_requires_authenticated_github_account() {
+async fn private_registry_fetch_uses_the_first_account_that_may_read() {
     use openssl::asn1::Asn1Time;
     use openssl::bn::BigNum;
     use openssl::ec::{EcGroup, EcKey};
@@ -311,9 +313,12 @@ async fn private_registry_fetch_requires_authenticated_github_account() {
     use std::sync::Arc;
 
     const PULL_TOKEN: &str = "fixture-pull-token";
+    const BLIND_PULL_TOKEN: &str = "blind-pull-token";
+    const BLIND_AUTHORIZATION: &str =
+        "authorization: Basic YmxpbmQtdXNlcjpibGluZC1naXRodWItdG9rZW4=";
     const AUTHORIZATION: &str = "authorization: Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtZ2l0aHViLXRva2Vu";
     const MAX_REQUEST_BYTES: usize = 16 * 1024;
-    const REQUEST_COUNT: usize = 7;
+    const REQUEST_COUNT: usize = 13;
     let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
     let files = [
         ("layer.squashfs", "application/vnd.gitvane.agent-guest.layer-squashfs.v1"),
@@ -395,9 +400,13 @@ async fn private_registry_fetch_requires_authenticated_github_account() {
             let (status, body) = if request.starts_with("GET /token?") {
                 if request.contains(AUTHORIZATION) {
                     ("200 OK", format!(r#"{{"token":"{PULL_TOKEN}"}}"#).into_bytes())
+                } else if request.contains(BLIND_AUTHORIZATION) {
+                    ("200 OK", format!(r#"{{"token":"{BLIND_PULL_TOKEN}"}}"#).into_bytes())
                 } else {
                     ("401 Unauthorized", Vec::new())
                 }
+            } else if request.contains(&format!("authorization: Bearer {BLIND_PULL_TOKEN}\r\n")) {
+                ("404 Not Found", Vec::new())
             } else {
                 assert!(request.contains(&format!("authorization: Bearer {PULL_TOKEN}\r\n")));
                 let manifest_path = format!(
@@ -439,9 +448,10 @@ async fn private_registry_fetch_requires_authenticated_github_account() {
     let root = tempfile::tempdir().expect("root");
     let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
     let staging = cache.staging(&digest).expect("staging");
-    let authenticated = GuestLayerFetcher::with_client_builder(builder())
-        .expect("client")
-        .with_credentials(Arc::new(RegistryCredential));
+    let authenticated =
+        GuestLayerFetcher::with_client_builder(builder()).expect("client").with_credentials(
+            Arc::new(RegistryCredentials(&[REFUSED_ACCOUNT, BLIND_ACCOUNT, READING_ACCOUNT])),
+        );
     assert_eq!(
         authenticated.fetch(&pin, "codex", &staging).await.expect("authenticated fetch"),
         TEST_BYTES.len() as u64
@@ -453,6 +463,15 @@ async fn private_registry_fetch_requires_authenticated_github_account() {
     }
     assert!(downloaded > 0);
     assert_eq!(downloaded, 3);
+    let denied = GuestLayerFetcher::with_client_builder(builder())
+        .expect("client")
+        .with_credentials(Arc::new(RegistryCredentials(&[BLIND_ACCOUNT])))
+        .fetch(&pin, "codex", &staging)
+        .await;
+    assert!(matches!(
+        denied,
+        Err(Error::GuestImageAccessDenied { accounts }) if accounts == BLIND_ACCOUNT.0
+    ));
     assert_eq!(server.join().expect("registry"), REQUEST_COUNT);
 }
 

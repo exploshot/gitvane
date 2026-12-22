@@ -56,6 +56,7 @@ pub enum PaletteAction {
     Repository,
     BranchForm,
     LaunchWorker,
+    CodeSearch,
     Agents(AgentsMode),
     Surface(RepositorySurface),
 }
@@ -76,7 +77,8 @@ const fn action(
     ActionSpec { action, key, label, needs_repository }
 }
 
-const ACTIONS: [ActionSpec; 12] = [
+const ACTIONS: [ActionSpec; 13] = [
+    action(PaletteAction::CodeSearch, "action-code-search", copy::PALETTE_ACTION_CODE_SEARCH, true),
     action(
         PaletteAction::RepositorySettings,
         "action-repository-settings",
@@ -236,7 +238,7 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
     let repositories = sources
         .repositories
         .iter()
-        .filter(|row| matches(&term, &[&row.title, &row.display_path]))
+        .filter(|row| matches(&term, &[&row.title, &row.display_path, &row.path]))
         .take(entity_limit)
         .map(|row| {
             entity(

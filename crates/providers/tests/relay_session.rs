@@ -20,7 +20,8 @@ use crate::gitvane_account_relay::client;
 
 const TOKEN: &str = "test-device-token";
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
-const WATCHING: &str = r#"{"ev":"watching"}"#;
+const WATCHING: &str = r#"{"ev":"watching","features":["replace_relies_on"]}"#;
+const OUTDATED: &str = r#"{"ev":"watching"}"#;
 const SPACE: &str = "07070707-0707-0707-0707-070707070707";
 const OTHER_SPACE: &str = "08080808-0808-0808-0808-080808080808";
 const BLOB: &[u8] = b"entry";
@@ -157,7 +158,7 @@ async fn requests_and_replies_follow_the_relay_protocol() {
         read(&get_request()),
         say(blob_reply()),
         read(&format!(
-            r#"{{"op":"replace","space":"{SPACE}","data":"{BLOB_BASE64}","seqs":[2,4]}}"#
+            r#"{{"op":"replace","space":"{SPACE}","data":"{BLOB_BASE64}","seqs":[2,4],"relies_on":[3]}}"#
         )),
         say(r#"{"ev":"appended","seq":5}"#),
     ])
@@ -170,7 +171,11 @@ async fn requests_and_replies_follow_the_relay_protocol() {
         vec![LogEntry { seq: 4, blob: self::hash() }]
     );
     assert_eq!(session.get(space(), &self::hash()).await.unwrap(), BLOB);
-    assert_eq!(session.replace(space(), BLOB, &[2, 4], claim).await.unwrap(), 5);
+    assert_eq!(session.replace(space(), BLOB, &[2, 4], &[3], claim).await.unwrap(), 5);
+    server.abort();
+    let (session, server) = start(OUTDATED, Vec::new(), 1000, SPACE_MESSAGE_PACE).await;
+    let refused = session.unwrap().replace(space(), BLOB, &[2, 4], &[3], claim).await;
+    assert_eq!(space_error(refused), RelaySpaceError::OutdatedRelay);
     server.abort();
 }
 
@@ -251,12 +256,13 @@ async fn oversized_requests_are_refused_without_ending_the_session() {
     let claim = QuotaClaim::Normal;
     assert_eq!(space_error(session.put(space(), &data, claim).await), RelaySpaceError::TooLarge);
     assert_eq!(
-        space_error(session.replace(space(), BLOB, &seqs, claim).await),
+        space_error(session.replace(space(), BLOB, &seqs, &[], claim).await),
         RelaySpaceError::TooLarge
     );
-    for seqs in [&[][..], &[2, 2][..]] {
+    let repeated: [(&[i64], &[i64]); 3] = [(&[], &[]), (&[2, 2], &[]), (&[2], &[2])];
+    for (seqs, relies_on) in repeated {
         assert_eq!(
-            space_error(session.replace(space(), BLOB, seqs, claim).await),
+            space_error(session.replace(space(), BLOB, seqs, relies_on, claim).await),
             RelaySpaceError::Malformed
         );
     }

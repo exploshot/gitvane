@@ -115,7 +115,7 @@ impl TaskBase {
             Some(branch) => branch,
             None => copy::AGENT_TASK_BASE_BRANCH_DETACHED,
         };
-        format!("{} ({branch})", self.path.display())
+        format!("{} ({branch})", copy::home_relative(&self.path))
     }
 }
 

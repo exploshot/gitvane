@@ -18,6 +18,9 @@ pub const REMOTE_CONSENT_RESOURCE_PATHS: [&str; 6] = [
 ];
 pub const MAX_REMOTE_CONSENT_RESOURCES: usize = REMOTE_CONSENT_RESOURCE_PATHS.len();
 pub const MAX_REMOTE_CONSENT_KEY_BYTES: usize = 512;
+pub const MAX_REMOTE_CONSENT_HOST_KEYS: usize = 4;
+const HOST_KEY_DIGEST_PREFIX: &str = "SHA256:";
+const HOST_KEY_DIGEST_CHARS: usize = 43;
 pub const REMOTE_CONSENT_STAGING_PATH: &str = "~/.gitvane-stage-<32 hex characters>";
 pub const REMOTE_CONSENT_EXECUTABLE_NAME: &str = "gitvane-daemon";
 pub const LINUX_RUNTIME_ROOT: &str = "/tmp";
@@ -91,6 +94,22 @@ fn valid_destination(
     if consent_key(host, user, port, proxy_command, proxy_jump).len() > MAX_REMOTE_CONSENT_KEY_BYTES
     {
         return Err(invalid("host"));
+    }
+    Ok(())
+}
+
+pub fn valid_host_key_fingerprint(fingerprint: &str) -> bool {
+    fingerprint.strip_prefix(HOST_KEY_DIGEST_PREFIX).is_some_and(|digest| {
+        digest.len() == HOST_KEY_DIGEST_CHARS
+            && digest.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/".contains(&byte))
+    })
+}
+
+fn validate_host_keys(host_keys: &[String]) -> Result<()> {
+    if host_keys.len() > MAX_REMOTE_CONSENT_HOST_KEYS
+        || !host_keys.iter().all(|key| valid_host_key_fingerprint(key))
+    {
+        return Err(invalid("hostKeys"));
     }
     Ok(())
 }
@@ -303,6 +322,8 @@ pub struct RemoteDeploymentConsentRequest {
     proxy_command: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     proxy_jump: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    host_keys: Vec<String>,
     remote_staging_path: String,
     remote_executable_name: String,
     remote_runtime_path: Option<String>,
@@ -350,6 +371,7 @@ impl RemoteDeploymentConsentRequest {
             port: target.port,
             proxy_command: target.proxy_command,
             proxy_jump: target.proxy_jump,
+            host_keys: Vec::new(),
             remote_staging_path: REMOTE_CONSENT_STAGING_PATH.to_owned(),
             remote_executable_name: REMOTE_CONSENT_EXECUTABLE_NAME.to_owned(),
             remote_runtime_path: None,
@@ -376,6 +398,14 @@ impl RemoteDeploymentConsentRequest {
     }
     pub fn proxy_jump(&self) -> Option<&str> {
         self.proxy_jump.as_deref()
+    }
+    pub fn host_keys(&self) -> &[String] {
+        &self.host_keys
+    }
+    pub fn with_host_keys(mut self, host_keys: Vec<String>) -> Result<Self> {
+        validate_host_keys(&host_keys)?;
+        self.host_keys = host_keys;
+        Ok(self)
     }
     pub fn artifacts(&self) -> &[RemoteConsentArtifact] {
         &self.artifacts
@@ -426,6 +456,8 @@ pub struct RemoteDeploymentConsentGrant {
     pub proxy_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_jump: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_keys: Vec<String>,
     pub artifacts: Vec<RemoteConsentArtifact>,
     #[serde(default)]
     pub resources: Vec<RemoteConsentResource>,
@@ -443,6 +475,7 @@ impl RemoteDeploymentConsentGrant {
             port: request.port,
             proxy_command: request.proxy_command.clone(),
             proxy_jump: request.proxy_jump.clone(),
+            host_keys: request.host_keys.clone(),
             artifacts: request.artifacts.clone(),
             resources: request.resources.clone(),
             granted_at_unix_seconds,
@@ -461,6 +494,7 @@ impl RemoteDeploymentConsentGrant {
             self.proxy_command.as_deref(),
             self.proxy_jump.as_deref(),
         )?;
+        validate_host_keys(&self.host_keys)?;
         validate_artifacts(&self.artifacts)?;
         validate_resources(&self.resources)?;
         if self.granted_at_unix_seconds <= 0 {
@@ -489,6 +523,7 @@ impl RemoteDeploymentConsentGrant {
             || self.port != request.port
             || self.proxy_command != request.proxy_command
             || self.proxy_jump != request.proxy_jump
+            || self.host_keys != request.host_keys
         {
             return false;
         }

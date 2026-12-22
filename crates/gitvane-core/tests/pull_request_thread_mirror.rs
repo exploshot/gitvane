@@ -13,7 +13,7 @@ use providers::transport::{
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Request, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -33,6 +33,10 @@ const DATE_HEADER: &str = "date";
 const SERVER_DATE: &str = "Tue, 15 Dec 2026 12:00:00 GMT";
 const NUMBER: u64 = 7;
 const EXPECTED_UPSERTS: usize = 1;
+const HEAD_OID: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
+const TIMESTAMP: &str = "2026-12-01T10:00:00Z";
+const GITHUB_API_ORIGIN: &str = "https://api.github.com:443";
+const GITHUB_WEB_ORIGIN: &str = "https://github.com:443";
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -57,6 +61,27 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
+struct RoutedTransport(Vec<(&'static str, HttpResponse)>);
+
+impl HttpTransport for RoutedTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let path = request.url().path();
+            let reply = self.0.iter().find(|(suffix, _)| path.ends_with(suffix));
+            Ok(reply.expect("unexpected provider request").1.clone())
+        })
+    }
+}
+
+fn reply(body: &Value) -> HttpResponse {
+    let mut headers = HeaderMap::new();
+    headers.append(
+        HeaderName::from_bytes(DATE_HEADER.as_bytes()).unwrap(),
+        HeaderValue::from_str(SERVER_DATE).unwrap(),
+    );
+    HttpResponse { status: StatusCode::OK, headers, body: serde_json::to_vec(body).unwrap() }
+}
+
 fn discussions_reply() -> TransportResult {
     let body = json!([{
         "id": "aaaa1111",
@@ -70,16 +95,12 @@ fn discussions_reply() -> TransportResult {
             "resolved": false
         }]
     }]);
-    let mut headers = HeaderMap::new();
-    headers.append(
+    let mut reply = reply(&body);
+    reply.headers.append(
         HeaderName::from_bytes(ETAG_HEADER.as_bytes()).unwrap(),
         HeaderValue::from_str(ETAG).unwrap(),
     );
-    headers.append(
-        HeaderName::from_bytes(DATE_HEADER.as_bytes()).unwrap(),
-        HeaderValue::from_str(SERVER_DATE).unwrap(),
-    );
-    Ok(HttpResponse { status: StatusCode::OK, headers, body: serde_json::to_vec(&body).unwrap() })
+    Ok(reply)
 }
 
 async fn seeded_store(
@@ -148,4 +169,74 @@ async fn a_rejected_thread_mirror_retains_comments_without_a_validator() {
 
     assert_eq!(delta.upserts.len(), EXPECTED_UPSERTS);
     assert!(delta.mark.validator.is_none());
+}
+
+#[tokio::test]
+async fn a_finished_job_leaves_only_its_newest_status_in_the_snapshot() {
+    let branch = |name: &str| json!({"ref": name, "sha": HEAD_OID, "repo": {"id": 42, "full_name": FULL_PATH}});
+    let status = |id: u64, context: &str, state: &str| {
+        json!({"id": id, "context": context, "state": state,
+            "created_at": TIMESTAMP, "updated_at": TIMESTAMP})
+    };
+    let repository = json!({"id": 42, "full_name": FULL_PATH, "fork": false,
+        "default_branch": "main", "html_url": "https://github.com/group/project",
+        "permissions": {"pull": true, "push": false, "admin": false}});
+    let pull = json!({"id": 900, "number": NUMBER, "title": "title", "body": "", "state": "open",
+        "draft": false, "user": {"login": LOGIN}, "head": branch("topic"), "base": branch("main"),
+        "html_url": "https://github.com/group/project/pull/7",
+        "created_at": TIMESTAMP, "updated_at": TIMESTAMP});
+    let statuses = json!([
+        status(2, "build", "pending"),
+        status(3, "build", "success"),
+        status(4, "lint", "success"),
+        status(1, "build", "pending"),
+    ]);
+    let whoami = json!({"id": ACCOUNT_ID.parse::<u64>().unwrap(), "login": LOGIN});
+    let transport = Arc::new(RoutedTransport(vec![
+        ("/user", reply(&whoami)),
+        ("/repos/group/project", reply(&repository)),
+        ("/pulls/7", reply(&pull)),
+        ("/check-runs", reply(&json!({"total_count": 0, "check_runs": []}))),
+        ("/statuses", reply(&statuses)),
+    ]));
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: format!("github|{GITHUB_API_ORIGIN}|{ACCOUNT_ID}"),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: ACCOUNT_ID.to_owned(),
+            login: LOGIN.to_owned(),
+            api_origin: GITHUB_API_ORIGIN.to_owned(),
+            web_origin: GITHUB_WEB_ORIGIN.to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let (sql, key) = seeded_store(&directory, &profile).await;
+    let provider = provider_service_support::restored(
+        Arc::clone(&sql),
+        &profile,
+        transport,
+        SpendCaller::ManualRefresh,
+    )
+    .await;
+    let factory = ProviderSnapshotSources {
+        provider: Arc::new(provider),
+        store: Arc::clone(&sql),
+        app_data_dir: directory.path().to_path_buf(),
+    };
+    let source = factory.source_for(key).await.unwrap();
+
+    let delta = source.checks(HEAD_OID.to_owned(), None).await.unwrap();
+
+    let kept: Vec<(&str, Option<&str>)> = delta
+        .upserts
+        .iter()
+        .map(|check| (check.id.as_str(), check.body.conclusion.as_deref()))
+        .collect();
+    assert_eq!(kept, [("3", Some("success")), ("4", Some("success"))]);
 }

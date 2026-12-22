@@ -313,6 +313,7 @@ fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
         GitVaneTool::CodeGrep => (&["pattern"], &["path"]),
         GitVaneTool::CodeTree => (&[], &["path"]),
         GitVaneTool::BlobRead => (&["blobOid", "path"], &["lineRange"]),
+        GitVaneTool::CodeSearch => (&["query"], &[]),
     };
     let properties = required
         .iter()

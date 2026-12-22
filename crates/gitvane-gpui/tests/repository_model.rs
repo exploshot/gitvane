@@ -1,10 +1,11 @@
 use gitvane_gpui::copy;
 use std::path::Path;
 
+use git_engine::OpenSequence;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    Listing, LoadEffect, LoadGate, Notice, OperationKind, RefRowKind, RefSectionKind,
-    RepositoryData, ShellHistory, ShellPage, coupling_notices, sidebar_sections,
+    Listing, LoadEffect, LoadGate, Notice, OperationAction, OperationKind, RefRowKind,
+    RefSectionKind, RepositoryData, ShellHistory, ShellPage, coupling_notices, sidebar_sections,
     unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -111,6 +112,7 @@ fn data() -> RepositoryData {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     }
 }
 
@@ -153,6 +155,15 @@ fn operation_prefers_rebase_then_cherry_pick_then_merge() {
     assert_eq!(state.operation(), Some(OperationKind::Merge));
     state.cherry_picking = true;
     assert_eq!(state.operation(), Some(OperationKind::CherryPick));
+    let offered = |state: &RepositoryData| {
+        [OperationAction::Forget, OperationAction::Skip, OperationAction::Abort]
+            .map(|action| state.offers(action))
+    };
+    assert_eq!(offered(&state), [false, true, true]);
+    state.open_sequence = Some(OpenSequence::HeadMoved);
+    assert_eq!(offered(&state), [true, false, true]);
+    state.open_sequence = Some(OpenSequence::StartMissing);
+    assert_eq!(offered(&state), [true, false, false]);
     state.rebasing = true;
     assert_eq!(state.operation(), Some(OperationKind::Rebase));
     assert_eq!(OperationKind::Rebase.job_label(), copy::OPERATION_REBASE);

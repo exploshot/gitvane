@@ -1,5 +1,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CodeIndexSkip {
+    #[error("blob is not in the local object database")]
+    Absent,
     #[error("blob is binary")]
     Binary,
     #[error("blob is {bytes} bytes, over the {limit} byte index limit")]

@@ -3,17 +3,18 @@ use std::path::Path;
 
 use clap::{Args, Subcommand};
 use gitvane_core::dependency_local::{
-    LIST_ROW_LIMIT, RoutedRead, distinct_rows, filter_rows, list_nodes, matched_dependency_tree,
-    registry_selectors, require_complete, require_readable, resolve_identity, routed_read,
-    truncate_listing, unavailable,
+    LIST_ROW_LIMIT, RoutedRead, distinct_rows, filter_rows, list_nodes, locked_identities,
+    matched_dependency_tree, registry_selectors, require_complete, require_readable,
+    resolve_identity, routed_read, truncate_listing, unavailable,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
-    BumpTarget, DependencyInsight, DependencyInsightSettings, DependencyNode,
-    DependencyOriginOutcome, DependencyRevision, DependencyUsageQuery, Ecosystem,
-    LockRewriteBlocker, ProjectFileWrite, SyncAdvisoryCorpusRequest,
+    BumpTarget, DependencyIdentity, DependencyInsight, DependencyInsightSettings,
+    DependencyLocations, DependencyNode, DependencyOriginOutcome, DependencyPath,
+    DependencyRevision, DependencyUsageQuery, Ecosystem, LockRewriteBlocker, ProjectFileWrite,
+    SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -100,7 +101,7 @@ pub enum DependencyCommand {
         #[arg(long, default_value = DEFAULT_REVISION, value_parser = crate::parse_text, help = "Revision to read")]
         rev: String,
     },
-    #[command(about = "Show the dependency paths that pull a package in")]
+    #[command(about = "Show the paths and locations of every locked version of a package")]
     Why(PackageArgs),
     #[command(about = "Show where the manifest and the lockfile name a package")]
     Locate(PackageArgs),
@@ -112,6 +113,8 @@ pub enum DependencyCommand {
         package: PackageArgs,
         #[arg(long, value_parser = crate::parse_text, help = "Exact version instead of the latest release")]
         to: Option<String>,
+        #[arg(long, conflicts_with = "to", help = "Newest release the manifest range allows")]
+        wanted: bool,
         #[arg(long, help = "Write the manifest instead of only previewing")]
         apply: bool,
     },
@@ -243,6 +246,13 @@ struct Listing {
 }
 
 #[derive(Serialize)]
+struct ExplainedVersion {
+    identity: DependencyIdentity,
+    paths: Vec<DependencyPath>,
+    locations: DependencyLocations,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BumpApplied {
     files_written: usize,
@@ -273,16 +283,23 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             error
         })
     };
-    let resolve = |package: PackageArgs| {
+    let route = |rev: String| {
         let (read, failed, directory, configured) = (&read, &failed, &directory, &configured);
         async move {
-            let PackageArgs { name, manifest, resolved, rev } = package;
             let scope = gitvane_core::dependency_local::diff_scope(&rev, None, configured);
             let routed = routed_read(read, root, &scope, directory, configured)
                 .await
                 .map_err(|error| settled(failed, &rev, error))?;
             require_complete(routed.incomplete)?;
             require_readable(&routed.notices)?;
+            Ok::<_, Failure>(routed)
+        }
+    };
+    let resolve = |package: PackageArgs| {
+        let route = &route;
+        async move {
+            let PackageArgs { name, manifest, resolved, rev } = package;
+            let routed = route(rev.clone()).await?;
             let manifest =
                 manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
             let identity = resolve_identity(
@@ -395,12 +412,31 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             output(TREE_COMMAND, "tree", &tree)
         }
         DependencyCommand::Why(package) => {
-            let (identity, revision, rev) = resolve(package).await?;
-            let paths = fetch_dependency_paths(&read, revision, identity)
-                .await
-                .map_err(|error| settled(&failed, &rev, error))?;
+            let PackageArgs { name, manifest, resolved, rev } = package;
+            let routed = route(rev.clone()).await?;
+            let manifest =
+                manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
+            let identities = locked_identities(
+                routed.head,
+                routed.inventory.nodes,
+                &name,
+                manifest.as_deref(),
+                resolved.as_deref(),
+            )?;
+            let revision = DependencyRevision::try_new(rev.clone())?;
+            let mut versions = Vec::with_capacity(identities.len());
+            for identity in identities {
+                let paths = fetch_dependency_paths(&read, revision.clone(), identity.clone())
+                    .await
+                    .map_err(|error| settled(&failed, &rev, error))?;
+                let locations =
+                    fetch_dependency_locations(&read, revision.clone(), identity.clone())
+                        .await
+                        .map_err(|error| settled(&failed, &rev, error))?;
+                versions.push(ExplainedVersion { identity, paths, locations });
+            }
             recheck()?;
-            output(WHY_COMMAND, "why", &paths)
+            output(WHY_COMMAND, "why", &versions)
         }
         DependencyCommand::Locate(package) => {
             let (identity, revision, rev) = resolve(package).await?;
@@ -420,9 +456,10 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             recheck()?;
             output(USAGES_COMMAND, "usages", &usages)
         }
-        DependencyCommand::Bump { package, to, apply } => {
+        DependencyCommand::Bump { package, to, wanted, apply } => {
             let (identity, revision, rev) = resolve(package).await?;
-            let goal = to.map_or(BumpTarget::Latest, BumpTarget::Fixed);
+            let unpinned = if wanted { BumpTarget::Wanted } else { BumpTarget::Latest };
+            let goal = to.map_or(unpinned, BumpTarget::Fixed);
             let plan = fetch_dependency_bump_plan(&read, revision, identity, goal)
                 .await
                 .map_err(|error| settled(&failed, &rev, error))?;

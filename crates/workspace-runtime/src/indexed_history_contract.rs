@@ -1,4 +1,5 @@
 use super::{ReadOperation, ReadResult};
+use crate::code_index::{MAX_CODE_HIT_TEXT_BYTES, MAX_CODE_QUERY_BYTES, MAX_CODE_SEARCH_LIMIT};
 use shared_errors::{Error, Result};
 use shared_types::dependency_actions::{
     MAX_PATHS_PER_PACKAGE, MAX_TREE_NODES, MAX_USAGE_TEXT_BYTES, MAX_USAGES, license_within_cap,
@@ -303,6 +304,12 @@ impl ReadOperation {
                     && pathspecs_valid(pathspecs)
                     && optional_revision(revision.as_deref())
             }
+            Self::CodeSearch { query, limit } => {
+                !query.is_empty()
+                    && query.len() <= MAX_CODE_QUERY_BYTES
+                    && (1..=MAX_CODE_SEARCH_LIMIT).contains(limit)
+            }
+            Self::CodeIndexBuild {} => true,
             Self::GraphRefsPage { request } => {
                 snapshot(&request.snapshot_id) && request.offset <= FILTER_REFS as u32
             }
@@ -343,6 +350,7 @@ impl ReadOperation {
             | Self::CommitPatch { .. }
             | Self::DestructivePreview { .. }
             | Self::ContextTarget { .. }
+            | Self::SubmoduleRefs { .. }
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::BranchRefs { .. }
@@ -407,6 +415,11 @@ impl ReadOperation {
                     && (DependencyInsightSelector { identity: identity.clone(), version: None })
                         .validated()
                         .is_ok()
+            }
+            Self::UnmergedBranches { names } => {
+                !names.is_empty()
+                    && names.len() <= FILTER_REFS
+                    && names.iter().all(|name| !name.is_empty() && name.len() <= REF_BYTES)
             }
             Self::ResolveRevision { revision, .. }
             | Self::BranchesContaining { revision }
@@ -835,6 +848,17 @@ impl ReadResult {
                         file_path(&found.path) && found.line > 0 && !found.text.contains('\n')
                     })
             }
+            (Self::CodeSearch(report), ReadOperation::CodeSearch { limit, .. }) => {
+                report.hits.len() <= *limit as usize
+                    && report.hits.iter().all(|hit| {
+                        file_path(&hit.path)
+                            && git_engine::is_canonical_oid(&hit.blob_oid)
+                            && (1..=hit.last_line).contains(&hit.first_line)
+                            && hit.score.is_finite()
+                            && hit.text.len() <= MAX_CODE_HIT_TEXT_BYTES
+                    })
+            }
+            (Self::CodeIndexBuild(_), ReadOperation::CodeIndexBuild {}) => true,
             (Self::ReadObject(read), ReadOperation::ReadObject { .. }) => {
                 OBJECT_KINDS.contains(&read.kind.as_str())
             }
@@ -872,6 +896,8 @@ impl ReadResult {
                 | Self::CommitPatch(_)
                 | Self::DestructivePreview(_)
                 | Self::ContextTarget(_)
+                | Self::UnmergedBranches(_)
+                | Self::SubmoduleRefs(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
                 | Self::IssuePrefixSources(_)

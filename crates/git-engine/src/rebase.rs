@@ -30,6 +30,7 @@ use crate::{
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     native_rebase::native_rebase_state,
     repository::open_repository,
+    sequence_state::repository_operation_in_progress,
     structural_replay,
     validation::validated_oid,
 };
@@ -2646,12 +2647,13 @@ pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool
     let mut options = git2::StatusOptions::new();
     options.include_untracked(false).include_ignored(false).update_index(false);
     let statuses = repository.statuses(Some(&mut options))?;
-    Ok(!statuses.is_empty() || repository.state() != git2::RepositoryState::Clean)
+    Ok(!statuses.is_empty())
 }
 
 fn require_clean_source(repository: &Repository) -> Result<(), Error> {
     if source_has_pending_changes(repository)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?
+        || repository_operation_in_progress(repository)?
     {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
     }

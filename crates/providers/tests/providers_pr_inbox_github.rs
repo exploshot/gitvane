@@ -295,6 +295,74 @@ async fn inbox_rejects_items_outside_the_authenticated_viewers_bucket() {
 }
 
 #[tokio::test]
+async fn a_pull_request_with_only_cancelled_checks_is_cancelled_not_failed() {
+    let scope = cloud_scope();
+    let rolled_up = |id: i64, number: u32, states: &[(&str, i64)]| {
+        let mut node = Node::open(id, number, 42, "octocat/hello-world").json();
+        let runs: Vec<Value> =
+            states.iter().map(|(state, count)| json!({ "state": state, "count": count })).collect();
+        node["statusCheckRollup"] = json!({
+            "state": "FAILURE",
+            "contexts": { "checkRunCountsByState": runs, "statusContextCountsByState": [] }
+        });
+        node
+    };
+    let nodes = vec![
+        rolled_up(7101, 3, &[("SUCCESS", 2), ("CANCELLED", 1), ("STALE", 1)]),
+        rolled_up(7102, 4, &[("FAILURE", 1), ("CANCELLED", 1)]),
+    ];
+    let transport = ScriptedTransport::new(vec![search_reply(nodes, None)]);
+    let adapter = adapter(&scope, transport);
+
+    let page = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+
+    let seen: Vec<_> = page
+        .items()
+        .iter()
+        .map(|row| {
+            let display = &row.item.display;
+            let failed = (display.ci_failure_count, display.ci_cancelled_count);
+            (display.ci_rollup.as_deref(), failed, display.ci_pending_count)
+        })
+        .collect();
+    let cancelled = (Some("cancelled"), (Some(0), Some(1)), Some(1));
+    let failed = (Some("failure"), (Some(1), Some(1)), Some(0));
+    assert_eq!(seen, [cancelled, failed]);
+}
+
+#[tokio::test]
+async fn the_inbox_probe_asks_for_the_check_counts_its_page_is_compared_by() {
+    const EXPECTED_REQUESTS: usize = 3;
+    let scope = cloud_scope();
+    let nodes = vec![Node::open(7201, 5, 42, "octocat/hello-world").json()];
+    let transport = ScriptedTransport::new(vec![
+        search_reply(nodes.clone(), None),
+        raw_reply(StatusCode::OK, b"[]".to_vec(), &[("etag", "\"changed\"")]),
+        search_reply(nodes, None),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+
+    fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+    adapter.poll_inbox_signal().await.unwrap();
+    fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+
+    transport.assert_exhausted(EXPECTED_REQUESTS);
+    let requests = transport.requests.lock().unwrap();
+    let query = |request: &Request| -> String {
+        let bytes = request.body().and_then(|body| body.as_bytes()).unwrap();
+        let body: Value = serde_json::from_slice(bytes).unwrap();
+        body["query"].as_str().unwrap().to_owned()
+    };
+    let (page, probe) = (query(&requests[0]), query(&requests[2]));
+    assert!(probe.contains("PullRequestInboxProbe"));
+    let checks = |query: &str| -> String {
+        let (_, selected) = query.split_once("statusCheckRollup").unwrap();
+        selected.split_once("stackEntry").unwrap().0.split_whitespace().collect()
+    };
+    assert_eq!(checks(&probe), checks(&page));
+}
+
+#[tokio::test]
 async fn ngg_4163_inbox_rows_carry_the_pull_request_description() {
     const DESCRIPTION: &str = "Fixes the flaky sync";
     let scope = cloud_scope();

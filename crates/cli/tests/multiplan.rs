@@ -539,3 +539,47 @@ async fn multiplan_of_six_pull_requests_across_two_repositories_stays_correct() 
         plan_snapshot(&multiplan_json(data_dir, &["history", &id, "--revision", "5"]));
     assert_eq!(plan_pr(&after_merge, "A-1").status, MultiplanPrStatus::Merged);
 }
+
+#[tokio::test]
+async fn six_pull_requests_in_two_repositories_are_planned_with_plain_commands() {
+    let directory = tempfile::tempdir().expect("multiplan data directory");
+    let checkouts = tempfile::tempdir().expect("checkout directory");
+    let data_dir = directory.path();
+    register_plan_repositories(data_dir, checkouts.path()).await;
+    let created = multiplan_json(data_dir, &["create", "--title", "Plan"]);
+    let id = created["result"]["snapshot"]["multiplan"]["id"].as_str().expect("id").to_owned();
+    let edit = |arguments: &[&str]| {
+        let mut command = vec!["edit"];
+        command.extend(arguments);
+        plan_snapshot(&multiplan_json(data_dir, &command))
+    };
+
+    for (key, repository, number) in PLAN_PRS {
+        let checkout = checkouts.path().join(PLAN_REPOSITORIES[repository].directory);
+        let checkout = checkout.to_str().expect("checkout path");
+        edit(&["plan", &id, key, "--branch", key, "--repo", checkout]);
+        edit(&["group", &id, key, &format!("Group {}", number % 3)]);
+    }
+    for (before, after, _) in PLAN_DEPENDENCIES {
+        edit(&["order", &id, after, "--after", before]);
+    }
+    edit(&["add-step", &id, "A-1", "Write the migration"]);
+    edit(&["step-done", &id, "A-1", "Write the migration"]);
+    edit(&["size", &id, "A-1", "L"]);
+    let planned = edit(&["estimate", &id, "A-1", "90"]);
+
+    assert_eq!(planned.prs.len(), PLAN_PRS.len());
+    assert_eq!(planned.dependencies.len(), PLAN_DEPENDENCIES.len());
+    let groups: std::collections::BTreeSet<&str> =
+        planned.prs.iter().map(|pr| pr.group_id.as_str()).collect();
+    assert_eq!(groups.len(), 3);
+    let first = plan_pr(&planned, "A-1");
+    assert!(first.steps[0].done);
+    assert_eq!((first.size, first.estimated_minutes), (MultiplanSize::L, Some(90)));
+
+    let removed = edit(&["remove", &id, "A-1"]);
+    assert_eq!(removed.prs.len(), PLAN_PRS.len() - 1);
+    let restored = edit(&["undo", &id]);
+    assert_eq!(restored.prs.len(), PLAN_PRS.len());
+    assert_eq!(restored.dependencies.len(), PLAN_DEPENDENCIES.len());
+}

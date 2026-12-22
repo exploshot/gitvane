@@ -41,6 +41,21 @@ pub const AGENT_METRICS_STEPS_SUCCEEDED: &str = "Succeeded steps";
 pub const AGENT_METRICS_ARTIFACT_BYTES: &str = "Artifact bytes";
 pub const AGENT_METRICS_SPAN: &str = "Recorded span";
 
+pub const AGENT_MODEL_POOL_FAILED: &str = "Model accounts of the run could not be loaded";
+pub const AGENT_MODEL_POOL_GROUP: &str = "Agent model accounts";
+pub const AGENT_MODEL_POOL_USED: &str = "Model account";
+pub const AGENT_MODEL_POOL_LIMITED: &str = "stopped by a limit";
+pub const AGENT_MODEL_POOL_WINDOW: &str = "Account, last hour";
+pub const AGENT_MODEL_POOL_CAPACITY: &str = "Model slots";
+
+pub fn agent_model_pool_window(account: &str, runs: u32, limits: u32) -> String {
+    format!("{account}, {runs} runs, {limits} limits hit")
+}
+
+pub fn agent_model_pool_capacity(free: u32, cooling: u32) -> String {
+    format!("{free} free, {cooling} cooling down")
+}
+
 pub fn agent_metrics_window_range(days: usize) -> String {
     format!("Last {days} days")
 }

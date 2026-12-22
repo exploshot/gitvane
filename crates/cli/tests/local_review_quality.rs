@@ -1090,9 +1090,10 @@ fn ngg_4159_dependency_tree_why_locate_usages_and_bump_answer_with_checked_facts
     assert_eq!(tree["nodes"].as_array().expect("tree nodes").len(), 1, "{tree}");
     assert_eq!(tree["nodes"][0]["status"], "vulnerable");
     assert_eq!(tree["nodes"][0]["advisoryCount"], 1);
-    let paths = ask(&["why", "unicode-width"], "why");
-    assert_eq!(paths.as_array().expect("paths").len(), 1, "{paths}");
-    assert_eq!(paths[0]["hops"][0]["name"], "unicode-width");
+    let why = ask(&["why", "unicode-width"], "why");
+    assert_eq!(why.as_array().expect("versions").len(), 1, "{why}");
+    assert_eq!(why[0]["paths"][0]["hops"][0]["name"], "unicode-width");
+    assert_eq!(why[0]["locations"]["lockfile"]["path"], "Cargo.lock");
     let locations = ask(&["locate", "unicode-width"], "locate");
     assert_eq!(locations["manifest"]["path"], "Cargo.toml");
     assert_eq!(locations["lockfile"]["path"], "Cargo.lock");

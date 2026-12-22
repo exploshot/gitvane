@@ -25,7 +25,7 @@ use crate::commit_graph::{
     CommitFrontier, capture_commit_graph_refs_for_log, capture_commit_graph_refs_for_log_resume,
     commit_node, order_commit_window,
 };
-use crate::git_environment::spawn_error;
+use crate::git_environment::{spawn_error, worktree_git_command};
 use crate::repository::{git_err, open_captured_repository, open_repository};
 use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
 use text_graph::{TextGraph, TextGraphCommit, TextGraphState};
@@ -864,13 +864,12 @@ fn git_log_family_command(
 ) -> Result<Command, Error> {
     validate_log_filter(filter)?;
     let input = git_revision_input(positive_refs, hidden_refs)?;
-    let mut command = Command::new("git");
+    let mut command = worktree_git_command();
     crate::git_environment::select_repository_location_with_optional_worktree(
         &mut command,
         repo,
         environment,
     )?;
-    command.args(crate::status::FSMONITOR_DISABLED_ARGS);
     command.args(subcommand).args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));

@@ -2,7 +2,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationRequest,
-    BranchIntegrationSession,
+    BranchIntegrationSession, IntegrationLeftover,
 };
 
 const SOURCE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -45,8 +45,13 @@ fn outcome_variants_round_trip_with_explicit_kind() {
         moved_commits: 1,
         moved_commit_ids: vec![SOURCE_OID.to_owned()],
         undo_ref: "refs/heads/main@{1}".to_owned(),
+        leftover: Some(IntegrationLeftover {
+            worktree_path: "/temporary".to_owned(),
+            reason: "busy".to_owned(),
+        }),
     });
     assert_eq!(applied["kind"], "applied");
+    assert_eq!(applied["leftover"]["worktreePath"], "/temporary");
     let conflicted = round_trip(BranchIntegrationOutcome::Conflicted {
         operation: BranchIntegrationOperation::Merge,
         worktree_path: "/worktree".to_owned(),

@@ -3,7 +3,7 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use reqwest::{Client, Response, multipart, redirect::Policy};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
@@ -35,12 +35,16 @@ const REDACTED: &str = "[REDACTED]";
 const LOG_REGEX: &str = "log redaction pattern is invalid";
 const AUTH_HEADER_PATTERN: &str = r"(?im)\b((?:proxy-)?authorization\s*:\s*)[^\r\n]+";
 const AUTH_PATTERN: &str = r"(?i)\b(?:bearer|basic)\s+[^\s,;]+";
-const URL_PATTERN: &str = r"(?i)\b(https?://)[^\s/@:]+:[^\s/@]+@";
+const URL_PATTERN: &str = r#"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:"]*:[^\s/@"]+@"#;
+const KEY_BLOCK_PATTERN: &str = r"(?s)-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|\z)";
+const OPAQUE_TOKEN_PATTERN: &str = "[A-Za-z0-9_+=-]{32,}";
+const ABSOLUTE_PATH_PATTERN: &str = r#"(?m)(^|\\[nrt]|file://|[\s"'`(\[=:<>,|])/(?:Users|Volumes|etc|home|media|mnt|nix|opt|private|root|run|srv|tmp|var)(?:/[^\s"'`\\/:;,)\]<>|]+(?:\\{0,2} +[^\s"'`\\/:;,)\]<>|]+){0,4})*/([^\s"'`\\/:;,)\]<>|]+)"#;
+const ABSOLUTE_PATH_REPLACEMENT: &str = "${1}<path>/${2}";
 const EMAIL_PATTERN: &str = r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b";
 const TOKEN_VALUE_PATTERN: &str =
-    r"(?i)\b(?:ghp_|gho_|github_pat_|glpat-|sk-|xox[a-z]-)[A-Za-z0-9_./+=-]{8,}";
+    r"(?i)\b(?:gh[oprsu]_|github_pat_|glpat-|sk-|xapp-|xox[a-z]-)[A-Za-z0-9_./+=-]{8,}";
 const JWT_PATTERN: &str = r"\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b";
-const AWS_KEY_PATTERN: &str = r"\bAKIA[0-9A-Z]{16}\b";
+const CLOUD_KEY_PATTERN: &str = r"\b(?:A[KS]IA[0-9A-Z]{16}\b|AIza[0-9A-Za-z_-]{35})";
 const KEY_PATTERN: &str = r#"(?i)"?\b[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|access[_-]?key)[A-Za-z0-9_-]*"?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}\]]+)"#;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_SIGNATURE: &[u8] = b"\xff\xd8\xff";
@@ -119,13 +123,14 @@ pub fn valid_reporter_email(email: &str) -> bool {
 pub fn redact_log(input: &str) -> Result<String> {
     let mut text = input.to_owned();
     for pattern in [
+        KEY_BLOCK_PATTERN,
         AUTH_HEADER_PATTERN,
         AUTH_PATTERN,
         URL_PATTERN,
         KEY_PATTERN,
         TOKEN_VALUE_PATTERN,
         JWT_PATTERN,
-        AWS_KEY_PATTERN,
+        CLOUD_KEY_PATTERN,
     ] {
         let regex =
             Regex::new(pattern).map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX })?;
@@ -140,6 +145,22 @@ pub fn redact_log(input: &str) -> Result<String> {
     let email = Regex::new(EMAIL_PATTERN)
         .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX })?;
     Ok(email.replace_all(&text, REDACTED).into_owned())
+}
+
+fn is_mixed_token(value: &str) -> bool {
+    value.contains(|character: char| character.is_ascii_uppercase())
+        && value.contains(|character: char| character.is_ascii_lowercase())
+        && value.contains(|character: char| character.is_ascii_digit())
+}
+
+pub fn redact_for_remote(input: &str) -> Result<String> {
+    let [opaque, paths] = [Regex::new(OPAQUE_TOKEN_PATTERN), Regex::new(ABSOLUTE_PATH_PATTERN)]
+        .map(|regex| regex.map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX }));
+    let text = redact_log(input)?;
+    let text = opaque?.replace_all(&text, |found: &Captures<'_>| {
+        if is_mixed_token(&found[0]) { REDACTED.to_owned() } else { found[0].to_owned() }
+    });
+    Ok(paths?.replace_all(&text, ABSOLUTE_PATH_REPLACEMENT).into_owned())
 }
 
 fn detected_image_type(bytes: &[u8]) -> Option<&'static str> {

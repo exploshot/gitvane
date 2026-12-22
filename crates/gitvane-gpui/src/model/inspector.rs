@@ -41,6 +41,12 @@ super::enum_metadata! {
             Axis::Horizontal,
             -1.0,
         ),
+        ReviewPreview => (
+            (theme::REVIEW_PREVIEW_MIN_WIDTH_PX, theme::REVIEW_SIDE_MAX_WIDTH_PX),
+            theme::REVIEW_PREVIEW_DEFAULT_WIDTH_PX,
+            Axis::Horizontal,
+            -1.0,
+        ),
     }
     bounds: (f32, f32) = 0;
     default_size: f32 = 1;
@@ -90,16 +96,19 @@ impl SplitLayout {
         Self { width: side.default_size(), collapsed: false }
     }
 
+    pub fn restored(side: SplitSide, width: f32) -> Self {
+        let (min, max) = side.bounds();
+        Self { width: width.clamp(min, max), collapsed: false }
+    }
+
     pub fn width(&self) -> f32 {
         self.width
     }
 
-    pub fn fit_review_side(&self, tree: &SplitLayout, available_width: f32) -> f32 {
-        let room = available_width
-            - tree.rendered_width()
-            - theme::REVIEW_DIFF_MIN_WIDTH_PX
-            - 2.0 * theme::SPLIT_HIT_PX;
-        self.width.min(room).max(theme::REVIEW_SIDE_MIN_WIDTH_PX)
+    pub fn fit(&self, side: SplitSide, other_pane: f32, available_width: f32) -> f32 {
+        let room =
+            available_width - other_pane - theme::PANE_CENTRE_MIN_PX - 2.0 * theme::SPLIT_HIT_PX;
+        self.width.min(room).max(side.bounds().0)
     }
 
     pub fn rendered_width(&self) -> f32 {

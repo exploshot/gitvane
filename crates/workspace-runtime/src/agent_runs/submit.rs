@@ -160,7 +160,13 @@ impl RunServices {
         } else {
             if let Some(selected) = request.input.selected_cli() {
                 let configured = self.cli_for_run(request.kind, None)?;
-                if selected != configured {
+                if selected != configured
+                    && self
+                        .store
+                        .get_flow_execution_for_run(request.run_id.to_hex())
+                        .await?
+                        .is_none()
+                {
                     return Err(Error::invalid_agent_run(InvalidRequestSite::SelectedCliMismatch));
                 }
             }

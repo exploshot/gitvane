@@ -71,6 +71,7 @@ pub(crate) fn codeowners_paths(kind: ProviderKind) -> &'static [&'static str] {
     match kind {
         ProviderKind::GitHub => &GITHUB_CODEOWNERS_PATHS,
         ProviderKind::GitLab => &GITLAB_CODEOWNERS_PATHS,
+        ProviderKind::Forgejo => &[],
     }
 }
 
@@ -479,6 +480,9 @@ pub fn from_hotspots(
     let syntax = match provider_kind {
         ProviderKind::GitHub => CodeownersSyntax::GitHub,
         ProviderKind::GitLab => CodeownersSyntax::GitLab,
+        ProviderKind::Forgejo => {
+            return Ok(OwnershipGaps::Unavailable { reason: SyntaxUnknown });
+        }
     };
     let source = match read_source(repository_path, provider_kind)? {
         SourceRead::Found(source) => Some(source),

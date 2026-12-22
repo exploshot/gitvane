@@ -1,5 +1,5 @@
 use redb::ReadableDatabase;
-use redb::{Database, ReadableTableMetadata, TableHandle};
+use redb::{ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
@@ -8,6 +8,7 @@ use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 use shared_types::settings_schema::SettingScope;
 
 use crate::SqlStore;
+use crate::StoreHandle;
 use crate::durable_blob::{self, BlobKeyspace, OVERSIZED_OPERATION, plain_key};
 use crate::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION, WORKTREE_VIEW_STATE, WriteSet};
 use crate::error::{store_err, store_failure};
@@ -16,7 +17,7 @@ use crate::schema::{
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
 use crate::settings_file::{self, SavedSettings};
-use crate::window_bounds::SavedWindowBounds;
+use crate::window_bounds::{SavedPaneWidths, SavedWindowBounds};
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
 pub const DURABLE_RECORD_BUDGET_BYTES: usize = 256 * 1024;
@@ -27,6 +28,7 @@ const UNKNOWN_ENCODING_OPERATION: &str = "durable_unknown_encoding";
 const EMPTY_VALUE_DETAIL: &str = "durable record value is empty";
 const IDENTITY_OPERATION: &str = "durable_store_identity";
 const SCHEDULED_ADVISORY_CORPUS_KEY: &str = "scheduled_advisory_corpus";
+const PULL_REQUEST_PANES_KEY: &str = "pull_request_panes";
 const WINDOW_BOUNDS_KEY: &str = "window_bounds";
 const WINDOW_BOUNDS_OPERATION: &str = "window_bounds_validate";
 const WINDOW_BOUNDS_UNUSABLE: &str = "saved window size is not positive and finite";
@@ -45,6 +47,14 @@ pub fn get_window_bounds(store: &SqlStore) -> Result<Option<SavedWindowBounds>, 
 
 pub fn put_window_bounds(store: &SqlStore, bounds: &SavedWindowBounds) -> Result<(), Error> {
     write_record(store, &APP_SETTINGS, WINDOW_BOUNDS_KEY, bounds)
+}
+
+pub fn get_pull_request_panes(store: &SqlStore) -> Result<Option<SavedPaneWidths>, Error> {
+    read_record(store, &APP_SETTINGS, PULL_REQUEST_PANES_KEY)
+}
+
+pub fn put_pull_request_panes(store: &SqlStore, panes: &SavedPaneWidths) -> Result<(), Error> {
+    write_record(store, &APP_SETTINGS, PULL_REQUEST_PANES_KEY, panes)
 }
 
 pub fn get_scheduled_advisory_corpus_snapshot(
@@ -101,7 +111,7 @@ pub fn put_workspace_session(store: &SqlStore, session: &WorkspaceSession) -> Re
     write_record(store, &WORKSPACE_SESSION, WORKSPACE_SESSION_CURRENT_SLOT, session)
 }
 
-pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIdentity, Error> {
+pub fn store_identity(database: &StoreHandle, store: &SqlStore) -> Result<StoreIdentity, Error> {
     let read_txn = database.begin_read().map_err(store_err("begin_read", META_TABLE.name()))?;
     let meta =
         read_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
@@ -149,9 +159,11 @@ fn write_record<T: Serialize>(
     record: &T,
 ) -> Result<(), Error> {
     let encoded = encode_record(keyspace, record)?;
-    let mut writes = WriteSet::new();
-    durable_blob::put_plain(&mut writes, keyspace, key, &encoded)?;
-    store.durable_handle().commit(writes)
+    store.durable_handle().commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        durable_blob::put_plain(&mut writes, keyspace, key, &encoded)?;
+        Ok((writes, ()))
+    })
 }
 
 fn encode_record<T: Serialize>(keyspace: &BlobKeyspace, record: &T) -> Result<Vec<u8>, Error> {

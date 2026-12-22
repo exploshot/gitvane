@@ -13,6 +13,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::space_control_id;
+use crate::messages::escape_control;
 use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
 use crate::molecules::{muted_row, settings_group, settings_groups, settings_row_frame};
 use crate::theme;
@@ -78,8 +79,40 @@ fn device_row(
         .child(section_title(entry.label.clone()))
         .child(badge(copy::space_role_label(entry.role), BadgeTone::Neutral))
         .children(ownership.map(|line| badge(line, BadgeTone::Accent)));
-    let line = mono_text(copy::space_fingerprint(*device), theme::palette().text_muted);
+    let account = space
+        .accounts
+        .get(&entry.device_id)
+        .map(|account| escape_control(&copy::space_account_name(account)));
+    let line = copy::space_device_line(*device, account);
+    let line = mono_text(line, theme::palette().text_muted);
     row(&entry.device_id, title, line, controls)
+}
+
+fn open_items(space: &SpaceRow, ready: bool, on_action: &Handler) -> Vec<AnyElement> {
+    let conflicts = space.conflicts.iter().map(|conflict| {
+        let scope = escape_control(&conflict.scope);
+        let step = SpaceStep::TakeVersion {
+            space: space.space,
+            document: conflict.name.clone(),
+            scope: scope.clone(),
+        };
+        let label = copy::SPACE_TAKE_VERSION;
+        let take = control(label, &conflict.name, ready, on_action, SpaceAction::Open(step));
+        let title = section_title(scope);
+        row(&conflict.name, title, muted_text(copy::SPACE_CONFLICT_LINE), [take])
+    });
+    let trusted = space.removed_trusted.iter().map(|(device, entry)| {
+        let step = SpaceStep::DropTrust {
+            space: space.space,
+            device: *device,
+            label: copy::space_device(&entry.label, *device),
+        };
+        let label = copy::SPACE_DROP_TRUST;
+        let forget = control(label, &entry.device_id, ready, on_action, SpaceAction::Open(step));
+        let title = section_title(entry.label.clone());
+        row(&entry.device_id, title, muted_text(copy::SPACE_TRUSTED_LINE), [forget])
+    });
+    conflicts.chain(trusted).collect()
 }
 
 fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> AnyElement {
@@ -123,7 +156,7 @@ fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> An
         copy::space_name(space.space),
         Some(summary.into()),
         Some(badge(copy::space_state_label(state), tone).into_any_element()),
-        rows.chain([actions.into_any_element()]),
+        rows.chain(open_items(space, own.is_some(), on_action)).chain([actions.into_any_element()]),
     )
     .into_any_element()
 }
@@ -209,7 +242,11 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
                 true => (copy::SPACE_LINKED_LINE, copy::SPACE_WITHDRAW_PROGRAMMES),
                 false => (copy::SPACE_LINKED_REVIEWS_LINE, copy::SPACE_SHARE_PROGRAMMES),
             };
-            let share = SpaceAction::ShareProgrammes(*space, !programmes);
+            let share = SpaceAction::ShareProgrammes {
+                space: *space,
+                path: path.to_owned(),
+                shared: !programmes,
+            };
             let share = control(label, path, true, on_action, share);
             (copy::space_name(*space), line, vec![share, unlink])
         }

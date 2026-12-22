@@ -18,7 +18,8 @@ const OWNER_EXTRA_CHARS: [char; 3] = ['.', '_', '-'];
 const SCHEME_SEPARATOR: &str = "://";
 const GITHUB_HOST: &str = "github.com";
 const GITLAB_HOST: &str = "gitlab.com";
-const GITHUB_PATH_SEGMENTS: usize = 2;
+pub const CODEBERG_HOST: &str = "codeberg.org";
+const OWNER_REPOSITORY_SEGMENTS: usize = 2;
 const MIN_PATH_SEGMENTS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +27,7 @@ const MIN_PATH_SEGMENTS: usize = 2;
 pub enum ForgeKind {
     GitHub,
     GitLab,
+    Forgejo,
     Unknown,
 }
 
@@ -158,7 +160,9 @@ pub fn detect_forge(
         return Err(invalid_url());
     }
     let kind = forge_kind(&host, configured);
-    if kind == ForgeKind::GitHub && segments.len() != GITHUB_PATH_SEGMENTS {
+    if matches!(kind, ForgeKind::GitHub | ForgeKind::Forgejo)
+        && segments.len() != OWNER_REPOSITORY_SEGMENTS
+    {
         return Err(invalid_url());
     }
     let (repository_name, owner) = segments.split_last().ok_or_else(invalid_url)?;
@@ -175,11 +179,13 @@ fn forge_kind(host: &str, configured: &[ConfiguredForgeHost]) -> ForgeKind {
         return match entry.kind {
             ProviderKind::GitHub => ForgeKind::GitHub,
             ProviderKind::GitLab => ForgeKind::GitLab,
+            ProviderKind::Forgejo => ForgeKind::Forgejo,
         };
     }
     match host {
         GITHUB_HOST => ForgeKind::GitHub,
         GITLAB_HOST => ForgeKind::GitLab,
+        CODEBERG_HOST => ForgeKind::Forgejo,
         _ => ForgeKind::Unknown,
     }
 }

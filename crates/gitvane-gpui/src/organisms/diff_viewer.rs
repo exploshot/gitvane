@@ -29,14 +29,14 @@ use crate::element_ids::{
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
     DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
-    FileStats, ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
+    FileState, FileStats, ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
     RangeGesture, RowHeights, ThreadColumn, UassetPreview,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, TicketLinks,
     blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
-    image_compare, inline_thread, inspection_row, review_mark_toggle, segmented_control,
-    uasset_compare,
+    image_compare, image_sheet, inline_thread, inspection_row, review_mark_toggle,
+    segmented_control, uasset_compare,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -91,39 +91,10 @@ pub struct DependencyLens<'a> {
     pub on_token: &'a TokenHover,
 }
 
-pub enum FileContent {
-    Text(String),
-    Unavailable(SharedString),
-}
-
-impl FileContent {
-    pub fn from_read(
-        outcome: Result<Vec<u8>, shared_errors::Error>,
-    ) -> Result<Self, shared_errors::Error> {
-        use shared_errors::Error;
-        match outcome {
-            Ok(bytes) => Ok(match String::from_utf8(bytes) {
-                Ok(text) => Self::Text(text),
-                Err(error) => Self::Unavailable(error.to_string().into()),
-            }),
-            Err(
-                error @ (Error::FileInspectionRefused { .. } | Error::RevisionFileNotFound { .. }),
-            ) => Ok(Self::Unavailable(error.to_string().into())),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-impl Default for FileContent {
-    fn default() -> Self {
-        Self::Text(String::new())
-    }
-}
-
 #[derive(Clone, Copy)]
 pub struct FileText<'a> {
     pub path: &'a str,
-    pub content: &'a FileContent,
+    pub content: &'a FileState,
 }
 
 #[derive(Clone, Copy)]
@@ -245,7 +216,7 @@ fn image_slice(
     before: Option<&ImagePreview>,
     after: Option<&ImagePreview>,
 ) -> Div {
-    row_slice(slice, image_compare(before, after, layout, key))
+    row_slice(slice, image_compare(before, after, layout, key, slice))
 }
 
 fn uasset_slice(
@@ -513,15 +484,15 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             let key = [before, after]
                 .into_iter()
                 .flatten()
-                .map(String::as_str)
+                .map(|picture| picture.oid.as_str())
                 .collect::<Vec<_>>()
                 .join(copy::IMAGE_KEY_SEPARATOR);
             image_slice(
                 *slice,
                 model.layout(),
                 key,
-                model.preview(before.as_deref()),
-                model.preview(after.as_deref()),
+                model.preview(before.as_ref()),
+                model.preview(after.as_ref()),
             )
             .into_any_element()
         }
@@ -828,10 +799,12 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
 
 fn file_body(file: FileText<'_>) -> AnyElement {
     let content = match file.content {
-        FileContent::Text(content) => content,
-        FileContent::Unavailable(reason) => {
+        FileState::Ready(content) => content,
+        FileState::Drawing(preview) => return image_sheet(preview).into_any_element(),
+        FileState::Loading => return pending_body(),
+        FileState::Unavailable(reason) => {
             return empty_state(copy::FILE_VIEW_UNAVAILABLE, None, DIFF_EMPTY_SELECTOR)
-                .child(muted_text(reason))
+                .children(reason.clone().map(muted_text))
                 .p_3()
                 .into_any_element();
         }

@@ -4,10 +4,11 @@ use providers::team_document_iroh::{
     Converged, PresenceExchange, TeamDocumentEndpoint, TeamDocumentReplica,
 };
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use team_docs::{DeviceId, DeviceKey, GraphDocument, KeyVault};
+use team_docs::{DeviceId, DeviceKey, GraphDocument, KeyVault, PRESENCE_FRAME_BYTES};
 
 const DOCUMENT: &str = "doc-1";
 const SERVER_NODE: &str = "server-node";
@@ -217,4 +218,101 @@ async fn a_document_request_from_an_untrusted_device_is_refused_as_untrusted_pee
         failures.as_slice(),
         [Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer }]
     ));
+}
+
+struct LiveRoom {
+    member: DeviceId,
+    heard: Mutex<Vec<Vec<u8>>>,
+    left: Mutex<Vec<DeviceId>>,
+}
+
+impl LiveRoom {
+    fn of(member: DeviceId) -> Self {
+        Self { member, heard: Mutex::default(), left: Mutex::default() }
+    }
+}
+
+impl PresenceExchange for LiveRoom {
+    fn trusted_devices(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn outgoing(&self, _document: &str) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+
+    fn reply(&self, _document: &str) -> Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+
+    fn receive(&self, _document: &str, _from: &DeviceId, _payload: &[u8]) -> Result<()> {
+        Ok(())
+    }
+
+    fn admits(&self, device: &DeviceId) -> Result<bool> {
+        Ok(*device == self.member)
+    }
+
+    fn hear(&self, _from: &DeviceId, frame: &[u8]) -> Result<()> {
+        self.heard.lock().unwrap().push(frame.to_vec());
+        Ok(())
+    }
+
+    fn gone(&self, device: &DeviceId) -> Result<()> {
+        self.left.lock().unwrap().push(*device);
+        Ok(())
+    }
+}
+
+async fn until(mut reached: impl FnMut() -> bool) {
+    tokio::time::timeout(FAILURE_WAIT, async {
+        while !reached() {
+            tokio::time::sleep(FAILURE_POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn live_presence_reaches_members_only_and_ends_with_the_link() {
+    let (server_key, member_key, stranger_key) = (device_key(), device_key(), device_key());
+    let (host, member) = (server_key.device_id(), member_key.device_id());
+    let server = Arc::new(TeamDocumentEndpoint::bind(&server_key, None).await.unwrap());
+    let port = server.bound_sockets().first().unwrap().port();
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    let room = Arc::new(LiveRoom::of(member));
+    let replica = Arc::new(GitReplica {
+        path: String::new(),
+        peer: SERVER_PEER,
+        trusted: Vec::new(),
+        requesters: Mutex::default(),
+    });
+    let serving = tokio::spawn({
+        let (server, room) = (Arc::clone(&server), Arc::clone(&room));
+        async move { server.serve(replica, room).await }
+    });
+    let stranger = TeamDocumentEndpoint::bind(&stranger_key, None).await.unwrap();
+    stranger.link_presence(&LiveRoom::of(host), host, &[address]).await.unwrap();
+    assert!(server.presence_links().linked().unwrap().is_empty());
+
+    let client = Arc::new(TeamDocumentEndpoint::bind(&member_key, None).await.unwrap());
+    let linking = tokio::spawn({
+        let client = Arc::clone(&client);
+        async move { client.link_presence(&LiveRoom::of(host), host, &[address]).await }
+    });
+    let frame = vec![7; PRESENCE_FRAME_BYTES];
+    until(|| {
+        client.presence_links().send(&[host], b"short").unwrap();
+        client.presence_links().send(&[host], &frame).unwrap();
+        !room.heard.lock().unwrap().is_empty()
+    })
+    .await;
+    assert!(room.heard.lock().unwrap().iter().all(|heard| *heard == frame));
+    assert_eq!(server.presence_links().linked().unwrap(), HashSet::from([member]));
+
+    client.presence_links().retain(&HashSet::new()).unwrap();
+    until(|| *room.left.lock().unwrap() == [member]).await;
+    linking.await.unwrap().unwrap();
+    serving.abort();
 }

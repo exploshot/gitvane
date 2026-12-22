@@ -8,9 +8,7 @@ use crate::contract::{
     identity::{RemoteRepositoryId, RepositoryIdentity},
     time::Timestamp,
 };
-use crate::github::{
-    GithubAdapter, borrow_path, login_or_ghost, page_query, parse_review, positive_number,
-};
+use crate::github::{GithubAdapter, borrow_path, login_or_ghost, parse_review, positive_number};
 use crate::github_graphql::{
     PullRequestConversationProbe, PullRequestReviewThreads, ReviewThreadComments,
     pull_request_conversation_probe, pull_request_review_threads, review_thread_comments,
@@ -35,7 +33,9 @@ const PULL_REQUEST_UPDATED_FIELD: &str = "pullRequest.updatedAt";
 const MAX_SERVER_CLOCK_SKEW_SECONDS: i64 = 300;
 const SERVER_DATE_FIELD: &str = "Date";
 
-fn truncated(subject: &'static str, retrieved: usize) -> Error {
+pub type ThreadPageReport<'a> = dyn Fn(&[GithubReviewThread]) -> Result<()> + Send + Sync + 'a;
+
+pub(crate) fn truncated(subject: &'static str, retrieved: usize) -> Error {
     Error::ProviderConversationTruncated { subject, retrieved }
 }
 
@@ -124,6 +124,15 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<GithubConversation> {
+        self.conversation_reporting(repository, number, &|_| Ok(())).await
+    }
+
+    pub async fn conversation_reporting(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        report: &ThreadPageReport<'_>,
+    ) -> Result<GithubConversation> {
         let base = self.repository_path(repository).await?;
         let number_segment = positive_number(number)?;
         let mut reviews_path = base.clone();
@@ -131,7 +140,7 @@ impl GithubAdapter {
         let mut issue_path = base.clone();
         issue_path.extend(["issues".into(), number_segment.clone(), "comments".into()]);
         let (threads, reviews, issue_comments) = tokio::try_join!(
-            self.graphql_review_threads(repository, number),
+            self.graphql_review_threads(repository, number, report),
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
@@ -149,6 +158,7 @@ impl GithubAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
+        report: &ThreadPageReport<'_>,
     ) -> Result<Vec<GithubReviewThread>> {
         let (owner, name) = repository.locator().require_flat()?;
         let mut threads = Vec::new();
@@ -180,6 +190,7 @@ impl GithubAdapter {
             }
             let connection = pull_request.review_threads;
             let nodes = connection.nodes.ok_or_else(|| wire::rejected("reviewThreads.nodes"))?;
+            let page_start = threads.len();
             for node in nodes {
                 let thread = node.ok_or_else(|| wire::rejected("reviewThreads.nodes"))?;
                 let comments = thread.comments;
@@ -232,6 +243,7 @@ impl GithubAdapter {
             if !seen.insert(next.clone()) {
                 return Err(wire::rejected("reviewThreads cursor"));
             }
+            report(&threads[page_start..])?;
             cursor = Some(next);
         }
         Err(truncated(THREADS_SUBJECT, threads.len()))
@@ -281,7 +293,7 @@ impl GithubAdapter {
         Err(truncated(THREAD_COMMENTS_SUBJECT, thread.comments.len()))
     }
 
-    async fn collect_pages<T>(
+    pub(crate) async fn collect_pages<T>(
         &self,
         path: &[String],
         parse: impl Fn(&Value) -> Result<T>,
@@ -289,7 +301,8 @@ impl GithubAdapter {
         let mut items = Vec::new();
         let mut cursor = PageCursor::First;
         for _ in 0..MAX_CONVERSATION_PAGES {
-            let page = self.client().page(&borrow_path(path), &page_query(), cursor).await?;
+            let page =
+                self.client().page(&borrow_path(path), &self.client().page_query(), cursor).await?;
             let following = page.cursor();
             for value in &page.items {
                 items.push(parse(value)?);
@@ -303,7 +316,7 @@ impl GithubAdapter {
     }
 }
 
-fn parse_issue_comment(value: &Value) -> Result<GithubReviewComment> {
+pub(crate) fn parse_issue_comment(value: &Value) -> Result<GithubReviewComment> {
     Ok(GithubReviewComment {
         comment: ReviewComment {
             id: wire::count(value, "id")?.to_string(),

@@ -5,7 +5,7 @@ pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 pub use account_registry::{
     ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
     AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind,
-    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
+    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection, canonical_forge_host,
 };
 
 pub mod agent_bus;
@@ -13,6 +13,7 @@ pub mod agent_history;
 pub mod agent_lease;
 pub mod agent_run_metrics;
 pub mod agent_runtime;
+pub mod companion;
 pub mod conflict_agent;
 pub mod relay_space;
 pub mod review_target;
@@ -52,6 +53,7 @@ pub use microvm::{
 };
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
+pub mod check_outcome;
 pub mod cli_artifact;
 pub mod daemon_artifact;
 pub mod daemon_bootstrap;
@@ -176,11 +178,11 @@ pub use pull_request_inbox::{
     SavedPrInboxFilterRejectionDto,
 };
 pub use pull_request_ipc::{
-    MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE, NormalizedPullRequest,
-    PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary, PullRequestDisplay, PullRequestLabelDisplay,
-    PullRequestMergeability, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
-    PullRequestReviewerDisplayState,
+    MAX_AVATAR_URL_BYTES, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,
+    NormalizedPullRequest, PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse,
+    PrReviewDecision, PrStaleReason, PrSyncStatus, PrSyncSummary, PullRequestDisplay,
+    PullRequestLabelDisplay, PullRequestMergeability, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
@@ -373,7 +375,7 @@ pub mod signing;
 pub use branch_integration::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession,
+    BranchIntegrationSession, IntegrationLeftover,
 };
 
 pub use durable::{
@@ -381,8 +383,9 @@ pub use durable::{
     AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
-    KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
-    SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
+    KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
+    StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession,
+    WorkspaceTab, WorktreeSettings, ascii_relay_url, team_relay_url_valid,
 };
 
 pub use signing::{

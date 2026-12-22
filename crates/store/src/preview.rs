@@ -6,16 +6,17 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::preview::{
     GuestLiveness, PREVIEW_SCHEMA_VERSION, PREVIEW_SHA256_HEX_BYTES, PreviewAdapterSnapshot,
-    PreviewConnection, PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSettings, PreviewStartOutcome,
-    PreviewStopReason, PreviewUnavailable, preview_revision_is_current, resolve_preview_proposal,
+    PreviewApproval, PreviewConnection, PreviewFailure, PreviewIdentity, PreviewLocalAuthorization,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSettings,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, preview_revision_is_current,
+    resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
 
 use crate::SqlStore;
 use crate::engine::{
-    PREVIEW_CAPACITY_GUARD, PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS,
-    PREVIEW_VM_OWNERSHIP, RecordKey, RecordVersion, Snapshot, WriteSet,
+    PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS, PREVIEW_VM_OWNERSHIP, RecordKey,
+    RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
 use crate::sql::repositories::pull_request::find_stored;
@@ -26,6 +27,8 @@ pub const PREVIEW_LOG_CAPACITY_BYTES: usize = 1024 * 1024;
 const SESSION_OPERATION: &str = "preview_session";
 const INVALID_RECORD: &str = "invalid preview record";
 const INVALID_INPUT: &str = "invalid preview input";
+const CONFIGURATION_UNAPPROVED: &str =
+    "approve the preview configuration before the hosts it wants to reach";
 const SESSION_MISSING: &str = "preview session is unavailable";
 const REVISION_STALE: &str = "preview revision is no longer current";
 const MAX_PREVIEW_JSON_BYTES: usize = 64 * 1024;
@@ -140,6 +143,10 @@ struct LoadedSettings {
 
 fn invalid_input() -> Error {
     Error::Validation { reason: INVALID_INPUT.to_owned() }
+}
+
+fn configuration_unapproved() -> Error {
+    Error::Validation { reason: CONFIGURATION_UNAPPROVED.to_owned() }
 }
 
 fn session_missing() -> Error {
@@ -496,6 +503,7 @@ impl SqlStore {
         &self,
         identity: PreviewIdentity,
         expected_proposal_digest: String,
+        approval: PreviewApproval,
     ) -> Result<()> {
         valid_identity(&identity)?;
         if !valid_digest(&expected_proposal_digest) {
@@ -508,10 +516,20 @@ impl SqlStore {
                 if settings.proposal_sha256 != expected_proposal_digest {
                     return Err(Error::PreviewProposalStale);
                 }
-                Ok(Some(PreviewLocalAuthorization {
-                    proposal_sha256: expected_proposal_digest.clone(),
-                    secret_refs: Vec::new(),
-                    allowed_requirements: Vec::new(),
+                Ok(Some(match approval {
+                    PreviewApproval::Configuration => PreviewLocalAuthorization {
+                        proposal_sha256: expected_proposal_digest.clone(),
+                        secret_refs: Vec::new(),
+                        allowed_requirements: Vec::new(),
+                        allowed_hosts: Vec::new(),
+                    },
+                    PreviewApproval::Hosts => PreviewLocalAuthorization {
+                        allowed_hosts: settings.proposal.unlisted_hosts(),
+                        ..settings
+                            .local_authorization
+                            .clone()
+                            .ok_or_else(configuration_unapproved)?
+                    },
                 }))
             },
         )
@@ -724,7 +742,7 @@ impl SqlStore {
                 return Err(invalid_input());
             }
             let prior = snapshot.get(&PREVIEW_SESSIONS, &key)?;
-            let (version, generation, preserved) = match prior {
+            let (generation, preserved) = match prior {
                 Some(prior) => {
                     let session = &prior.value;
                     let restartable = session.phase == PreviewPhase::Stopped
@@ -740,9 +758,9 @@ impl SqlStore {
                         return Err(invalid_input());
                     }
                     let generation = session.generation.checked_add(1).ok_or_else(invalid_input)?;
-                    (prior.version, generation, Some(prior.value))
+                    (generation, Some(prior.value))
                 }
-                None => (RecordVersion::ABSENT, INITIAL_GENERATION, None),
+                None => (INITIAL_GENERATION, None),
             };
             let stored = StoredPreviewSession {
                 generation,
@@ -753,15 +771,8 @@ impl SqlStore {
                 snapshot_path: preserved.and_then(|prior| prior.snapshot_path),
                 ..StoredPreviewSession::empty(identity.clone())
             };
-            let guard = RecordKey::new();
             let mut writes = WriteSet::new();
-            writes.put_if(&PREVIEW_SESSIONS, &key, version, &stored)?;
-            writes.put_if(
-                &PREVIEW_CAPACITY_GUARD,
-                &guard,
-                snapshot.version(&PREVIEW_CAPACITY_GUARD, &guard)?,
-                &(),
-            )?;
+            writes.put(&PREVIEW_SESSIONS, &key, &stored)?;
             Ok((writes, Some(stored.to_session())))
         })
     }

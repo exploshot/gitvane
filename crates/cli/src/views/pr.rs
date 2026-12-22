@@ -2,6 +2,7 @@ use gitvane_core::ci_finished::CiFinished;
 use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
 use shared_errors::Error;
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::provider::{
     ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions, ProviderPullRequestEventKind,
     ProviderPullRequestTimeline, ProviderReviewDetail,
@@ -42,13 +43,14 @@ const SHOW_FIELDS: [&str; 13] = [
     "Fetched at",
     "Updated at",
 ];
-const DISPLAY_FIELDS: [&str; 16] = [
+const DISPLAY_FIELDS: [&str; 17] = [
     "Draft",
     "Head branch",
     "Base branch",
     "CI rollup",
     "CI success",
     "CI failure",
+    "CI cancelled",
     "CI pending",
     "Reviewers",
     "Comments",
@@ -86,7 +88,11 @@ const TIMELINE_COMMITS_LABEL: &str = "commits";
 const TIMELINE_CI_LABEL: &str = "ci-finished";
 const TIMELINE_CI_ERROR_LABEL: &str = "ci-finished-error";
 const TIMELINE_CI_FAILED: &str = "failed";
+const TIMELINE_CI_CANCELLED: &str = "cancelled";
 const TIMELINE_CI_PASSED: &str = "passed";
+const TIMELINE_CI_NEUTRAL: &str = "neutral";
+const TIMELINE_CI_RUNNING: &str = "running";
+const TIMELINE_CI_UNKNOWN: &str = "unknown";
 const REVIEW_TAB_PATH_LABEL: &str = "Repository";
 const REVIEW_TAB_ID_LABEL: &str = "Local id";
 const REVIEW_TAB_RECOVERIES_LABEL: &str = "Grant recoveries";
@@ -183,7 +189,14 @@ pub fn provider_timeline(
         lines.push(format!("{}\t{kind}\t{}", sanitize(&event.at), sanitize(&event.actor.login)));
     }
     if let Some(finished) = ci_finished {
-        let outcome = if finished.failed { TIMELINE_CI_FAILED } else { TIMELINE_CI_PASSED };
+        let outcome = match finished.outcome {
+            CheckOutcome::Failed => TIMELINE_CI_FAILED,
+            CheckOutcome::Cancelled => TIMELINE_CI_CANCELLED,
+            CheckOutcome::Passed => TIMELINE_CI_PASSED,
+            CheckOutcome::Neutral => TIMELINE_CI_NEUTRAL,
+            CheckOutcome::Running | CheckOutcome::Pending => TIMELINE_CI_RUNNING,
+            CheckOutcome::Unknown => TIMELINE_CI_UNKNOWN,
+        };
         lines.push(format!("{TIMELINE_CI_LABEL}\t{}\t{outcome}", sanitize(&finished.at)));
     }
     if let Some(error) = ci_error {
@@ -392,6 +405,7 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
         available(display.ci_rollup.as_deref()),
         optional_count(display.ci_success_count),
         optional_count(display.ci_failure_count),
+        optional_count(display.ci_cancelled_count),
         optional_count(display.ci_pending_count),
         listed(display.reviewers.as_deref(), |reviewer| {
             let kind = match reviewer.kind {

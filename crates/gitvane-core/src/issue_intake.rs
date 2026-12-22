@@ -13,7 +13,8 @@ use workspace_runtime::reads::IssuePrefixSources;
 pub use crate::issue_trackers::triage::TriageAction;
 use crate::issue_trackers::{
     JiraIssueAction, JiraQueueRun, TrackerService, jira_action_admitted, list_connections_impl,
-    list_issues_admitted, open_issue_admitted, preview_admitted, put_binding_impl,
+    list_issues_admitted, open_issue_admitted, preview_admitted, put_binding_admitted,
+    put_binding_impl,
 };
 
 mod cache;
@@ -337,10 +338,12 @@ impl IssueIntake {
             connection_id: connection_id.to_owned(),
             prefixes: vec![prefix],
         };
-        let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || put_binding_impl(&store, &binding))
-            .await
-            .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
+        put_binding_admitted(&self.service, binding, |store, binding| async move {
+            tokio::task::spawn_blocking(move || put_binding_impl(&store, &binding))
+                .await
+                .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
+        })
+        .await
     }
 }
 

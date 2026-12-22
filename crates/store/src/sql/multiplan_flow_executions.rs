@@ -5,7 +5,7 @@ use shared_types::flow::{
 use shared_types::multiplan::MultiplanPrStatus;
 
 use crate::durable_engine::DurableEngine;
-use crate::engine::{Snapshot, WriteSet};
+use crate::engine::{FLOW_EXECUTIONS_BY_MULTIPLAN_PR, RecordKey, Snapshot, WriteSet};
 use crate::sql::flow_executions::{
     get_flow_execution, multiplan_executions, stage_create_execution, stage_new_execution,
     stage_update_execution,
@@ -127,6 +127,21 @@ fn approval(execution: &FlowExecution) -> Result<&MultiplanFlowApproval> {
         .multiplan_approval
         .as_ref()
         .ok_or_else(|| rejected(MultiplanRejection::ApprovalRequired))
+}
+
+pub(crate) fn is_building(snapshot: &Snapshot, multiplan_id: &str, pr_id: &str) -> Result<bool> {
+    snapshot.try_any_in_prefix(
+        &FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
+        &RecordKey::new().text(multiplan_id).text(pr_id),
+        |(_, id)| {
+            Ok(matches!(
+                get_flow_execution(snapshot, id)?.state,
+                FlowExecutionState::Running
+                    | FlowExecutionState::WaitingReview
+                    | FlowExecutionState::WaitingGateRetry
+            ))
+        },
+    )
 }
 
 fn require_latest(snapshot: &Snapshot, execution: &FlowExecution) -> Result<()> {
@@ -277,8 +292,8 @@ impl SqlStore {
         self.read(move || {
             let snapshot = durable.snapshot()?;
             snapshot.try_any_in_prefix(
-                &crate::engine::FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
-                &crate::engine::RecordKey::new().text(&multiplan_id).text(&pr_id),
+                &FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
+                &RecordKey::new().text(&multiplan_id).text(&pr_id),
                 |(_, id)| {
                     let execution = get_flow_execution(&snapshot, id)?;
                     Ok(!matches!(
@@ -293,6 +308,15 @@ impl SqlStore {
             )
         })
         .await
+    }
+
+    pub async fn is_multiplan_pr_building(
+        &self,
+        multiplan_id: String,
+        pr_id: String,
+    ) -> Result<bool> {
+        let durable = self.durable_handle();
+        self.read(move || is_building(&durable.snapshot()?, &multiplan_id, &pr_id)).await
     }
 
     pub async fn list_multiplan_flow_executions(

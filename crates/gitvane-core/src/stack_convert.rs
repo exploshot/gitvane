@@ -46,6 +46,7 @@ stack_enum_conversions! {
     StoredProviderKind {
         GitHub,
         GitLab,
+        Forgejo,
     }
 }
 

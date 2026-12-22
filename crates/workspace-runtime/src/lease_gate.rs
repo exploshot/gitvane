@@ -791,9 +791,9 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
                 task_id,
             }
         }
-        LeaseError::Occupied | LeaseError::CheckoutCoordinationOccupied => {
-            Error::RepositoryScopeBusy
-        }
+        LeaseError::Occupied
+        | LeaseError::CheckoutCoordinationOccupied
+        | LeaseError::LedgerBusy => Error::RepositoryScopeBusy,
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }

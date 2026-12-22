@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -62,22 +62,28 @@ const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
 const GITHUB_COMMENTS_SEGMENT: &str = "comments";
 const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
-const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
-const GITHUB_NO_FAILED_RUNS: &str = "no failed workflow run exists for the pull request head";
-const MAX_RERUN_WORKFLOW_RUNS: usize = 20;
-const MAX_REQUESTED_REVIEWERS: usize = 15;
-const MAX_PULL_REQUEST_LABELS: usize = 100;
+const REVIEW_REQUEST_ROW: &str = "REQUEST_REVIEW";
+const GITHUB_NOTHING_TO_RERUN: &str =
+    "the newest run of every workflow on the pull request head neither failed nor was cancelled";
+pub(crate) const MAX_REQUESTED_REVIEWERS: usize = 15;
+pub(crate) const MAX_PULL_REQUEST_LABELS: usize = 100;
 const MAX_GITHUB_LOGIN_BYTES: usize = 39;
 const MAX_GITHUB_LABEL_BYTES: usize = 50;
 const MERGE_STATE_CLOSED: &str = "closed";
 const MERGE_STATE_OPEN: &str = "open";
-const WORKFLOW_RUN_STATUS_FAILURE: &str = "failure";
 const GITHUB_ACTIONS_SEGMENT: &str = "actions";
 const GITHUB_JOBS_SEGMENT: &str = "jobs";
 const GITHUB_RERUN_SEGMENT: &str = "rerun";
+const RERUNNABLE_CONCLUSIONS: [(&str, &str); 4] = [
+    ("failure", "rerun-failed-jobs"),
+    ("cancelled", GITHUB_RERUN_SEGMENT),
+    ("timed_out", GITHUB_RERUN_SEGMENT),
+    ("startup_failure", GITHUB_RERUN_SEGMENT),
+];
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
 const MAX_RUN_JOB_PAGES: usize = 5;
+const MAX_HEAD_RUN_PAGES: usize = 5;
 const MAX_RUN_ENRICHMENTS: usize = 2048;
 const CHECK_OUTPUT_FIELDS: [&str; 2] = ["title", "summary"];
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
@@ -102,6 +108,11 @@ struct RunEnrichment {
 
 pub(crate) type SyncPageKey = (String, String, Option<String>);
 pub(crate) type InboxPageKey = (PrInboxBucket, PrInboxStateScope, Option<String>);
+
+struct HeadRun {
+    id: u64,
+    conclusion: Option<String>,
+}
 
 struct WorkflowRun {
     name: String,
@@ -218,7 +229,11 @@ impl GithubAdapter {
         {
             return Err(wire::rejected(INVALID_GHES_ORIGINS));
         }
-        Ok(Self {
+        Ok(Self::with_client(client))
+    }
+
+    pub(crate) fn with_client(client: ApiClient) -> Self {
+        Self {
             sync_pages: ProbeCache::new(
                 Arc::clone(&client.clock),
                 NO_MIN_PROBE_INTERVAL_SECONDS,
@@ -232,7 +247,7 @@ impl GithubAdapter {
             repository_paths: Mutex::new(HashMap::new()),
             run_enrichment: Mutex::new(HashMap::new()),
             client,
-        })
+        }
     }
 
     pub fn save_credential(
@@ -401,6 +416,20 @@ impl GithubAdapter {
         parse_repository(&self.client.get(&["repos", owner, name]).await?, self.scope().instance())
     }
 
+    pub async fn repository_by_remote_id(
+        &self,
+        remote_id: &RemoteRepositoryId,
+    ) -> Result<RepositorySummary> {
+        let summary = parse_repository(
+            &self.client.get(&["repositories", remote_id.as_str()]).await?,
+            self.scope().instance(),
+        )?;
+        if summary.remote_id != *remote_id {
+            return Err(wire::rejected("repository identity changed"));
+        }
+        Ok(summary)
+    }
+
     pub(crate) async fn repository_path(
         &self,
         repository: &RepositoryIdentity,
@@ -408,7 +437,7 @@ impl GithubAdapter {
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
         }
-        let cacheable = self.scope().instance().deployment() == Deployment::Cloud;
+        let cacheable = self.addresses_repositories_by_id();
         if cacheable && let Some(path) = self.repository_paths.lock().await.get(repository) {
             return Ok(path.clone());
         }
@@ -421,6 +450,11 @@ impl GithubAdapter {
             self.repository_paths.lock().await.insert(repository.clone(), path.clone());
         }
         Ok(path)
+    }
+
+    fn addresses_repositories_by_id(&self) -> bool {
+        let instance = self.scope().instance();
+        instance.kind() == ProviderKind::GitHub && instance.deployment() == Deployment::Cloud
     }
 
     async fn repository_path_once(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
@@ -443,7 +477,7 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         resolved: &RepositorySummary,
     ) -> Result<Vec<String>> {
-        if self.scope().instance().deployment() == Deployment::Cloud {
+        if self.addresses_repositories_by_id() {
             return Ok(vec!["repositories".into(), repository.remote_id().as_str().into()]);
         }
         let locator = RepositoryLocator::parse(&resolved.full_path)?;
@@ -475,7 +509,7 @@ impl GithubAdapter {
     ) -> Result<Page<ChangeRequest>> {
         let mut path = self.repository_path(repository).await?;
         path.push("pulls".into());
-        let mut query = page_query();
+        let mut query = self.client.page_query();
         if all_states {
             query.push(("state", GITHUB_PULL_STATE_ALL.to_owned()));
         }
@@ -521,7 +555,12 @@ impl GithubAdapter {
                 }
                 let origin = self.scope().instance().web_origin();
                 let raw_url = wire::text(&value, "html_url")?;
-                let pull_path = [owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number];
+                let pull_path = [
+                    owner,
+                    name,
+                    self.scope().instance().kind().pull_request_segment(),
+                    &issue_number,
+                ];
                 if web_url_within(&raw_url, origin, "html_url", &pull_path).is_err() {
                     checked_issue_url(
                         self.scope().instance(),
@@ -597,29 +636,31 @@ impl GithubAdapter {
         issue_path: &[String],
         mut issue: ProviderIssue,
     ) -> Result<ProviderIssue> {
-        let comments = crate::provider_issues::issue_rows(
+        let comments = crate::provider_issues::comment_rows(
             &self.client,
             &borrow_path(&[issue_path, &[GITHUB_COMMENTS_SEGMENT.to_owned()]].concat()),
         )
-        .await?
-        .iter()
-        .map(crate::provider_issues::github_comment)
-        .collect::<Result<Vec<_>>>()?;
-        let mut linked_issues = Vec::new();
-        let mut linked_pull_requests = Vec::new();
-        for event in crate::provider_issues::issue_rows(
+        .await?;
+        let timeline = crate::provider_issues::issue_rows(
             &self.client,
             &borrow_path(&[issue_path, &[GITHUB_TIMELINE_SEGMENT.to_owned()]].concat()),
         )
-        .await?
-        {
-            if let Some(relation) =
-                crate::provider_issues::github_reference(&event, self.scope().instance())?
+        .await?;
+        let complete = comments.complete && timeline.complete;
+        let comments = comments
+            .items
+            .iter()
+            .map(crate::provider_issues::github_comment)
+            .collect::<Result<Vec<_>>>()?;
+        let mut linked_issues = Vec::new();
+        let mut linked_pull_requests = Vec::new();
+        for event in &timeline.items {
+            if let Some((relation, is_pull)) =
+                crate::provider_issues::linked_reference(event, self.scope().instance())?
             {
-                if crate::provider_issues::github_reference_is_pull(&event)? {
-                    linked_pull_requests.push(relation);
-                } else {
-                    linked_issues.push(relation);
+                let linked = if is_pull { &mut linked_pull_requests } else { &mut linked_issues };
+                if !linked.contains(&relation) {
+                    linked.push(relation);
                 }
             }
         }
@@ -628,6 +669,7 @@ impl GithubAdapter {
             comments,
             linked_issues,
             linked_pull_requests,
+            complete,
         );
         Ok(issue)
     }
@@ -806,7 +848,10 @@ impl GithubAdapter {
     ) -> Result<Page<ReviewSummary>> {
         let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".into(), positive_number(number)?, "reviews".into()]);
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, parse_review)
+        let mut page =
+            self.client.page(&borrow_path(&path), &self.client.page_query(), cursor).await?;
+        page.items.retain(|row| !carries_no_review(row));
+        map_page(page, parse_review)
     }
 
     pub async fn check_runs(
@@ -835,7 +880,7 @@ impl GithubAdapter {
         all_attempts: bool,
     ) -> Result<GithubCheckRunPage> {
         let (repository_path, path) = self.check_runs_path(repository, head_oid).await?;
-        let mut query = page_query();
+        let mut query = self.client.page_query();
         if all_attempts {
             query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
         }
@@ -852,7 +897,12 @@ impl GithubAdapter {
         let (repository_path, path) = self.check_runs_path(repository, head_oid).await?;
         match self
             .client
-            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .conditional_page(
+                &borrow_path(&path),
+                &self.client.page_query(),
+                PageCursor::First,
+                validator,
+            )
             .await?
         {
             ConditionalFetch::NotModified { server_at } => {
@@ -876,9 +926,14 @@ impl GithubAdapter {
     ) -> Result<ConditionalFetch<Page<CheckRun>>> {
         let path = self.commit_statuses_path(repository, head_oid).await?;
         self.client
-            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .conditional_page(
+                &borrow_path(&path),
+                &self.client.page_query(),
+                PageCursor::First,
+                validator,
+            )
             .await?
-            .try_map(|page| map_page(page, |value| parse_status(value, head_oid)))
+            .try_map(|page| map_page(page, |value| self.head_status(value, head_oid)))
     }
 
     async fn check_runs_path(
@@ -1012,7 +1067,7 @@ impl GithubAdapter {
     ) -> Result<Option<HashMap<String, u32>>> {
         let mut path = repository_path.to_vec();
         path.extend(["actions".into(), "runs".into(), run_id.to_owned(), "jobs".into()]);
-        let mut query = page_query();
+        let mut query = self.client.page_query();
         query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
         let mut attempts = HashMap::new();
         let mut cursor = PageCursor::First;
@@ -1048,9 +1103,10 @@ impl GithubAdapter {
     ) -> Result<Page<String>> {
         let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".into(), positive_number(number)?, "commits".into()]);
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
-            wire::commit_oid_field(value, "sha")
-        })
+        map_page(
+            self.client.page(&borrow_path(&path), &self.client.page_query(), cursor).await?,
+            |value| wire::commit_oid_field(value, "sha"),
+        )
     }
 
     pub async fn commit_statuses(
@@ -1060,9 +1116,18 @@ impl GithubAdapter {
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
         let path = self.commit_statuses_path(repository, head_oid).await?;
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
-            parse_status(value, head_oid)
-        })
+        map_page(
+            self.client.page(&borrow_path(&path), &self.client.page_query(), cursor).await?,
+            |value| self.head_status(value, head_oid),
+        )
+    }
+
+    fn head_status(&self, value: &Value, head_oid: &str) -> Result<CheckRun> {
+        let instance = self.scope().instance();
+        match instance.kind() {
+            ProviderKind::Forgejo => crate::forgejo::parse_status(value, instance, head_oid),
+            ProviderKind::GitHub | ProviderKind::GitLab => parse_status(value, head_oid),
+        }
     }
 
     pub async fn job_log(
@@ -1253,6 +1318,32 @@ impl GithubAdapter {
         map_write(outcome, |_| Ok(()))
     }
 
+    async fn newest_head_runs(
+        &self,
+        runs_path: &[String],
+        expected_head: &str,
+    ) -> Result<BTreeMap<(u64, String), HeadRun>> {
+        let mut query = page_query();
+        query.push(("head_sha", expected_head.to_owned()));
+        let mut newest: BTreeMap<(u64, String), HeadRun> = BTreeMap::new();
+        let mut cursor = PageCursor::First;
+        for _ in 0..MAX_HEAD_RUN_PAGES {
+            let page = self.client.page(&borrow_path(runs_path), &query, cursor).await?;
+            for value in &page.items {
+                let run = parse_head_run(value, expected_head)?;
+                let workflow = (wire::count(value, "workflow_id")?, wire::text(value, "event")?);
+                if newest.get(&workflow).is_none_or(|known| known.id < run.id) {
+                    newest.insert(workflow, run);
+                }
+            }
+            match page.cursor() {
+                Some(next) => cursor = next,
+                None => return Ok(newest),
+            }
+        }
+        Err(wire::rejected("workflow runs page limit"))
+    }
+
     async fn rerun_failed_workflow_runs(
         &self,
         repository_path: Vec<String>,
@@ -1260,28 +1351,19 @@ impl GithubAdapter {
     ) -> Result<WriteOutcome<()>> {
         let mut runs_path = repository_path.clone();
         runs_path.extend(["actions".into(), "runs".into()]);
-        let response = pre_send(
-            self.client
-                .get_with_query(
-                    &borrow_path(&runs_path),
-                    &[
-                        ("head_sha", expected_head.to_owned()),
-                        ("status", WORKFLOW_RUN_STATUS_FAILURE.to_owned()),
-                        ("per_page", MAX_RERUN_WORKFLOW_RUNS.to_string()),
-                    ],
-                )
-                .await,
-        )?;
-        let run_ids = pre_send(parse_failed_run_ids(&response, expected_head))?;
+        let newest = pre_send(self.newest_head_runs(&runs_path, expected_head).await)?;
+        let mut runs = Vec::new();
+        for (conclusion, endpoint) in RERUNNABLE_CONCLUSIONS {
+            let ended = newest.values().filter(|run| run.conclusion.as_deref() == Some(conclusion));
+            runs.extend(ended.map(|run| (run.id, endpoint)));
+        }
+        if runs.is_empty() {
+            return pre_send(Err(Error::Validation { reason: GITHUB_NOTHING_TO_RERUN.to_owned() }));
+        }
         let mut fault = None;
-        for run_id in run_ids {
+        for (run_id, endpoint) in runs {
             let mut path = repository_path.clone();
-            path.extend([
-                "actions".into(),
-                "runs".into(),
-                run_id.to_string(),
-                "rerun-failed-jobs".into(),
-            ]);
+            path.extend(["actions".into(), "runs".into(), run_id.to_string(), endpoint.into()]);
             match self.client.post_empty(&borrow_path(&path)).await?.into_parts() {
                 Ok((_, run_fault)) => fault = fault.or(run_fault),
                 Err(uncertain) => return Ok(uncertain),
@@ -1374,7 +1456,7 @@ impl GithubAdapter {
             .client
             .stacks_page(
                 &borrow_path(&path),
-                &page_query(),
+                &self.client.page_query(),
                 cursor,
                 Capability::NativeStacks,
                 repository.remote_id(),
@@ -1667,30 +1749,17 @@ fn parse_pull_state(value: &Value, wanted: &str) -> Result<()> {
     Ok(())
 }
 
-fn parse_failed_run_ids(value: &Value, expected_head: &str) -> Result<Vec<u64>> {
-    let runs = wire::list(value, "workflow_runs")?;
-    if runs.len() > MAX_RERUN_WORKFLOW_RUNS {
-        return Err(wire::rejected("workflow_runs"));
+fn parse_head_run(run: &Value, expected_head: &str) -> Result<HeadRun> {
+    if wire::commit_oid_field(run, "head_sha")? != expected_head {
+        return Err(wire::rejected("workflow run head"));
     }
-    let run_ids = runs
-        .iter()
-        .map(|run| {
-            if wire::commit_oid_field(run, "head_sha")? != expected_head {
-                return Err(wire::rejected("workflow run head"));
-            }
-            match wire::count(run, "id")? {
-                0 => Err(wire::rejected("workflow run id")),
-                id => Ok(id),
-            }
-        })
-        .collect::<Result<Vec<_>>>()?;
-    if run_ids.is_empty() {
-        return Err(Error::Validation { reason: GITHUB_NO_FAILED_RUNS.to_owned() });
+    match wire::count(run, "id")? {
+        0 => Err(wire::rejected("workflow run id")),
+        id => Ok(HeadRun { id, conclusion: wire::optional_text(run, "conclusion")? }),
     }
-    Ok(run_ids)
 }
 
-fn pre_send<T>(result: Result<T>) -> Result<T> {
+pub(crate) fn pre_send<T>(result: Result<T>) -> Result<T> {
     result.map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))
 }
 
@@ -1886,32 +1955,50 @@ pub fn parse_forge_repository(
     value: &Value,
     instance: &ProviderInstance,
 ) -> Result<ForgeRepositorySummary> {
+    let (stars, pushed_at) = match instance.kind() {
+        ProviderKind::GitHub | ProviderKind::GitLab => ("stargazers_count", "pushed_at"),
+        ProviderKind::Forgejo => ("stars_count", "updated_at"),
+    };
     let visibility = match wire::optional_text(value, "visibility")?.as_deref() {
         Some(PUBLIC_VISIBILITY) => ForgeVisibility::Public,
         Some(PRIVATE_VISIBILITY) => ForgeVisibility::Private,
         Some(INTERNAL_VISIBILITY) => ForgeVisibility::Internal,
         Some(_) => return Err(wire::rejected("visibility")),
         None if wire::flag(value, "private")? => ForgeVisibility::Private,
+        None if wire::optional_flag(value, "internal")? == Some(true) => ForgeVisibility::Internal,
         None => ForgeVisibility::Public,
     };
     Ok(ForgeRepositorySummary {
         summary: parse_repository(value, instance)?,
         visibility,
-        stars: wire::count(value, "stargazers_count")?,
-        pushed_at: Timestamp::optional_from_field(value, "pushed_at")?
+        stars: wire::count(value, stars)?,
+        pushed_at: Timestamp::optional_from_field(value, pushed_at)?
             .map(|timestamp| timestamp.as_str().to_owned()),
     })
 }
 
+pub(crate) fn carries_no_review(row: &Value) -> bool {
+    matches!(row.get("state").and_then(Value::as_str), Some("" | REVIEW_REQUEST_ROW))
+}
+
+pub(crate) fn present_commit_oid(value: &Value, field: &str) -> Result<Option<String>> {
+    if value.get(field).and_then(Value::as_str) == Some("") {
+        Ok(None)
+    } else {
+        wire::optional_commit_oid(value, field)
+    }
+}
+
 fn branch(value: &Value) -> Result<BranchAnchor> {
+    let name = wire::text(value, "ref")?;
     let repository = wire::optional_object(value, "repo")?;
     Ok(BranchAnchor {
         repository_id: repository
             .map(|repo| wire::count(repo, "id").map(RemoteRepositoryId::from_number))
             .transpose()?,
         full_path: repository.map(|repo| wire::text(repo, "full_name")).transpose()?,
-        ref_name: wire::ref_name_field(value, "ref")?,
-        commit_oid: Some(wire::commit_oid_field(value, "sha")?),
+        ref_name: if is_pull_ref(&name) { name } else { wire::ref_name(&name, "ref")? },
+        commit_oid: present_commit_oid(value, "sha")?,
     })
 }
 
@@ -1961,7 +2048,7 @@ pub fn parse_change_request(
             &wire::text(value, "html_url")?,
             instance.web_origin(),
             "html_url",
-            &[owner, name, GITHUB_PULL_WEB_SEGMENT, &number_path],
+            &[owner, name, instance.kind().pull_request_segment(), &number_path],
         )?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
@@ -2042,11 +2129,15 @@ fn parse_stack_pull_request_ref(value: &Value) -> Result<StackPullRequestRef> {
     })
 }
 
+pub(crate) fn check_changed_file(value: &Value) -> Result<()> {
+    parse_changed_file(value).map(|_| ())
+}
+
 pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     let kind = match wire::text(value, "status")?.as_str() {
         "added" => FileChangeKind::Added,
-        "modified" | "changed" => FileChangeKind::Modified,
-        "removed" => FileChangeKind::Removed,
+        "modified" | "changed" | "unchanged" => FileChangeKind::Modified,
+        "removed" | "deleted" => FileChangeKind::Removed,
         "renamed" => FileChangeKind::Renamed,
         "copied" => FileChangeKind::Copied,
         _ => return Err(wire::rejected("status")),
@@ -2067,10 +2158,14 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
 }
 
 pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
+    let dismissed = wire::optional_flag(value, "dismissed")? == Some(true);
     let verdict = match wire::text(value, "state")?.as_str() {
+        "APPROVED" | "CHANGES_REQUESTED" | "REQUEST_CHANGES" if dismissed => {
+            ReviewVerdict::Dismissed
+        }
         "APPROVED" => ReviewVerdict::Approved,
-        "CHANGES_REQUESTED" => ReviewVerdict::ChangesRequested,
-        "COMMENTED" => ReviewVerdict::Commented,
+        "CHANGES_REQUESTED" | "REQUEST_CHANGES" => ReviewVerdict::ChangesRequested,
+        "COMMENTED" | "COMMENT" => ReviewVerdict::Commented,
         "PENDING" => ReviewVerdict::Pending,
         "DISMISSED" => ReviewVerdict::Dismissed,
         _ => return Err(wire::rejected("review state")),
@@ -2083,7 +2178,7 @@ pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
         author: login_or_ghost(value, "user")?,
         verdict,
         body: wire::prose(value, "body")?,
-        commit_oid: wire::optional_commit_oid(value, "commit_id")?,
+        commit_oid: present_commit_oid(value, "commit_id")?,
         submitted_at: Timestamp::optional_from_field(value, "submitted_at")?,
     })
 }
@@ -2195,12 +2290,21 @@ pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {
 }
 
 pub fn parse_status(value: &Value, head_oid: &str) -> Result<CheckRun> {
-    let (status, conclusion) = match wire::text(value, "state")?.as_str() {
+    let state = match wire::text(value, "state")?.as_str() {
         "pending" => (CheckStatus::Queued, None),
         "success" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
         "error" | "failure" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
         _ => return Err(wire::rejected("commit status")),
     };
+    status_check(value, state, wire::optional_https_url(value, "target_url")?, head_oid)
+}
+
+pub(crate) fn status_check(
+    value: &Value,
+    (status, conclusion): (CheckStatus, Option<CheckConclusion>),
+    web_url: Option<String>,
+    head_oid: &str,
+) -> Result<CheckRun> {
     Ok(CheckRun {
         id: wire::count(value, "id")?.to_string(),
         name: wire::text(value, "context")?,
@@ -2209,7 +2313,7 @@ pub fn parse_status(value: &Value, head_oid: &str) -> Result<CheckRun> {
         status,
         conclusion,
         head_oid: wire::commit_oid(head_oid, "head_oid")?,
-        web_url: wire::optional_https_url(value, "target_url")?,
+        web_url,
         started_at: Timestamp::optional_from_field(value, "created_at")?,
         completed_at: Timestamp::optional_from_field(value, "updated_at")?,
         run_id: None,

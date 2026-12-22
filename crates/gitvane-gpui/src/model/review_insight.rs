@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use shared_types::stack::{Stack, StackNode};
+use gitvane_core::stack_panel::StackPanelData;
+use shared_types::stack::{Stack, StackId, StackNode};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
 
-use super::provider_review::ReviewTarget;
+use super::provider_review::{ReviewTarget, query_state};
+use super::pull_requests::{PillView, state_pill};
+use super::stack::{StackChip, is_join, join_gate, stack_label};
 use crate::copy;
 
 const PERCENT_SCALE: f64 = 100.0;
@@ -109,11 +112,89 @@ impl ReviewIntent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewStackRelation {
+    Current,
+    Parent,
+    JoinParent,
+    Child,
+}
+
+impl ReviewStackRelation {
+    fn of(stack: &Stack, branch: &str, current: &str) -> Option<Self> {
+        if branch == current {
+            return Some(Self::Current);
+        }
+        stack.edges.iter().find_map(|edge| {
+            if edge.child_branch == current && edge.parent_branch == branch {
+                Some(if edge.primary { Self::Parent } else { Self::JoinParent })
+            } else if edge.child_branch == branch && edge.parent_branch == current {
+                Some(Self::Child)
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Current => copy::REVIEW_STACK_CURRENT,
+            Self::Parent => copy::REVIEW_STACK_PARENT,
+            Self::JoinParent => copy::REVIEW_STACK_JOIN_PARENT,
+            Self::Child => copy::REVIEW_STACK_CHILD,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewStackLayer {
     pub branch: String,
     pub number: Option<u64>,
-    pub current: bool,
+    pub state: Option<PillView>,
+    pub relation: Option<ReviewStackRelation>,
+}
+
+impl ReviewStackLayer {
+    pub fn is_current(&self) -> bool {
+        self.relation == Some(ReviewStackRelation::Current)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewStack {
+    pub id: StackId,
+    pub label: String,
+    pub layers: Vec<ReviewStackLayer>,
+    pub gate: Option<StackChip>,
+    joins: bool,
+}
+
+impl ReviewStack {
+    fn of(stack: &Stack, target: &ReviewTarget) -> Option<Self> {
+        let current = &stack.nodes.iter().find(|node| is_target(node, target))?.branch_name;
+        Some(Self {
+            id: stack.id.clone(),
+            label: stack_label(stack),
+            layers: stack
+                .nodes
+                .iter()
+                .map(|node| {
+                    let binding = node
+                        .provider_binding
+                        .as_ref()
+                        .filter(|binding| binding.remote_repository_id == target.remote_id);
+                    ReviewStackLayer {
+                        branch: node.branch_name.clone(),
+                        number: binding.map(|binding| binding.change_request_number),
+                        state: binding.map(|binding| state_pill(&query_state(binding.state))),
+                        relation: ReviewStackRelation::of(stack, &node.branch_name, current),
+                    }
+                })
+                .collect(),
+            gate: None,
+            joins: is_join(stack, current),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -123,43 +204,81 @@ pub enum ReviewStackNav {
     Unlinked,
     Absent,
     Failed,
-    Layers(Vec<ReviewStackLayer>),
+    Found {
+        stacks: Vec<ReviewStack>,
+        chosen: StackId,
+    },
 }
 
 impl ReviewStackNav {
-    pub fn from_stacks(stacks: &[Stack], target: &ReviewTarget) -> Self {
-        let Some(stack) =
-            stacks.iter().find(|stack| stack.nodes.iter().any(|node| is_target(node, target)))
-        else {
+    pub fn from_stacks(stacks: &[Stack], target: &ReviewTarget, held: &Self) -> Self {
+        let stacks: Vec<ReviewStack> =
+            stacks.iter().filter_map(|stack| ReviewStack::of(stack, target)).collect();
+        let Some(first) = stacks.first() else {
             return Self::Absent;
         };
-        Self::Layers(
-            stack
-                .nodes
-                .iter()
-                .map(|node| ReviewStackLayer {
-                    branch: node.branch_name.clone(),
-                    number: node
-                        .provider_binding
-                        .as_ref()
-                        .filter(|binding| binding.remote_repository_id == target.remote_id)
-                        .map(|binding| binding.change_request_number),
-                    current: is_target(node, target),
-                })
-                .collect(),
-        )
+        let chosen = held
+            .chosen()
+            .filter(|held| stacks.iter().any(|stack| stack.id == held.id))
+            .map_or_else(|| first.id.clone(), |held| held.id.clone());
+        Self::Found { stacks, chosen }
     }
 
-    pub fn layers(&self) -> &[ReviewStackLayer] {
+    pub fn stacks(&self) -> &[ReviewStack] {
         match self {
-            Self::Layers(layers) => layers,
+            Self::Found { stacks, .. } => stacks,
             Self::Pending | Self::Unlinked | Self::Absent | Self::Failed => &[],
         }
     }
 
+    pub fn chosen(&self) -> Option<&ReviewStack> {
+        match self {
+            Self::Found { stacks, chosen } => stacks.iter().find(|stack| &stack.id == chosen),
+            Self::Pending | Self::Unlinked | Self::Absent | Self::Failed => None,
+        }
+    }
+
+    pub fn choose(&mut self, index: usize) {
+        if let Self::Found { stacks, chosen } = self
+            && let Some(stack) = stacks.get(index)
+        {
+            *chosen = stack.id.clone();
+        }
+    }
+
+    pub fn awaited_gate(&self) -> Option<StackId> {
+        self.chosen()
+            .filter(|stack| stack.joins && stack.gate.is_none())
+            .map(|stack| stack.id.clone())
+    }
+
+    pub fn apply_gate(&mut self, id: &StackId, read: &StackPanelData, target: &ReviewTarget) {
+        let Self::Found { stacks, .. } = self else {
+            return;
+        };
+        let (Some(held), Some(stack)) = (
+            stacks.iter_mut().find(|stack| &stack.id == id),
+            read.selected.as_ref().filter(|stack| &stack.id == id),
+        ) else {
+            return;
+        };
+        held.gate = stack.nodes.iter().find(|node| is_target(node, target)).and_then(|node| {
+            let outcome = read
+                .reconciliations
+                .iter()
+                .find(|entry| entry.branch_name == node.branch_name)
+                .map(|entry| &entry.outcome);
+            join_gate(stack, &node.branch_name, outcome)
+        });
+    }
+
+    pub fn layers(&self) -> &[ReviewStackLayer] {
+        self.chosen().map_or(&[], |stack| stack.layers.as_slice())
+    }
+
     pub fn neighbour(&self, delta: isize, target: &ReviewTarget) -> Option<ReviewTarget> {
         let layers = self.layers();
-        let current = layers.iter().position(|layer| layer.current)?;
+        let current = layers.iter().position(ReviewStackLayer::is_current)?;
         std::iter::successors(current.checked_add_signed(delta), |index| {
             index.checked_add_signed(delta)
         })
@@ -168,7 +287,7 @@ impl ReviewStackNav {
     }
 
     pub fn sibling(&self, index: usize, target: &ReviewTarget) -> Option<ReviewTarget> {
-        let layer = self.layers().get(index).filter(|layer| !layer.current)?;
+        let layer = self.layers().get(index).filter(|layer| !layer.is_current())?;
         Some(ReviewTarget {
             number: layer.number?,
             title: layer.branch.clone(),

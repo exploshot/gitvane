@@ -18,6 +18,7 @@ use crate::engine::{
     BUS_MESSAGES_BY_THREAD, BUS_PRINCIPALS, BUS_PRINCIPALS_BY_RUN, BUS_RETENTION_CURSOR,
     BUS_THREADS, Keyspace, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::sql::agent_runs::stage_event_clock;
 use crate::sql::error::sql_failure;
 use crate::sql::subjects::STORE_SUBJECT;
 
@@ -25,7 +26,8 @@ const CLAIM_OPERATION: &str = "store_claim_bus_delivery";
 const PAGE_OPERATION: &str = "store_bus_page";
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
 const READ_OPERATION: &str = "store_read_bus_delivery";
-const GUI_PRINCIPAL_ID: &str = "gui-human";
+pub(crate) const GUI_PRINCIPAL_ID: &str = "gui-human";
+const NOTE_THREAD_KIND: &str = "note";
 const HUMAN_KIND: &str = "human";
 const REVIEW_THREAD_KIND: &str = "review_thread";
 const REVIEW_KIND: &str = "review";
@@ -820,24 +822,44 @@ fn clock_transaction<T>(
     })?
 }
 
-pub(crate) fn register_gui_human(durable: &DurableEngine, now_ms: i64) -> Result<String> {
+pub(crate) fn register_human(durable: &DurableEngine, human_id: &str, now_ms: i64) -> Result<()> {
     durable.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        match get_principal(snapshot, GUI_PRINCIPAL_ID)? {
+        match get_principal(snapshot, human_id)? {
             Some(record) => {
                 if record.value.kind != HUMAN_KIND || record.value.retired_at_ms.is_some() {
                     return Err(grant_denied());
                 }
             }
             None => {
-                stage_new_principal(
-                    &mut writes,
-                    &new_principal(GUI_PRINCIPAL_ID, HUMAN_KIND, now_ms),
-                )?;
+                stage_new_principal(&mut writes, &new_principal(human_id, HUMAN_KIND, now_ms))?;
             }
         }
-        stage_mailbox_if_absent(snapshot, &mut writes, GUI_PRINCIPAL_ID, now_ms)?;
-        Ok((writes, GUI_PRINCIPAL_ID.to_owned()))
+        stage_mailbox_if_absent(snapshot, &mut writes, human_id, now_ms)?;
+        Ok((writes, ()))
+    })
+}
+
+pub(crate) fn open_note_thread(
+    durable: &DurableEngine,
+    thread_id: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let key = principal_key(thread_id);
+    durable.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if snapshot.get(&BUS_THREADS, &key)?.is_none() {
+            let thread = StoredBusThread {
+                id: thread_id.to_owned(),
+                kind: NOTE_THREAD_KIND.to_owned(),
+                repository_id: None,
+                review_ref: None,
+                created_at_ms: now_ms,
+                closed_at_ms: None,
+            };
+            writes.put_if(&BUS_THREADS, &key, RecordVersion::ABSENT, &thread)?;
+        }
+        Ok((writes, ()))
     })
 }
 
@@ -1166,6 +1188,7 @@ pub(crate) fn stage_forget_run(
         if let Some(session) = &run.resume_session_id {
             writes.delete(&AGENT_RUNS_BY_SESSION, &RecordKey::new().text(session).text(run_id))?;
         }
+        stage_event_clock(snapshot, writes)?;
     }
     Ok(())
 }
@@ -1331,6 +1354,7 @@ pub struct StoredBusConversationReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredBusConversationRow {
     pub message: shared_types::agent_bus::BusMessage,
+    pub review_ref: Option<String>,
     pub deliveries: Vec<StoredBusConversationReceipt>,
 }
 
@@ -1422,6 +1446,7 @@ pub(crate) fn gui_run_conversation_page(
     human_id: &str,
     thread_id: &str,
     sender_ids: &[String],
+    before_seq: Option<i64>,
     limit: u32,
 ) -> Result<Vec<StoredBusConversationRow>> {
     let snapshot = durable.snapshot()?;
@@ -1431,7 +1456,8 @@ pub(crate) fn gui_run_conversation_page(
     for sender_id in sender_ids {
         seqs.extend(prefix_seqs(&snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, sender_id)?);
     }
-    conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit, HiddenRow::Skip)
+    let older = seqs.into_iter().rev().filter(|seq| before_seq.is_none_or(|before| *seq < before));
+    conversation_page(&snapshot, human_id, older, limit, HiddenRow::Skip)
 }
 
 fn conversation_row(
@@ -1439,7 +1465,7 @@ fn conversation_row(
     human_id: &str,
     message: StoredBusMessage,
 ) -> Result<Option<StoredBusConversationRow>> {
-    let sent_by_human = message.sender_id == human_id;
+    let sent_by_human = message.provenance == HUMAN_KIND;
     let mut deliveries: Vec<StoredBusDeliveryRow> = message_deliveries(snapshot, &message.id)?
         .into_iter()
         .map(|record| record.value)
@@ -1462,7 +1488,10 @@ fn conversation_row(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Some(StoredBusConversationRow { message: bus_message(message)?, deliveries }))
+    let review_ref = snapshot
+        .get(&BUS_THREADS, &principal_key(&message.thread_id))?
+        .and_then(|thread| thread.value.review_ref);
+    Ok(Some(StoredBusConversationRow { message: bus_message(message)?, review_ref, deliveries }))
 }
 
 pub(crate) fn bus_delivery_body_bytes(

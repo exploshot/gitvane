@@ -1,9 +1,11 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
+    inbox::PullRequestInboxCursor,
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
@@ -15,11 +17,16 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
+use shared_errors::Error;
 use shared_types::{
-    PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
+    PrInboxBucket, PrInboxStateScope, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
+    ViewerTeamsOutcome,
 };
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
+const RATE_LIMIT_RESET: &str = "x-ratelimit-reset";
+const RATE_LIMIT_REMAINING: &str = "x-ratelimit-remaining";
+const RESET_HORIZON_SECONDS: i64 = 3_600;
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
     paths: Mutex<Vec<String>>,
@@ -133,4 +140,88 @@ async fn github_viewer_teams_degrade_to_a_typed_reason_on_403_and_404() {
         requests += transport.paths().len();
     }
     assert_eq!(requests, cases.len());
+}
+
+fn limited(status: StatusCode, body: Value, limits: &[(&'static str, String)]) -> TransportResult {
+    let mut headers = HeaderMap::new();
+    for (name, value) in limits {
+        headers.insert(HeaderName::from_static(name), HeaderValue::from_str(value).unwrap());
+    }
+    Ok(HttpResponse { status, headers, body: serde_json::to_vec(&body).unwrap() })
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs().try_into().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_403_is_an_error_and_is_not_asked_again_during_the_wait() {
+    let reset = unix_now() + 120;
+    let secondary = "You have exceeded a secondary rate limit. Please wait a few minutes.";
+    let cases = [(json!({}), "0", Some(reset)), (json!({ "message": secondary }), "4000", None)];
+    let mut requests = 0;
+    for (body, remaining, expected_reset) in cases.clone() {
+        let transport = ScriptedTransport::new(vec![limited(
+            StatusCode::FORBIDDEN,
+            body,
+            &[(RATE_LIMIT_REMAINING, remaining.to_owned()), (RATE_LIMIT_RESET, reset.to_string())],
+        )]);
+        let adapter = github(transport.clone());
+        for _ in 0..2 {
+            let error = adapter.viewer_teams().await.expect_err("rate limit reported as an answer");
+            let Error::RateLimited { reset_at, .. } = error else {
+                panic!("rate limit reported as {error:?}");
+            };
+            assert!(expected_reset.is_none() || reset_at == expected_reset, "{reset_at:?}");
+        }
+        requests += transport.paths().len();
+    }
+    assert_eq!(requests, cases.len());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_graphql_limit_takes_its_reset_from_the_body_then_the_header_within_the_horizon() {
+    let start = unix_now();
+    let header_reset = start + 1_200;
+    let errors = json!([{ "type": "RATE_LIMITED", "message": "API rate limit exceeded" }]);
+    let far_reset = json!({ "rateLimit": { "resetAt": "2099-01-01T00:00:00Z" } });
+    let cases = [
+        (json!({ "errors": errors, "data": far_reset }), start + RESET_HORIZON_SECONDS),
+        (json!({ "errors": errors }), header_reset),
+    ];
+    let mut requests = 0;
+    for (body, expected) in cases.clone() {
+        let transport = ScriptedTransport::new(vec![limited(
+            StatusCode::OK,
+            body,
+            &[(RATE_LIMIT_RESET, header_reset.to_string())],
+        )]);
+        let error = authored_inbox_error(transport.clone()).await;
+        let elapsed = unix_now() - start;
+        let Error::RateLimited { reset_at: Some(reset), .. } = error else {
+            panic!("rate limit reported as {error:?}");
+        };
+        assert!((expected..=expected + elapsed).contains(&reset), "{reset} is not {expected}");
+        requests += transport.paths().len();
+    }
+    assert_eq!(requests, cases.len());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_malformed_retry_after_does_not_turn_a_missing_answer_into_a_rate_limit() {
+    let transport = ScriptedTransport::new(vec![limited(
+        StatusCode::NOT_FOUND,
+        json!({ "message": "Not Found" }),
+        &[("retry-after", "not-a-retry-after".to_owned())],
+    )]);
+    let error = authored_inbox_error(transport.clone()).await;
+    assert!(matches!(error, Error::ProviderResponse { .. }), "{error:?}");
+    assert_eq!(transport.paths().len(), 1);
+}
+
+async fn authored_inbox_error(transport: Arc<ScriptedTransport>) -> Error {
+    let adapter = github(transport);
+    let bucket = PrInboxBucket::Authored;
+    let cursor = PullRequestInboxCursor::first(adapter.scope(), bucket, PrInboxStateScope::Open);
+    adapter.list_pull_request_inbox_page(bucket, cursor).await.expect_err("refused inbox page")
 }

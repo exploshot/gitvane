@@ -1,9 +1,11 @@
-use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceDeletion};
+use gitvane_core::space_service::{
+    GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceAccountName, SpaceDeletion,
+};
 use shared_errors::Error;
 use shared_types::SpaceRole;
 use team_docs::{DeviceId, RecordChange, SpaceId};
 use workspace_runtime::space_admin::{AccessCut, AdminOutcome, Removal};
-use workspace_runtime::space_replica::PullOutcome;
+use workspace_runtime::space_replica::{PullOutcome, TakenVersion};
 
 use super::{CANCEL, DETAIL_SEPARATOR};
 use crate::model::{SpaceState, SpaceStep};
@@ -29,6 +31,13 @@ pub const SPACE_REMOVE_DEVICE: &str = "Remove device";
 pub const SPACE_REMOVE_MEMBER: &str = "Remove member";
 pub const SPACE_DELETE_OR_LEAVE: &str = "Delete or leave space";
 pub const SPACE_USE_RECOVERY: &str = "Use recovery code";
+pub const SPACE_TAKE_VERSION: &str = "Take the space's version";
+pub const SPACE_CONFLICT_LINE: &str =
+    "Your copy of this review and the version of the space cannot be brought together.";
+pub const SPACE_VERSION_TAKEN: &str = "took the version of the space";
+pub const SPACE_DROP_TRUST: &str = "Drop manual trust";
+pub const SPACE_TRUSTED_LINE: &str =
+    "Removed from the space, but still trusted by hand in a linked repository.";
 pub const SPACE_RETRY: &str = "Try again";
 pub const SPACE_MARK_SEEN: &str = "Mark as seen";
 pub const SPACE_BADGE_YOURS: &str = "Yours";
@@ -50,8 +59,14 @@ pub const SPACE_LINKED_REVIEWS_LINE: &str = "All branch reviews and local pull r
 pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
 pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
     repositories you linked: title, goal, groups, pull request titles and links, steps, \
-    dependencies and pull request state. Nothing of them is sent until you share them. Dismissing this message means no; you can \
-    share them later in the settings of a linked repository.";
+    dependencies and pull request state. Nothing of them is sent until you share them. Removing \
+    this message from the message list means no; closing the notification does not. You can share \
+    them later in the settings of a linked repository.";
+pub const SPACE_FULL: &str = "the space is full, and only its owner can make room";
+pub const SPACE_FULL_STEP: &str = "Changes from this device are not sent for now; changes of others \
+    still arrive. A device of the account that owns the space makes room as soon as a change of \
+    its own no longer fits. Ask the owner to open GitVane there and to add a comment or change a \
+    programme.";
 
 pub const SPACE_COPY_CODE: &str = "Copy code";
 pub const SPACE_YOUR_FINGERPRINT: &str =
@@ -232,6 +247,18 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
                 .text(format!("{consequence} {DEVICE_FORGETS}"))
                 .field((format!("Type {} to confirm", space_short_id(*space)).as_str(), ""))
         }
+        SpaceStep::TakeVersion { scope, .. } => {
+            step(SPACE_TAKE_VERSION, SPACE_TAKE_VERSION).text(format!(
+                "{scope}: your copy is replaced by the version of the space, made of what was \
+                published to it first. Comments of yours that are not in the space leave the \
+                review. Your copy is kept in a file first, and the message list names that file."
+            ))
+        }
+        SpaceStep::DropTrust { label, .. } => {
+            step(SPACE_DROP_TRUST, SPACE_DROP_TRUST).text(format!(
+                "{label}: its manual trust is dropped in the repositories linked to this space."
+            ))
+        }
         SpaceStep::Link { moves_from, clones, .. } => {
             let link = step(SPACE_LINK, SPACE_LINK).text(LINK_CONSEQUENCE);
             if moves_from.is_some() || !clones.is_empty() {
@@ -263,6 +290,29 @@ pub fn space_fingerprint(device: DeviceId) -> String {
     let groups: Vec<String> =
         fingerprint.chunks(FINGERPRINT_GROUP).map(|group| group.iter().collect()).collect();
     groups.join(" ")
+}
+
+pub fn space_account_name(account: &SpaceAccountName) -> String {
+    format!("Relay says: {} account {}", account.provider, account.subject)
+}
+
+pub fn space_device_line(device: DeviceId, account: Option<String>) -> String {
+    let fingerprint = space_fingerprint(device);
+    match account {
+        Some(account) => format!("{fingerprint}{DETAIL_SEPARATOR}{account}"),
+        None => fingerprint,
+    }
+}
+
+pub fn space_version_taken(taken: &TakenVersion) -> String {
+    let mut lines = vec![format!("Your earlier copy is kept in {}", taken.copy.display())];
+    lines.extend(taken.refused.iter().map(|device| {
+        format!("Still refused: conflicting edits of device {}", device.fingerprint())
+    }));
+    if taken.dropped > 0 {
+        lines.push(format!("{} earlier entries are not part of this version", taken.dropped));
+    }
+    lines.join("\n")
 }
 
 pub fn space_device(label: &str, device: DeviceId) -> String {
@@ -356,10 +406,24 @@ pub fn space_unread_line(error: &str) -> String {
     format!("A programme could not be sent completely: {error}")
 }
 
+pub fn space_oversized_line(title: &str) -> String {
+    format!(
+        "The programme \"{title}\" is close to the size limit of a shared programme. Above the \
+        limit its changes are no longer sent. Remove plans from it or split it"
+    )
+}
+
 pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {
     let mut lines = Vec::new();
     if pulled.rewound {
         lines.push("The relay lost entries; they were sent again".to_owned());
+    }
+    if pulled.unsaved_entries > 0 {
+        lines.push(format!(
+            "{} entries were removed from the space without being in the copy that replaced them. \
+            This device sends their content again",
+            pulled.unsaved_entries
+        ));
     }
     let overdue = pulled.overdue_records + pulled.overdue_gaps;
     if overdue > 0 {

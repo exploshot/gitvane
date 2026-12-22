@@ -349,6 +349,7 @@ fn review_provider_kind(kind: store::StoredProviderKind) -> shared_types::provid
     match kind {
         store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
         store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+        store::StoredProviderKind::Forgejo => shared_types::provider::ProviderKind::Forgejo,
     }
 }
 
@@ -482,7 +483,7 @@ async fn ensure_review_pull_request(
         },
         is_stacked: request.native_stack.as_ref().map(|_| true),
         changes_count,
-        head_ref_name: Some(request.source.ref_name),
+        head_ref_name: request.source.branch_name().map(str::to_owned),
         base_ref_name: Some(request.target.ref_name),
         ..Default::default()
     };

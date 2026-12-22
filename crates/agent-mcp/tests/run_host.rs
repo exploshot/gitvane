@@ -12,6 +12,7 @@ use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{
     RunTooling, StoreToolConfiguration, WorkspaceToolingSource,
 };
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -29,12 +30,14 @@ async fn registration_uses_the_shared_host_with_and_without_bus() {
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
     let tooling = Arc::new(RunTooling::new(source));
     let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
+    let code_index = Arc::new(CodeIndexService::new(scratch.path().to_path_buf()));
     let without_bus = SharedMcpHost::new(
         Arc::clone(&tooling),
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
         None,
+        Arc::clone(&code_index),
     );
     let with_bus = SharedMcpHost::new(
         tooling,
@@ -42,6 +45,7 @@ async fn registration_uses_the_shared_host_with_and_without_bus() {
         scheduler,
         Arc::clone(&store),
         Some(BusService::new(store.bus().expect("bus store"))),
+        code_index,
     );
     let effective = EffectiveConfiguration {
         schema_version: REPOSITORY_CONFIGURATION_SCHEMA_VERSION,

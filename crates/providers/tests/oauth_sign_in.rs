@@ -234,6 +234,7 @@ fn account(kind: ProviderKind) -> ProviderAccount {
         ProviderKind::GitLab => {
             ("gitlab", "https://gitlab.com:443/api/v4", "https://gitlab.com:443")
         }
+        ProviderKind::Forgejo => unreachable!("Forgejo has no browser sign-in"),
     };
     ProviderAccount {
         connection_id: format!("{label}|{api}|4242"),

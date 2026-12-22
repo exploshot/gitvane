@@ -535,9 +535,30 @@ fn first_files_page(state: &SnapshotResourceState, head_oid: &str) -> Option<Opt
     if is_current(state, head_oid) {
         return None;
     }
-    let resumable = state.synced_head.as_deref() == Some(head_oid)
-        && state.validator.as_deref() != Some(SKIPPING_WALK_VALIDATOR);
-    Some(if resumable { state.cursor.clone() } else { None })
+    Some(if holds_only(state, head_oid) { state.cursor.clone() } else { None })
+}
+
+fn holds_only(state: &SnapshotResourceState, head_oid: &str) -> bool {
+    state.synced_head.as_deref() == Some(head_oid)
+        && state.validator.as_deref() != Some(SKIPPING_WALK_VALIDATOR)
+}
+
+pub async fn stored_files_at_head(
+    store: &store::SqlStore,
+    key: PullRequestSnapshotKey,
+    head_oid: String,
+) -> Result<Vec<ProviderChangedFile>, Error> {
+    store
+        .read_pull_request_snapshot_bodies_when(key, move |manifest| {
+            manifest.is_some_and(|manifest| {
+                manifest.head_oid == head_oid
+                    && manifest.resources.iter().any(|state| {
+                        state.resource == SnapshotResource::FilesAndDiff
+                            && holds_only(state, &head_oid)
+                    })
+            })
+        })
+        .await
 }
 
 async fn fetch_files_page(

@@ -68,6 +68,7 @@ const PAUSED_WORKTREE_NAME: &str = "paused-worktree";
 const CONFLICTING_BRANCH: &str = "wip/conflicting";
 const CONFLICTING_REF: &str = "refs/heads/wip/conflicting";
 const OPERATION_ACTIVE_DETAIL: &str = "operation in progress";
+const LATE_UNTRACKED_FILE: &str = "late-untracked-file";
 
 fn root_commit(repo: &Repository) -> Oid {
     commit_blob_tree(repo, None, &[], &[(BASE_FILE, BASE_CONTENT)], "root", &test_signature())
@@ -792,4 +793,57 @@ fn failed_branch_deletion_restores_registered_worktree_and_keeps_full_cause() {
     .unwrap();
     assert!(retry.branch_deleted);
     assert!(!path.exists());
+}
+
+#[test]
+fn cleanup_including_ignored_still_refuses_snapshot_change_after_preview() {
+    for changed_path in [FEATURE_FILE, LATE_UNTRACKED_FILE] {
+        assert_cleanup_including_ignored_refuses_snapshot_change_after_preview(changed_path);
+    }
+}
+
+fn assert_cleanup_including_ignored_refuses_snapshot_change_after_preview(changed_path: &str) {
+    let scratch = init_repo("hygiene-cleanup-ignored-preview-change");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let report = classify(&scratch);
+    let classified = entry(&report, LINKED_BRANCH);
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(classified.verdict.clone()),
+        include_ignored: true,
+    };
+
+    std::fs::write(std::path::Path::new(&linked.worktree.path).join(changed_path), DIRTY_CONTENT)
+        .unwrap();
+
+    let result = git_engine::cleanup_branch(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+
+    assert!(matches!(result, Err(Error::WorktreeRemoveDirty { .. })));
+    assert!(std::path::Path::new(&linked.worktree.path).exists());
+    assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
 }

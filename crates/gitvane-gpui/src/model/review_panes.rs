@@ -1,8 +1,10 @@
 use super::inspector::{SplitLayout, SplitSide};
+use crate::theme;
 
 pub struct ReviewPanes {
     tree: SplitLayout,
     side: SplitLayout,
+    preview: SplitLayout,
 }
 
 impl Default for ReviewPanes {
@@ -10,6 +12,7 @@ impl Default for ReviewPanes {
         Self {
             tree: SplitLayout::new(SplitSide::ReviewTree),
             side: SplitLayout::new(SplitSide::ReviewSide),
+            preview: SplitLayout::new(SplitSide::ReviewPreview),
         }
     }
 }
@@ -26,6 +29,7 @@ impl ReviewPanes {
     pub fn layout(&self, side: SplitSide) -> &SplitLayout {
         match side {
             SplitSide::ReviewTree => &self.tree,
+            SplitSide::ReviewPreview => &self.preview,
             _ => &self.side,
         }
     }
@@ -33,6 +37,7 @@ impl ReviewPanes {
     pub fn layout_mut(&mut self, side: SplitSide) -> &mut SplitLayout {
         match side {
             SplitSide::ReviewTree => &mut self.tree,
+            SplitSide::ReviewPreview => &mut self.preview,
             _ => &mut self.side,
         }
     }
@@ -46,6 +51,12 @@ impl ReviewPanes {
     }
 
     pub fn side_width(&self, available_width: f32) -> f32 {
-        self.side.fit_review_side(&self.tree, available_width)
+        self.side.fit(SplitSide::ReviewSide, self.tree.rendered_width(), available_width)
+    }
+
+    pub fn preview_width(&self, available_width: f32) -> f32 {
+        let others =
+            self.tree.rendered_width() + theme::REVIEW_SIDE_MIN_WIDTH_PX + theme::SPLIT_HIT_PX;
+        self.preview.fit(SplitSide::ReviewPreview, others, available_width)
     }
 }

@@ -7,10 +7,14 @@ use crate::agent_run_ownership::{
 use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
-use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_errors::{
+    AgentRunError, CompanionRejection, Error, InvalidRequestSite, Result, RunHostUnavailableReason,
+};
+use shared_types::agent_history::{
+    AgentArtifactChunk, AgentRunDetail, AgentRunLog, AgentRunLogCursor,
+};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest, RunState,
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
@@ -19,6 +23,15 @@ use std::sync::Arc;
 
 pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
 const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunInstruction {
+    pub run_id: AgentRunId,
+    pub phone: String,
+    pub body: String,
+    pub idempotency_key: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
@@ -74,6 +87,11 @@ pub enum AgentRunOperation {
         #[serde(rename = "runId")]
         run_id: AgentRunId,
     },
+    Log {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    },
     Owners {
         cursor: Option<String>,
     },
@@ -98,6 +116,10 @@ pub enum AgentRunOperation {
         revision: u64,
         expected_fence: Option<u64>,
     },
+    Steer {
+        revision: u64,
+        instruction: RunInstruction,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +135,7 @@ pub enum AgentRunResult {
     Author(AuthorArtifact),
     Publish(AuthorPublishOutcome),
     Session(SessionDescription),
+    Log(Option<AgentRunLog>),
     Owners(OwnershipPage),
     OwnerField(OwnershipFieldResult),
 }
@@ -128,6 +151,7 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Pause { .. })
                 | (Self::Run(_), AgentRunOperation::Resume { .. })
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
+                | (Self::Run(_), AgentRunOperation::Steer { .. })
                 | (Self::Detail(_), AgentRunOperation::Detail { .. })
                 | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
                 | (Self::List(_), AgentRunOperation::List { .. })
@@ -137,6 +161,7 @@ impl AgentRunResult {
                 | (Self::Author(_), AgentRunOperation::Author { .. })
                 | (Self::Publish(_), AgentRunOperation::Publish { .. })
                 | (Self::Session(_), AgentRunOperation::Session { .. })
+                | (Self::Log(_), AgentRunOperation::Log { .. })
                 | (Self::Owners(_), AgentRunOperation::Owners { .. })
                 | (Self::OwnerField(_), AgentRunOperation::OwnerField { .. })
         )
@@ -164,7 +189,20 @@ fn repository_path(admission: &RepositoryAdmission) -> Result<String> {
         .ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))
 }
 
-async fn admitted_run(
+fn admit_start(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+    request: &AgentRunRequest,
+) -> Result<()> {
+    if Path::new(&request.repository_path) == admission.canonical()
+        || Path::new(&services.admit_path(&request.repository_path)?) == admission.common()
+    {
+        return Ok(());
+    }
+    Err(refused())
+}
+
+async fn granted_run(
     services: &RunServices,
     admission: &RepositoryAdmission,
     run_id: AgentRunId,
@@ -176,6 +214,51 @@ async fn admitted_run(
     Ok(run)
 }
 
+async fn admitted_run(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+    run_id: AgentRunId,
+) -> Result<AgentRun> {
+    let run = granted_run(services, admission, run_id).await?;
+    match services.settle_lost(run_id).await? {
+        Some(settled) => Ok(settled),
+        None => Ok(run),
+    }
+}
+
+async fn controlled_revision(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+    run_id: AgentRunId,
+    revision: u64,
+    expected_fence: Option<u64>,
+) -> Result<u64> {
+    let run = granted_run(services, admission, run_id).await?;
+    if let Some(fence) = expected_fence {
+        services.verify_fence(run_id, fence).await?;
+    }
+    match services.settle_lost(run_id).await? {
+        Some(settled) if run.revision == revision && settled.state == RunState::RecoveryBlocked => {
+            Ok(settled.revision)
+        }
+        _ => Ok(revision),
+    }
+}
+
+async fn settled_page(
+    services: &RunServices,
+    repository_path: String,
+    cursor: Option<String>,
+    limit: u32,
+) -> Result<AgentRunPage> {
+    let page = services.list(repository_path.clone(), cursor.clone(), limit).await?;
+    let mut settled = false;
+    for run in page.rows() {
+        settled |= services.settle_lost(run.run_id).await?.is_some();
+    }
+    if settled { services.list(repository_path, cursor, limit).await } else { Ok(page) }
+}
+
 pub async fn execute(
     services: &RunServices,
     admission: &Arc<RepositoryAdmission>,
@@ -183,15 +266,11 @@ pub async fn execute(
 ) -> Result<AgentRunResult> {
     match operation {
         AgentRunOperation::Start(request) => {
-            if Path::new(&request.repository_path) != admission.canonical() {
-                return Err(refused());
-            }
+            admit_start(services, admission, &request)?;
             services.submit_external_admitted(*request).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::StartInjected { request, credential } => {
-            if Path::new(&request.repository_path) != admission.canonical() {
-                return Err(refused());
-            }
+            admit_start(services, admission, &request)?;
             services
                 .submit_external_admitted_with_credential(
                     *request,
@@ -214,21 +293,20 @@ pub async fn execute(
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
+            admitted_run(services, admission, run_id).await?;
             let detail =
                 services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
-            if Path::new(&detail.run.repository_id) != admission.common() {
-                return Err(refused());
-            }
             Ok(AgentRunResult::Detail(Box::new(detail)))
         }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;
             Box::pin(services.read_validated_output(run_id)).await.map(AgentRunResult::Output)
         }
-        AgentRunOperation::List { cursor, limit } => services
-            .list(repository_path(admission)?, cursor, limit)
-            .await
-            .map(AgentRunResult::List),
+        AgentRunOperation::List { cursor, limit } => {
+            settled_page(services, repository_path(admission)?, cursor, limit)
+                .await
+                .map(AgentRunResult::List)
+        }
         AgentRunOperation::Stats => crate::agent_stats::repository_agent_run_stats(
             services,
             repository_path(admission)?,
@@ -261,6 +339,10 @@ pub async fn execute(
             let session = services.get_session_description(run_id).await?;
             bounded_read(AgentRunResult::Session(session))
         }
+        AgentRunOperation::Log { run_id, after } => {
+            admitted_run(services, admission, run_id).await?;
+            bounded_read(AgentRunResult::Log(services.live_log(run_id, after)?))
+        }
         AgentRunOperation::Owners { cursor } => {
             let snapshot = services.list_worktree_ownership(repository_path(admission)?).await?;
             Ok(AgentRunResult::Owners(ownership_page(snapshot, cursor)?))
@@ -272,25 +354,30 @@ pub async fn execute(
             )?))
         }
         AgentRunOperation::Pause { run_id, revision, expected_fence } => {
-            admitted_run(services, admission, run_id).await?;
-            if let Some(fence) = expected_fence {
-                services.verify_fence(run_id, fence).await?;
-            }
+            let revision =
+                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.pause(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Resume { run_id, revision, expected_fence } => {
-            admitted_run(services, admission, run_id).await?;
-            if let Some(fence) = expected_fence {
-                services.verify_fence(run_id, fence).await?;
-            }
+            let revision =
+                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.resume(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Cancel { run_id, revision, expected_fence } => {
-            admitted_run(services, admission, run_id).await?;
-            if let Some(fence) = expected_fence {
-                services.verify_fence(run_id, fence).await?;
-            }
+            let revision =
+                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.cancel(run_id, revision).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Steer { revision, instruction } => {
+            let run = granted_run(services, admission, instruction.run_id).await?;
+            if run.revision != revision {
+                return Err(Error::Companion { reason: CompanionRejection::StateChanged });
+            }
+            let bus = services.bus().cloned().ok_or(Error::AgentRunHostUnavailable {
+                reason: RunHostUnavailableReason::InitializationFailed,
+            })?;
+            services.instruct(bus, instruction, || Ok(())).await?;
+            Ok(AgentRunResult::Run(run))
         }
     }
 }

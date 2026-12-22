@@ -15,7 +15,7 @@ const HOME_VARIABLE: &str = "HOME";
 const PATH_SEPARATOR: char = '/';
 const FILE_SCHEME: &str = "file://";
 
-pub(crate) struct HostPaths {
+pub struct HostPaths {
     registered: BTreeSet<String>,
     worktree_roots: Vec<String>,
     roots: Vec<String>,
@@ -161,26 +161,35 @@ fn host_homes() -> Result<Vec<String>> {
 
 impl HostPaths {
     pub(crate) fn from_catalog(catalog: &RepositoryGrants) -> Result<Self> {
+        let mut paths = Self::for_roots([])?;
+        paths.refresh(catalog)?;
+        Ok(paths)
+    }
+
+    pub fn for_roots<'a>(roots: impl IntoIterator<Item = &'a str>) -> Result<Self> {
         let mut paths = Self {
             registered: BTreeSet::new(),
             worktree_roots: Vec::new(),
             roots: Vec::new(),
             homes: with_quoted_forms(&host_homes()?),
         };
-        paths.refresh(catalog)?;
+        paths.register(roots)?;
         Ok(paths)
     }
 
     pub(crate) fn refresh(&mut self, catalog: &RepositoryGrants) -> Result<()> {
+        self.register(catalog.repositories.iter().map(|granted| granted.repository_path.as_str()))
+    }
+
+    fn register<'a>(&mut self, roots: impl IntoIterator<Item = &'a str>) -> Result<()> {
         let mut grew = false;
-        for repository in &catalog.repositories {
-            let path = &repository.repository_path;
+        for path in roots {
             if self.registered.contains(path) {
                 continue;
             }
             let canonical = canonical_root(path)?;
             if canonical.is_some() {
-                self.registered.insert(path.clone());
+                self.registered.insert(path.to_owned());
             }
             self.worktree_roots.extend(root_form(path).into_iter().chain(canonical));
             grew = true;
@@ -196,7 +205,7 @@ impl HostPaths {
         self.roots.iter().chain(&self.homes).map(String::len).fold(0, usize::max)
     }
 
-    pub(crate) fn redact(&self, text: &str) -> String {
+    pub fn redact(&self, text: &str) -> String {
         let mut redacted = text.to_owned();
         for root in &self.roots {
             redacted = redact_path(&redacted, root, REDACTED_REPOSITORY, true);

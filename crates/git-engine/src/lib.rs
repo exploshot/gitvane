@@ -86,6 +86,7 @@ mod revert;
 mod review_diff;
 mod revision;
 mod scan_checkpoint;
+mod sequence_state;
 pub mod signing;
 mod stack_push;
 mod stack_submission;
@@ -104,7 +105,9 @@ pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
 mod tree_search;
-pub use code_index::{BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, SymbolKind, blob_symbols};
+pub use code_index::{
+    BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, CodeIndexReader, IndexableFile, SymbolKind, code_symbols,
+};
 pub use structural_policy::StructuralPolicy;
 mod ref_transaction;
 mod ref_write;
@@ -155,11 +158,11 @@ pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches_wit
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
-pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
+pub use checkout::{inspect_context_target, unmerged_branches};
 pub use cherry_pick::{
     OPERATION as CHERRY_PICK_OPERATION, abort_cherry_pick, cherry_pick_commits,
-    cherry_pick_in_progress, continue_cherry_pick, skip_cherry_pick,
+    cherry_pick_in_progress, continue_cherry_pick, forget_sequence, skip_cherry_pick,
 };
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
@@ -197,7 +200,7 @@ pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_w
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
-pub use git_environment::GitEnvironmentPolicy;
+pub use git_environment::{GitEnvironmentPolicy, remove_repository_location};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
@@ -211,7 +214,9 @@ pub use history_search::{
     MAX_HISTORY_SEARCH_COMMITS, MAX_HISTORY_SEARCH_HITS, MAX_HISTORY_SEARCH_SUMMARY_CHARS,
     MIN_OID_PREFIX_CHARS, search_history,
 };
-pub use image_blob::{MAX_IMAGE_BLOB_BYTES, read_image_blob};
+pub use image_blob::{
+    EXCALIDRAW_MIME, MAX_IMAGE_BLOB_BYTES, is_drawing_path, is_image_path, read_image_blob,
+};
 pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
@@ -355,7 +360,7 @@ pub use stash::{
     stash_show_config, stash_show_patch,
 };
 pub use status::{
-    InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS,
+    InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,
     STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_repository_status,
     get_repository_status_with_checkpoint, get_status_snapshot,
     get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,

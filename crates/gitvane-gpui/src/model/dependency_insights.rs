@@ -14,8 +14,11 @@ use gitvane_core::dependency_local::{
     summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
-use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
+use gitvane_core::dependency_policy::{
+    UpdateKind, UpdateStatus, compare_versions, is_wanted_update, severity_band,
+};
 use shared_errors::{Error, Result};
+use shared_types::endpoint::secure_web_url;
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
@@ -32,14 +35,14 @@ use super::dependency_compare::{
     DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
     delta_detail,
 };
-use super::dependency_explore::{ExploreData, ExploreState, LocationKind};
+use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroup, FacetGroupView, FacetSubject, FacetValue,
     PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
-    AdvisoryCardView, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField, PolicyTarget,
-    TimelineEntryView, VersionRowView, policy_card,
+    AdvisoryCardView, AdvisoryLink, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField,
+    PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use super::{LoadGate, Notice, invalid};
@@ -49,6 +52,7 @@ use crate::model::insights::day_label;
 use crate::model::times::{epoch_seconds, fetched_label, relative_short};
 
 const MILLIS_PER_SECOND: i64 = 1000;
+const MANIFEST_PREVIEW_COUNT: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyStatus {
@@ -117,7 +121,10 @@ pub enum DependencyAction {
     ToggleTreeNode(usize),
     OpenLocation(LocationKind),
     OpenUsage(usize),
+    OpenAdvisory(usize),
+    ShowManifests,
     PlanBump,
+    PlanWantedBump,
     ConfirmBump,
     DismissBump,
 }
@@ -986,7 +993,18 @@ pub(super) struct NodeFacts {
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
+    declared: Option<String>,
     pub(super) search: String,
+}
+
+fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts) -> ExploreView {
+    let mut view = state.explore.view(matches!(node.relation, DependencyRelation::Direct));
+    view.fix.wanted_offered =
+        facts.declared.as_deref().zip(facts.wanted()).is_some_and(|(declared, wanted)| {
+            Some(wanted) != facts.latest()
+                && is_wanted_update(declared, &node.resolved_version, wanted)
+        });
+    view
 }
 
 fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> {
@@ -1383,6 +1401,7 @@ struct InventoryState {
     policies: Vec<DependencyPolicy>,
     cooldown: DependencyCooldown,
     overrides_open: bool,
+    manifests_open: bool,
     syncing: bool,
     cooldown_saving: bool,
     today: i64,
@@ -1573,6 +1592,7 @@ fn node_facts(
         severity: insight.and_then(top_severity),
         release: None,
         findings,
+        declared: insight.map(|insight| insight.declared.raw.clone()),
         search: node.identity.name.to_lowercase(),
     }
 }
@@ -1596,8 +1616,18 @@ fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
             band: severity_band(&finding.severity),
             summary: finding.summary.clone(),
             fixed_in: finding.fixed_versions.clone(),
+            link: advisory_link(finding),
         })
         .collect()
+}
+
+fn advisory_link(finding: &AdvisoryFinding) -> Option<AdvisoryLink> {
+    let secure = || finding.links.iter().filter_map(|link| secure_web_url(link));
+    let url = secure()
+        .find(|url| url.as_str().contains(&finding.identifier.primary))
+        .or_else(|| secure().next())?;
+    let host = url.host_str()?.to_owned();
+    Some(AdvisoryLink { address: url.into(), host })
 }
 
 fn inventory_row_view(
@@ -1849,6 +1879,10 @@ impl DependencyInsightsModel {
 
     pub fn grouping_by_risk(&self) -> bool {
         !self.inventory.flat
+    }
+
+    pub fn show_manifests(&mut self) {
+        self.inventory.manifests_open = true;
     }
 
     pub fn toggle_cooldown_overrides(&mut self) {
@@ -2320,6 +2354,7 @@ impl DependencyInsightsModel {
         let revisions = (state.loads.current(), state.compares.current(), head.clone());
         if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
             state.form = None;
+            state.manifests_open = false;
         }
         let detail = state
             .selected
@@ -2471,7 +2506,26 @@ impl DependencyInsightsModel {
         let timeline = release_timeline(&node.resolved_version, facts);
         let changelog = release_changelog(&node.resolved_version, facts);
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
+        let mut manifests: Vec<String> = self
+            .inventory
+            .data()?
+            .nodes
+            .iter()
+            .filter(|other| {
+                other.identity.ecosystem == node.identity.ecosystem
+                    && other.identity.name == node.identity.name
+            })
+            .map(|other| other.manifest.clone())
+            .collect();
+        manifests.sort();
+        manifests.dedup();
+        let total = manifests.len();
+        if !state.manifests_open {
+            manifests.truncate(MANIFEST_PREVIEW_COUNT);
+        }
         Some(PackageFactsView {
+            hidden_manifests: total - manifests.len(),
+            manifests,
             versions,
             advisories: facts.findings.clone(),
             why,
@@ -2484,8 +2538,12 @@ impl DependencyInsightsModel {
                 .form
                 .as_ref()
                 .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
-            explore: state.explore.view(matches!(node.relation, DependencyRelation::Direct)),
+            explore: explore_view(state, node, facts),
         })
+    }
+
+    pub fn advisory_link(&self, index: usize) -> Option<String> {
+        Some(self.selected_node()?.1.findings.get(index)?.link.as_ref()?.address.clone())
     }
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {

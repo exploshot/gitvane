@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll};
 
 use crate::instrumentation::{
@@ -21,7 +21,9 @@ use gitvane_core::account_email_logins::{
 };
 use gitvane_core::cli_provider::CreatedPullRequest;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
-use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::conflict_host::{
+    self, HostClient, HostDispatchError, HostHandle, HostServices, RunHost,
+};
 use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
@@ -37,7 +39,7 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
     read_tracker_bindings, refresh_provider_issue_page,
 };
-use gitvane_core::issue_trackers::{JiraIssueAction, PREFIX_UNBOUND};
+use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
@@ -86,6 +88,7 @@ use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
+use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
@@ -103,7 +106,10 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefS
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
-use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome};
+use shared_types::preview::{
+    PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
+    PreviewProposal, PreviewSessionOutcome,
+};
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
@@ -128,17 +134,16 @@ use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
-    CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
-    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, IssueTransition, JobId, JobProgress,
-    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
-    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
-    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
+    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphPageRequest,
+    GraphSeedFilter, HistorySearchHit, HistorySearchOutcome, HistorySearchRequest, IssueTransition,
+    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
+    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
+    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
+    ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
+    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -151,14 +156,16 @@ use shared_types::{
 use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
 use workspace_runtime::clone_operation::CloneProgressPublisher;
+use workspace_runtime::code_index::{CodeIndexReport, CodeSearchReport, MAX_CODE_SEARCH_LIMIT};
 use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
@@ -176,7 +183,7 @@ use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
-    RevealOutcome, index_page, reveal_window, unreachable_commits,
+    RevealOutcome, index_page, open_index, reveal_window, unreachable_commits,
 };
 use workspace_runtime::jobs::{JobLane, MutationInterruption, ReadStarted, announcing_start};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
@@ -184,8 +191,8 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
-use workspace_runtime::preview::{PreviewReview, PreviewService};
-use workspace_runtime::pull_request_snapshot::SnapshotPriority;
+use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
+use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -199,11 +206,12 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision,
-    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
-    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
-    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest,
-    SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments,
+    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
+    ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
+    MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
+    PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
+    ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome,
+    StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -217,6 +225,7 @@ use workspace_runtime::pull_request_offline::{
 };
 
 mod branch_review;
+pub mod companion;
 pub mod jira_media;
 mod local_review;
 mod pull_request_checkout;
@@ -229,8 +238,11 @@ const HEAD_REVISION: &str = "HEAD";
 const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
+const RUN_HOST_OPERATION: &str = "run_host";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const PICTURE_OPERATION: &str = "read_picture";
+static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
@@ -241,6 +253,8 @@ const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
+const COMMENT_PAGES_QUERY_KEY: &str = "review-comment-pages";
+const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -255,7 +269,6 @@ const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configu
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const GRAPH_POSITION_UNRESOLVED: &str =
     "the selected date range has no commit at its first position";
-const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
 const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
@@ -318,26 +331,20 @@ async fn open_tracked_issue(
     issues: Result<Arc<IssueIntake>>,
     path: PathBuf,
     issue_id: String,
-    connection: Option<String>,
+    connection_id: String,
 ) -> Result<()> {
     let issues = issues?;
     let repository = path_text(&path)?;
     let configured = tracker_bindings(&session, &issues, &path).await?;
-    let connection_id = match connection {
-        Some(connection_id) => connection_id,
-        None => key_connection(&configured, &issue_id)?,
-    };
     issues.open(repository, &connection_id, &issue_id, configured).await
 }
 
-fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Result<String> {
-    let prefix = gitvane_core::issue_trackers::issue_prefix(issue_id)?;
-    let mut linked =
-        bindings.iter().filter(|binding| binding.prefixes.iter().any(|known| known == prefix));
-    match (linked.next(), linked.next()) {
-        (Some(binding), None) => Ok(binding.connection_id.clone()),
-        (Some(_), Some(_)) => Err(Error::Validation { reason: ISSUE_PREFIX_AMBIGUOUS.to_owned() }),
-        (None, _) => Err(Error::Validation { reason: PREFIX_UNBOUND.to_owned() }),
+fn comment_pages_closed() -> Error {
+    Error::JobCancelled {
+        query_key: COMMENT_PAGES_QUERY_KEY.to_owned(),
+        sequence: 0,
+        reason: COMMENT_PAGES_CLOSED.to_owned(),
+        cause: JobCancellationCause::RequestedByUser,
     }
 }
 
@@ -619,7 +626,28 @@ async fn source_text(
                 WorkingFileRead::Unavailable { .. } => None,
             }
         }
+        SourceOrigin::Revision { revision, path: file } => {
+            revision_text(session, path, revision, file).await?
+        }
+        SourceOrigin::ForkPoint { base, head, path: file } => {
+            let read = ReadOperation::ResolveMergeBase { base_sha: base, head_sha: head };
+            let fork = session.load(path.clone(), read).await?.into_resolve_merge_base()?;
+            revision_text(session, path, fork, file).await?
+        }
     })
+}
+
+async fn revision_text(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    revision: String,
+    file: String,
+) -> Result<Option<String>> {
+    let read = ReadOperation::FileAtRevision { path: file, revision };
+    match session.load(path, read).await {
+        Err(Error::RevisionFileNotFound { .. } | Error::FileInspectionRefused { .. }) => Ok(None),
+        read => Ok(String::from_utf8(read?.into_file_at_revision()?).ok()),
+    }
 }
 
 async fn read_superseding(
@@ -698,7 +726,10 @@ async fn discover_lease_host() -> Result<Option<HostClient>> {
 
 async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
     match discover_lease_host().await? {
-        Some(host) => host.agent_leases(path).await.map_err(lease_host_error),
+        Some(host) => match host.agent_leases(path).await {
+            Err(error) if error.repository_not_open() => Ok(Vec::new()),
+            listed => listed.map_err(lease_host_error),
+        },
         None => Ok(Vec::new()),
     }
 }
@@ -1209,6 +1240,52 @@ impl RepositoryRuntime {
         resolve_run_services(&self.run_services, &self.session)
     }
 
+    pub fn start_run_host(&self, data_dir: PathBuf) -> RuntimeFuture<Option<HostHandle>> {
+        let (running, starting) = (Arc::clone(&self.run_services), Arc::clone(&self.run_services));
+        let session = Arc::clone(&self.session);
+        let host = HostServices {
+            store: self.session.store(),
+            runs: RunHost {
+                running: Box::new(move || running.cell.get().cloned()),
+                start: Box::new(move || resolve_run_services(&starting, &session)),
+            },
+            scope: self.session.repository_scope(),
+            scheduler: self.session.scheduler(),
+            reads: self.session.read_services(),
+        };
+        let handle = self.handle.clone();
+        run_on(&self.handle, async move {
+            run_blocking(RUN_HOST_OPERATION, move || {
+                let resources =
+                    gitvane_core::agent_run_setup::discover_packaged_resource_directory()?;
+                conflict_host::start(&handle, &data_dir, resources, host)
+            })
+            .await
+        })
+    }
+
+    pub fn indexes_code(&self, path: &Path) -> bool {
+        !is_remote_path(path) && self.session.read_services().code_index.is_some()
+    }
+
+    pub fn build_code_index(&self, path: PathBuf, job: JobId) -> RuntimeFuture<CodeIndexReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read_as(path, ReadOperation::CodeIndexBuild {}, Some(job))
+                .await?
+                .into_code_index_build()
+        })
+    }
+
+    pub fn code_search(&self, path: PathBuf, query: String) -> RuntimeFuture<CodeSearchReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::CodeSearch { query, limit: MAX_CODE_SEARCH_LIMIT };
+            session.load(path, read).await?.into_code_search()
+        })
+    }
+
     pub fn agent_tooling(&self) -> gitvane_core::agent_tooling::SharedToolingService {
         gitvane_core::agent_tooling::tooling_service(
             self.session.repository_scope(),
@@ -1279,6 +1356,21 @@ impl RepositoryRuntime {
                 &pr_key,
                 &repository_id,
                 Some(&target_branch),
+            )
+            .await
+        })
+    }
+
+    pub fn run_due_builds(&self) -> RuntimeFuture<DueBuildReport> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let runner_for = |_: &str| live_runner(&cell, &session);
+            run_all_due_builds(
+                session.store(),
+                &runner_for,
+                &session.repository_scope(),
+                &jiff::Timestamp::now,
             )
             .await
         })
@@ -1760,12 +1852,17 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
+        pages: Option<mpsc::UnboundedSender<Vec<ProviderReviewComment>>>,
     ) -> RuntimeFuture<ProviderCommentPage> {
         self.on_providers(move |providers| async move {
             load_provider_review_comments_impl(
                 providers?.environment.provider().as_ref(),
                 repository,
                 number,
+                &move |items| match &pages {
+                    Some(pages) => pages.send(items).map_err(|_| comment_pages_closed()),
+                    None => Ok(()),
+                },
             )
             .await
         })
@@ -1802,7 +1899,7 @@ impl RepositoryRuntime {
         number: u64,
     ) -> ConversationReads {
         let stored = self.stored_review_comments(repository.clone(), number);
-        let live = self.provider_review_comments(repository, number);
+        let live = self.provider_review_comments(repository, number, None);
         ConversationReads {
             stored: Box::pin(async move { conversation_comments(stored.await?) }),
             live: Box::pin(async move { conversation_comments(live.await?.items) }),
@@ -1881,9 +1978,20 @@ impl RepositoryRuntime {
     pub fn review_snapshot_files(
         &self,
         key: PullRequestSnapshotKey,
+        head_oid: String,
     ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
         self.on_providers(move |providers| async move {
-            providers?.environment.store().read_pull_request_snapshot_bodies(key).await
+            stored_files_at_head(providers?.environment.store(), key, head_oid).await
+        })
+    }
+
+    pub fn review_snapshot_head(
+        &self,
+        key: PullRequestSnapshotKey,
+    ) -> RuntimeFuture<Option<String>> {
+        self.on_providers(move |providers| async move {
+            let manifest = providers?.environment.store().read_pull_request_snapshot(key).await?;
+            Ok(manifest.map(|manifest| manifest.head_oid))
         })
     }
 
@@ -2260,10 +2368,19 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
         digest: String,
+        approval: PreviewApproval,
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(move |service, dashboard| {
-            preview_host::approve(service, dashboard, path, identity, digest)
+            preview_host::approve(service, dashboard, path, identity, digest, approval)
         })
+    }
+
+    pub fn preview_export(
+        &self,
+        path: PathBuf,
+        proposal: PreviewProposal,
+    ) -> RuntimeFuture<PreviewExportOutcome> {
+        self.preview_operation(move |service, _| preview_host::export(service, path, proposal))
     }
 
     pub fn preview_start(
@@ -2272,6 +2389,50 @@ impl RepositoryRuntime {
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
         self.preview_operation(move |service, _| preview_host::start(service, path, identity))
+    }
+
+    pub fn preview_start_pair(
+        &self,
+        path: PathBuf,
+        identities: [PreviewIdentity; 2],
+    ) -> RuntimeFuture<PreviewPairStart> {
+        self.preview_operation(move |service, _| {
+            preview_host::start_pair(service, path, identities)
+        })
+    }
+
+    pub fn preview_close(&self, identity: PreviewIdentity) -> RuntimeFuture<()> {
+        self.preview_operation(move |service, _| preview_host::close(service, identity))
+    }
+
+    pub fn preview_page_address(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<Option<(String, String)>> {
+        self.preview_operation(move |service, _| {
+            preview_host::page_address(service, identity, generation)
+        })
+    }
+
+    pub fn preview_report(
+        &self,
+        source_prefix: String,
+        message: String,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<PreviewAdapterSnapshot> {
+        run_on(&self.handle, preview_host::report(source_prefix, message, changed))
+    }
+
+    pub fn preview_publish(
+        &self,
+        session: (PreviewIdentity, u64),
+        snapshot: PreviewAdapterSnapshot,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<bool> {
+        self.preview_operation(move |service, _| {
+            preview_host::publish(service, session, snapshot, changed)
+        })
     }
 
     pub fn preview_stop(
@@ -2399,13 +2560,8 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         self.on_session(move |session| {
-            open_tracked_issue(session, issues, path, issue_id, Some(connection_id))
+            open_tracked_issue(session, issues, path, issue_id, connection_id)
         })
-    }
-
-    pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
-        let issues = self.issue_intake();
-        self.on_session(move |session| open_tracked_issue(session, issues, path, issue_id, None))
     }
 
     pub fn issue_preview(
@@ -2475,21 +2631,13 @@ impl RepositoryRuntime {
     pub fn unmerged_branches(
         &self,
         path: PathBuf,
-        branches: Vec<BranchRef>,
+        names: Vec<String>,
     ) -> RuntimeFuture<Vec<String>> {
         self.on_session(move |session| async move {
-            let mut unmerged = Vec::new();
-            for branch in branches {
-                let operation = ReadOperation::ContextTarget {
-                    commit_oid: branch.target_sha,
-                    branch_name: Some(branch.name),
-                };
-                let state = session.load(path.clone(), operation).await?.into_context_target()?;
-                if state.branch_merged == Some(false) {
-                    unmerged.push(branch.full_name);
-                }
-            }
-            Ok(unmerged)
+            session
+                .load(path, ReadOperation::UnmergedBranches { names })
+                .await?
+                .into_unmerged_branches()
         })
     }
 
@@ -2546,11 +2694,15 @@ impl RepositoryRuntime {
         submodule_path: String,
         head: String,
         limit: u32,
-    ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
+    ) -> RuntimeFuture<SubmodulePage> {
         self.on_session(move |session| async move {
+            let refs = ReadOperation::SubmoduleRefs { submodule_path: submodule_path.clone() };
             let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
-            let page = session.load(path, operation).await?.into_log_page()?;
-            Ok((page.nodes, page.has_more))
+            let (refs, page) =
+                tokio::join!(session.load(path.clone(), refs), session.load(path, operation));
+            let page = page?.into_log_page()?;
+            let refs = Listing::from_read(refs.and_then(ReadResult::into_submodule_refs));
+            Ok(SubmodulePage { nodes: page.nodes, more: page.has_more, refs })
         })
     }
 
@@ -2605,8 +2757,16 @@ impl RepositoryRuntime {
         connection_id: String,
         prefix: String,
     ) -> RuntimeFuture<()> {
-        self.on_issue_intake(move |issues| async move {
-            issues?.link(path_text(&path)?, &connection_id, &prefix).await
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = path_text(&path)?.to_owned();
+            session
+                .with_repository_lease(path, || async move {
+                    issues.link(&repository, &connection_id, &prefix).await
+                })
+                .await
         })
     }
 
@@ -2629,15 +2789,19 @@ impl RepositoryRuntime {
         self.on_session_started(move |session| async move {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
-            let branches = read_retried(
-                &session,
-                &path,
-                ReadOperation::BranchRefs {},
-                ReadResult::into_branches,
-            )
-            .await?;
-            clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
-            let (remotes, stashes, progress) = tokio::join!(
+            let branches = async {
+                let branches = read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::BranchRefs {},
+                    ReadResult::into_branches,
+                )
+                .await;
+                clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
+                branches
+            };
+            let (branches, remotes, stashes, progress) = tokio::join!(
+                branches,
                 read_retried(
                     &session,
                     &path,
@@ -2658,6 +2822,7 @@ impl RepositoryRuntime {
                 ),
             );
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
+            let branches = branches?;
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;
@@ -2679,6 +2844,7 @@ impl RepositoryRuntime {
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
                 reverting: progress.reverting,
+                open_sequence: progress.open_sequence,
             })
         })
     }
@@ -2696,18 +2862,8 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn load_listings(
-        &self,
-        path: PathBuf,
-        known_worktrees: Option<Listing<Vec<Worktree>>>,
-    ) -> ReadFuture<DeferredListings> {
+    pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
         self.on_session_started(move |session| async move {
-            let worktrees = async {
-                match known_worktrees {
-                    Some(known) => known,
-                    None => read_worktree_listing(&session, &path).await,
-                }
-            };
             let (tags, worktrees, submodules) = tokio::join!(
                 in_background_lane(read_listing(
                     &session,
@@ -2715,7 +2871,7 @@ impl RepositoryRuntime {
                     ReadOperation::Tags {},
                     ReadResult::into_tags
                 )),
-                worktrees,
+                read_worktree_listing(&session, &path),
                 in_background_lane(read_listing(
                     &session,
                     &path,
@@ -3211,17 +3367,13 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move { session.cancel_job(job) })
     }
 
-    pub fn graph_page_with_baseline(
+    pub fn graph_page(
         &self,
         path: PathBuf,
         request: PageRequest,
         clock: Option<StartupClock>,
-    ) -> RuntimeFuture<(GraphPage, Option<Listing<Vec<Worktree>>>)> {
+    ) -> RuntimeFuture<GraphPage> {
         self.on_session(move |session| async move {
-            let baseline = match request.cursor {
-                None => Some(read_worktree_listing(&session, &path).await),
-                Some(_) => None,
-            };
             let read = |operation: ReadOperation| {
                 let name = operation.command_name();
                 let loading = session.load(path.clone(), operation);
@@ -3244,7 +3396,7 @@ impl RepositoryRuntime {
             if let Some(clock) = clock {
                 clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
             }
-            Ok((page, baseline))
+            Ok(page)
         })
     }
 
@@ -3292,6 +3444,18 @@ impl RepositoryRuntime {
     {
         let session = Arc::clone(&self.session);
         async move { session.with_repository_lease(path, work).await }
+    }
+
+    pub fn history_snapshot(
+        &self,
+        path: PathBuf,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            open_index(&read, seed_filter.as_ref()).await
+        })
     }
 
     pub fn unreachable_commits(
@@ -3367,12 +3531,13 @@ impl RepositoryRuntime {
         path: PathBuf,
         file: String,
         revision: String,
-    ) -> RuntimeFuture<Vec<u8>> {
-        self.read_operation(
-            path,
-            ReadOperation::FileAtRevision { path: file, revision },
-            ReadResult::into_file_at_revision,
-        )
+    ) -> RuntimeFuture<FileState> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::FileAtRevision { path: file.clone(), revision };
+            let bytes = session.load(path, read).await?.into_file_at_revision()?;
+            run_blocking(PICTURE_OPERATION, move || Ok(FileState::read(&file, bytes))).await
+        })
     }
 
     pub fn list_tree(
@@ -3777,8 +3942,7 @@ impl RepositoryRuntime {
                 None => None,
             };
             index_ready::read_indexed(
-                session.index_progress(),
-                &path,
+                index_ready::IndexSignal::of(&session, &path),
                 || async {
                     session
                         .load(
@@ -3803,21 +3967,20 @@ impl RepositoryRuntime {
         message: Option<String>,
     ) -> ReadFuture<shared_types::MessageInsights> {
         self.on_session_started(move |session| async move {
-            let mut wake = index_ready::IndexWake::new(session.index_progress(), &path)?;
-            let mut idle_waits = 0;
+            let signal = index_ready::IndexSignal::of(&session, &path);
+            let mut wake = index_ready::IndexWake::new(signal);
+            let mut waiting = true;
             loop {
                 wake.mark();
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
                     .and_then(|output| output.into_message_insights())?;
-                if insights.availability != shared_types::MessageAvailability::Indexing
-                    || idle_waits >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                if insights.availability != shared_types::MessageAvailability::Indexing || !waiting
                 {
                     return Ok(insights);
                 }
-                let woken = wake.wait(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
-                idle_waits = if woken { 0 } else { idle_waits + 1 };
+                waiting = wake.wait(crate::theme::MESSAGE_INSIGHTS_IDLE_LIMIT).await?;
             }
         })
     }
@@ -4114,16 +4277,12 @@ impl RepositoryRuntime {
         path: PathBuf,
         head: String,
         identity: DependencyIdentity,
+        target: BumpTarget,
     ) -> RuntimeFuture<DependencyBumpPlan> {
         self.on_session(move |session| async move {
             let read = |operation| session.load(path.clone(), operation);
-            fetch_dependency_bump_plan(
-                &read,
-                DependencyRevision::try_new(head)?,
-                identity,
-                BumpTarget::Latest,
-            )
-            .await
+            fetch_dependency_bump_plan(&read, DependencyRevision::try_new(head)?, identity, target)
+                .await
         })
     }
 
@@ -4259,8 +4418,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         index_ready::subscribed(&self.handle, async move {
             index_ready::read_indexed(
-                session.index_progress(),
-                &path,
+                index_ready::IndexSignal::of(&session, &path),
                 || async {
                     let operation = ReadOperation::CommitIndexStatus {
                         seed_filter: seed_filter.clone(),
@@ -4440,7 +4598,10 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             let mut texts = Vec::with_capacity(requests.len());
             for SourceRequest { key, language, origin } in requests {
-                texts.push((key, language, source_text(&session, path.clone(), origin).await));
+                let text = source_text(&session, path.clone(), origin).await;
+                if !matches!(text, Err(Error::RevisionNotFound { .. })) {
+                    texts.push((key, language, text));
+                }
             }
             run_blocking(HIGHLIGHT_OPERATION, move || {
                 let parse = |(key, language, text): (String, _, Result<Option<String>>)| {
@@ -4454,8 +4615,30 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
-        self.read_operation(path, ReadOperation::ImageBlob { oid }, ReadResult::into_image_blob)
+    pub fn image_blob(
+        &self,
+        path: PathBuf,
+        PictureId { oid, drawing }: PictureId,
+        wanted: Weak<()>,
+        renderer: SvgRenderer,
+    ) -> RuntimeFuture<LoadedImage> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = session.load(path, ReadOperation::ImageBlob { oid }).await?;
+            let blob = read.into_image_blob()?;
+            let slot = PICTURE_SLOTS
+                .acquire()
+                .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            if wanted.strong_count() == 0 {
+                return Ok((ImagePreview::Notice(ImageNotice::Loading), None));
+            }
+            run_blocking(PICTURE_OPERATION, move || {
+                let _slot = slot;
+                Ok(image_preview(blob, drawing, renderer))
+            })
+            .await
+        })
     }
 
     pub fn uasset_summary(

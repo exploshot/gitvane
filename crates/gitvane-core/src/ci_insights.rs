@@ -119,6 +119,9 @@ async fn status_attempts(
         let page = match adapter {
             Adapter::GitHub(adapter) => adapter.commit_statuses(repository, head_oid, cursor).await,
             Adapter::GitLab(adapter) => adapter.commit_statuses(repository, head_oid, cursor).await,
+            Adapter::Forgejo(adapter) => {
+                adapter.rest().commit_statuses(repository, head_oid, cursor).await
+            }
         }?;
         if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
             return Err(CiInsightReadFailure::Unavailable(
@@ -146,13 +149,16 @@ pub async fn head_attempts(
             attempts: gitlab_attempts(adapter, repository, request).await?,
             diagnostics: Vec::new(),
         },
+        Adapter::Forgejo(_) => HeadAttempts { attempts: Vec::new(), diagnostics: Vec::new() },
     };
     let statuses = match adapter {
         Adapter::GitHub(github) => {
             let source = source_repository(github.scope(), repository, request)?;
             status_attempts(adapter, &source, &request.head_oid).await?
         }
-        Adapter::GitLab(_) => status_attempts(adapter, repository, &request.head_oid).await?,
+        Adapter::GitLab(_) | Adapter::Forgejo(_) => {
+            status_attempts(adapter, repository, &request.head_oid).await?
+        }
     };
     if attempts.len() + statuses.len() > CI_INSIGHT_MAX_ATTEMPTS {
         return Err(CiInsightReadFailure::Unavailable(

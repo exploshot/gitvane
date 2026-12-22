@@ -337,6 +337,7 @@ fn provider_kind(kind: ProviderKind) -> StoredProviderKind {
     match kind {
         ProviderKind::GitHub => StoredProviderKind::GitHub,
         ProviderKind::GitLab => StoredProviderKind::GitLab,
+        ProviderKind::Forgejo => StoredProviderKind::Forgejo,
     }
 }
 
@@ -344,6 +345,7 @@ fn review_provider_kind(kind: StoredProviderKind) -> ProviderKind {
     match kind {
         StoredProviderKind::GitHub => ProviderKind::GitHub,
         StoredProviderKind::GitLab => ProviderKind::GitLab,
+        StoredProviderKind::Forgejo => ProviderKind::Forgejo,
     }
 }
 

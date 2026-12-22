@@ -41,7 +41,7 @@ use crate::outbox_provider::replay_repository_outbox;
 use crate::outbox_replay::resolve_outbox_anchor;
 use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_adapter::Adapter;
-use crate::provider_commands::repository_identity_from_parts;
+use crate::provider_commands::{latest_by_context, repository_identity_from_parts};
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
@@ -276,7 +276,8 @@ pub async fn sync_snapshots(
             .map(|status| status.manifest.key.number)
             .collect(),
     };
-    let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token, caller)?);
+    let connection: Arc<dyn SubmissionConnection> =
+        Arc::new(linked.connect(&target.store, token, caller)?);
     let mut report = SnapshotSyncReport::default();
     for number in numbers {
         let synced = sync_pull_request_impl(
@@ -785,7 +786,7 @@ impl DeltaSource for AdapterSnapshotSource {
                     let mut checks = Vec::new();
                     for (page, statuses) in [(value.runs, false), (value.statuses, true)] {
                         let request = &request;
-                        checks.extend(
+                        let fetched =
                             collect_pages((page.items, page.next_cursor), |cursor| async move {
                                 let page = self
                                     .adapter()
@@ -793,8 +794,17 @@ impl DeltaSource for AdapterSnapshotSource {
                                     .await?;
                                 Ok((page.items, page.next_cursor))
                             })
-                            .await?,
-                        );
+                            .await?;
+                        checks.extend(if !statuses {
+                            fetched
+                        } else {
+                            match self.adapter() {
+                                Adapter::GitLab(_) => fetched,
+                                Adapter::GitHub(_) | Adapter::Forgejo(_) => {
+                                    latest_by_context(fetched)?
+                                }
+                            }
+                        });
                     }
                     let mark = server_mark(validator, None, server_at)?;
                     Ok(snapshot_delta(&head_oid, checks, mark, true))

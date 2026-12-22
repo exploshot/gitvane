@@ -462,6 +462,7 @@ crate::value_enum! {
         GitHub,
         #[value(name = "gitlab", alias = "git-lab")]
         GitLab,
+        Forgejo,
     }
 }
 
@@ -700,7 +701,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 deployment: deployment.into(),
                 api_origin,
                 web_origin,
-                token: secret,
+                token: secret.into(),
                 token_kind: ProviderTokenKind::PersonalAccess,
                 proxy,
                 trusted_root_pem,

@@ -261,6 +261,7 @@ impl OAuthSession {
                 )
                 .await
             }
+            ProviderKind::Forgejo => Err(super::config::unsupported_sign_in()),
         }
         .map_err(|error| match error {
             Error::Authentication { .. } => reconnect_required(&self.parts.scope),

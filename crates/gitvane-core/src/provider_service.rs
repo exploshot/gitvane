@@ -32,7 +32,8 @@ use crate::provider_adapter::{
     review_permitted, scope_identity, server_clock_seconds, submit_review, write_review_comment,
 };
 use crate::provider_commands::{
-    self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
+    self as core, CommentPageReport, ProviderCommandConnection, ProviderCommandSource,
+    ProviderFuture, profile_scope, report_partial_page,
 };
 use crate::provider_restore::{ProviderRestoreGate, ProviderRestoreOutcome};
 use crate::review_drafts::{ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture};
@@ -183,6 +184,20 @@ impl ProviderCommandConnection for Connection {
 
     fn can_review(&self) -> bool {
         Connection::can_review(self)
+    }
+
+    fn comments_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        pages: &'a CommentPageReport,
+    ) -> ProviderFuture<'a, ProviderCommentPage> {
+        Box::pin(async move {
+            let page = self.adapter.comments_reporting(repository, number, cursor, pages).await?;
+            report_partial_page(&page, pages)?;
+            Ok(page)
+        })
     }
 
     fn write_review_comment<'a>(
@@ -1251,6 +1266,9 @@ pub async fn merge_options_on_provider(
         Adapter::GitHub(adapter) if connection.can_review() && current.can_write => {
             adapter.merge_options(&identity, number, expected_head).await
         }
+        Adapter::Forgejo(adapter) if connection.can_review() && current.can_write => {
+            adapter.merge_options(&identity, number, expected_head).await
+        }
         _ => Ok(ProviderMergeOptions {
             mode: ProviderMergeMode::Blocked,
             methods: Vec::new(),
@@ -1275,6 +1293,7 @@ pub async fn reviewer_candidates_on_provider(
     match &connection.adapter {
         Adapter::GitHub(adapter) => adapter.assignable_reviewers(&identity, query).await,
         Adapter::GitLab(adapter) => adapter.assignable_reviewers(&identity, query).await,
+        Adapter::Forgejo(adapter) => adapter.assignable_reviewers(&identity, query).await,
     }
 }
 

@@ -15,7 +15,7 @@ use crate::contract::{
 use crate::github::GithubAdapter;
 use crate::github_graphql::{PullRequestInboxProbe, pull_request_inbox_page};
 use crate::github_sync::{
-    Ci, Label, Latest, Page, Person, PullRequestFields, Requested, RequestedKind, Stack,
+    Label, Latest, Page, Person, PullRequestFields, Requested, RequestedKind, Stack, checks_rollup,
     fold_unknown_reviewer_kinds, inbox_scalars, parse_item, unknown_reviewer,
 };
 use crate::probe_cache::change_marker;
@@ -214,7 +214,7 @@ fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)>
         has_conflict: inbox_scalars::has_conflict(node.mergeable)?,
         ci: node
             .status_check_rollup
-            .map(|rollup| inbox_scalars::rollup(rollup.state).map(Ci::state_only))
+            .map(|rollup| checks_rollup!(inbox_scalars, rollup))
             .transpose()?,
         stack: node.stack_entry.map(|_| Stack { position: None, number: None, size: None }),
         review_decision: node.review_decision.map(inbox_scalars::review_decision).transpose()?,

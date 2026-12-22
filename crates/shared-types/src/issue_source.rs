@@ -7,6 +7,7 @@ pub enum IssueSource {
     GitLab,
     YouTrack,
     Jira,
+    Forgejo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +81,7 @@ impl From<crate::provider::ProviderKind> for IssueSource {
         match kind {
             crate::provider::ProviderKind::GitHub => Self::GitHub,
             crate::provider::ProviderKind::GitLab => Self::GitLab,
+            crate::provider::ProviderKind::Forgejo => Self::Forgejo,
         }
     }
 }

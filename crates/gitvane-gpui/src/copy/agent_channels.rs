@@ -17,6 +17,14 @@ pub const AGENT_BUS_STEER_PLACEHOLDER: &str = "Steer this run";
 pub const AGENT_BUS_STEER_SEND: &str = "Send";
 pub const AGENT_BUS_RELEASE: &str = "Release";
 pub const AGENT_BUS_FROM_YOU: &str = "You";
+pub const AGENT_BUS_THREAD: &str = "Thread";
+pub const AGENT_BUS_THREAD_REVIEW: &str = "Review thread";
+pub const AGENT_BUS_THREAD_STEERING: &str = "Your messages to this run";
+pub const AGENT_BUS_LOAD_OLDER: &str = "Load older messages";
+
+pub fn agent_bus_from_phone(fingerprint: &str) -> String {
+    format!("Phone {fingerprint}")
+}
 
 pub const AGENT_TOOLING_SCOPE: &str = "Approval scope";
 pub const AGENT_TOOLING_GRANT: &str = "Tool grant";
@@ -133,6 +141,7 @@ pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
         GitVaneTool::CodeGrep => "Code grep",
         GitVaneTool::CodeTree => "Code tree",
         GitVaneTool::BlobRead => "Blob read",
+        GitVaneTool::CodeSearch => "Code search",
     }
 }
 

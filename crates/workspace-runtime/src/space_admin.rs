@@ -336,9 +336,10 @@ pub async fn resume(
     if started.is_none() && earlier.is_empty() {
         return Ok(outcome);
     }
-    unanswered.extend(cut_access(account, space, &earlier, &mut outcome).await);
+    let mut waiting = cut_access(account, space, &earlier, &mut outcome).await;
+    waiting.extend(unanswered);
     let tried: Vec<StoredSpaceChange> = earlier.into_iter().map(|(change, _)| change).collect();
-    replica.run(move |open| finish(open, &tried, &unanswered)).await?;
+    outcome.dropped_cuts = replica.run(move |open| finish(open, &tried, &waiting)).await?;
     Ok(outcome)
 }
 
@@ -385,6 +386,7 @@ async fn commit(
     replica.run(move |open| replace_work(open, None, Some(work))).await?;
     let mut outcome = resume(replica, account, log).await?;
     outcome.access_refused = outcome.access_refused.or(earlier.access_refused);
+    outcome.dropped_cuts.extend(earlier.dropped_cuts);
     Ok(outcome)
 }
 
@@ -606,15 +608,16 @@ fn finish(
     open: &OpenSpace,
     tried: &[StoredSpaceChange],
     unanswered: &[StoredSpaceChange],
-) -> Result<()> {
+) -> Result<Vec<AccessCut>> {
     let work = stored(open)?.admin_work;
     if let Some(work) = &work {
         let recorded = is_recorded(open, work)?;
         drop_trust(open, cuts_of(open, &work.changes, recorded))?;
         if !recorded {
-            return Ok(());
+            return Ok(Vec::new());
         }
     }
+    let mut dropped = Vec::new();
     store::update_space(&open.store, open.space.as_bytes(), |space| {
         if space.admin_work == work {
             space.admin_work = None;
@@ -625,7 +628,10 @@ fn finish(
                 space.unanswered_cuts.push(cut.clone());
             }
         }
-    })
+        let excess = space.unanswered_cuts.len().saturating_sub(store::MAX_UNANSWERED_CUTS);
+        dropped = space.unanswered_cuts.drain(..excess).collect();
+    })?;
+    Ok(cuts_of(open, &dropped, true).into_iter().filter_map(|(_, access)| access).collect())
 }
 
 fn drop_trust(open: &OpenSpace, cuts: Vec<Cut>) -> Result<()> {

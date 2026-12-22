@@ -223,13 +223,14 @@ pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
 };
 pub use sql::team_spaces::{
-    MAX_ENTRY_SPANS, MAX_EPOCH_RECORD_BYTES, SpaceHash, SpaceKey, SpaceLogPage, SpacePendingReason,
-    SpaceRejection, StoredSpace, StoredSpaceAdminWork, StoredSpaceChange, StoredSpaceDocument,
-    StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceLink,
-    StoredSpaceRecord, StoredSpaceSeat, adopt_space, allow_git_publishing, commit_space_page,
-    get_space, get_space_link, git_publishing_refusal, link_space_repository, list_space_documents,
-    list_space_entries, list_space_links, list_spaces, register_linked_document, remove_space,
-    rewind_space_cursor, unlink_space_repository, update_space,
+    MAX_ENTRY_SPANS, MAX_EPOCH_RECORD_BYTES, MAX_UNANSWERED_CUTS, SpaceHash, SpaceKey,
+    SpaceLogPage, SpacePendingReason, SpaceRejection, StoredSpace, StoredSpaceAdminWork,
+    StoredSpaceChange, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind,
+    StoredSpaceEntryState, StoredSpaceLink, StoredSpaceRecord, StoredSpaceSeat, adopt_space,
+    allow_git_publishing, commit_space_page, get_space, get_space_link, git_publishing_refusal,
+    link_space_repository, list_space_documents, list_space_entries, list_space_links, list_spaces,
+    register_linked_document, remove_space, rewind_space_cursor, unlink_space_repository,
+    update_space,
 };
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,

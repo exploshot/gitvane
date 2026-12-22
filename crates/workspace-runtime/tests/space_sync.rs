@@ -40,7 +40,7 @@ pub(crate) struct Relay {
     pub(crate) blobs: BTreeMap<SpaceHash, Vec<u8>>,
     pub(crate) reads: usize,
     pub(crate) flood: usize,
-    skip: Option<SpaceHash>,
+    lie: Option<(SpaceHash, Option<SpaceHash>)>,
     pub(crate) claims: Vec<QuotaClaim>,
     stop: Option<Stop>,
     pub(crate) full: bool,
@@ -105,12 +105,17 @@ impl SpaceLog for MemoryLog {
                 relay.stop = None;
                 return Err(cut());
             }
+            let lie = relay.lie;
+            let told = |(seq, hash): (u64, SpaceHash)| match lie {
+                Some((hidden, instead)) if hidden == hash => instead.map(|other| (seq, other)),
+                _ => Some((seq, hash)),
+            };
             let listed = relay.entries.iter().copied().filter(|(seq, _)| *seq > after);
-            let page: Vec<_> =
-                listed.filter(|(_, hash)| Some(*hash) != relay.skip).take(3).collect();
-            let skipped = relay.entries.iter().find(|(_, hash)| Some(*hash) == relay.skip);
-            if page.last() > skipped {
-                relay.skip = None;
+            let page: Vec<_> = listed.filter_map(told).take(3).collect();
+            let is_hidden = |hash: SpaceHash| lie.is_some_and(|(hidden, _)| hidden == hash);
+            let hidden = relay.entries.iter().find(|(_, hash)| is_hidden(*hash));
+            if page.last().map(|(seq, _)| seq) >= hidden.map(|(seq, _)| seq) {
+                relay.lie = None;
             }
             Ok(page)
         });
@@ -531,17 +536,20 @@ async fn a_document_that_changes_its_repository_during_a_publish_is_not_sent() {
 }
 
 #[tokio::test]
-async fn a_record_that_the_list_left_out_once_is_read_later() {
-    let mut team = Team::new();
-    let reader = team.device(READER);
-    team.change(&[SpaceChange::RemoveDevice(identity(REMOVED).device_id())]);
-    let record = team.log.hashes()[2];
-    let owner = team.device(OWNER);
-    owner.write("one");
-    owner.publish().await;
-    team.log.with(|relay| relay.skip = Some(record));
-    reader.pull().await;
-    assert_eq!(team.log.with(|relay| relay.skip), None);
-    assert_eq!(reader.state(record), Some(StoredSpaceEntryState::Merged));
-    assert_eq!(reader.threads(), ["one"]);
+async fn a_record_that_the_list_left_out_or_replaced_once_is_read_later() {
+    for replaced in [false, true] {
+        let mut team = Team::new();
+        let reader = team.device(READER);
+        team.change(&[SpaceChange::RemoveDevice(identity(REMOVED).device_id())]);
+        let sent = team.log.hashes();
+        let record = sent[2];
+        let owner = team.device(OWNER);
+        owner.write("one");
+        owner.publish().await;
+        team.log.with(|relay| relay.lie = Some((record, replaced.then_some(sent[0]))));
+        assert_eq!(reader.pull().await.rewound, replaced);
+        assert_eq!(team.log.with(|relay| relay.lie), None);
+        assert_eq!(reader.state(record), Some(StoredSpaceEntryState::Merged));
+        assert_eq!(reader.threads(), ["one"]);
+    }
 }

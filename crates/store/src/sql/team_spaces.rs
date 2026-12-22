@@ -18,6 +18,7 @@ const MAX_DEVICE_CODE_BYTES: usize = 2048;
 pub const MAX_EPOCH_RECORD_BYTES: usize = 64 * 1024;
 pub const MAX_ENTRY_SPANS: usize = 64 * 1024;
 const REWIND_STEP: u64 = 1 << 32;
+pub const MAX_UNANSWERED_CUTS: usize = 128;
 
 pub type SpaceKey = [u8; 16];
 pub type SpaceHash = [u8; 32];
@@ -289,7 +290,7 @@ fn stage_space(
     let previous = snapshot.get(&TEAM_SPACES, &key)?.map(|record| record.value);
     let next = change(previous)?;
     next.space.admin_work.as_ref().map_or(Ok(()), check_admin_work)?;
-    within(next.space.unanswered_cuts.len(), MAX_ADMIN_CHANGES)?;
+    within(next.space.unanswered_cuts.len(), MAX_UNANSWERED_CUTS)?;
     writes.put_if(&TEAM_SPACES, &key, version, &next)
 }
 
@@ -301,6 +302,23 @@ fn raised(generation: u64, step: u64) -> Result<u64> {
     generation
         .checked_add(step)
         .ok_or_else(|| store_failure("put", TEAM_SPACES.name(), "rewind generation exhausted"))
+}
+
+fn open_removal(
+    work: StoredSpaceAdminWork,
+    records: &[(u64, StoredSpaceEntry)],
+) -> Option<StoredSpaceAdminWork> {
+    let removes = work.changes.iter().any(|change| {
+        matches!(change, StoredSpaceChange::RemoveDevice(_) | StoredSpaceChange::RemoveMember(_))
+    });
+    let logged = |bytes: &Vec<u8>| {
+        records.iter().any(|(_, row)| match &row.kind {
+            StoredSpaceEntryKind::Epoch { record } => record == bytes,
+            _ => false,
+        })
+    };
+    let record = work.record.filter(logged);
+    removes.then_some(StoredSpaceAdminWork { record, ..work })
 }
 
 pub fn adopt_space(
@@ -315,8 +333,20 @@ pub fn adopt_space(
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         stage_space(snapshot, &mut writes, space, |previous| {
-            let generation = previous.map_or(Ok(0), |record| next_generation(record.generation))?;
-            Ok(StoredSpaceRecord { space: value.clone(), cursor: 0, generation })
+            let mut space = value.clone();
+            let generation = match previous {
+                Some(held) => {
+                    if held.space.genesis == space.genesis {
+                        let removal =
+                            held.space.admin_work.and_then(|work| open_removal(work, records));
+                        space.admin_work = space.admin_work.or(removal);
+                        space.unanswered_cuts = held.space.unanswered_cuts;
+                    }
+                    next_generation(held.generation)?
+                }
+                None => 0,
+            };
+            Ok(StoredSpaceRecord { space, cursor: 0, generation })
         })?;
         writes.delete_prefix(&TEAM_SPACE_ENTRIES, &space_key(space))?;
         for (seq, record) in records {

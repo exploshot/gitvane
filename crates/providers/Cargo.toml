@@ -11,6 +11,7 @@ test-support = []
 [lib]
 name = "providers"
 path = "src/lib.rs"
+test = false
 
 [dependencies]
 uuid = { workspace = true }

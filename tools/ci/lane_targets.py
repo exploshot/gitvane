@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import cargo_test_targets
 
@@ -18,6 +19,11 @@ def workspace_targets():
     if completed.returncode:
         raise ValueError(f'cargo metadata failed: {completed.stderr}{completed.stdout}')
     return {entry['name']: entry['targets'] for entry in json.loads(completed.stdout)['packages']}
+
+
+def untested_lib_source(package, workspace):
+    return next((Path(target['src_path']) for target in workspace[package]
+                 if LIB_KINDS & set(target['kind']) and not target['test']), None)
 
 
 def valid_targets(package, workspace):

@@ -7,11 +7,14 @@ const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
+const SPLIT_CARGO_PROCESSES = 2
+const MIN_SPLIT_LINT_JOBS = 2
 const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = 0
 
 export type EngineCapacity = { cpu_count: number; memory_bytes: number; lease_slots: number; lease_memory_bytes?: number }
+export type CargoSplit = { buildJobs: number; lintJobs: number }
 export type GateSizing = { cargoJobs: number; laneConcurrency: number; cargoConcurrency: number }
 
 function positiveSafeInteger(value: unknown, name: string): number {
@@ -105,6 +108,13 @@ export function sizeGate(
   }
   if (best === undefined) throw new Error('Engine CPU or memory budget cannot fit the requested verification lanes and jobs')
   return best
+}
+
+export function splitCargoJobs(capacity: EngineCapacity, sizing: GateSizing): CargoSplit | undefined {
+  const lintJobs = Math.floor(sizing.cargoJobs / SPLIT_CARGO_PROCESSES)
+  const neededBytes = sizing.cargoJobs * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES + SPLIT_CARGO_PROCESSES * VERIFY_LANE_PROCESS_RESERVE_BYTES
+  if (sizing.cargoConcurrency > 1 || lintJobs < MIN_SPLIT_LINT_JOBS || neededBytes > leaseBudget(capacity).memory_bytes) return undefined
+  return { buildJobs: sizing.cargoJobs - lintJobs, lintJobs }
 }
 
 export function sizeReleaseBuild(capacity: EngineCapacity): number {

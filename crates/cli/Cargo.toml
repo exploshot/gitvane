@@ -8,6 +8,7 @@ license.workspace = true
 [[bin]]
 name = "gv"
 path = "src/main.rs"
+test = false
 
 [features]
 macos-cross = ["dep:git2"]

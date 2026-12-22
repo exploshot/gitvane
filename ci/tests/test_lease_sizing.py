@@ -249,11 +249,11 @@ class LeaseSizingTests(unittest.TestCase):
     def test_rust_concurrency_counts_shards_workspace_and_ci_tools(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')
-        self.assertIn('const packageTestJobs = sizing.cargoJobs', body)
+        self.assertIn('split ?? { buildJobs: sizing.cargoJobs, lintJobs: sizing.cargoJobs }', body)
         self.assertNotIn('PACKAGE_TEST_BUILD_JOB_FACTOR', source)
         self.assertIn('laneNames, CARGO_LANE_NAMES, concurrentRustProcesses', body)
         self.assertIn("'--jobs', String(CI_TOOL_TEST_WORKERS)", body)
-        self.assertIn('activeCargo >= sizing.cargoConcurrency', body)
+        self.assertIn('const runCargo = limitConcurrency(sizing.cargoConcurrency)', body)
         self.assertIn("{ name: 'ciToolTests', run: ciToolTests }", body)
         self.assertIn('run: () => runCargo(run)', body)
         self.assertIn('sizing.cargoJobs, timeoutMs, runCargo, sizing.cargoConcurrency)', body)

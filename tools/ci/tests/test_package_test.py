@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -114,6 +115,20 @@ class CopiedBinaryTests(unittest.TestCase):
             package_test.copy_for_runs(outside)
 
 
+class UntestedLibManifestTests(unittest.TestCase):
+    def test_only_libs_without_test_code_switch_their_tests_off(self):
+        crates = {path.parent: tomllib.loads(path.read_text()).get('lib', {}).get('test', True)
+                  for path in (ROOT / 'crates').rglob('Cargo.toml')
+                  if (path.parent / 'src/lib.rs').exists()}
+        self.assertEqual(set(crates.values()), {True, False})
+        for crate, tested in crates.items():
+            sources = list((crate / 'src').rglob(package_test.RUST_SOURCES))
+            self.assertTrue(sources)
+            holds_tests = any(package_test.UNIT_TEST_CODE.search(path.read_text()) for path in sources)
+            with self.subTest(crate=crate.name):
+                self.assertEqual(tested, holds_tests)
+
+
 class RecordFileTests(unittest.TestCase):
     def test_a_missing_record_file_fails(self):
         with tempfile.TemporaryDirectory() as target, \
@@ -181,6 +196,7 @@ class PackageTestLaneTests(unittest.TestCase):
 
     def test_lib_counts_do_not_cross_packages(self):
         self.binaries['providers/lib'] = binary('providers', 'src/lib.rs')
+        self.lib_target(True)
         empty_lib = ('     Running unittests src/lib.rs (target/debug/deps/store-0123abcd)\n'
                      'test result: ok. 0 passed; 0 failed\n')
         outputs = iter([empty_lib, section('a', 1)])
@@ -190,6 +206,31 @@ class PackageTestLaneTests(unittest.TestCase):
             self.assertEqual(package_test.run('store', ['lib', 'a']), 0)
             self.assertEqual(popen.call_args_list[0].args[0][0],
                              self.binaries['store/lib']['executable'])
+
+    def lib_target(self, tested):
+        source = Path(self.sources.name) / 'lib.rs'
+        source.write_text('pub mod target;\n')
+        workspace = {'store': [{'name': 'store', 'kind': ['lib'], 'test': tested, 'src_path': str(source)}]}
+        patched = mock.patch.object(package_test.lane_targets, 'workspace_targets', return_value=workspace)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_a_lib_with_test_switched_off_needs_no_binary(self):
+        self.lib_target(False)
+        del self.binaries['store/lib']
+        status, run = self.run_package(['lib', 'a'], section('a', 1))
+        self.assertEqual((status, run.call_count), (0, 1))
+        status, run = self.run_package(['lib'], '')
+        self.assertEqual((status, run.call_count), (0, 0))
+
+    def test_a_lib_with_test_switched_off_but_test_code_is_refused(self):
+        self.lib_target(False)
+        for code in ('#[cfg(test)]\nmod tests;\n', '#[cfg(all(unix, test))]\nmod tests;\n',
+                     '#[test]\nfn works() {}\n', '#[tokio::test]\nasync fn works() {}\n'):
+            with self.subTest(code=code):
+                self.set_source(code)
+                with self.assertRaises(ValueError):
+                    package_test.run('store', ['lib'])
 
     def set_source(self, text):
         path = Path(self.sources.name) / 'target.rs'

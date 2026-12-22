@@ -3,9 +3,9 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeTestWorkers, splitCargoJobs, type EngineCapacity } from './resource-sizing.js'
 import { GIT_CREDENTIAL_ATTRIBUTES_LANE, HOOK_TESTS_LANE, MACOS_CLIPPY_LANE, MUSL_CLIPPY_LANE, MUSL_DAEMON_TESTS_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from './verify-lane-names.js'
-import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
+import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
@@ -1414,9 +1414,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private laneGateRun(built: Container, gates: LaneGate[], testJobs: number, timeoutMs: number): Promise<string> {
     const concurrentGates = Math.min(gates.length, testJobs, MAX_CONCURRENT_TEST_SHARDS)
     const detached = built.withoutMount(CARGO_TARGET_PATH)
-      .withDirectory(CARGO_TARGET_PATH, built.directory(PACKAGE_TEST_COPY_ROOT))
-      .withExec(['mkdir', '-p', CARGO_TARGET_TMP_PATH])
-      .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
+      .withDirectory(CARGO_TARGET_PATH, built.directory(PACKAGE_TEST_COPY_ROOT), { owner: RUST_TEST_USER })
+      .withExec(['install', '-d', '-o', RUST_TEST_USER, CARGO_TARGET_PATH, CARGO_TARGET_TMP_PATH])
       .withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(testJobs, concurrentGates)))
     const largestFirst = [...gates].sort((left, right) => right.testTargets.length - left.testTargets.length)
     return verifyLanes(largestFirst.map(gate => ({ name: gate.packageName, run: () => detached.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]).stdout() })), { maxConcurrent: concurrentGates, reportAll: true, timeoutMs })
@@ -1432,25 +1431,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
     const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
-    let activeCargo = 0
-    const cargoQueue: Array<() => void> = []
-    const runCargo = async <T>(run: () => Promise<T>): Promise<T> => {
-      if (activeCargo >= sizing.cargoConcurrency) await new Promise<void>(resolve => cargoQueue.push(resolve))
-      else activeCargo += 1
-      try {
-        return await run()
-      } finally {
-        const next = cargoQueue.shift()
-        if (next === undefined) activeCargo -= 1
-        else next()
-      }
-    }
-    const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} lease_slots=${capacity.lease_slots} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency} cargo_concurrency=${sizing.cargoConcurrency}`
-    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME)), runId)
+    const split = laneGates.length === 0 ? undefined : splitCargoJobs(capacity, sizing)
+    const { buildJobs, lintJobs } = split ?? { buildJobs: sizing.cargoJobs, lintJobs: sizing.cargoJobs }
+    const runCargo = limitConcurrency(sizing.cargoConcurrency)
+    const runLint = split === undefined ? runCargo : limitConcurrency(1)
+    const runPackageTests = split === undefined ? runCargo : limitConcurrency(1)
+    const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} lease_slots=${capacity.lease_slots} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency} cargo_concurrency=${sizing.cargoConcurrency} build_jobs=${buildJobs} lint_jobs=${lintJobs}`
+    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, lintJobs, tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME)), runId)
       .withEnvVariable(CI_LANE_VARIABLE, RUST_LANE)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
-    rust = rust
-      .withExec(['cargo', 'fmt', '--all', '--', '--check'])
+    const formatted = rust.withExec(['cargo', 'fmt', '--all', '--', '--check'])
     let acceptanceBase: Container | undefined
     let rustTestShards: Container | undefined
 
@@ -1463,7 +1453,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       rustTestShards = rust
     }
     const clippyLinted = (container: Container): Container => clippyProduction(container.withExec(CLIPPY_ALL_TARGETS))
-    const clippyLane = (): Promise<string> => runCargo(() => clippyLinted(rust).stdout())
+    const clippyLane = (): Promise<string> => runLint(() => clippyLinted(rust).stdout())
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
@@ -1476,11 +1466,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       : rust
     const clippyWithPackageTests = async (): Promise<string> => {
       if (laneGates.length === 0) return clippyLane()
-      const packageTestJobs = sizing.cargoJobs
-      const built = this.laneGateBuild(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, packageTestJobs, CARGO_SHARDED_TEST_VOLUME)), runId), laneGates)
+      const built = this.laneGateBuild(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, buildJobs, CARGO_SHARDED_TEST_VOLUME)), runId), laneGates)
       return verifyLanes([
         { name: 'clippy', run: clippyLane },
-        { name: 'packageTests', run: () => runCargo(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) },
+        { name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) },
       ], { maxConcurrent: 2, reportAll: true, timeoutMs })
     }
     const runRust = async (): Promise<string> => {
@@ -1516,6 +1505,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(CI_TOOL_TEST_WORKERS), '--changed-paths', CHANGED_PATHS_FILE])
       .stdout()
     const rustSubLanes = [
+      { name: 'fmt', run: () => formatted.stdout() },
       { name: 'ciToolTests', run: ciToolTests },
       { name: 'cargo', run: runRust },
     ]
@@ -1532,7 +1522,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     const macosClippyRunner = macosSdk === undefined
       ? undefined
-      : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)
+      : () => this.macosClippy(source, macosSdk, runId, lintJobs)
     const timedTasks = (tasks: Array<{ name: string; run: () => Promise<string> }>) => tasks.map(({ name, run }) => ({ name, run: async () => {
       const started = Date.now()
       try {
@@ -1550,12 +1540,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const laneTasks = laneNames.map(name => ({ name, run: () => {
       const runner = name === MACOS_CLIPPY_LANE ? macosClippyRunner : laneRunners[name]
       if (runner === undefined) throw new Error('macOS Clippy requires a macOS SDK')
-      return name !== RUST_LANE && CARGO_LANE_NAMES.has(name) ? runCargo(runner) : runner()
+      return name !== RUST_LANE && CARGO_LANE_NAMES.has(name) ? runLint(runner) : runner()
     } }))
 
     try {
       const output = await verifyLanes([
-        { name: 'lanes', run: () => verifyLanes(timedTasks(laneTasks), { maxConcurrent: sizing.laneConcurrency, reportAll, timeoutMs, unboundedNames: LIGHT_LANE_NAMES }) },
+        { name: 'lanes', run: () => verifyLanes(timedTasks(laneTasks), { maxConcurrent: split === undefined ? sizing.laneConcurrency : laneNames.length, reportAll, timeoutMs, unboundedNames: LIGHT_LANE_NAMES }) },
         ...timedTasks(tests && laneNames.includes(RUST_LANE) ? [{ name: 'guestPinsRelease', run: guestPinsRelease }] : []),
       ], { maxConcurrent: 1, reportAll, timeoutMs })
       return `${sizingReport}\n${output}${skippedMacosClippy}`

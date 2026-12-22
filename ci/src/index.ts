@@ -1362,6 +1362,18 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
+  async ciToolTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.ciToolTestsBody(source, runId, await this.probedCargoJobs(source))
+  }
+
+  private async ciToolTestsBody(source: Directory, runId: string, cargoJobs: number, changedPaths?: File): Promise<string> {
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId)
+      .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
+      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(CI_TOOL_TEST_WORKERS), '--changed-paths', CHANGED_PATHS_FILE])
+      .stdout()
+  }
+
+  @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0, changedPaths?: File): Promise<string> {
     const jobs = cargoJobs === AUTO_SIZING ? sizeTestWorkers(await this.engineCapacity(source)) : cargoJobs
     let probe = dag.directory()
@@ -1563,13 +1575,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ], { maxConcurrent: 2, reportAll: true, timeoutMs })
     }
 
-    const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
-      .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
-      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(CI_TOOL_TEST_WORKERS), '--changed-paths', CHANGED_PATHS_FILE])
-      .stdout()
     const rustSubLanes = [
       { name: 'fmt', run: () => formatted.stdout() },
-      { name: 'ciToolTests', run: ciToolTests },
+      { name: 'ciToolTests', run: () => this.ciToolTestsBody(source, runId, sizing.cargoJobs, changedPaths) },
       { name: 'cargo', run: runRust },
     ]
 

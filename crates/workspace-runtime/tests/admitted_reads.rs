@@ -344,6 +344,7 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
         git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
     ));
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: None,
         graph_pages: Some(pages.clone()),
         history_index: None,
@@ -414,6 +415,7 @@ async fn desktop_graph_walk_does_not_hold_the_shared_store_mutex() {
         git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
     ));
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: None,
         graph_pages: Some(pages.clone()),
         history_index: None,

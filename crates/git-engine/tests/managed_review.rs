@@ -941,17 +941,25 @@ fn vendor_advertisement_limits_bound_connect_receive() {
     let (_normal_temp, mut normal) = remote_with_response(1);
     normal.set_advertisement_limits(1024, 2).unwrap();
     let connection = normal
-        .connect_auth_with_redirects(Direction::Fetch, RemoteCallbacks::new(), RemoteRedirect::None)
+        .connect_auth_with_checkpoint(
+            Direction::Fetch,
+            Box::new(RemoteCallbacks::new()),
+            git2::ProxyOptions::new(),
+            RemoteRedirect::None,
+            || true,
+        )
         .unwrap();
     assert_eq!(connection.list().unwrap().len(), 1);
     drop(connection);
 
     let (_oversized_temp, mut oversized) = remote_with_response(8);
     oversized.set_advertisement_limits(128, 100).unwrap();
-    let result = oversized.connect_auth_with_redirects(
+    let result = oversized.connect_auth_with_checkpoint(
         Direction::Fetch,
-        RemoteCallbacks::new(),
+        Box::new(RemoteCallbacks::new()),
+        git2::ProxyOptions::new(),
         RemoteRedirect::None,
+        || true,
     );
     assert!(result.is_err());
 }

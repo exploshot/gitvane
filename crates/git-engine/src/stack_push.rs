@@ -1,7 +1,7 @@
 use crate::ref_transaction::transaction;
 use std::{collections::BTreeSet, io::Write, path::Path};
 
-use git2::{Buf, Direction, ErrorCode, Oid, Remote, RemoteRedirect, Repository};
+use git2::{Buf, ErrorCode, Oid, Remote, Repository};
 use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::{StackSubmissionLayer, StackSubmissionObservedTip, StackSubmissionRemoteTip};
 
@@ -29,7 +29,6 @@ const OP_LOCK_REMOTE_REF: &str = "lock_remote_ref";
 const OP_READ_REMOTE_REF: &str = "read_remote_ref";
 const OP_UPDATE_REMOTE_REF: &str = "update_remote_ref";
 const OP_TRANSFER_OBJECTS: &str = "transfer_objects";
-const OP_CONNECT_REMOTE: &str = "connect_remote";
 const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,13 +70,7 @@ pub fn observe_remote_branch_tips(
         ..SshContext::new(&repo, GitEnvironmentPolicy::ScrubInherited)
     };
     let session = RemoteSession::open(url, source, RemoteIntent::Push, context)?;
-    let connection = remote
-        .connect_auth_with_redirects(
-            Direction::Push,
-            session.callbacks(RemoteIntent::Push),
-            RemoteRedirect::None,
-        )
-        .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
+    let connection = session.connect(&mut remote, RemoteIntent::Push, || true)?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
     session.authenticated()?;
     branch_names

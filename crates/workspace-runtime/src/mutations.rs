@@ -1567,7 +1567,7 @@ fn dispatch_mutation(
             git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)
         }
         MutationOperation::AddRemote { name, url } => {
-            git_engine::add_remote(path, &name, &url, environment).map(MutationResult::AddRemote)
+            git_engine::add_remote(path, &name, &url).map(MutationResult::AddRemote)
         }
         MutationOperation::RemoveRemote { name } => {
             git_engine::remove_remote(path, &name, environment).map(MutationResult::RemoveRemote)

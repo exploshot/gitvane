@@ -1077,6 +1077,11 @@ fn hello() -> ClientHello {
 #[tokio::test]
 async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let root = setup();
+    let advertised = git2::Repository::init_bare(root.path().join("advertised.git")).unwrap();
+    git2::Repository::open(root.path().join("repository"))
+        .unwrap()
+        .remote("origin", advertised.path().to_str().unwrap())
+        .unwrap();
     let mut daemon = spawn(root.path());
     let stdout = daemon.0.stdout.take().unwrap();
     let ready = tokio::task::spawn_blocking(move || {
@@ -1120,6 +1125,22 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let catalog = client.repository_grants().clone();
     assert_eq!(catalog.repositories.len(), 1);
     assert_eq!(catalog.repositories[0].label.as_str(), "Fixture repository");
+    let mut shown = 0;
+    for (name, expected_exit) in [("missing", 128), ("origin", 0)] {
+        let response = client
+            .request(
+                catalog.repositories[0].grant_id.clone(),
+                ReadOperation::RemoteShow { name: name.into() }.into(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(response, RpcResponse::Success(success) if matches!(&success.result,
+            RepositoryResult::Read(ReadResult::RemoteShow(outcome)) if outcome.exit_code == expected_exit
+                && if expected_exit == 0 { !outcome.stdout.is_empty() } else { !outcome.stderr.is_empty() }
+        )));
+        shown += 1;
+    }
+    assert_eq!(shown, 2);
     let response = client
         .request(catalog.repositories[0].grant_id.clone(), ReadOperation::Branches {}.into())
         .await

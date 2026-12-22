@@ -343,6 +343,7 @@ async fn serve_claimed(
             Arc::new(discard_index_progress),
         ));
         let services = ReadServices {
+            remote_credentials: Some(Arc::clone(&credentials)),
             graph_cache: Some(Arc::clone(&graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
                 git_engine::GraphPageLimits::default(),

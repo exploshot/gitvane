@@ -1113,16 +1113,17 @@ impl Local {
             runtime,
             Arc::new(|_| Ok(())),
         );
+        let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
+            canonical.clone(),
+            interactive_credentials,
+        ));
         let services = ReadServices {
+            remote_credentials: Some(credential_source.clone()),
             graph_cache: Some(Arc::new(graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(pages))),
             history_index: Some(Arc::new(history_index)),
             review_store: None,
         };
-        let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
-            canonical.clone(),
-            interactive_credentials,
-        ));
         let credential_guard = credential_source.operation_guard();
         Ok(Self {
             scope,

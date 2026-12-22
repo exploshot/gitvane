@@ -2841,6 +2841,13 @@ extern "C" {
         reflog_message: *const c_char,
     ) -> c_int;
     pub fn git_remote_http_proxy_config(out: *mut git_buf, remote: *mut git_remote) -> c_int;
+    pub fn git_remote_connect_with_checkpoint(
+        remote: *mut git_remote,
+        direction: git_direction,
+        options: *const git_remote_connect_options,
+        checkpoint: extern "C" fn(*mut c_void) -> c_int,
+        payload: *mut c_void,
+    ) -> c_int;
     pub fn git_remote_fetch_with_checkpoint(
         remote: *mut git_remote,
         refspecs: *const git_strarray,

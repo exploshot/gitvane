@@ -71,7 +71,7 @@ pub(crate) struct SshContext<'repo, 'a> {
 
 impl<'repo, 'a> SshContext<'repo, 'a> {
     pub(crate) fn new(repo: &'repo Repository, environment: GitEnvironmentPolicy) -> Self {
-        Self { repo: Some(repo), remote_name: None, environment, cancelled: None, checkpoint: None }
+        Self { repo: Some(repo), ..Self::detached(environment) }
     }
 
     pub(crate) fn detached(environment: GitEnvironmentPolicy) -> Self {

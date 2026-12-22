@@ -209,6 +209,7 @@ async fn explicit_background_lane_admits_bulk_and_graph_reads_while_interactive_
     let common = scope.admit(&path).unwrap().common().to_path_buf();
     let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
@@ -266,6 +267,7 @@ async fn admitted_remote_reads_use_the_requested_background_lane() {
     let common = admission.common().to_path_buf();
     let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
@@ -341,6 +343,7 @@ async fn background_overlap_does_not_hold_worktree_state_diff_list_or_refresh_ad
     .unwrap();
     let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
@@ -445,6 +448,7 @@ async fn background_review_fetch_allows_repository_reads_and_excludes_other_muta
     })
     .unwrap();
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: None,
         graph_pages: None,
         history_index: None,
@@ -537,6 +541,7 @@ async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_satu
     let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
     let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
@@ -622,6 +627,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
     let common = scope.admit(&path).unwrap().common().to_path_buf();
     let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: None,
         graph_pages: None,
         history_index: None,

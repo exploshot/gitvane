@@ -193,6 +193,7 @@ impl Fixture {
             }),
         ));
         let services = ReadServices {
+            remote_credentials: None,
             graph_cache: None,
             graph_pages: None,
             history_index: Some(history),

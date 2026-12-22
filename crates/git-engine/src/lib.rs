@@ -304,7 +304,7 @@ pub use ref_write::{delete_ref, set_ref};
 pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
-    PushOutcome, PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemoteMutationOutcome,
+    PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate, RemoteEntry, RemoteMutationOutcome,
     RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome,
     RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase, add_remote,
     capture_remote_tracking_snapshot, configured_fetch_refspecs,

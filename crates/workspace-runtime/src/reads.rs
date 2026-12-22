@@ -1061,6 +1061,7 @@ impl ReadResult {
 
 #[derive(Clone, Default)]
 pub struct ReadServices {
+    pub remote_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     pub graph_cache: Option<Arc<GraphCacheService>>,
     pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
     pub history_index: Option<Arc<HistoryIndexService>>,
@@ -1639,7 +1640,11 @@ fn dispatch_read(
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }
         ReadOperation::RemoteShow { name } => {
-            git_engine::show_remote(path, &name, environment).map(ReadResult::RemoteShow)
+            let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
+                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+            })?;
+            git_engine::show_remote(path, &name, source, environment, checkpoint)
+                .map(ReadResult::RemoteShow)
         }
         ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
             git_engine::configured_fetch_refspecs(path, &remote_name, environment)

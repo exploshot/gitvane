@@ -3,7 +3,7 @@ use crate::output::write_output;
 use crate::reply::{EXIT_SUCCESS, Failure, Output, Reply, to_value};
 use crate::target::Target;
 use crate::views;
-use agents::{ChildCaptureOptions, capture_child};
+use agents::{ChildCaptureError, ChildCaptureOptions, capture_child};
 use clap::Subcommand;
 use serde::Serialize;
 use serde_json::Value;
@@ -280,7 +280,17 @@ fn run_child(
                     cancelled: None,
                 },
             )
-            .map_err(child_io_error)
+            .map_err(|error| match error {
+                ChildCaptureError::Cancelled
+                | ChildCaptureError::TimedOut
+                | ChildCaptureError::OutputLimit
+                | ChildCaptureError::DrainExpired
+                | ChildCaptureError::Io(_) => Error::Repo {
+                    operation: CHILD_OPERATION,
+                    path: None,
+                    detail: error.to_string(),
+                },
+            })
         })?;
         Ok(ChildRecord {
             exit_code: child_exit_code(capture.status)?,

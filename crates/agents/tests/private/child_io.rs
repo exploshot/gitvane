@@ -4,9 +4,7 @@ use super::*;
 fn missing_process_descriptor_bounds_exit_probes() {
     let wait = ChildIoWait { exit: None, track_exit: true };
     let started = Instant::now();
-    while started.elapsed() < PROCESS_CONTROL_INTERVAL {
-        wait.wait(&[], &[], Duration::from_secs(3)).unwrap();
-    }
+    wait.wait(&[], &[], Duration::from_secs(3)).unwrap();
     assert!(started.elapsed() >= PROCESS_CONTROL_INTERVAL);
     assert!(started.elapsed() < Duration::from_secs(1));
 }

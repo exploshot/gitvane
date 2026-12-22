@@ -35,6 +35,7 @@ const SEQUENCE_SOURCE: &str = "sequenceDiagram
 
 const NODE_SHRINK_PX: f32 = 2.0;
 const MIN_POPULATION: usize = 2;
+const DASH_REACH_PX: f32 = 12.0;
 
 type Rect = (f32, f32, f32, f32);
 
@@ -250,4 +251,35 @@ fn diagram_layouts_never_overlap_clip_or_cross_nodes() {
             }
         }
     }
+}
+
+#[test]
+fn hostile_flowcharts_never_panic_and_stay_bounded() {
+    let nested = "graph TD\nA\nsubgraph G1\nG2\nX\nend\nsubgraph G2\nY\nend\nA -.-> G1";
+    let layout = DiagramLayout::from(Flowchart::parse(nested).expect("nested proxies").layout());
+    let finite = |(x, y): Vertex| x.is_finite() && y.is_finite();
+    assert!(!layout.strokes.is_empty() && !layout.arrows.is_empty());
+    assert!(layout.strokes.iter().chain(&layout.arrows).all(|(a, b)| finite(*a) && finite(*b)));
+
+    let markers = format!("graph TD\nA -- {}", "--o".repeat(5_000));
+    assert_eq!(Flowchart::parse(&markers).err(), Some(MermaidError::Unsupported));
+    let circle = Flowchart::parse("graph TD\nA -- text--only --o B").expect("circle edge");
+    assert_eq!(circle.layout().edges[0].label.as_deref(), Some("text--only"));
+
+    let chain: String = (0..63).map(|at| format!("N{at} -.-> N{}\n", at + 1)).collect();
+    let long: String = (0..65).map(|_| "N0 -.-> N63\n").collect();
+    let deep = Flowchart::parse(&format!("graph TD\n{chain}{long}"));
+    assert_eq!(deep.err(), Some(MermaidError::TooLarge));
+    let dashed = Flowchart::parse(&format!("graph LR\n{chain}{}", "N0 -.-> N40\n".repeat(20)));
+    let dashed = DiagramLayout::from(dashed.expect("dashed chain").layout());
+    let solid = dashed.strokes.iter().filter(|(a, b)| (a.0 - b.0).abs() > DASH_REACH_PX).count();
+    assert!(solid > 0 && dashed.strokes.len() < theme::SEQUENCE_MAX_STROKE_SEGMENTS * 4);
+}
+
+#[test]
+fn labelled_state_becomes_the_composite_it_names() {
+    let source = "stateDiagram-v2\nstate \"Long name\" as S\nstate S {\nA --> B\n}\n[*] --> S";
+    let layout = parse_state_diagram(source).expect("composite").layout();
+    assert_eq!(layout.nodes.len(), 3);
+    assert_eq!(layout.groups[0].label, "Long name");
 }

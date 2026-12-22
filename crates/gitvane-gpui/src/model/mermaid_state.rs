@@ -136,6 +136,7 @@ fn note_target<'a>(chart: &mut Flowchart, rest: &'a str) -> Result<(usize, &'a s
 pub fn parse_state_diagram(source: &str) -> Result<Flowchart, MermaidError> {
     let mut lines = body_lines(source, &HEADERS)?;
     let mut chart = Flowchart::empty(Direction::TopDown);
+    chart.composites = true;
     while let Some(line) = lines.next() {
         let (word, rest) = split_while(line, is_id_char);
         if word == NOTE_KEYWORD

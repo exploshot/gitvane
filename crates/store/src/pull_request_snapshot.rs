@@ -1,6 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::pull_request_snapshot::{
-    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResourceState,
+    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
 
 use crate::SqlStore;
@@ -39,7 +39,7 @@ fn delete_bodies(writes: &mut WriteSet, key: &RecordKey) -> Result<()> {
     writes.delete(&PULL_REQUEST_SNAPSHOT_BODY_BYTES, key)
 }
 
-fn repository_prefix(provider_repository_id: &str) -> RecordKey {
+pub(crate) fn repository_prefix(provider_repository_id: &str) -> RecordKey {
     RecordKey::new().text(provider_repository_id)
 }
 
@@ -159,6 +159,26 @@ impl SqlStore {
             )?;
             Ok((writes, manifest))
         })
+    }
+
+    pub async fn clear_pull_request_snapshot_sweep(
+        &self,
+        key: PullRequestSnapshotKey,
+        resource: SnapshotResource,
+    ) -> Result<()> {
+        let cleared = self
+            .update_manifest(&key, |manifest| {
+                for state in
+                    manifest.resources.iter_mut().filter(|state| state.resource == resource)
+                {
+                    state.swept_at = None;
+                }
+            })
+            .await;
+        match cleared {
+            Ok(_) | Err(Error::RecordNotFound { .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn set_pull_request_snapshot_pinned(

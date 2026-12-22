@@ -451,6 +451,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::ThreadLineZero } => "team_document_thread_line_zero", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::OutsideRunScope } => "team_document_outside_run_scope", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::DocumentExists } => "team_document_exists", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere } => "team_document_owned_elsewhere", Refused,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

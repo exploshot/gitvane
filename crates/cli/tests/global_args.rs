@@ -62,7 +62,7 @@ fn team_document_sync_parses_its_remote_option() {
             .unwrap();
     assert!(matches!(
         parsed.command,
-        Command::TeamDocument { command: TeamDocumentCommand::Sync { document, on_remote } }
+        Command::TeamDocument { command: TeamDocumentCommand::Sync { document, on_remote, .. } }
             if document == "notes" && on_remote == "upstream"
     ));
     assert_eq!(parsed.global.remote, None);

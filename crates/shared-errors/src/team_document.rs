@@ -102,4 +102,11 @@ pub enum TeamDocumentRejection {
     OutsideRunScope,
     #[error("team document already exists")]
     DocumentExists,
+    #[error(
+        "team document is not this repository's alone: another repository owns or also \
+         saved it, or it was saved before owners were recorded; taking it over shares the reviews of both local repositories: enable the move option \
+         under Manage > Team documents, or pass --take-ownership to gv team-document \
+         sync or sync-peer"
+    )]
+    OwnedElsewhere,
 }

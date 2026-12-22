@@ -1,12 +1,13 @@
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
+use git_engine::Converged;
 use gitvane_core::team_document_endpoint::{
     PeerDocumentReplica, bind_team_endpoint, skipped_entry_text,
 };
-use providers::team_document_iroh::TeamDocumentEndpoint;
+use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{Error, TeamDocumentRejection};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
@@ -23,6 +24,11 @@ const SYNC_COMPLETE: &str = "Synced team document";
 const SKIPPED_PREFIX: &str = "skipped team document refs: ";
 const SKIPPED_SEPARATOR: &str = "; ";
 const SERVE_COMMAND: &str = "team-document.serve";
+const TAKE_OWNERSHIP_HELP: &str =
+    "Take the document from another repository; reviews of both repositories are then shared";
+const REFUSED_PREFIX: &str = "refused a peer request for ";
+const REFUSED_HINT: &str = ": this repository does not hold it alone; sync it from here first, or pass \
+     --take-ownership to gv team-document sync-peer to share both repositories' reviews";
 const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
 const ENDPOINT_PREFIX: &str = "iroh endpoint ";
 const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
@@ -48,6 +54,8 @@ pub enum TeamDocumentCommand {
             value_parser = crate::parse_text
         )]
         on_remote: String,
+        #[arg(long, help = TAKE_OWNERSHIP_HELP)]
+        take_ownership: bool,
     },
     #[command(about = "Serve team documents to trusted iroh peers until interrupted")]
     Serve,
@@ -63,6 +71,8 @@ pub enum TeamDocumentCommand {
             requires = "peer"
         )]
         address: Vec<SocketAddr>,
+        #[arg(long, help = TAKE_OWNERSHIP_HELP)]
+        take_ownership: bool,
     },
 }
 
@@ -78,8 +88,9 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);
             Ok(Output::new(CREATE_COMMAND, &created, text)?)
         }
-        TeamDocumentCommand::Sync { document, on_remote } => {
-            let request = TeamDocumentSyncRequest { remote_name: on_remote, document };
+        TeamDocumentCommand::Sync { document, on_remote, take_ownership } => {
+            let request =
+                TeamDocumentSyncRequest { remote_name: on_remote, document, take_ownership };
             let (outcome, warning) = target.local()?.team_document_sync(request).await?;
             let text = format!(
                 "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
@@ -92,11 +103,11 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
         }
         TeamDocumentCommand::Serve => {
-            let (replica, presence, endpoint) = bind(target).await?;
+            let (replica, presence, endpoint) = bind(target, false).await?;
             let (announcement, text) = announce(&endpoint);
             eprintln!("{text}");
             let ended = tokio::select! {
-                served = endpoint.serve(replica, presence) => served,
+                served = endpoint.serve(Arc::new(ServingReplica(replica)), presence) => served,
                 interrupt = tokio::signal::ctrl_c() => {
                     interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })
                 }
@@ -105,8 +116,8 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             ended?;
             Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
         }
-        TeamDocumentCommand::SyncPeer { document, peer, address } => {
-            let (replica, _, endpoint) = bind(target).await?;
+        TeamDocumentCommand::SyncPeer { document, peer, address, take_ownership } => {
+            let (replica, _, endpoint) = bind(target, take_ownership).await?;
             let synced = async {
                 let peer = peer.as_deref().map(DeviceId::from_hex).transpose()?;
                 let routes = replica.0.sync_routes(peer, &address, endpoint.has_relay())?;
@@ -156,10 +167,38 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
     }
 }
 
+struct ServingReplica(Arc<PeerDocumentReplica>);
+
+impl TeamDocumentReplica for ServingReplica {
+    async fn converge(
+        &self,
+        document: String,
+        requester: DeviceId,
+        remote: Option<Vec<u8>>,
+    ) -> Result<Converged, Error> {
+        let serves_peer = remote.is_some();
+        let answer = self.0.converge(document.clone(), requester, remote).await;
+        if serves_peer
+            && let Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) =
+                &answer
+        {
+            eprintln!("{REFUSED_PREFIX}{document}{REFUSED_HINT}");
+        }
+        answer
+    }
+
+    async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
+        self.0.trusted_devices().await
+    }
+}
+
 async fn bind(
     target: &Target,
+    take_ownership: bool,
 ) -> Result<(Arc<PeerDocumentReplica>, Arc<PresenceHost>, TeamDocumentEndpoint), Failure> {
-    let replica = Arc::new(PeerDocumentReplica(target.local()?.peer_document_replica()?));
+    let replica = target.local()?.peer_document_replica()?;
+    let replica = if take_ownership { replica.taking_ownership() } else { replica };
+    let replica = Arc::new(PeerDocumentReplica(replica));
     let trusted = Arc::clone(&replica);
     let (endpoint, presence) =
         bind_team_endpoint(replica.0.key(), move || trusted.0.trusted_devices()).await?;

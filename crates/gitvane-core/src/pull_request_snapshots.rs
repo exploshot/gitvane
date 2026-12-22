@@ -391,7 +391,7 @@ fn adapter_source(
         connection,
         app_data_dir: app_data_dir.to_path_buf(),
         number: key.number,
-        provider_account_id: account.id.as_str().to_owned(),
+        provider_origin: account.origin.clone(),
         key: key.clone(),
         mirror_failure: Mutex::new(None),
         fetched_request: Mutex::new(None),
@@ -516,7 +516,7 @@ pub struct AdapterSnapshotSource {
     login: String,
     app_data_dir: PathBuf,
     number: u64,
-    provider_account_id: String,
+    provider_origin: String,
     key: PullRequestSnapshotKey,
     mirror_failure: Mutex<Option<Error>>,
     fetched_request: Mutex<Option<ChangeRequest>>,
@@ -575,7 +575,7 @@ impl AdapterSnapshotSource {
     }
 
     async fn mirror_threads(&self, comments: &[ProviderReviewComment]) -> Result<(), Error> {
-        let threads = provider_threads(&self.provider_account_id, comments)?;
+        let threads = provider_threads(&self.provider_origin, comments)?;
         mirror_pull_request_threads(&self.store, &self.key, &threads).await
     }
 

@@ -228,6 +228,23 @@ impl ThreadDocument {
         Ok(mirror)
     }
 
+    pub fn without_provider_threads(&self, peer: u64) -> Result<Self> {
+        let kept = Self::new(peer)?;
+        for container in [LOCAL_THREADS, POSTED_LOCAL_THREADS] {
+            let source = self.doc.get_map(container);
+            let target = kept.doc.get_map(container);
+            for key in sorted_keys(&self.doc, container) {
+                let encoded = source
+                    .get(&key)
+                    .and_then(text)
+                    .ok_or_else(|| rejected(TeamDocumentRejection::Decode))?;
+                target.insert(&key, encoded).map_err(mutation_failed)?;
+            }
+        }
+        kept.doc.commit();
+        Ok(kept)
+    }
+
     pub fn open_local(&self, local_id: &str, record: ThreadRecord) -> Result<()> {
         Self::require_identifier(local_id)?;
         if record.origin.is_some() {

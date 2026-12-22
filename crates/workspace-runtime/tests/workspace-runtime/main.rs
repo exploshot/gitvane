@@ -260,6 +260,8 @@ mod status_coalescer_chain_wait;
 mod stored_devices;
 #[path = "../team_document_replica_iroh.rs"]
 mod team_document_replica_iroh;
+#[path = "../team_thread_mirror.rs"]
+mod team_thread_mirror;
 #[path = "../transport.rs"]
 mod transport;
 #[path = "../unix_millis.rs"]

@@ -10,7 +10,9 @@ use shared_types::{
     AnchorPathMapping, DiffFileStatus, DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor,
     ReviewAnchor,
 };
-use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
+use store::{
+    ForeignOwner, SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
+};
 use team_docs::{
     CommentMeta, KeyVault, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
     ThreadAnchor, Threads,
@@ -19,7 +21,7 @@ use team_docs::{
 pub use team_docs::ReviewVerdict;
 
 use crate::repository_scope::RepositoryAdmission;
-use crate::team_identity::device_identity;
+use crate::team_identity::{device_identity, trust_scope_at};
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LOCAL_PULL_REQUEST_SCOPE_PREFIX: &str = "local-pull-request:";
@@ -115,10 +117,13 @@ pub(crate) fn load_scoped<S: Schema>(
 
 pub(crate) fn persist_scoped<S: Schema>(
     store: &SqlStore,
+    path: &str,
     scope: &ReviewScope,
     document: &TeamDocument<S>,
 ) -> Result<()> {
     let name = scoped_name::<S>(scope);
+    let trust_scope = trust_scope_at(path)?;
+    store::claim_team_document(store, &name, &trust_scope, ForeignOwner::Contest)?;
     merge_team_snapshot(store, &name, |stored| {
         for update in stored {
             document.merge(update)?;
@@ -535,6 +540,6 @@ impl BranchReview {
     }
 
     fn persist<S: Schema>(&self, document: &TeamDocument<S>) -> Result<()> {
-        persist_scoped(&self.store, &self.scope(), document)
+        persist_scoped(&self.store, &self.path, &self.scope(), document)
     }
 }

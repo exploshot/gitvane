@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::commit_staged_to;
 
 use crate::common::signature;
 use common::{gv_in, json_in};
@@ -38,13 +39,8 @@ fn commit_file(
     parent: git2::Oid,
 ) -> git2::Oid {
     fs::write(path.join(file), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(file)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = signature();
-    let parent_commit = repo.find_commit(parent).unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
+    test_support::stage(repo, file);
+    commit_staged_to(repo, Some("HEAD"), &[parent], message, &signature())
 }
 
 fn build() -> ConflictFixture {

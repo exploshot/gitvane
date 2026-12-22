@@ -34,7 +34,7 @@ impl Fixture {
         std::fs::create_dir_all(&directory).unwrap();
         let repo = Repository::init(&directory).unwrap();
         std::fs::write(directory.join(FILE), text(false)).unwrap();
-        stage(&repo, Path::new(FILE));
+        test_support::stage(&repo, FILE);
         commit_all(&repo, "initial", None);
         std::fs::write(directory.join(FILE), text(true)).unwrap();
         Self { directory, repo }
@@ -64,12 +64,6 @@ fn text(changed: bool) -> String {
             }
         })
         .collect()
-}
-
-fn stage(repo: &Repository, path: &Path) {
-    let mut index = repo.index().unwrap();
-    index.add_path(path).unwrap();
-    index.write().unwrap();
 }
 
 fn request(context: DiffContext, old_start: u32, new_start: u32, count: u32) -> DiffContextRequest {
@@ -120,10 +114,10 @@ fn live_context_rejects_changed_workdir_and_index_snapshots() {
         git_engine::get_diff_context(fixture.path(), &request(workdir, 1, 1, 1)).unwrap_err();
     assert!(error.to_string().contains("Diff source changed"));
     std::fs::write(fixture.directory.join(FILE), text(true)).unwrap();
-    stage(&fixture.repo, Path::new(FILE));
+    test_support::stage(&fixture.repo, FILE);
     let staged = fixture.context(&DiffTarget::IndexToHead);
     std::fs::write(fixture.directory.join(FILE), "another version\n").unwrap();
-    stage(&fixture.repo, Path::new(FILE));
+    test_support::stage(&fixture.repo, FILE);
     let error =
         git_engine::get_diff_context(fixture.path(), &request(staged, 1, 1, 1)).unwrap_err();
     assert!(error.to_string().contains("Diff source changed"));
@@ -132,7 +126,7 @@ fn live_context_rejects_changed_workdir_and_index_snapshots() {
 #[test]
 fn context_denies_absolute_parent_dot_and_git_metadata_paths() {
     let fixture = Fixture::new("context-paths");
-    stage(&fixture.repo, Path::new(FILE));
+    test_support::stage(&fixture.repo, FILE);
     let context = fixture.context(&DiffTarget::IndexToHead);
     let paths = [
         b"../outside".as_slice(),
@@ -160,7 +154,7 @@ fn context_preserves_crlf_invalid_utf8_and_missing_final_newline_bytes() {
     let fixture = Fixture::new("context-exact-bytes");
     let original = b"first\r\ninvalid\xff\nold\nlast";
     std::fs::write(fixture.directory.join(FILE), original).unwrap();
-    stage(&fixture.repo, Path::new(FILE));
+    test_support::stage(&fixture.repo, FILE);
     std::fs::write(fixture.directory.join(FILE), b"first\r\ninvalid\xff\nnew\nlast").unwrap();
     let context = fixture.context(&DiffTarget::WorkdirToIndex);
     assert_eq!(context.old_line_count, 4);
@@ -210,7 +204,7 @@ fn context_never_follows_workdir_symlinks_or_replaced_parent_directories() {
     std::fs::create_dir(fixture.directory.join("nested")).unwrap();
     let nested = Path::new("nested").join(FILE);
     std::fs::write(fixture.directory.join(&nested), text(false)).unwrap();
-    stage(&fixture.repo, &nested);
+    test_support::stage(&fixture.repo, &nested.to_str().unwrap());
     std::fs::write(fixture.directory.join(&nested), text(true)).unwrap();
     let nested_context = fixture.context(&DiffTarget::WorkdirToIndex);
     std::fs::remove_dir_all(fixture.directory.join("nested")).unwrap();

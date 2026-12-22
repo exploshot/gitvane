@@ -65,18 +65,8 @@ impl Fixture {
 }
 
 fn commit_file(repo: &Repository, path: &str, content: &str) -> Oid {
-    std::fs::write(repo.workdir().unwrap().join(path), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now("Recovery Fixture", "recovery@example.invalid").unwrap();
-    let parents = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parents: Vec<_> = parents.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents).unwrap()
+    test_support::commit_path(repo, path, content, "fixture", &signature)
 }
 
 fn fixture() -> Fixture {

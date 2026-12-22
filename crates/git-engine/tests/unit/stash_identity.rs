@@ -15,9 +15,7 @@ impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let mut repository = Repository::init(directory.path()).unwrap();
-        let mut config = repository.config().unwrap();
-        config.set_str("user.name", "Stash identity test").unwrap();
-        config.set_str("user.email", "stash@example.test").unwrap();
+        test_support::configure_identity(&repository, "Stash identity test", "stash@example.test");
         let signature = Signature::now("Stash identity test", "stash@example.test").unwrap();
         std::fs::write(directory.path().join("file.txt"), "base\n").unwrap();
         {

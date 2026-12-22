@@ -70,9 +70,7 @@ fn tag_delete_matches_git_for_lightweight_and_annotated_tags() {
 #[test]
 fn tag_create_with_a_message_makes_an_annotated_tag_object() {
     let fixture = common::repository();
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
+    test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
     let (exit, reply) = json_in(&fixture.path, ["tag", "create", "v2", "-m", "release notes"]);
     assert_eq!(exit, 0);
     assert_success(&reply, "tag.create", "createTag");
@@ -102,9 +100,8 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
         );
         let hook = fixture.repo.path().join("hooks/reference-transaction");
         write_script(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\n");
+        test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
         let mut config = fixture.repo.config().unwrap();
-        config.set_str("user.name", common::AUTHOR).unwrap();
-        config.set_str("user.email", common::EMAIL).unwrap();
         config.set_str("user.signingkey", SIGNING_KEY).unwrap();
         config.set_str("gpg.format", "openpgp").unwrap();
         config.set_str("gpg.program", signer.to_str().unwrap()).unwrap();

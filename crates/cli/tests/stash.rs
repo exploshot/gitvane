@@ -15,9 +15,7 @@ const INDEX_NANOSECONDS: u32 = 500_000_000;
 
 fn configured() -> common::Fixture {
     let fixture = common::repository();
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
+    test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
     fixture
 }
 

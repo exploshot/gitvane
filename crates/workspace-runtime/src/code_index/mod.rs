@@ -1,4 +1,5 @@
 mod build;
+mod generated;
 mod search;
 mod secrets;
 mod text;
@@ -9,8 +10,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use git_engine::{CodeIndexReader, IndexableFile};
 use serde::{Deserialize, Serialize};
-use shared_errors::Result;
-use store::{CodeIndexNamespace, CodeIndexStore};
+use shared_errors::{Error, Result};
+use store::engine::RecordVersion;
+use store::{CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodeTreeFiles};
 
 use crate::app_data::DataDirectory;
 use search::SearchView;
@@ -20,6 +22,8 @@ pub const MAX_CODE_SEARCH_LIMIT: u32 = 50;
 pub const MAX_CODE_QUERY_BYTES: usize = 4096;
 pub const MAX_CODE_HIT_TEXT_BYTES: usize = 4096;
 const FOREIGN_SEPARATOR: char = '\\';
+const REBUILDING: &str = "the stored code index is unreadable and is rebuilt";
+const STATE_POISONED: &str = "code index state lock is poisoned";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -50,15 +54,28 @@ pub struct CodeIndexReport {
     pub over_budget: bool,
 }
 
+#[derive(PartialEq)]
+struct IndexedTree {
+    namespace: CodeIndexNamespace,
+    version: RecordVersion,
+    tree: Option<String>,
+}
+
 pub struct CodeIndexService {
     directory: DataDirectory,
     store: OnceLock<CodeIndexStore>,
     views: Mutex<Vec<Arc<SearchView>>>,
+    indexed: Mutex<Vec<IndexedTree>>,
 }
 
 impl CodeIndexService {
     pub fn new(directory: impl Into<DataDirectory>) -> Self {
-        Self { directory: directory.into(), store: OnceLock::new(), views: Mutex::default() }
+        Self {
+            directory: directory.into(),
+            store: OnceLock::new(),
+            views: Mutex::default(),
+            indexed: Mutex::default(),
+        }
     }
 
     fn store(&self) -> Result<&CodeIndexStore> {
@@ -74,8 +91,31 @@ fn namespace(common_directory: &Path) -> CodeIndexNamespace {
     CodeIndexNamespace::for_repository(common_directory.as_os_str())
 }
 
-fn searchable_files(reader: &CodeIndexReader) -> Result<Vec<IndexableFile>> {
-    let mut files = reader.head_files()?;
+fn stored_files(
+    store: &CodeIndexStore,
+    view: &CodeIndexView,
+    reader: &CodeIndexReader,
+    namespace: CodeIndexNamespace,
+    tree: Option<&str>,
+) -> Result<Vec<IndexableFile>> {
+    let Some(tree) = tree else {
+        return Ok(Vec::new());
+    };
+    if let Some(stored) = view.tree_files(tree)? {
+        return Ok(stored
+            .files
+            .into_iter()
+            .map(|(path, blob_oid)| IndexableFile { path, blob_oid })
+            .collect());
+    }
+    let files = searchable_files(reader, tree)?;
+    let listed = files.iter().map(|file| (file.path.clone(), file.blob_oid.clone())).collect();
+    store.record_tree_files(namespace, &CodeTreeFiles { tree: tree.to_owned(), files: listed })?;
+    Ok(files)
+}
+
+fn searchable_files(reader: &CodeIndexReader, tree: &str) -> Result<Vec<IndexableFile>> {
+    let mut files = reader.tree_files(tree)?;
     let secret: HashSet<String> = files
         .iter()
         .filter(|file| secrets::is_secret_path(&file.path))
@@ -85,5 +125,9 @@ fn searchable_files(reader: &CodeIndexReader) -> Result<Vec<IndexableFile>> {
         !secret.contains(&file.blob_oid)
             && !file.path.contains(|c: char| c.is_control() || c == FOREIGN_SEPARATOR)
     });
-    Ok(files)
+    generated::own_files(reader, files)
+}
+
+fn poisoned() -> Error {
+    Error::Ipc { detail: STATE_POISONED.to_owned() }
 }

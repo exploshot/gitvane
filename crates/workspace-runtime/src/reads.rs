@@ -810,7 +810,7 @@ impl ReadOperation {
             | Self::LogPage { .. }
             | Self::SubmoduleHistory { .. }
             | Self::CodeSearch { .. } => GitOperationKind::IndexedRead,
-            Self::CodeIndexBuild {} => GitOperationKind::IndexBuild,
+            Self::CodeIndexBuild {} => GitOperationKind::CodeIndexBuild,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
@@ -1350,7 +1350,7 @@ where
         Some(job) => job,
         None => named_job_for_request(
             operation.command_name(),
-            authority.admission.common(),
+            authority.admission.canonical(),
             &operation,
         )?,
     });

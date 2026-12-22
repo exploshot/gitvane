@@ -59,10 +59,10 @@ pub async fn run(command: CodeCommand, target: &Target) -> Result<Output, Failur
 
 async fn search(target: &Target, query: String, limit: u32) -> Result<Output, Failure> {
     let request = ReadOperation::CodeSearch { query, limit };
-    let mut report = target.read(request.clone()).await?.into_code_search()?;
+    let mut report = target.read_code(request.clone()).await?.into_code_search()?;
     if !report.complete {
         index(target).await?;
-        report = target.read(request).await?.into_code_search()?;
+        report = target.read_code(request).await?.into_code_search()?;
     }
     let text = search_text(&report);
     let notes: Vec<&str> = [
@@ -97,10 +97,11 @@ fn search_text(report: &CodeSearchReport) -> String {
 }
 
 async fn index(target: &Target) -> Result<CodeIndexReport, Failure> {
-    let mut total = CodeIndexReport::default();
+    let mut total = CodeIndexReport { remaining: u32::MAX, ..Default::default() };
     loop {
-        let slice = target.read(ReadOperation::CodeIndexBuild {}).await?.into_code_index_build()?;
-        let advanced = slice.indexed > 0 || slice.skipped > 0;
+        let slice =
+            target.read_code(ReadOperation::CodeIndexBuild {}).await?.into_code_index_build()?;
+        let advanced = slice.remaining < total.remaining;
         total = CodeIndexReport {
             indexed: total.indexed.saturating_add(slice.indexed),
             skipped: total.skipped.saturating_add(slice.skipped),

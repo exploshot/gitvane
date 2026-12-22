@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
 
+use crate::code_index::CODE_INDEX_FILE_NAME;
 use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, EngineCompaction, EngineInspection, MetricsSnapshot,
     PeerDirectory, PeerMetrics, VerifyFinding, compact_exclusive,
@@ -11,6 +12,7 @@ use crate::secure_fs::open_private_directory;
 
 pub const CACHE_ENGINE_FILE_NAME: &str = "cache.engine.redb";
 const CACHE_ENGINE_SUBJECT: &str = "cache_engine";
+const ENGINE_FILE_MISSING: &str = "engine file missing";
 
 pub fn cache_engine_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(CACHE_ENGINE_FILE_NAME)
@@ -42,20 +44,46 @@ fn rebuild(path: &Path) -> Result<Engine> {
     Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RebuildableEngine {
+    Cache,
+    CodeIndex,
+}
+
+impl RebuildableEngine {
+    fn existing_path(self, app_data_dir: &Path) -> Result<PathBuf> {
+        let path = app_data_dir.join(match self {
+            Self::Cache => CACHE_ENGINE_FILE_NAME,
+            Self::CodeIndex => CODE_INDEX_FILE_NAME,
+        });
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(store_failure("open_existing", CACHE_ENGINE_SUBJECT, ENGINE_FILE_MISSING))
+        }
+    }
+}
+
 pub fn inspect_cache_engine(
     app_data_dir: &Path,
+    which: RebuildableEngine,
     only: Option<&str>,
     sample_limit: usize,
 ) -> Result<EngineInspection> {
-    with_existing_engine(app_data_dir, |engine| engine.inspect(only, sample_limit))
+    with_existing_engine(app_data_dir, which, |engine| engine.inspect(only, sample_limit))
 }
 
-pub fn verify_cache_engine(app_data_dir: &Path) -> Result<Vec<VerifyFinding>> {
-    with_existing_engine(app_data_dir, Engine::verify)
+pub fn verify_cache_engine(
+    app_data_dir: &Path,
+    which: RebuildableEngine,
+) -> Result<Vec<VerifyFinding>> {
+    with_existing_engine(app_data_dir, which, Engine::verify)
 }
 
 pub fn cache_engine_peer_metrics(app_data_dir: &Path) -> Result<Vec<PeerMetrics>> {
-    existing_engine_path(app_data_dir).and_then(|path| PeerDirectory::beside(&path).read())
+    RebuildableEngine::Cache
+        .existing_path(app_data_dir)
+        .and_then(|path| PeerDirectory::beside(&path).read())
 }
 
 pub fn cache_engine_metrics(app_data_dir: &Path) -> Result<Option<MetricsSnapshot>> {
@@ -70,25 +98,20 @@ pub fn cache_engine_metrics(app_data_dir: &Path) -> Result<Option<MetricsSnapsho
     ))
 }
 
-pub fn compact_cache_engine(app_data_dir: &Path) -> Result<EngineCompaction> {
-    compact_exclusive(&existing_engine_path(app_data_dir)?)
-}
-
-fn existing_engine_path(app_data_dir: &Path) -> Result<PathBuf> {
-    let path = cache_engine_path(app_data_dir);
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err(store_failure("open_existing", CACHE_ENGINE_SUBJECT, "cache engine file missing"))
-    }
+pub fn compact_cache_engine(
+    app_data_dir: &Path,
+    which: RebuildableEngine,
+) -> Result<EngineCompaction> {
+    compact_exclusive(&which.existing_path(app_data_dir)?)
 }
 
 fn with_existing_engine<T>(
     app_data_dir: &Path,
+    which: RebuildableEngine,
     read: impl FnOnce(&Engine) -> Result<T>,
 ) -> Result<T> {
     let engine =
-        Engine::open_rebuildable(&existing_engine_path(app_data_dir)?, DEFAULT_COMMIT_LIMITS)?;
+        Engine::open_rebuildable(&which.existing_path(app_data_dir)?, DEFAULT_COMMIT_LIMITS)?;
     let outcome = read(&engine);
     engine.close()?;
     outcome

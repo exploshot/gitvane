@@ -2,7 +2,7 @@ use crate::common;
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_cli::reply::EXIT_NOT_FOUND;
 use gitvane_cli::target::Local;
-use gitvane_core::conflict_host::{HostServices, start as start_gui_host};
+use gitvane_core::conflict_host::{HostServices, RunHost, start as start_gui_host};
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -12,6 +12,7 @@ use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::reads::ReadServices;
 
 const OWNER: &str = "gui-lease-owner";
 const TASK: &str = "gui-lease-task";
@@ -85,7 +86,19 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
         &tokio::runtime::Handle::current(),
         &data_dir,
         None,
-        HostServices { store, services, scope, leases, history },
+        HostServices {
+            store,
+            runs: RunHost {
+                running: Box::new({
+                    let services = Arc::clone(&services);
+                    move || Some(Arc::clone(&services))
+                }),
+                start: Box::new(move || Ok(Arc::clone(&services))),
+            },
+            scope,
+            scheduler: GitScheduler::new(Default::default()).unwrap(),
+            reads: ReadServices { history_index: Some(history), ..Default::default() },
+        },
     )
     .unwrap();
 

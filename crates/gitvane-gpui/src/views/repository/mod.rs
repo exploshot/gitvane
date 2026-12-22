@@ -154,6 +154,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 #[macro_use]
 mod forward;
 mod amend_notices;
+mod code_index;
 mod commands;
 mod commit_card;
 mod context_menu;
@@ -357,6 +358,7 @@ pub struct RepositoryView {
     graph_members: CommitSelection,
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
+    code_indexing: code_index::CodeIndexing,
     branch_contains: ContainsFilter,
     branch_contains_debounce: Option<Task<()>>,
     repo_pr_search_debounce: Option<Task<()>>,
@@ -576,6 +578,7 @@ impl RepositoryView {
             graph_members: CommitSelection::default(),
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
+            code_indexing: code_index::CodeIndexing::default(),
             branch_contains: ContainsFilter::default(),
             branch_contains_debounce: None,
             repo_pr_search_debounce: None,
@@ -859,6 +862,7 @@ impl RepositoryView {
                     }
                     self.load_deferred_open(cx);
                     self.load_listings(cx);
+                    self.refresh_code_index(cx);
                 }
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if let Some((generation, revision)) = self.branch_contains.refresh() {
@@ -1105,6 +1109,7 @@ impl RepositoryView {
             self.load_subtrees(cx);
             self.load_recoverable(cx);
             self.load_attached_tracker_bindings(false, cx);
+            self.refresh_code_index(cx);
         }
     }
 

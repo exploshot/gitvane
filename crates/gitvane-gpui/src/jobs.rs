@@ -159,6 +159,21 @@ impl BackgroundJobs {
         .detach();
     }
 
+    pub fn start_routine_cancellable(
+        &mut self,
+        label: impl Into<SharedString>,
+        canceller: JobCanceller,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.start_routine(label, cx);
+        self.cancellers.insert(id, canceller);
+        id
+    }
+
+    pub fn holds_any(&self, labels: &[&str]) -> bool {
+        self.active.iter().any(|job| labels.contains(&job.label.as_ref()))
+    }
+
     pub fn start_cancellable(
         &mut self,
         label: impl Into<SharedString>,

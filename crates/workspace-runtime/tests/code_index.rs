@@ -2,6 +2,7 @@ use git_engine::GitEnvironmentPolicy;
 use git_fixtures::{commit_files, commit_index, test_signature};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use store::engine::{CODE_INDEX_SEGMENTS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
 use workspace_runtime::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
@@ -85,23 +86,52 @@ async fn only_new_blobs_are_indexed_and_a_rename_keeps_the_index() {
 }
 
 #[tokio::test]
-async fn secret_and_ignored_files_are_never_found() {
+async fn secret_ignored_vendored_and_generated_files_are_never_found() {
     let fixture = Fixture::new();
     let token = format!("const T: &str = \"ghp_{}\"; // walnut\n", "a".repeat(36));
+    let key = format!(
+        "var key = []byte(`-----BEGIN RSA PRIVATE KEY-----\n{}walnut\n-----END RSA PRIVATE KEY-----`)\n",
+        "QUJD\n".repeat(120)
+    );
     let files = [
         (".gitignore", "private/\n"),
         (".env", "WALNUT=1\n"),
         ("deploy/server.pem", "walnut\n"),
         ("private/notes.txt", "private walnut\n"),
         ("token.rs", token.as_str()),
+        ("key.go", key.as_str()),
         ("open.txt", "walnut tree\n"),
+        ("private/open.txt", "walnut tree\n"),
+        ("vendor/theirs.txt", "vendored walnut\n"),
+        ("vendor/ours.txt", "walnut of ours\n"),
+        ("built.txt", "built walnut\n"),
+        ("header.txt", "@generated walnut\n"),
+        (".gitattributes", "built.txt linguist-generated\nvendor/ours.txt -linguist-vendored\n"),
     ];
     commit_files(&fixture.repo, &files, &test_signature());
     fixture.build().await;
     let report = fixture.search("walnut").await;
     assert!(report.complete);
-    let paths: Vec<&str> = report.hits.iter().map(|hit| hit.path.as_str()).collect();
-    assert_eq!(paths, ["open.txt"]);
+    let mut paths: Vec<&str> = report.hits.iter().map(|hit| hit.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["open.txt", "vendor/ours.txt"]);
+}
+
+#[tokio::test]
+async fn an_unreadable_index_is_rebuilt() {
+    let fixture = Fixture::new();
+    commit_files(&fixture.repo, &[("a.rs", "fn alpha() {}\n")], &test_signature());
+    fixture.build().await;
+    let path = fixture.root.path().join("data").join(store::CODE_INDEX_FILE_NAME);
+    let engine = Engine::open_rebuildable(&path, DEFAULT_COMMIT_LIMITS).unwrap();
+    let mut writes = WriteSet::new();
+    writes.delete_prefix(&CODE_INDEX_SEGMENTS, &RecordKey::new()).unwrap();
+    engine.submit(writes).unwrap().wait().unwrap();
+    engine.close().unwrap();
+
+    assert_eq!(fixture.search("alpha").await, CodeSearchReport::default());
+    assert_eq!(fixture.build().await.indexed, 1);
+    assert_eq!(fixture.paths("alpha").await, ["a.rs"]);
 }
 
 #[tokio::test]

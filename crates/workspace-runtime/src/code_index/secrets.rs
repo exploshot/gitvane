@@ -1,9 +1,24 @@
 const PATH_SEPARATOR: char = '/';
 const ENVIRONMENT_FILE_PREFIX: &str = ".env";
 const ENVIRONMENT_TEMPLATE_SUFFIXES: [&str; 4] = [".example", ".sample", ".template", ".dist"];
-const SECRET_FILE_SUFFIXES: [&str; 8] =
-    [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ppk"];
-const SECRET_FILE_NAMES: [&str; 17] = [
+const SECRET_FILE_SUFFIXES: [&str; 12] = [
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".kdbx",
+    ".ppk",
+    ".tfstate",
+    ".tfstate.backup",
+    ".tfvars",
+    ".docker/config.json",
+];
+const SECRET_FILE_NAMES: [&str; 20] = [
+    "kubeconfig",
+    ".dockercfg",
+    ".dockerconfigjson",
     "id_rsa",
     "id_dsa",
     "id_ecdsa",
@@ -22,7 +37,10 @@ const SECRET_FILE_NAMES: [&str; 17] = [
     "secrets.yaml",
     "secrets.yml",
 ];
-const TOKEN_PREFIXES: [&str; 20] = [
+const TOKEN_PREFIXES: [&str; 23] = [
+    "glrt-",
+    "hf_",
+    "SG.",
     "ghp_",
     "gho_",
     "ghu_",
@@ -50,12 +68,16 @@ const KEY_BLOCK_END: &str = "-----END ";
 const KEY_BLOCK_LABEL: &str = "PRIVATE KEY";
 const CODE_PUNCTUATION: [char; 5] = ['(', ')', '{', '}', ';'];
 const URL_SCHEME_END: &str = "://";
+const PASSWORD_KEYS: [&str; 2] = ["password", "passwd"];
+const PASSWORD_MIN_BYTES: usize = 6;
+const QUOTES: [char; 2] = ['"', '\''];
+const ASSIGNMENTS: [char; 2] = ['=', ':'];
 
 pub(super) fn is_secret_path(path: &str) -> bool {
-    let name = path.rsplit(PATH_SEPARATOR).next().map(str::to_ascii_lowercase);
-    name.is_some_and(|name| {
-        let ends_with = |suffixes: &[&str]| suffixes.iter().any(|suffix| name.ends_with(suffix));
-        SECRET_FILE_NAMES.contains(&name.as_str())
+    let path = path.to_ascii_lowercase();
+    path.rsplit(PATH_SEPARATOR).next().is_some_and(|name| {
+        let ends_with = |suffixes: &[&str]| suffixes.iter().any(|suffix| path.ends_with(suffix));
+        SECRET_FILE_NAMES.contains(&name)
             || ends_with(&SECRET_FILE_SUFFIXES)
             || (name.starts_with(ENVIRONMENT_FILE_PREFIX)
                 && !ends_with(&ENVIRONMENT_TEMPLATE_SUFFIXES))
@@ -68,10 +90,14 @@ pub(super) fn secret_lines(lines: &[&str]) -> Vec<bool> {
         .iter()
         .map(|line| {
             let labelled = line.contains(KEY_BLOCK_LABEL);
-            in_key_block |= labelled && line.contains(KEY_BLOCK_BEGIN);
-            let secret = in_key_block || holds_token(line) || holds_url_password(line);
-            in_key_block &=
-                !(labelled && line.contains(KEY_BLOCK_END)) && !line.contains(CODE_PUNCTUATION);
+            let begins = labelled && line.contains(KEY_BLOCK_BEGIN);
+            in_key_block |= begins;
+            let secret = in_key_block
+                || holds_token(line)
+                || holds_url_password(line)
+                || holds_assigned_password(line);
+            in_key_block &= !(labelled && line.contains(KEY_BLOCK_END))
+                && (begins || !line.contains(CODE_PUNCTUATION));
             secret
         })
         .collect()
@@ -92,4 +118,28 @@ fn holds_url_password(line: &str) -> bool {
             .and_then(|(user, _)| user.split_once(':'))
             .is_some_and(|(_, password)| !password.is_empty())
     })
+}
+
+fn holds_assigned_password(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    PASSWORD_KEYS.iter().flat_map(|key| line.split(*key).skip(1)).any(|rest| {
+        rest.trim_start_matches(QUOTES)
+            .trim_start()
+            .strip_prefix(ASSIGNMENTS)
+            .is_some_and(|value| is_literal_password(value.trim_start()))
+    })
+}
+
+fn is_literal_password(value: &str) -> bool {
+    match value.strip_prefix(QUOTES) {
+        Some(quoted) => quoted.split(QUOTES).next().is_some_and(|literal| {
+            literal.len() >= PASSWORD_MIN_BYTES && !literal.contains(char::is_whitespace)
+        }),
+        None => value.split_whitespace().next().is_some_and(|word| {
+            word.len() >= PASSWORD_MIN_BYTES
+                && word.contains(|c: char| c.is_ascii_digit())
+                && !word.contains(CODE_PUNCTUATION)
+                && !word.contains(['[', '<', '$', '&'])
+        }),
+    }
 }

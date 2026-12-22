@@ -3,7 +3,7 @@ use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, expect_read, expect_variant, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
-use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
 use gitvane_core::remote_routing::settle_read;
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
@@ -457,6 +457,34 @@ impl Target {
                 }
             }
         }
+    }
+
+    pub async fn read_code(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
+        let Self::Local(local) = self else {
+            return self.read(operation).await;
+        };
+        if let Some(app) = running_app().await? {
+            let not_open = Error::RepositoryNotInSession { path: None };
+            match app.read(local.path.clone(), operation.clone()).await {
+                Ok(result) => {
+                    result.validate_indexed_history(&operation)?;
+                    return Ok(result);
+                }
+                Err(HostDispatchError::Failure(failure)) if failure.code != not_open.code() => {
+                    return Err(host_failure(failure));
+                }
+                Err(HostDispatchError::Failure(_) | HostDispatchError::Unavailable(_)) => {}
+            }
+        }
+        let daemon =
+            Remote::discover_for_repository_at(&local.path, local.owner_runtime.as_deref()).await?;
+        let Some(daemon) = daemon else {
+            return local.read(operation).await;
+        };
+        let daemon = Self::Remote(Box::new(daemon));
+        let read = daemon.read(operation).await;
+        let closed = daemon.close().await;
+        Failure::settle(read, closed)
     }
 
     pub async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
@@ -957,11 +985,22 @@ fn agent_lease_host_error(error: HostDispatchError) -> Failure {
             owner: UNREADABLE_GUI_HOST,
         }
         .into(),
-        HostDispatchError::Failure(failure) => Failure::Host {
-            code: failure.code,
-            class: failure.class.into(),
-            message: failure.message,
-        },
+        HostDispatchError::Failure(failure) => host_failure(failure),
+    }
+}
+
+fn host_failure(failure: HostFailure) -> Failure {
+    Failure::Host { code: failure.code, class: failure.class.into(), message: failure.message }
+}
+
+async fn running_app() -> Result<Option<HostClient>, Failure> {
+    match HostClient::discover(data_dir::app_data_dir()?).await {
+        Err(
+            Error::AgentLeaseOwnerStale
+            | Error::ProcessStateUnavailable { .. }
+            | Error::AgentRun { .. },
+        ) => Ok(None),
+        found => Ok(found?),
     }
 }
 
@@ -1352,18 +1391,12 @@ impl Local {
                 .await
                 .map_err(|_| history_progress_unavailable())?
                 .ok_or_else(history_progress_unavailable)?;
-            let status = host
-                .commit_index_progress(self.path.clone(), snapshot.clone())
-                .await
-                .map_err(|error| match error {
+            let result = host.read(self.path.clone(), operation.clone()).await.map_err(
+                |error| match error {
                     HostDispatchError::Unavailable(_) => history_progress_unavailable(),
-                    HostDispatchError::Failure(failure) => Failure::Host {
-                        code: failure.code,
-                        class: failure.class.into(),
-                        message: failure.message,
-                    },
-                })?;
-            let result = ReadResult::CommitIndexProgress(status);
+                    HostDispatchError::Failure(failure) => host_failure(failure),
+                },
+            )?;
             result.validate_indexed_history(&operation)?;
             return Ok(result);
         }

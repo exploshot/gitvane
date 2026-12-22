@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use crate::cache_engine::{open_rebuildable_engine, rebuildable_directory};
 use crate::engine::{
-    CODE_INDEX_MANIFESTS, CODE_INDEX_POSTINGS, CODE_INDEX_SEGMENTS, Engine, RecordKey,
-    RecordVersion, Snapshot, WriteSet, open_shared,
+    CODE_INDEX_FILES, CODE_INDEX_MANIFESTS, CODE_INDEX_POSTINGS, CODE_INDEX_SEGMENTS,
+    CODE_INDEX_USES, Engine, RecordKey, RecordVersion, Snapshot, WriteSet, open_shared,
 };
 use crate::error::store_failure;
 
@@ -20,7 +20,9 @@ pub const CODE_INDEX_BUDGET_BYTES: u64 = 1024 * 1024 * 1024;
 const APPEND_HEADROOM_BYTES: u64 = 16 * 1024 * 1024;
 const TERM_BUCKETS: u32 = 512;
 const NAMESPACE_LAYOUT: u32 = 1;
+const USE_RESOLUTION_MS: i64 = 60 * 60 * 1000;
 const SUBJECT: &str = "code_index";
+const MAX_STORED_TREE_FILES: usize = 100_000;
 const SEGMENT_MISSING: &str = "segment named by the manifest is missing";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,9 +50,14 @@ pub struct CodeSegmentEntry {
     pub bytes: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeTreeFiles {
+    pub tree: String,
+    pub files: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredCodeManifest {
-    pub(crate) indexed_at_ms: i64,
     pub(crate) segments: Vec<CodeSegmentEntry>,
 }
 
@@ -102,10 +109,9 @@ impl CodeIndexStore {
         segment: &CodeSegment,
         postings: CodePostings,
         retired: &[u64],
-        indexed_at_ms: i64,
+        now_ms: i64,
     ) -> Result<bool> {
-        let blobs = u32::try_from(segment.blobs.len())
-            .map_err(|error| store_failure("append", SUBJECT, &error.to_string()))?;
+        let blobs = ordinal(segment.blobs.len())?;
         let mut buckets: BTreeMap<u32, StoredCodePostings> = BTreeMap::new();
         for (term, entries) in postings {
             buckets.entry(bucket(&term)).or_default().push((term, entries));
@@ -113,7 +119,6 @@ impl CodeIndexStore {
         self.engine.commit_optimistic(|snapshot| {
             let (version, mut manifest) = manifest(snapshot, namespace)?;
             manifest.segments.retain(|entry| !retired.contains(&entry.id));
-            manifest.indexed_at_ms = indexed_at_ms;
             let mut writes = WriteSet::new();
             for id in retired {
                 delete_segments(&mut writes, &namespace.segment_key(*id))?;
@@ -130,8 +135,79 @@ impl CodeIndexStore {
             }
             let bytes = manifest.bytes();
             writes.put_if(&CODE_INDEX_MANIFESTS, &namespace.key(), version, &manifest)?;
-            evict_older_repositories(snapshot, &mut writes, namespace, bytes)?;
+            writes.put(&CODE_INDEX_USES, &namespace.key(), &now_ms)?;
+            evict_unused_repositories(snapshot, &mut writes, namespace, bytes)?;
             Ok((writes, has_room(bytes)))
+        })
+    }
+
+    pub fn merge(&self, namespace: CodeIndexNamespace, ids: &[u64], now_ms: i64) -> Result<bool> {
+        let view = self.view(namespace)?;
+        let mut merged = CodeSegment::default();
+        let mut postings = CodePostings::new();
+        for id in ids {
+            let segment = view.segment(*id)?;
+            let (blobs, chunks) = (ordinal(merged.blobs.len())?, ordinal(merged.chunks.len())?);
+            merged.blobs.extend(segment.blobs);
+            merged.chunks.extend(
+                segment
+                    .chunks
+                    .into_iter()
+                    .map(|chunk| CodeChunk { blob: chunk.blob.saturating_add(blobs), ..chunk }),
+            );
+            let stored =
+                view.snapshot.scan_prefix(&CODE_INDEX_POSTINGS, &namespace.segment_key(*id))?;
+            for (term, entries) in stored.into_iter().flat_map(|(_, record)| record.value) {
+                postings.entry(term).or_default().extend(
+                    entries
+                        .into_iter()
+                        .map(|(chunk, frequency)| (chunk.saturating_add(chunks), frequency)),
+                );
+            }
+        }
+        self.append(namespace, &merged, postings, ids, now_ms)
+    }
+
+    pub fn forget(&self, namespace: CodeIndexNamespace) -> Result<()> {
+        self.engine.commit_optimistic(|_| {
+            let mut writes = WriteSet::new();
+            delete_repository(&mut writes, &namespace.key())?;
+            Ok((writes, ()))
+        })
+    }
+
+    pub fn record_tree_files(
+        &self,
+        namespace: CodeIndexNamespace,
+        files: &CodeTreeFiles,
+    ) -> Result<()> {
+        let key = namespace.key();
+        if files.files.len() > MAX_STORED_TREE_FILES
+            || self.engine.snapshot()?.version(&CODE_INDEX_MANIFESTS, &key)?
+                == RecordVersion::ABSENT
+        {
+            return Ok(());
+        }
+        self.engine.commit_optimistic(|_| {
+            let mut writes = WriteSet::new();
+            writes.put(&CODE_INDEX_FILES, &key, files)?;
+            Ok((writes, ()))
+        })
+    }
+
+    pub fn record_use(&self, namespace: CodeIndexNamespace, now_ms: i64) -> Result<()> {
+        let key = namespace.key();
+        let snapshot = self.engine.snapshot()?;
+        let recent = snapshot
+            .get(&CODE_INDEX_USES, &key)?
+            .is_some_and(|used| now_ms.saturating_sub(used.value) < USE_RESOLUTION_MS);
+        if recent || snapshot.get(&CODE_INDEX_MANIFESTS, &key)?.is_none() {
+            return Ok(());
+        }
+        self.engine.commit_optimistic(|_| {
+            let mut writes = WriteSet::new();
+            writes.put(&CODE_INDEX_USES, &key, &now_ms)?;
+            Ok((writes, ()))
         })
     }
 }
@@ -158,6 +234,14 @@ impl CodeIndexView {
 
     pub fn is_crowded(&self) -> bool {
         self.manifest.bytes() > CODE_INDEX_REPOSITORY_BUDGET_BYTES / 2
+    }
+
+    pub fn tree_files(&self, tree: &str) -> Result<Option<CodeTreeFiles>> {
+        Ok(self
+            .snapshot
+            .get(&CODE_INDEX_FILES, &self.namespace.key())?
+            .map(|record| record.value)
+            .filter(|stored| stored.tree == tree))
     }
 
     pub fn segment(&self, id: u64) -> Result<CodeSegment> {
@@ -189,6 +273,14 @@ fn manifest(
     ))
 }
 
+fn ordinal(value: usize) -> Result<u32> {
+    u32::try_from(value).map_err(|error| store_failure("append", SUBJECT, &error.to_string()))
+}
+
+pub fn unreadable_code_index(error: &Error) -> bool {
+    matches!(error, Error::Store { .. } | Error::Migration { .. })
+}
+
 fn has_room(bytes: u64) -> bool {
     bytes.saturating_add(APPEND_HEADROOM_BYTES) <= CODE_INDEX_REPOSITORY_BUDGET_BYTES
 }
@@ -198,32 +290,48 @@ fn bucket(term: &str) -> u32 {
     u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % TERM_BUCKETS
 }
 
+fn delete_repository(writes: &mut WriteSet, key: &RecordKey) -> Result<()> {
+    writes.delete(&CODE_INDEX_MANIFESTS, key)?;
+    writes.delete(&CODE_INDEX_FILES, key)?;
+    writes.delete(&CODE_INDEX_USES, key)?;
+    delete_segments(writes, key)
+}
+
 fn delete_segments(writes: &mut WriteSet, prefix: &RecordKey) -> Result<()> {
     writes.delete_prefix(&CODE_INDEX_SEGMENTS, prefix)?;
     writes.delete_prefix(&CODE_INDEX_POSTINGS, prefix)
 }
 
-fn evict_older_repositories(
+fn evict_unused_repositories(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     current: CodeIndexNamespace,
     current_bytes: u64,
 ) -> Result<()> {
     let current_key = current.key();
-    let mut others = snapshot.scan_prefix(&CODE_INDEX_MANIFESTS, &RecordKey::new())?;
-    others.retain(|(key, _)| *key != current_key);
-    others.sort_by_key(|(_, record)| record.value.indexed_at_ms);
-    let mut total = others
-        .iter()
-        .map(|(_, record)| record.value.bytes())
-        .fold(current_bytes, u64::saturating_add);
-    for (key, record) in &others {
+    let mut others = Vec::new();
+    for key in snapshot.keys_in_prefix(&CODE_INDEX_MANIFESTS, &RecordKey::new())? {
+        if key == current_key {
+            continue;
+        }
+        let bytes = match snapshot.get(&CODE_INDEX_MANIFESTS, &key) {
+            Err(error) if unreadable_code_index(&error) => {
+                delete_repository(writes, &key)?;
+                continue;
+            }
+            stored => stored?.map_or(0, |record| record.value.bytes()),
+        };
+        others.push((snapshot.get(&CODE_INDEX_USES, &key)?.map(|used| used.value), key, bytes));
+    }
+    others.sort_by_key(|(used, _, _)| *used);
+    let mut total =
+        others.iter().map(|(_, _, bytes)| *bytes).fold(current_bytes, u64::saturating_add);
+    for (_, key, bytes) in &others {
         if total <= CODE_INDEX_BUDGET_BYTES {
             break;
         }
-        writes.delete_if(&CODE_INDEX_MANIFESTS, key, record.version)?;
-        delete_segments(writes, key)?;
-        total = total.saturating_sub(record.value.bytes());
+        delete_repository(writes, key)?;
+        total = total.saturating_sub(*bytes);
     }
     Ok(())
 }

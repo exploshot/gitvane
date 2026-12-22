@@ -4,16 +4,23 @@ use std::time::{Duration, Instant};
 
 use git_engine::{CodeIndexReader, IndexableFile, code_symbols};
 use shared_errors::{CodeIndexSkip, Error, Result};
-use store::{CodeChunk, CodeIndexView, CodePostings, CodeSegment};
+use store::{
+    CodeChunk, CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodePostings, CodeSegment,
+    unreadable_code_index,
+};
 
 use crate::multiplan::now_ms;
 
-use super::{CodeIndexReport, CodeIndexService, namespace, searchable_files, text};
+use super::{
+    CodeIndexReport, CodeIndexService, IndexedTree, REBUILDING, generated, namespace, poisoned,
+    stored_files, text,
+};
 
-const BUILD_SLICE: Duration = Duration::from_secs(5);
+const BUILD_SLICE: Duration = Duration::from_secs(2);
 const BATCH_MAX_BLOBS: usize = 4096;
 const BATCH_MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const SMALL_SEGMENT_BLOBS: u32 = 128;
+const SMALL_SEGMENT_BYTES: u64 = 1024 * 1024;
 const MAX_SMALL_SEGMENTS: usize = 16;
 const COUNT_TOO_LARGE: &str = "code index batch exceeds supported units";
 
@@ -53,6 +60,13 @@ impl Batch {
     }
 }
 
+struct Plan {
+    files: Vec<IndexableFile>,
+    retired: Vec<u64>,
+    covered: HashSet<String>,
+    room: bool,
+}
+
 fn count(value: usize) -> Result<u32> {
     u32::try_from(value).map_err(|_| Error::Validation { reason: COUNT_TOO_LARGE.to_owned() })
 }
@@ -68,16 +82,23 @@ impl CodeIndexService {
         let store = self.store()?;
         let namespace = namespace(common_directory);
         let reader = CodeIndexReader::open(repo_path)?;
-        let files = searchable_files(&reader)?;
-        let view = store.view(namespace)?;
-        let (mut retired, mut covered) = survey(&view, &files)?;
-        let mut room = view.has_room() || !retired.is_empty();
-        drop(view);
+        let tree = reader.head_tree()?;
+        let planned = match self.plan(store, &reader, namespace, tree.clone()) {
+            Err(error) if unreadable_code_index(&error) => {
+                tracing::warn!(%error, "{REBUILDING}");
+                store.forget(namespace)?;
+                self.plan(store, &reader, namespace, tree.clone())
+            }
+            planned => planned,
+        }?;
+        let Some(Plan { files, mut retired, mut covered, mut room }) = planned else {
+            return Ok(CodeIndexReport::default());
+        };
         let pending: Vec<&IndexableFile> =
             files.iter().filter(|file| !covered.contains(&file.blob_oid)).collect();
         let total = count(pending.len())?;
         let deadline = Instant::now() + BUILD_SLICE;
-        let mut visited = 0;
+        let (mut visited, mut absent) = (0, 0);
         let mut report = CodeIndexReport::default();
         let mut batch = Batch::default();
         for file in &pending {
@@ -90,14 +111,17 @@ impl CodeIndexService {
                 continue;
             }
             match reader.text(&file.blob_oid) {
+                Ok(source) if generated::is_generated_text(&source) => {
+                    batch.segment.blobs.push(file.blob_oid.clone());
+                    report.skipped += 1;
+                }
                 Ok(source) => {
                     batch.add(file, &source)?;
                     report.indexed += 1;
                 }
-                Err(Error::CodeIndexSkipped { reason }) => {
-                    if reason != CodeIndexSkip::Absent {
-                        batch.segment.blobs.push(file.blob_oid.clone());
-                    }
+                Err(Error::CodeIndexSkipped { reason: CodeIndexSkip::Absent }) => absent += 1,
+                Err(Error::CodeIndexSkipped { .. }) => {
+                    batch.segment.blobs.push(file.blob_oid.clone());
                     report.skipped += 1;
                 }
                 Err(error) => return Err(error),
@@ -113,23 +137,60 @@ impl CodeIndexService {
             let Batch { segment, postings, .. } = batch;
             room = store.append(namespace, &segment, postings, &retired, now_ms()?)?;
         }
-        report.remaining = total - visited;
+        report.remaining = total - visited + absent;
         report.over_budget = !room && report.remaining > 0;
+        if report.remaining == 0 {
+            let version = store.view(namespace)?.version();
+            let mut indexed = self.indexed.lock().map_err(|_| poisoned())?;
+            indexed.retain(|known| known.namespace != namespace);
+            indexed.push(IndexedTree { namespace, version, tree });
+        }
         Ok(report)
     }
+
+    fn plan(
+        &self,
+        store: &CodeIndexStore,
+        reader: &CodeIndexReader,
+        namespace: CodeIndexNamespace,
+        tree: Option<String>,
+    ) -> Result<Option<Plan>> {
+        let view = compacted_view(store, namespace)?;
+        let state = IndexedTree { namespace, version: view.version(), tree };
+        if self.indexed.lock().map_err(|_| poisoned())?.contains(&state) {
+            return Ok(None);
+        }
+        let files = stored_files(store, &view, reader, namespace, state.tree.as_deref())?;
+        let (retired, covered) = survey(&view, &files)?;
+        let room = view.has_room() || !retired.is_empty();
+        Ok(Some(Plan { files, retired, covered, room }))
+    }
+}
+
+fn compacted_view(store: &CodeIndexStore, namespace: CodeIndexNamespace) -> Result<CodeIndexView> {
+    let view = store.view(namespace)?;
+    let small: Vec<u64> = view
+        .segments()
+        .iter()
+        .filter(|entry| entry.blobs < SMALL_SEGMENT_BLOBS && entry.bytes < SMALL_SEGMENT_BYTES)
+        .map(|entry| entry.id)
+        .collect();
+    if small.len() <= MAX_SMALL_SEGMENTS {
+        return Ok(view);
+    }
+    drop(view);
+    store.merge(namespace, &small, now_ms()?)?;
+    store.view(namespace)
 }
 
 fn survey(view: &CodeIndexView, files: &[IndexableFile]) -> Result<(Vec<u64>, HashSet<String>)> {
     let live: HashSet<&str> = files.iter().map(|file| file.blob_oid.as_str()).collect();
-    let small = view.segments().iter().filter(|entry| entry.blobs < SMALL_SEGMENT_BLOBS).count();
-    let merge_small = small > MAX_SMALL_SEGMENTS;
     let mut retired = Vec::new();
     let mut covered = HashSet::new();
     for entry in view.segments() {
         let blobs = view.segment(entry.id)?.blobs;
         let live_blobs = blobs.iter().filter(|blob| live.contains(blob.as_str())).count();
-        let mostly_dead = view.is_crowded() && live_blobs * 2 < blobs.len();
-        if mostly_dead || (merge_small && entry.blobs < SMALL_SEGMENT_BLOBS) {
+        if view.is_crowded() && live_blobs * 2 < blobs.len() {
             retired.push(entry.id);
         } else {
             covered.extend(blobs);

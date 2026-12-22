@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::Instant;
 
-use git2::Repository;
+use git2::{AttrCheckFlags, AttrValue, Repository};
 use shared_errors::{CodeIndexSkip, Error, Result};
 use tree_sitter::{Node, ParseOptions, Parser, Point};
 
@@ -16,7 +16,9 @@ use crate::structural_parse::{
 
 pub const CODE_INDEX_MAX_BLOB_BYTES: usize = 512 * 1024;
 const REGULAR_FILE_MODES: [i32; 2] = [0o100_644, 0o100_755];
-const HEAD_REVISION: &str = "HEAD";
+const LINGUIST_ATTRIBUTES: [&str; 2] = ["linguist-vendored", "linguist-generated"];
+const ATTRIBUTE_TRUE: &str = "true";
+const ATTRIBUTE_FALSE: &str = "false";
 
 const FIRST_LINE_NUMBER: usize = 1;
 const JSON_KEY_KIND: &str = "pair";
@@ -70,11 +72,8 @@ impl CodeIndexReader {
         Ok(head_tree(&self.repository)?.map(|tree| tree.id().to_string()))
     }
 
-    pub fn head_files(&self) -> Result<Vec<IndexableFile>> {
-        if head_tree(&self.repository)?.is_none() {
-            return Ok(Vec::new());
-        }
-        Ok(tracked_files(&self.repository, Some(HEAD_REVISION))?
+    pub fn tree_files(&self, tree: &str) -> Result<Vec<IndexableFile>> {
+        Ok(tracked_files(&self.repository, Some(tree))?
             .into_iter()
             .filter(|file| REGULAR_FILE_MODES.contains(&file.mode))
             .filter_map(|file| {
@@ -88,6 +87,22 @@ impl CodeIndexReader {
         self.repository
             .is_path_ignored(Path::new(path))
             .map_err(|error| git_err("check_code_index_ignore", error))
+    }
+
+    pub fn linguist_exclusion(&self, path: &str) -> Result<Option<bool>> {
+        let mut decided = None;
+        for name in LINGUIST_ATTRIBUTES {
+            let value = self
+                .repository
+                .get_attr_bytes(Path::new(path), name, AttrCheckFlags::FILE_THEN_INDEX)
+                .map_err(|error| git_err("read_code_index_attribute", error))?;
+            match AttrValue::from_bytes(value) {
+                AttrValue::True | AttrValue::String(ATTRIBUTE_TRUE) => return Ok(Some(true)),
+                AttrValue::False | AttrValue::String(ATTRIBUTE_FALSE) => decided = Some(false),
+                _ => {}
+            }
+        }
+        Ok(decided)
     }
 
     pub fn text(&self, blob_oid: &str) -> Result<String> {

@@ -5,19 +5,23 @@ use std::sync::Arc;
 use git_engine::CodeIndexReader;
 use shared_errors::{Error, Result};
 use store::engine::RecordVersion;
-use store::{CodeIndexNamespace, CodeIndexView, CodeSegment};
+use store::{
+    CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodeSegment, unreadable_code_index,
+};
 
 use super::{
-    CodeIndexService, CodeSearchHit, CodeSearchReport, MAX_CODE_HIT_TEXT_BYTES, namespace,
-    searchable_files, text,
+    CodeIndexService, CodeSearchHit, CodeSearchReport, MAX_CODE_HIT_TEXT_BYTES, REBUILDING,
+    namespace, poisoned, stored_files, text,
 };
+use crate::multiplan::now_ms;
 
 const MAX_CACHED_VIEWS: usize = 4;
 const MAX_QUERY_TERMS: usize = 16;
 const CANDIDATES_PER_HIT: usize = 4;
 const TERM_SATURATION: f64 = 1.2;
 const LENGTH_WEIGHT: f64 = 0.75;
-const VIEWS_POISONED: &str = "code search views lock is poisoned";
+const INDEX_READ: &str = "read";
+const INDEX_SUBJECT: &str = "code_index";
 const POSTING_OUT_OF_RANGE: &str = "code index posting names an unknown chunk";
 
 struct LiveSegment {
@@ -53,9 +57,29 @@ impl CodeIndexService {
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<CodeSearchReport> {
         let namespace = namespace(common_directory);
+        let store = self.store()?;
         let reader = CodeIndexReader::open(repo_path)?;
-        let index = self.store()?.view(namespace)?;
-        let view = self.search_view(&reader, &index, namespace)?;
+        match self.search_stored(store, &reader, namespace, (query, limit), checkpoint) {
+            Err(error) if unreadable_code_index(&error) => {
+                tracing::warn!(%error, "{REBUILDING}");
+                store.forget(namespace)?;
+                Ok(CodeSearchReport::default())
+            }
+            found => found,
+        }
+    }
+
+    fn search_stored(
+        &self,
+        store: &CodeIndexStore,
+        reader: &CodeIndexReader,
+        namespace: CodeIndexNamespace,
+        (query, limit): (&str, u32),
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<CodeSearchReport> {
+        let index = store.view(namespace)?;
+        let view = self.search_view(store, reader, &index, namespace)?;
+        store.record_use(namespace, now_ms()?)?;
         checkpoint()?;
         let mut candidates = ranked(&view, &index, query, checkpoint)?;
         let mut report = CodeSearchReport { complete: view.complete, ..Default::default() };
@@ -73,7 +97,7 @@ impl CodeIndexService {
                 break;
             }
             checkpoint()?;
-            if let Some(hit) = resolve(&reader, &view, candidate)? {
+            if let Some(hit) = resolve(reader, &view, candidate)? {
                 report.hits.push(hit);
             }
         }
@@ -82,6 +106,7 @@ impl CodeIndexService {
 
     fn search_view(
         &self,
+        store: &CodeIndexStore,
         reader: &CodeIndexReader,
         index: &CodeIndexView,
         namespace: CodeIndexNamespace,
@@ -100,7 +125,7 @@ impl CodeIndexService {
         {
             return Ok(Arc::clone(current));
         }
-        let view = Arc::new(SearchView::load(reader, index, namespace, tree, &previous)?);
+        let view = Arc::new(SearchView::load(store, reader, index, namespace, tree, &previous)?);
         let mut views = self.views.lock().map_err(|_| poisoned())?;
         views.retain(|cached| {
             cached.namespace != namespace
@@ -116,13 +141,14 @@ impl CodeIndexService {
 
 impl SearchView {
     fn load(
+        store: &CodeIndexStore,
         reader: &CodeIndexReader,
         index: &CodeIndexView,
         namespace: CodeIndexNamespace,
         tree: Option<String>,
         previous: &[Arc<SearchView>],
     ) -> Result<Self> {
-        let files = searchable_files(reader)?;
+        let files = stored_files(store, index, reader, namespace, tree.as_deref())?;
         let known: HashMap<u64, &Arc<CodeSegment>> = previous
             .iter()
             .flat_map(|view| &view.segments)
@@ -160,7 +186,15 @@ impl SearchView {
                 break;
             }
         }
-        let paths = files.into_iter().map(|file| (file.blob_oid, file.path)).collect();
+        let mut paths: HashMap<String, String> = HashMap::with_capacity(files.len());
+        for file in files {
+            if let Some(known) = paths.get(&file.blob_oid)
+                && !reader.is_ignored(known)?
+            {
+                continue;
+            }
+            paths.insert(file.blob_oid, file.path);
+        }
         let average_terms = if chunks > 0.0 { terms / chunks } else { 1.0 };
         Ok(Self {
             namespace,
@@ -267,10 +301,10 @@ fn resolve(
     }))
 }
 
-fn poisoned() -> Error {
-    Error::Ipc { detail: VIEWS_POISONED.to_owned() }
-}
-
 fn corrupt() -> Error {
-    Error::Validation { reason: POSTING_OUT_OF_RANGE.to_owned() }
+    Error::Store {
+        operation: INDEX_READ,
+        table: INDEX_SUBJECT.to_owned(),
+        detail: POSTING_OUT_OF_RANGE.to_owned(),
+    }
 }

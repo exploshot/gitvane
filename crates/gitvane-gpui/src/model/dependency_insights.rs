@@ -2082,10 +2082,10 @@ impl DependencyInsightsModel {
                 _ => groups.push((facts.risk, vec![key])),
             }
         }
+        let several = groups.len() > 1;
         let mut lines = Vec::new();
         for (group, keys) in groups {
-            let quiet = group == RiskGroup::UpToDate
-                || (group == RiskGroup::Unassessed && data.advisories_matched);
+            let quiet = several && matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed);
             let collapsed = quiet != state.group_toggles.contains(&group);
             lines.push(Line::Group { group, count: keys.len(), collapsed });
             if !collapsed {

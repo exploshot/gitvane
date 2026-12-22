@@ -184,8 +184,6 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
 
     let identity = root_identity();
     let mut model = DependencyInsightsModel::default();
-    model.toggle_group(RiskGroup::Unassessed);
-    model.toggle_group(RiskGroup::UpToDate);
     let matched = || MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
             inventory: DependencyInventory {

@@ -1,4 +1,5 @@
 pub mod dashboard_startup;
+pub mod index_ready;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
@@ -119,6 +120,7 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
 use shared_types::repository_insights::{GraphHeatMetric, GraphHeatRange};
+use shared_types::repository_insights::{OwnershipGaps, RepositoryActivity};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
@@ -3732,10 +3734,10 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         since: i64,
-    ) -> RuntimeFuture<shared_types::repository_insights::OwnershipGaps> {
+    ) -> index_ready::IndexRead<OwnershipGaps> {
         let session = Arc::clone(&self.session);
         let source = self.dependencies.clone();
-        run_read_on(&self.handle, async move {
+        index_ready::subscribed(&self.handle, async move {
             let remotes = session
                 .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
                 .await?
@@ -3744,10 +3746,24 @@ impl RepositoryRuntime {
                 Some(source) => resolve_ownership_provider_kind(&source.store, &remotes).await?,
                 None => None,
             };
-            session
-                .load(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind })
-                .await?
-                .into_ownership_gaps()
+            index_ready::read_indexed(
+                session.index_progress(),
+                &path,
+                || async {
+                    session
+                        .load(
+                            path.clone(),
+                            ReadOperation::CurrentOwnershipGaps { since, provider_kind },
+                        )
+                        .await?
+                        .into_ownership_gaps()
+                },
+                |gaps| {
+                    matches!(gaps, OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced)
+                },
+                |_| Ok(()),
+            )
+            .await
         })
     }
 
@@ -4241,20 +4257,36 @@ impl RepositoryRuntime {
         path: PathBuf,
         query: shared_types::repository_insights::ActivityQuery,
         seed_filter: Option<GraphSeedFilter>,
-    ) -> RuntimeFuture<shared_types::repository_insights::RepositoryActivity> {
+        updates: tokio::sync::mpsc::UnboundedSender<RepositoryActivity>,
+    ) -> index_ready::IndexRead<RepositoryActivity> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let status = session
-                .load(
-                    path.clone(),
-                    ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false },
-                )
-                .await?
-                .into_commit_index_status()?;
-            session
-                .load(path, ReadOperation::RepositoryActivity { snapshot: status.snapshot, query })
-                .await?
-                .into_repository_activity()
+        index_ready::subscribed(&self.handle, async move {
+            index_ready::read_indexed(
+                session.index_progress(),
+                &path,
+                || async {
+                    let operation = ReadOperation::CommitIndexStatus {
+                        seed_filter: seed_filter.clone(),
+                        retry_failed: false,
+                    };
+                    let status =
+                        session.load(path.clone(), operation).await?.into_commit_index_status()?;
+                    let operation = ReadOperation::RepositoryActivity {
+                        snapshot: status.snapshot,
+                        query: query.clone(),
+                    };
+                    session.load(path.clone(), operation).await?.into_repository_activity()
+                },
+                |activity| {
+                    matches!(
+                        activity,
+                        RepositoryActivity::Building
+                            | RepositoryActivity::Ready { is_complete: false, .. }
+                    )
+                },
+                |activity| updates.send(activity.clone()).map_err(|_| Error::HistoryIndexCancelled),
+            )
+            .await
         })
     }
 

@@ -940,7 +940,6 @@ pub const CODE_SEARCH_MAX_PATTERN_BYTES: usize = 4096;
 pub const COMPARE_MAX_REVISION_BYTES: usize = 256;
 pub const CODE_SEARCH_PANEL_MAX_HEIGHT_PX: f32 = 220.0;
 pub const OWNERSHIP_LIST_MAX_HEIGHT_PX: f32 = 160.0;
-pub const OWNERSHIP_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(300);
 pub const REF_CHIP_LIMIT: usize = 1;
 pub const REF_CHIP_HEIGHT_PX: f32 = 19.0;
 pub const REF_LABEL_MAX_CHARS: usize = 18;

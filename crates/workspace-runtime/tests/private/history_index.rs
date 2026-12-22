@@ -9,6 +9,24 @@ const CAPACITY_CHILD: &str = "GITVANE_HISTORY_CAPACITY_TEST_CHILD";
 const CAPACITY_TEST: &str =
     "history_index::tests::history_index_worker_leaves_capacity_for_foreground_reads";
 
+#[test]
+fn worker_release_publishes_progress_after_capacity_is_available() {
+    let (progress, mut receiver) = watch::channel(None);
+    let finished = Arc::new(AtomicBool::new(false));
+    let ready = Arc::new(AdmissionReady::default());
+    let release = WorkerRelease {
+        finished: Arc::clone(&finished),
+        ready: Arc::clone(&ready),
+        progress,
+        repo: "released".to_owned(),
+    };
+    assert!(!receiver.has_changed().expect("progress open"));
+    drop(release);
+    assert!(finished.load(Ordering::Acquire));
+    assert_eq!(ready.generation.load(Ordering::Acquire), 1);
+    assert_eq!(receiver.borrow_and_update().as_deref(), Some("released"));
+}
+
 #[tokio::test]
 async fn history_retry_job_identity_survives_submission_reordering() {
     let scope = Path::new("/history/retry");
@@ -254,6 +272,60 @@ async fn complete_history_exposes_partial_activity_during_backfill() {
     service.shutdown().expect("shutdown");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ownership_read_reports_snapshot_replaced_while_previous_index_is_stopping() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, waiting) = std::sync::mpsc::channel();
+    let waiting = Mutex::new(waiting);
+    let paused = AtomicBool::new(false);
+    let service = FixtureService::with_progress(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(move |_| {
+            if !paused.swap(true, Ordering::AcqRel) {
+                entered.send(()).expect("worker entered");
+                waiting
+                    .lock()
+                    .expect("release lock")
+                    .recv_timeout(RETIREMENT_WAIT)
+                    .expect("release worker");
+            }
+        }),
+    );
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    service.start(repo.clone(), None, snapshot, admission.clone(), false).expect("start");
+    blocked.recv_timeout(RETIREMENT_WAIT).expect("worker blocked");
+    git(&path, &["commit", "--allow-empty", "-m", "two"]);
+    let outcome = service.current_ownership_gaps(&repo, &admission, 0, None, &|| Ok(()));
+    {
+        let entries = service.entries.lock().expect("entries");
+        assert_eq!(entries.len(), 1);
+        let entry = entries.values().next().expect("previous entry");
+        assert!(entry.cancel.load(Ordering::Acquire));
+        assert!(!entry.finished.load(Ordering::Acquire));
+    }
+    release.send(()).expect("release");
+    service.shutdown();
+    assert_eq!(
+        outcome.expect("stopping is a waiting state"),
+        shared_types::repository_insights::OwnershipGaps::SnapshotReplaced
+    );
+}
+
 #[tokio::test]
 async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
     let root = tempfile::tempdir().expect("repo directory");
@@ -316,12 +388,20 @@ async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
             Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })
         ));
     }
+    let started = Instant::now();
     let outcome = service.current_file_hotspots(&repo, &admission, 0, &|| Ok(()));
+    let owners = service.current_ownership_gaps(&repo, &admission, 0, None, &|| Ok(()));
+    let elapsed = started.elapsed();
     release.store(true, Ordering::Release);
     service.shutdown();
+    assert!(elapsed < Duration::from_secs(1), "hotspot read waited for capacity: {elapsed:?}");
     assert_eq!(
         outcome.expect("capacity is a typed read"),
         crate::file_hotspots::FileHotspots::IndexBuilding
+    );
+    assert_eq!(
+        owners.expect("ownership capacity is a typed read"),
+        shared_types::repository_insights::OwnershipGaps::IndexBuilding
     );
 }
 

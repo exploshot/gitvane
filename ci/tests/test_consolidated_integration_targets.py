@@ -19,7 +19,7 @@ EXPECTED_MODULES = {
     'crates/shared-types': ('shared-types', 70),
     'crates/workspace-runtime': ('workspace-runtime', 137),
     'crates/cli': ('cli', 105),
-    'crates/gitvane-gpui': ('gitvane-gpui', 111),
+    'crates/gitvane-gpui': ('gitvane-gpui', 112),
 }
 STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}
 MIN_CONSOLIDATED_CRATES = 7

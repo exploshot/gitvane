@@ -50,8 +50,9 @@ unicode-segmentation = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+syn = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 serde = { workspace = true }
 store = { workspace = true, features = ["test-fixtures"] }

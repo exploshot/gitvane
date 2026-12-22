@@ -117,7 +117,7 @@ async fn index_when_quiet(
     (jobs, messages): (&Entity<BackgroundJobs>, &Entity<MessageCentre>),
     cx: &mut AsyncApp,
 ) -> Result<JobOutcome> {
-    wait_for_loads(runtime, jobs, &cancel, cx).await?;
+    wait_for_loads(jobs, &cancel, cx).await;
     if cancel.stopped.get() {
         return Ok(JobOutcome::Cancelled);
     }

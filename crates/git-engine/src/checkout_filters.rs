@@ -30,6 +30,8 @@ const NO_HEAD_ERRORS: [git2::ErrorCode; 2] =
     [git2::ErrorCode::UnbornBranch, git2::ErrorCode::NotFound];
 const ABSENT_PATH_KINDS: [std::io::ErrorKind; 2] =
     [std::io::ErrorKind::NotFound, std::io::ErrorKind::NotADirectory];
+const PATHSPEC_BATCH: usize = 256;
+const REFRESH_INDEX: [&str; 3] = ["update-index", "-q", "--refresh"];
 const DISABLE_HOOKS: &str = "core.hooksPath=/dev/null";
 const DISABLE_FSMONITOR: &str = "core.fsmonitor=false";
 
@@ -40,9 +42,7 @@ pub fn require_unfiltered_checkout<'repo>(
     checkout: &CheckoutBuilder<'_>,
 ) -> Result<&'repo Repository, Error> {
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    let mut entries =
-        config.entries(Some(FILTER_COMMAND_KEYS)).map_err(|error| git_err(OPERATION, error))?;
-    if entries.next().transpose().map_err(|error| git_err(OPERATION, error))?.is_none() {
+    if !has_filter_commands(repo)? {
         return Ok(repo);
     }
     let mut paths = BTreeSet::new();
@@ -164,23 +164,8 @@ pub(crate) fn materialize(
                 .map_err(|error| git_err(OPERATION, error))?,
         };
         let (previous, target) = (previous.to_string(), tree.id().to_string());
-        for args in [
-            ["update-index", "-q", "--refresh"].as_slice(),
-            &["read-tree", "-m", "-u", &previous, &target],
-        ] {
-            let output = capture_capped_output(
-                command(repo, environment)?.args(args),
-                OPERATION,
-                None,
-                DIAGNOSTIC_BYTES,
-            )?;
-            if !output.status.success() {
-                return Err(Error::CheckoutFilterFailed {
-                    detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-                });
-            }
-        }
-        Ok(())
+        run_plumbing(repo, environment, &REFRESH_INDEX)?;
+        run_plumbing(repo, environment, &["read-tree", "-m", "-u", &previous, &target])
     })();
     if let Err(error) = result {
         let mut failures = Vec::new();
@@ -236,8 +221,28 @@ fn recovery_path(repo: &Repository, relative: &str) -> Result<PathBuf, Error> {
     Ok(path)
 }
 
+pub(crate) fn conflicts_are_unmodified(
+    repo: &Repository,
+    paths: &[PathBuf],
+    environment: GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    if paths.is_empty()
+        || !has_filter_commands(repo)?
+        || crate::agent_worktrees::is_managed_filter_worktree(repo)?
+    {
+        return Ok(false);
+    }
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    if paths.iter().any(|path| index.get_path(path, 0).is_none()) {
+        return Ok(false);
+    }
+    run_plumbing(repo, environment, &REFRESH_INDEX)?;
+    Ok(!tracked_changes(repo, paths, environment)?)
+}
+
 pub(crate) fn tracked_changes(
     repo: &Repository,
+    paths: &[PathBuf],
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
     match repo.head() {
@@ -245,27 +250,47 @@ pub(crate) fn tracked_changes(
         Err(error) if NO_HEAD_ERRORS.contains(&error.code()) => return Ok(true),
         Err(error) => return Err(git_err(OPERATION, error)),
     }
-    for args in [
-        ["diff-index", "--quiet", "HEAD", "--"].as_slice(),
-        ["diff-files", "--quiet", "--"].as_slice(),
-    ] {
-        let output = capture_capped_output(
-            command(repo, environment)?.args(args),
-            OPERATION,
-            None,
-            DIAGNOSTIC_BYTES,
-        )?;
-        match output.status.code() {
-            Some(0) => {}
-            Some(1) => return Ok(true),
-            _ => {
-                return Err(Error::CheckoutFilterFailed {
-                    detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-                });
+    for batch in paths.chunks(PATHSPEC_BATCH) {
+        for args in [["diff-index", "--quiet", "HEAD"].as_slice(), &["diff-files", "--quiet"]] {
+            let mut command = command(repo, environment)?;
+            command.arg("--literal-pathspecs").args(args).arg("--").args(batch);
+            let output = capture_capped_output(&mut command, OPERATION, None, DIAGNOSTIC_BYTES)?;
+            match output.status.code() {
+                Some(0) => {}
+                Some(1) => return Ok(true),
+                _ => return Err(filter_failure(&output.stderr)),
             }
         }
     }
     Ok(false)
+}
+
+fn run_plumbing(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    args: &[&str],
+) -> Result<(), Error> {
+    let output = capture_capped_output(
+        command(repo, environment)?.args(args),
+        OPERATION,
+        None,
+        DIAGNOSTIC_BYTES,
+    )?;
+    if !output.status.success() {
+        return Err(filter_failure(&output.stderr));
+    }
+    Ok(())
+}
+
+fn filter_failure(stderr: &[u8]) -> Error {
+    Error::CheckoutFilterFailed { detail: String::from_utf8_lossy(stderr).into_owned() }
+}
+
+fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let mut entries =
+        config.entries(Some(FILTER_COMMAND_KEYS)).map_err(|error| git_err(OPERATION, error))?;
+    Ok(entries.next().transpose().map_err(|error| git_err(OPERATION, error))?.is_some())
 }
 
 fn copy_entry(source: &Path, target: &Path) -> std::io::Result<()> {

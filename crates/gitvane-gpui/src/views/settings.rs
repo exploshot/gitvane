@@ -59,6 +59,7 @@ use crate::organisms::{
     settings_live_effect, settings_page, settings_shell, settings_tree, signing_effective_group,
     signing_row, skeleton_rows,
 };
+use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
 use shared_types::durable::{KeyboardSettings, parse_syntax_color};
@@ -327,80 +328,70 @@ impl SettingsView {
     }
 
     fn load_agent_status(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        if self.agent_status_loading {
-            return;
-        }
-        self.agent_status_loading = true;
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let loading = backend.agent_status();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_AGENT_STATUS, loading, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                view.agent_status_loading = false;
-                match outcome {
-                    Ok(status) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::AGENT_STATUS_LOAD_GROUP, cx)
-                        });
-                        view.agent_status = Some(status);
-                        cx.notify();
-                    }
-                    Err(error) => report_to(
-                        &view.messages,
-                        copy::AGENT_STATUS_LOAD_GROUP,
-                        MessageKind::SettingsFailed,
-                        None,
-                        copy::AGENT_STATUS_LOAD_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-            });
-        })
-        .detach();
+        self.load_optional(
+            (
+                copy::JOB_LOADING_AGENT_STATUS,
+                copy::AGENT_STATUS_LOAD_GROUP,
+                copy::AGENT_STATUS_LOAD_FAILED,
+            ),
+            ManagedBackend::agent_status,
+            |view| (&mut view.agent_status_loading, &mut view.agent_status),
+            cx,
+        );
     }
 
     fn load_snapshot_usage(&mut self, cx: &mut Context<Self>) {
+        if self.model.page().selected != Some(SettingCategory::Performance) {
+            return;
+        }
+        self.load_optional(
+            (
+                copy::JOB_LOADING_SNAPSHOT_USAGE,
+                copy::SNAPSHOT_USAGE_LOAD_GROUP,
+                copy::SNAPSHOT_USAGE_LOAD_FAILED,
+            ),
+            ManagedBackend::snapshot_usage,
+            |view| (&mut view.snapshot_usage_loading, &mut view.snapshot_usage),
+            cx,
+        );
+    }
+
+    fn load_optional<T: 'static>(
+        &mut self,
+        (label, group, failure): (&'static str, &'static str, &'static str),
+        load: fn(&ManagedBackend) -> RuntimeFuture<T>,
+        state: fn(&mut Self) -> (&mut bool, &mut Option<T>),
+        cx: &mut Context<Self>,
+    ) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        if self.snapshot_usage_loading
-            || self.model.page().selected != Some(SettingCategory::Performance)
-        {
+        let (loading, _) = state(self);
+        if *loading {
             return;
         }
-        self.snapshot_usage_loading = true;
+        *loading = true;
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let loading = backend.snapshot_usage();
+        let loading = load(&backend);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_SNAPSHOT_USAGE, loading, cx).await;
+            let outcome = track(&jobs, &messages, label, loading, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| {
-                view.snapshot_usage_loading = false;
+                *state(view).0 = false;
                 match outcome {
-                    Ok(usage) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::SNAPSHOT_USAGE_LOAD_GROUP, cx)
-                        });
-                        view.snapshot_usage = Some(usage);
+                    Ok(value) => {
+                        view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
+                        *state(view).1 = Some(value);
                         cx.notify();
                     }
                     Err(error) => report_to(
                         &view.messages,
-                        copy::SNAPSHOT_USAGE_LOAD_GROUP,
+                        group,
                         MessageKind::SettingsFailed,
                         None,
-                        copy::SNAPSHOT_USAGE_LOAD_FAILED,
+                        failure,
                         error.to_string(),
                         cx,
                     ),
@@ -678,13 +669,20 @@ impl SettingsView {
 
     fn report(
         &self,
-        kind: MessageKind,
         code: Option<String>,
         summary: &'static str,
         detail: String,
         cx: &mut Context<Self>,
     ) {
-        report_to(&self.messages, copy::SETTINGS_GROUP, kind, code, summary, detail, cx);
+        report_to(
+            &self.messages,
+            copy::SETTINGS_GROUP,
+            MessageKind::SettingsFailed,
+            code,
+            summary,
+            detail,
+            cx,
+        );
     }
 
     fn clear_report(&self, code: &str, cx: &mut Context<Self>) {
@@ -701,13 +699,7 @@ impl SettingsView {
         if let Some(watch) = self.watch.take()
             && let Err(error) = watch.stop()
         {
-            self.report(
-                MessageKind::SettingsFailed,
-                None,
-                copy::SETTINGS_WATCH_FAILED,
-                error.to_string(),
-                cx,
-            );
+            self.report(None, copy::SETTINGS_WATCH_FAILED, error.to_string(), cx);
         }
         let (sender, mut events) = unbounded_channel();
         let started = SettingsWatch::start(
@@ -722,13 +714,7 @@ impl SettingsView {
         match started {
             Ok(watch) => self.watch = Some(watch),
             Err(error) => {
-                self.report(
-                    MessageKind::SettingsFailed,
-                    None,
-                    copy::SETTINGS_WATCH_FAILED,
-                    error.to_string(),
-                    cx,
-                );
+                self.report(None, copy::SETTINGS_WATCH_FAILED, error.to_string(), cx);
                 return;
             }
         }
@@ -758,7 +744,6 @@ impl SettingsView {
                     Ok(None) => {
                         if self.model.common().is_some() {
                             self.report(
-                                MessageKind::SettingsFailed,
                                 Some(path.display().to_string()),
                                 copy::SETTINGS_EVENT_UNRESOLVED,
                                 detail,
@@ -769,7 +754,6 @@ impl SettingsView {
                     }
                     Err(error) => {
                         self.report(
-                            MessageKind::SettingsFailed,
                             Some(path.display().to_string()),
                             copy::SETTINGS_EVENT_UNRESOLVED,
                             error.to_string(),
@@ -860,7 +844,6 @@ impl SettingsView {
                     view.load_signing(cx)
                 }
                 Err(error) => view.report(
-                    MessageKind::SettingsFailed,
                     Some(key.config_key().to_owned()),
                     copy::SETTINGS_WRITE_FAILED,
                     error.to_string(),
@@ -904,7 +887,6 @@ impl SettingsView {
                 Ok(()) => view.clear_report(report_key, cx),
                 Err(error) => {
                     view.report(
-                        MessageKind::SettingsFailed,
                         Some(report_key.to_owned()),
                         copy::SETTINGS_WRITE_FAILED,
                         error.to_string(),
@@ -919,7 +901,6 @@ impl SettingsView {
 
     fn reject(&self, key: &'static str, reason: SettingsEditRejection, cx: &mut Context<Self>) {
         self.report(
-            MessageKind::SettingsFailed,
             Some(key.to_owned()),
             copy::SETTINGS_WRITE_FAILED,
             Error::SettingsEdit { key, reason }.to_string(),
@@ -936,13 +917,9 @@ impl SettingsView {
         });
         match outcome {
             Ok(registry) => self.shortcuts = registry,
-            Err(error) => self.report(
-                MessageKind::SettingsFailed,
-                None,
-                copy::SETTINGS_SHORTCUT_REJECTED,
-                error.to_string(),
-                cx,
-            ),
+            Err(error) => {
+                self.report(None, copy::SETTINGS_SHORTCUT_REJECTED, error.to_string(), cx)
+            }
         }
     }
 
@@ -956,7 +933,6 @@ impl SettingsView {
                 self.apply_edit(SettingEdit { key, change: SettingChange::Binding(binding) }, cx)
             }
             Err(error) => self.report(
-                MessageKind::SettingsFailed,
                 Some(id.to_owned()),
                 copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
@@ -984,7 +960,6 @@ impl SettingsView {
                 cx,
             ),
             Err(error) => self.report(
-                MessageKind::SettingsFailed,
                 Some(copy::SETTINGS_BINDINGS_SUBJECT.to_owned()),
                 copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
@@ -1002,7 +977,6 @@ impl SettingsView {
         match Chord::from_keystroke(&event.keystroke, Platform::current()) {
             Ok(chord) => self.rebind(id, Rebinding::Record(chord), cx),
             Err(error) => self.report(
-                MessageKind::SettingsFailed,
                 Some(id.to_owned()),
                 copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
@@ -1075,7 +1049,6 @@ impl SettingsView {
                 self.revert_preview(cx);
                 if !copy::is_incomplete_number(reason) {
                     self.report(
-                        MessageKind::SettingsFailed,
                         Some(key.to_owned()),
                         copy::settings_rejection_summary(reason),
                         copy::labelled(Error::SettingsEdit { key, reason }, text),
@@ -1153,7 +1126,6 @@ impl SettingsView {
     fn commit_editing(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.recording.take() {
             self.report(
-                MessageKind::SettingsFailed,
                 Some(id.to_owned()),
                 copy::SETTINGS_SHORTCUT_REJECTED,
                 copy::SETTINGS_SHORTCUT_RECORDING_CANCELLED.to_owned(),
@@ -1184,7 +1156,6 @@ impl SettingsView {
                 Err(reason) => {
                     self.revert_preview(cx);
                     self.report(
-                        MessageKind::SettingsFailed,
                         Some(key.to_owned()),
                         copy::settings_rejection_summary(reason),
                         copy::labelled(Error::SettingsEdit { key, reason }, text),
@@ -1218,7 +1189,6 @@ impl SettingsView {
                     cx,
                 ),
                 Err(reason) => self.report(
-                    MessageKind::SettingsFailed,
                     Some(key.to_owned()),
                     copy::SETTINGS_RULE_REJECTED,
                     copy::labelled(Error::SettingsEdit { key, reason }, text),
@@ -1323,19 +1293,12 @@ impl SettingsView {
         match outcome {
             Ok((path, true)) => cx.open_with_system(&path),
             Ok((path, false)) => self.report(
-                MessageKind::SettingsFailed,
                 Some(path.display().to_string()),
                 copy::SETTINGS_OPEN_FAILED,
                 copy::labelled(copy::SETTINGS_FILE_MISSING, path.display()),
                 cx,
             ),
-            Err(error) => self.report(
-                MessageKind::SettingsFailed,
-                None,
-                copy::SETTINGS_OPEN_FAILED,
-                error.to_string(),
-                cx,
-            ),
+            Err(error) => self.report(None, copy::SETTINGS_OPEN_FAILED, error.to_string(), cx),
         }
     }
 
@@ -1554,13 +1517,7 @@ impl SettingsView {
                 let view = cx.entity();
                 cx.defer(move |cx| {
                     view.update(cx, |this, cx| {
-                        this.report(
-                            MessageKind::SettingsFailed,
-                            None,
-                            copy::SETTINGS_LIVE_EFFECT_FAILED,
-                            error.to_string(),
-                            cx,
-                        )
+                        this.report(None, copy::SETTINGS_LIVE_EFFECT_FAILED, error.to_string(), cx)
                     })
                 });
                 Vec::new()

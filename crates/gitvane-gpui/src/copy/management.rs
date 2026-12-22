@@ -50,9 +50,7 @@ pub const REMOVE_REMOTE_TITLE: &str = "Remove this remote?";
 pub const REMOVE_REMOTE_WARNING: &str =
     "The remote and its remote-tracking branches are deleted from this repository.";
 
-pub fn remove_remote_subject(name: &str) -> String {
-    format!("{ACTION_REMOVE} {name}")
-}
+pub use remove_subject as remove_remote_subject;
 
 pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
 pub const WORKTREE_DETACHED: &str = "Detached";
@@ -111,9 +109,7 @@ pub fn submodule_state_with_reason(state: &str, reason: &str) -> String {
     format!("{state}: {reason}")
 }
 
-pub fn remove_submodule_subject(path: &str) -> String {
-    format!("{ACTION_REMOVE} {path}")
-}
+pub use remove_subject as remove_submodule_subject;
 pub const SUBMODULE_EMPTY: &str = "This repository has no submodules";
 pub const SUBMODULE_PRESENT: &str = "Present";
 pub const SUBMODULE_MISSING: &str = "Not checked out";

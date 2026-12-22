@@ -143,9 +143,7 @@ pub fn workdir_compare_subject(sha: &str) -> String {
     format!("{sha}..{WORKDIR_COMPARE_LABEL}")
 }
 
-pub fn worktree_wip_subject(target: &str) -> String {
-    format!("{target}..{WORKDIR_COMPARE_LABEL}")
-}
+pub use workdir_compare_subject as worktree_wip_subject;
 
 const WORKDIR_COMPARE_LABEL: &str = "working directory";
 

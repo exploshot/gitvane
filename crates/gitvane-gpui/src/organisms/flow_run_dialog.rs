@@ -9,10 +9,10 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     FLOW_RUN_BRANCH_ID, FLOW_RUN_BRIEF_ID, FLOW_RUN_CANCEL_ID, FLOW_RUN_DIALOG_SELECTOR,
-    FLOW_RUN_PLAN_ID, FLOW_RUN_PLAN_TOGGLE_ID, FLOW_RUN_REPOSITORY_ID, FLOW_RUN_START_ID,
-    FLOW_RUN_TITLE_ID,
+    FLOW_RUN_ISOLATION_ID, FLOW_RUN_PLAN_ID, FLOW_RUN_PLAN_TOGGLE_ID, FLOW_RUN_REPOSITORY_ID,
+    FLOW_RUN_START_ID, FLOW_RUN_TITLE_ID,
 };
-use crate::model::{FlowAction, FlowField, FlowLibraryModel, RunField};
+use crate::model::{FlowAction, FlowField, FlowLibraryModel, IsolationFix, RunField};
 use crate::molecules::labeled_input;
 use crate::organisms::scrim_modal;
 use crate::theme;
@@ -115,6 +115,17 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
         ))
         .children(plan_open.then(|| run_field(&PLAN_FIELD, model, on_action)))
         .children(model.start_blocker().map(muted_text))
+        .children(model.isolation_fix().map(|fix| {
+            let label = match fix {
+                IsolationFix::EnableSandbox => copy::FLOW_ISOLATION_ENABLE_SANDBOX,
+                IsolationFix::PrepareGuest => copy::FLOW_ISOLATION_PREPARE_GUEST,
+            };
+            secondary_button(
+                FLOW_RUN_ISOLATION_ID,
+                label,
+                action_click(on_action, FlowAction::FixIsolation(fix)),
+            )
+        }))
         .child(
             div()
                 .flex()

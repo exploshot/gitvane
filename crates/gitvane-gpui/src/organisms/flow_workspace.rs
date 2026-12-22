@@ -7,11 +7,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FLOW_REDO_ID, FLOW_TAB_DESIGNER_ID, FLOW_TAB_RUNS_ID, FLOW_UNDO_ID,
+    FLOW_REDO_ID, FLOW_TAB_DESIGNER_ID, FLOW_TAB_RUNS_ID, FLOW_TAB_SIMULATE_ID, FLOW_UNDO_ID,
     FLOW_WORKSPACE_EMPTY_SELECTOR, FLOW_WORKSPACE_SELECTOR, FLOW_YAML_APPLY_ID, FLOW_YAML_ID,
     FLOW_YAML_TOGGLE_ID, KEY_C, KEY_D, KEY_V, KEY_Z,
 };
-use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowTab};
+use crate::model::{CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowTab};
 use crate::molecules::{
     CentreTabView, centre_bar, centre_tab, empty_state, labeled_input, tab_track,
 };
@@ -22,12 +22,13 @@ use crate::organisms::flow_palette::flow_palette;
 use crate::organisms::flow_runs::flow_runs;
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
-use shared_types::flow::{FlowDefinition, FlowSummary};
+use shared_types::flow::FlowSummary;
 
 fn tabs(active: FlowTab, on_action: &ActionHandler<FlowAction>) -> AnyElement {
     let entries = [
         (FLOW_TAB_DESIGNER_ID, copy::FLOW_TAB_DESIGNER, FlowTab::Designer),
         (FLOW_TAB_RUNS_ID, copy::FLOW_TAB_RUNS, FlowTab::Runs),
+        (FLOW_TAB_SIMULATE_ID, copy::FLOW_TAB_SIMULATE, FlowTab::Simulate),
     ];
     let views = entries
         .into_iter()
@@ -106,7 +107,7 @@ fn yaml_editor(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) 
 
 fn designer_body(
     model: &FlowLibraryModel,
-    definition: &FlowDefinition,
+    canvas: &CanvasView<'_>,
     designer: &FlowDesigner<'_>,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
@@ -136,7 +137,7 @@ fn designer_body(
         return body.child(yaml_editor(model, on_action));
     }
     let handler = on_action.clone();
-    body.child(flow_designer(designer, definition, model)).on_key_down(
+    body.child(flow_designer(designer, canvas, model, on_action)).on_key_down(
         move |event: &KeyDownEvent, _, cx| {
             let modifiers = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
@@ -158,12 +159,23 @@ fn selected_body(
 ) -> Vec<AnyElement> {
     let tab = model.runs().tab();
     let body = match tab {
-        FlowTab::Designer => model.working().map(|definition| {
-            designer_body(model, definition, designer, on_action).into_any_element()
-        }),
-        FlowTab::Runs => {
-            Some(flow_runs(model, now_seconds, runs_scroll, on_action).into_any_element())
-        }
+        FlowTab::Designer => model
+            .canvas()
+            .map(|canvas| designer_body(model, &canvas, designer, on_action).into_any_element()),
+        FlowTab::Runs => Some(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_3()
+                .child(flow_runs(model, now_seconds, runs_scroll, on_action))
+                .children(
+                    model.canvas().map(|canvas| flow_designer(designer, &canvas, model, on_action)),
+                )
+                .into_any_element(),
+        ),
+        FlowTab::Simulate => model
+            .canvas()
+            .map(|canvas| flow_designer(designer, &canvas, model, on_action).into_any_element()),
     };
     [
         Some(flow_header(summary, model, on_action).into_any_element()),

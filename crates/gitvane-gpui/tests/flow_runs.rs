@@ -1,5 +1,6 @@
 use gitvane_gpui::model::{
-    FlowLibraryModel, FlowTab, RunFilter, execution_detail_rows, execution_event_lines,
+    DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, FlowTab, RunFilter,
+    execution_detail_rows, execution_event_lines,
 };
 use shared_types::flow::{
     FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage,
@@ -174,4 +175,25 @@ fn details_list_package_version_branch_started_and_duration() {
         execution_event_lines(&record, TWO_HOURS_SECONDS),
         [format!("0 · {label} · Completed · Attempt 1 · 2h ago · Outcome Approved")]
     );
+}
+
+#[test]
+fn a_decision_is_sent_once_and_only_for_the_shown_revision() {
+    let waiting = execution("run", FLOW_ID, FlowExecutionState::WaitingReview);
+    let revision = waiting.revision;
+    let mut model = selected_model(vec![waiting.clone()]);
+    let shown = DecisionRequest {
+        execution_id: "run".to_owned(),
+        revision,
+        decision: FlowDecision::Approve,
+    };
+    let other = DecisionRequest { execution_id: "other".to_owned(), ..shown.clone() };
+    assert_eq!(model.request_decision(other), DecisionGate::Stale);
+    assert_eq!(model.request_decision(shown.clone()), DecisionGate::Send(shown.clone()));
+    assert_eq!(model.request_decision(shown.clone()), DecisionGate::Ignored);
+    model.settle_decision("run");
+    let reject = DecisionRequest { decision: FlowDecision::Reject, ..shown };
+    assert_eq!(model.request_decision(reject), DecisionGate::Ignored);
+    model.apply_execution(FlowExecution { revision: revision + 1, ..waiting });
+    assert_eq!(model.confirm_decision(), DecisionGate::Stale);
 }

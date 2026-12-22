@@ -53,6 +53,7 @@ mod flow_edits;
 mod flow_library;
 mod flow_panes;
 mod flow_runs;
+mod flow_simulation;
 mod flow_workspace;
 mod footer;
 mod forge_clone;
@@ -308,15 +309,18 @@ pub use flow_canvas::{
 };
 pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name, flow_version_label,
+    CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, IsolationFix,
+    flow_state_name, flow_version_label,
 };
 pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
-    DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter, TimelineRow,
-    allowed_flow_decisions, execution_detail_rows, execution_event_lines, execution_output_lines,
-    execution_run_links, execution_state_label, execution_step_rows, execution_tone, is_failure,
-    node_state_label, node_state_tone, run_duration_label, run_started_label,
+    DecisionGate, DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter,
+    TimelineRow, allowed_flow_decisions, execution_detail_rows, execution_event_lines,
+    execution_output_lines, execution_run_links, execution_state_label, execution_step_rows,
+    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label,
+    run_started_label,
 };
+pub use flow_simulation::{FlowSimulationModel, OutcomeChoice, simulation_rows};
 pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
     step_cards,

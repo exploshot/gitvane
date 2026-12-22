@@ -2614,6 +2614,18 @@ pub const FLOW_RUN_START_ID: &str = "flow-run-start";
 pub const FLOW_RUN_CANCEL_ID: &str = "flow-run-cancel";
 pub const FLOW_RUN_REPOSITORY_ID: &str = "flow-run-repository";
 pub const FLOW_TAB_RUNS_ID: &str = "flow-tab-runs";
+pub const FLOW_TAB_SIMULATE_ID: &str = "flow-tab-simulate";
+pub const FLOW_SIMULATE_RUN_ID: &str = "flow-simulate-run";
+pub const FLOW_SIMULATE_PREVIOUS_ID: &str = "flow-simulate-previous";
+pub const FLOW_SIMULATE_NEXT_ID: &str = "flow-simulate-next";
+
+pub fn flow_outcome_id(node_id: &str, outcome: &str) -> SharedString {
+    SharedString::from(format!("flow-simulate-outcome-{node_id}-{outcome}"))
+}
+
+pub fn flow_simulation_step_id(index: usize) -> SharedString {
+    SharedString::from(format!("flow-simulate-step-{index}"))
+}
 pub const FLOW_RUNS_SELECTOR: &str = "flow-runs";
 pub const FLOW_RUNS_REFRESH_ID: &str = "flow-runs-refresh";
 pub const FLOW_RUNS_LIST_ID: &str = "flow-runs-list";
@@ -2811,6 +2823,10 @@ pub fn agent_run_console_tab_id(tab: ConsoleTab) -> SharedString {
     SharedString::from(format!("{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug()))
 }
 
+pub fn flow_run_step_id(node_id: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_RUN_STEP_PREFIX}{node_id}"))
+}
+
 pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedString {
     let slug = match decision {
         FlowDecision::Approve => "approve",
@@ -2821,6 +2837,8 @@ pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedStr
     SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
 }
 pub const AGENT_MODE_MAP_ID: &str = "agent-mode-map";
+pub const FLOW_RUN_STEP_PREFIX: &str = "flow-run-step-";
+pub const FLOW_RUN_ISOLATION_ID: &str = "flow-run-isolation";
 pub const AGENT_MODE_METRICS_ID: &str = "agent-mode-metrics";
 pub const AGENT_MAP_SELECTOR: &str = "agent-map";
 pub const AGENT_MAP_EMPTY_SELECTOR: &str = "agent-map-empty";

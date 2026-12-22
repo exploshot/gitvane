@@ -30,10 +30,11 @@ use crate::messages::{
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
-    AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest,
-    DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection,
-    SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, publish_notice, step_target,
+    AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionGate,
+    DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
+    FlowListing, FlowTab, IsolationFix, ManagedPage, Rect, ReplayOutcome, RepositoryChoice,
+    RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre,
+    metrics_view, publish_notice, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -172,6 +173,7 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         self.model.set_repositories(choices, active);
+        self.sync_preflight(cx);
         if self.repository.as_deref() != active {
             self.repository = active.map(Path::to_path_buf);
             self.task = None;
@@ -237,6 +239,18 @@ impl AgentsView {
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.runs_job_settling(job, tracking, work, |_| {}, apply, cx);
+    }
+
+    fn runs_job_settling<T: 'static>(
+        &mut self,
+        job: RunsJob,
+        tracking: JobTracking<T>,
+        work: RuntimeFuture<T>,
+        settle: impl FnOnce(&mut Self) + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if job.reload {
             self.reload.begin();
         }
@@ -256,6 +270,7 @@ impl AgentsView {
                 if job.pending {
                     view.model.set_pending(false);
                 }
+                settle(view);
                 if !job.flow && view.epoch != epoch {
                     return;
                 }
@@ -545,15 +560,26 @@ impl AgentsView {
         );
     }
 
+    fn pass_decision(&mut self, gate: DecisionGate, cx: &mut Context<Self>) {
+        match gate {
+            DecisionGate::Send(request) => self.decide(request, cx),
+            DecisionGate::Stale => self.warn(copy::FLOW_DECISION_STALE.to_owned(), cx),
+            DecisionGate::Ignored => {}
+        }
+    }
+
     fn decide(&mut self, request: DecisionRequest, cx: &mut Context<Self>) {
+        let decided = request.execution_id.clone();
         let work = self.backend.decide(request.execution_id, request.revision, request.decision);
-        self.runs_job(
+        self.runs_job_settling(
             RunsJob::new(
                 Some(copy::JOB_DECIDING_FLOW),
                 copy::AGENT_RUNS_FLOW_DECISION_FAILED,
                 copy::AGENT_RUNS_DECIDE_GROUP,
             ),
+            JobTracking::finished(),
             work,
+            move |view| view.model.settle_decision(&decided),
             |view, execution, _| view.model.apply_execution(execution),
             cx,
         );
@@ -669,6 +695,7 @@ impl AgentsView {
     pub fn prepare_run(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
         let prepared = self.model.prepare_run(draft);
         self.report_edit(prepared, cx);
+        self.sync_preflight(cx);
         if let Some(name) = self.model.held_run() {
             let summary = copy::flow_unsaved_blocks(name);
             self.warn(summary, cx);
@@ -688,6 +715,8 @@ impl AgentsView {
         }
         self.reload(cx);
         self.sync_setup(cx);
+        self.model.reset_preflight();
+        self.sync_preflight(cx);
         if self.runs.mode().needs_runs() && !self.runs.loaded() {
             self.reload_runs(cx);
         }
@@ -714,6 +743,9 @@ impl AgentsView {
             job,
             work,
             |view, listing, cx| {
+                if listing.opened.is_some() && view.model.holds_edits() {
+                    view.warn(copy::FLOW_CREATED_NOT_OPENED.to_owned(), cx);
+                }
                 if let Some(id) = view.model.apply(listing) {
                     view.open_flow(id, cx);
                 }
@@ -751,9 +783,56 @@ impl AgentsView {
             |view, record, cx| {
                 let reconciled = view.model.set_record(record);
                 view.report_edit(reconciled, cx);
+                view.sync_preflight(cx);
             },
             cx,
         );
+    }
+
+    fn sync_preflight(&mut self, cx: &mut Context<Self>) {
+        let Some((path, definition)) = self.model.preflight_request() else {
+            return;
+        };
+        let work = self.backend.isolation(path.clone(), definition);
+        let job = RunsJob::flow(
+            copy::JOB_CHECKING_ISOLATION,
+            copy::FLOW_ISOLATION_FAILED,
+            copy::FLOWS_START_GROUP,
+        )
+        .failing(|view| view.model.fail_preflight());
+        self.runs_job(
+            job,
+            work,
+            move |view, preflight, _| view.model.apply_preflight(&path, preflight),
+            cx,
+        );
+    }
+
+    fn fix_isolation(&mut self, fix: IsolationFix, cx: &mut Context<Self>) {
+        match fix {
+            IsolationFix::PrepareGuest => {
+                cx.emit(AgentSetupSettingsRequested(ManagedPage::GuestImage));
+            }
+            IsolationFix::EnableSandbox => {
+                let Some(path) = self.model.run().repository().map(Path::to_path_buf) else {
+                    return;
+                };
+                let work = self.backend.enable_os_sandbox(path);
+                self.runs_job(
+                    RunsJob::pending(
+                        copy::JOB_ENABLING_SANDBOX,
+                        copy::FLOW_SANDBOX_ENABLE_FAILED,
+                        copy::FLOWS_START_GROUP,
+                    ),
+                    work,
+                    |view, _, cx| {
+                        view.model.reset_preflight();
+                        view.sync_preflight(cx);
+                    },
+                    cx,
+                );
+            }
+        }
     }
 
     fn warn(&self, summary: String, cx: &mut Context<Self>) {
@@ -1039,6 +1118,14 @@ impl AgentsView {
                 ),
             },
             FlowAction::ShowRun(id) => self.model.show_run(&id),
+            FlowAction::FixIsolation(fix) => self.fix_isolation(fix, cx),
+            FlowAction::ChooseOutcome { node, outcome } => self.model.choose_outcome(node, outcome),
+            FlowAction::RunSimulation => self.edit(cx, FlowLibraryModel::run_simulation),
+            FlowAction::SimulationStep(position) => self.model.show_simulation_step(position),
+            FlowAction::DecideRun(shown) => {
+                let gate = self.model.request_decision(shown);
+                self.pass_decision(gate, cx);
+            }
             FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
             FlowAction::ToggleMore => self.model.toggle_more(),
             FlowAction::CloseMore => self.model.close_more(),
@@ -1054,15 +1141,9 @@ impl AgentsView {
                     self.refresh_runs(cx);
                 }
             }
-            FlowAction::Decide(decision) => {
-                if let Some(request) = self.model.request_decision(decision) {
-                    self.decide(request, cx);
-                }
-            }
             FlowAction::ConfirmDecision => {
-                if let Some(request) = self.model.confirm_decision() {
-                    self.decide(request, cx);
-                }
+                let gate = self.model.confirm_decision();
+                self.pass_decision(gate, cx);
             }
             FlowAction::DismissDecision => self.model.cancel_decision(),
             FlowAction::SelectExecution(id) => self.model.select_execution(&id),
@@ -1086,11 +1167,14 @@ impl AgentsView {
                 self.run(RunsJob::action(label, failure), work, cx);
             }
         }
+        self.sync_preflight(cx);
         cx.notify();
     }
 
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
-        let Some(count) = self.model.working().map(|definition| definition.nodes.len()) else {
+        let Some((count, read_only)) =
+            self.model.canvas().map(|canvas| (canvas.definition.nodes.len(), canvas.read_only))
+        else {
             return;
         };
         let mut picked = None;
@@ -1126,7 +1210,7 @@ impl AgentsView {
                 }
             }
             CanvasAction::Delete => {
-                if self.model.focused().is_none() {
+                if !read_only && self.model.focused().is_none() {
                     edit = self.model.delete_selected();
                 }
             }
@@ -1242,9 +1326,14 @@ impl Render for AgentsView {
             cx,
             |view, query| view.runs.set_log_filter(&query),
         );
-        if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
+        if let Some(view) = self.model.canvas() {
             let area = self.canvas_bounds.get();
-            self.canvas.settle(&record.summary.id, (area.width, area.height), definition);
+            self.canvas.settle(
+                view.key,
+                (area.width, area.height),
+                view.definition,
+                view.read_only,
+            );
         }
         let canvas_entity = cx.entity();
         let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {

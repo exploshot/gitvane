@@ -1,7 +1,8 @@
 import { GIT_CREDENTIAL_ATTRIBUTES_LANE, RUST_LANE } from './verify-lane-names.ts'
 
 const GIB = 1024 ** 3
-const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = GIB
+// Measured maximum RSS of one rustc is 2.15 GiB (NGG-4143 review), so a job is budgeted at 2 GiB.
+const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
@@ -10,7 +11,7 @@ const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = 0
 
-export type EngineCapacity = { cpu_count: number; memory_bytes: number; lease_slots: number }
+export type EngineCapacity = { cpu_count: number; memory_bytes: number; lease_slots: number; lease_memory_bytes?: number }
 export type GateSizing = { cargoJobs: number; laneConcurrency: number; cargoConcurrency: number }
 
 function positiveSafeInteger(value: unknown, name: string): number {
@@ -24,10 +25,15 @@ function leaseBudget(capacity: EngineCapacity): Pick<EngineCapacity, 'cpu_count'
   const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
   const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
   const slots = positiveSafeInteger(capacity.lease_slots, 'Broker engine slots')
-  return {
-    cpu_count: Math.floor(Math.max(1, cpus - ENGINE_CPU_HEADROOM) / slots),
-    memory_bytes: Math.floor((memory - ENGINE_MEMORY_HEADROOM_BYTES) / slots),
-  }
+  const leaseMemory = capacity.lease_memory_bytes === undefined
+    ? Math.floor((memory - ENGINE_MEMORY_HEADROOM_BYTES) / slots)
+    : positiveSafeInteger(capacity.lease_memory_bytes, 'Lease memory bytes')
+  return { cpu_count: Math.max(1, cpus - ENGINE_CPU_HEADROOM), memory_bytes: leaseMemory }
+}
+
+export function sizeTestWorkers(capacity: EngineCapacity): number {
+  const slots = positiveSafeInteger(capacity.lease_slots, 'Broker engine slots')
+  return Math.ceil(leaseBudget(capacity).cpu_count / slots)
 }
 
 function concurrentCargoLanes(laneNames: readonly string[], cargoLaneNames: ReadonlySet<string>): number {
@@ -64,30 +70,33 @@ export function sizeGate(
     const plannedProcesses = cargoProcesses(laneNames.slice(0, activeLanes), cargoLaneNames, extraCargoProcesses)
     const activeCargoLanes = concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)
     const nonCargoLanes = activeLanes - activeCargoLanes
-    const activeRustLanes = Math.min(plannedProcesses, availableCpus,
+    const maxRustLanes = Math.min(plannedProcesses, availableCpus,
       Math.floor((availableMemory - nonCargoLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES)
         / (VERIFY_LANE_PROCESS_RESERVE_BYTES + RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES)))
-    if (activeRustLanes < Math.max(1, activeCargoLanes)) continue
-    const memoryProcesses = nonCargoLanes + activeRustLanes
-    const memoryJobs = Math.floor((availableMemory - memoryProcesses * VERIFY_LANE_PROCESS_RESERVE_BYTES)
-      / (memoryProcesses * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
-    const cpuJobs = Math.floor(availableCpus / activeRustLanes)
-    const jobs = Math.min(requestedJobs, memoryJobs, cpuJobs)
-    if (jobs < 1) continue
-    if (cargoJobsOverride !== AUTO_SIZING && jobs < cargoJobsOverride) continue
-    if (lanesOverride !== AUTO_SIZING && activeLanes < requestedLanes) continue
-    if (jobs * memoryProcesses * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES
-      + memoryProcesses * VERIFY_LANE_PROCESS_RESERVE_BYTES > availableMemory) continue
-    const throughput = jobs * activeRustLanes
-    const bestThroughput = best === undefined ? 0 : best.cargoJobs * best.cargoConcurrency
-    const meetsJobFloor = jobs >= MIN_CARGO_JOBS_PER_LANE
-    const bestMeetsJobFloor = best !== undefined && best.cargoJobs >= MIN_CARGO_JOBS_PER_LANE
-    const preferred = meetsJobFloor !== bestMeetsJobFloor
-      ? meetsJobFloor
-      : throughput > bestThroughput
-        || (throughput === bestThroughput && best !== undefined && activeLanes > best.laneConcurrency)
-    if (preferred) {
-      best = { cargoJobs: jobs, laneConcurrency: activeLanes, cargoConcurrency: activeRustLanes }
+    for (let activeRustLanes = Math.max(1, activeCargoLanes); activeRustLanes <= maxRustLanes; activeRustLanes += 1) {
+      const memoryProcesses = nonCargoLanes + activeRustLanes
+      const memoryJobs = Math.floor((availableMemory - memoryProcesses * VERIFY_LANE_PROCESS_RESERVE_BYTES)
+        / (memoryProcesses * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
+      const cpuJobs = Math.floor(availableCpus / activeRustLanes)
+      const jobs = Math.min(requestedJobs, memoryJobs, cpuJobs)
+      if (jobs < 1) continue
+      if (cargoJobsOverride !== AUTO_SIZING && jobs < cargoJobsOverride) continue
+      if (lanesOverride !== AUTO_SIZING && activeLanes < requestedLanes) continue
+      if (jobs * memoryProcesses * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES
+        + memoryProcesses * VERIFY_LANE_PROCESS_RESERVE_BYTES > availableMemory) continue
+      const throughput = jobs * activeRustLanes
+      const bestThroughput = best === undefined ? 0 : best.cargoJobs * best.cargoConcurrency
+      const meetsJobFloor = jobs >= MIN_CARGO_JOBS_PER_LANE
+      const bestMeetsJobFloor = best !== undefined && best.cargoJobs >= MIN_CARGO_JOBS_PER_LANE
+      const preferred = meetsJobFloor !== bestMeetsJobFloor
+        ? meetsJobFloor
+        : throughput > bestThroughput
+          || (throughput === bestThroughput && best !== undefined
+            && (activeLanes > best.laneConcurrency
+              || (activeLanes === best.laneConcurrency && activeRustLanes > best.cargoConcurrency)))
+      if (preferred) {
+        best = { cargoJobs: jobs, laneConcurrency: activeLanes, cargoConcurrency: activeRustLanes }
+      }
     }
   }
   if (best === undefined) throw new Error('Engine CPU or memory budget cannot fit the requested verification lanes and jobs')

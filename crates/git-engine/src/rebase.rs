@@ -2871,7 +2871,34 @@ fn restore_original_checkout(
         return Ok(());
     }
     require_unlocked_index(source)?;
-    checkout_rebase_tree(source, &original, Some(&tree(head)?), true, false)
+    let head = tree(head)?;
+    require_no_staged_changes(source, &head, &original)?;
+    checkout_rebase_tree(source, &original, Some(&head), true, false)
+}
+
+fn require_no_staged_changes(
+    source: &Repository,
+    head: &git2::Tree<'_>,
+    original: &git2::Tree<'_>,
+) -> Result<(), Error> {
+    let failed = |error| rebase_git_error(REBASE_CHECKOUT_STEP, error);
+    let mut options = git2::DiffOptions::new();
+    options.include_typechange(true);
+    let diff =
+        source.diff_tree_to_tree(Some(head), Some(original), Some(&mut options)).map_err(failed)?;
+    let index = source.index().map_err(failed)?;
+    let mut unchanged = !index.has_conflicts();
+    for delta in diff.deltas() {
+        let files = [delta.old_file(), delta.new_file()];
+        let path = files[1]
+            .path()
+            .ok_or_else(|| rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL))?;
+        let staged = index.get_path(path, 0).map(|entry| (entry.id, entry.mode));
+        unchanged &= files
+            .iter()
+            .any(|file| staged == file.exists().then(|| (file.id(), u32::from(file.mode()))));
+    }
+    if unchanged { Ok(()) } else { Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL)) }
 }
 
 fn rollback_checkout_failure(

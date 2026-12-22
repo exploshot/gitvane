@@ -70,6 +70,7 @@ impl ToolCallPermit {
 pub enum CallAnswer {
     Approved(ToolCallPermit),
     Denied,
+    Unanswered,
     Pending,
 }
 
@@ -176,16 +177,20 @@ impl CallWait {
     pub async fn answer_within(&mut self, limit: Duration) -> Result<CallAnswer> {
         let limit = limit.min(self.ends.saturating_duration_since(Instant::now()));
         let answered = match tokio::time::timeout(limit, &mut self.answer).await {
-            Ok(answered) => answered.ok().flatten(),
+            Ok(answered) => answered.ok(),
             Err(_) if Instant::now() < self.ends && now_ms()? < self.deadline_ms => {
                 return Ok(CallAnswer::Pending);
             }
             Err(_) => {
                 self.answer.close();
-                self.answer.try_recv().ok().flatten()
+                self.answer.try_recv().ok()
             }
         };
-        Ok(answered.map_or(CallAnswer::Denied, CallAnswer::Approved))
+        Ok(match answered {
+            Some(Some(permit)) => CallAnswer::Approved(permit),
+            Some(None) => CallAnswer::Denied,
+            None => CallAnswer::Unanswered,
+        })
     }
 }
 

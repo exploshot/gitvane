@@ -48,6 +48,10 @@ pub const MCP_SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNKNOWN_TOOL: &str = "unknown_tool";
 const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
+const CALL_NOT_ANSWERED: &str = "tool call denied: nobody answered in time. \
+    Every further call of this tool in this run is denied at once.";
+const CALL_DENIED_BY_USER: &str = "tool call denied by the user. \
+    The same call with the same arguments is denied at once in this run.";
 const CALL_REJECTED: &str = "tool result rejected";
 const TOOL_CALL_METHOD: &str = "tools/call";
 const BATCH_REFUSED: &str = "batch_refused";
@@ -444,12 +448,36 @@ pub struct GitVaneToolServer<A, E, U> {
     authenticator: RelayAuthenticator,
 }
 
+#[derive(Default)]
+struct AskedCalls {
+    used_once: Vec<GitVaneTool>,
+    unanswered: Vec<GitVaneTool>,
+    denied: Vec<ToolCallInput>,
+}
+
+impl AskedCalls {
+    fn refusal(&self, grant: &RunToolGrant, input: &ToolCallInput) -> Option<&'static str> {
+        if self.unanswered.contains(&input.tool()) {
+            Some(CALL_NOT_ANSWERED)
+        } else if self.denied.contains(input) {
+            Some(CALL_DENIED_BY_USER)
+        } else {
+            (!grant.may_ask_for(&self.used_once, input.tool())).then_some(CALL_DENIED)
+        }
+    }
+}
+
+enum UserDecision {
+    Permitted(ToolCallPermit),
+    Refused(&'static str),
+}
+
 struct RunHandler<A, E, U> {
     authority: Arc<A>,
     executor: Arc<E>,
     audit: Arc<U>,
     waiting: Arc<WaitingToolCalls>,
-    used_once: Mutex<Vec<GitVaneTool>>,
+    asked: Mutex<AskedCalls>,
     grant: RunToolGrant,
     fence: RepositoryLeaseFence,
     sequence: AtomicU64,
@@ -527,7 +555,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
             executor: Arc::clone(&self.executor),
             audit: Arc::clone(&self.audit),
             waiting: Arc::clone(&self.waiting),
-            used_once: Mutex::default(),
+            asked: Mutex::default(),
             grant,
             fence,
             sequence: AtomicU64::new(0),
@@ -911,34 +939,44 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
     }
 
     async fn may_ask_for(&self, tool: GitVaneTool) -> bool {
-        self.grant.may_ask_for(&self.used_once.lock().await, tool)
+        self.grant.may_ask_for(&self.asked.lock().await.used_once, tool)
     }
 
-    async fn ask_user(
-        &self,
-        input: &ToolCallInput,
-        sequence: u64,
-    ) -> Result<Option<ToolCallPermit>> {
+    async fn refusal(&self, input: &ToolCallInput) -> Option<&'static str> {
+        self.asked.lock().await.refusal(&self.grant, input)
+    }
+
+    async fn ask_user(&self, input: &ToolCallInput, sequence: u64) -> Result<UserDecision> {
         let tool = input.tool();
-        if !self.may_ask_for(tool).await {
-            return Ok(None);
+        if let Some(reason) = self.refusal(input).await {
+            return Ok(UserDecision::Refused(reason));
         }
         let mut wait = self.waiting.register(&self.grant, sequence, input)?;
         loop {
             match wait.answer_within(WAIT_CHECK_INTERVAL).await? {
                 CallAnswer::Approved(permit) => {
-                    let mut used_once = self.used_once.lock().await;
-                    let allowed = self.grant.may_ask_for(&used_once, tool);
-                    if allowed {
-                        used_once.push(tool);
+                    let mut asked = self.asked.lock().await;
+                    if !self.grant.may_ask_for(&asked.used_once, tool) {
+                        return Ok(UserDecision::Refused(CALL_DENIED));
                     }
-                    return Ok(allowed.then_some(permit));
+                    asked.used_once.push(tool);
+                    return Ok(UserDecision::Permitted(permit));
                 }
-                CallAnswer::Denied => return Ok(None),
+                CallAnswer::Denied => {
+                    self.asked.lock().await.denied.push(input.clone());
+                    return Ok(UserDecision::Refused(CALL_DENIED_BY_USER));
+                }
+                CallAnswer::Unanswered => {
+                    self.asked.lock().await.unanswered.push(tool);
+                    return Ok(UserDecision::Refused(CALL_NOT_ANSWERED));
+                }
                 CallAnswer::Pending => {}
             }
             if self.decide(tool).await? != NEEDS_USER_APPROVAL {
-                return Ok(None);
+                return Ok(UserDecision::Refused(CALL_DENIED));
+            }
+            if let Some(reason) = self.refusal(input).await {
+                return Ok(UserDecision::Refused(reason));
             }
         }
     }
@@ -995,12 +1033,16 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             };
             let input = tool.map(|_| tool_call_input(&request));
             let mut permit = None;
+            let mut refusal = CALL_DENIED;
             if decision == NEEDS_USER_APPROVAL
                 && let Some(Ok(input)) = &input
             {
-                permit = self.ask_user(input, sequence).await?;
-                if permit.is_some() {
-                    decision = ToolDecision::Allowed;
+                match self.ask_user(input, sequence).await? {
+                    UserDecision::Permitted(once) => {
+                        permit = Some(once);
+                        decision = ToolDecision::Allowed;
+                    }
+                    UserDecision::Refused(reason) => refusal = reason,
                 }
             }
             failed_decision = decision;
@@ -1083,7 +1125,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                     }
                 }
             } else {
-                CallToolResult::error(vec![ContentBlock::text(CALL_DENIED)])
+                CallToolResult::error(vec![ContentBlock::text(refusal)])
             };
             Ok((decision, result))
         }

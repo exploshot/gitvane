@@ -169,7 +169,9 @@ async fn permit(grant: &RunToolGrant, input: &ToolCallInput) -> ToolCallPermit {
     waiting.answer(&ToolCallAnswer { call_id, argument_sha256, approve: true }).unwrap();
     match wait.answer_within(NORMAL_DEADLINE).await.unwrap() {
         CallAnswer::Approved(permit) => permit,
-        CallAnswer::Denied | CallAnswer::Pending => panic!("the call was not approved"),
+        CallAnswer::Denied | CallAnswer::Unanswered | CallAnswer::Pending => {
+            panic!("the call was not approved")
+        }
     }
 }
 

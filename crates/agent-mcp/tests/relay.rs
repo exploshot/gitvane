@@ -265,10 +265,20 @@ impl AskingRun {
         self.guest.send(wire(messages)).await.unwrap();
     }
 
-    async fn call(&self, id: u64, path: &str) -> WaitingToolCall {
+    async fn request(&self, id: u64, path: &str) {
         self.send(&[json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
             "params":{"name":"commit_diff","arguments":{"path":path}}})])
             .await;
+    }
+
+    async fn refused_at_once(&self, id: u64, path: &str) -> bool {
+        let started = tokio::time::Instant::now();
+        self.request(id, path).await;
+        self.is_error(id).await && started.elapsed() < Duration::from_secs(1)
+    }
+
+    async fn call(&self, id: u64, path: &str) -> WaitingToolCall {
+        self.request(id, path).await;
         for _ in 0..CHECKS {
             if let Some(call) = self.waiting.list().unwrap().pop() {
                 return call;
@@ -325,6 +335,7 @@ async fn an_approved_call_runs_once_and_other_arguments_wait_again() {
     assert_ne!(second.argument_sha256, first.argument_sha256);
     run.waiting.answer(&ToolCallAnswer { approve: false, ..approval(&second) }).unwrap();
     assert!(run.is_error(3).await);
+    assert!(run.refused_at_once(5, "second.txt").await);
     let same = run.call(4, "first.txt").await;
     assert_eq!(same.argument_sha256, first.argument_sha256);
     assert_ne!(same.call_id, first.call_id);
@@ -341,6 +352,7 @@ async fn a_call_without_an_answer_is_denied_when_its_time_runs_out() {
     assert!(waited >= TOOL_CALL_WAIT && waited < AGENT_CLI_TOOL_TIMEOUT, "{waited:?}");
     let denied = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
     assert_eq!(run.last_decision().await, denied);
+    assert!(run.refused_at_once(3, "second.txt").await);
     no_longer_waits(run.waiting.answer(&approval(&call)));
     assert!(run.executor.0.lock().await.is_empty());
 }

@@ -7,7 +7,7 @@ use shared_types::{
         MultiplanAskRequest, MultiplanDependencyKind, MultiplanPr, MultiplanPrSource,
         MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionState,
         MultiplanQuestionTransitionRequest, MultiplanRepositoryState, MultiplanSnapshot,
-        MultiplanVerifyLocation, MultiplanVerifyOutcome,
+        MultiplanStep, MultiplanVerifyLocation, MultiplanVerifyOutcome,
     },
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
@@ -103,9 +103,9 @@ pub struct MultiplanRepositoryNotice {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanVerifyCheckView {
+pub struct MultiplanCheckView {
     pub label: String,
-    pub location: PillView,
+    pub location: Option<PillView>,
     pub outcome: PillView,
     pub evidence: Option<String>,
 }
@@ -126,7 +126,8 @@ pub struct MultiplanPanelView {
     pub branch: Option<String>,
     pub read: PillView,
     pub repository: Option<MultiplanRepositoryNotice>,
-    pub checks: Vec<MultiplanVerifyCheckView>,
+    pub steps: Vec<MultiplanCheckView>,
+    pub checks: Vec<MultiplanCheckView>,
     pub open: Vec<MultiplanQuestionView>,
     pub answered: Vec<MultiplanQuestionView>,
     pub suggested: Vec<MultiplanQuestionView>,
@@ -195,6 +196,20 @@ fn outcome_pill(outcome: MultiplanVerifyOutcome) -> PillView {
         MultiplanVerifyOutcome::Failed => (copy::MULTIPLAN_OUTCOME_FAILED, BadgeTone::Danger),
     };
     PillView::new(label, tone)
+}
+
+fn step_view(step: &MultiplanStep) -> MultiplanCheckView {
+    let outcome = if step.done {
+        PillView::new(copy::MULTIPLAN_STEP_DONE, BadgeTone::Success)
+    } else {
+        PillView::new(copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral)
+    };
+    MultiplanCheckView {
+        label: step.label.clone(),
+        location: None,
+        outcome,
+        evidence: step.evidence.clone(),
+    }
 }
 
 fn state_pill(state: MultiplanQuestionState) -> PillView {
@@ -311,12 +326,16 @@ impl MultiplanTab {
             },
             read: read_pill(snapshot, pr),
             repository,
+            steps: pr.steps.iter().map(step_view).collect(),
             checks: pr
                 .verify_checks
                 .iter()
-                .map(|check| MultiplanVerifyCheckView {
+                .map(|check| MultiplanCheckView {
                     label: check.label.clone(),
-                    location: PillView::new(location_label(check.where_to_run), BadgeTone::Neutral),
+                    location: Some(PillView::new(
+                        location_label(check.where_to_run),
+                        BadgeTone::Neutral,
+                    )),
                     outcome: outcome_pill(check.outcome),
                     evidence: check.evidence.clone(),
                 })

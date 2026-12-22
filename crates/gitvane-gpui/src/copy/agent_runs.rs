@@ -234,8 +234,6 @@ pub const AGENT_RUNS_LOG_NO_MATCHES: &str = "No lines match the filter.";
 pub const AGENT_RUNS_OPEN_WORKTREE: &str = "Open worktree";
 pub const AGENT_RUN_FACT_ID: &str = "Run id";
 pub const AGENT_RUN_FACT_CONFLICT: &str = "Repository busy with";
-pub const AGENT_RUN_FACT_CURRENT_STEP: &str = "Current step";
-pub const AGENT_RUN_FACT_LATEST_LOADED_STEP: &str = "Latest loaded step";
 pub const AGENT_RUN_USER_LAYER_DISCLAIMER: &str =
     "User built or modified guest images are unsupported and unverified.";
 pub const AGENT_RUN_CONTROL_PUBLISH: &str = "Open local pull request";

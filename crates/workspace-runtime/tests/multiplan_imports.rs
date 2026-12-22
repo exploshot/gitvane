@@ -5,6 +5,9 @@ use store::{
 };
 use workspace_runtime::multiplan_actions::{create, list};
 use workspace_runtime::multiplan_imports::{create_from_stack, nearby};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 #[tokio::test]
 async fn missing_stack_path_does_not_create_a_multiplan() {
@@ -712,4 +715,112 @@ async fn current_analysis_invalidates_on_head_change_and_restores_ci_on_next_rea
             .await
             .expect("second read");
     assert_eq!(ci_of(&second), MultiplanCiStatus::Green);
+}
+
+#[tokio::test]
+async fn provider_pr_starts_only_on_the_derived_target_branch() {
+    use shared_errors::{Error, MultiplanRejection};
+    use shared_types::multiplan::MultiplanAnswerRequest;
+    use workspace_runtime::multiplan::{
+        approve, build_target_branch, rejected, start_approved_build,
+    };
+    let (_directory, store, repository, provider_repository) =
+        cached_provider_fixture(Some("success"), true).await;
+    let path = repository.canonical_git_dir.as_str().to_owned();
+    let git = git2::Repository::open(&path).expect("open");
+    let tree = git.treebuilder(None).expect("builder").write().expect("tree");
+    let tree = git.find_tree(tree).expect("find tree");
+    let author = git2::Signature::now("Author", "author@example.com").expect("signature");
+    let head = git
+        .commit(Some("refs/heads/parent"), &author, &author, "parent", &tree, &[])
+        .expect("commit");
+    let cached = store
+        .find_pull_request_by_provider_repository_and_number(provider_repository.id, 1)
+        .await
+        .expect("cached PR lookup")
+        .expect("cached PR");
+    store
+        .upsert_pull_request(store::PullRequestRecord {
+            fetched_at: cached.fetched_at + 10,
+            head_oid: CommitOid::parse(&head.to_string()).expect("oid"),
+            facts: store::PullRequestFacts {
+                head_ref_name: Some("parent".to_owned()),
+                ..cached.facts.clone()
+            },
+            ..cached
+        })
+        .await
+        .expect("head branch");
+    store
+        .upsert_worktree(store::WorktreeRecord {
+            id: RecordId::generate().expect("worktree id"),
+            repository_id: repository.id.clone(),
+            last_known_path: LocalDirectoryPath::parse(&path).expect("worktree path"),
+            last_seen_at: 1,
+            presence: store::WorktreePresence::Present,
+        })
+        .await
+        .expect("worktree");
+    let added = add_cached_provider(&store).await;
+    let multiplan_id = added.snapshot.multiplan.id.clone();
+    let pr_id = added.snapshot.prs[0].id.clone();
+    let question = added
+        .snapshot
+        .questions
+        .iter()
+        .find(|question| question.pr_id.as_deref() == Some(pr_id.as_str()))
+        .expect("scope question");
+    workspace_runtime::multiplan_questions::answer_question(
+        &store,
+        MultiplanAnswerRequest {
+            multiplan_id: multiplan_id.clone(),
+            pr_id: Some(pr_id.clone()),
+            question_id: question.id.clone(),
+            option_id: question.options[0].id.clone(),
+            note: None,
+            expected_revision: added.snapshot.multiplan.revision,
+            expected_question_hash: question.content_hash.clone(),
+        },
+        "reviewer",
+        3,
+    )
+    .expect("answer");
+    let current =
+        workspace_runtime::multiplan_imports::current_analysis(&store, &multiplan_id, None)
+            .await
+            .expect("analysis");
+    let pr = current.snapshot.prs.iter().find(|entry| entry.id == pr_id).expect("provider PR");
+    approve(&store, &multiplan_id, &pr.key, current.snapshot.multiplan.revision, &pr.content_hash)
+        .expect("approve");
+    let target = build_target_branch(&store, &multiplan_id, &pr.key).await.expect("derived target");
+    assert_eq!(target, "refs/heads/parent");
+    let scope = RepositoryScope::default();
+    let directory = std::path::Path::new(&path);
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(directory).expect("identity"),
+            directory,
+            GrantSource::HostConfiguration,
+        )
+        .expect("grant");
+    let store = std::sync::Arc::new(store);
+    for (expected, rejection) in [
+        ("refs/heads/main", MultiplanRejection::ApprovalRequired),
+        (target.as_str(), MultiplanRejection::BuildBlocked),
+    ] {
+        let outcome = start_approved_build(
+            std::sync::Arc::clone(&store),
+            &scope,
+            |_| Err(rejected(MultiplanRejection::BuildBlocked)),
+            &multiplan_id,
+            &pr.key,
+            &pr.repository_id,
+            Some(expected),
+        )
+        .await;
+        assert!(
+            matches!(outcome, Err(Error::Multiplan { reason }) if reason == rejection),
+            "{expected}"
+        );
+    }
 }

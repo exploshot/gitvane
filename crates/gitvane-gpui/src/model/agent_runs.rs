@@ -1026,17 +1026,6 @@ impl AgentRunsModel {
         })
     }
 
-    fn current_step(&self) -> Option<(&'static str, String)> {
-        let detail = self.selected_detail()?;
-        let step = detail.steps.iter().rev().find(|step| step.state == RunStepState::Started)?;
-        let label = if detail.next_step_sequence.is_some() {
-            copy::AGENT_RUN_FACT_LATEST_LOADED_STEP
-        } else {
-            copy::AGENT_RUN_FACT_CURRENT_STEP
-        };
-        Some((label, step_kind_label(step.kind).to_owned()))
-    }
-
     pub fn group_count(&self, group: RunGroup) -> usize {
         self.runs.iter().filter(|run| RunGroup::of(run.state) == group).count()
     }
@@ -1246,13 +1235,7 @@ impl AgentRunsModel {
             .selected_detail()
             .and_then(|detail| detail.repository_conflict_run_id)
             .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
-        [id, kind, repository]
-            .into_iter()
-            .chain(flow)
-            .chain(conflict)
-            .chain(self.current_step())
-            .chain(trailing)
-            .collect()
+        [id, kind, repository].into_iter().chain(flow).chain(conflict).chain(trailing).collect()
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {

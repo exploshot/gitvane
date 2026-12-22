@@ -224,6 +224,7 @@ pub struct MultiplanGraphView {
     opacity: Vec<f32>,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
+    pub cycle: Vec<[(String, String); 2]>,
 }
 
 #[derive(Debug, Clone)]
@@ -498,6 +499,7 @@ impl MultiplanGraphView {
             opacity: blend.opacity,
             path_line: self.path_line.clone(),
             cycle_line: self.cycle_line.clone(),
+            cycle: self.cycle.clone(),
         }
     }
 
@@ -603,32 +605,29 @@ impl MultiplanGraphView {
                 ))
             })
             .transpose()?;
-        let cycle_line = graph
+        let cycle = graph
             .blocking_cycle
-            .as_ref()
-            .map(|cycle| {
-                let edges = cycle
-                    .edge_ids
+            .iter()
+            .flat_map(|cycle| &cycle.edge_ids)
+            .map(|id| {
+                let edge = graph
+                    .blocking_edges
                     .iter()
-                    .map(|id| {
-                        let edge = graph
-                            .blocking_edges
-                            .iter()
-                            .find(|edge| &edge.id == id)
-                            .ok_or_else(|| missing_edge(id))?;
-                        Ok(format!(
-                            "{}{}{}",
-                            key_of(&edge.from_pr_id)?,
-                            copy::SPACED_ARROW,
-                            key_of(&edge.to_pr_id)?
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
+                    .find(|edge| &edge.id == id)
+                    .ok_or_else(|| missing_edge(id))?;
+                let end = |pr: &String| Ok::<_, Error>((pr.clone(), key_of(pr)?));
+                Ok([end(&edge.from_pr_id)?, end(&edge.to_pr_id)?])
             })
-            .transpose()?;
+            .collect::<Result<Vec<_>>>()?;
+        let cycle_line = graph.blocking_cycle.is_some().then(|| {
+            let edges: Vec<_> = cycle
+                .iter()
+                .map(|[from, to]| format!("{}{}{}", from.1, copy::SPACED_ARROW, to.1))
+                .collect();
+            copy::multiplan_cycle(&edges.join(", "))
+        });
         let opacity = vec![1.0; nodes.len()];
-        Ok(Self { nodes, scene, opacity, path_line, cycle_line })
+        Ok(Self { nodes, scene, opacity, path_line, cycle_line, cycle })
     }
 }
 
@@ -753,6 +752,7 @@ pub struct MultiplanTab {
     analysis: Option<MultiplanAnalysisView>,
     pub(super) snapshot: Option<MultiplanSnapshot>,
     pub(super) approval_pr: Option<String>,
+    derived_target: Option<(String, String)>,
     confirmed: bool,
     open_pr_armed: bool,
     pub(super) busy: bool,
@@ -797,6 +797,7 @@ impl Default for MultiplanTab {
             analysis: None,
             snapshot: None,
             approval_pr: None,
+            derived_target: None,
             confirmed: false,
             open_pr_armed: false,
             busy: false,
@@ -1419,9 +1420,25 @@ impl MultiplanTab {
 
     fn show_approval_pr(&mut self, id: Option<String>) -> Result<()> {
         self.approval_pr = id;
+        self.derived_target = None;
         self.confirmed = false;
         self.open_pr_armed = false;
         self.reset_panel();
+        self.rebuild_approval()
+    }
+
+    pub fn provider_target_query(&self) -> Option<(String, String)> {
+        let snapshot = self.snapshot.as_ref()?;
+        let pr = snapshot.prs.iter().find(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
+        matches!(pr.source, MultiplanPrSource::Provider { .. })
+            .then(|| (snapshot.multiplan.id.clone(), pr.key.clone()))
+    }
+
+    pub fn apply_target(&mut self, pr_key: String, branch: String) -> Result<()> {
+        if !self.provider_target_query().is_some_and(|(_, current)| current == pr_key) {
+            return Ok(());
+        }
+        self.derived_target = Some((pr_key, branch));
         self.rebuild_approval()
     }
 
@@ -1470,6 +1487,7 @@ impl MultiplanTab {
                     self.confirmed,
                     self.open_pr_armed,
                     self.busy,
+                    self.derived_target.as_ref(),
                 )
             })
             .transpose()?;

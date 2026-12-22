@@ -195,7 +195,11 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn bus_snapshot(&self, run_id: AgentRunId) -> RuntimeFuture<Option<RunBusSnapshot>> {
+    pub fn bus_snapshot(
+        &self,
+        run_id: AgentRunId,
+        extra_held_pages: usize,
+    ) -> RuntimeFuture<Option<RunBusSnapshot>> {
         self.with_services(move |services| async move {
             let Some(bus) = services.bus().cloned() else {
                 return Ok(None);
@@ -205,16 +209,27 @@ impl AgentRunBackend {
                 mailboxes.iter().map(|mailbox| mailbox.principal_id.clone()).collect();
             let conversation = bus.gui_run_conversation(run_id, &principals).await?;
             let mut held = Vec::new();
+            let mut more_held = false;
             for mailbox in mailboxes.iter().filter(|mailbox| mailbox.mode == MailboxMode::Hold) {
-                let request = BusPageRequest {
-                    recipient: mailbox.principal_id.clone(),
-                    after_seq: 0,
-                    limit: BUS_MAX_PAGE,
-                };
-                let page = services.held_run_bus_page(&bus, run_id, request).await?;
-                held.push((mailbox.principal_id.clone(), page.rows));
+                let mut rows = Vec::new();
+                let mut after_seq = 0;
+                for loaded in 0..=extra_held_pages {
+                    let request = BusPageRequest {
+                        recipient: mailbox.principal_id.clone(),
+                        after_seq,
+                        limit: BUS_MAX_PAGE,
+                    };
+                    let page = services.held_run_bus_page(&bus, run_id, request).await?;
+                    rows.extend(page.rows);
+                    after_seq = page.next_seq;
+                    if !page.has_more {
+                        break;
+                    }
+                    more_held |= loaded == extra_held_pages;
+                }
+                held.push((mailbox.principal_id.clone(), rows));
             }
-            Ok(Some(RunBusSnapshot { mailboxes, conversation, held }))
+            Ok(Some(RunBusSnapshot { mailboxes, conversation, held, more_held }))
         })
     }
 

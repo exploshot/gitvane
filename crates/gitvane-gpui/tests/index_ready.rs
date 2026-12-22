@@ -9,7 +9,7 @@ use gitvane_gpui::runtime::index_ready::{
     INDEX_READ_INTERVAL, INDEX_RETRY_INTERVAL, INDEX_WAIT_LIMIT, read_indexed, subscribed,
 };
 use shared_errors::Error;
-use shared_types::repository_insights::OwnershipGaps;
+use shared_types::repository_insights::{OwnershipGapUnavailability, OwnershipGaps};
 use tokio::sync::watch;
 
 const REPOSITORY: &str = "/own";
@@ -206,7 +206,9 @@ async fn remote_wait_with_receiver_retries_and_completes_without_events() {
             let gaps = match reads.get() {
                 1 => OwnershipGaps::SnapshotReplaced,
                 2 => OwnershipGaps::IndexBuilding,
-                _ => OwnershipGaps::Unavailable { reason: "finished".to_owned() },
+                _ => OwnershipGaps::Unavailable {
+                    reason: OwnershipGapUnavailability::Limited("finished".to_owned()),
+                },
             };
             let wire = serde_json::to_vec(&gaps).expect("serialize remote ownership");
             ready(Ok(serde_json::from_slice::<OwnershipGaps>(&wire).expect("remote result")))
@@ -216,7 +218,12 @@ async fn remote_wait_with_receiver_retries_and_completes_without_events() {
     )
     .await
     .expect("remote ownership completes");
-    assert_eq!(outcome, OwnershipGaps::Unavailable { reason: "finished".to_owned() });
+    assert_eq!(
+        outcome,
+        OwnershipGaps::Unavailable {
+            reason: OwnershipGapUnavailability::Limited("finished".to_owned())
+        }
+    );
     assert_eq!(reads.get(), 3);
     assert_eq!(started.elapsed(), INDEX_RETRY_INTERVAL * 2);
 }
@@ -262,7 +269,9 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
             || {
                 reads.set(reads.get() + 1);
                 ready(if available.get() {
-                    Ok(OwnershipGaps::Unavailable { reason: "finished".to_owned() })
+                    Ok(OwnershipGaps::Unavailable {
+                        reason: OwnershipGapUnavailability::Limited("finished".to_owned()),
+                    })
                 } else {
                     refused.clone()
                 })
@@ -308,7 +317,7 @@ async fn refused_admission_ends_when_progress_closes() {
 
 #[tokio::test(start_paused = true)]
 async fn remote_refused_admission_retries_without_progress_until_timeout() {
-    let (_progress, receiver) = watch::channel(None);
+    let (_progress, receiver) = watch::channel(HashMap::new());
     let reads = Cell::new(0);
     let started = tokio::time::Instant::now();
     let reading = read_indexed(

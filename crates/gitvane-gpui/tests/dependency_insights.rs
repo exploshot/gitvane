@@ -585,6 +585,7 @@ fn two_parent_versions_give_one_reason_why_a_dependency_is_here() {
                 added: Vec::new(),
                 removed: Vec::new(),
                 incomparable: Vec::new(),
+                incomplete: None,
             },
             corpus: AdvisoryCorpusStatus {
                 provenance: AdvisoryProvenance::default(),

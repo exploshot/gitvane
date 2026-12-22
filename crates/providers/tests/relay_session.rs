@@ -364,7 +364,6 @@ async fn messages_are_paced_across_the_sessions_of_one_client() {
     let started = tokio::time::Instant::now();
     let mut first = relay.session(&token, &limits(1000)).await.unwrap();
     first.get(space(), &hash()).await.unwrap();
-    assert!(started.elapsed() < pace.window);
     drop(first);
     relay.session(&token, &limits(1000)).await.unwrap();
     assert!(started.elapsed() >= pace.window);

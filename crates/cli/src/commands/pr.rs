@@ -1362,7 +1362,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
 }
 
 fn open_browser_url(url: &str) -> Result<(), Failure> {
-    shared_types::browser::open(url)
+    gitvane_core::browser::open(url)
         .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into())
 }
 

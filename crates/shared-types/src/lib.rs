@@ -1964,4 +1964,3 @@ pub use repository_provider_link::{
     ReverseRepositoryLinkResolution, ReviewTabRepositoryResolution, StaleRemoteUrl,
     UnrecognizedRemote,
 };
-pub mod browser;

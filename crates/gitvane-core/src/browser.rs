@@ -8,22 +8,48 @@ const STARTUP_POLL: Duration = Duration::from_millis(10);
 const OPEN_FAILED: &str = "the system browser could not be opened";
 
 pub fn open(url: &str) -> Result<()> {
-    launch(open::commands(url))
+    let parsed =
+        url::Url::parse(url).map_err(|error| Error::Validation { reason: error.to_string() })?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(Error::Validation { reason: OPEN_FAILED.to_owned() });
+    }
+    let commands = match std::env::var_os("BROWSER") {
+        Some(browser) => {
+            let mut command = Command::new(browser);
+            command.arg(url);
+            vec![command]
+        }
+        None => open::commands(url),
+    };
+    launch(commands)
+}
+
+enum LaunchFailure {
+    Spawn(Error),
+    Exit(Error),
 }
 
 pub fn launch(commands: impl IntoIterator<Item = Command>) -> Result<()> {
-    let mut failure = Error::Ipc { detail: OPEN_FAILED.to_owned() };
+    let mut failure = LaunchFailure::Spawn(Error::Ipc { detail: OPEN_FAILED.to_owned() });
     for mut command in commands {
         match launch_command(&mut command) {
             Ok(()) => return Ok(()),
-            Err(error) => failure = error,
+            Err(error) => {
+                failure = match failure {
+                    LaunchFailure::Exit(_) => failure,
+                    LaunchFailure::Spawn(_) => error,
+                }
+            }
         }
     }
-    Err(failure)
+    match failure {
+        LaunchFailure::Spawn(error) | LaunchFailure::Exit(error) => Err(error),
+    }
 }
 
-fn launch_command(command: &mut Command) -> Result<()> {
-    let failed = |error| Error::Ipc { detail: format!("{OPEN_FAILED}: {error}") };
+fn launch_command(command: &mut Command) -> std::result::Result<(), LaunchFailure> {
+    let failed =
+        |error| LaunchFailure::Spawn(Error::Ipc { detail: format!("{OPEN_FAILED}: {error}") });
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -43,7 +69,9 @@ fn launch_command(command: &mut Command) -> Result<()> {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(status)) => {
-                return Err(Error::Ipc { detail: format!("{OPEN_FAILED}: {status}") });
+                return Err(LaunchFailure::Exit(Error::Ipc {
+                    detail: format!("{OPEN_FAILED}: {status}"),
+                }));
             }
             Err(error) => break Err(failed(error)),
             Ok(None) => {}
@@ -54,6 +82,8 @@ fn launch_command(command: &mut Command) -> Result<()> {
         }
         std::thread::sleep(remaining.min(STARTUP_POLL));
     };
-    sender.send(child).map_err(|error| Error::Ipc { detail: error.to_string() })?;
+    sender
+        .send(child)
+        .map_err(|error| LaunchFailure::Spawn(Error::Ipc { detail: error.to_string() }))?;
     result
 }

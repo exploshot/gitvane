@@ -65,8 +65,6 @@ const BROWSE_ACCOUNT_ID: &str = "00000000000000000000000000000042";
 const LAUNCHER_WAIT: Duration = Duration::from_secs(5);
 const LAUNCHER_POLL: Duration = Duration::from_millis(10);
 const LAUNCHER_PROBE_ENV: &str = "GV_LAUNCHER_PROBE";
-const LONG_LAUNCHER_RUN: u64 = 5;
-const MAX_LAUNCH_TIME: Duration = Duration::from_secs(2);
 const FIXTURE_TOKEN_ENV: &str = "GV_PR_FIXTURE_TOKEN";
 const FIXTURE_TOKEN: &str = "fixture-token";
 const FIXTURE_SERVER_WAIT: Duration = Duration::from_secs(10);
@@ -432,15 +430,6 @@ fn assert_captured_url(path: &Path, expected: &str) {
     }
 }
 
-fn open_browser_url_with_launcher(
-    url: &str,
-    launcher: &str,
-) -> Result<(), gitvane_cli::reply::Failure> {
-    let mut command = std::process::Command::new(launcher);
-    command.arg(url);
-    shared_types::browser::launch([command]).map_err(Into::into)
-}
-
 fn launcher_script(path: &Path, body: &str) {
     use std::os::unix::fs::OpenOptionsExt;
     let mut file = std::fs::OpenOptions::new()
@@ -659,22 +648,17 @@ fn register_provider_fixture(sql: &store::SqlStore, fixture: &ProviderFixture) -
 }
 
 fn executable_browser_launcher(directory: &Path) -> std::path::PathBuf {
-    let (launcher, capture) = browser_launcher(directory);
-    let system_name = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::os::unix::fs::symlink(launcher, directory.join(system_name)).expect("system launcher");
+    let (_, capture) = browser_launcher(directory);
     capture
 }
 
 fn controlled_json_command(data_dir: &Path, args: &[&str], launcher_dir: &Path) -> (i32, Value) {
-    let mut paths = vec![launcher_dir.to_path_buf()];
-    paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("PATH")));
-    let path = std::env::join_paths(paths).expect("launcher PATH");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(args)
         .arg("--json")
         .env("GITVANE_DATA_DIR", data_dir)
         .env(FIXTURE_TOKEN_ENV, FIXTURE_TOKEN)
-        .env("PATH", path)
+        .env("BROWSER", launcher_dir.join("browser"))
         .env("NO_PROXY", FIXTURE_NO_PROXY)
         .env("no_proxy", FIXTURE_NO_PROXY)
         .output()
@@ -923,24 +907,6 @@ fn pr_start_refuses_stale_remote_and_disconnected_account() {
 }
 
 #[test]
-fn browser_launcher_receives_core_generated_url_and_reports_spawn_failure() {
-    let directory = tempfile::tempdir().expect("directory");
-    let (launcher, capture) = browser_launcher(directory.path());
-    let api = InstanceOrigin::parse("https://api.github.com").expect("api origin");
-    let web = InstanceOrigin::parse("https://github.com").expect("web origin");
-    let instance = ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api, web);
-    let locator = RepositoryLocator::parse("owner/repo").expect("locator");
-    let url = gitvane_core::provider_commands::change_request_browser_url(&instance, &locator, 17)
-        .expect("validated URL");
-    open_browser_url_with_launcher(&url, launcher.to_str().expect("launcher path"))
-        .expect("browser launched");
-    assert_captured_url(&capture, &url);
-    let failure = open_browser_url_with_launcher(&url, "/nonexistent/gitvane-browser")
-        .expect_err("missing browser must fail");
-    assert_eq!(failure.code(), "ipc");
-}
-
-#[test]
 fn gv_pr_browse_success_dispatches_to_provider_and_browser() {
     let provider = ProviderFixture::start();
     let directory = tempfile::tempdir().expect("directory");
@@ -1079,33 +1045,6 @@ fn gv_pr_start_rejects_token_flags_for_oauth_profiles() {
         assert!(reply["message"].as_str().expect("message").contains("OAuth"));
         assert!(!capture.exists());
     }
-}
-
-#[test]
-fn browser_launcher_reports_immediate_nonzero_exit() {
-    let directory = tempfile::tempdir().expect("directory");
-    let launcher = directory.path().join("browser");
-    launcher_script(&launcher, "exit 37\n");
-    let failure =
-        open_browser_url_with_launcher(START_URL, launcher.to_str().expect("launcher path"))
-            .expect_err("failed browser handler");
-    assert_eq!(failure.code(), "ipc");
-}
-
-#[test]
-fn browser_launcher_returns_before_a_long_running_handler_exits() {
-    let directory = tempfile::tempdir().expect("directory");
-    let launcher = directory.path().join("browser");
-    let capture = directory.path().join("url");
-    launcher_script(
-        &launcher,
-        &format!("printf '%s' \"$1\" > '{}'\nsleep {LONG_LAUNCHER_RUN}\n", capture.display()),
-    );
-    let start = Instant::now();
-    open_browser_url_with_launcher(START_URL, launcher.to_str().expect("launcher path"))
-        .expect("browser launched");
-    assert!(start.elapsed() < MAX_LAUNCH_TIME);
-    assert_captured_url(&capture, START_URL);
 }
 
 #[tokio::test]

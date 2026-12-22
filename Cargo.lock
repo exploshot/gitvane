@@ -3132,6 +3132,7 @@ dependencies = [
  "git2",
  "keyring",
  "libc",
+ "open",
  "openssl",
  "providers",
  "providers-remote",
@@ -8991,7 +8992,6 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
- "open",
  "rustix",
  "semver",
  "serde",

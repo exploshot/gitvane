@@ -2,18 +2,31 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::Error;
+use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderScopeProfile};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 use providers::contract::time::{SystemClock, TokioSleeper};
-use providers::oauth::attempt::{BrowserOpener, SignInRegistry, SignInSink};
+use providers::oauth::attempt::{BrowserExit, BrowserOpener, SignInRegistry, SignInSink};
 use providers::oauth::config::availability;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_types::provider::{
     ProviderOAuthAvailability, ProviderSignInRequest, ProviderSignInStatus,
 };
+
+pub struct SystemBrowser;
+
+impl BrowserOpener for SystemBrowser {
+    fn open(&self, url: &str) -> Result<BrowserExit> {
+        let url = url.to_owned();
+        Ok(Box::pin(async move {
+            tokio::task::spawn_blocking(move || crate::browser::open(&url))
+                .await
+                .map_err(|error| Error::Ipc { detail: error.to_string() })?
+        }))
+    }
+}
 
 pub fn sign_in_registry(
     browser: Arc<dyn BrowserOpener>,

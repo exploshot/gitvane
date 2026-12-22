@@ -1103,7 +1103,7 @@ pub async fn jira_with_source(
 }
 
 fn open_issue_url(url: &str) -> Result<(), Error> {
-    shared_types::browser::open(url)
+    gitvane_core::browser::open(url)
         .map_err(|_| Error::Ipc { detail: ISSUE_BROWSER_FAILED.to_owned() })
 }
 

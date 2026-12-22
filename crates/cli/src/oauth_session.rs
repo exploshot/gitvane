@@ -7,8 +7,10 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gitvane_core::oauth::{SessionRequest, SessionResponse, session_protocol, session_unavailable};
-use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInSink, SystemBrowser};
+use gitvane_core::oauth::{
+    SessionRequest, SessionResponse, SystemBrowser, session_protocol, session_unavailable,
+};
+use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInSink};
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpTransport, ReqwestTransport, SpendCaller, TransportConfig};
 use rustix::fs::{FlockOperation, flock};

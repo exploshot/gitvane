@@ -1194,7 +1194,7 @@ impl TerminalLogin {
 }
 
 async fn hand_off_login(url: String, terminal_available: bool) -> Result<bool> {
-    let failed = tokio::task::spawn_blocking(move || shared_types::browser::open(&url))
+    let failed = tokio::task::spawn_blocking(move || crate::browser::open(&url))
         .await
         .map_err(|_| login_error())?
         .is_err();

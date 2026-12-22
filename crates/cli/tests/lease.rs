@@ -28,6 +28,7 @@ const READER_LEAK_TEST_NAME: &str =
     "json_child_output_readers_finish_when_descendant_keeps_pipes_open";
 const OWNER: &str = "marc";
 const TASK: &str = "ngg-507";
+#[cfg(target_os = "linux")]
 const READER_LEAK_INVOCATIONS: usize = 2;
 
 fn child_take(repository: &Path, command: &[&str]) -> (i32, Vec<Value>) {

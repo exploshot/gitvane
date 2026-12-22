@@ -39,8 +39,6 @@ use agents::microvm::session::{
     read_handshake_frame_bounded, validate_preview_snapshot_mount,
 };
 
-#[cfg(target_os = "macos")]
-use agents::ContainedVmLaunch;
 use agents::microvm::task_protocol::{GuestTaskProtocol, MAX_INPUT_BYTES, write_request};
 use agents::{
     AccountLease, AgentCliDriver, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,

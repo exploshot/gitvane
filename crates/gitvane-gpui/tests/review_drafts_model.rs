@@ -109,9 +109,12 @@ fn saved_draft(line_start: i32) -> shared_types::review_draft_ipc::ReviewDraftDt
 }
 
 #[test]
-fn invalid_save_location_is_refused_without_losing_the_composer() {
+fn invalid_saved_location_fails_the_draft_without_a_retryable_composer() {
     use gitvane_gpui::model::{CommentTarget, ComposerSurface};
     let mut drafts = ready();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    assert_eq!(drafts.rows().len(), 1);
+    assert_eq!(drafts.draft_marks().len(), 1);
     drafts.compose(
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
         ComposerSurface::Diff,
@@ -119,11 +122,33 @@ fn invalid_save_location_is_refused_without_losing_the_composer() {
     drafts.composer_mut().unwrap().set_body("keep me".into());
     drafts.begin_save(None, "head".into()).unwrap();
     assert!(drafts.finish_save(Ok(saved_draft(-1))).is_err());
-    let composer = drafts.diff_composer().expect("editable composer survives");
-    assert_eq!(composer.body(), "keep me");
-    assert!(!composer.saving());
-    assert_eq!(drafts.count(), 0);
-    drafts.close_composer();
+    assert!(drafts.composer().is_none());
+    assert_eq!(drafts.phase(), DraftPhase::Failed);
+    assert!(!drafts.can_comment());
+    assert!(drafts.begin_save(None, "head".into()).is_err());
+    assert!(drafts.rows().is_empty());
+    assert!(drafts.draft_marks().is_empty());
+    let generation = drafts.begin_load().unwrap();
+    drafts
+        .apply(
+            generation,
+            DraftSnapshot {
+                binding: Some(DraftBinding {
+                    pull_request_id: "pr".into(),
+                    local_repository_id: "repo".into(),
+                    repo_path: "/repo".into(),
+                }),
+                draft: Some(saved_draft(1)),
+            },
+        )
+        .unwrap();
+    assert_eq!(drafts.phase(), DraftPhase::Ready);
+    assert_eq!(drafts.rows().len(), 1);
+}
+
+#[test]
+fn saved_locations_stay_aligned_after_deleting_a_comment() {
+    let mut drafts = ready();
     let mut draft = saved_draft(1);
     let mut second = draft.comments[0].clone();
     second.id = "second".into();

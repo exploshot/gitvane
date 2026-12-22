@@ -512,7 +512,6 @@ impl ReviewDrafts {
             composer.saving = false;
         }
         let draft = outcome?;
-        let locations = draft_locations(Some(&draft))?;
         self.composer = None;
         self.inline.take_if(|edit| {
             !draft
@@ -521,7 +520,11 @@ impl ReviewDrafts {
                 .any(|comment| comment.id == edit.id && comment.body != edit.buffer)
         });
         self.draft = Some(draft);
-        self.locations = locations;
+        self.locations.clear();
+        self.locations = draft_locations(self.draft.as_ref()).inspect_err(|_| {
+            self.phase = DraftPhase::Failed;
+            self.inline = None;
+        })?;
         Ok(())
     }
 

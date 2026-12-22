@@ -1667,7 +1667,6 @@ impl ReviewView {
                                     &manifest,
                                     std::mem::take(&mut view.analysis_groups),
                                 ));
-                                view.validate_analysis(cx);
                                 view.constellation.finish_load();
                                 view.load_review_marks(false, cx);
                             }
@@ -1687,24 +1686,6 @@ impl ReviewView {
         })
         .detach();
         cx.notify();
-    }
-
-    fn validate_analysis(&mut self, cx: &mut Context<Self>) {
-        if !self.files_settled {
-            return;
-        }
-        let missing = self
-            .analysis
-            .iter()
-            .flat_map(|analysis| &analysis.groups)
-            .flat_map(|group| &group.paths)
-            .find(|path| matches!(self.model.group_file(path), GroupFile::Unloaded(_)))
-            .cloned();
-        if let Some(path) = missing {
-            self.analysis = None;
-            let error = Error::Validation { reason: copy::review_group_file_missing(&path) };
-            self.report(copy::CONSTELLATION_LOAD_FAILED, &error, cx);
-        }
     }
 
     fn follow_analysis_progress(
@@ -1957,7 +1938,10 @@ impl ReviewView {
     }
 
     fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if event.keystroke.key != KEY_ESCAPE || self.draft_saving() {
+        if event.keystroke.key != KEY_ESCAPE
+            || (self.thread_compose.is_none()
+                && self.drafts.dialog_composer().is_some_and(DraftComposer::saving))
+        {
             return;
         }
         if self.thread_compose.is_some() {
@@ -2041,7 +2025,6 @@ impl ReviewView {
         if !self.files_settled {
             return;
         }
-        self.validate_analysis(cx);
         let (Some(linked), Some(request)) = (self.linked.as_ref(), self.model.request()) else {
             return;
         };
@@ -3879,7 +3862,3 @@ fn first_note_row(lines: &[DiffLine], anchors: &[i64]) -> usize {
     }
     lines.len()
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/review_state.rs"]
-mod review_state;

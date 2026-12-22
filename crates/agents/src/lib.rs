@@ -30,8 +30,6 @@ mod process;
 pub use host_process::{
     HostProcess, ProcessGroupGuard, start_bounded_host_process, start_bounded_host_process_stdout,
 };
-#[cfg(feature = "test-support")]
-pub use process::process_identity_json_for_test;
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
     ContainedWorkerSession, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
@@ -52,15 +50,8 @@ pub use vendor_auth_probe::{
     CodexCredentialLock, CodexLoginStamp, CredentialPublication, VendorSignIn, codex_login_stamp,
     lock_codex_credential, read_selected_cli_credential, vendor_sign_in,
 };
-#[cfg(feature = "test-support")]
-pub use vendor_auth_probe::{
-    CredentialPublicationHooks, replace_selected_cli_credential_with_hooks_for_test,
-    replace_selected_cli_credential_with_interleaving_for_test,
-};
 
 mod advisory;
-#[cfg(feature = "test-support")]
-pub use advisory::AdvisoryPublicationStep;
 mod cli_driver;
 pub mod conflict_delivery;
 pub use cli_driver::{

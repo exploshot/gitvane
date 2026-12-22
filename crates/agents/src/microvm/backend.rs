@@ -1133,15 +1133,6 @@ pub(crate) fn copy_sparse_preallocated(
     copy_sparse_inner(source, destination, session_id, true)
 }
 
-#[cfg(feature = "test-support")]
-pub fn copy_sparse_preallocated_for_test(
-    source: &File,
-    destination: &File,
-    session_id: &MicroVmSessionId,
-) -> Result<()> {
-    copy_sparse_preallocated(source, destination, session_id)
-}
-
 fn open_regular(
     path: &Path,
     writable: bool,
@@ -1320,90 +1311,6 @@ pub fn start_macos(plan: &DevicePlan, started: Instant) -> Result<BackendHandle>
 #[cfg(target_os = "macos")]
 pub fn stop_failed_macos_boot(session_id: &MicroVmSessionId) -> Result<bool> {
     super::macos::stop_failed_boot(session_id)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn fail_macos_session_start_for_test(
-    plan: &DevicePlan,
-    started: Instant,
-) -> Result<BackendHandle> {
-    super::macos::VzActor::fail_after_session_start_for_test(plan, started)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn failed_macos_actor_active_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
-    super::macos::failed_boot_actor_active_for_test(session_id)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn stage_macos_artifacts_for_test(
-    plan: &DevicePlan,
-) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
-    super::macos::stage_artifacts(plan)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn release_macos_staged_scratch_for_test(
-    directory: &super::overlay::StagedScratch,
-) -> Result<()> {
-    directory.release()
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn prepare_macos_template_storage_for_test(
-    plan: &DevicePlan,
-    root: &Path,
-    snapshot: &Path,
-) -> Result<(tempfile::TempDir, File)> {
-    super::macos::prepare_template_storage_for_test(plan, root, snapshot)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_machine_identifier_for_test(
-    path: &Path,
-    session_id: &MicroVmSessionId,
-) -> Result<Vec<u8>> {
-    super::macos::machine_identifier_for_test(path, session_id)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_boot_trace_for_test(
-    session_id: &MicroVmSessionId,
-    chunks: &[&[u8]],
-) -> Result<BootTraceSnapshot> {
-    super::macos::boot_trace_for_test(session_id, chunks)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_take_failed_boot_trace_for_test() -> std::io::Result<Option<BootTraceSnapshot>> {
-    super::macos::take_failed_boot_trace_for_test()
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn stage_macos_template_artifacts_for_test(
-    plan: &DevicePlan,
-    pending: &Path,
-    snapshot: &Path,
-    scratch: &File,
-) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
-    super::macos::stage_template_artifacts_for_test(plan, pending, snapshot, scratch)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn publish_macos_template_for_test(
-    pending: &Path,
-    snapshot: &Path,
-    session_id: &MicroVmSessionId,
-) -> Result<VmStartKind> {
-    super::macos::publish_template_for_test(pending, snapshot, session_id)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn prepare_macos_session_artifacts_for_test(
-    plan: &DevicePlan,
-    snapshot: &Path,
-) -> Result<(VmStartKind, Vec<Device>)> {
-    super::macos::prepare_session_artifacts_for_test(plan, snapshot)
 }
 
 #[cfg(target_os = "linux")]

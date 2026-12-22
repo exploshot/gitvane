@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "../../agents/tests/private/process_identity.rs"]
+mod process_identity;
+
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::{LeaseClock, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
@@ -242,16 +245,15 @@ fn marker_for_dead_process() -> String {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let identity = agents::process_identity_json_for_test(child.id());
+    let identity = process_identity::process_identity_json(child.id());
     child.kill().unwrap();
     child.wait().unwrap();
-    identity.unwrap()
+    identity
 }
 
 fn marker_with_reused_pid() -> String {
     let mut identity: Value =
-        serde_json::from_str(&agents::process_identity_json_for_test(std::process::id()).unwrap())
-            .unwrap();
+        serde_json::from_str(&agents::current_process_identity_json().unwrap()).unwrap();
     let start = identity["start_time"].as_u64().unwrap();
     identity["start_time"] = Value::from(start + 1);
     identity.to_string()

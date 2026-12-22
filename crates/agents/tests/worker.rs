@@ -276,3 +276,75 @@ fn invalid_timing_never_starts_job_or_acquires_lease() {
     assert_eq!(starts.load(Ordering::SeqCst), 0);
     assert!(fixture.service.snapshot().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() {
+    struct PanickingAuthority {
+        path: PathBuf,
+        panic: AtomicBool,
+        entered_panic: mpsc::Sender<()>,
+    }
+    impl WorktreeAuthority for PanickingAuthority {
+        fn canonical_path(&self) -> &Path {
+            &self.path
+        }
+        fn common_repository_path(&self) -> &Path {
+            &self.path
+        }
+        fn validate(&self) -> agents::LeaseResult<()> {
+            if self.panic.load(Ordering::Acquire) {
+                self.entered_panic.send(()).unwrap();
+                panic!("controlled authority panic");
+            }
+            Ok(())
+        }
+        fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+            if directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?.is_dir() {
+                Ok(())
+            } else {
+                Err(LeaseError::AuthorityRefused)
+            }
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (entered_panic, panicking) = mpsc::channel();
+    let authority = Arc::new(PanickingAuthority {
+        path: root.path().canonicalize().unwrap(),
+        panic: AtomicBool::new(false),
+        entered_panic,
+    });
+    let service = Arc::new(LeaseService::new(1, Arc::new(agents::SystemLeaseClock)).unwrap());
+    let worktree = service.register_worktree(authority.clone()).unwrap();
+    let (entered, started) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let (finished, completed) = mpsc::channel();
+    let worker = start_owned_worker(
+        Arc::clone(&service),
+        worktree,
+        "owner",
+        "task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        move |context| {
+            drop(context);
+            entered.send(()).unwrap();
+            released.recv_timeout(WAIT).unwrap();
+            finished.send(()).unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    started.recv_timeout(WAIT).unwrap();
+    assert_eq!(service.snapshot().unwrap().len(), 1);
+    authority.panic.store(true, Ordering::Release);
+    panicking.recv_timeout(WAIT).unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(20), worker.wait()).await.is_err());
+    assert_eq!(service.snapshot().unwrap().len(), 1);
+    assert!(matches!(completed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    release.send(()).unwrap();
+    completed.recv_timeout(WAIT).unwrap();
+    assert!(matches!(
+        tokio::time::timeout(WAIT, worker.wait()).await.unwrap(),
+        Err(WorkerError::JoinFailed)
+    ));
+    assert!(service.snapshot().unwrap().is_empty());
+}

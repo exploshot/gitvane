@@ -274,7 +274,3 @@ fn capture_available(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../tests/private/child_io.rs"]
-mod tests;

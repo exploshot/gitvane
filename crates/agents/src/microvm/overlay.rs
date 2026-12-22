@@ -1113,21 +1113,3 @@ fn diagnostic_write_error(os_error: Option<i32>) -> Error {
     cause.os_error = os_error;
     Error::MicroVmHostRejected { cause: Box::new(cause) }
 }
-
-#[cfg(feature = "test-support")]
-pub fn outstanding_unreserved_bytes_for_test() -> u64 {
-    OUTSTANDING_UNRESERVED_BYTES.load(Ordering::SeqCst)
-}
-
-#[cfg(feature = "test-support")]
-pub fn unreserved_allocation_for_test(bytes: u64, headroom: u64) -> Result<ScratchAllocation> {
-    account_unreserved(bytes, headroom, MicroVmStage::Preflight)
-}
-
-#[cfg(feature = "test-support")]
-impl ScratchLayer {
-    pub fn hold_allocation_for_test(&self, allocation: ScratchAllocation) -> Result<()> {
-        *self.allocation.lock().map_err(|_| failed(MicroVmStage::Boot))? = allocation;
-        Ok(())
-    }
-}

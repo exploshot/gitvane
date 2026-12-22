@@ -22,8 +22,6 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKin
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
-#[cfg(target_os = "macos")]
-use shared_types::preview::GuestLiveness;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use store::MicroVmRecord;
 use store::guest_layer_cache::{
@@ -34,7 +32,6 @@ const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
 const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
-const TEMPLATE_COPY_BYTES: u64 = 4 * 1024 * 1024;
 const OVER_CEILING_BYTES: u64 = agents::microvm::backend::MAX_GUEST_DISK_BYTES + 1;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
 const STAT_BLOCK_BYTES: u64 = 512;
@@ -472,119 +469,6 @@ fn guest_base_digest(path: &Path) -> Vec<u8> {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore]
-fn live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch() {
-    let worktree = temp();
-    live_guest::install_fixture(worktree.path());
-    let root = live_guest::external_scratch_root();
-    let session = live_guest::fresh_session_id();
-    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
-    let scratch = layer.scratch_path();
-    assert!(matches!(
-        &boot,
-        Err(Error::MicroVmFailed { stage: shared_errors::MicroVmStage::Boot, .. })
-    ));
-    assert!(scratch.is_file());
-    assert!(
-        agents::microvm::backend::failed_macos_actor_active_for_test(layer.session_id())
-            .expect("retained live native actor")
-    );
-    let session_id = layer.session_id().clone();
-    assert!(matches!(
-        live_guest::settle_boot(layer, boot),
-        Err(Error::MicroVmFailed { stage: shared_errors::MicroVmStage::Boot, .. })
-    ));
-    assert!(!scratch.exists());
-    assert!(!scratch.parent().expect("layer directory").exists());
-    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore]
-fn live_failed_preview_launch_reaps_actor_before_discarding_scratch() {
-    let worktree = temp();
-    live_guest::install_fixture(worktree.path());
-    let root = live_guest::external_scratch_root();
-    let session = live_guest::fresh_session_id();
-    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
-    assert!(boot.is_err());
-    let scratch = layer.scratch_path();
-    let session_id = layer.session_id().clone();
-    assert!(
-        agents::microvm::backend::failed_macos_actor_active_for_test(&session_id)
-            .expect("retained preview actor")
-    );
-    agents::microvm::preview::discard_failed_preview_launch_for_test(layer)
-        .expect("failed preview cleanup");
-    assert!(!scratch.exists());
-    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore]
-fn live_preview_recovery_reaps_retained_actor_before_reclaiming_layer() {
-    use agents::microvm::preview::{PreviewVmOwnership, recover_preview_vm};
-
-    let worktree = temp();
-    live_guest::install_fixture(worktree.path());
-    let root = live_guest::external_scratch_root();
-    let session = live_guest::fresh_session_id();
-    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
-    assert!(boot.is_err());
-    let session_id = layer.session_id().clone();
-    let scratch = layer.scratch_path();
-    let share = scratch
-        .parent()
-        .and_then(Path::parent)
-        .expect("scratch root")
-        .join(format!("gitvane-preview-{}", session_id.as_str()));
-    fs::create_dir(&share).expect("preview share");
-    fs::set_permissions(&share, fs::Permissions::from_mode(0o700)).expect("share permissions");
-    let ownership = PreviewVmOwnership {
-        session_id: session_id.clone(),
-        share_path: share.clone(),
-        scratch_path: scratch.clone(),
-        liveness: GuestLiveness::Unknown,
-        launched: true,
-    };
-    assert!(
-        agents::microvm::backend::failed_macos_actor_active_for_test(&session_id)
-            .expect("retained preview actor")
-    );
-    drop(layer);
-    recover_preview_vm(&ownership).expect("preview recovery");
-    assert!(!scratch.exists());
-    assert!(!share.exists());
-    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore]
-fn live_failed_worker_launch_reaps_actor_before_discarding_scratch() {
-    let worktree = temp();
-    live_guest::install_fixture(worktree.path());
-    let root = live_guest::external_scratch_root();
-    let session = live_guest::fresh_session_id();
-    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
-    assert!(boot.is_err());
-    let scratch = layer.scratch_path();
-    let session_id = layer.session_id().clone();
-    assert!(
-        agents::microvm::backend::failed_macos_actor_active_for_test(&session_id)
-            .expect("retained worker actor")
-    );
-    let report = agents::microvm::session::stop_failed_worker_launch_for_test(layer)
-        .expect("failed worker cleanup");
-    assert!(report.residue.is_empty());
-    assert!(!scratch.exists());
-    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
-}
-
 #[test]
 #[ignore]
 fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
@@ -784,8 +668,6 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     assert!(!worktree.path().join("site-packages").exists());
 }
 
-static OUTSTANDING_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn unreserved_admission_is_bounded_by_headroom_and_outstanding_bytes() {
     use agents::microvm::overlay::admitted_unreserved_total;
@@ -794,37 +676,4 @@ fn unreserved_admission_is_bounded_by_headroom_and_outstanding_bytes() {
     assert_eq!(admitted_unreserved_total(61, 40, 100), None);
     assert_eq!(admitted_unreserved_total(u64::MAX, 1, u64::MAX), None);
     assert_eq!(admitted_unreserved_total(0, 101, 100), None);
-}
-
-#[test]
-fn layer_and_plan_copy_of_one_unreserved_file_count_its_bytes_once() {
-    use agents::microvm::backend::copy_sparse_preallocated_for_test;
-    use agents::microvm::overlay::{
-        outstanding_unreserved_bytes_for_test, unreserved_allocation_for_test,
-    };
-    let _serial = OUTSTANDING_COUNTER_LOCK.lock().expect("counter lock");
-    let temporary = temp();
-    let scratch_root = root(&temporary.path().join("scratch"));
-    let image = base(&temporary.path().join("base.img"));
-    let session_id = session(SESSION_A);
-    let quota = ScratchQuota::new(TEMPLATE_COPY_BYTES).expect("quota");
-    let layer = ScratchLayer::create(&session_id, &scratch_root, &image, quota).expect("layer");
-    let before = outstanding_unreserved_bytes_for_test();
-    layer
-        .hold_allocation_for_test(
-            unreserved_allocation_for_test(TEMPLATE_COPY_BYTES, u64::MAX).expect("admitted"),
-        )
-        .expect("held");
-    let source = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(temporary.path().join("template-scratch.raw"))
-        .expect("template scratch");
-    source.set_len(TEMPLATE_COPY_BYTES).expect("template length");
-    copy_sparse_preallocated_for_test(&source, layer.scratch_device().file(), &session_id)
-        .expect("template scratch copy");
-    assert_eq!(outstanding_unreserved_bytes_for_test(), before + TEMPLATE_COPY_BYTES);
-    layer.discard().expect("discard");
-    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
 }

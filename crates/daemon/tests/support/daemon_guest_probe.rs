@@ -18,21 +18,6 @@ impl RunServiceIsolationProbe for InstalledFixtureProbe {
             return Ok(None);
         }
         let limits = configured_resource_limits()?;
-        #[cfg(target_os = "linux")]
-        let bundle = {
-            use std::os::unix::fs::MetadataExt;
-            let owner = std::fs::metadata(resources.join("sidecars/virtiofsd"))
-                .map_err(|_| invalid_fixture())?
-                .uid();
-            MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
-                resources,
-                app_data,
-                limits,
-                &self.digest,
-                agents::microvm::linux::SidecarOwnerPolicy::trusted_fixture_owner(owner),
-            )?
-        };
-        #[cfg(not(target_os = "linux"))]
         let bundle = MicroVmBundle::locate_with_trusted_manifest_for_test(
             resources,
             app_data,

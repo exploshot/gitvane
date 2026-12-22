@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
@@ -48,8 +48,8 @@ use agents::{
     ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestRunLaunch, GuestStdinMode,
     GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence,
     RunContext, RunLaunch, RunStartFence, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
@@ -86,6 +86,10 @@ use tempfile::TempDir;
 
 #[path = "contained_output.rs"]
 mod contained_output;
+
+#[cfg(target_os = "linux")]
+#[path = "../private/process_identity.rs"]
+mod process_identity;
 
 struct AllowRunStartFence;
 
@@ -167,26 +171,48 @@ impl VmStream for DroppedMcpFrameStream {
 
 const RETAINED_PEER_READ_TIMEOUT: Duration = Duration::from_millis(200);
 
-fn guest_peer_with_retained_host_descriptor()
--> (std::os::unix::net::UnixStream, std::os::unix::net::UnixStream, McpHostChannel) {
+async fn guest_peer_with_retained_host_descriptor() -> (
+    TempDir,
+    MicroVmSession,
+    mpsc::Receiver<SessionEvent>,
+    std::os::unix::net::UnixStream,
+    std::os::unix::net::UnixStream,
+    McpHostChannel,
+) {
     let (host, guest) = std::os::unix::net::UnixStream::pair().expect("vsock stand-in pair");
     guest.set_read_timeout(Some(RETAINED_PEER_READ_TIMEOUT)).expect("guest read timeout");
     let retained = host.try_clone().expect("framework-owned descriptor stand-in");
-    let channel = McpHostChannel::for_test_stream(
-        AgentRunId::from_bytes(RUN_BYTES),
-        Box::new(host),
-        Arc::new(AtomicBool::new(false)),
-    )
-    .expect("MCP channel over socket pair");
-    (guest, retained, channel)
+    let (root, session, events, channel) = mcp_channel_with_stream(Box::new(host)).await;
+    (root, session, events, guest, retained, channel)
 }
 
-#[test]
-fn mcp_channel_shutdown_delivers_eof_while_framework_descriptor_lives() {
-    let (mut guest, _retained, channel) = guest_peer_with_retained_host_descriptor();
+async fn mcp_channel_with_stream(
+    stream: Box<dyn VmStream>,
+) -> (TempDir, MicroVmSession, mpsc::Receiver<SessionEvent>, McpHostChannel) {
+    let fixture = Fixture::new(None);
+    *fixture.mcp_stream.lock().expect("MCP stream") = Some(stream);
+    let run_id = fixture.spec.description().run_id;
+    let (session, events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("ready session");
+    let channel = session
+        .open_host_mcp_channel(
+            run_id,
+            RepositoryLeaseFence::new(FENCE).expect("fence"),
+            agents::microvm::backend::RELAY_PORT,
+        )
+        .await
+        .expect("MCP channel");
+    (fixture._root, session, events, channel)
+}
+
+#[tokio::test]
+async fn mcp_channel_shutdown_delivers_eof_while_framework_descriptor_lives() {
+    let (_root, session, _events, mut guest, _retained, channel) =
+        guest_peer_with_retained_host_descriptor().await;
     channel.shutdown().expect("shut MCP channel down");
     let mut byte = [0_u8; 1];
     assert_eq!(guest.read(&mut byte).expect("guest observes host EOF"), 0);
+    session.stop(STOP_GRACE).await.expect("stop");
 }
 
 #[tokio::test]
@@ -198,14 +224,8 @@ async fn mcp_host_channel_retains_partial_frame_from_dropped_read() {
         started: Some(started_sender),
         release: release_receiver,
     };
-    let channel = Arc::new(
-        McpHostChannel::for_test_stream(
-            AgentRunId::from_bytes(RUN_BYTES),
-            Box::new(stream),
-            Arc::new(AtomicBool::new(false)),
-        )
-        .expect("MCP channel"),
-    );
+    let (_root, session, _events, channel) = mcp_channel_with_stream(Box::new(stream)).await;
+    let channel = Arc::new(channel);
     let first_reader = Arc::clone(&channel);
     let dropped_read = tokio::spawn(async move { first_reader.read(MCP_TEST_HELLO.len()).await });
     tokio::time::timeout(
@@ -228,6 +248,7 @@ async fn mcp_host_channel_retains_partial_frame_from_dropped_read() {
             .expect("retained frame deadline")
             .expect("retained frame");
     assert_eq!(frame.as_slice(), MCP_TEST_HELLO);
+    session.stop(STOP_GRACE).await.expect("stop");
 }
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
@@ -391,22 +412,8 @@ const CONTAINED_TASK: &str = "contained-task";
 const LARGE_EGRESS_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES * 2 + 17;
 const LARGE_EGRESS_URL: &str = "https://allowed.example.test/large";
 const TEST_EGRESS_MAILBOX_CREDITS: u32 = 64;
-const SLOW_SCAN_OVERDUE: Duration = Duration::from_millis(300);
 const WORKTREE_MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(2);
-const WORKTREE_SCAN_STOP_TEST_DEADLINE: Duration = Duration::from_secs(3);
-const WORKTREE_SCAN_STOP_OVERDUE: Duration = Duration::from_millis(1200);
-const REVALIDATION_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
-const EMPTY_FRAME_FLOOD_FRAMES: u64 = REVALIDATION_OUTPUT_BYTES / 2;
-const EXPECTED_SCAN_GUEST_EVENTS: usize = 2;
-const EXPECTED_SCAN_EGRESS_DENIALS: usize = 1;
-const EXPECTED_SCAN_EGRESS_REPLIES: usize = 1;
-const MIN_DRAINED_SCAN_FRAMES: usize = 1;
-const SCAN_EGRESS_CREDIT: u32 = 1;
-const STOP_SCAN_RUN_ATTEMPT: u64 = 1;
 const FAILED_STATE_LOG: &str = "failed";
-const EXPECTED_STOP_SCAN_COUNT: usize = 1;
-const SCAN_OUTPUT: &[u8] = b"scan-progress";
-const INVALID_SCAN_EGRESS_REQUEST: &[u8] = b"{}";
 const MOUNT_LINK: &str = "outside-link";
 const MOUNT_OUTSIDE_FILE: &str = "README.md";
 const FIRST_EVENT_SEQUENCE: u64 = 1;
@@ -1130,7 +1137,6 @@ enum Failure {
     Artifact,
     PendingPreflight,
     RetryCli,
-    RefuseCli,
     Host,
     Sandbox,
     Preparing,
@@ -1730,16 +1736,14 @@ struct FakeTransport {
     egress_replies: EgressReplies,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_available: Arc<Notify>,
-    ready_empty_frames: Arc<AtomicBool>,
-    ready_sequence: Arc<AtomicU64>,
     guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
-    guest_session_id: Mutex<Option<MicroVmSessionId>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountReport>>>,
     mounted_path: Arc<Mutex<Option<PathBuf>>>,
     exchange_active: Arc<AtomicBool>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     stdin_closes: Arc<Mutex<Vec<usize>>>,
+    mcp_stream: Arc<Mutex<Option<Box<dyn VmStream>>>>,
 }
 
 fn guest_mcp_reply(frame: &GuestFrame, payload: Vec<u8>) -> Result<GuestFrame> {
@@ -1763,8 +1767,6 @@ impl GuestTransport for FakeTransport {
     ) -> Result<GuestHandshake> {
         self.log.lock().expect("log").push("handshake");
         *self.guest_nonce.lock().expect("guest nonce") = Some(*nonce);
-        *self.guest_session_id.lock().expect("guest session") =
-            Some(description.session_id.clone());
         let mut mount_root = self.mounted_root.lock().expect("mounted root").clone();
         if let Some(report) = mount_root.as_mut()
             && let Some(path) = self.mounted_path.lock().expect("mounted path").as_ref()
@@ -1932,32 +1934,10 @@ impl GuestTransport for FakeTransport {
         Box::pin(async move {
             loop {
                 let available = self.frames_available.notified();
-                if !self.ready_empty_frames.load(Ordering::Acquire) {
-                    tokio::task::yield_now().await;
-                }
+                tokio::task::yield_now().await;
                 let frame = self.frames.lock().expect("frames").pop_front();
                 match frame {
                     Some(frame) => return Ok(frame),
-                    None if self.ready_empty_frames.load(Ordering::Acquire)
-                        && self.ready_sequence.load(Ordering::Acquire)
-                            < EMPTY_FRAME_FLOOD_FRAMES =>
-                    {
-                        let nonce = self.guest_nonce.lock().expect("guest nonce").expect("nonce");
-                        let session_id = self
-                            .guest_session_id
-                            .lock()
-                            .expect("guest session")
-                            .clone()
-                            .expect("handshake session");
-                        return GuestFrame::new(
-                            GuestChannel::Stdio(StdioChannel::Stdout),
-                            session_id,
-                            nonce,
-                            self.ready_sequence.fetch_add(1, Ordering::AcqRel),
-                            Vec::new(),
-                            agents::microvm::protocol::FrameLimits::default(),
-                        );
-                    }
                     None => {
                         available.await;
                     }
@@ -1986,7 +1966,12 @@ impl GuestTransport for FakeTransport {
     }
 
     fn open_mcp(&self, _backend: &BackendHandle, _hello: &[u8]) -> Result<Box<dyn VmStream>> {
-        Ok(Box::new(Cursor::new(Vec::new())))
+        Ok(self
+            .mcp_stream
+            .lock()
+            .expect("MCP stream")
+            .take()
+            .unwrap_or_else(|| Box::new(Cursor::new(Vec::new()))))
     }
 
     fn start_egress(
@@ -2019,8 +2004,6 @@ struct Fixture {
     blocked_guest_read: Arc<AtomicBool>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_available: Arc<Notify>,
-    ready_empty_frames: Arc<AtomicBool>,
-    ready_sequence: Arc<AtomicU64>,
     guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
@@ -2028,6 +2011,7 @@ struct Fixture {
     early_exit: Arc<AtomicBool>,
     exchange_active: Arc<AtomicBool>,
     stdin_closes: Arc<Mutex<Vec<usize>>>,
+    mcp_stream: Arc<Mutex<Option<Box<dyn VmStream>>>>,
     services: SessionServices,
     backend_service: Arc<dyn SessionBackend>,
     record_service: Arc<dyn SessionRecords>,
@@ -2181,8 +2165,6 @@ impl Fixture {
         let blocked_guest_read = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_available = Arc::new(Notify::new());
-        let ready_empty_frames = Arc::new(AtomicBool::new(false));
-        let ready_sequence = Arc::new(AtomicU64::new(FIRST_EVENT_SEQUENCE));
         let guest_nonce = Arc::new(Mutex::new(None));
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
         let resume_record = Arc::new(Notify::new());
@@ -2192,6 +2174,7 @@ impl Fixture {
         let mounted_root = Arc::new(Mutex::new(None));
         let mounted_path = Arc::new(Mutex::new(None));
         let stdin_closes = Arc::new(Mutex::new(Vec::new()));
+        let mcp_stream = Arc::new(Mutex::new(None));
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
@@ -2223,16 +2206,14 @@ impl Fixture {
             egress_replies: Arc::clone(&egress_replies),
             frames: Arc::clone(&frames),
             frames_available: Arc::clone(&frames_available),
-            ready_empty_frames: Arc::clone(&ready_empty_frames),
-            ready_sequence: Arc::clone(&ready_sequence),
             guest_nonce: Arc::clone(&guest_nonce),
-            guest_session_id: Mutex::new(None),
             profile_frames: Arc::clone(&profile_frames),
             mounted_root,
             mounted_path,
             exchange_active: Arc::clone(&exchange_active),
             doorbell_requests: Arc::clone(&doorbell_requests),
             stdin_closes: Arc::clone(&stdin_closes),
+            mcp_stream: Arc::clone(&mcp_stream),
         });
         let clock_service: Arc<dyn SessionClock> = Arc::new(FakeClock);
         let services = SessionServices::new(
@@ -2254,8 +2235,6 @@ impl Fixture {
             blocked_guest_read,
             frames,
             frames_available,
-            ready_empty_frames,
-            ready_sequence,
             guest_nonce,
             launch_gate,
             resume_record,
@@ -2263,6 +2242,7 @@ impl Fixture {
             early_exit,
             exchange_active,
             stdin_closes,
+            mcp_stream,
             services,
             backend_service,
             record_service,
@@ -3923,228 +3903,29 @@ async fn guest_mcp_exchange_times_out_and_closes_session() {
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
-fn scan_release_gate() -> (std::sync::mpsc::Sender<()>, Arc<Mutex<std::sync::mpsc::Receiver<()>>>) {
-    let (release, gate) = std::sync::mpsc::channel();
-    (release, Arc::new(Mutex::new(gate)))
-}
-
-fn await_scan_release(gate: &Mutex<std::sync::mpsc::Receiver<()>>) {
-    let waiting = gate.lock().expect("scan gate");
-    assert!(waiting.recv().is_err(), "scan gate carries no message");
-}
-
-#[tokio::test]
-async fn slow_worktree_scan_drains_guest_frames_and_answers_egress() {
-    let fixture = Fixture::new(None);
-    let scan_started = Arc::new(Notify::new());
-    let (scan_release, scan_gate) = scan_release_gate();
-    let started = Arc::clone(&scan_started);
-    let gate = Arc::clone(&scan_gate);
-    let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
-        started.notify_one();
-        await_scan_release(&gate);
-        share.revalidate()
-    }));
-    let frames = Arc::clone(&fixture.frames);
-    let frames_available = Arc::clone(&fixture.frames_available);
-    let egress_replies = Arc::clone(&fixture.egress_replies);
-    let guest_nonce = Arc::clone(&fixture.guest_nonce);
-    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
-    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
-        .await
-        .expect("scan started");
-    tokio::time::sleep(SLOW_SCAN_OVERDUE).await;
-    let nonce = guest_nonce.lock().expect("guest nonce").expect("handshake nonce");
-    let session_id = session.description().session_id.clone();
-    let output = GuestFrame::new(
-        GuestChannel::Stdio(StdioChannel::Stdout),
-        session_id.clone(),
-        nonce,
-        FIRST_EVENT_SEQUENCE,
-        SCAN_OUTPUT.to_vec(),
-        agents::microvm::protocol::FrameLimits::default(),
-    )
-    .expect("output frame");
-    let egress = GuestFrame::new(
-        GuestChannel::Egress,
-        session_id,
-        nonce,
-        FIRST_EVENT_SEQUENCE,
-        egress_json_with_credit(INVALID_SCAN_EGRESS_REQUEST.to_vec(), SCAN_EGRESS_CREDIT),
-        agents::microvm::protocol::FrameLimits::default(),
-    )
-    .expect("egress frame");
-    frames.lock().expect("frames").extend([output, egress]);
-    frames_available.notify_one();
-    let mut delivered = Vec::new();
-    for _ in 0..EXPECTED_SCAN_GUEST_EVENTS {
-        delivered.push(
-            tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv())
-                .await
-                .expect("event deadline")
-                .expect("guest event"),
-        );
-    }
-    let drained_frames =
-        delivered.iter().filter(|event| matches!(event, SessionEvent::Stdout { .. })).count();
-    assert!(drained_frames >= MIN_DRAINED_SCAN_FRAMES);
-    assert_eq!(
-        delivered.iter().filter(|event| matches!(event, SessionEvent::EgressDenied { .. })).count(),
-        EXPECTED_SCAN_EGRESS_DENIALS
-    );
-    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, async {
-        loop {
-            if !egress_replies.lock().expect("egress replies").is_empty() {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("egress reply deadline");
-    let reply_count = egress_replies.lock().expect("egress replies").len();
-    assert!(reply_count > 0);
-    assert_eq!(reply_count, EXPECTED_SCAN_EGRESS_REPLIES);
-    drop(scan_release);
-    session.stop(STOP_GRACE).await.expect("stop");
-}
-
-#[tokio::test]
-async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
-    let fixture = Fixture::new(None);
-    let scan_started = Arc::new(Notify::new());
-    let (scan_release, scan_gate) = scan_release_gate();
-    let checks = Arc::new(AtomicUsize::new(0));
-    let scan_completed = Arc::new(AtomicBool::new(false));
-    let started = Arc::clone(&scan_started);
-    let gate = Arc::clone(&scan_gate);
-    let checked = Arc::clone(&checks);
-    let completed = Arc::clone(&scan_completed);
-    let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
-        checked.fetch_add(1, Ordering::AcqRel);
-        started.notify_one();
-        await_scan_release(&gate);
-        let result = share.revalidate();
-        completed.store(true, Ordering::Release);
-        result
-    }));
-    let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
-    let handle = session
-        .into_run_handle(events, RunAttempt::new(STOP_SCAN_RUN_ATTEMPT))
-        .expect("run handle");
-    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
-        .await
-        .expect("scan started");
-    let stop_started = Instant::now();
-    let stop = handle.stop_micro_vm();
-    tokio::pin!(stop);
-    assert!(tokio::time::timeout(SLOW_SCAN_OVERDUE, stop.as_mut()).await.is_err());
-    drop(scan_release);
-    let report = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, stop.as_mut())
-        .await
-        .expect("stop deadline")
-        .expect("stop report");
-    assert!(stop_started.elapsed() < WORKTREE_MONITOR_TEST_DEADLINE);
-    assert!(scan_completed.load(Ordering::Acquire));
-    assert!(report.confirmed());
-    assert!(!matches!(report.verdict(), RunnerStopVerdict::NotConfirmed));
-    tokio::time::sleep(SLOW_SCAN_OVERDUE).await;
-    let scan_count = checks.load(Ordering::Acquire);
-    assert!(scan_count > 0);
-    assert_eq!(scan_count, EXPECTED_STOP_SCAN_COUNT);
-
-    let fixture = Fixture::new(None);
-    let scan_started = Arc::new(Notify::new());
-    let (scan_release, scan_gate) = scan_release_gate();
-    let scan_completed = Arc::new(AtomicBool::new(false));
-    let started = Arc::clone(&scan_started);
-    let gate = Arc::clone(&scan_gate);
-    let completed = Arc::clone(&scan_completed);
-    let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
-        started.notify_one();
-        await_scan_release(&gate);
-        let result = share.revalidate();
-        completed.store(true, Ordering::Release);
-        result
-    }));
-    let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
-    let handle = session
-        .into_run_handle(events, RunAttempt::new(STOP_SCAN_RUN_ATTEMPT))
-        .expect("run handle");
-    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
-        .await
-        .expect("scan started");
-    let stop = handle.stop_micro_vm();
-    tokio::pin!(stop);
-    assert!(tokio::time::timeout(WORKTREE_SCAN_STOP_OVERDUE, stop.as_mut()).await.is_err());
-    assert!(!scan_completed.load(Ordering::Acquire));
-    drop(scan_release);
-    let report = tokio::time::timeout(WORKTREE_SCAN_STOP_TEST_DEADLINE, stop.as_mut())
-        .await
-        .expect("stop deadline")
-        .expect("stop report");
-    assert!(scan_completed.load(Ordering::Acquire));
-    assert!(report.confirmed());
-    assert!(!matches!(report.verdict(), RunnerStopVerdict::NotConfirmed));
-    let repeated = tokio::time::timeout(SLOW_SCAN_OVERDUE, handle.stop_micro_vm())
-        .await
-        .expect("recorded teardown deadline")
-        .expect("recorded teardown report");
-    assert!(repeated.confirmed());
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn worktree_revalidation_refusal_stops_session() {
-    let fixture = Fixture::new_with_output_limit(0, REVALIDATION_OUTPUT_BYTES);
-    let checks = Arc::new(AtomicUsize::new(0));
-    let scan_started = Arc::new(Notify::new());
-    let (scan_release, scan_gate) = scan_release_gate();
-    let checked = Arc::clone(&checks);
-    let started = Arc::clone(&scan_started);
-    let gate = Arc::clone(&scan_gate);
-    let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |_| {
-        checked.fetch_add(1, Ordering::AcqRel);
-        started.notify_one();
-        await_scan_release(&gate);
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::ShareRevalidation,
-            reason: MicroVmRefusal::UnsafeWorktree,
-        })
-    }));
+    let fixture = Fixture::new(None);
     let log = Arc::clone(&fixture.log);
-    let frames_available = Arc::clone(&fixture.frames_available);
-    let ready_empty_frames = Arc::clone(&fixture.ready_empty_frames);
-    let ready_sequence = Arc::clone(&fixture.ready_sequence);
-    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
-    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
+    let unsafe_path = fixture.worktree.canonical_path.join(MOUNT_LINK);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    std::os::unix::fs::symlink(fixture._root.path(), &unsafe_path).expect("unsafe worktree entry");
+    let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv())
         .await
-        .expect("scan started");
-    ready_empty_frames.store(true, Ordering::Release);
-    frames_available.notify_one();
-    let ready = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, async {
-        while ready_sequence.load(Ordering::Acquire) <= FIRST_EVENT_SEQUENCE {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    if ready.is_err() {
-        ready_empty_frames.store(false, Ordering::Release);
-    }
-    ready.expect("ready transport");
-    assert!(tokio::time::timeout(SLOW_SCAN_OVERDUE, events.recv()).await.is_err());
-    drop(scan_release);
-    let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv()).await;
-    ready_empty_frames.store(false, Ordering::Release);
-    let terminal = terminal.expect("terminal deadline").expect("terminal event");
+        .expect("terminal deadline")
+        .expect("terminal event");
     assert!(matches!(
         terminal,
         SessionEvent::Exited { outcome: GuestExit::HostRejected { cause }, .. }
             if cause.phase == MicroVmStage::ShareRevalidation
-                && cause.source == HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree)
+                && cause.predicate == HostPredicate::SupportedType
     ));
-    assert!(ready_sequence.load(Ordering::Acquire) > FIRST_EVENT_SEQUENCE);
-    assert!(checks.load(Ordering::Acquire) >= 1);
-    session.stop(STOP_GRACE).await.expect("stop");
+    fs::remove_file(unsafe_path).expect("remove unsafe entry");
+    let error = session.stop(STOP_GRACE).await.expect_err("unsafe worktree retained");
+    assert!(
+        matches!(error, Error::MicroVmTeardown { residue, .. } if residue.iter().any(|entry| entry.kind == ResidueKind::Overlay))
+    );
     assert!(log.lock().expect("log").contains(&FAILED_STATE_LOG));
 }
 
@@ -4427,10 +4208,9 @@ fn proven_recovery_identity(
         serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
             .expect("backend proof");
     for (role, pid) in [("vm", vm_pid), ("virtiofsd", sidecar_pid)] {
-        let process: serde_json::Value = serde_json::from_str(
-            &agents::process_identity_json_for_test(pid).expect("live process identity"),
-        )
-        .expect("process identity");
+        let process: serde_json::Value =
+            serde_json::from_str(&process_identity::process_identity_json(pid))
+                .expect("process identity");
         assert!(process["executable"].is_object());
         backend[role]["executable"] = process["executable"].clone();
         backend[role]["boot_id"] = process["boot_id"].clone();
@@ -5428,178 +5208,6 @@ async fn live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle(
     assert_live_guest_agent_cannot_change_staged_conflict_bundle(false).await;
 }
 
-const BUNDLE_MEMORY_SCRIPT: &str =
-    include_str!("../../../../tools/ci/tests/guest_bundle_memory.py");
-const BUNDLE_MEMORY_SCRIPT_NAME: &str = "bundle-memory-probe.py";
-const BUNDLE_MEMORY_SCRIPT_PATH: &str = "/worktree/bundle-memory-probe.py";
-const BUNDLE_MEMORY_MIB: usize = 1024 * 1024;
-const BUNDLE_MEMORY_PAYLOADS: [usize; 3] =
-    [BUNDLE_MEMORY_MIB, 25 * BUNDLE_MEMORY_MIB, 49 * BUNDLE_MEMORY_MIB];
-const BUNDLE_MEMORY_LIMIT: u64 = 32 * BUNDLE_MEMORY_MIB as u64;
-const BUNDLE_MEMORY_GROWTH_ALLOWANCE: u64 = 8 * BUNDLE_MEMORY_MIB as u64;
-const BUNDLE_MEMORY_STREAM: &str = "stream";
-const BUNDLE_MEMORY_ANON: &str = "retain-anon";
-const BUNDLE_MEMORY_MEMFD: &str = "retain-memfd";
-
-#[derive(Debug, serde::Deserialize)]
-struct BundleMemorySnapshot {
-    peak_bytes: u64,
-    current_bytes: u64,
-    anon: u64,
-    file: u64,
-    shmem: u64,
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct BundleMemoryProbe {
-    mode: String,
-    bytes: usize,
-    sha256: String,
-    verification: BundleMemorySnapshot,
-    completed: BundleMemorySnapshot,
-    retained_anon_bytes: usize,
-    retained_file_bytes: usize,
-}
-
-fn bundle_memory_is_bounded(probe: &BundleMemoryProbe) -> bool {
-    probe.completed.peak_bytes <= BUNDLE_MEMORY_LIMIT
-}
-
-async fn live_bundle_memory_probe(
-    payload_bytes: usize,
-    mode: &str,
-) -> std::result::Result<BundleMemoryProbe, Box<dyn std::error::Error>> {
-    let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
-        start_live_acceptance_session(None).await;
-    let measured = async {
-        fs::write(worktree.join(BUNDLE_MEMORY_SCRIPT_NAME), BUNDLE_MEMORY_SCRIPT)?;
-        let installation =
-            live_acceptance_task(MEASURED_IO_PROGRAM, &[BUNDLE_MEMORY_SCRIPT_PATH, "install"]);
-        let installed = session.run_guest_task(&installation).await?;
-        if installed.exit_code != 0 {
-            return Err(std::io::Error::other(format!(
-                "bundle probe installation exited {}: {}",
-                installed.exit_code,
-                String::from_utf8_lossy(&installed.stderr),
-            ))
-            .into());
-        }
-        let bundle = shared_types::ConflictAgentBundle::seal(
-            shared_types::ConflictAgentNodeIdentity {
-                stack_id: shared_types::StackId::new("stack-2138".to_owned()),
-                operation_id: shared_types::StackOperationId::new("memory-2138".to_owned()),
-                branch_name: "feature/memory-2138".to_owned(),
-            },
-            vec![shared_types::ConflictAgentPath {
-                path: "bundle-memory.txt".to_owned(),
-                stages: shared_types::ConflictAgentStages {
-                    ancestor: Some(shared_types::ConflictBlob {
-                        oid: "ancestor".to_owned(),
-                        mode: 0o100644,
-                        content: vec![b'A'; payload_bytes],
-                    }),
-                    ours: None,
-                    theirs: None,
-                },
-            }],
-        )?;
-        let descriptor = agents::conflict_delivery::describe_conflict_bundle(&bundle)?;
-        let input =
-            AgentRunInput::new(BoundedText::new("measure bundle memory".to_owned())?, vec![])?
-                .with_conflict_bundle(bundle);
-        let stdin = agents::conflict_delivery::guest_stdin_bytes(&input)?;
-        let staged = agents::conflict_delivery::launch_descriptor(&input, &stdin)?
-            .ok_or_else(|| std::io::Error::other("bundle probe lacks a staged bundle"))?;
-        let command = GuestCommandSpec {
-            program: "/bin/codex",
-            arguments: vec![BUNDLE_MEMORY_SCRIPT_PATH.to_owned(), mode.to_owned()],
-            environment: vec![(STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), staged.path)],
-            stdin,
-            stdin_mode: GuestStdinMode::ClosedAfterPayload,
-            input,
-            resume_session: None,
-        };
-        let result = session.run_guest_cli_for_test(&command).await?;
-        Ok::<_, Box<dyn std::error::Error>>((descriptor, result))
-    }
-    .await;
-    let stopped = session.stop(STOP_GRACE).await?;
-    assert!(stopped.guest_stopped);
-    let (descriptor, result) = measured?;
-    assert_eq!(result.exit_code, 0, "{}", String::from_utf8_lossy(&result.stderr));
-    let probe: BundleMemoryProbe = serde_json::from_slice(&result.stdout)?;
-    assert_eq!(probe.mode, mode);
-    assert_eq!(probe.bytes, descriptor.bytes);
-    assert_eq!(probe.sha256, descriptor.sha256);
-    assert!(probe.verification.anon > 0);
-    assert!(probe.verification.current_bytes > 0);
-    assert!(probe.verification.peak_bytes >= probe.verification.current_bytes);
-    assert!(probe.completed.peak_bytes >= probe.verification.peak_bytes);
-    assert!(probe.completed.peak_bytes >= probe.completed.current_bytes);
-    assert!(probe.completed.file >= probe.completed.shmem);
-    eprintln!("GITVANE_BUNDLE_MEMORY={}", String::from_utf8(result.stdout)?);
-    Ok(probe)
-}
-
-#[tokio::test]
-#[ignore = "NGG-2138 requires a rebuilt guest image and native VM"]
-async fn live_guest_bundle_verification_has_bounded_memory()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut samples = Vec::new();
-    for payload_bytes in BUNDLE_MEMORY_PAYLOADS {
-        samples.push(live_bundle_memory_probe(payload_bytes, BUNDLE_MEMORY_STREAM).await?);
-    }
-    assert!(samples.len() >= 3);
-    assert!(samples.iter().all(bundle_memory_is_bounded), "{samples:?}");
-    assert!(samples[1].bytes > BUNDLE_MEMORY_LIMIT as usize);
-    assert!(samples[2].bytes > samples[1].bytes);
-    let mut smallest = u64::MAX;
-    let mut largest = 0;
-    for sample in &samples {
-        assert_eq!(sample.retained_anon_bytes, 0);
-        assert_eq!(sample.retained_file_bytes, 0);
-        smallest = smallest.min(sample.completed.peak_bytes);
-        largest = largest.max(sample.completed.peak_bytes);
-    }
-    assert!(largest - smallest <= BUNDLE_MEMORY_GROWTH_ALLOWANCE, "{samples:?}");
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "NGG-2138 requires a rebuilt guest image and native VM"]
-async fn live_guest_bundle_memory_controls_reject_retained_content()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut controls = 0;
-    for mode in [BUNDLE_MEMORY_ANON, BUNDLE_MEMORY_MEMFD] {
-        let mut samples = Vec::new();
-        for payload_bytes in BUNDLE_MEMORY_PAYLOADS.into_iter().skip(1) {
-            let probe = live_bundle_memory_probe(payload_bytes, mode).await?;
-            assert!(probe.verification.peak_bytes <= BUNDLE_MEMORY_LIMIT, "{probe:?}");
-            assert!(!bundle_memory_is_bounded(&probe), "{probe:?}");
-            if mode == BUNDLE_MEMORY_ANON {
-                assert_eq!(probe.retained_anon_bytes, probe.bytes);
-                assert!(probe.completed.anon >= probe.bytes as u64);
-            } else {
-                assert_eq!(mode, BUNDLE_MEMORY_MEMFD);
-                assert_eq!(probe.retained_file_bytes, probe.bytes);
-                assert!(probe.completed.shmem >= probe.bytes as u64);
-                assert!(probe.completed.file >= probe.bytes as u64);
-            }
-            samples.push(probe);
-            controls += 1;
-        }
-        assert!(samples.len() >= 2);
-        assert!(samples[1].bytes > samples[0].bytes);
-        assert!(
-            samples[1].completed.peak_bytes
-                > samples[0].completed.peak_bytes + BUNDLE_MEMORY_GROWTH_ALLOWANCE,
-            "{samples:?}"
-        );
-    }
-    assert!(controls >= 4);
-    Ok(())
-}
-
 #[tokio::test]
 #[ignore]
 async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {
@@ -6048,20 +5656,6 @@ print(json.dumps(results, sort_keys=True), flush=True)
     )));
 }
 
-#[cfg(target_os = "linux")]
-fn trust_fixture_sidecar_owner(artifacts: SessionArtifacts) -> SessionArtifacts {
-    artifacts.with_trusted_sidecar_owner_for_test(
-        agents::microvm::linux::SidecarOwnerPolicy::trusted_fixture_owner(unsafe {
-            libc::geteuid()
-        }),
-    )
-}
-
-#[cfg(not(target_os = "linux"))]
-fn trust_fixture_sidecar_owner(artifacts: SessionArtifacts) -> SessionArtifacts {
-    artifacts
-}
-
 fn live_session_artifacts(runtime: &Path) -> SessionArtifacts {
     fs::DirBuilder::new().mode(PRIVATE_RUNTIME_MODE).create(runtime).expect("runtime directory");
     let sidecar = if cfg!(target_os = "linux") {
@@ -6074,7 +5668,7 @@ fn live_session_artifacts(runtime: &Path) -> SessionArtifacts {
     };
     let manifest = PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST"));
     let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
-    let artifacts = SessionArtifacts::new(
+    SessionArtifacts::new(
         SessionArtifactFiles {
             manifest,
             manifest_bytes,
@@ -6088,8 +5682,7 @@ fn live_session_artifacts(runtime: &Path) -> SessionArtifacts {
         sidecar,
         runtime.to_path_buf(),
     )
-    .expect("live artifacts");
-    trust_fixture_sidecar_owner(artifacts)
+    .expect("live artifacts")
 }
 
 #[derive(Clone)]

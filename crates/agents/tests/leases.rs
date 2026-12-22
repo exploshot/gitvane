@@ -340,3 +340,45 @@ fn release_unlocks_the_worktree_while_a_forked_child_shares_the_descriptor() {
     drop(gate_reader);
     assert!(reacquired.is_ok(), "{:?}", reacquired.err());
 }
+#[test]
+fn from_hex_round_trips_to_hex_output() {
+    let root = tempfile::tempdir().unwrap();
+    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let owner = service.open_session("owner").unwrap();
+    let worktree = service.register_worktree(authority(root.path())).unwrap();
+    let lease = service.acquire(&owner, &worktree, "task", ttl()).unwrap();
+    let id = lease.id();
+    let parsed = agents::LeaseId::from_hex(&id.to_hex()).unwrap();
+    assert_eq!(parsed, id);
+    assert_eq!(parsed.to_hex(), id.to_hex());
+}
+#[test]
+fn from_hex_rejects_wrong_length_and_non_hex_input() {
+    for candidate in ["", "aa", &"ab".repeat(15), &"ab".repeat(17), &"zz".repeat(16)] {
+        assert!(matches!(agents::LeaseId::from_hex(candidate), Err(LeaseError::InvalidInput)));
+    }
+}
+#[test]
+fn shared_label_validation_rejects_blank_control_and_oversized_values() {
+    const MAX_LABEL_BYTES: usize = 256;
+    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    assert!(service.open_session("owner").is_ok());
+    assert!(service.open_session(&"a".repeat(MAX_LABEL_BYTES)).is_ok());
+    for label in ["  ".to_owned(), "a\n".to_owned(), "a".repeat(MAX_LABEL_BYTES + 1)] {
+        assert!(matches!(service.open_session(&label), Err(LeaseError::InvalidInput)));
+    }
+}
+#[test]
+fn shared_path_validation_rejects_relative_and_parent_components() {
+    let root = tempfile::tempdir().unwrap();
+    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    assert!(service.register_worktree(authority(root.path())).is_ok());
+    for path in [
+        PathBuf::from("repo/worktree"),
+        root.path().join("../worktree"),
+        root.path().join("./worktree"),
+    ] {
+        let invalid = Arc::new(Authority { path, valid: AtomicBool::new(true) });
+        assert!(matches!(service.register_worktree(invalid), Err(LeaseError::InvalidInput)));
+    }
+}

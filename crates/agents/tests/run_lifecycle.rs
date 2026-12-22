@@ -320,7 +320,7 @@ fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
     RunLifecycle::new(Arc::clone(&store), Arc::new(DirectProcessRunner::new(leases, store)))
 }
 
-struct FencedRunner(IsolationClass);
+struct FencedRunner(IsolationClass, Arc<store::SqlStore>);
 
 impl AgentRunner for FencedRunner {
     fn isolation(&self) -> IsolationClass {
@@ -355,14 +355,21 @@ impl AgentRunner for FencedRunner {
         attempt: RunAttempt,
         fence: RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        let store = Arc::clone(&self.1);
         Box::pin(async move {
-            Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+            store.record_agent_run_process_exit(run_id, attempt, fence.get()).await?;
+            let leases =
+                Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
+            DirectProcessRunner::new(leases, store).recover_lost(run_id, attempt, fence).await
         })
     }
 }
 
 fn fenced_lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
-    RunLifecycle::new(store, Arc::new(FencedRunner(IsolationClass::DirectProcess)))
+    RunLifecycle::new(
+        Arc::clone(&store),
+        Arc::new(FencedRunner(IsolationClass::DirectProcess, store)),
+    )
 }
 
 struct TestWorktreeAuthority {
@@ -417,7 +424,10 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
         store.insert_agent_run(initial).await.expect("insert run");
         let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
         let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
-        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner(isolation)));
+        let lifecycle = RunLifecycle::new(
+            Arc::clone(&store),
+            Arc::new(FencedRunner(isolation, Arc::clone(&store))),
+        );
         let prepared = lifecycle
             .prepare(run_id(), 0, lease.as_ref(), NEXT_TIME, WORKER_CAPACITY, OUTPUT_CAPACITY)
             .await

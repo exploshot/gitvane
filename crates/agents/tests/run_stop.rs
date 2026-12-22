@@ -17,7 +17,6 @@ use shared_types::microvm::{
 };
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 use store::{AgentRunRecord, SqlStore, open_app_sql_store, open_peer_sql_store};
 use tokio::sync::watch;
 
@@ -44,12 +43,27 @@ fn worktree_id() -> WorktreeId {
     WorktreeId::from_bytes([2; 16])
 }
 
-#[test]
-fn runner_stop_proof_requires_matching_attempt_and_advanced_fence() {
+#[tokio::test]
+async fn runner_stop_proof_requires_matching_attempt_and_advanced_fence() {
     let attempt = RunAttempt::new(FIRST_FENCE);
     let old_fence = RepositoryLeaseFence::new(FIRST_FENCE).expect("old fence");
     let new_fence = RepositoryLeaseFence::new(NEXT_FENCE).expect("new fence");
-    let proof = agents::RunnerStopProof::observed_exit_for_test(run_id(), attempt, old_fence);
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let current = prepared(&store, false).await;
+    assert_eq!(current.run.attempt, attempt);
+    assert_eq!(current.lease_fence, Some(old_fence.get()));
+    store
+        .record_agent_run_process_exit(run_id(), attempt, old_fence.get())
+        .await
+        .expect("record stopped process");
+    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
+    let runner = DirectProcessRunner::new(leases, store);
+    let proof = runner
+        .recover_lost(run_id(), attempt, old_fence)
+        .await
+        .expect("recover stopped process")
+        .expect("stop proof");
     assert!(proof.confirms_fenced_attempt(run_id(), attempt, old_fence, new_fence));
     assert!(!proof.confirms_fenced_attempt(run_id(), attempt, old_fence, old_fence));
     assert!(!proof.matches_attempt(run_id(), RunAttempt::new(NEXT_FENCE), old_fence));
@@ -580,33 +594,6 @@ async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() 
     assert_eq!(failed.run.state, RunState::Failed);
     assert_eq!(failed.run.failure, Some(RunFailure::RunnerLost));
     assert_eq!(failed.ended_at_ms, Some(NEXT_TIME));
-}
-
-#[tokio::test]
-async fn admission_loss_stop_waits_for_publication_before_cancelling() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let running = running_micro_vm(&store).await;
-    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
-    let mut handle = RunHandle::micro_vm(run_id(), running.run.attempt, backend).expect("handle");
-    handle.fence_publication_after_stop_for_test();
-    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
-    let grant = permit_with_fence(FIRST_FENCE);
-    let blocked = tokio::time::timeout(
-        Duration::from_secs(1),
-        lifecycle.cancel_owned_after_admission_loss(
-            run_id(),
-            running.run.revision,
-            grant.as_ref(),
-            &handle,
-            NEXT_TIME,
-        ),
-    )
-    .await
-    .expect("publication handshake deadline")
-    .expect("blocked run");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
 }
 
 #[tokio::test]

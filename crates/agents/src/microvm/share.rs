@@ -369,35 +369,6 @@ impl WorktreeShare {
         Ok(())
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn staged_directory_for_test(&self) -> Result<PathBuf> {
-        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        Ok(self
-            .identity
-            .canonical_path
-            .parent()
-            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?
-            .join(&staging.name))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn remove_staged_file_with_interleaving_for_test(
-        &mut self,
-        name: &str,
-        before_capture: impl FnOnce(),
-        after_capture: impl FnOnce(),
-    ) -> Result<()> {
-        let staged = self
-            .staged_files
-            .iter_mut()
-            .find(|staged| staged.name == name)
-            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        staging.remove_with_interleaving(&self.directory, staged, before_capture, after_capture)?;
-        self.staged_files.retain(|staged| staged.name != name);
-        Ok(())
-    }
-
     pub fn staged_file_digest(&self, name: &str) -> Result<Option<(String, usize)>> {
         self.revalidate()?;
         let staged = self

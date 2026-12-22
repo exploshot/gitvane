@@ -275,83 +275,9 @@ impl Core {
 
 pub struct LeaseService {
     core: Arc<Core>,
-    #[cfg(feature = "test-support")]
-    advisory_attempt: Mutex<Option<TestObserver>>,
-    #[cfg(feature = "test-support")]
-    contained_after_start_check: Mutex<Option<TestObserver>>,
-    #[cfg(feature = "test-support")]
-    advisory_publication: Mutex<Option<AdvisoryPublicationObserver>>,
 }
 
-#[cfg(feature = "test-support")]
-type TestObserver = Arc<dyn Fn() + Send + Sync>;
-#[cfg(feature = "test-support")]
-type AdvisoryPublicationObserver =
-    Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>;
-
 impl LeaseService {
-    #[cfg(feature = "test-support")]
-    pub fn observe_contained_after_start_check(
-        &self,
-        observer: Arc<dyn Fn() + Send + Sync>,
-    ) -> LeaseResult<()> {
-        *self.contained_after_start_check.lock().map_err(|_| LeaseError::InvalidInput)? =
-            Some(observer);
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn notify_contained_after_start_check(&self) -> LeaseResult<()> {
-        let observer =
-            self.contained_after_start_check.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
-        if let Some(observer) = observer {
-            observer();
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn observe_advisory_attempt(
-        &self,
-        observer: Arc<dyn Fn() + Send + Sync>,
-    ) -> LeaseResult<()> {
-        *self.advisory_attempt.lock().map_err(|_| LeaseError::InvalidInput)? = Some(observer);
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn notify_advisory_attempt(&self) -> LeaseResult<()> {
-        let observer = self.advisory_attempt.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
-        if let Some(observer) = observer {
-            observer();
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn observe_advisory_publication(
-        &self,
-        observer: Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>,
-    ) -> LeaseResult<()> {
-        *self.advisory_publication.lock().map_err(|_| LeaseError::InvalidInput)? = Some(observer);
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn notify_advisory_publication(
-        &self,
-        step: crate::AdvisoryPublicationStep,
-    ) -> std::io::Result<()> {
-        let observer = self
-            .advisory_publication
-            .lock()
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?
-            .clone();
-        if let Some(observer) = observer {
-            observer(step)?;
-        }
-        Ok(())
-    }
     pub fn capacity(&self) -> usize {
         self.core.capacity
     }
@@ -376,12 +302,6 @@ impl LeaseService {
                 admitted: Mutex::new(0),
                 retained: Mutex::new(Vec::new()),
             }),
-            #[cfg(feature = "test-support")]
-            advisory_attempt: Mutex::new(None),
-            #[cfg(feature = "test-support")]
-            contained_after_start_check: Mutex::new(None),
-            #[cfg(feature = "test-support")]
-            advisory_publication: Mutex::new(None),
         })
     }
     pub fn open_session(&self, owner: &str) -> LeaseResult<OwnerSession> {
@@ -892,7 +812,3 @@ impl Drop for RepositoryMutationPermit {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/private/lease_id.rs"]
-mod lease_id_tests;

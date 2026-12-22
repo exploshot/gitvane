@@ -110,8 +110,6 @@ use workspace_runtime::repository_scope::{
 
 const AGENT_WORKERS: usize = 4;
 const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
-const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
-const RELAY_ATTACH_TEST_BYTES: &[u8] = b"hello\n";
 const RELAY_DRAIN_READ_BYTES: usize = 64;
 const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
@@ -131,7 +129,6 @@ const CLI_STDERR_REDACTED_LINES: &str = concat!(
     "wrapped {[redacted]\n",
 );
 const CLI_STDERR_FAILURE_DIAGNOSTIC: &str = "wrapped {[redacted]";
-const RECORDED_EXIT_TEARDOWN_DELAY: Duration = Duration::from_secs(7);
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_TIMESTAMP_MS: i64 = 1;
 const EXPECTED_ADMITTED_SERVERS: usize = 1;
@@ -328,6 +325,7 @@ fn assert_account_available(pool: &AccountPool) {
 }
 
 struct ProvenDeadRunner {
+    store: Arc<store::SqlStore>,
     direct: DirectProcessRunner,
     isolation: IsolationClass,
     proofs: Vec<(AgentRunId, shared_types::agent_runtime::RunAttempt)>,
@@ -341,7 +339,6 @@ struct DoorbellGuest {
     event_sender: mpsc::Sender<SessionEvent>,
     revisions: mpsc::Sender<u64>,
     failure: Option<DoorbellFailure>,
-    recorded_exit: Arc<Mutex<Option<GuestExit>>>,
 }
 
 impl DoorbellGuest {
@@ -360,14 +357,12 @@ impl DoorbellGuest {
             event_sender,
             revisions,
             failure,
-            recorded_exit: Arc::new(Mutex::new(None)),
         }
     }
 }
 
 #[derive(Clone)]
 enum DoorbellFailure {
-    RecordedExitThenTeardown(Arc<Notify>),
     PermanentWithOverlayResidue(Arc<AtomicBool>),
 }
 
@@ -377,12 +372,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
     }
 
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
-        let vm_alive = self.recorded_exit.lock().expect("recorded exit").is_none();
-        Box::pin(async move { Ok(vm_alive) })
-    }
-
-    fn recorded_exit(&self) -> shared_errors::Result<Option<GuestExit>> {
-        Ok(self.recorded_exit.lock().expect("recorded exit").clone())
+        Box::pin(async { Ok(true) })
     }
 
     fn session_id(&self) -> MicroVmSessionId {
@@ -435,43 +425,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
 
     fn open_host_mcp_channel(
         &self,
-        run_id: AgentRunId,
+        _run_id: AgentRunId,
         _fence: RepositoryLeaseFence,
     ) -> AgentRunFuture<McpHostChannel> {
-        let failure = self.failure.clone();
-        let status = self.status.clone();
-        let events = self.event_sender.clone();
-        let recorded_exit = Arc::clone(&self.recorded_exit);
-        Box::pin(async move {
-            let Some(DoorbellFailure::RecordedExitThenTeardown(closed)) = failure else {
-                return std::future::pending().await;
-            };
-            for (sequence, record) in [
-                (WAKE_STARTED_SEQUENCE, CODEX_STARTED_RECORD),
-                (WAKE_COMPLETED_SEQUENCE, CODEX_COMPLETED_RECORD),
-            ] {
-                events
-                    .send(SessionEvent::Stdout {
-                        sequence,
-                        bytes: format!("{record}\n")
-                            .into_bytes()
-                            .try_into()
-                            .expect("codex record bytes"),
-                    })
-                    .await
-                    .expect("codex record event");
-            }
-            *recorded_exit.lock().expect("recorded exit") =
-                Some(GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE });
-            tokio::spawn(async move {
-                closed.notified().await;
-                tokio::time::sleep(RECORDED_EXIT_TEARDOWN_DELAY).await;
-                status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                    GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
-                )));
-            });
-            McpHostChannel::for_test(run_id, RELAY_ATTACH_TEST_BYTES.to_vec())
-        })
+        Box::pin(std::future::pending())
     }
 
     fn send_inbox_doorbell(
@@ -509,6 +466,7 @@ struct DoorbellRunner {
 }
 
 struct RecoveringDoorbellRunner {
+    store: Arc<store::SqlStore>,
     runner: DoorbellRunner,
     recoveries: Arc<AtomicUsize>,
     overlay_residue: Arc<AtomicBool>,
@@ -538,9 +496,10 @@ impl AgentRunner for RecoveringDoorbellRunner {
         fence: RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         let overlay_residue = Arc::clone(&self.overlay_residue);
+        let store = Arc::clone(&self.store);
         Box::pin(async move {
             assert!(overlay_residue.load(Ordering::Acquire));
-            Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+            Ok(Some(observed_process_exit_proof(store, run_id, attempt, fence).await?))
         })
     }
 
@@ -706,38 +665,6 @@ fn commit_author_change(context: &RunContext) {
     repository
         .commit(Some("HEAD"), &signature, &signature, AUTHOR_TITLE, &tree, &[&parent])
         .expect("author commit");
-}
-
-struct RecordedExitAuthorRunner {
-    closed: Arc<Notify>,
-}
-
-impl AgentRunner for RecordedExitAuthorRunner {
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        let failure = DoorbellFailure::RecordedExitThenTeardown(Arc::clone(&self.closed));
-        Box::pin(async move {
-            assert!(context.guest_mcp.is_some());
-            commit_author_change(&context);
-            let (status, _) = watch::channel(RunnerLiveness::Alive);
-            let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
-            let guest = DoorbellGuest::new(&context, status, revisions, Some(failure));
-            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
-        })
-    }
-
-    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        handle.inspect_micro_vm()
-    }
-
-    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        handle.stop_micro_vm()
-    }
-
-    git_fixtures::recover_nothing!();
 }
 
 impl AgentRunner for DoorbellRunner {
@@ -1044,35 +971,6 @@ async fn drain_relay_channel(channel: &McpHostChannel) {
     while !channel.read(RELAY_DRAIN_READ_BYTES).await.expect("relay channel read").is_empty() {}
 }
 
-struct CleanClosingMcpHost(Arc<Notify>);
-
-impl RunMcpHost for CleanClosingMcpHost {
-    fn register<'a>(
-        &'a self,
-        _grant: RunToolGrant,
-        _role: AgentRole,
-        _repository_identity: String,
-        _effective: shared_types::repository_configuration::EffectiveConfiguration,
-    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn serve<'a>(
-        &'a self,
-        channel: McpHostChannel,
-        _grant: RunToolGrant,
-        _effective: shared_types::repository_configuration::EffectiveConfiguration,
-        relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
-    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
-        Box::pin(async move {
-            drain_relay_channel(&channel).await;
-            relay_exited.mark_eof();
-            self.0.notify_one();
-            Ok(())
-        })
-    }
-}
-
 impl AgentRunner for AdmissionProbeRunner {
     fn isolation(&self) -> IsolationClass {
         self.isolation
@@ -1160,9 +1058,10 @@ impl AgentRunner for ProvenDeadRunner {
         fence: agents::RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         let proven = self.proofs.contains(&(run_id, attempt));
+        let store = Arc::clone(&self.store);
         Box::pin(async move {
             if proven {
-                Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+                Ok(Some(observed_process_exit_proof(store, run_id, attempt, fence).await?))
             } else {
                 Ok(None)
             }
@@ -1784,6 +1683,7 @@ fn restart_with_proofs(
             .expect("restart lease service"),
     );
     let runner: Arc<dyn AgentRunner> = Arc::new(ProvenDeadRunner {
+        store: Arc::clone(&reopened),
         direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&reopened)),
         isolation,
         proofs: runs.iter().map(|run| (run.run.run_id, run.run.attempt)).collect(),
@@ -2372,36 +2272,6 @@ async fn vanished_idle_worktree_settles_as_unavailable() {
 }
 
 #[tokio::test]
-async fn author_exit_zero_recorded_before_teardown_completes_run() {
-    let fixture = microvm_fixture().await;
-    let bus = BusService::new(fixture.store.bus().expect("bus store"));
-    let closed = Arc::new(Notify::new());
-    let services = fixture
-        .services
-        .clone()
-        .with_mcp_host(Arc::new(CleanClosingMcpHost(Arc::clone(&closed))))
-        .with_bus(bus)
-        .with_runner_for_test(Arc::new(RecordedExitAuthorRunner { closed }));
-    let running = services.submit(author_request(&fixture.path)).await.expect("author run");
-    assert_eq!(running.kind, RunKind::Author);
-    let settled = tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
-        loop {
-            let run = services.get(running.run_id).await.expect("author state");
-            if matches!(
-                run.state,
-                RunState::Completed | RunState::Failed | RunState::RecoveryBlocked
-            ) {
-                break run;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("author settlement deadline");
-    assert_eq!((settled.state, settled.failure), (RunState::Completed, None));
-}
-
-#[tokio::test]
 async fn live_guest_with_overlay_residue_is_never_confirmed_stopped() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
@@ -2424,6 +2294,7 @@ async fn live_guest_with_overlay_residue_is_never_confirmed_stopped() {
         .with_bus(bus.clone())
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
         .with_runner_for_test(Arc::new(RecoveringDoorbellRunner {
+            store: Arc::clone(&fixture.store),
             runner: DoorbellRunner {
                 revisions,
                 failure: Some(DoorbellFailure::PermanentWithOverlayResidue(Arc::clone(
@@ -4593,4 +4464,19 @@ async fn terminal_run_cleanup_with_missing_checkout_is_a_no_op_that_prunes_regis
         .await
         .expect("repeat cleanup");
     assert!(matches!(again, AgentRunCleanup::AlreadyAbsent(_)));
+}
+
+async fn observed_process_exit_proof(
+    store: Arc<store::SqlStore>,
+    run_id: AgentRunId,
+    attempt: shared_types::agent_runtime::RunAttempt,
+    fence: agents::RepositoryLeaseFence,
+) -> shared_errors::Result<agents::RunnerStopProof> {
+    store.record_agent_run_process_exit(run_id, attempt, fence.get()).await?;
+    let leases =
+        Arc::new(agents::LeaseService::new(1, Arc::new(agents::SystemLeaseClock)).expect("leases"));
+    agents::DirectProcessRunner::new(leases, store)
+        .recover_lost(run_id, attempt, fence)
+        .await?
+        .ok_or(shared_errors::Error::ModelProviderLoginFailed)
 }

@@ -209,13 +209,13 @@ pub fn runtime_candidates(base: &Path) -> Result<RuntimeBase, RuntimeFault> {
 }
 
 pub fn socket_absent(socket: &Path, error: &std::io::Error) -> Result<bool, RuntimeFault> {
-    if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+    let listener_gone =
+        matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset);
+    if !listener_gone && error.kind() != ErrorKind::NotFound {
         return Ok(false);
     }
     match std::fs::symlink_metadata(socket) {
-        Ok(metadata) => {
-            Ok(error.kind() == ErrorKind::ConnectionRefused && metadata.file_type().is_socket())
-        }
+        Ok(metadata) => Ok(listener_gone && metadata.file_type().is_socket()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
         Err(error) => Err(RuntimeFault::SocketIo {
             operation: SOCKET_INSPECTION,

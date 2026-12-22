@@ -1836,7 +1836,7 @@ impl SqlStore {
     }
 
     pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
-        self.read_snapshot(move |snapshot| store::list_repositories(snapshot)).await
+        self.read_snapshot(store::list_repositories).await
     }
 
     pub async fn find_repository(&self, id: RecordId) -> Result<Option<RepositoryRecord>> {
@@ -1876,7 +1876,7 @@ impl SqlStore {
     }
 
     pub async fn list_provider_accounts(&self) -> Result<Vec<ProviderAccountRecord>> {
-        self.read_snapshot(move |snapshot| store::list_provider_accounts(snapshot)).await
+        self.read_snapshot(store::list_provider_accounts).await
     }
 
     pub async fn find_provider_account(
@@ -2584,7 +2584,7 @@ impl SqlStore {
     }
 
     pub async fn load_saved_pr_views(&self) -> Result<SavedPrViewLoad> {
-        self.read_snapshot(move |snapshot| store::load_saved_pr_views(snapshot)).await
+        self.read_snapshot(store::load_saved_pr_views).await
     }
 
     pub async fn load_saved_pr_views_for_account(

@@ -64,6 +64,38 @@ impl RepositoryView {
         self.background_loads.insert(id, task);
     }
 
+    pub(super) fn spawn_restore<T: 'static>(
+        &mut self,
+        loading: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = loading.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| apply(view, outcome, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn spawn_tracked_if<T: 'static>(
+        &self,
+        label: impl Into<Option<&'static str>>,
+        work: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        admits: impl Fn(&mut Self) -> bool + 'static,
+        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
+            if !admits(view) {
+                return;
+            }
+            apply(view, outcome, cx);
+        });
+    }
+
     pub(super) fn spawn_single_flight<T: 'static>(
         &mut self,
         kind: LoadKind,

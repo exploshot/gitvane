@@ -178,11 +178,11 @@ impl RepositoryView {
             generation,
             ReleaseSource::Cache,
         );
-        self.spawn_inventory_tracked(
+        self.spawn_tracked_if(
             copy::JOB_LOADING_CACHED_DEPENDENCY_RELEASES,
-            generation,
             reading,
             cx,
+            move |view| view.history_deps_mut().inventory_admits(generation),
             move |view, outcome, cx| match outcome {
                 Ok(ReleaseFetch::Fetched(fetched)) => {
                     let policy_failure = fetched.policy_failure.clone();
@@ -224,11 +224,11 @@ impl RepositoryView {
             generation,
             ReleaseSource::Registry,
         );
-        self.spawn_inventory_tracked(
+        self.spawn_tracked_if(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
-            generation,
             fetching,
             cx,
+            move |view| view.history_deps_mut().inventory_admits(generation),
             move |view, outcome, cx| match outcome {
                 Ok(ReleaseFetch::Offline) => {
                     view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
@@ -254,22 +254,6 @@ impl RepositoryView {
                 }
             },
         );
-    }
-
-    fn spawn_inventory_tracked<T: 'static>(
-        &self,
-        label: impl Into<Option<&'static str>>,
-        generation: u64,
-        work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
-        cx: &mut Context<Self>,
-        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
-    ) {
-        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
-            if !view.history_deps_mut().inventory_admits(generation) {
-                return;
-            }
-            apply(view, outcome, cx);
-        });
     }
 
     fn load_dependency_compare(&mut self, cx: &mut Context<Self>) {

@@ -77,10 +77,7 @@ impl RepositoryView {
             return None;
         }
         let view = self.management.submodule_inspector()?;
-        let stashes = match &self.state {
-            RepositoryState::Ready(data) => data.stashes.as_slice(),
-            _ => &[],
-        };
+        let stashes = self.stashes();
         let entity = cx.entity();
         let on_action: SubmoduleModalHandler = Rc::new(move |action, cx| {
             entity.update(cx, |view, cx| view.submodule_modal_action(action, cx))

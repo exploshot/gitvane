@@ -1,4 +1,4 @@
-use gpui::{AsyncApp, Context, Pixels, Point, WeakEntity};
+use gpui::{Context, Pixels, Point};
 
 use super::operations::push_note;
 use super::{RepositoryView, WriteQueue};
@@ -10,40 +10,32 @@ use crate::model::{
 impl RepositoryView {
     pub(super) fn restore_sidebar_layout(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.explorer_sections(self.path.clone());
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| match outcome {
-                Ok(saved) => {
-                    let edits = view.sidebar_layout_pending.take().unwrap_or_default();
-                    let edited = !edits.is_empty();
-                    if let Some(saved) = saved {
-                        view.sidebar_layout = SidebarLayout::restore(&saved);
-                        for edit in edits {
-                            view.sidebar_layout.apply(edit);
-                        }
-                    }
-                    if !view.sync_present_sections(cx) && edited {
-                        view.sidebar_layout_changed(cx);
-                    } else {
-                        cx.notify();
+        self.spawn_restore(loading, cx, |view, outcome, cx| match outcome {
+            Ok(saved) => {
+                let edits = view.sidebar_layout_pending.take().unwrap_or_default();
+                let edited = !edits.is_empty();
+                if let Some(saved) = saved {
+                    view.sidebar_layout = SidebarLayout::restore(&saved);
+                    for edit in edits {
+                        view.sidebar_layout.apply(edit);
                     }
                 }
-                Err(error) => {
-                    view.sidebar_layout_pending = None;
-                    push_note(
-                        &messages,
-                        copy::SIDEBAR_LAYOUT_LOAD_FAILED,
-                        Some(error.to_string()),
-                        cx,
-                    )
+                if !view.sync_present_sections(cx) && edited {
+                    view.sidebar_layout_changed(cx);
+                } else {
+                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            }
+            Err(error) => {
+                view.sidebar_layout_pending = None;
+                push_note(
+                    &view.messages,
+                    copy::SIDEBAR_LAYOUT_LOAD_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                )
+            }
+        });
     }
 
     pub(super) fn move_section(

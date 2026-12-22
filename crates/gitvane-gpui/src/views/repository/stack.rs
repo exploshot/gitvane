@@ -25,7 +25,7 @@ use crate::organisms::{
 };
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
-use crate::views::{drive_hover_card, open_external};
+use crate::views::open_external;
 
 impl RepositoryView {
     fn select_stack(&mut self, selection: Result<String, StackRefusal>, cx: &mut Context<Self>) {
@@ -241,11 +241,11 @@ impl RepositoryView {
 
     fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
         let reading = self.runtime.read_stack_imports(self.path.clone());
-        self.spawn_stack_tracked(
+        self.spawn_tracked_if(
             copy::JOB_DETECTING_STACK_IMPORTS,
-            generation,
             reading,
             cx,
+            move |view| view.stack.admits(generation),
             move |view, outcome, cx| match outcome {
                 Ok(readout) => {
                     let details = readout
@@ -265,22 +265,6 @@ impl RepositoryView {
                 }
             },
         );
-    }
-
-    fn spawn_stack_tracked<T: 'static>(
-        &self,
-        label: impl Into<Option<&'static str>>,
-        generation: u64,
-        work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
-        cx: &mut Context<Self>,
-        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
-    ) {
-        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
-            if !view.stack.admits(generation) {
-                return;
-            }
-            apply(view, outcome, cx);
-        });
     }
 
     fn announce_remote_stack_gap(&self, gap: Option<RemoteStackGap>, cx: &mut Context<Self>) {
@@ -371,11 +355,11 @@ impl RepositoryView {
         let (operation_id, branch_name) = target;
         let reading =
             self.runtime.read_conflict_agent(self.path.clone(), operation_id, branch_name);
-        self.spawn_stack_tracked(
+        self.spawn_tracked_if(
             copy::JOB_CHECKING_CONFLICT_AGENT,
-            generation,
             reading,
             cx,
+            move |view| view.stack.admits(generation),
             move |view, outcome, cx| match outcome {
                 Ok(readout) => {
                     let pending = view.stack.set_conflict_agent(readout.lane, readout.draft);
@@ -583,14 +567,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        drive_hover_card(
-            self,
-            |view: &mut Self| &mut view.stack_pr_card,
-            key,
-            (entered, pointer),
-            None,
-            cx,
-        );
+        self.hover_card(|view| &mut view.stack_pr_card, key, entered, pointer, None, cx);
     }
 
     fn stack_pull_request_hover(entity: &Entity<Self>) -> IssueHover {

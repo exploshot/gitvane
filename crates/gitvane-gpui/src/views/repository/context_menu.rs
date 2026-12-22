@@ -77,14 +77,15 @@ impl RepositoryView {
 
     fn tip_commit(&self, sha: &str) -> Option<TipCommit> {
         self.graph.detail(sha).map(|(node, _)| TipCommit {
-            parent_labels: (1..)
-                .zip(&node.parents)
-                .map(|(number, parent)| self.parent_choice(number, parent))
-                .collect(),
+            parent_labels: self.parent_labels(&node.parents),
             summary: node.summary.clone(),
             body: node.body.clone(),
             inspection: Inspection::Inspecting,
         })
+    }
+
+    fn parent_labels(&self, parents: &[String]) -> Vec<String> {
+        (1..).zip(parents).map(|(number, parent)| self.parent_choice(number, parent)).collect()
     }
 
     pub(super) fn sync_context_review(&mut self, cx: &mut Context<Self>) {
@@ -127,10 +128,7 @@ impl RepositoryView {
                 remote_branch,
                 primary: self.graph.primary_ref(sha),
                 sha: sha.to_owned(),
-                parent_labels: (1..)
-                    .zip(&node.parents)
-                    .map(|(number, parent)| self.parent_choice(number, parent))
-                    .collect(),
+                parent_labels: self.parent_labels(&node.parents),
                 summary: node.summary.clone(),
                 body: node.body.clone(),
             })

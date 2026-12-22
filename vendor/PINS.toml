@@ -251,10 +251,10 @@ repository = "https://github.com/rust-lang/git2-rs"
 rev = "01e6cc65017dbef34141004194b5a1b277d9a8c7"
 licence = "MIT OR Apache-2.0"
 registry_sha256 = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150"
-local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::name_bytes (NGG-143, NGG-144, NGG-145, NGG-807); build baseline and dry run, config file with repository, filters, Odb::open_ext with an objects directory and the macOS config context; see vendor/TRANSPORT.md (NGG-4257); per-operation ssh exec options and monitor (NGG-4301); ; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits (NGG-4310)"
+local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::name_bytes (NGG-143, NGG-144, NGG-145, NGG-807); build baseline and dry run, config file with repository, filters, Odb::open_ext with an objects directory and the macOS config context; see vendor/TRANSPORT.md (NGG-4257); per-operation ssh exec options and monitor (NGG-4301); ; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits (NGG-4310); CheckoutBuilder::checkout_probe copies the options as a dry run (NGG-4309)"
 
 [crate.patched_files]
-"src/build.rs" = "e1c1a99c0964bf4beb31539d40aa6bf4f936d9c324575bd3ab0fbfb35f91c49a"
+"src/build.rs" = "d8f1b64b8c1d43600d39147fe1e17fb1234d3bec2171f82f8ffdece62e00b3d1"
 "src/config.rs" = "160f91f5f132d8488ef5f6370d27f8b4056c1414afc81bd9fc4204695141a71a"
 "src/filter.rs" = "e3074d7aeab75036ca44eae3ad0536c00a73c4643b380a6ab7cb1bf3a673729b"
 "src/lib.rs" = "8a290dbf295c9a7f463e1edd732a20c68e45bbf129f95b7e7490bd0459555990"

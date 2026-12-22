@@ -44,6 +44,8 @@ mod change_token;
 mod changelog;
 #[path = "../checkout.rs"]
 mod checkout;
+#[path = "../checkout_filters.rs"]
+mod checkout_filters;
 #[path = "../checkout_racy_status_read.rs"]
 mod checkout_racy_status_read;
 #[path = "../cherry_pick.rs"]

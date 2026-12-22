@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, open, openat, statat};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -236,30 +237,13 @@ pub fn refuse_filtered_agent_worktree(path: &Path) -> Result<(), Error> {
             operation: FILTER_OPERATION,
             detail: error.to_string(),
         })?;
-        let value = repo
-            .get_attr_bytes(Path::new(path), FILTER_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
-            .map_err(|error| git_err(FILTER_OPERATION, error))?;
-        let driver = match AttrValue::from_bytes(value) {
-            AttrValue::String(driver) => driver,
-            AttrValue::Bytes(_) => {
-                return Err(Error::Git {
-                    operation: FILTER_OPERATION,
-                    detail: String::from(FILTER_DRIVER_NOT_UTF8),
-                });
-            }
-            AttrValue::True | AttrValue::False | AttrValue::Unspecified => continue,
-        };
-        let configured =
-            [FILTER_SMUDGE, FILTER_PROCESS].into_iter().try_fold(false, |found, kind| {
-                let key = format!("{FILTER_CONFIG_PREFIX}.{driver}.{kind}");
-                match config.get_entry(&key) {
-                    Ok(_) => Ok(true),
-                    Err(error) if error.code() == ErrorCode::NotFound => Ok(found),
-                    Err(error) => Err(git_err(FILTER_OPERATION, error)),
-                }
-            })?;
-        if configured {
-            *affected.entry(driver.to_owned()).or_default() += 1;
+        if let Some(driver) = active_checkout_filter(
+            &repo,
+            &config,
+            Path::new(path),
+            AttrCheckFlags::FILE_THEN_INDEX,
+        )? {
+            *affected.entry(driver).or_default() += 1;
         }
     }
     if let Some((driver, path_count)) = affected.into_iter().next() {
@@ -268,6 +252,43 @@ pub fn refuse_filtered_agent_worktree(path: &Path) -> Result<(), Error> {
         });
     }
     Ok(())
+}
+
+pub(crate) fn active_checkout_filter(
+    repo: &Repository,
+    config: &git2::Config,
+    path: &Path,
+    flags: AttrCheckFlags,
+) -> Result<Option<String>, Error> {
+    let value = repo
+        .get_attr_bytes(path, FILTER_ATTRIBUTE, flags)
+        .map_err(|error| git_err(FILTER_OPERATION, error))?;
+    let driver = match AttrValue::from_bytes(value) {
+        AttrValue::String(driver) => driver,
+        AttrValue::Bytes(_) => {
+            return Err(Error::Git {
+                operation: FILTER_OPERATION,
+                detail: FILTER_DRIVER_NOT_UTF8.to_owned(),
+            });
+        }
+        AttrValue::True | AttrValue::False | AttrValue::Unspecified => return Ok(None),
+    };
+    for kind in [FILTER_SMUDGE, FILTER_PROCESS] {
+        match config.get_entry(&format!("{FILTER_CONFIG_PREFIX}.{driver}.{kind}")) {
+            Ok(_) => return Ok(Some(driver.to_owned())),
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(FILTER_OPERATION, error)),
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn is_managed_filter_worktree(repo: &Repository) -> Result<bool, Error> {
+    match fs::symlink_metadata(repo.path().join(ADMIN_MARKER_FILE)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Git { operation: FILTER_OPERATION, detail: error.to_string() }),
+    }
 }
 
 pub fn validate_agent_worktree_directory(
@@ -431,7 +452,8 @@ pub fn position_agent_worktree(
         repo.find_commit(oid).map_err(|error| git_err("position_agent_worktree", error))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().disable_filters(true);
-    repo.checkout_tree(commit.as_object(), Some(&mut checkout))
+    require_unfiltered_checkout(&repo, Some(commit.as_object()), None, &checkout)?
+        .checkout_tree(commit.as_object(), Some(&mut checkout))
         .map_err(|error| git_err("position_agent_worktree", error))?;
     repo.set_head_detached(oid).map_err(|error| git_err("position_agent_worktree", error))?;
     Ok(())

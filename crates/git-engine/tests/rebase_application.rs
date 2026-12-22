@@ -153,7 +153,7 @@ fn assert_complete(fixture: &Fixture, execution: &RebaseExecution, contents: &st
 }
 
 #[test]
-fn completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs() {
+pub(super) fn completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs() {
     let fixture = Fixture::new();
     let mut plan = fixture.plan.clone();
     plan.steps.last_mut().unwrap().action = RebaseAction::Drop;

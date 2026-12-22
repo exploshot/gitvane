@@ -11,7 +11,6 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use git2::build::CheckoutBuilder;
 use git2::{
     Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
     Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
@@ -339,9 +338,12 @@ pub fn checkout_submodule_commit(
         .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
     let commit =
         child.find_commit(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
-    child
-        .checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
-        .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    crate::checkout::safe_checkout(
+        &child,
+        commit.as_object(),
+        commit_oid,
+        crate::GitEnvironmentPolicy::ScrubInherited,
+    )?;
     child.set_head_detached(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))
 }
 

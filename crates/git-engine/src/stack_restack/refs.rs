@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -673,7 +674,9 @@ fn force_checkout_head_with_step(
         let checkout_path = guard.checkout_path()?;
         builder.force().target_dir(&checkout_path);
         guard.verify()?;
-        repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+        require_unfiltered_checkout(repository, None, None, &builder)?
+            .checkout_head(Some(&mut builder))
+            .map_err(|err| git_err(OPERATION, err))?;
         guard.confirm_checkout_path(&checkout_path)?;
     }
     guard.verify()?;

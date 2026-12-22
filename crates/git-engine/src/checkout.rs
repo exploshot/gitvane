@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use crate::ref_transaction::transaction;
 use std::path::Path;
 
@@ -5,7 +6,7 @@ use git2::{
     Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorCode, Oid, ReferenceType,
     Repository, build::CheckoutBuilder,
 };
-use shared_errors::Error;
+use shared_errors::{CheckoutFilterRefusal::Libgit2Checkout, Error};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest, ContextTargetState,
     WorktreeUnavailableReason,
@@ -58,13 +59,15 @@ pub fn checkout_commit(
     if repo.workdir().is_none() {
         return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
     }
-    if worktree_has_tracked_changes(repo_path)? {
+    if worktree_has_tracked_changes(repo_path)?
+        && crate::checkout_filters::tracked_changes(&repo, environment)?
+    {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
     }
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CHECKOUT, err))?;
     let old_oid = checkout_head_oid(&repo)?;
-    safe_checkout(&repo, commit.as_object(), commit_oid)?;
+    safe_checkout(&repo, commit.as_object(), commit_oid, environment)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
     run_post_checkout_hook(&repo, old_oid, oid, environment)?;
     Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
@@ -94,7 +97,7 @@ pub fn checkout_branch(
         let commit =
             repo.find_commit(validated_oid(&oid)?).map_err(|err| git_err(CHECKOUT, err))?;
         let old_oid = checkout_head_oid(&repo)?;
-        safe_checkout(&repo, commit.as_object(), &request.target)?;
+        safe_checkout(&repo, commit.as_object(), &request.target, environment)?;
         repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
         run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
         return Ok(CheckoutOutcome {
@@ -136,7 +139,7 @@ pub fn checkout_branch(
         }
         None => None,
     };
-    if let Err(error) = safe_checkout(&repo, commit.as_object(), &request.target) {
+    if let Err(error) = safe_checkout(&repo, commit.as_object(), &request.target, environment) {
         return Err(rollback_created_branch(&repo, created.as_ref(), environment, error));
     }
     if let Err(error) = repo.set_head(&full_name) {
@@ -682,7 +685,12 @@ fn require_available_worktree_branch(
     Ok(())
 }
 
-fn safe_checkout(repo: &Repository, object: &git2::Object<'_>, target: &str) -> Result<(), Error> {
+pub(crate) fn safe_checkout(
+    repo: &Repository,
+    object: &git2::Object<'_>,
+    target: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().overwrite_ignored(false).notify_on(CheckoutNotificationType::CONFLICT);
@@ -692,7 +700,13 @@ fn safe_checkout(repo: &Repository, object: &git2::Object<'_>, target: &str) -> 
         }
         true
     });
-    let result = repo.checkout_tree(object, Some(&mut checkout));
+    let result = match require_unfiltered_checkout(repo, Some(object), None, &checkout) {
+        Err(Error::CheckoutFilterUnavailable { reason: Libgit2Checkout, .. }) => {
+            return crate::checkout_filters::materialize(repo, object, environment);
+        }
+        result => result?,
+    }
+    .checkout_tree(object, Some(&mut checkout));
     drop(checkout);
     result.map_err(|err| {
         if err.code() == ErrorCode::Conflict || !paths.is_empty() {

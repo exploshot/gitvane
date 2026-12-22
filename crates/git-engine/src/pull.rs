@@ -6,6 +6,7 @@ use shared_types::{
 };
 
 use crate::{
+    checkout_filters::require_unfiltered_checkout,
     credentials::CredentialSource,
     git_environment::configured_pull_value,
     merge::{abort_merge, fast_forward_merge, start_merge},
@@ -361,7 +362,9 @@ fn pull_branch_with_conflict_policy(
         if has_local_changes {
             let mut checkout = CheckoutBuilder::new();
             checkout.dry_run().update_index(false);
-            match repo.checkout_tree(target.as_object(), Some(&mut checkout)) {
+            match require_unfiltered_checkout(&repo, Some(target.as_object()), None, &checkout)?
+                .checkout_tree(target.as_object(), Some(&mut checkout))
+            {
                 Ok(()) => {}
                 Err(error)
                     if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>

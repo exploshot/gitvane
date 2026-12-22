@@ -458,7 +458,7 @@ fn get_merge_conflicts_reads_regular_conflict_path_inside_repository() {
 }
 
 #[test]
-fn resolve_merge_conflicts_accepts_ours() {
+pub(super) fn resolve_merge_conflicts_accepts_ours() {
     let fixture = build_fixture("ours");
     let conflict = single_conflict(&fixture);
     let resolutions =

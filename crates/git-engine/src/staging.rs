@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -632,7 +633,8 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
             checkout.path(spec.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
         }
     }
-    repo.checkout_index(Some(&mut index), Some(&mut checkout))
+    require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
+        .checkout_index(Some(&mut index), Some(&mut checkout))
         .map_err(|err| staging_err("restore_paths", err))?;
     Ok(paths.to_vec())
 }

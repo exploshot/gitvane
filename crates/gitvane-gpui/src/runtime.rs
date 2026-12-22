@@ -38,7 +38,7 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
     read_tracker_bindings, refresh_provider_issue_page,
 };
-use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::issue_trackers::{JiraIssueAction, PREFIX_UNBOUND};
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
@@ -252,7 +252,6 @@ const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configu
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const GRAPH_POSITION_UNRESOLVED: &str =
     "the selected date range has no commit at its first position";
-const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
@@ -335,7 +334,7 @@ fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Resu
     match (linked.next(), linked.next()) {
         (Some(binding), None) => Ok(binding.connection_id.clone()),
         (Some(_), Some(_)) => Err(Error::Validation { reason: ISSUE_PREFIX_AMBIGUOUS.to_owned() }),
-        (None, _) => Err(Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() }),
+        (None, _) => Err(Error::Validation { reason: PREFIX_UNBOUND.to_owned() }),
     }
 }
 

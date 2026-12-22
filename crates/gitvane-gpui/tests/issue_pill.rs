@@ -35,3 +35,25 @@ fn refresh_forgets_resolved_cards() {
     pill.refresh();
     assert!(pill.begin(KEYS[0]).is_some());
 }
+
+#[test]
+fn unbound_prefix_message_is_owned_only_by_core() {
+    let mut owners = Vec::new();
+    for (owner, source) in [
+        ("gpui", include_str!("../src/runtime.rs")),
+        ("core", include_str!("../../gitvane-core/src/issue_trackers.rs")),
+    ] {
+        let syntax = syn::parse_file(source).expect("valid Rust source");
+        assert!(!syntax.items.is_empty(), "{owner}");
+        for item in syntax.items {
+            if let syn::Item::Const(item) = item
+                && let syn::Expr::Lit(value) = *item.expr
+                && let syn::Lit::Str(value) = value.lit
+                && value.value() == "no tracker is linked to this ticket prefix"
+            {
+                owners.push(owner);
+            }
+        }
+    }
+    assert_eq!(owners, ["core"]);
+}

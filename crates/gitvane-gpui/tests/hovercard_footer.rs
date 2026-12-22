@@ -585,3 +585,23 @@ fn shared_content_layout_preserves_row_column_wrap_and_slot_styles() {
         assert_eq!(style(shared), style(original));
     }
 }
+
+#[test]
+fn rich_linked_rows_keep_state_in_card_values() {
+    use gitvane_gpui::model::CardValue;
+    use shared_types::TrackerLinkedIssue;
+    const STATE: &str = "In progress";
+    let summary = "A linked issue with a long summary ".repeat(20);
+    let linked: TrackerLinkedIssue = serde_json::from_value(serde_json::json!({
+        "linkType": "relates", "issueId": "NGG-1", "summary": summary,
+        "state": {"name": STATE}
+    }))
+    .expect("linked issue");
+    let value = CardValue::from(&linked);
+    assert_eq!(value.text, copy::issue_linked_line("relates", "NGG-1", &summary));
+    assert_eq!(value.tag.as_deref(), Some(STATE));
+    let without_state = TrackerLinkedIssue { state: None, ..linked };
+    let plain = CardValue::from(&without_state);
+    assert_eq!(plain.text, value.text);
+    assert_eq!(plain.tag, None);
+}

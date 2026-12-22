@@ -578,6 +578,10 @@ impl RepositorySettingsModel {
                         copy::REPO_SETTINGS_EDIT,
                     ),
                     (
+                        RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
+                        copy::ACCOUNT_REPLACE_TOKEN_ACTION,
+                    ),
+                    (
                         RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
                         copy::ACTION_DISCONNECT,
                     ),

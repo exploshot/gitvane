@@ -809,12 +809,13 @@ pub(crate) fn operation_claims_branch(admin: &Path, branch_name: &str) -> Result
         .map(|path| (*path, branch_ref.as_bytes()))
         .chain(std::iter::once((BISECT_START, branch_name.as_bytes())))
     {
-        let file = match std::fs::File::open(admin.join(path)) {
+        let path = admin.join(path);
+        let file = match std::fs::File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(operation_file_error(error)),
         };
-        if operation_claim_file_matches(file, expected, branch_name)? {
+        if operation_claim_file_matches(file, &path, expected, branch_name)? {
             return Ok(true);
         }
     }
@@ -823,6 +824,7 @@ pub(crate) fn operation_claims_branch(admin: &Path, branch_name: &str) -> Result
 
 fn operation_claim_file_matches(
     file: std::fs::File,
+    path: &Path,
     expected: &[u8],
     branch_name: &str,
 ) -> Result<bool, Error> {
@@ -838,7 +840,8 @@ fn operation_claim_file_matches(
             return Ok(false);
         }
         if line.len() as u64 > MAX_OPERATION_CLAIM_LINE_BYTES {
-            return Err(refused(branch_name, OPERATION_CLAIM_LINE_TOO_LONG));
+            let detail = format!("{}: {OPERATION_CLAIM_LINE_TOO_LONG}", path.display());
+            return Err(refused(branch_name, &detail));
         }
         if line.trim_ascii_end() == expected {
             return Ok(true);

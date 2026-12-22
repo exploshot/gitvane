@@ -427,14 +427,15 @@ fn refuse_checked_out_or_claimed_branch(
     repository: &Repository,
     branch_name: &str,
 ) -> Result<(), Error> {
-    map_worktree_conflict(crate::ref_transaction::refuse_checked_out_branch(
+    map_worktree_conflict(crate::ref_transaction::refuse_branch_deletion(
         repository,
         branch_name,
+        |_| false,
     ))
 }
 
 fn refuse_branch_claim(repository: &Repository, branch_name: &str) -> Result<(), Error> {
-    map_worktree_conflict(crate::ref_transaction::refuse_branch_use(
+    map_worktree_conflict(crate::ref_transaction::refuse_branch_deletion(
         repository,
         branch_name,
         |_| true,

@@ -249,6 +249,18 @@ pub(crate) fn refuse_checked_out_branch(
     refuse_branch_use(repo, branch, |_| false)
 }
 
+pub(crate) fn refuse_branch_deletion(
+    repo: &Repository,
+    branch: &str,
+    allow_checkout: impl Fn(&Path) -> bool,
+) -> Result<(), SharedError> {
+    let common = repo.commondir();
+    if crate::repository::open_repository_directory(common, CHECKED_OUT)?.is_bare() {
+        refuse_checkout_of(common, branch, false, || Ok(common.to_path_buf()))?;
+    }
+    refuse_branch_use(repo, branch, allow_checkout)
+}
+
 pub(crate) fn refuse_branch_use(
     repo: &Repository,
     branch: &str,
@@ -257,7 +269,8 @@ pub(crate) fn refuse_branch_use(
     let common = repo.commondir();
     let main = crate::repository::open_repository_directory(common, CHECKED_OUT)?;
     let main_checkout = main.workdir().map_or_else(|| common.to_path_buf(), Path::to_path_buf);
-    refuse_checkout_of(common, branch, allow_checkout(common), move || Ok(main_checkout))?;
+    let allow_main = main.is_bare() || allow_checkout(common);
+    refuse_checkout_of(common, branch, allow_main, move || Ok(main_checkout))?;
     let worktrees = common.join(WORKTREES);
     let entries = match std::fs::read_dir(&worktrees) {
         Ok(entries) => entries,
@@ -322,7 +335,7 @@ pub(crate) fn delete_branch(
 ) -> Result<(), SharedError> {
     let name = branch.name().map_err(|error| git_err(HOOK, error))?;
     if !branch.get().is_remote() {
-        refuse_checked_out_branch(repo, name)?;
+        refuse_branch_deletion(repo, name, |_| false)?;
     }
     delete_reference(repo, branch.get(), environment)?;
     crate::checkout::remove_branch_config(repo, name)

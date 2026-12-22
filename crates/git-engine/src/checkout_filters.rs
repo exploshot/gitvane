@@ -6,7 +6,8 @@ use std::{
 };
 
 use git2::{
-    AttrCheckFlags, CheckoutNotificationType, Index, Object, Repository, build::CheckoutBuilder,
+    AttrCheckFlags, CheckoutNotificationType, Index, Object, ObjectType, Oid, Repository,
+    build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal, Error};
 
@@ -14,7 +15,7 @@ use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
     git_environment::{capture_capped_output, select_repository_location},
-    repository::git_err,
+    repository::{git_err, open_repository_directory},
 };
 
 const OPERATION: &str = "checkout_filters";
@@ -90,7 +91,7 @@ pub fn require_unfiltered_checkout<'repo>(
     if paths.is_empty() {
         return Ok(repo);
     }
-    let target = Repository::open(repo.path()).map_err(|error| git_err(OPERATION, error))?;
+    let target = open_repository_directory(repo.path(), OPERATION)?;
     target.set_config(&config).map_err(|error| git_err(OPERATION, error))?;
     target.set_index(&mut attributes).map_err(|error| git_err(OPERATION, error))?;
     for path in paths {
@@ -158,10 +159,12 @@ pub(crate) fn materialize(
     }
     let result = (|| {
         let mut command = command(repo, environment)?;
-        command.args(["read-tree", "-m", "-u"]);
-        if let Some(previous) = &previous {
-            command.arg(previous.id().to_string());
-        }
+        let previous = match &previous {
+            Some(tree) => tree.id(),
+            None => Oid::hash_object_ext(ObjectType::Tree, &[], repo.object_format())
+                .map_err(|error| git_err(OPERATION, error))?,
+        };
+        command.args(["read-tree", "-m", "-u"]).arg(previous.to_string());
         let output = capture_capped_output(
             command.arg(tree.id().to_string()),
             OPERATION,

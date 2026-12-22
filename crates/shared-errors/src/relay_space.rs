@@ -114,6 +114,10 @@ pub enum RelaySpaceError {
     WrongRelay,
     #[error("space work was interrupted and must be opened again")]
     Interrupted,
+    #[error("the space is full; a device of the account that owns it has to make room")]
+    OwnerMakesRoom,
+    #[error("the relay is too old to make room in a space safely")]
+    OutdatedRelay,
 }
 
 impl RelaySpaceError {

@@ -428,6 +428,14 @@ impl SpaceKeys {
         self.head.member(device).map(|member| member.role)
     }
 
+    pub fn was_admin(&self, device: DeviceId) -> bool {
+        self.earlier
+            .iter()
+            .chain([&self.head])
+            .filter_map(|epoch| epoch.member(device))
+            .any(|member| member.role.is_admin())
+    }
+
     pub fn status(&self) -> SpaceStatus {
         let devices = self.head.members.iter().map(Member::listed).collect();
         SpaceStatus {

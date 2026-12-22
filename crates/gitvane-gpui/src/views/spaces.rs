@@ -159,8 +159,8 @@ impl SpacesView {
     ) {
         let view = cx.weak_entity();
         let declined = match action {
-            SpaceAction::ShareProgrammes(space, true) => {
-                Some(SpaceAction::DismissProgrammes(space))
+            SpaceAction::AnswerProgrammes(space, true) => {
+                Some(SpaceAction::AnswerProgrammes(space, false))
             }
             _ => None,
         };
@@ -225,15 +225,15 @@ impl SpacesView {
                     }
                 });
             }
-            SpaceAction::ShareProgrammes(space, shared) => {
-                let answering = self.backend.call(move |service| async move {
-                    service.share_programmes(space, shared).await
+            SpaceAction::ShareProgrammes { space, path, shared } => {
+                let sharing = self.backend.call(move |service| async move {
+                    service.share_programmes(path, shared).await
                 });
-                self.settle_programmes(space, answering, cx);
+                self.settle_programmes(space, sharing, cx);
             }
-            SpaceAction::DismissProgrammes(space) => {
+            SpaceAction::AnswerProgrammes(space, shared) => {
                 let answering = self.backend.call(move |service| async move {
-                    service.dismiss_programme_question(space).await
+                    service.answer_programme_question(space, shared).await
                 });
                 self.settle_programmes(space, answering, cx);
             }
@@ -453,6 +453,11 @@ impl SpacesView {
                 copy::SPACE_ACCOUNT_REFUSED_STEP.to_owned(),
                 (copy::SPACE_OPEN_ACCOUNTS, SpaceAction::OpenSettings(ManagedPage::GitAccounts)),
             ),
+            Some(RelaySpaceError::OwnerMakesRoom) => (
+                copy::space_line(space, copy::SPACE_FULL),
+                copy::SPACE_FULL_STEP.to_owned(),
+                (copy::SPACE_RETRY, SpaceAction::Sync(space)),
+            ),
             _ => (
                 copy::space_line(space, copy::SPACE_SYNC_FAILED),
                 error.to_string(),
@@ -470,7 +475,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) -> SpaceState {
         let SpaceReport { outcome, access_refused, access_pending, dropped_cuts, notices } = report;
-        let PublishOutcome { pulled, published, held, unread, .. } = outcome;
+        let PublishOutcome { pulled, published, held, unread, oversized, .. } = outcome;
         let outcome = AdminOutcome { access_refused, access_pending, dropped_cuts, held };
         if published + pulled.merged > 0 {
             let finished = self.jobs.update(cx, |jobs, cx| {
@@ -484,6 +489,7 @@ impl SpacesView {
         let mut lines =
             copy::space_outcome_lines(&outcome, |device| self.model.device_name(device));
         lines.extend(unread.iter().map(|error| copy::space_unread_line(error)));
+        lines.extend(oversized.iter().map(|title| copy::space_oversized_line(title)));
         lines.extend(copy::space_pull_lines(&pulled));
         let mut news = vec![(
             copy::space_line(space, copy::SPACE_ATTENTION),
@@ -502,7 +508,7 @@ impl SpacesView {
         }
         if notices.share_programmes {
             let lines = vec![copy::SPACE_PROGRAMMES_QUESTION.to_owned()];
-            let share = (copy::SPACE_SHARE_PROGRAMMES, SpaceAction::ShareProgrammes(space, true));
+            let share = (copy::SPACE_SHARE_PROGRAMMES, SpaceAction::AnswerProgrammes(space, true));
             news.push((copy::space_line(space, copy::SPACE_PROGRAMMES_HELD), lines, share));
         }
         let details = |lines: &[String]| lines.join(copy::DETAIL_SEPARATOR);

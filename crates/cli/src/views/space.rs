@@ -310,11 +310,28 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
     for error in &outcome.unread {
         text.push_str(&format!("A programme could not be sent completely: {}\n", sanitize(error)));
     }
+    for title in &outcome.oversized {
+        text.push_str(&format!(
+            "The programme \"{}\" is close to the size limit of a shared programme. Above the \
+            limit its changes are no longer sent. Remove plans from it or split it\n",
+            sanitize(title)
+        ));
+    }
     if outcome.facts_wait {
         text.push_str(&format!(
             "New pull request states of your programmes are not sent yet; they go out at most \
             every {} minutes\n",
             PROGRAMME_FACTS_INTERVAL_MS / MILLIS_PER_MINUTE
+        ));
+    }
+    if outcome.replaced > 0 {
+        text.push_str(&format!("Replaced {} entries by newer full copies\n", outcome.replaced));
+    }
+    if pulled.unsaved_entries > 0 {
+        text.push_str(&format!(
+            "{} entries were removed from the space without being in the copy that replaced them; \
+            this device sends their content again\n",
+            pulled.unsaved_entries
         ));
     }
     if pulled.rewound {

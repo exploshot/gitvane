@@ -110,6 +110,7 @@ pub mod settings_document;
 pub mod settings_watch;
 pub mod signing_rows;
 pub mod space_admin;
+mod space_compaction;
 pub mod space_link;
 pub mod space_log;
 pub mod space_presence;

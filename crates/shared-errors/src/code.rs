@@ -211,6 +211,7 @@ define_error_codes! {
     Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Unauthorized) } => "relay_space_unauthorized", Credential,
     Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::NotFound) } => "relay_space_not_found", NotFound,
     Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded) } => "relay_space_quota", Refused,
+    Error::RelaySpace { reason: RelaySpaceError::OwnerMakesRoom } => "relay_space_owner_makes_room", Refused,
     Error::RelaySpace { reason: RelaySpaceError::Busy } => "relay_space_busy", Busy,
     Error::RelaySpace { .. } => "relay_space", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,

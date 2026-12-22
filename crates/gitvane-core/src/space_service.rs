@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use providers::relay_spaces::{RelayRole, RelaySpace};
 use serde::Serialize;
-use shared_errors::{RelaySpaceError, Result};
+use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
 use shared_types::{SpaceRole, SpaceStatus};
 use store::SqlStore;
 use team_docs::{
@@ -272,19 +272,16 @@ impl SpaceService {
         .await
     }
 
-    pub async fn share_programmes(&self, space: SpaceId, shared: bool) -> Result<()> {
-        self.stored(move |store| store::share_space_programmes(store, space.as_bytes(), shared))
-            .await
-    }
-
-    pub async fn dismiss_programme_question(&self, space: SpaceId) -> Result<()> {
+    pub async fn share_programmes(&self, path: String, shared: bool) -> Result<()> {
         self.stored(move |store| {
-            if store::programmes_undecided(store, space.as_bytes())? {
-                store::share_space_programmes(store, space.as_bytes(), false)?;
-            }
-            Ok(())
+            store::share_repository_programmes(store, &trust_scope_at(&path)?, shared)
         })
         .await
+    }
+
+    pub async fn answer_programme_question(&self, space: SpaceId, shared: bool) -> Result<()> {
+        self.stored(move |store| store::answer_programme_question(store, space.as_bytes(), shared))
+            .await
     }
 
     pub async fn unlink(&self, path: String) -> Result<bool> {
@@ -297,17 +294,25 @@ impl SpaceService {
     }
 
     pub async fn sync(&self, space: SpaceId) -> Result<SpaceReport> {
-        let identity = self.identity().await?;
+        let mut replica = self.replica(space).await?;
+        match self.transfer(&mut replica, SpaceTransfer::PullAndPublish).await {
+            Err(Error::RelaySpace {
+                reason:
+                    RelaySpaceError::Relay(
+                        RelayRefusal::StorageQuotaExceeded | RelayRefusal::InvalidSeqs,
+                    ),
+            }) => self.transfer(&mut replica, SpaceTransfer::MakeRoom).await,
+            synced => synced,
+        }
+    }
+
+    async fn transfer(
+        &self,
+        replica: &mut SpaceReplica,
+        transfer: SpaceTransfer,
+    ) -> Result<SpaceReport> {
         let mut relay = self.relay.space_connection().await?;
-        synchronize(
-            Arc::clone(&self.store),
-            identity,
-            space,
-            SpaceTransfer::PullAndPublish,
-            &mut relay.account,
-            &mut relay.log,
-        )
-        .await
+        synchronize(replica, transfer, &mut relay.account, &mut relay.log).await
     }
 
     pub async fn mark_seen(&self, space: SpaceId, record: RecordId) -> Result<()> {

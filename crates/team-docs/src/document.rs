@@ -11,7 +11,7 @@ use crate::{
 pub const SCHEMA_VERSION: u32 = 1;
 
 pub(crate) const SEPARATOR: char = '\u{1f}';
-const META: &str = "meta";
+pub(crate) const META: &str = "meta";
 const VERSION_MARK: char = '@';
 const POSITION_DIGITS: usize = 20;
 pub const NAME_SEPARATOR: char = '-';
@@ -98,7 +98,10 @@ pub trait ReplicaDocument {
     fn snapshot(&self) -> Result<Vec<u8>>;
     fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>>;
     fn held_operations(&self) -> HeldOperations;
-    fn record_count(&self) -> usize;
+    fn record_keys(&self) -> Vec<String>;
+    fn record_count(&self) -> usize {
+        self.record_keys().len()
+    }
 }
 
 pub struct HeldOperations(VersionVector);
@@ -138,8 +141,8 @@ impl<S: Schema> ReplicaDocument for TeamDocument<S> {
         HeldOperations::in_document(&self.doc)
     }
 
-    fn record_count(&self) -> usize {
-        S::CONTAINERS.iter().map(|shape| self.keys(shape.name).len()).sum()
+    fn record_keys(&self) -> Vec<String> {
+        S::CONTAINERS.iter().flat_map(|shape| self.keys(shape.name)).collect()
     }
 }
 
@@ -225,7 +228,7 @@ impl<S: Schema> TeamDocument<S> {
 
     fn begun(name: Option<&str>, peer: u64) -> Result<Self> {
         let document = Self::bare(name, peer)?;
-        document.put(META, &format!("{}{VERSION_MARK}{}", S::KIND.as_str(), S::VERSION))?;
+        document.put(META, &version_mark::<S>(S::VERSION))?;
         document.commit();
         Ok(document)
     }
@@ -266,6 +269,20 @@ impl<S: Schema> TeamDocument<S> {
 
     pub(crate) fn last_editor(&self, container: &str, key: &str) -> Option<u64> {
         self.doc.get_map(container).get_last_editor(key)
+    }
+
+    pub(crate) fn last_lamport(&self, peer: u64) -> Result<u32> {
+        let version = self.doc.oplog_vv();
+        let end = version.get(&peer).ok_or_else(|| rejected(TeamDocumentRejection::Decode))?;
+        lamport_at(&self.doc, peer, end - 1)
+    }
+
+    pub(crate) fn version(&self) -> VersionVector {
+        self.doc.oplog_vv()
+    }
+
+    pub(crate) fn absorb(&self, part: &Self) -> Result<()> {
+        import_into(&self.doc, &part.all_updates()?)
     }
 
     fn verify(&self, doc: &LoroDoc, verify_content: fn(&Records) -> Result<()>) -> Result<()> {
@@ -318,6 +335,10 @@ impl<S: Schema> TeamDocument<S> {
     pub(crate) fn keys(&self, container: &str) -> Vec<String> {
         sorted_keys(&self.doc, container)
     }
+}
+
+pub(crate) fn version_mark<S: Schema>(version: u32) -> String {
+    format!("{}{VERSION_MARK}{version}", S::KIND.as_str())
 }
 
 pub(crate) fn mutation_failed<E>(_: E) -> Error {

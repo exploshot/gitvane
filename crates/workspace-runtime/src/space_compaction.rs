@@ -10,7 +10,7 @@ use team_docs::{
 };
 
 use crate::space_log::{Replacement, SpaceLog};
-use crate::space_programmes::RetiredGeneration;
+use crate::space_programmes::MAX_FIRST_GENERATION;
 use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record};
 use crate::space_sync::{append_record, list_again};
 use crate::team_document_sync::NamedReplica;
@@ -140,7 +140,11 @@ impl OpenSpace {
             self.retired_programmes(&logged)?.into_iter().chain(self.retired_reviews()?)
         {
             let mut entries = Vec::new();
-            for RetiredGeneration { name, links_later } in generations {
+            for document in generations {
+                let name = document.name();
+                let links_later = document
+                    .programme_in(self.space)
+                    .is_some_and(|(_, generation)| generation >= MAX_FIRST_GENERATION);
                 let mut held: Vec<&(u64, StoredSpaceEntry)> = rows
                     .iter()
                     .filter(|(_, row)| merged_into(row) == Some(name.as_str()))

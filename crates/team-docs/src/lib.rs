@@ -36,7 +36,9 @@ pub use document::{
     ContainerShape, HeldOperations, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION,
     Schema, TeamDocument, TeamDocumentKind, open_document, open_replica,
 };
-pub use generation::{REVIEW_HISTORY_SHARE, REVIEW_ROTATION_BYTES, ReviewCarry, carry_review};
+pub use generation::{
+    REVIEW_ROTATION_BYTES, ReviewCarry, carry_review, give_back_review, has_outgrown_review,
+};
 pub use multiplan::{
     MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS, MAX_PROGRAMME_STEPS,
     MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument, PROGRAMME_FACTS_INTERVAL_MS,

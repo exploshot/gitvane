@@ -116,4 +116,9 @@ pub enum TeamDocumentRejection {
     RebindUnconfirmed,
     #[error("team document update reuses an operation id")]
     ReusedOperationId,
+    #[error(
+        "this version of the team document was replaced by a newer one and is no longer edited; \
+         reload the review and repeat the change"
+    )]
+    GenerationRetired,
 }

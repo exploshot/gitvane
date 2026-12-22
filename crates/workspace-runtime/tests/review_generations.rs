@@ -7,8 +7,9 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, ReviewAnchor};
 use store::{GenerationStep, SqlStore, StoredGeneration};
 use team_docs::{
-    DeviceKey, DocumentIdentity, KeyVault, REVIEW_ROTATION_BYTES, RecordId, SignedUpdate,
-    SpaceEntry, TeamDocument, TeamDocumentKind, ThreadAnchor, Threads, UpdateForm, encode_hex,
+    DeviceKey, DocumentIdentity, KeyVault, REVIEW_ROTATION_BYTES, RecordId, ReviewCarry,
+    SignedUpdate, SpaceEntry, TeamDocument, TeamDocumentKind, ThreadAnchor, Threads, UpdateForm,
+    carry_review, encode_hex,
 };
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::jobs::GitScheduler;
@@ -20,7 +21,7 @@ use workspace_runtime::team_document_sync::PeerDocumentReplica;
 use workspace_runtime::team_identity::{trust_scope, trust_scope_at};
 
 use crate::memory_key_vault::memory_vault;
-use crate::space_sync::{OWNER, READER, Team, document, identity, write_thread};
+use crate::space_sync::{OWNER, READER, REPOSITORY, Team, document, identity, space, write_thread};
 
 const BUSY: &str = "busy";
 const FORGED: &str = "forged";
@@ -73,6 +74,35 @@ fn overgrow(store: &SqlStore, name: &str) {
     assert_eq!(pruned, written);
     store::merge_team_snapshot(store, name, |_| replica.snapshot()).expect("saved");
     assert!(size(store, name) >= REVIEW_ROTATION_BYTES);
+}
+
+fn is_resolved(store: &SqlStore, name: &str, id: &str) -> bool {
+    let threads = stored(store, name).threads().expect("threads");
+    threads.iter().find(|thread| thread.id == id).expect("thread").resolved
+}
+
+fn resolve(store: &SqlStore, name: &str, id: &str, resolved: bool) {
+    let replica = stored(store, name);
+    replica.set_resolved(id, resolved).expect("resolved");
+    store::merge_team_snapshot(store, name, |_| replica.snapshot()).expect("saved");
+}
+
+fn copy(generation: &str, earlier: &[Vec<u8>], later: &[Vec<u8>]) -> Result<Option<Vec<u8>>> {
+    let carry = ReviewCarry { generation, mover: None, earlier, later, arrived: &[] };
+    carry_review(TeamDocumentKind::Threads, &carry)
+}
+
+fn opened(base: &DocumentIdentity, next: &DocumentIdentity) -> StoredGeneration {
+    StoredGeneration {
+        base: base.name(),
+        root: base.root().to_owned(),
+        scope: next.scope().to_owned(),
+        next: next.name(),
+        number: 1,
+        rotated_at_ms: 0,
+        moved: Default::default(),
+        retired: false,
+    }
 }
 
 fn generation(store: &SqlStore, name: &str) -> Option<StoredGeneration> {
@@ -131,7 +161,8 @@ impl Peer {
     }
 
     fn later(&self, number: u32) -> String {
-        let next = DocumentIdentity::review_generation(self.document.root(), &self.first(), number);
+        let next =
+            DocumentIdentity::review_generation(self.document.root(), &self.first(), number, None);
         next.expect("generation").name()
     }
 
@@ -167,9 +198,9 @@ impl Peer {
     }
 }
 
-fn declined<T>(answer: Result<T>) -> bool {
-    let declined = TeamDocumentRejection::DocumentMismatch;
-    matches!(answer, Err(Error::TeamDocument { reason }) if reason == declined)
+fn retired<T>(answer: Result<T>) -> bool {
+    let retired = TeamDocumentRejection::GenerationRetired;
+    matches!(answer, Err(Error::TeamDocument { reason }) if reason == retired)
 }
 
 #[tokio::test]
@@ -197,14 +228,14 @@ async fn devices_that_rotate_at_once_keep_every_comment_once_and_then_free_the_h
         assert_eq!(size(&peer.store, &first), 0);
         assert!(size(&peer.store, &next) < REVIEW_ROTATION_BYTES / 2);
     }
-    assert!(declined(one.sync(&two, &first).await));
+    assert!(retired(one.sync(&two, &first).await));
 
     let late = stored(&one.store, &next);
     write_thread(&late, "written before a stop");
     store::merge_team_snapshot(&one.store, &first, |_| late.snapshot()).expect("saved");
     let reopened = store::open_peer_sql_store(&one.root.path().join("data")).expect("reopened");
     assert!(size(&reopened, &first) > 0);
-    assert!(declined(one.sync(&two, &first).await));
+    assert!(retired(one.sync(&two, &first).await));
     assert_eq!(size(&reopened, &first), 0);
     assert_eq!(one.bodies(&next), ["body", "body", "from one", "from two", "shared"]);
 }
@@ -280,15 +311,8 @@ async fn an_interrupted_move_loses_nothing_and_the_history_goes_only_after_the_t
     let (first, next) = (peer.first(), peer.later(1));
     peer.comment(1, "kept").await;
     let repository = trust_scope_at(peer.path.to_str().expect("path")).expect("scope");
-    let opened = StoredGeneration {
-        base: first.clone(),
-        root: peer.document.root().to_owned(),
-        next: next.clone(),
-        number: 1,
-        rotated_at_ms: 0,
-        moved: Default::default(),
-        retired: false,
-    };
+    let later = DocumentIdentity::review_generation(peer.document.root(), &first, 1, None);
+    let opened = opened(&peer.document, &later.expect("generation"));
     let expected = ["silent".to_owned()].into();
     let step = |opened: Option<StoredGeneration>, now_ms: i64| GenerationStep {
         repository: &repository,
@@ -297,20 +321,18 @@ async fn an_interrupted_move_loses_nothing_and_the_history_goes_only_after_the_t
         expected: Some(&expected),
         now_ms,
     };
-    let stopped =
-        store::advance_generation(&peer.store, &first, &step(Some(opened.clone()), 0), |_, _| {
-            Err(Error::TeamDocument { reason: TeamDocumentRejection::Encode })
-        });
+    let stopped = store::advance_generation(
+        &peer.store,
+        &first,
+        &step(Some(opened.clone()), 0),
+        |_, _, _| Err(Error::TeamDocument { reason: TeamDocumentRejection::Encode }),
+    );
     assert!(stopped.is_err());
     let reopened = store::open_peer_sql_store(&peer.root.path().join("data")).expect("reopened");
     assert_eq!(generation(&reopened, &first), None);
     assert_eq!(size(&reopened, &next), 0);
     assert_eq!(peer.bodies(&first), ["kept"]);
 
-    let copy = |earlier: &[Vec<u8>], later: &[Vec<u8>]| {
-        let carry = team_docs::ReviewCarry { earlier, later, arrived: &[] };
-        team_docs::carry_review(TeamDocumentKind::Threads, &carry, 11)
-    };
     for (opened, now_ms, retired) in
         [(Some(opened), 0, false), (None, 90 * DAY_MS - 1, false), (None, 90 * DAY_MS, true)]
     {
@@ -326,7 +348,7 @@ async fn only_an_admin_moves_a_space_review_and_late_edits_follow() {
     let team = Team::new();
     let (owner, reader) = (team.device(OWNER), team.device(READER));
     let review = document('a');
-    let next = DocumentIdentity::review_generation(review.root(), &review.name(), 1);
+    let next = DocumentIdentity::review_generation(review.root(), &review.name(), 1, Some(space()));
     let next = next.expect("generation");
     reader.write("early");
     overgrow(&reader.store, &review.name());
@@ -351,5 +373,50 @@ async fn only_an_admin_moves_a_space_review_and_late_edits_follow() {
     owner.pull().await;
     for device in [&reader, &owner] {
         assert_eq!(device.threads_of(&next), [BUSY, "early", FORGED, "late"]);
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_generation_brings_no_resolve_back_into_the_space() {
+    const EARLY: &str = "early";
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    let review = document('a');
+    let base = review.name();
+    let later = |place| {
+        DocumentIdentity::review_generation(review.root(), &base, 1, place).expect("generation")
+    };
+    let (outside, shared) = (later(None), later(Some(space())));
+    assert_ne!(outside.name(), shared.name());
+
+    reader.write(EARLY);
+    resolve(&reader.store, &base, EARLY, true);
+    let step = GenerationStep {
+        repository: REPOSITORY,
+        opened: Some(opened(&review, &outside)),
+        moved: Default::default(),
+        expected: None,
+        now_ms: 0,
+    };
+    store::advance_generation(&reader.store, &base, &step, copy).expect("opened");
+    assert!(is_resolved(&reader.store, &outside.name(), EARLY));
+    resolve(&reader.store, &outside.name(), EARLY, false);
+
+    reader.publish().await;
+    assert_eq!(generation(&reader.store, &base), None);
+    assert_eq!(size(&reader.store, &outside.name()), 0);
+    assert!(!is_resolved(&reader.store, &base, EARLY));
+
+    owner.pull().await;
+    owner.write("late");
+    overgrow(&owner.store, &base);
+    owner.publish().await;
+    reader.pull().await;
+    reader.publish().await;
+    for device in [&owner, &reader] {
+        let held = generation(&device.store, &base).expect("rotated");
+        assert_eq!(held.next, shared.name());
+        assert_eq!(device.threads_of(&shared), [BUSY, EARLY, "late"]);
+        assert!(!is_resolved(&device.store, &shared.name(), EARLY));
     }
 }

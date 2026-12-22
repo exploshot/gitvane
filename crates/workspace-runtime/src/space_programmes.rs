@@ -37,7 +37,7 @@ const REPOSITORY_SEPARATOR: char = '/';
 const BRANCH_SEPARATOR: char = ':';
 const SHARED_REVISION: i64 = 1;
 const UNDATED: i64 = 0;
-const MAX_FIRST_GENERATION: u32 = 1_000;
+pub(crate) const MAX_FIRST_GENERATION: u32 = 1_000;
 const UNREAD_PROGRAMME: &str = "a programme could not be read for its space";
 const UNREAD_REPOSITORY: &str = "a repository of a shared programme is not available";
 
@@ -414,11 +414,6 @@ impl Lineage {
     }
 }
 
-pub(crate) struct RetiredGeneration {
-    pub(crate) name: String,
-    pub(crate) links_later: bool,
-}
-
 impl OpenSpace {
     pub(crate) fn members(&self) -> BTreeMap<String, String> {
         let devices = self.keys.status().devices;
@@ -502,19 +497,14 @@ impl OpenSpace {
     pub(crate) fn retired_programmes(
         &self,
         logged: &BTreeSet<&str>,
-    ) -> Result<Vec<(String, Vec<RetiredGeneration>)>> {
+    ) -> Result<Vec<(String, Vec<DocumentIdentity>)>> {
         let mut retired = Vec::new();
         for lineage in self.lineages()? {
             if !lineage.earlier.iter().any(|earlier| logged.contains(earlier.name().as_str())) {
                 continue;
             }
-            let settled = self.settled_generations(&lineage)?.into_iter().map(|document| {
-                let generation =
-                    document.programme_in(self.space).map(|(_, generation)| generation);
-                let links_later = generation >= Some(MAX_FIRST_GENERATION);
-                RetiredGeneration { name: document.name(), links_later }
-            });
-            retired.push((lineage.current.name(), settled.collect()));
+            let settled = self.settled_generations(&lineage)?.into_iter().cloned().collect();
+            retired.push((lineage.current.name(), settled));
         }
         Ok(retired)
     }

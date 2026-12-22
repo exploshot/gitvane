@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
-use super::team_docs::{TEAM_SNAPSHOT_ID, changes_in, identifier};
+use super::team_docs::{TEAM_SNAPSHOT_ID, changes_in, has_changes_in, identifier};
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
     TEAM_DOCUMENT_CONTESTS, TEAM_DOCUMENT_GENERATIONS, WriteSet,
@@ -16,6 +16,7 @@ const GENERATION_RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 pub struct StoredGeneration {
     pub base: String,
     pub root: String,
+    pub scope: String,
     pub next: String,
     pub number: u32,
     pub rotated_at_ms: i64,
@@ -64,12 +65,19 @@ fn stage_binding(
     let contested = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some();
     match snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)? {
         Some(owner) if owner.value == repository && !contested => Ok(()),
-        None if changes_in(snapshot, document)?.is_empty() => {
+        None if !has_changes_in(snapshot, document)? => {
             let absent = RecordVersion::ABSENT;
             writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, absent, &repository.to_owned())
         }
         _ => Err(rejected(TeamDocumentRejection::OwnedElsewhere)),
     }
+}
+
+fn stage_removal(snapshot: &Snapshot, writes: &mut WriteSet, document: &RecordKey) -> Result<()> {
+    for (change, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, document)? {
+        writes.delete_if(&TEAM_CHANGE_LOG, &change, record.version)?;
+    }
+    Ok(())
 }
 
 fn follows_unretired(snapshot: &Snapshot, document: &str) -> Result<bool> {
@@ -81,7 +89,7 @@ pub fn advance_generation(
     store: &SqlStore,
     earlier: &str,
     step: &GenerationStep<'_>,
-    mut carry: impl FnMut(&[Vec<u8>], &[Vec<u8>]) -> Result<Option<Vec<u8>>>,
+    mut carry: impl FnMut(&str, &[Vec<u8>], &[Vec<u8>]) -> Result<Option<Vec<u8>>>,
 ) -> Result<Option<StoredGeneration>> {
     identifier(earlier)?;
     identifier(step.repository)?;
@@ -93,6 +101,9 @@ pub fn advance_generation(
         let held = held.map(|record| record.value);
         let mut generation = match (&held, &step.opened) {
             (None, None) => return Ok((writes, None)),
+            (Some(held), None) if held.retired && !has_changes_in(snapshot, earlier)? => {
+                return Ok((writes, Some(held.clone())));
+            }
             (Some(held), None) => held.clone(),
             (None, Some(opened)) => opened.clone(),
             (Some(held), Some(opened)) if held.next == opened.next => held.clone(),
@@ -101,7 +112,8 @@ pub fn advance_generation(
         identifier(&generation.next)?;
         stage_binding(snapshot, &mut writes, &generation.next, step.repository)?;
         let source = changes_in(snapshot, earlier)?;
-        if let Some(merged) = carry(&source, &changes_in(snapshot, &generation.next)?)? {
+        let later = changes_in(snapshot, &generation.next)?;
+        if let Some(merged) = carry(&generation.next, &source, &later)? {
             stage_snapshot(snapshot, &mut writes, &generation.next, merged)?;
         }
         generation.moved.extend(step.moved.iter().cloned());
@@ -113,9 +125,7 @@ pub fn advance_generation(
             generation.retired = true;
         }
         if generation.retired {
-            for (change, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &key)? {
-                writes.delete_if(&TEAM_CHANGE_LOG, &change, record.version)?;
-            }
+            stage_removal(snapshot, &mut writes, &key)?;
         }
         if held.as_ref() != Some(&generation) {
             writes.put_if(&TEAM_DOCUMENT_GENERATIONS, &key, version, &generation)?;
@@ -127,7 +137,7 @@ pub fn advance_generation(
 pub fn withdraw_generation(
     store: &SqlStore,
     earlier: &str,
-    mut carry: impl FnMut(&[Vec<u8>], &[Vec<u8>]) -> Result<Option<Vec<u8>>>,
+    mut give_back: impl FnMut(&[Vec<u8>], &[Vec<u8>]) -> Result<Option<Vec<u8>>>,
 ) -> Result<()> {
     identifier(earlier)?;
     let key = RecordKey::new().text(earlier);
@@ -136,9 +146,14 @@ pub fn withdraw_generation(
         let Some(held) = snapshot.get(&TEAM_DOCUMENT_GENERATIONS, &key)? else {
             return Ok((writes, ()));
         };
-        let source = changes_in(snapshot, &held.value.next)?;
-        if let Some(merged) = carry(&source, &changes_in(snapshot, earlier)?)? {
+        let withdrawn = changes_in(snapshot, &held.value.next)?;
+        if let Some(merged) = give_back(&changes_in(snapshot, earlier)?, &withdrawn)? {
             stage_snapshot(snapshot, &mut writes, earlier, merged)?;
+        }
+        let withdrawn = RecordKey::new().text(&held.value.next);
+        stage_removal(snapshot, &mut writes, &withdrawn)?;
+        if let Some(owner) = snapshot.get(&TEAM_DOCUMENT_BINDINGS, &withdrawn)? {
+            writes.delete_if(&TEAM_DOCUMENT_BINDINGS, &withdrawn, owner.version)?;
         }
         writes.delete_if(&TEAM_DOCUMENT_GENERATIONS, &key, held.version)?;
         Ok((writes, ()))

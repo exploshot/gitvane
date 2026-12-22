@@ -23,7 +23,7 @@ pub use team_docs::ReviewVerdict;
 
 use crate::repository_scope::RepositoryAdmission;
 use crate::team_document_generations::{
-    carry_late_edit, current_generation, is_retired, linked_document,
+    accepts_edits, carry_late_edit, current_generation, is_retired, linked_document,
 };
 use crate::team_identity::{device_identity, trust_scope_at};
 
@@ -126,6 +126,9 @@ pub(crate) fn persist_scoped<S: Schema>(
     document: &TeamDocument<S>,
 ) -> Result<()> {
     let name = document.name()?;
+    if !accepts_edits(store, &scoped_name::<S>(scope), name)? {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::GenerationRetired });
+    }
     let trust_scope = trust_scope_at(path)?;
     store::claim_team_document(store, name, &trust_scope, ForeignOwner::Contest)?;
     merge_team_snapshot(store, name, |stored| {
@@ -138,7 +141,9 @@ pub(crate) fn persist_scoped<S: Schema>(
     if is_retired(store, name)? {
         return carry_late_edit(store, &trust_scope, name);
     }
-    register_linked_document(store, &trust_scope, &linked_document(store, name, root, &key)?)?;
+    if let Some(linked) = linked_document(store, &trust_scope, name, root, &key)? {
+        register_linked_document(store, &trust_scope, &linked)?;
+    }
     carry_late_edit(store, &trust_scope, name)
 }
 

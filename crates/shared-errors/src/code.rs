@@ -483,6 +483,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere } => "team_document_owned_elsewhere", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::RebindUnconfirmed } => "team_document_rebind_unconfirmed", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::ReusedOperationId } => "team_document_reused_operation_id", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::GenerationRetired } => "team_document_generation_retired", Conflict,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

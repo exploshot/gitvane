@@ -111,22 +111,31 @@ impl DocumentIdentity {
         (here && !id.is_empty()).then_some((id, generation))
     }
 
-    pub fn review_generation(root: &str, base: &str, generation: u32) -> Result<Self> {
+    pub fn review_generation(
+        root: &str,
+        base: &str,
+        generation: u32,
+        space: Option<SpaceId>,
+    ) -> Result<Self> {
         let kind = TeamDocumentKind::for_document(base)
             .filter(|kind| kind.rotates_as_review() && generation > 0)
             .ok_or_else(malformed)?;
-        Self::new(root, kind, &generation_scope(REVIEW_GENERATION, generation, base))
+        let place = space.map_or_else(|| REVIEW_GENERATION.to_owned(), |space| space.to_hex());
+        Self::new(root, kind, &generation_scope(&place, generation, base))
     }
 
-    pub fn review_generation_of(&self) -> Option<(&str, u32)> {
+    pub fn review_generation_of(&self) -> Option<(&str, &str)> {
         let (place, generation, base) = split_generation(&self.scope)?;
-        let later = place == REVIEW_GENERATION && generation > 0;
         let same_kind = TeamDocumentKind::for_document(base) == Some(self.kind);
-        (later && same_kind && self.kind.rotates_as_review()).then_some((base, generation))
+        let later = generation > 0 && same_kind && self.kind.rotates_as_review();
+        later.then_some((place, base))
     }
 
     pub fn belongs_to(&self, space: SpaceId) -> bool {
-        self.kind != TeamDocumentKind::Multiplan || self.programme_in(space).is_some()
+        match self.review_generation_of() {
+            Some((place, _)) => place == space.to_hex(),
+            None => self.kind != TeamDocumentKind::Multiplan || self.programme_in(space).is_some(),
+        }
     }
 
     pub fn root(&self) -> &str {

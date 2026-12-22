@@ -37,6 +37,7 @@ const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONCURRENT_EXCHANGES: usize = 8;
 const STATUS_MERGED: u8 = 0;
 const STATUS_DECLINED: u8 = 1;
+const STATUS_RETIRED: u8 = 2;
 const MAX_RESPONSE_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_BYTES;
 const MAX_PENDING_HANDSHAKES: usize = 64;
 const EXCHANGE_FAILURE_QUEUE: usize = 32;
@@ -570,6 +571,9 @@ async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
             Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) => {
                 vec![STATUS_DECLINED]
             }
+            Err(Error::TeamDocument { reason: TeamDocumentRejection::GenerationRetired }) => {
+                vec![STATUS_RETIRED]
+            }
             Err(error) => return Err(error),
         };
         send.write_all(&reply).await.map_err(|_| protocol())?;
@@ -606,6 +610,7 @@ fn decode_response(mut response: Vec<u8>, host: &str) -> Result<Vec<u8>> {
             Ok(response)
         }
         Some(STATUS_DECLINED) => Err(rejected(TeamDocumentRejection::DocumentMismatch)),
+        Some(STATUS_RETIRED) => Err(rejected(TeamDocumentRejection::GenerationRetired)),
         _ => Err(transport(host, TransportCause::Protocol)),
     }
 }

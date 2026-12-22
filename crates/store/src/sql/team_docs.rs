@@ -431,6 +431,20 @@ pub(super) fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<
     Ok(records.into_iter().map(|record| record.value).collect())
 }
 
+pub(super) fn has_changes_in(snapshot: &Snapshot, document: &str) -> Result<bool> {
+    for key in snapshot.keys_in_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))? {
+        if key.texts()?.get(1).map(String::as_str) != Some(TEAM_HEAD_ID) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn has_team_changes(store: &SqlStore, document: &str) -> Result<bool> {
+    identifier(document)?;
+    has_changes_in(&store.durable().snapshot()?, document)
+}
+
 pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {
     identifier(document)?;
     changes_in(&store.durable().snapshot()?, document)

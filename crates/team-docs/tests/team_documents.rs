@@ -234,3 +234,66 @@ fn pruning_removes_only_the_anchors_the_predicate_selects() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_deleted_key_keeps_its_last_editor_after_a_reload() {
+    let (written, deleted) = (loro::LoroDoc::new(), loro::LoroDoc::new());
+    written.set_peer_id(FIRST_PEER).expect("peer");
+    deleted.set_peer_id(SECOND_PEER).expect("peer");
+    written.get_map("records").insert("key", true).expect("inserted");
+    let snapshot = written.export(loro::ExportMode::snapshot()).expect("snapshot");
+    deleted.import(&snapshot).expect("imported");
+    deleted.get_map("records").delete("key").expect("deleted");
+    let reloaded = loro::LoroDoc::new();
+    let snapshot = deleted.export(loro::ExportMode::snapshot()).expect("snapshot");
+    reloaded.import(&snapshot).expect("imported");
+    for replica in [&deleted, &reloaded] {
+        let records = replica.get_map("records");
+        assert!(records.get("key").is_none());
+        assert_eq!(records.get_last_editor("key"), Some(SECOND_PEER));
+        assert_eq!(records.get_last_editor("unknown"), None);
+    }
+}
+
+#[test]
+fn a_removal_after_one_of_two_different_copies_wins_in_both() -> Result<()> {
+    const EXTRA_THREADS: usize = 40;
+    const COMMENTS: usize = 20;
+    let small = ReviewThreadDocument::new(FIRST_PEER)?;
+    small.open_thread("t1", &anchor())?;
+    small.set_resolved("t1", true)?;
+    let large = ReviewThreadDocument::from_snapshot(SECOND_PEER, &small.snapshot()?)?;
+    for thread in 0..EXTRA_THREADS {
+        let thread = format!("a{thread}");
+        large.open_thread(&thread, &anchor())?;
+        for comment in 0..COMMENTS {
+            large.add_comment(&thread, &format!("c{comment}"), "ann", "body", &meta())?;
+        }
+    }
+    let is_resolved = |replica: &ReviewThreadDocument| -> Result<bool> {
+        let threads = replica.threads()?;
+        Ok(threads.iter().find(|thread| thread.id == "t1").expect("kept").resolved)
+    };
+    let copied = |source: &ReviewThreadDocument, peer: u64| {
+        let carry = team_docs::ReviewCarry {
+            generation: "next",
+            mover: None,
+            earlier: &[source.snapshot()?],
+            later: &[],
+            arrived: &[],
+        };
+        let copy = team_docs::carry_review(team_docs::TeamDocumentKind::Threads, &carry)?;
+        ReviewThreadDocument::from_snapshot(peer, &copy.expect("copied"))
+    };
+    for (edited, untouched) in [(&small, &large), (&large, &small)] {
+        let (edited, untouched) = (copied(edited, FIRST_PEER)?, copied(untouched, SECOND_PEER)?);
+        assert!(is_resolved(&edited)? && is_resolved(&untouched)?);
+        edited.set_resolved("t1", false)?;
+        exchange(&edited, &untouched)?;
+        for replica in [&edited, &untouched] {
+            assert!(!is_resolved(replica)?);
+            assert_eq!(replica.threads()?.len(), EXTRA_THREADS + 1);
+        }
+    }
+    Ok(())
+}

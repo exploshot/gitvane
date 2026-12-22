@@ -6,7 +6,7 @@ use crate::team_document_access::{
     claim_document, require_claimable_document, require_git_publishing, require_held_document,
 };
 use crate::team_document_generations::{
-    LaterGenerations, Offered, Settlement, later_generations, live_generations, next_generation,
+    Offered, Settlement, later_generations, live_generations, next_generation,
 };
 use crate::transport::LazyPublication;
 use git_engine::Converged;
@@ -107,7 +107,7 @@ impl TeamDocumentReplica {
                 let open_remote =
                     |bytes: &Vec<u8>| SignedUpdate::open(bytes, &name, &trust_scope, &trusted);
                 let arrived = remote.as_ref().map(open_remote).transpose()?;
-                match (settlement.offered(&name)?, &arrived) {
+                match (settlement.offered(&name, arrived.is_some())?, &arrived) {
                     (Offered::Known, _) => {}
                     (Offered::Unseen, Some(update)) => settlement.adopt(update)?,
                     (Offered::Unseen, None) => {
@@ -115,6 +115,11 @@ impl TeamDocumentReplica {
                         let empty = NamedReplica::open(&name, peer)?.document.snapshot()?;
                         let snapshot = SignedUpdate::seal(&key, &name, &empty)?;
                         return Ok(Converged { snapshot, skipped: Vec::new() });
+                    }
+                    (Offered::Retired, _) => {
+                        return Err(rejected(
+                            shared_errors::TeamDocumentRejection::GenerationRetired,
+                        ));
                     }
                     (Offered::Refused, _) => {
                         return Err(rejected(
@@ -160,7 +165,7 @@ impl TeamDocumentReplica {
                     )?;
                 }
                 if remote.is_some() {
-                    settlement.settle(&name, &merged_updates, &mut skipped)?;
+                    settlement.settle(&name, merged.document(), &merged_updates, &mut skipped)?;
                 }
                 Ok(Converged { snapshot, skipped })
             },
@@ -398,7 +403,7 @@ pub(crate) fn synchronise(
         )?;
         outcome.merged_updates += merged.len();
         outcome.records = replica.document.record_count();
-        settlement.settle(&document, &merged, skipped)?;
+        settlement.settle(&document, replica.document(), &merged, skipped)?;
         upcoming = next_generation(&store, &document)?;
     }
     Ok(outcome)
@@ -505,7 +510,7 @@ impl PeerDocumentReplica {
         live_generations(&self.store, document)
     }
 
-    pub fn later_generations(&self, document: &str) -> Result<LaterGenerations, Error> {
+    pub fn later_generations(&self, document: &str) -> Result<Vec<String>, Error> {
         let path = self.template.admission.canonical().to_str();
         let path = path.ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
         later_generations(&self.store, path, document)

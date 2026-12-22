@@ -13,8 +13,9 @@ use team_docs::{
 };
 
 use crate::branch_review::{ReviewScope, persist_scoped};
-use crate::local_review_import::{author_name, import, malformed_record, migrated_revision_oid};
-use crate::local_review_quality::projection_failure;
+use crate::local_review_import::{
+    author_name, import, malformed_record, migrated_revision_oid, migration_failure,
+};
 
 const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
 
@@ -268,13 +269,13 @@ impl<'a> ReviewThreads<'a> {
             return refusal.map(refused).ok_or(error);
         }
         persist_scoped(self.store, self.path, &self.scope, &self.document)?;
-        let (revision_oid, projection_failure) = if self.legacy_pending {
-            match migrated_revision_oid(self.path, &self.record.id, &self.record) {
-                Ok(revision_oid) => (revision_oid, None),
-                Err(error) => (self.record.revision_oid.clone(), Some(projection_failure(error))),
-            }
-        } else {
-            (self.record.revision_oid.clone(), None)
+        let migrated = self
+            .legacy_pending
+            .then(|| migrated_revision_oid(self.path, &self.record.id, &self.record));
+        let (revision_oid, projection_failure) = match migrated {
+            Some(Ok(revision_oid)) => (revision_oid, None),
+            Some(Err(error)) => (self.record.revision_oid.clone(), Some(migration_failure(&error))),
+            None => (self.record.revision_oid.clone(), None),
         };
         let thread = self
             .document

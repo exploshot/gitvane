@@ -1,3 +1,4 @@
+use shared_errors::{Error, TeamDocumentRejection};
 use shared_types::SpaceRole;
 use store::{
     SpaceKey, SpaceLogPage, SpaceRejection, SqlStore, StoredSpace, StoredSpaceAdminWork,
@@ -177,4 +178,16 @@ fn a_settled_entry_is_not_run_again_after_a_rewind() {
     store::adopt_space(&store, &SPACE, &space(), &[]).expect("adopted again");
     let record = store::get_space(&store, &SPACE).expect("space").expect("stored");
     assert_eq!(record.adoption(), 1);
+}
+
+#[test]
+fn a_team_change_against_a_moved_log_head_is_refused() {
+    let (_directory, store) = opened();
+    store::create_team_document(&store, DOCUMENT, "repository", "first", b"1").expect("create");
+    let head = store::read_team_log(&store, DOCUMENT).expect("log").head;
+    store::append_team_change_after(&store, DOCUMENT, "second", b"2", head).expect("append");
+    let raced = store::append_team_change_after(&store, DOCUMENT, "third", b"3", head);
+    let reason = TeamDocumentRejection::ChangeLogMoved;
+    assert!(matches!(raced, Err(Error::TeamDocument { reason: moved }) if moved == reason));
+    assert_eq!(store::read_team_log(&store, DOCUMENT).expect("log").changes.len(), 2);
 }

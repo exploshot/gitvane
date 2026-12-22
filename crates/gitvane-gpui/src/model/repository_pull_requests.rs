@@ -41,8 +41,8 @@ use super::pull_request_preview::{
 };
 use super::pull_requests::{
     OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, RepositoryOfflineMarks,
-    TeamScope, ViewerSignals, author_picture, author_text, change_pill, collapse_stacks,
-    open_offline_synced_at, row_detail, row_head, updated_ago,
+    StackKey, StackLeads, TeamScope, ViewerSignals, author_picture, author_text, change_pill,
+    collapse_stacks, open_offline_synced_at, row_detail, row_head, stack_lead_of, updated_ago,
 };
 use super::repository::LoadGate;
 use super::review_actions::ReviewVerdict;
@@ -396,16 +396,6 @@ impl LinkedView {
         filter.parsed.sort(&mut rows);
         rows
     }
-
-    pub fn shown(
-        &self,
-        filter: &PullRequestFilter,
-        collapsed: &HashSet<String>,
-    ) -> Vec<&PullRequestRowView> {
-        let mut rows = self.visible(filter);
-        collapse_stacks(&mut rows, collapsed);
-        rows
-    }
 }
 
 fn has_more(page: &PrPageResponse) -> bool {
@@ -426,7 +416,7 @@ pub enum RepositoryPullRequestsAction {
     Select(u64),
     PlanStack,
     ToggleMark(u64),
-    ToggleStack(String),
+    ToggleStack(StackKey),
     TakeMarkedOffline,
     TakeRepositoryOffline,
     AskReleaseRepositoryOffline,
@@ -535,7 +525,8 @@ pub struct RepositoryPullRequestsModel {
     selected: Option<u64>,
     requested: Option<u64>,
     marked: BTreeSet<u64>,
-    collapsed_stacks: HashSet<String>,
+    collapsed_stacks: HashSet<StackKey>,
+    stacks: StackLeads,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
     bar: PullRequestBarState,
@@ -598,19 +589,19 @@ impl RepositoryPullRequestsModel {
     }
 
     fn refresh_visible_order(&mut self) {
-        (self.visible_order, self.shown_order) = match &self.body {
+        (self.visible_order, self.shown_order, self.stacks) = match &self.body {
             Some(RepositoryPullRequestsBody::Linked(view)) => {
                 let positions: HashMap<u64, usize> =
                     view.rows.iter().enumerate().map(|(index, row)| (row.number, index)).collect();
-                let ordered = |rows: Vec<&PullRequestRowView>| -> Vec<usize> {
+                let ordered = |rows: &[&PullRequestRowView]| -> Vec<usize> {
                     rows.iter().filter_map(|row| positions.get(&row.number).copied()).collect()
                 };
-                (
-                    ordered(view.visible(&self.filter)),
-                    ordered(view.shown(&self.filter, &self.collapsed_stacks)),
-                )
+                let mut rows = view.visible(&self.filter);
+                let visible = ordered(&rows);
+                let stacks = collapse_stacks(&mut rows, None, &self.collapsed_stacks);
+                (visible, ordered(&rows), stacks)
             }
-            _ => (Vec::new(), Vec::new()),
+            _ => (Vec::new(), Vec::new(), StackLeads::new()),
         };
     }
 
@@ -1315,11 +1306,11 @@ impl RepositoryPullRequestsModel {
         self.marked.retain(|number| visible.contains(number));
     }
 
-    pub fn collapsed_stacks(&self) -> &HashSet<String> {
-        &self.collapsed_stacks
+    pub fn stacks(&self) -> &StackLeads {
+        &self.stacks
     }
 
-    pub fn toggle_stack(&mut self, key: String) {
+    pub fn toggle_stack(&mut self, key: StackKey) {
         if !self.collapsed_stacks.remove(&key) {
             self.collapsed_stacks.insert(key);
         }
@@ -1578,14 +1569,17 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(_)) = &self.body else {
             return None;
         };
-        let numbers: Vec<u64> = self.shown_rows().iter().map(|row| row.number).collect();
-        let current =
-            self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
+        let rows = self.shown_rows();
+        let position = |key: &str| rows.iter().position(|row| row.key == key);
+        let current = self.selected_row().and_then(|row| {
+            position(&row.key).or_else(|| position(stack_lead_of(&self.stacks, &row.key)?))
+        });
         let target = match (movement, current) {
-            (CardMove::Previous, None) => numbers.len().checked_sub(1)?,
-            _ => cursor_target(movement, current, numbers.len())?,
+            (CardMove::Previous, None) => rows.len().checked_sub(1)?,
+            _ => cursor_target(movement, current, rows.len())?,
         };
-        self.select(numbers.get(target).copied()?)
+        let number = rows.get(target)?.number;
+        self.select(number)
     }
 
     pub fn refresh_ci(&mut self) -> Option<(ProviderRepository, u64)> {

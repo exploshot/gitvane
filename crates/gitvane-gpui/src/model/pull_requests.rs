@@ -512,15 +512,9 @@ impl ViewerSignals {
 }
 
 impl PullRequestRowView {
-    pub fn stack_key(&self) -> Option<String> {
-        self.detail
-            .stack_name
-            .as_ref()
-            .map(|name| format!("{}/{}/{name}", self.connection_id, self.repository))
-    }
-
-    pub fn stack_led_after(&self, previous: Option<&Self>) -> Option<String> {
-        self.stack_key().filter(|key| previous.and_then(Self::stack_key).as_ref() != Some(key))
+    fn stack_key(&self, group: Option<&'static str>) -> Option<StackKey> {
+        let name = self.detail.stack_name.as_ref()?;
+        Some((group, format!("{}/{}/{name}", self.connection_id, self.repository)))
     }
 
     pub fn is_open(&self) -> bool {
@@ -528,12 +522,43 @@ impl PullRequestRowView {
     }
 }
 
-pub fn collapse_stacks(rows: &mut Vec<&PullRequestRowView>, collapsed: &HashSet<String>) {
-    let mut leaders = HashSet::new();
-    rows.retain(|row| match row.stack_key() {
-        Some(key) if collapsed.contains(&key) => leaders.insert(key),
-        _ => true,
+pub type StackKey = (Option<&'static str>, String);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackLead {
+    pub key: StackKey,
+    pub collapsed: bool,
+    pub followers: Vec<String>,
+}
+
+pub type StackLeads = HashMap<String, StackLead>;
+
+pub fn stack_lead_of<'a>(stacks: &'a StackLeads, follower: &str) -> Option<&'a str> {
+    let (lead, _) = stacks.iter().find(|(_, lead)| lead.followers.iter().any(|f| f == follower))?;
+    Some(lead)
+}
+
+pub fn collapse_stacks(
+    rows: &mut Vec<&PullRequestRowView>,
+    group: Option<&'static str>,
+    collapsed: &HashSet<StackKey>,
+) -> StackLeads {
+    let mut lead_rows: HashMap<StackKey, String> = HashMap::new();
+    let mut stacks = StackLeads::new();
+    rows.retain(|row| {
+        let Some(key) = row.stack_key(group) else {
+            return true;
+        };
+        let Some(lead) = lead_rows.get(&key).and_then(|lead| stacks.get_mut(lead)) else {
+            lead_rows.insert(key.clone(), row.key.clone());
+            let collapsed = collapsed.contains(&key);
+            stacks.insert(row.key.clone(), StackLead { key, collapsed, followers: Vec::new() });
+            return true;
+        };
+        lead.followers.push(row.key.clone());
+        !lead.collapsed
     });
+    stacks
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

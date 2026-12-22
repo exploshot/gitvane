@@ -44,9 +44,9 @@ use crate::model::{
     PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
     RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
-    check_items, cursor_target, escape_step, filter_chips, has_review_targets,
+    StackKey, check_items, cursor_target, escape_step, filter_chips, has_review_targets,
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
-    sync_failure_detail, unix_millis,
+    stack_lead_of, sync_failure_detail, unix_millis,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, ContextHost, MultiplanDetailHandlers, MultiplanHandlers,
@@ -159,7 +159,7 @@ pub struct PullRequestPanel {
     viewer_teams: HashMap<String, ViewerTeams>,
     deferrals: Deferrals,
     show_deferred: bool,
-    collapsed_stacks: HashSet<String>,
+    collapsed_stacks: HashSet<StackKey>,
     defer_prompt: Option<DeferPrompt>,
     defer_focus: FocusHandle,
     now_seconds: i64,
@@ -991,20 +991,23 @@ impl PullRequestPanel {
     }
 
     fn move_selection(&mut self, movement: CardMove, cx: &mut Context<Self>) {
-        let keys: Vec<String> = self
-            .visible_groups()
-            .iter()
-            .flat_map(|group| group.rows.iter().map(|row| row.key.clone()))
-            .collect();
-        let current =
-            self.selected.as_deref().and_then(|key| keys.iter().position(|k| k.as_str() == key));
-        let Some(key) =
-            cursor_target(movement, current, keys.len()).and_then(|index| keys.get(index))
+        let groups = self.visible_groups();
+        let keys: Vec<&str> =
+            groups.iter().flat_map(|group| group.rows.iter().map(|row| row.key.as_str())).collect();
+        let position = |key: &str| keys.iter().position(|listed| *listed == key);
+        let current = self.selected.as_deref().and_then(|key| {
+            position(key).or_else(|| {
+                position(groups.iter().find_map(|group| stack_lead_of(&group.stacks, key))?)
+            })
+        });
+        let Some(key) = cursor_target(movement, current, keys.len())
+            .and_then(|index| keys.get(index))
+            .map(|key| (*key).to_owned())
         else {
             return;
         };
-        self.select_row(key, cx);
-        reveal_row(&self.visible_groups(), key, &self.scroll);
+        self.select_row(&key, cx);
+        reveal_row(&self.visible_groups(), &key, &self.scroll);
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

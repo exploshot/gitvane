@@ -1135,7 +1135,7 @@ impl RepositoryView {
                 syncing: model.syncing(),
                 selected: model.selected_row().map(|row| row.key.as_str()),
                 marked: model.marked(),
-                collapsed_stacks: model.collapsed_stacks(),
+                stacks: model.stacks(),
                 local_form: model.local_form(),
                 filter: model.filter(),
                 shown: model.shown_rows(),

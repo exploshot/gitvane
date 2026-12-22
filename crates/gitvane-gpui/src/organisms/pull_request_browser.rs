@@ -8,8 +8,8 @@ use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 use crate::atoms::{ClickHandler, action_click, caps_title, scrollbar_frame, viewport_rows};
 use crate::element_ids::{PR_BROWSER_ID, PR_BROWSER_LIST_ID};
 use crate::model::{
-    PrDensity, PullRequestRowView, RepositoryOfflineMarks, SavedAction, reveal_span,
-    row_offline_texts, row_review_pending,
+    PrDensity, PullRequestRowView, RepositoryOfflineMarks, SavedAction, StackKey, StackLeads,
+    reveal_span, row_offline_texts, row_review_pending,
 };
 use crate::molecules::{PullRequestRowOptions, StackDisclosure, pull_request_row};
 use crate::organisms::SavedHandler;
@@ -18,20 +18,21 @@ use crate::theme;
 pub struct BrowserGroup<'a> {
     pub caption: Option<&'static str>,
     pub rows: Vec<&'a PullRequestRowView>,
+    pub stacks: StackLeads,
 }
 
 pub struct PullRequestRows<'a> {
     pub offline: &'a RepositoryOfflineMarks,
     pub now_seconds: i64,
     pub query: &'a str,
-    pub collapsed_stacks: &'a HashSet<String>,
+    pub collapsed_stacks: &'a HashSet<StackKey>,
     pub selected: Option<&'a str>,
     pub scroll: &'a ScrollHandle,
 }
 
 enum Entry<'a> {
     Caption(&'static str),
-    Row { row: &'a PullRequestRowView, previous: Option<&'a PullRequestRowView> },
+    Row { row: &'a PullRequestRowView, stacks: &'a StackLeads },
 }
 
 impl Entry<'_> {
@@ -73,16 +74,15 @@ fn caption(text: &'static str) -> Div {
     div().flex().flex_none().items_end().px_2().h(px(theme::CAPTION_H_PX)).child(caps_title(text))
 }
 
-fn entries<'a>(groups: &[BrowserGroup<'a>]) -> Vec<Entry<'a>> {
+fn entries<'a>(groups: &'a [BrowserGroup<'a>]) -> Vec<Entry<'a>> {
     groups
         .iter()
         .flat_map(|group| {
-            group.caption.map(Entry::Caption).into_iter().chain(group.rows.iter().enumerate().map(
-                move |(index, row)| Entry::Row {
-                    row,
-                    previous: index.checked_sub(1).map(|index| group.rows[index]),
-                },
-            ))
+            group
+                .caption
+                .map(Entry::Caption)
+                .into_iter()
+                .chain(group.rows.iter().map(move |row| Entry::Row { row, stacks: &group.stacks }))
         })
         .collect()
 }
@@ -109,7 +109,7 @@ pub fn pull_request_browser(
     on_action: &SavedHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Stateful<Div> {
-    let PullRequestRows { offline, now_seconds, collapsed_stacks, selected, scroll, .. } = *inputs;
+    let PullRequestRows { offline, now_seconds, selected, scroll, .. } = *inputs;
     let entries = entries(groups);
     let density = PrDensity::current();
     let row_px = density.row_height_px();
@@ -123,19 +123,15 @@ pub fn pull_request_browser(
         .children(entries[shown.range].iter().map(|entry| -> AnyElement {
             match entry {
                 Entry::Caption(text) => caption(text).into_any_element(),
-                Entry::Row { row, previous } => {
+                Entry::Row { row, stacks } => {
                     let handler = on_row(row);
                     pull_request_row(
                         row,
                         PullRequestRowOptions {
                             offline: row_offline_texts(offline, row, now_seconds),
                             review_pending: row_review_pending(offline, row),
-                            stack: row.stack_led_after(*previous).map(|key| StackDisclosure {
-                                collapsed: collapsed_stacks.contains(&key),
-                                on_toggle: Rc::new(action_click(
-                                    on_action,
-                                    SavedAction::ToggleStack(key),
-                                )),
+                            stack: StackDisclosure::of(row, stacks, |key| {
+                                Rc::new(action_click(on_action, SavedAction::ToggleStack(key)))
                             }),
                             ..PullRequestRowOptions::dashboard(density)
                         },

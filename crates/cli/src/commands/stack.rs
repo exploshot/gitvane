@@ -935,8 +935,9 @@ async fn adopt_remote(
     let session =
         DashboardSession::open_admitted(Arc::clone(&store), local.scope(), local.mutation_gate())?;
     let path = local.path().to_path_buf();
-    remote_stacks::require_repository_lease(&session, path.clone()).await?;
-    let readout = remote_readout(local, &store).await?;
+    let readout = session
+        .with_repository_lease(path.clone(), || async { Ok(remote_readout(local, &store).await) })
+        .await??;
     let remote_name = readout
         .remote_name
         .ok_or_else(|| Error::Validation { reason: NO_REMOTE_STACK_CANDIDATES.to_owned() })?;
@@ -950,6 +951,11 @@ async fn adopt_remote(
         remote_name,
         branches,
         Arc::new(SingleSourceCredentials(source)),
+        Box::new(move |profile| match token.provider_token(profile) {
+            Ok(api_token) => Ok(api_token),
+            Err(Failure::Local(error)) => Err(error),
+            Err(failure) => Err(Error::Ipc { detail: failure.message() }),
+        }),
         warnings,
     )
     .await?;

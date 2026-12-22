@@ -276,7 +276,7 @@ impl Profile {
             .unwrap()
     }
 
-    async fn comments(&self) -> Vec<String> {
+    async fn comments(&self) -> BTreeSet<String> {
         let threads = self.review().snapshot().await.unwrap().threads;
         threads.into_iter().flat_map(|thread| thread.comments).map(|comment| comment.body).collect()
     }
@@ -347,11 +347,11 @@ async fn two_profiles_exchange_a_branch_review_that_the_relay_cannot_read() {
     guest.link(space).await;
     assert_eq!(owner.service.sync(space).await.unwrap().outcome.published, 1);
     guest.service.sync(space).await.unwrap();
-    assert_eq!(guest.comments().await, [COMMENT]);
+    assert_eq!(guest.comments().await, [COMMENT.to_owned()].into());
     guest.review().reply(&thread, REPLY).await.unwrap();
     assert_eq!(guest.service.sync(space).await.unwrap().outcome.published, 1);
     owner.service.sync(space).await.unwrap();
-    assert_eq!(owner.comments().await, [COMMENT, REPLY]);
+    assert_eq!(owner.comments().await, [COMMENT.to_owned(), REPLY.to_owned()].into());
 
     let removal = Removal::MemberOf(guest.device);
     let removed = owner.service.remove(space, removal).await.unwrap();

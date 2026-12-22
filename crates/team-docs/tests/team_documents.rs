@@ -44,14 +44,16 @@ fn threads_converge() -> Result<()> {
     let (first, second) = replicas!(ReviewThreadDocument);
     first.open_thread("t1", &anchor())?;
     exchange(&first, &second)?;
-    first.add_comment("t1", "c1", "ann", "from first", &meta())?;
+    let later = team_docs::CommentMeta { created_at: 2, ..meta() };
+    first.add_comment("t1", "c1", "ann", "from first", &later)?;
     second.add_comment("t1", "c2", "bob", "from second", &meta())?;
     second.set_resolved("t1", true)?;
     exchange(&first, &second)?;
     let threads = first.threads()?;
     assert_eq!(threads, second.threads()?);
     assert_eq!(threads.len(), 1);
-    assert_eq!(threads[0].comments.len(), 2);
+    let order = threads[0].comments.iter().map(|comment| comment.id.as_str());
+    assert_eq!(order.collect::<Vec<_>>(), ["c2", "c1"]);
     assert!(threads[0].resolved);
     assert!(first.add_comment("missing", "c3", "ann", "x", &meta()).is_err());
     Ok(())

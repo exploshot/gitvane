@@ -208,7 +208,9 @@ impl PullRequestPanel {
 
     fn apply_shared(&mut self, shared: Result<Vec<SharedProgramme>>, cx: &mut Context<Self>) {
         match shared {
-            Ok(shared) => self.multiplan.set_shared(shared),
+            Ok(shared) => {
+                self.multiplan.set_shared(shared);
+            }
             Err(error) => self.report_error(copy::MULTIPLAN_SHARED_FAILED, &error, cx),
         }
     }
@@ -234,8 +236,12 @@ impl PullRequestPanel {
             loading,
             cx,
             |panel, shared, cx| {
-                panel.multiplan.set_shared(shared);
-                panel.show_shared(cx);
+                let changed = panel.multiplan.set_shared(shared);
+                if panel.multiplan.is_shared() {
+                    panel.show_shared(cx);
+                } else if changed {
+                    panel.refresh_multiplan(false, cx);
+                }
             },
         );
     }
@@ -554,7 +560,7 @@ impl PullRequestPanel {
     }
 
     pub(super) fn pick_multiplan_pr(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.multiplan.read_only() {
+        if self.multiplan.read_only() || self.multiplan.is_reported(id) {
             return;
         }
         if let Err(error) = self.multiplan.select_approval_pr(id) {
@@ -587,6 +593,9 @@ impl PullRequestPanel {
     }
 
     fn open_multiplan_review(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.multiplan.is_reported(id) {
+            return;
+        }
         let identity = match self.multiplan.review_identity(id) {
             Ok(Some(identity)) => identity,
             Ok(None) => return self.pick_multiplan_pr(id, cx),
@@ -1016,11 +1025,10 @@ impl PullRequestPanel {
                     break;
                 }
                 let shared = panel.update(cx, |panel, cx| {
-                    let shared = panel.multiplan.is_shared();
-                    if shared && panel.multiplan.selected {
+                    if panel.multiplan.selected {
                         panel.refresh_shared(cx);
                     }
-                    shared
+                    panel.multiplan.is_shared()
                 });
                 if shared {
                     continue;

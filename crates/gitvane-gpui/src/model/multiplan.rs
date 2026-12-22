@@ -859,29 +859,37 @@ impl MultiplanTab {
     }
 
     fn shared(&self, id: &str) -> Option<&SharedProgramme> {
-        self.shared.iter().find(|shared| shared.analysis.snapshot.multiplan.id == id)
+        self.shared.iter().find(|shared| shared.id() == id)
     }
 
-    pub fn set_shared(&mut self, shared: Vec<SharedProgramme>) {
+    pub fn set_shared(&mut self, shared: Vec<SharedProgramme>) -> bool {
+        let changed = self.shared != shared;
         self.shared = shared;
         let mut held = std::mem::take(&mut self.multiplans);
         held.retain(|multiplan| !is_shared_programme(&multiplan.id));
         self.multiplans = self.with_shared(held);
+        changed
     }
 
     pub fn show_shared(&mut self) -> Result<bool> {
-        let Some(analysis) =
-            self.current().and_then(|id| self.shared(id)).map(|shared| shared.analysis.clone())
-        else {
+        let Some(shared) = self.current().and_then(|id| self.shared(id)) else {
             return Ok(false);
         };
+        let analysis = shared.analysis()?;
         self.set_analysis(&analysis).map(|()| true)
     }
 
     pub fn shared_line(&self) -> Option<String> {
-        let shared = self.current().and_then(|id| self.shared(id))?;
-        let goal = shared.analysis.snapshot.multiplan.goal.as_deref();
+        let shared =
+            self.current().filter(|id| is_shared_programme(id)).and_then(|id| self.shared(id))?;
+        let goal = shared.snapshot.multiplan.goal.as_deref();
         Some(copy::programme_reported_by(&author_names(&shared.authors), goal))
+    }
+
+    pub fn is_reported(&self, id: &str) -> bool {
+        self.current()
+            .and_then(|current| self.shared(current))
+            .is_some_and(|shared| shared.plans.contains_key(id))
     }
 
     pub fn plan_report(&self, id: &str) -> Option<String> {
@@ -899,7 +907,8 @@ impl MultiplanTab {
     }
 
     fn with_shared(&self, mut multiplans: Vec<Multiplan>) -> Vec<Multiplan> {
-        let shared = self.shared.iter().map(|shared| &shared.analysis.snapshot.multiplan);
+        let shared = self.shared.iter().filter(|shared| is_shared_programme(shared.id()));
+        let shared = shared.map(|shared| &shared.snapshot.multiplan);
         multiplans.extend(shared.cloned());
         multiplans
     }
@@ -1550,11 +1559,13 @@ impl MultiplanTab {
                 MultiplanChoice {
                     id: multiplan.id.clone(),
                     title: match self.shared(&multiplan.id) {
-                        Some(shared) => copy::programme_shared_title(
-                            &multiplan.title,
-                            &author_names(&shared.authors),
-                        ),
-                        None => multiplan.title.clone(),
+                        Some(shared) if is_shared_programme(shared.id()) => {
+                            copy::programme_shared_title(
+                                &multiplan.title,
+                                &author_names(&shared.authors),
+                            )
+                        }
+                        _ => multiplan.title.clone(),
                     },
                     active: self.current.as_deref() == Some(multiplan.id.as_str()),
                     items: summary.map(|summary| summary.items),
@@ -1625,8 +1636,18 @@ impl MultiplanTab {
     }
 
     pub fn set_analysis(&mut self, analysis: &MultiplanAnalysis) -> Result<()> {
-        let lens = known_lens(&self.lens, analysis);
-        let view = MultiplanAnalysisView::build(analysis, &lens)?;
+        let id = &analysis.snapshot.multiplan.id;
+        let merged = match self.shared(id) {
+            Some(shared) if !is_shared_programme(id) => Some(shared.beside(&analysis.snapshot)?),
+            _ => None,
+        };
+        let shown = match &merged {
+            Some(merged) => merged,
+            None => analysis,
+        };
+        let lens = known_lens(&self.lens, shown);
+        let mut view = MultiplanAnalysisView::build(shown, &lens)?;
+        view.queue = queue_groups(analysis)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }

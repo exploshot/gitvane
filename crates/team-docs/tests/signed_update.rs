@@ -30,15 +30,15 @@ fn key() -> Result<DeviceKey> {
 }
 
 fn snapshot() -> Result<Vec<u8>> {
-    let document = MultiplanDocument::new(PEER)?;
+    let document = MultiplanDocument::named(DOCUMENT, PEER)?;
     let statement = ProgrammeStatement {
-        outline: ProgrammeOutline { title: TITLE.to_owned(), goal: None, updated_at_ms: 1 },
+        outline: ProgrammeOutline { title: TITLE.to_owned(), goal: None },
         groups: Vec::new(),
         plans: Vec::new(),
         dependencies: Vec::new(),
         facts: Vec::new(),
     };
-    document.state(&key()?.device_id(), Some(&statement))?;
+    document.state(&key()?, Some(&statement))?;
     document.snapshot()
 }
 

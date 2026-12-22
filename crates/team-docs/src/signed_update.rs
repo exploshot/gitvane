@@ -18,26 +18,43 @@ pub struct SignedUpdate {
     payload: Vec<u8>,
 }
 
-impl SignedUpdate {
-    fn signing_bytes(&self) -> Vec<u8> {
-        let mut out = signing_header(SIGNING_DOMAIN, &self.document, &self.attribution);
-        out.extend_from_slice(&(self.payload.len() as u32).to_be_bytes());
-        out.extend_from_slice(&self.payload);
-        out
-    }
+fn signing_bytes(device: DeviceId, document: &str, payload: &[u8]) -> Vec<u8> {
+    let attribution = Attribution { device, agent: None };
+    let mut out = signing_header(SIGNING_DOMAIN, document, &attribution);
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(payload);
+    out
+}
 
+pub(crate) fn sign_payload(
+    key: &DeviceKey,
+    document: &str,
+    payload: &[u8],
+) -> [u8; SIGNATURE_BYTES] {
+    key.sign(&signing_bytes(key.device_id(), document, payload))
+}
+
+pub(crate) fn verify_payload(
+    device: DeviceId,
+    document: &str,
+    payload: &[u8],
+    signature: &[u8],
+) -> Result<()> {
+    device.verify(&signing_bytes(device, document, payload), signature)
+}
+
+impl SignedUpdate {
     pub fn seal(key: &DeviceKey, document: &str, payload: &[u8]) -> Result<Vec<u8>> {
         validate_document_name(document)?;
         if payload.len() > MAX_TEAM_DOCUMENT_BYTES {
             return Err(rejected(TeamDocumentRejection::TooLarge));
         }
-        let mut update = Self {
+        let update = Self {
             document: document.to_owned(),
             attribution: Attribution { device: key.device_id(), agent: None },
-            signature: Vec::new(),
+            signature: sign_payload(key, document, payload).to_vec(),
             payload: payload.to_vec(),
         };
-        update.signature = key.sign(&update.signing_bytes()).to_vec();
         Ok(update.encode())
     }
 
@@ -52,16 +69,12 @@ impl SignedUpdate {
             return Err(rejected(TeamDocumentRejection::DocumentMismatch));
         }
         validate_document_name(&update.document)?;
-        update.attribution.device.verify(&update.signing_bytes(), &update.signature)?;
-        if !trusted.contains(&update.attribution.device) {
+        let device = update.attribution.device;
+        verify_payload(device, document, &update.payload, &update.signature)?;
+        if !trusted.contains(&device) {
             return Err(rejected(TeamDocumentRejection::UntrustedDevice));
         }
-        Ok(VerifiedUpdate::from_repository(
-            scope,
-            update.document,
-            update.attribution.device,
-            update.payload,
-        ))
+        Ok(VerifiedUpdate::from_repository(scope, update.document, device, update.payload))
     }
 
     fn encode(&self) -> Vec<u8> {

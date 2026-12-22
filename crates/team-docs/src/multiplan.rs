@@ -10,12 +10,15 @@ use shared_types::multiplan::{
 use shared_types::{PrReviewDecision, PullRequestMergeability};
 
 use crate::document::{
-    ContainerShape, Records, Schema, TeamDocument, TeamDocumentKind, join, split,
+    ContainerShape, Records, Schema, TeamDocument, TeamDocumentKind, join, parse_position,
+    position_text, split,
 };
-use crate::{DeviceId, rejected};
+use crate::identity::from_hex;
+use crate::signed_update::{sign_payload, verify_payload};
+use crate::{DeviceId, DeviceKey, encode_hex, rejected};
 
 const PROGRAMME_SCHEMA_VERSION: u32 = 2;
-const AUTHORED_PARTS: usize = 2;
+const AUTHORED_PARTS: usize = 4;
 pub const MAX_PROGRAMME_RECORDS: usize = 4096;
 pub const MAX_PROGRAMME_STEPS: usize = 128;
 pub const MAX_PROGRAMME_ID_BYTES: usize = 512;
@@ -33,7 +36,6 @@ trait Record: Serialize + DeserializeOwned {
 pub struct ProgrammeOutline {
     pub title: String,
     pub goal: Option<String>,
-    pub updated_at_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,7 +150,6 @@ impl Record for ProgrammeOutline {
 
     fn verify(&self) -> Result<()> {
         require_line(&self.title)?;
-        require_natural(self.updated_at_ms)?;
         self.goal.iter().try_for_each(|goal| {
             require_line(goal)?;
             let short = goal.chars().count() <= MULTIPLAN_GOAL_MAX_CHARS;
@@ -203,31 +204,58 @@ impl Record for PlanFacts {
     }
 }
 
-fn parse<T: Record>(key: &str) -> Result<(&str, T)> {
-    let [author, text] = split::<AUTHORED_PARTS>(key)?;
+struct Stated<T> {
+    author: String,
+    revision: u64,
+    record: T,
+}
+
+struct Change {
+    container: &'static str,
+    removed: Vec<String>,
+    added: Vec<String>,
+}
+
+fn parse<T: Record>(key: &str) -> Result<Stated<T>> {
+    let [author, revision, _, text] = split::<AUTHORED_PARTS>(key)?;
     let record: T =
         serde_json::from_str(text).map_err(|_| rejected(TeamDocumentRejection::MalformedRecord))?;
     record.verify()?;
-    Ok((author, record))
+    Ok(Stated { author: author.to_owned(), revision: parse_position(revision)?, record })
+}
+
+fn signed_text(container: &str, revision: &str, text: &str) -> Vec<u8> {
+    join(&[container, revision, text]).into_bytes()
+}
+
+fn verify_signature(document: &str, container: &str, key: &str) -> Result<()> {
+    let [author, revision, signature, text] = split::<AUTHORED_PARTS>(key)?;
+    let signature =
+        from_hex(signature).ok_or_else(|| rejected(TeamDocumentRejection::SignatureInvalid))?;
+    let device = DeviceId::from_hex(author)?;
+    verify_payload(device, document, &signed_text(container, revision, text), &signature)
 }
 
 fn verify_records<T: Record>(records: &Records) -> Result<()> {
-    let mut author = "";
-    let mut count = 0;
-    for key in records.keys(T::CONTAINER) {
-        let (stated_by, _) = parse::<T>(key)?;
-        if author != stated_by {
-            require(
-                DeviceId::from_hex(stated_by)?.to_hex() == stated_by,
-                TeamDocumentRejection::InvalidIdentifier,
-            )?;
-            author = stated_by;
-            count = 0;
-        }
-        count += 1;
-        require(count <= MAX_PROGRAMME_RECORDS, TeamDocumentRejection::TooLarge)?;
+    let keys = records.keys(T::CONTAINER);
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for key in keys {
+        let [author, revision, ..] = split::<AUTHORED_PARTS>(key)?;
+        let stated = parse::<T>(key)?;
+        require(
+            DeviceId::from_hex(author)?.to_hex() == author,
+            TeamDocumentRejection::InvalidIdentifier,
+        )?;
+        require(
+            position_text(stated.revision) == revision && stated.revision <= records.operations(),
+            TeamDocumentRejection::MalformedRecord,
+        )?;
+        let count = counts.entry(stated.author).or_insert(0);
+        *count += 1;
+        require(*count <= MAX_PROGRAMME_RECORDS, TeamDocumentRejection::TooLarge)?;
     }
-    Ok(())
+    let document = records.document()?;
+    keys.iter().try_for_each(|key| verify_signature(document, T::CONTAINER, key))
 }
 
 const fn authored(name: &'static str) -> ContainerShape {
@@ -259,8 +287,8 @@ impl Schema for Multiplan {
 pub type MultiplanDocument = TeamDocument<Multiplan>;
 
 impl MultiplanDocument {
-    pub fn state(&self, author: &DeviceId, statement: Option<&ProgrammeStatement>) -> Result<bool> {
-        let author = author.to_hex();
+    pub fn state(&self, key: &DeviceKey, statement: Option<&ProgrammeStatement>) -> Result<bool> {
+        let author = key.device_id().to_hex();
         let (outlines, groups, plans, dependencies, facts) = match statement {
             Some(stated) => (
                 std::slice::from_ref(&stated.outline),
@@ -278,59 +306,65 @@ impl MultiplanDocument {
             self.changes(&author, dependencies)?,
             self.changes(&author, &facts)?,
         ];
-        let mut changed = false;
-        for (container, removed, added) in changes {
-            changed |= !removed.is_empty() || !added.is_empty();
+        if changes.iter().all(|change| change.removed.is_empty() && change.added.is_empty()) {
+            return Ok(false);
+        }
+        let revision = position_text(self.next_revision()?);
+        let document = self.name()?;
+        for Change { container, removed, added } in &changes {
             removed.iter().try_for_each(|key| self.remove(container, key))?;
-            added.iter().try_for_each(|key| self.put(container, key))?;
+            for text in added {
+                let signed = signed_text(container, &revision, text);
+                let signature = encode_hex(&sign_payload(key, document, &signed));
+                self.put(container, &join(&[&author, &revision, &signature, text]))?;
+            }
         }
-        if changed {
-            self.commit();
+        self.commit();
+        Ok(true)
+    }
+
+    fn next_revision(&self) -> Result<u64> {
+        let mut newest = 0;
+        for shape in Multiplan::CONTAINERS {
+            for key in self.keys(shape.name) {
+                let [_, revision, ..] = split::<AUTHORED_PARTS>(&key)?;
+                newest = newest.max(parse_position(revision)?);
+            }
         }
-        Ok(changed)
+        newest.checked_add(1).ok_or_else(|| rejected(TeamDocumentRejection::MalformedRecord))
     }
 
     pub fn programme(&self) -> Result<Option<Programme>> {
-        let mut outlines: BTreeMap<String, ProgrammeOutline> = BTreeMap::new();
-        for (author, outline) in self.records::<ProgrammeOutline>()? {
-            if outlines.get(&author).is_none_or(|held| held.updated_at_ms <= outline.updated_at_ms)
-            {
-                outlines.insert(author, outline);
-            }
+        let mut outlines: Vec<Stated<ProgrammeOutline>> = Vec::new();
+        for stated in self.records::<ProgrammeOutline>()? {
+            outlines.retain(|held| held.author != stated.author);
+            outlines.push(stated);
         }
-        let mut ranked: Vec<(i64, String)> = outlines
-            .iter()
-            .map(|(author, outline)| (outline.updated_at_ms, author.clone()))
-            .collect();
-        ranked.sort();
-        let Some(outline) = ranked.last().and_then(|(_, author)| outlines.get(author)).cloned()
-        else {
+        let Some(outline) = outlines.last().map(|newest| newest.record.clone()) else {
             return Ok(None);
         };
-        let authors: Vec<String> = ranked.into_iter().map(|(_, author)| author).collect();
+        let authors: Vec<String> = outlines.into_iter().map(|stated| stated.author).collect();
         let mut groups = BTreeMap::new();
-        for (_, group) in self.ranked::<ProgrammeGroup>(&authors)? {
+        for Stated { record: group, .. } in self.stated_by::<ProgrammeGroup>(&authors)? {
             groups.insert(group.id.clone(), group);
         }
         let mut plans = BTreeMap::new();
-        for (author, plan) in self.ranked::<ProgrammePlan>(&authors)? {
+        for Stated { author, record: plan, .. } in self.stated_by::<ProgrammePlan>(&authors)? {
             if groups.contains_key(&plan.group) {
                 plans.insert(plan.id.clone(), (author, plan));
             }
         }
-        let mut facts: BTreeMap<String, ReportedFacts> = BTreeMap::new();
-        for (reporter, stated) in self.ranked::<PlanFacts>(&authors)? {
-            if facts
-                .get(&stated.plan)
-                .is_none_or(|held| held.facts.reported_at_ms <= stated.reported_at_ms)
-            {
-                facts.insert(stated.plan.clone(), ReportedFacts { facts: stated, reporter });
-            }
-        }
-        let dependencies: BTreeSet<ProgrammeDependency> = self
-            .ranked::<ProgrammeDependency>(&authors)?
+        let mut facts: BTreeMap<String, ReportedFacts> = self
+            .stated_by::<PlanFacts>(&authors)?
             .into_iter()
-            .map(|(_, dependency)| dependency)
+            .map(|Stated { author, record, .. }| {
+                (record.plan.clone(), ReportedFacts { facts: record, reporter: author })
+            })
+            .collect();
+        let dependencies: BTreeSet<ProgrammeDependency> = self
+            .stated_by::<ProgrammeDependency>(&authors)?
+            .into_iter()
+            .map(|stated| stated.record)
             .filter(|edge| plans.contains_key(&edge.from) && plans.contains_key(&edge.to))
             .collect();
         let slots: BTreeMap<&str, usize> =
@@ -365,32 +399,27 @@ impl MultiplanDocument {
         Ok(Some(Programme { outline, authors, groups, plans, dependencies }))
     }
 
-    fn records<T: Record>(&self) -> Result<Vec<(String, T)>> {
-        self.keys(T::CONTAINER)
-            .iter()
-            .map(|key| parse(key).map(|(author, record)| (author.to_owned(), record)))
-            .collect()
+    fn records<T: Record>(&self) -> Result<Vec<Stated<T>>> {
+        let mut records: Vec<Stated<T>> =
+            self.keys(T::CONTAINER).iter().map(|key| parse(key)).collect::<Result<_>>()?;
+        records.sort_by(|left, right| {
+            (left.revision, &left.author).cmp(&(right.revision, &right.author))
+        });
+        Ok(records)
     }
 
-    fn ranked<T: Record>(&self, authors: &[String]) -> Result<Vec<(String, T)>> {
-        let mut ranked: Vec<(usize, String, T)> = self
-            .records::<T>()?
-            .into_iter()
-            .filter_map(|(author, record)| {
-                let rank = authors.iter().position(|known| *known == author)?;
-                Some((rank, author, record))
-            })
-            .collect();
-        ranked.sort_by_key(|(rank, ..)| *rank);
-        Ok(ranked.into_iter().map(|(_, author, record)| (author, record)).collect())
+    fn stated_by<T: Record>(&self, authors: &[String]) -> Result<Vec<Stated<T>>> {
+        let mut records = self.records::<T>()?;
+        records.retain(|stated| authors.contains(&stated.author));
+        Ok(records)
     }
 
     fn dated(&self, author: &str, stated: &[PlanFacts]) -> Result<Vec<PlanFacts>> {
         let held: BTreeMap<String, PlanFacts> = self
             .records::<PlanFacts>()?
             .into_iter()
-            .filter(|(reporter, _)| reporter == author)
-            .map(|(_, facts)| (facts.plan.clone(), facts))
+            .filter(|stated| stated.author == author)
+            .map(|stated| (stated.record.plan.clone(), stated.record))
             .collect();
         Ok(stated
             .iter()
@@ -405,27 +434,27 @@ impl MultiplanDocument {
             .collect())
     }
 
-    fn changes<T: Record>(
-        &self,
-        author: &str,
-        stated: &[T],
-    ) -> Result<(&'static str, Vec<String>, Vec<String>)> {
+    fn changes<T: Record>(&self, author: &str, stated: &[T]) -> Result<Change> {
         require(stated.len() <= MAX_PROGRAMME_RECORDS, TeamDocumentRejection::TooLarge)?;
         let own = join(&[author, ""]);
-        let held: BTreeSet<String> =
-            self.keys(T::CONTAINER).into_iter().filter(|key| key.starts_with(&own)).collect();
+        let mut held: BTreeMap<String, String> = BTreeMap::new();
+        let mut removed = Vec::new();
+        for key in self.keys(T::CONTAINER).into_iter().filter(|key| key.starts_with(&own)) {
+            let [.., text] = split::<AUTHORED_PARTS>(&key)?;
+            removed.extend(held.insert(text.to_owned(), key));
+        }
         let stated = stated
             .iter()
             .map(|record| {
                 record.verify()?;
-                let text = serde_json::to_string(record)
-                    .map_err(|_| rejected(TeamDocumentRejection::Encode))?;
-                Ok(join(&[author, &text]))
+                serde_json::to_string(record).map_err(|_| rejected(TeamDocumentRejection::Encode))
             })
             .collect::<Result<BTreeSet<String>>>()?;
-        let removed = held.difference(&stated).cloned().collect();
-        let added = stated.difference(&held).cloned().collect();
-        Ok((T::CONTAINER, removed, added))
+        let added = stated.iter().filter(|text| !held.contains_key(*text)).cloned().collect();
+        removed.extend(
+            held.into_iter().filter(|(text, _)| !stated.contains(text)).map(|(_, key)| key),
+        );
+        Ok(Change { container: T::CONTAINER, removed, added })
     }
 }
 

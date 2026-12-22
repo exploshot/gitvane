@@ -1,19 +1,20 @@
 use std::sync::Arc;
 
 use shared_types::multiplan::{
-    MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanRepository, MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
+    MultiplanAnalysis, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
+    MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
+    MultiplanSnapshot,
 };
 use store::{LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceLink};
 use team_docs::KeyVault;
 use workspace_runtime::multiplan_actions::create;
 use workspace_runtime::space_programmes::{
-    SharedProgramme, find_shared_programme, shared_programmes,
+    SharedProgramme, is_shared_programme, shared_programmes,
 };
 use workspace_runtime::team_identity::trust_scope_at;
 
 use crate::memory_key_vault::memory_vault;
-use crate::space_sync::{Device, OWNER, READER, SPACE, Team};
+use crate::space_sync::{Device, OWNER, READER, REMOVED, SPACE, Team};
 
 const GROUP: &str = "group";
 
@@ -78,6 +79,12 @@ fn vault(seed: u8) -> Arc<dyn KeyVault + Send + Sync> {
     vault
 }
 
+fn keys(analysis: &MultiplanAnalysis) -> Vec<&str> {
+    let mut keys: Vec<&str> = analysis.graph.nodes.iter().map(|pr| pr.key.as_str()).collect();
+    keys.sort_unstable();
+    keys
+}
+
 async fn shared(device: &Device, seed: u8) -> Vec<SharedProgramme> {
     shared_programmes(Arc::clone(&device.store), vault(seed)).await.expect("shared")
 }
@@ -102,18 +109,23 @@ async fn two_profiles_see_the_same_programme_after_editing_it_at_once() {
     owner.pull().await;
     assert_eq!(owner.publish().await, 0);
 
-    let seen = shared(&owner, OWNER).await;
-    assert_eq!(seen, shared(&reader, READER).await);
+    let (mine, theirs) = (shared(&owner, OWNER).await, shared(&reader, READER).await);
+    for (seen, foreign) in [(&mine, "three"), (&theirs, "one")] {
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].id(), base.multiplan.id);
+        let plans: Vec<&str> = seen[0].snapshot.prs.iter().map(|pr| pr.key.as_str()).collect();
+        assert_eq!(plans, [foreign]);
+        assert!(seen[0].plans.values().all(|report| report.author.label.is_some()));
+        assert!(seen[0].plans.values().all(|report| report.facts.is_some()));
+    }
+    let id = &base.multiplan.id;
+    let local = store::load_multiplan(&owner.store, id).expect("lookup").expect("held");
+    assert_eq!(keys(&mine[0].beside(&local).expect("merged")), ["one", "three", "two"]);
+
+    let onlooker = team.device(REMOVED);
+    onlooker.pull().await;
+    let seen = shared(&onlooker, REMOVED).await;
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].authors.len(), 2);
-    assert!(seen[0].authors.iter().all(|author| author.label.is_some()));
-    let mut keys: Vec<&str> =
-        seen[0].analysis.graph.nodes.iter().map(|pr| pr.key.as_str()).collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["one", "three", "two"]);
-    assert!(seen[0].plans.values().all(|report| report.facts.is_some()));
-    let id = &seen[0].analysis.snapshot.multiplan.id;
-    assert!(store::load_multiplan(&owner.store, id).expect("lookup").is_none());
-    let found = find_shared_programme(Arc::clone(&owner.store), vault(OWNER), id).await;
-    assert_eq!(found.expect("found"), seen[0]);
+    assert!(is_shared_programme(seen[0].id()));
+    assert_eq!(keys(&seen[0].analysis().expect("analysis")), ["one", "three", "two"]);
 }

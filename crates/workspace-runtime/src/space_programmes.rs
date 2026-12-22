@@ -4,22 +4,22 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MultiplanRejection, RelaySpaceError, Result, TeamDocumentRejection};
+use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
 use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanCiStatus, MultiplanDependency, MultiplanDependencyKind,
     MultiplanGroup, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource, MultiplanPrStatus,
     MultiplanRepository, MultiplanRepositoryState, MultiplanSnapshot, MultiplanStep,
 };
-use store::{ForeignOwner, RecordId, SpaceHash, SqlStore, StoredSpaceDocument};
+use store::{ForeignOwner, RecordId, SpaceHash, SpaceKey, SqlStore, StoredSpaceDocument};
 use team_docs::{
-    DocumentIdentity, KeyVault, MultiplanDocument, PlanFacts, Programme, ProgrammeDependency,
-    ProgrammeGroup, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ProgrammeStep,
-    ReportedPlan, SpaceId, SpaceIdentity, TeamDocumentKind,
+    DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PlanFacts, Programme,
+    ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan, ProgrammeStatement,
+    ProgrammeStep, ReportedPlan, SpaceId, SpaceIdentity, TeamDocumentKind,
 };
 
 use crate::blocking::run_blocking;
-use crate::multiplan::{analyse_multiplan, rejected};
+use crate::multiplan::analyse_multiplan;
 use crate::multiplan_imports::refresh_provider_facts;
 use crate::repository_scope::repository_identity_from_directory;
 use crate::space_replica::{OpenSpace, document_identity};
@@ -68,9 +68,54 @@ pub struct PlanReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedProgramme {
-    pub analysis: MultiplanAnalysis,
+    pub snapshot: MultiplanSnapshot,
     pub authors: Vec<ProgrammeAuthor>,
     pub plans: BTreeMap<String, PlanReport>,
+}
+
+impl SharedProgramme {
+    pub fn id(&self) -> &str {
+        &self.snapshot.multiplan.id
+    }
+
+    pub fn analysis(&self) -> Result<MultiplanAnalysis> {
+        analyse_multiplan(&self.snapshot, None)
+    }
+
+    pub fn beside(&self, local: &MultiplanSnapshot) -> Result<MultiplanAnalysis> {
+        let mut merged = local.clone();
+        for pr in &self.snapshot.prs {
+            let mut pr = pr.clone();
+            let same = |held: &&MultiplanPr| {
+                (&held.repository.owner, &held.repository.name)
+                    == (&pr.repository.owner, &pr.repository.name)
+            };
+            if let Some(held) = local.prs.iter().find(same) {
+                pr.repository_id = held.repository_id.clone();
+            }
+            if !merged.multiplan.repository_ids.contains(&pr.repository_id) {
+                merged.multiplan.repository_ids.push(pr.repository_id.clone());
+            }
+            merged.prs.push(pr);
+        }
+        let shown: BTreeSet<&str> = merged.prs.iter().map(|pr| pr.id.as_str()).collect();
+        let known = |edge: &&MultiplanDependency| {
+            shown.contains(edge.from_pr_id.as_str()) && shown.contains(edge.to_pr_id.as_str())
+        };
+        merged.dependencies.extend(self.snapshot.dependencies.iter().filter(known).cloned());
+        let groups: BTreeSet<&str> = local.groups.iter().map(|group| group.id.as_str()).collect();
+        let missing = |group: &&MultiplanGroup| !groups.contains(group.id.as_str());
+        merged.groups.extend(self.snapshot.groups.iter().filter(missing).cloned());
+        analyse_multiplan(&merged, None)
+    }
+}
+
+fn linked_roots(store: &SqlStore, space: &SpaceKey) -> Result<BTreeMap<String, String>> {
+    Ok(store::list_space_links(store)?
+        .into_iter()
+        .filter(|(_, link)| link.space == *space)
+        .map(|(repository, link)| (repository, link.root))
+        .collect())
 }
 
 pub(crate) async fn local_programmes(
@@ -78,11 +123,7 @@ pub(crate) async fn local_programmes(
     space: SpaceId,
     reported_at_ms: i64,
 ) -> Result<LocalProgrammes> {
-    let roots: BTreeMap<String, String> = store::list_space_links(store)?
-        .into_iter()
-        .filter(|(_, link)| link.space == *space.as_bytes())
-        .map(|(repository, link)| (repository, link.root))
-        .collect();
+    let roots = linked_roots(store, space.as_bytes())?;
     let mut programmes = LocalProgrammes::default();
     if roots.is_empty() {
         return Ok(programmes);
@@ -132,6 +173,21 @@ async fn linked_root(
     Ok(identity.and_then(|identity| roots.get(identity.as_str()).cloned()))
 }
 
+async fn linked_repositories(
+    store: &SqlStore,
+    snapshot: &MultiplanSnapshot,
+    roots: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    let repositories: BTreeSet<&String> = snapshot.prs.iter().map(|pr| &pr.repository_id).collect();
+    let mut linked = BTreeMap::new();
+    for repository in repositories {
+        if let Some(root) = linked_root(store, repository, roots).await? {
+            linked.insert(repository.clone(), root);
+        }
+    }
+    Ok(linked)
+}
+
 async fn stated_programme(
     store: &SqlStore,
     id: &str,
@@ -143,19 +199,12 @@ async fn stated_programme(
     };
     let heads = store::load_multiplan_pr_heads(store, id)?;
     refresh_provider_facts(store, &mut snapshot, &heads).await?;
-    let repositories: BTreeSet<&str> =
-        snapshot.prs.iter().map(|pr| pr.repository_id.as_str()).collect();
-    let mut linked: BTreeMap<&str, String> = BTreeMap::new();
-    for repository in repositories {
-        if let Some(root) = linked_root(store, repository, roots).await? {
-            linked.insert(repository, root);
-        }
-    }
+    let linked = linked_repositories(store, &snapshot, roots).await?;
     let shared: BTreeMap<&str, (String, &MultiplanPr)> = snapshot
         .prs
         .iter()
         .filter_map(|pr| {
-            let root = linked.get(pr.repository_id.as_str())?;
+            let root = linked.get(&pr.repository_id)?;
             Some((pr.id.as_str(), (plan_id(root, &pr.source), pr)))
         })
         .collect();
@@ -167,7 +216,6 @@ async fn stated_programme(
         outline: ProgrammeOutline {
             title: snapshot.multiplan.title.clone(),
             goal: snapshot.multiplan.goal.clone(),
-            updated_at_ms: snapshot.multiplan.updated_at_ms,
         },
         groups: snapshot
             .groups
@@ -276,7 +324,7 @@ fn state(
     };
     let name = identity.name();
     let document = stored_programme(&open.store, &name)?;
-    let changed = document.state(&open.identity.device_id(), statement)?;
+    let changed = document.state(open.identity.signing(), statement)?;
     if !store::claim_team_document(&open.store, &name, &owner, ForeignOwner::Keep)? {
         return Ok(());
     }
@@ -302,7 +350,7 @@ fn state(
 }
 
 fn stored_programme(store: &SqlStore, name: &str) -> Result<MultiplanDocument> {
-    let document = MultiplanDocument::new(store::fresh_team_document_peer()?)?;
+    let document = MultiplanDocument::named(name, store::fresh_team_document_peer()?)?;
     for update in store::list_team_changes(store, name)? {
         document.merge(&update)?;
     }
@@ -313,51 +361,138 @@ pub fn is_shared_programme(id: &str) -> bool {
     id.starts_with(SHARED_PROGRAMME_PREFIX)
 }
 
+struct ReadProgramme {
+    space: SpaceKey,
+    id: String,
+    programme: Programme,
+    own: String,
+    labels: Arc<BTreeMap<String, String>>,
+    held: Option<MultiplanSnapshot>,
+}
+
+fn read_programmes(
+    store: &Arc<SqlStore>,
+    vault: &dyn KeyVault,
+    wanted: Option<&str>,
+) -> Result<Vec<ReadProgramme>> {
+    let mut read = Vec::new();
+    for (space, _) in store::list_spaces(store)? {
+        let roots: BTreeSet<String> = linked_roots(store, &space)?.into_values().collect();
+        let mut programmes = Vec::new();
+        for document in store::list_space_documents(store, &space)? {
+            let identity = document_identity(&document)?;
+            let id = identity.scope();
+            let asked = wanted.is_none_or(|wanted| wanted == id || wanted == shared_id(&document));
+            if identity.kind() != TeamDocumentKind::Multiplan
+                || !roots.contains(identity.root())
+                || !asked
+            {
+                continue;
+            }
+            let Some(programme) = stored_programme(store, &document.name)?.programme()? else {
+                continue;
+            };
+            let held = store::load_multiplan(store, id)?;
+            if held.is_none() || programme.authors.len() > 1 {
+                programmes.push((document, programme, held));
+            }
+        }
+        if programmes.is_empty() {
+            continue;
+        }
+        let key = local_device(vault)?;
+        let labels = Arc::new(device_labels(store, &key, SpaceId::from_bytes(space))?);
+        for (document, programme, held) in programmes {
+            read.push(ReadProgramme {
+                space,
+                id: if held.is_some() { document.scope } else { shared_id(&document) },
+                programme,
+                own: key.device_id().to_hex(),
+                labels: Arc::clone(&labels),
+                held,
+            });
+        }
+    }
+    Ok(read)
+}
+
+fn shared_id(document: &StoredSpaceDocument) -> String {
+    format!("{SHARED_PROGRAMME_PREFIX}{}", document.name)
+}
+
 pub async fn shared_programmes(
     store: Arc<SqlStore>,
     vault: Arc<dyn KeyVault + Send + Sync>,
 ) -> Result<Vec<SharedProgramme>> {
-    run_blocking(OPERATION, move || {
-        let links = store::list_space_links(&store)?;
-        let local: BTreeSet<String> =
-            store::list_multiplans(&store)?.into_iter().map(|multiplan| multiplan.id).collect();
-        let mut shared = Vec::new();
-        for (space, _) in store::list_spaces(&store)? {
-            let mut programmes = Vec::new();
-            for document in store::list_space_documents(&store, &space)? {
-                let identity = document_identity(&document)?;
-                let linked = links
-                    .iter()
-                    .any(|(_, link)| link.space == space && link.root == identity.root());
-                if identity.kind() != TeamDocumentKind::Multiplan || !linked {
-                    continue;
-                }
-                let Some(programme) = stored_programme(&store, &document.name)?.programme()? else {
-                    continue;
-                };
-                if programme.authors.len() > 1 || !local.contains(identity.scope()) {
-                    programmes.push((document.name, programme));
-                }
-            }
-            if programmes.is_empty() {
-                continue;
-            }
-            let labels = device_labels(&store, vault.as_ref(), SpaceId::from_bytes(space))?;
-            for (name, programme) in programmes {
-                shared.push(shared_programme(&name, programme, &labels)?);
+    select_programmes(store, vault, None).await
+}
+
+pub async fn find_shared_programme(
+    store: Arc<SqlStore>,
+    vault: Arc<dyn KeyVault + Send + Sync>,
+    id: &str,
+) -> Result<Option<SharedProgramme>> {
+    Ok(select_programmes(store, vault, Some(id.to_owned())).await?.pop())
+}
+
+async fn select_programmes(
+    store: Arc<SqlStore>,
+    vault: Arc<dyn KeyVault + Send + Sync>,
+    wanted: Option<String>,
+) -> Result<Vec<SharedProgramme>> {
+    let reading = Arc::clone(&store);
+    let read = run_blocking(OPERATION, move || {
+        read_programmes(&reading, vault.as_ref(), wanted.as_deref())
+    })
+    .await?;
+    let mut shared = Vec::new();
+    for mut programme in read {
+        if let Some(held) = programme.held.take() {
+            let roots = linked_roots(&store, &programme.space)?;
+            let linked = linked_repositories(&store, &held, &roots).await?;
+            keep_foreign_plans(&mut programme, &held, &linked);
+        }
+        shared.push(shared_programme(programme));
+    }
+    Ok(shared)
+}
+
+fn keep_foreign_plans(
+    read: &mut ReadProgramme,
+    held: &MultiplanSnapshot,
+    linked: &BTreeMap<String, String>,
+) {
+    let local: BTreeMap<String, &String> = held
+        .prs
+        .iter()
+        .filter_map(|pr| Some((plan_id(linked.get(&pr.repository_id)?, &pr.source), &pr.id)))
+        .collect();
+    let ReadProgramme { programme, own, .. } = read;
+    let ids: BTreeSet<&String> = held.prs.iter().map(|pr| &pr.id).collect();
+    programme.plans.retain(|reported| {
+        let id = &reported.plan.id;
+        !local.contains_key(id) && !ids.contains(id) && reported.author != *own
+    });
+    let foreign: BTreeSet<&String> =
+        programme.plans.iter().map(|reported| &reported.plan.id).collect();
+    programme
+        .dependencies
+        .retain(|edge| foreign.contains(&edge.from) || foreign.contains(&edge.to));
+    for edge in &mut programme.dependencies {
+        for end in [&mut edge.from, &mut edge.to] {
+            if let Some(id) = local.get(&*end) {
+                *end = (*id).clone();
             }
         }
-        Ok(shared)
-    })
-    .await
+    }
 }
 
 fn device_labels(
     store: &Arc<SqlStore>,
-    vault: &dyn KeyVault,
+    key: &DeviceKey,
     space: SpaceId,
 ) -> Result<BTreeMap<String, String>> {
-    let identity = Arc::new(SpaceIdentity::of_device(&local_device(vault)?)?);
+    let identity = Arc::new(SpaceIdentity::of_device(key)?);
     let open = match OpenSpace::load(Arc::clone(store), identity, space) {
         Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted }) => {
             return Ok(BTreeMap::new());
@@ -368,11 +503,8 @@ fn device_labels(
     Ok(devices.into_iter().map(|device| (device.device_id, device.label)).collect())
 }
 
-fn shared_programme(
-    name: &str,
-    programme: Programme,
-    labels: &BTreeMap<String, String>,
-) -> Result<SharedProgramme> {
+fn shared_programme(read: ReadProgramme) -> SharedProgramme {
+    let ReadProgramme { id, programme, labels, .. } = read;
     let author = |device: &String| ProgrammeAuthor {
         device_id: device.clone(),
         label: labels.get(device).cloned(),
@@ -389,12 +521,10 @@ fn shared_programme(
         })
         .collect();
     let authors = programme.authors.iter().map(author).collect();
-    let snapshot = reported_snapshot(format!("{SHARED_PROGRAMME_PREFIX}{name}"), programme);
-    Ok(SharedProgramme { analysis: analyse_multiplan(&snapshot, None)?, authors, plans })
+    SharedProgramme { snapshot: reported_snapshot(id, programme), authors, plans }
 }
 
 fn reported_snapshot(id: String, programme: Programme) -> MultiplanSnapshot {
-    let updated_at_ms = programme.outline.updated_at_ms;
     let repositories: BTreeSet<&String> =
         programme.plans.iter().map(|reported| &reported.plan.repository).collect();
     let repository_ids = repositories.into_iter().cloned().collect();
@@ -409,11 +539,7 @@ fn reported_snapshot(id: String, programme: Programme) -> MultiplanSnapshot {
                 order: group.order,
             })
             .collect(),
-        prs: programme
-            .plans
-            .into_iter()
-            .map(|reported| reported_pr(&id, updated_at_ms, reported))
-            .collect(),
+        prs: programme.plans.into_iter().map(|reported| reported_pr(&id, reported)).collect(),
         dependencies: (0..)
             .zip(programme.dependencies)
             .map(|(index, edge)| MultiplanDependency {
@@ -441,13 +567,13 @@ fn reported_snapshot(id: String, programme: Programme) -> MultiplanSnapshot {
             content_hash: String::new(),
             repository_ids,
             agent_questions_enabled: false,
-            created_at_ms: updated_at_ms,
-            updated_at_ms,
+            created_at_ms: UNDATED,
+            updated_at_ms: UNDATED,
         },
     }
 }
 
-fn reported_pr(multiplan_id: &str, updated_at_ms: i64, reported: ReportedPlan) -> MultiplanPr {
+fn reported_pr(multiplan_id: &str, reported: ReportedPlan) -> MultiplanPr {
     let plan = reported.plan;
     let (status, ci, live_state) = match reported.facts.map(|held| held.facts) {
         Some(facts) => (
@@ -499,18 +625,6 @@ fn reported_pr(multiplan_id: &str, updated_at_ms: i64, reported: ReportedPlan) -
         verify_checks: Vec::new(),
         size: plan.size,
         estimated_minutes: plan.estimated_minutes,
-        updated_at_ms,
+        updated_at_ms: UNDATED,
     }
-}
-
-pub async fn find_shared_programme(
-    store: Arc<SqlStore>,
-    vault: Arc<dyn KeyVault + Send + Sync>,
-    id: &str,
-) -> Result<SharedProgramme> {
-    shared_programmes(store, vault)
-        .await?
-        .into_iter()
-        .find(|shared| shared.analysis.snapshot.multiplan.id == id)
-        .ok_or_else(|| rejected(MultiplanRejection::NotFound))
 }

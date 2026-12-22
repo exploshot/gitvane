@@ -96,7 +96,7 @@ fn open_replica(
 
 fn statement(plan: &str, title: &str) -> ProgrammeStatement {
     ProgrammeStatement {
-        outline: ProgrammeOutline { title: title.to_owned(), goal: None, updated_at_ms: 1 },
+        outline: ProgrammeOutline { title: title.to_owned(), goal: None },
         groups: vec![ProgrammeGroup { id: "g".to_owned(), label: "Group".to_owned(), order: 0 }],
         plans: vec![ProgrammePlan {
             id: plan.to_owned(),
@@ -118,9 +118,9 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
     let repository = root.path().join("repository");
     git2::Repository::init(&repository).unwrap();
     let repository_text = repository.to_str().unwrap().to_owned();
-    let seed = MultiplanDocument::new(seed_peer).unwrap();
+    let seed = MultiplanDocument::named(DOCUMENT, seed_peer).unwrap();
     let key = DeviceKey::load_or_create_marked(vault).unwrap().0;
-    seed.state(&key.device_id(), Some(&statement(plan, title))).unwrap();
+    seed.state(&key, Some(&statement(plan, title))).unwrap();
     publish_team_document(
         &repository_text,
         DOCUMENT,
@@ -136,7 +136,7 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
 }
 
 fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
-    let merged = MultiplanDocument::new(MERGE_PEER).unwrap();
+    let merged = MultiplanDocument::named(DOCUMENT, MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
         let opened = SignedUpdate::open(&update.bytes, DOCUMENT, repository, trusted).unwrap();
         merged.merge(opened.payload()).unwrap();

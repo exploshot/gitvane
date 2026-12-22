@@ -62,22 +62,22 @@ impl TeamDocumentKind {
         })
     }
 
-    fn new_document(self, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+    fn new_document(self, name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
         Ok(match self {
             Self::Threads => Box::new(TeamDocument::<Threads>::new(peer)?),
             Self::ReadMarks => Box::new(TeamDocument::<ReadMarks>::new(peer)?),
             Self::ReviewState => Box::new(TeamDocument::<ReviewState>::new(peer)?),
-            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::new(peer)?),
+            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::named(name, peer)?),
             Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
         })
     }
 
-    fn empty_replica(self, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+    fn empty_replica(self, name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
         Ok(match self {
-            Self::Threads => Box::new(TeamDocument::<Threads>::bare(peer)?),
-            Self::ReadMarks => Box::new(TeamDocument::<ReadMarks>::bare(peer)?),
-            Self::ReviewState => Box::new(TeamDocument::<ReviewState>::bare(peer)?),
-            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::bare(peer)?),
+            Self::Threads => Box::new(TeamDocument::<Threads>::bare(None, peer)?),
+            Self::ReadMarks => Box::new(TeamDocument::<ReadMarks>::bare(None, peer)?),
+            Self::ReviewState => Box::new(TeamDocument::<ReviewState>::bare(None, peer)?),
+            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::bare(Some(name), peer)?),
             Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
         })
     }
@@ -98,7 +98,7 @@ pub trait ReplicaDocument {
 
 impl<S: Schema> ReplicaDocument for TeamDocument<S> {
     fn merge_all(&self, updates: &[&[u8]]) -> Result<()> {
-        merge_verified(&self.doc, updates, Self::verify)
+        merge_verified(&self.doc, updates, |doc| self.verify(doc))
     }
 
     fn snapshot(&self) -> Result<Vec<u8>> {
@@ -120,11 +120,11 @@ fn registered_kind(name: &str) -> Result<TeamDocumentKind> {
 }
 
 pub fn open_document(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
-    registered_kind(name)?.new_document(peer)
+    registered_kind(name)?.new_document(name, peer)
 }
 
 pub fn open_replica(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
-    registered_kind(name)?.empty_replica(peer)
+    registered_kind(name)?.empty_replica(name, peer)
 }
 
 pub struct ContainerShape {
@@ -145,10 +145,20 @@ pub trait Schema {
 }
 
 pub struct Records {
+    document: Option<String>,
+    operations: u64,
     containers: Vec<(&'static str, Vec<String>)>,
 }
 
 impl Records {
+    pub(crate) fn document(&self) -> Result<&str> {
+        named_document(self.document.as_deref())
+    }
+
+    pub(crate) fn operations(&self) -> u64 {
+        self.operations
+    }
+
     pub fn keys(&self, container: &str) -> &[String] {
         self.containers
             .iter()
@@ -157,21 +167,34 @@ impl Records {
     }
 }
 
+fn named_document(name: Option<&str>) -> Result<&str> {
+    name.ok_or_else(|| rejected(TeamDocumentRejection::DocumentMismatch))
+}
+
 pub struct TeamDocument<S: Schema> {
+    name: Option<String>,
     doc: LoroDoc,
     schema: PhantomData<S>,
 }
 
 impl<S: Schema> TeamDocument<S> {
     pub fn new(peer: u64) -> Result<Self> {
-        let document = Self::bare(peer)?;
+        Self::begun(None, peer)
+    }
+
+    pub fn named(name: &str, peer: u64) -> Result<Self> {
+        Self::begun(Some(name), peer)
+    }
+
+    fn begun(name: Option<&str>, peer: u64) -> Result<Self> {
+        let document = Self::bare(name, peer)?;
         document.put(META, &format!("{}{VERSION_MARK}{}", S::KIND.as_str(), S::VERSION))?;
         document.commit();
         Ok(document)
     }
 
     pub fn from_snapshot(peer: u64, snapshot: &[u8]) -> Result<Self> {
-        let document = Self::bare(peer)?;
+        let document = Self::bare(None, peer)?;
         document.import(snapshot)?;
         Ok(document)
     }
@@ -188,15 +211,19 @@ impl<S: Schema> TeamDocument<S> {
         self.import(bytes)
     }
 
-    fn bare(peer: u64) -> Result<Self> {
-        Ok(Self { doc: new_doc(peer)?, schema: PhantomData })
+    fn bare(name: Option<&str>, peer: u64) -> Result<Self> {
+        Ok(Self { name: name.map(str::to_owned), doc: new_doc(peer)?, schema: PhantomData })
     }
 
     fn import(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, &[bytes], Self::verify)
+        merge_verified(&self.doc, &[bytes], |doc| self.verify(doc))
     }
 
-    fn verify(doc: &LoroDoc) -> Result<()> {
+    pub(crate) fn name(&self) -> Result<&str> {
+        named_document(self.name.as_deref())
+    }
+
+    fn verify(&self, doc: &LoroDoc) -> Result<()> {
         Self::verify_schema(doc)?;
         let mut declared: Vec<&str> = S::CONTAINERS.iter().map(|shape| shape.name).collect();
         declared.push(META);
@@ -209,7 +236,8 @@ impl<S: Schema> TeamDocument<S> {
             }
             containers.push((shape.name, keys));
         }
-        S::verify_content(&Records { containers })
+        let document = self.name.clone();
+        S::verify_content(&Records { document, operations: operations(doc)?, containers })
     }
 
     fn verify_schema(doc: &LoroDoc) -> Result<()> {
@@ -263,6 +291,15 @@ pub(crate) fn export_snapshot(doc: &LoroDoc) -> Result<Vec<u8>> {
 
 pub(crate) fn export_updates(doc: &LoroDoc) -> Result<Vec<u8>> {
     doc.export(ExportMode::all_updates()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+}
+
+fn operations(doc: &LoroDoc) -> Result<u64> {
+    doc.oplog_vv().iter().try_fold(0, |total: u64, (_, end)| {
+        u64::try_from(*end)
+            .ok()
+            .and_then(|end| total.checked_add(end))
+            .ok_or_else(|| rejected(TeamDocumentRejection::Decode))
+    })
 }
 
 pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {

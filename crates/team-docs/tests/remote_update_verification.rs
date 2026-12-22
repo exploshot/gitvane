@@ -345,7 +345,7 @@ fn oversize_provider_thread_is_skipped_and_the_rest_is_mirrored() -> Result<()> 
 
 #[test]
 fn oversized_or_malformed_programme_is_refused_and_document_unchanged() -> Result<()> {
-    let local = MultiplanDocument::new(LOCAL_PEER)?;
+    let local = MultiplanDocument::named("multiplan-one", LOCAL_PEER)?;
     let before = local.snapshot()?;
     let vault = MemoryVault::default();
     let author = DeviceKey::load_or_create_marked(&vault)?.0.device_id().to_hex();
@@ -354,7 +354,7 @@ fn oversized_or_malformed_programme_is_refused_and_document_unchanged() -> Resul
     let build = |container: &str, author: &str, records: &[String]| -> Result<Vec<u8>> {
         let remote = remote_of(&before)?;
         for record in records {
-            insert(&remote, container, &join(&[author, record]))?;
+            insert(&remote, container, &join(&[author, POSITION_ONE, "00", record]))?;
         }
         update_of(&remote)
     };
@@ -372,6 +372,8 @@ fn oversized_or_malformed_programme_is_refused_and_document_unchanged() -> Resul
         refused_with(local.merge(&build(container, author, records)?), reason);
     }
     assert!(local.merge(&build("groups", "someone", &[group(0, "x")])?).is_err());
+    let unsigned = local.merge(&build("groups", &author, &many[1..])?);
+    refused_with(unsigned, TeamDocumentRejection::SignatureInvalid);
     assert_eq!(local.snapshot()?, before);
-    local.merge(&build("groups", &author, &many[1..])?)
+    Ok(())
 }

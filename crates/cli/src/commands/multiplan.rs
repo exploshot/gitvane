@@ -7,9 +7,10 @@ use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
 use gitvane_core::team_document_endpoint::local_key_vault;
+use serde::Serialize;
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
-    MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
+    MultiplanAgentQuestionsRequest, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanAskRequest,
     MultiplanBuildWindow, MultiplanPatchOp, MultiplanQuestionTransitionRequest,
     MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
 };
@@ -354,14 +355,21 @@ fn scope_id(
     }
 }
 
+#[derive(Serialize)]
+struct ShownProgramme {
+    #[serde(flatten)]
+    analysis: MultiplanAnalysis,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reported: Option<SharedProgramme>,
+}
+
 fn reports(shared: &SharedProgramme) -> String {
     let name = |author: &ProgrammeAuthor| match &author.label {
         Some(label) => sanitize(label),
         None => author.device_id.clone(),
     };
-    let nodes = shared.analysis.graph.nodes.iter();
-    nodes
-        .filter_map(|pr| shared.plans.get(&pr.id).map(|report| (pr, report)))
+    let prs = shared.snapshot.prs.iter();
+    prs.filter_map(|pr| shared.plans.get(&pr.id).map(|report| (pr, report)))
         .map(|(pr, report)| format!("{}\t{}\t{}\n", pr.key, pr.title, name(&report.author)))
         .collect()
 }
@@ -469,7 +477,8 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     shared
                         .await?
                         .into_iter()
-                        .map(|programme| programme.analysis.snapshot.multiplan),
+                        .filter(|programme| is_shared_programme(programme.id()))
+                        .map(|programme| programme.snapshot.multiplan),
                 );
             }
             let text = multiplans
@@ -478,32 +487,28 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 .collect::<String>();
             Output::new(MULTIPLAN_LIST, &multiplans, text)
         }
-        MultiplanCommand::Show { multiplan_id, current: None }
-            if is_shared_programme(&multiplan_id) =>
-        {
+        MultiplanCommand::Show { multiplan_id, current } => {
             let vault = Arc::new(local_key_vault());
-            let shared = find_shared_programme(store, vault, &multiplan_id).await?;
+            let reported = find_shared_programme(Arc::clone(&store), vault, &multiplan_id).await?;
+            let analysis = match &reported {
+                Some(shared) if is_shared_programme(shared.id()) => shared.analysis()?,
+                _ => {
+                    let current = scope_id(&store, &multiplan_id, current.as_deref())?;
+                    workspace_runtime::multiplan_imports::current_analysis(
+                        &store,
+                        &multiplan_id,
+                        current.as_deref(),
+                    )
+                    .await?
+                }
+            };
             let text = format!(
                 "{}\t{}\n{}",
-                multiplan_id,
-                shared.analysis.snapshot.multiplan.title,
-                reports(&shared)
+                analysis.snapshot.multiplan.id,
+                analysis.snapshot.multiplan.title,
+                reported.iter().map(reports).collect::<String>()
             );
-            Output::new(MULTIPLAN_SHOW, &shared, text)
-        }
-        MultiplanCommand::Show { multiplan_id, current } => {
-            let current = scope_id(&store, &multiplan_id, current.as_deref())?;
-            let analysis = workspace_runtime::multiplan_imports::current_analysis(
-                &store,
-                &multiplan_id,
-                current.as_deref(),
-            )
-            .await?;
-            let text = format!(
-                "{}\t{}\n",
-                analysis.snapshot.multiplan.id, analysis.snapshot.multiplan.title
-            );
-            Output::new(MULTIPLAN_SHOW, &analysis, text)
+            Output::new(MULTIPLAN_SHOW, &ShownProgramme { analysis, reported }, text)
         }
         MultiplanCommand::Next { multiplan_id, limit, current } => {
             let current = scope_id(&store, &multiplan_id, current.as_deref())?;

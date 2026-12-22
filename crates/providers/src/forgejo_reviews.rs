@@ -258,9 +258,37 @@ impl ForgejoAdapter {
             commit_oid: None,
             comments: vec![pre_send(thread_comment(&draft))?],
         };
-        let (path, payload) =
+        let (reviews, payload) =
             pre_send(self.checked_review(repository, number, expected_head, review).await)?;
-        map_write(self.client().post(&borrow_path(&path), payload).await?, created_node)
+        let outcome =
+            map_write(self.client().post(&borrow_path(&reviews), payload).await?, created_node)?;
+        let (created, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
+        };
+        Ok(match self.created_review_comment_id(&reviews, &created.id).await {
+            Ok(id) => {
+                let value = MutatedNode { id };
+                match fault {
+                    Some(fault) => WriteOutcome::ConfirmedWithFault { value, fault },
+                    None => WriteOutcome::Confirmed(value),
+                }
+            }
+            Err(error) => WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") },
+        })
+    }
+
+    async fn created_review_comment_id(
+        &self,
+        reviews: &[String],
+        review_id: &str,
+    ) -> Result<String> {
+        let path = extended(reviews, &[review_id, COMMENTS_SEGMENT]);
+        let response = self.client().get(&borrow_path(&path)).await?;
+        let comment = wire::root_list(&response, "review comments")?
+            .last()
+            .ok_or_else(|| wire::rejected("review comments"))?;
+        wire::count(comment, "id").map(|id| id.to_string())
     }
 
     pub async fn reply_to_thread(

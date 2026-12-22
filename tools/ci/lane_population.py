@@ -66,6 +66,7 @@ EXPECTED_IGNORED_TESTS = {
     ),
     'agents/advisory_lifecycle': ('advisory_lock_holder',),
     'git-engine/git_engine_integration': (
+        'caller_config::overlay_child',
         'clone_process::clone_process_repository_helper',
         'commit_identity::identity_fixture_child',
         'commit_timezone::author_time_child',

@@ -1537,6 +1537,30 @@ impl SqlStore {
         .await
     }
 
+    pub async fn agent_run_event_clock(&self) -> Result<u64> {
+        self.read_runs(|snapshot| {
+            snapshot
+                .get(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new())?
+                .map_or(Ok(0), |record| positive_u64(record.value))
+        })
+        .await
+    }
+
+    pub async fn agent_run_records(
+        &self,
+        repository_id: String,
+    ) -> Result<Vec<Result<AgentRunRecord>>> {
+        self.read_runs(move |snapshot| {
+            validate_repository_id(&repository_id)?;
+            Ok(all_runs(snapshot)?
+                .into_iter()
+                .filter(|run| run.repository_id == repository_id)
+                .map(run_record)
+                .collect())
+        })
+        .await
+    }
+
     pub async fn list_agent_runs(
         &self,
         repository_id: String,

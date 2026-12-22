@@ -119,14 +119,25 @@ impl RepositoryView {
         let Some(id) = self.local_review.id().map(str::to_owned) else {
             return;
         };
-        let loading =
-            self.runtime.pull_request_runs(self.path.clone(), PullRequestRef::Local(id.clone()));
+        let loading = self.runtime.pull_request_runs(
+            self.path.clone(),
+            PullRequestRef::Local(id.clone()),
+            self.local_review.runs_mut().stamp(),
+        );
         self.spawn_loading(copy::JOB_LOADING_REVIEW_RUNS, loading, cx, move |view, outcome, cx| {
             if view.local_review.id() != Some(id.as_str()) {
                 return;
             }
             match outcome {
-                Ok(runs) => view.local_review.runs_mut().set(&runs),
+                Ok(None) => {}
+                Ok(Some(found)) => {
+                    if let Some(count) = view.local_review.runs_mut().settle(found) {
+                        view.messages.update(cx, |messages, cx| {
+                            let text = copy::review_runs_unreadable(count);
+                            messages.push_severity(MessageSeverity::Warning, text, None, None, cx)
+                        });
+                    }
+                }
                 Err(error) => {
                     view.local_review.runs_mut().clear();
                     view.report_operation_error(copy::REVIEW_RUNS_LOAD_FAILED, &error, cx);

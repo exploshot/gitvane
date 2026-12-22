@@ -11,16 +11,18 @@ use shared_types::local_agent_review::{
     SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, AgentRun, DiffFile, DiffSide,
-    GetLatestLocalCheckRunRequest, LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy,
-    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal,
-    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
+    AdvanceLocalPullRequestHeadRequest, DiffFile, DiffSide, GetLatestLocalCheckRunRequest,
+    LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestAdvanceOutcome,
+    LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal, LocalPullRequestId,
+    LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
     LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
     ReadLocalPullRequestDiffOutcome, ReplyLocalReviewThreadRequest,
     ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
-use workspace_runtime::agent_author::{PullRequestRef, runs_behind_pull_request};
+use workspace_runtime::agent_author::{
+    PullRequestRef, PullRequestRuns, PullRequestRunsStamp, runs_behind_pull_request,
+};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
@@ -207,14 +209,15 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         pull_request: PullRequestRef,
-    ) -> RuntimeFuture<Vec<AgentRun>> {
+        known: Option<PullRequestRunsStamp>,
+    ) -> RuntimeFuture<Option<PullRequestRuns>> {
         let store = self.session.store();
         run_on(&self.handle, async move {
             let repository = repository_text(&path)?.to_owned();
             if is_remote_endpoint(&repository) {
-                return Ok(Vec::new());
+                return Ok(None);
             }
-            runs_behind_pull_request(&store, repository, pull_request).await
+            runs_behind_pull_request(&store, repository, pull_request, known).await
         })
     }
 

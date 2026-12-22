@@ -511,12 +511,27 @@ fn pull_request_ids(repo_path: &str, pull_request: PullRequestRef) -> Result<Vec
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestRunsStamp {
+    repository_id: String,
+    pull_requests: Vec<String>,
+    run_clock: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PullRequestRuns {
+    pub runs: Vec<AgentRun>,
+    pub unreadable: usize,
+    pub stamp: PullRequestRunsStamp,
+}
+
 pub async fn runs_behind_pull_request(
     store: &SqlStore,
     repo_path: String,
     pull_request: PullRequestRef,
-) -> Result<Vec<AgentRun>> {
-    let (repository_id, wanted) = run_blocking(PULL_REQUEST_LOOKUP_OPERATION, move || {
+    known: Option<PullRequestRunsStamp>,
+) -> Result<Option<PullRequestRuns>> {
+    let (repository_id, pull_requests) = run_blocking(PULL_REQUEST_LOOKUP_OPERATION, move || {
         let repository_id = git_engine::repository_identity(&repo_path)?
             .to_str()
             .map(str::to_owned)
@@ -524,29 +539,24 @@ pub async fn runs_behind_pull_request(
         Ok((repository_id, pull_request_ids(&repo_path, pull_request)?))
     })
     .await?;
-    let mut runs = Vec::new();
-    if wanted.is_empty() {
-        return Ok(runs);
+    let run_clock = store.agent_run_event_clock().await?;
+    let stamp = PullRequestRunsStamp { repository_id, pull_requests, run_clock };
+    if known.as_ref() == Some(&stamp) {
+        return Ok(None);
     }
-    let mut cursor = None;
-    loop {
-        let (page, next) = store
-            .list_agent_runs(repository_id.clone(), cursor, store::AGENT_RUN_PAGE_LIMIT)
-            .await?
-            .into_parts();
-        for run in page.into_iter().filter(|run| run.kind == RunKind::Author) {
-            let record = store.get_agent_run(run.run_id).await?;
-            if authored_pull_request(&record)?.is_some_and(|id| wanted.contains(&id)) {
-                runs.push(record.run);
+    let mut runs = Vec::new();
+    let mut unreadable = 0;
+    if !stamp.pull_requests.is_empty() {
+        for record in store.agent_run_records(stamp.repository_id.clone()).await? {
+            match record.and_then(|record| Ok((authored_pull_request(&record)?, record.run))) {
+                Ok((Some(id), run)) if stamp.pull_requests.contains(&id) => runs.push(run),
+                Ok(_) => {}
+                Err(_) => unreadable += 1,
             }
         }
-        if next.is_none() {
-            break;
-        }
-        cursor = next;
     }
     runs.sort_by_key(|run| std::cmp::Reverse(run.created_at_ms));
-    Ok(runs)
+    Ok(Some(PullRequestRuns { runs, unreadable, stamp }))
 }
 
 pub async fn publish_author_run(

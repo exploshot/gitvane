@@ -111,6 +111,8 @@ struct LocalReviewDetail {
     threads: Vec<git_engine::LocalReviewThread>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     agent_runs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unreadable_agent_runs: Option<usize>,
 }
 
 #[derive(serde::Serialize)]
@@ -148,7 +150,7 @@ fn open_review(
         }
     };
     let threads = ReviewThreads::open(store, path, id)?.engine_threads()?;
-    Ok(LocalReviewDetail { record, threads, agent_runs: Vec::new() })
+    Ok(LocalReviewDetail { record, threads, agent_runs: Vec::new(), unreadable_agent_runs: None })
 }
 
 fn detail_text(detail: &LocalReviewDetail) -> String {
@@ -163,6 +165,9 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
         format!("revision\t{}", views::sanitize(&detail.record.revision_oid)),
     ];
     lines.extend(detail.agent_runs.iter().map(|run_id| format!("run\t{run_id}")));
+    if let Some(count) = detail.unreadable_agent_runs {
+        lines.push(format!("unreadable runs skipped\t{count}"));
+    }
     for thread in &detail.threads {
         lines.push(format!("thread\t{}", views::sanitize(&thread.id)));
         for comment in &thread.comments {
@@ -345,15 +350,17 @@ pub async fn run(
             let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
             let path = review_path(local.path())?;
             let mut detail = open_review(&sql, path, &id)?;
-            detail.agent_runs = runs_behind_pull_request(
+            if let Some(found) = runs_behind_pull_request(
                 &sql,
                 path.to_owned(),
                 PullRequestRef::Local(id.as_str().to_owned()),
+                None,
             )
             .await?
-            .into_iter()
-            .map(|run| run.run_id.to_hex())
-            .collect();
+            {
+                detail.agent_runs = found.runs.iter().map(|run| run.run_id.to_hex()).collect();
+                detail.unreadable_agent_runs = (found.unreadable > 0).then_some(found.unreadable);
+            }
             let text = detail_text(&detail);
             Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
         }

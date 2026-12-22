@@ -135,7 +135,7 @@ pub enum ReviewEvent {
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
-    OpenAgentRun { repository: PathBuf, run: AgentRunId },
+    OpenAgentRun { common: PathBuf, run: AgentRunId },
     Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
     ShowRepository(Entity<RepositoryView>),
@@ -1383,13 +1383,25 @@ impl ReviewView {
             return;
         };
         let generation = self.model.generation();
-        let loading = self.runtime.pull_request_runs(path, PullRequestRef::Head(head));
+        let loading = self.runtime.pull_request_runs(
+            path,
+            PullRequestRef::Head(head),
+            self.agent_runs.stamp(),
+        );
         self.spawn_tracked(copy::JOB_LOADING_REVIEW_RUNS, loading, cx, move |view, outcome, cx| {
             if !view.model.admits(generation) {
                 return;
             }
             match outcome {
-                Ok(runs) => view.agent_runs.set(&runs),
+                Ok(None) => {}
+                Ok(Some(found)) => {
+                    if let Some(count) = view.agent_runs.settle(found) {
+                        view.messages.update(cx, |messages, cx| {
+                            let text = copy::review_runs_unreadable(count);
+                            messages.push_severity(MessageSeverity::Warning, text, None, None, cx)
+                        });
+                    }
+                }
                 Err(error) => {
                     view.agent_runs.clear();
                     view.report(copy::REVIEW_RUNS_LOAD_FAILED, &error, cx);
@@ -3332,7 +3344,7 @@ impl ReviewView {
                 if let Some(run) = self.agent_runs.apply(intent)
                     && let Some(linked) = &self.linked
                 {
-                    cx.emit(ReviewEvent::OpenAgentRun { repository: linked.path.clone(), run });
+                    cx.emit(ReviewEvent::OpenAgentRun { common: linked.common.clone(), run });
                 }
                 cx.notify();
             }

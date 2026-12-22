@@ -53,6 +53,7 @@ impl AgentsView {
 
     pub fn show_run(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         self.run_action(AgentRunAction::SetMode(AgentsMode::Runs), cx);
+        self.runs.pin(run_id);
         self.run_action(AgentRunAction::Select(run_id), cx);
     }
 

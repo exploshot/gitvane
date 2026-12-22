@@ -1,5 +1,6 @@
 use gpui::SharedString;
-use shared_types::{AgentRun, AgentRunId};
+use shared_types::AgentRunId;
+use workspace_runtime::agent_author::{PullRequestRuns, PullRequestRunsStamp};
 
 use super::{run_state_label, run_title};
 use crate::copy;
@@ -20,11 +21,21 @@ pub enum ReviewRunsIntent {
 pub struct ReviewRuns {
     entries: Vec<ReviewRunEntry>,
     open: bool,
+    stamp: Option<PullRequestRunsStamp>,
+    unreadable_told: bool,
 }
 
 impl ReviewRuns {
-    pub fn set(&mut self, runs: &[AgentRun]) {
-        self.entries = runs
+    pub fn stamp(&self) -> Option<PullRequestRunsStamp> {
+        self.stamp.clone()
+    }
+
+    pub fn settle(&mut self, found: PullRequestRuns) -> Option<usize> {
+        let untold = found.unreadable > 0 && !self.unreadable_told;
+        self.unreadable_told |= untold;
+        self.stamp = Some(found.stamp);
+        self.entries = found
+            .runs
             .iter()
             .map(|run| ReviewRunEntry {
                 run_id: run.run_id,
@@ -32,6 +43,7 @@ impl ReviewRuns {
             })
             .collect();
         self.open = false;
+        untold.then_some(found.unreadable)
     }
 
     pub fn clear(&mut self) {

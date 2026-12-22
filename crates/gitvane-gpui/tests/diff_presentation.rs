@@ -2,15 +2,18 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use gitvane_gpui::model::{
-    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, FileLocation, ReviewRevisions,
-    SourceOrigin, SourceSyntax, SyntaxKind, SyntaxLanguage, TokenCache, changed_word_ranges,
-    flatten, syntax_emphases,
+    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, FileLocation, ProviderReviewModel,
+    ReviewRevisions, SourceOrigin, SourceSyntax, SyntaxKind, SyntaxLanguage, TokenCache,
+    changed_word_ranges, flatten, sourced_emphases, syntax_emphases,
 };
 use gitvane_gpui::theme;
+use shared_types::provider::{ProviderCommentPage, ProviderReviewComment};
 use shared_types::{
     DiffBlob, DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
     DiffTarget, HunkLineSelection, HunkSelection,
 };
+
+use crate::review_verdict_before_status::{files_stage, target};
 
 fn text_line(origin: DiffLineOrigin, number: u32, text: &str) -> DiffLine {
     DiffLine {
@@ -265,4 +268,70 @@ fn a_folder_row_locates_its_first_file_in_the_diff() {
     assert!(matches!(folder, FileLocation::Row(_)));
     assert_eq!(folder, model.reveal_file("nested/first.rs"));
     assert_eq!(model.reveal_file("nested"), FileLocation::Missing);
+}
+
+fn thread_comment() -> ProviderReviewComment {
+    serde_json::from_value(serde_json::json!({
+        "id": "c1",
+        "threadId": "c1",
+        "path": "src/a.ts",
+        "line": 4,
+        "side": "new",
+        "diffHunk": "@@ -3,3 +3,3 @@\n `;\n const done = true;\n const r = `",
+        "author": { "login": "reviewer", "kind": null },
+        "body": "body",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "reactions": []
+    }))
+    .expect("comment deserializes")
+}
+
+fn keyword_colored_at_line_four(model: &ProviderReviewModel) -> bool {
+    let thread = model.threads().first().expect("thread");
+    thread.hunk.as_deref().into_iter().flatten().zip(&thread.hunk_emphases).any(
+        |(line, emphasis)| {
+            line.new_lineno == Some(4)
+                && emphasis.syntax().iter().any(|entry| entry.kind == SyntaxKind::Keyword)
+        },
+    )
+}
+
+#[test]
+fn a_thread_hunk_recolors_once_its_file_source_loads() {
+    let lines = vec![
+        text_line(DiffLineOrigin::Context, 3, "`;"),
+        text_line(DiffLineOrigin::Context, 4, "const done = true;"),
+        text_line(DiffLineOrigin::Context, 5, "const r = `"),
+    ];
+    let language: SyntaxLanguage = "typescript";
+    let mut lookups = 0;
+    sourced_emphases(
+        Some(language),
+        &lines,
+        |line| Cow::Borrowed(line.content.trim_end_matches(['\r', '\n'])),
+        |_, _| {
+            lookups += 1;
+            None
+        },
+    );
+    assert_eq!(lookups, 2, "one lookup per side, not per line");
+
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    model.apply(generation, files_stage()).expect("detail applies");
+    let page = ProviderCommentPage {
+        items: vec![thread_comment()],
+        pending_review: None,
+        next_cursor: None,
+    };
+    model.apply_comments(generation, Ok(page)).expect("comments apply");
+    assert!(!keyword_colored_at_line_four(&model), "no whole-file source cached yet");
+
+    const SOURCE: &str = "const q = `\nfrom\n`;\nconst done = true;\nconst r = `\n`;\n";
+    let key = "typescript:head-0:src/a.ts".to_owned();
+    let parsed = vec![(key, Ok(SourceSyntax::parse(language, SOURCE)))];
+    assert_eq!(model.diff_mut().apply_sources(Ok(parsed)), DiffEffect::Applied);
+
+    assert!(model.recolor_threads(), "the matching thread should recolor");
+    assert!(keyword_colored_at_line_four(&model), "the full file now explains the context");
 }

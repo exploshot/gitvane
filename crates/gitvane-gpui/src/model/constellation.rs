@@ -76,6 +76,7 @@ pub struct CardHunk {
     pub path: String,
     pub lines: Vec<DiffLine>,
     pub emphases: Vec<Emphasis>,
+    pub source_revision: u64,
 }
 
 impl CardHunk {
@@ -86,7 +87,7 @@ impl CardHunk {
             |line| diff_text(&line.content),
             |language, side| diff.cached_source(language, path, side),
         );
-        Self { path: path.to_owned(), lines, emphases }
+        Self { path: path.to_owned(), lines, emphases, source_revision: diff.source_revision() }
     }
 }
 

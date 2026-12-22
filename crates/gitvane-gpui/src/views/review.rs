@@ -2349,6 +2349,7 @@ impl ReviewView {
                             messages.push(copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx)
                         });
                     }
+                    view.model.recolor_threads();
                     cx.notify();
                 });
             }
@@ -4040,6 +4041,7 @@ impl Render for ReviewView {
         };
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
         let mut held = std::mem::take(&mut self.card_hunks);
+        let source_revision = self.model.diff().source_revision();
         let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, CardHunk>) = self
             .constellation
             .constellation()
@@ -4069,7 +4071,13 @@ impl Render for ReviewView {
                             first_note_row,
                         };
                         let hunk = match held.remove(&unit) {
-                            Some(hunk) if hunk.path == node.path && hunk.lines == lines => hunk,
+                            Some(hunk)
+                                if hunk.path == node.path
+                                    && hunk.lines == lines
+                                    && hunk.source_revision == source_revision =>
+                            {
+                                hunk
+                            }
                             _ => CardHunk::new(&node.path, lines, self.model.diff()),
                         };
                         Some(((unit, rows), (unit, hunk)))

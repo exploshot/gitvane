@@ -434,6 +434,42 @@ pub fn syntax_emphases(
         .collect()
 }
 
+fn apply_cached_sources(
+    lines: &[DiffLine],
+    text: fn(&DiffLine) -> Cow<'_, str>,
+    base: Vec<Emphasis>,
+    sources: [Option<SourceSyntax>; 2],
+) -> (Vec<Emphasis>, bool) {
+    let mut changed = false;
+    let applied = lines
+        .iter()
+        .zip(base)
+        .map(|(line, emphasis)| {
+            let side =
+                if line.origin == DiffLineOrigin::Deletion { DiffSide::Old } else { DiffSide::New };
+            let lineno = match side {
+                DiffSide::Old => line.old_lineno,
+                DiffSide::New => line.new_lineno,
+            };
+            let source = match side {
+                DiffSide::Old => sources[0].clone(),
+                DiffSide::New => sources[1].clone(),
+            };
+            match lineno
+                .zip(source)
+                .and_then(|(lineno, source)| emphasis.sourced(&source, lineno, &text(line)))
+            {
+                Some(sourced) => {
+                    changed = true;
+                    sourced
+                }
+                None => emphasis,
+            }
+        })
+        .collect();
+    (applied, changed)
+}
+
 pub fn sourced_emphases(
     language: Option<SyntaxLanguage>,
     lines: &[DiffLine],
@@ -444,22 +480,18 @@ pub fn sourced_emphases(
     let Some(language) = language else {
         return fallback;
     };
-    lines
-        .iter()
-        .zip(fallback)
-        .map(|(line, emphasis)| {
-            let side =
-                if line.origin == DiffLineOrigin::Deletion { DiffSide::Old } else { DiffSide::New };
-            let lineno = match side {
-                DiffSide::Old => line.old_lineno,
-                DiffSide::New => line.new_lineno,
-            };
-            lineno
-                .zip(whole_file(language, side))
-                .and_then(|(lineno, source)| emphasis.sourced(&source, lineno, &text(line)))
-                .unwrap_or(emphasis)
-        })
-        .collect()
+    let sources = [whole_file(language, DiffSide::Old), whole_file(language, DiffSide::New)];
+    apply_cached_sources(lines, text, fallback, sources).0
+}
+
+pub fn recolor_sourced(
+    lines: &[DiffLine],
+    text: fn(&DiffLine) -> Cow<'_, str>,
+    emphases: Vec<Emphasis>,
+    sources: [Option<SourceSyntax>; 2],
+) -> Option<Vec<Emphasis>> {
+    let (applied, changed) = apply_cached_sources(lines, text, emphases, sources);
+    changed.then_some(applied)
 }
 
 pub fn syntax_language(path: &str) -> Option<SyntaxLanguage> {

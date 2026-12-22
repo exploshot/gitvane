@@ -797,6 +797,7 @@ pub struct DiffModel {
     range: LineRange,
     tokens: TokenCache,
     sources: SourceColors,
+    source_revision: u64,
 }
 
 impl Default for DiffModel {
@@ -832,6 +833,7 @@ impl Default for DiffModel {
             range: LineRange::default(),
             tokens: TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
             sources: SourceColors::default(),
+            source_revision: 0,
         }
     }
 }
@@ -1322,6 +1324,7 @@ impl DiffModel {
 
     pub fn set_review(&mut self, review: ReviewRevisions) {
         self.sources.set_review(review);
+        self.source_revision += 1;
     }
 
     pub fn cached_source(
@@ -1333,12 +1336,17 @@ impl DiffModel {
         self.sources.cached(language, path, side)
     }
 
+    pub fn source_revision(&self) -> u64 {
+        self.source_revision
+    }
+
     pub fn source_requests(&mut self) -> Vec<SourceRequest> {
         self.sources.pending(&self.files, self.gate.current())
     }
 
     pub fn apply_sources(&mut self, outcome: Result<ParsedSources>) -> DiffEffect {
         let admitted = outcome.and_then(|parsed| self.sources.admit(parsed));
+        self.source_revision += 1;
         self.reflow();
         match admitted {
             Ok(()) => DiffEffect::Applied,

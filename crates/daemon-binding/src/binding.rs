@@ -2956,6 +2956,22 @@ impl DaemonReadBinding {
         }
         Ok(())
     }
+
+    fn take_receiver<T>(
+        &self,
+        welcome: &ServerWelcome,
+        field: impl FnOnce(&Session) -> &Mutex<Option<T>>,
+    ) -> Result<Option<T>> {
+        let session = self.session(&welcome.session_id)?;
+        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
+            || session.incarnation != welcome.incarnation
+        {
+            return Err(refusal(SESSION_REFUSED));
+        }
+        let mut receiver = lock(field(session.as_ref()))?;
+        ensure_active(&session)?;
+        Ok(receiver.take())
+    }
 }
 
 impl ReadHandler for DaemonReadBinding {
@@ -3077,42 +3093,18 @@ impl ReadHandler for DaemonReadBinding {
     }
 
     fn take_invalidations(&self, welcome: &ServerWelcome) -> Result<Option<InvalidationReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.invalidation_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.invalidation_receiver)
     }
 
     fn take_clone_progress(
         &self,
         welcome: &ServerWelcome,
     ) -> Result<Option<CloneProgressReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.clone_progress_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.clone_progress_receiver)
     }
 
     fn take_worker_output(&self, welcome: &ServerWelcome) -> Result<Option<WorkerFrameReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.worker_output_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.worker_output_receiver)
     }
 
     fn response_delivered(

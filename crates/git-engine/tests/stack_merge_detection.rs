@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::commit_blob_tree;
 
 use common::{ScratchRepo, commit_with_files as squash_commit, init_repo, test_signature};
 use git_engine::{StackMergeDetector, reparent_onto_merged_upstream};
@@ -24,28 +25,7 @@ fn detector(scratch: &ScratchRepo) -> StackMergeDetector {
 }
 
 fn root_commit(repo: &Repository, path: &str, content: &str) -> Oid {
-    let blob = repo.blob(content.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert(path, blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
-}
-
-fn add_file_commit(
-    repo: &Repository,
-    parent: Oid,
-    message: &str,
-    path: &str,
-    content: &str,
-) -> Oid {
-    let parent_commit = repo.find_commit(parent).unwrap();
-    let blob = repo.blob(content.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
-    builder.insert(path, blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
+    commit_blob_tree(repo, None, &[], &[(path, content)], "root", &test_signature())
 }
 
 fn add_file_commit_authored_by(
@@ -130,7 +110,7 @@ fn verified_reparent_detection_reads_the_refs_and_refuses_a_forged_claim() {
     let scratch = init_repo("reparent-detection");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let parent_tip = add_file_commit(repo, fork, "parent work", "parent.txt", "P");
+    let parent_tip = common::commit_file(repo, fork, "parent.txt", "P", "parent work");
     repo.branch(PARENT_BRANCH, &repo.find_commit(parent_tip).unwrap(), false).unwrap();
     repo.branch(UPSTREAM_BRANCH, &repo.find_commit(fork).unwrap(), false).unwrap();
     let recorded_tip = parent_tip.to_string();
@@ -191,7 +171,7 @@ fn a_parent_branch_deleted_after_its_merge_reparents_on_its_recorded_tip() {
     let scratch = init_repo("reparent-deleted-merged-parent");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let parent_tip = add_file_commit(repo, fork, "parent work", "parent.txt", "P");
+    let parent_tip = common::commit_file(repo, fork, "parent.txt", "P", "parent work");
     let merge = merge_commit(repo, fork, parent_tip, "Merge parent");
     repo.branch(MERGED_UPSTREAM_BRANCH, &repo.find_commit(merge).unwrap(), false).unwrap();
 
@@ -218,7 +198,7 @@ fn true_merge_commit_is_detected_by_ancestry() {
     let scratch = init_repo("merge-commit");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let feature = add_file_commit(repo, fork, "feature work", "feature.txt", "feature v1");
+    let feature = common::commit_file(repo, fork, "feature.txt", "feature v1", "feature work");
     let merge = merge_commit(repo, fork, feature, "Merge branch 'feature'");
 
     let outcome = detector(&scratch)
@@ -244,12 +224,12 @@ fn rebase_merge_is_detected_across_two_commits() {
     let scratch = init_repo("rebase-merge");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
+    let p1 = common::commit_file(repo, fork, "a.txt", "A", "add a");
+    let p2 = common::commit_file(repo, p1, "b.txt", "B", "add b");
 
-    let trunk1 = add_file_commit(repo, fork, "trunk unrelated", "trunk.txt", "T");
-    let up1 = add_file_commit(repo, trunk1, "add a", "a.txt", "A");
-    let up2 = add_file_commit(repo, up1, "add b", "b.txt", "B");
+    let trunk1 = common::commit_file(repo, fork, "trunk.txt", "T", "trunk unrelated");
+    let up1 = common::commit_file(repo, trunk1, "a.txt", "A", "add a");
+    let up2 = common::commit_file(repo, up1, "b.txt", "B", "add b");
 
     let outcome = detector(&scratch)
         .detect(
@@ -278,10 +258,10 @@ fn squash_merge_is_detected_onto_an_advanced_trunk() {
     let scratch = init_repo("squash-merge");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
+    let p1 = common::commit_file(repo, fork, "a.txt", "A", "add a");
+    let p2 = common::commit_file(repo, p1, "b.txt", "B", "add b");
 
-    let trunk1 = add_file_commit(repo, fork, "unrelated trunk advance", "unrelated.txt", "U");
+    let trunk1 = common::commit_file(repo, fork, "unrelated.txt", "U", "unrelated trunk advance");
     let squash =
         squash_commit(repo, trunk1, "Squash merge PR #1", &[("a.txt", "A"), ("b.txt", "B")]);
 
@@ -310,10 +290,10 @@ fn squash_declines_when_a_trunk_edit_touches_the_branch_hunk() {
     let scratch = init_repo("squash-touching-context");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "a\nb\nc\nd\ne\n");
-    let p1 = add_file_commit(repo, fork, "change c", "base.txt", "a\nb\nc-branch\nd\ne\n");
+    let p1 = common::commit_file(repo, fork, "base.txt", "a\nb\nc-branch\nd\ne\n", "change c");
 
     let trunk1 =
-        add_file_commit(repo, fork, "change b touching", "base.txt", "a\nb-trunk\nc\nd\ne\n");
+        common::commit_file(repo, fork, "base.txt", "a\nb-trunk\nc\nd\ne\n", "change b touching");
     let squash = squash_commit(
         repo,
         trunk1,
@@ -342,10 +322,10 @@ fn amended_squash_is_reported_as_partially_merged() {
     let scratch = init_repo("squash-amended");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
+    let p1 = common::commit_file(repo, fork, "a.txt", "A", "add a");
+    let p2 = common::commit_file(repo, p1, "b.txt", "B", "add b");
 
-    let trunk1 = add_file_commit(repo, fork, "unrelated trunk advance", "unrelated.txt", "U");
+    let trunk1 = common::commit_file(repo, fork, "unrelated.txt", "U", "unrelated trunk advance");
     let squash = squash_commit(
         repo,
         trunk1,
@@ -383,8 +363,8 @@ fn merge_commit_inside_branch_does_not_leak_trunk_commits_into_match() {
     let scratch = init_repo("merge-commit-inside-branch");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add p1-only", "p1-only.txt", "P1");
-    let trunk1 = add_file_commit(repo, fork, "trunk change", "trunk-only.txt", "T");
+    let p1 = common::commit_file(repo, fork, "p1-only.txt", "P1", "add p1-only");
+    let trunk1 = common::commit_file(repo, fork, "trunk-only.txt", "T", "trunk change");
     let merged_in = merge_commit_with_files(
         repo,
         p1,
@@ -414,8 +394,8 @@ fn identical_patch_and_message_from_a_different_author_is_not_falsely_attributed
     let scratch = init_repo("false-positive-guard-author");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "Bump serde", "Cargo.toml", "serde = 2");
-    let p2 = add_file_commit(repo, p1, "add feature", "feature.txt", "feature v1");
+    let p1 = common::commit_file(repo, fork, "Cargo.toml", "serde = 2", "Bump serde");
+    let p2 = common::commit_file(repo, p1, "feature.txt", "feature v1", "add feature");
 
     let unrelated = add_file_commit_authored_by(
         repo,
@@ -448,8 +428,8 @@ fn provider_hint_never_forces_a_merged_result_without_local_verification() {
     let scratch = init_repo("provider-hint-untrusted");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
+    let p1 = common::commit_file(repo, fork, "a.txt", "A", "add a");
+    let p2 = common::commit_file(repo, p1, "b.txt", "B", "add b");
 
     for hint in [
         StackMergeProviderHint::Squash,
@@ -472,7 +452,7 @@ fn fresh_stack_layer_is_not_merged_even_when_fork_is_on_an_advanced_trunk() {
     let scratch = init_repo("empty-branch-advanced-trunk");
     let repo = &scratch.repo;
     let fork = root_commit(repo, "base.txt", "base");
-    let trunk1 = add_file_commit(repo, fork, "trunk advance", "t.txt", "T");
+    let trunk1 = common::commit_file(repo, fork, "t.txt", "T", "trunk advance");
 
     let outcome = detector(&scratch)
         .detect(

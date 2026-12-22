@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use test_support::commit_blob_tree;
 
 use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
 use shared_errors::{BranchIntegrationRejection, Error};
@@ -37,10 +38,11 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repo");
         let repository = Repository::init(&path).expect("initialize repository");
-        let mut config = repository.config().expect("config");
-        config.set_str("user.name", "Branch integration fixture").expect("name");
-        config.set_str("user.email", "integration@example.test").expect("email");
-        drop(config);
+        test_support::configure_identity(
+            &repository,
+            "Branch integration fixture",
+            "integration@example.test",
+        );
         let base = commit(&repository, MAIN, &[], &[(FILE, BASE_CONTENT)], "base");
         let feature = commit(&repository, FEATURE, &[base], &[(FILE, FEATURE_CONTENT)], "feature");
         repository.set_head(MAIN).expect("main checkout");
@@ -87,26 +89,9 @@ fn commit(
     files: &[(&str, &str)],
     message: &str,
 ) -> Oid {
-    let mut builder = repository.treebuilder(None).expect("tree builder");
-    for (path, contents) in files {
-        let blob = repository.blob(contents.as_bytes()).expect("blob");
-        builder.insert(path, blob, 0o100644).expect("tree entry");
-    }
-    let tree = repository.find_tree(builder.write().expect("write tree")).expect("tree");
-    let parent_commits =
-        parents.iter().map(|oid| repository.find_commit(*oid).expect("parent")).collect::<Vec<_>>();
     let signature = Signature::now("Branch integration fixture", "integration@example.test")
         .expect("signature");
-    repository
-        .commit(
-            Some(reference),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parent_commits.iter().collect::<Vec<_>>(),
-        )
-        .expect("commit")
+    commit_blob_tree(repository, Some(reference), parents, files, message, &signature)
 }
 
 fn checkout(repository: &Repository) {

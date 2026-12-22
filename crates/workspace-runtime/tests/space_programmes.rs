@@ -338,10 +338,16 @@ fn unplanned() -> ProgrammeStatement {
 }
 
 fn long_history(team: &Team, author: u8, programme: &DocumentIdentity) -> Vec<Vec<u8>> {
-    let document = MultiplanDocument::named(&programme.name(), 1).expect("document");
+    let name = programme.name();
+    let begun = MultiplanDocument::named(&name, 1).expect("document");
+    let mut written = begun.all_updates().expect("updates");
     let mut statement = unplanned();
     let (mut logged, mut entries) = (Vec::new(), Vec::new());
-    while document.all_updates().expect("updates").len() <= MAX_PAYLOAD_BYTES * 17 / 16 {
+    let mut peer = 1;
+    while written.len() <= MAX_PAYLOAD_BYTES * 17 / 16 {
+        peer += 1;
+        let document = MultiplanDocument::replica(&name, peer).expect("replica");
+        document.merge(&written).expect("merged");
         let count = 15 * entries.len();
         statement.plans = noisy_plans(count..count + 15);
         document.state(&key(author), Some(&statement)).expect("stated");
@@ -353,6 +359,8 @@ fn long_history(team: &Team, author: u8, programme: &DocumentIdentity) -> Vec<Ve
             logged.extend(opened.spans().expect("spans"));
             entries.push(entry);
         }
+        written = document.all_updates().expect("updates");
+        document.snapshot().expect("a document that a device can store");
     }
     entries
 }
@@ -428,7 +436,7 @@ async fn an_outgrown_programme_moves_to_a_new_document_that_only_an_admin_can_op
     let name = programme.name();
     let old = logged.iter().filter(|(_, row)| row.document.as_ref() == Some(&name));
     let old: Vec<u64> = old.map(|(seq, _)| *seq).collect();
-    assert!(old.len() > 2);
+    assert_eq!(old.len(), 2);
     team.log.overwrite(&old).await;
     assert_ne!(reader.pull().await.unsaved_entries, 0);
     owner.publish().await;

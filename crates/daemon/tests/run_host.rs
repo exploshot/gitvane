@@ -26,7 +26,9 @@ use shared_types::remote_protocol::{
 };
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::Permissions;
+
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,7 +36,9 @@ use team_docs::DeviceId;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::daemon_runtime::{
     FINISH_SIGNAL_PROTOCOL, SOCKET_NAME, TOKEN_BYTES, TOKEN_NAME, run_host_directory,
@@ -50,6 +54,10 @@ const REPLIES: usize = 4;
 const REQUEST_MARK: &[u8] = b"agentRun";
 const WATCHES: usize = 40;
 const RUN_OUTPUT: &str = "seen-on-the-phone";
+const LAUNCHER_MODE: u32 = 0o755;
+const PRIVATE_MODE: u32 = 0o700;
+const DAEMON_LAUNCHER: &str =
+    concat!("#!/bin/sh\nexec '", env!("CARGO_BIN_EXE_gitvane-daemon"), "' \"$@\"\n");
 const SHELL_SCRIPT: &str =
     "trap 'exit 0' TERM; echo seen-on-the-phone; while :; do /bin/sleep 1; done";
 
@@ -66,17 +74,17 @@ fn target() -> DaemonArtifactTarget {
 fn install_daemon(resources: &Path) {
     let bundle = resources.join("daemon-bundles").join(target().as_str());
     std::fs::create_dir_all(&bundle).unwrap();
-    let binary = std::fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_gitvane-daemon"), bundle.join(DAEMON_ARTIFACT_FILENAME))
-        .unwrap();
+    let launcher = bundle.join(DAEMON_ARTIFACT_FILENAME);
+    std::fs::write(&launcher, DAEMON_LAUNCHER).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(LAUNCHER_MODE)).unwrap();
     let manifest = serde_json::json!({
         "schemaVersion": DAEMON_ARTIFACT_SCHEMA_VERSION,
         "product": DAEMON_ARTIFACT_FILENAME,
         "binaryVersion": env!("CARGO_PKG_VERSION"),
         "protocolVersion": REMOTE_PROTOCOL_VERSION,
         "target": target(),
-        "byteLength": binary.len(),
-        "sha256": format!("{:x}", Sha256::digest(&binary)),
+        "byteLength": DAEMON_LAUNCHER.len(),
+        "sha256": format!("{:x}", Sha256::digest(DAEMON_LAUNCHER)),
     });
     std::fs::write(bundle.join("manifest.json"), manifest.to_string()).unwrap();
 }
@@ -129,7 +137,11 @@ async fn wait_for(host: &RunHost, common: &Path, run_id: AgentRunId, state: RunS
 
 #[test]
 fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_another() {
-    let root = tempfile::Builder::new().prefix("gvh").tempdir_in("/tmp").unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("gvh")
+        .permissions(Permissions::from_mode(PRIVATE_MODE))
+        .tempdir_in("/tmp")
+        .unwrap();
     let root = root.path().canonicalize().unwrap();
     let (common, linked) = repository_with_linked_worktree(&root);
     install_daemon(&root.join("resources"));
@@ -143,7 +155,12 @@ fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_an
     unsafe { std::env::remove_var("SSH_AUTH_SOCK") };
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         assert!(run_host::connect(&common).await.unwrap().is_none());
-        let starter = run_host::ensure(&common).await.unwrap().unwrap();
+        let starter = match run_host::ensure(&common).await {
+            Err(Error::AgentRunHostStart { log }) => {
+                panic!("{}", std::fs::read_to_string(log).unwrap())
+            }
+            started => started.unwrap().unwrap(),
+        };
         let run_id = AgentRunId::generate().unwrap();
         let request = AgentRunRequest::new(
             run_id,
@@ -182,7 +199,7 @@ async fn a_silent_configured_daemon_does_not_hide_the_host(
 ) {
     let host = run_host_directory(common);
     let silent = base.join("gv-silent");
-    std::fs::DirBuilder::new().mode(0o700).create(&silent).unwrap();
+    std::fs::DirBuilder::new().mode(PRIVATE_MODE).create(&silent).unwrap();
     std::fs::copy(host.join(TOKEN_NAME), silent.join(TOKEN_NAME)).unwrap();
     let listener = UnixListener::bind(silent.join(SOCKET_NAME)).unwrap();
     let relay = tokio::spawn(relay_until_asked(listener, host.join(SOCKET_NAME)));
@@ -195,14 +212,20 @@ async fn a_silent_configured_daemon_does_not_hide_the_host(
     std::fs::remove_dir_all(silent).unwrap();
 }
 
+struct KeepUpgrade<'a>(&'a mut Option<Request>);
+
+impl Callback for KeepUpgrade<'_> {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        *self.0 = Some(request.clone());
+        Ok(response)
+    }
+}
+
 async fn relay_until_asked(listener: UnixListener, host: PathBuf) {
     loop {
         let (stream, _) = listener.accept().await.unwrap();
         let mut upgrade = None;
-        let keep = |request: &Request, response: Response| {
-            upgrade = Some(request.clone());
-            Ok(response)
-        };
+        let keep = KeepUpgrade(&mut upgrade);
         let Ok(mut caller) = tokio_tungstenite::accept_hdr_async(stream, keep).await else {
             continue;
         };
@@ -316,7 +339,7 @@ async fn older_host_is_replaced_after_it_ends(common: &Path) {
     })
     .await
     .unwrap();
-    std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+    std::fs::DirBuilder::new().mode(PRIVATE_MODE).create(&runtime).unwrap();
     std::fs::write(runtime.join(TOKEN_NAME), [7; TOKEN_BYTES]).unwrap();
     let ended = Arc::new(Notify::new());
     let listener = UnixListener::bind(runtime.join(SOCKET_NAME)).unwrap();

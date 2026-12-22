@@ -1,13 +1,14 @@
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views::sanitize;
-use clap::Args;
+use clap::{ArgGroup, Args};
 use git_engine::{InProgressOperations, OpenSequence};
 use shared_errors::{Error, ErrorClass};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "cherry-pick";
+const ACTION_GROUP: &str = "cherry_pick_action";
 const REVISIONS_HELP: &str = "Commits to apply in the given order";
 const CONTINUE_HELP: &str = "Continue after resolving the current cherry-pick conflicts";
 const ABORT_HELP: &str = "Abort cherry-picking and restore the original HEAD";
@@ -27,7 +28,7 @@ pub(super) const HEAD_KEPT_TEXT: &str =
 const CONFLICTED_TEXT: &str = "Cherry-pick stopped on conflicts at";
 
 #[derive(Debug, Args, PartialEq, Eq)]
-#[group(required = true, multiple = false)]
+#[command(group(ArgGroup::new(ACTION_GROUP).required(true).args(["revisions", "continue_cherry_pick", "abort_cherry_pick", "skip_cherry_pick", "forget_sequence"])))]
 pub struct CherryPickArgs {
     #[arg(value_name = "REV", help = REVISIONS_HELP, value_parser = parse_revision, num_args = 1..)]
     pub revisions: Vec<String>,

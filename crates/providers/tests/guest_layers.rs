@@ -293,7 +293,7 @@ impl providers::guest_layers::GuestRegistryCredentials for RegistryCredentials {
         &self,
     ) -> shared_errors::Result<providers::guest_layers::GuestRegistryCredentialStream<'_>> {
         Ok(Box::pin(futures_util::stream::iter(self.0.iter().map(|(login, secret)| {
-            providers::contract::auth::ApiToken::new(*secret)
+            providers::contract::auth::ApiToken::new(secret)
                 .map(|token| ((*login).to_owned(), token))
         }))))
     }

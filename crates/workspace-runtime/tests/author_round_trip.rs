@@ -1374,7 +1374,7 @@ fn live_multiplan_cleanup_requires_merge_ancestry_and_resumes_after_target_advan
         move_multiplan_recovery_target(&fixture, &unrelated);
         assert!(matches!(
             assert_multiplan_target_recovery_refused(&fixture).await,
-            Error::Git { .. }
+            Error::RevisionNotFound { revision } if revision.ends_with(&unrelated)
         ));
         move_multiplan_recovery_target(
             &fixture,

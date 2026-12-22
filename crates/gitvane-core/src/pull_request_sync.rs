@@ -159,14 +159,18 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         Error::Dispatch { source, .. } => classify_error_to_sync_failure(source),
         Error::Authentication { .. } => PullRequestSyncFailure::Authentication,
         Error::Transport { .. } => PullRequestSyncFailure::Offline,
-        Error::Validation { .. } => PullRequestSyncFailure::InvalidPage,
+        Error::Validation { .. }
+        | Error::ProviderPageRepeated
+        | Error::ProviderAccountNotConnected => PullRequestSyncFailure::InvalidPage,
         Error::RateLimited { reset_at, .. } => {
             PullRequestSyncFailure::RateLimited { reset_at: *reset_at }
         }
         Error::ProviderResponse { status_code, .. } => {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
         }
-        Error::Provider { .. } => provider_failure(err, PROVIDER_FAILURE_CODE, None),
+        Error::Provider { .. } | Error::ProviderReconnectRequired { .. } => {
+            provider_failure(err, PROVIDER_FAILURE_CODE, None)
+        }
         Error::ProviderAccountMismatch { .. } => provider_failure(err, err.code(), None),
         _ => unclassified_failure(err.code()),
     }
@@ -323,7 +327,9 @@ pub async fn sync_pull_requests_from<S: PullRequestPageSource>(
             {
                 restarts += 1;
             }
-            Err(Error::Validation { .. }) if stored_cursor_rejected && !stored_cursor_discarded => {
+            Err(Error::Validation { .. } | Error::ProviderPageRepeated)
+                if stored_cursor_rejected && !stored_cursor_discarded =>
+            {
                 stored_cursor_discarded = true;
             }
             Err(superseded @ Error::PullRequestSyncSuperseded { .. }) => {
@@ -405,7 +411,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             Err(err) => {
                 *stored_cursor_rejected = started_from_stored_cursor
                     && page_count == 0
-                    && matches!(err, Error::Validation { .. });
+                    && matches!(err, Error::Validation { .. } | Error::ProviderPageRepeated);
                 return Err(attempt.fail(expected_revision, last_valid_timestamp, err, None).await);
             }
         };
@@ -415,7 +421,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             Err(err) => {
                 *stored_cursor_rejected = started_from_stored_cursor
                     && page_count == 0
-                    && matches!(err, Error::Validation { .. });
+                    && matches!(err, Error::Validation { .. } | Error::ProviderPageRepeated);
                 return Err(attempt.fail(expected_revision, last_valid_timestamp, err, None).await);
             }
         };

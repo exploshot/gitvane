@@ -223,3 +223,12 @@ fn a_failing_worktree_keeps_its_row_in_the_unavailable_state() {
     let unloaded = worktree_rows(Path::new(CHECKOUT), None, &listing, &BTreeMap::new());
     assert_eq!(unloaded.len(), rows.len());
 }
+
+#[test]
+fn typed_revision_failure_remains_unreadable() {
+    let error = Error::RevisionSpecInvalid { reason: "bad revision".into() };
+    assert_eq!(
+        WorktreeFailure::classify(&error),
+        WorktreeFailure::Unreadable { detail: error.to_string() }
+    );
+}

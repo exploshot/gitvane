@@ -567,10 +567,10 @@ async fn unknown_refresh_errors_never_echo_provider_fields_and_keep_known_reconn
         let rendered = format!("{unknown:?} {unknown}");
         assert!(!rendered.contains("fixture_refresh_secret_echo"));
         assert!(!rendered.contains(OLD_REFRESH));
-        assert!(!providers::oauth::session::is_reconnect_required(&unknown));
+        assert!(!matches!(unknown, Error::ProviderReconnectRequired { .. }));
         fixture.clock.0.fetch_add(MIN_REFRESH_INTERVAL_SECONDS as i64, Ordering::SeqCst);
         let revoked = session.refresh_now().await.expect_err("revoked error refused");
-        assert!(providers::oauth::session::is_reconnect_required(&revoked));
+        assert!(matches!(revoked, Error::ProviderReconnectRequired { .. }));
         assert_eq!(fixture.requests().len(), 2);
         assert_eq!(fixture.credentials.saves.load(Ordering::SeqCst), 1);
         assert_eq!(fixture.credentials.load(&fixture.scope).unwrap().access().expose(), OLD_ACCESS);

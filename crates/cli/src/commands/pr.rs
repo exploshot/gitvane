@@ -742,10 +742,8 @@ fn review_tab_identity(
     sql: &store::SqlStore,
     connection_id: &str,
 ) -> Result<gitvane_core::review_drafts::ConnectedAccountIdentity, Failure> {
-    let profile =
-        store::get_provider_profile(sql, connection_id)?.ok_or_else(|| Error::Validation {
-            reason: gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
-        })?;
+    let profile = store::get_provider_profile(sql, connection_id)?
+        .ok_or(Error::ProviderAccountNotConnected)?;
     let scope = gitvane_core::provider_commands::profile_scope(&profile)?;
     Ok(gitvane_core::provider_adapter::scope_identity(&scope)?)
 }

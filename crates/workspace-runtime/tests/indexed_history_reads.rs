@@ -1455,6 +1455,23 @@ async fn revealing_an_absent_commit_over_a_complete_index_is_revision_not_found(
 }
 
 #[tokio::test]
+async fn revealing_an_invalid_revision_spec_remaps_the_engine_error() {
+    let fixture = Fixture::build();
+    let revision = "HEAD^{bogus}";
+    assert!(matches!(
+        git_engine::resolve_revision(fixture.path.to_str().unwrap(), revision),
+        Err(Error::RevisionSpecInvalid { .. })
+    ));
+    let read = |operation| fixture.read(operation);
+    let snapshot = open_index(&read, None).await.unwrap();
+    let outcome =
+        fixture.read(ReadOperation::RevealCommit { snapshot, revision: revision.to_owned() }).await;
+    assert!(
+        matches!(outcome, Err(Error::RevisionInvalid { revision: actual }) if actual == revision)
+    );
+}
+
+#[tokio::test]
 async fn revealing_a_malformed_revision_returns_the_typed_error_without_retrying() {
     let fixture = Fixture::build();
     let reads = AtomicUsize::new(0);

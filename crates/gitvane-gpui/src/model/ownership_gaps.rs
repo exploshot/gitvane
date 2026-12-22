@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 
 use shared_errors::Result;
+use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_types::repository_insights::OwnershipGaps;
-use workspace_runtime::ownership_gaps::OWNERSHIP_SYNTAX_UNKNOWN;
 
 use super::repository::LoadGate;
 use super::times::{SECONDS_PER_DAY, epoch_seconds};
@@ -137,10 +137,8 @@ impl OwnershipGapsModel {
             Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {
                 OwnershipEffect::Building
             }
-            Ok(OwnershipGaps::Unavailable { reason }) if reason == OWNERSHIP_SYNTAX_UNKNOWN => {
-                OwnershipEffect::Settled
-            }
-            Ok(OwnershipGaps::Unavailable { reason }) => {
+            Ok(OwnershipGaps::Unavailable { reason: SyntaxUnknown }) => OwnershipEffect::Settled,
+            Ok(OwnershipGaps::Unavailable { reason: Limited(reason) }) => {
                 self.rows = OwnershipRows::Limited(reason);
                 OwnershipEffect::Settled
             }

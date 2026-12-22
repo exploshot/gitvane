@@ -3,7 +3,8 @@ use shared_errors::{Error, Result};
 use shared_types::dependency_actions::{
     MAX_PATHS_PER_PACKAGE, MAX_TREE_NODES, MAX_USAGE_TEXT_BYTES, MAX_USAGES, license_within_cap,
 };
-use shared_types::repository_insights::RepositoryActivity;
+use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
+use shared_types::repository_insights::{OwnershipGaps, RepositoryActivity};
 use shared_types::{
     BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyInsightSelector, DependencyInventoryOutcome,
     DependencyOriginOutcome, HistoryIndexStatus, MAX_DEPENDENCY_INSIGHTS,
@@ -459,7 +460,7 @@ impl ReadResult {
                     && value.staged_paths.iter().all(|path| path.len() <= STAGED_PATH_BYTES)
             }
             (
-                Self::OwnershipGaps(shared_types::repository_insights::OwnershipGaps::Available {
+                Self::OwnershipGaps(OwnershipGaps::Available {
                     since,
                     codeowners_path,
                     files,
@@ -501,17 +502,16 @@ impl ReadResult {
             }
             (
                 Self::OwnershipGaps(
-                    shared_types::repository_insights::OwnershipGaps::IndexBuilding
-                    | shared_types::repository_insights::OwnershipGaps::SnapshotReplaced,
+                    OwnershipGaps::IndexBuilding
+                    | OwnershipGaps::SnapshotReplaced
+                    | OwnershipGaps::Unavailable { reason: SyntaxUnknown },
                 ),
                 ReadOperation::CurrentOwnershipGaps { .. },
             ) => true,
             (
                 Self::OwnershipGaps(
-                    shared_types::repository_insights::OwnershipGaps::Unavailable { reason }
-                    | shared_types::repository_insights::OwnershipGaps::RepositoryUnavailable {
-                        reason,
-                    },
+                    OwnershipGaps::Unavailable { reason: Limited(reason) }
+                    | OwnershipGaps::RepositoryUnavailable { reason },
                 ),
                 ReadOperation::CurrentOwnershipGaps { .. },
             ) => {

@@ -360,9 +360,7 @@ pub async fn resolve_remote_branch_review_provider_target_with_accounts(
         let identity =
             match provider.registered_connected_account_identity(&account.connection_id).await {
                 Ok(identity) => identity,
-                Err(Error::Validation { reason })
-                    if reason == crate::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED =>
-                {
+                Err(Error::ProviderAccountNotConnected) => {
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -423,9 +421,7 @@ pub async fn start_pull_request_url_for_target(
 ) -> Result<String, Error> {
     let connection = provider.connection(&target.repository.connection_id).await.map_err(
         |error| match error {
-            Error::Validation { reason }
-                if reason == crate::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED =>
-            {
+            Error::ProviderAccountNotConnected => {
                 Error::PullRequestStart { reason: PullRequestStartRejection::DisconnectedAccount }
             }
             other => other,

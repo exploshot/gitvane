@@ -291,8 +291,36 @@ impl std::error::Error for MergeCleanupRecoveryCause {
     }
 }
 
+const ACCOUNT_NOT_CONNECTED_REASON: &str = "Provider account is not connected";
+const CALLBACK_UNMATCHED_REASON: &str = "provider OAuth callback did not match a pending sign-in";
+const PAGE_REPEATED_REASON: &str = "pagination cursor repeated the provider page";
+const DIFF_RANGE_REASON: &str = "range must be formatted as OLD..NEW";
+const STACK_CANDIDATE_REASON: &str = "stack candidate changed; refresh discovery before adopting";
+pub const PROVIDER_RECONNECT_REASON: &str =
+    "the stored provider authorization is no longer valid; reconnect the account";
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("provider 'YouTrack feedback' request failed: {detail}")]
+    FeedbackDeliveryUncertain { detail: String },
+    #[error("validation rejected input: {reason}")]
+    ReviewHeadChanged { reason: String },
+    #[error("validation rejected input: {ACCOUNT_NOT_CONNECTED_REASON}")]
+    ProviderAccountNotConnected,
+    #[error("validation rejected input: {CALLBACK_UNMATCHED_REASON}")]
+    OAuthCallbackUnmatched,
+    #[error("validation rejected input: {PAGE_REPEATED_REASON}")]
+    ProviderPageRepeated,
+    #[error("provider '{provider}' request failed: {PROVIDER_RECONNECT_REASON}")]
+    ProviderReconnectRequired { provider: String },
+    #[error("provider '{provider}' returned HTTP 404: the requested native stack does not exist")]
+    ProviderNativeStackMissing { provider: String },
+    #[error("validation rejected input: {DIFF_RANGE_REASON}")]
+    DiffRangeMalformed,
+    #[error("validation rejected input: {STACK_CANDIDATE_REASON}")]
+    StackCandidateStale,
+    #[error("validation rejected input: {reason}")]
+    RevisionSpecInvalid { reason: String },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]

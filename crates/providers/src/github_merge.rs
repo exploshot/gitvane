@@ -5,7 +5,7 @@ use shared_types::provider::{
 };
 
 use crate::contract::{dto::WriteOutcome, identity::RepositoryIdentity, sync::checked_pr_number};
-use crate::github::{GithubAdapter, REVIEW_HEAD_CHANGED};
+use crate::github::GithubAdapter;
 use crate::github_graphql::{
     DequeuePullRequest, DisablePullRequestAutoMerge, EnablePullRequestAutoMerge,
     EnqueuePullRequest, PullRequestMergeOptions, dequeue_pull_request as dequeue,
@@ -174,7 +174,7 @@ impl GithubAdapter {
             }
             let pull = repo.pull_request.as_ref().ok_or_else(|| wire::rejected("pullRequest"))?;
             if pull.number != number || pull.head_ref_oid != expected_head {
-                return Err(wire::rejected(REVIEW_HEAD_CHANGED));
+                return Err(wire::review_head_changed());
             }
             if matches!(pull.mergeable, MergeableState::UNKNOWN)
                 && attempt < MERGEABLE_CHECK_ATTEMPTS

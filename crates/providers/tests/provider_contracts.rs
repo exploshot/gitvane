@@ -3246,9 +3246,7 @@ async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
     let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
     let error = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap_err();
 
-    assert!(
-        matches!(error, Error::Validation { reason } if reason == "pagination cursor repeated the provider page")
-    );
+    assert!(matches!(error, Error::ProviderPageRepeated));
     transport.assert_exhausted(2);
 }
 
@@ -3291,9 +3289,7 @@ async fn pagination_rejects_a_cycle_after_reconstructing_the_review_cursor() {
     let cursor = PageCursor::from_next(serialized).unwrap();
     let error = api.page(&["projects"], &query, cursor).await.unwrap_err();
 
-    assert!(
-        matches!(error, Error::Validation { reason } if reason == "pagination cursor repeated the provider page")
-    );
+    assert!(matches!(error, Error::ProviderPageRepeated));
     transport.assert_exhausted(2);
 }
 

@@ -31,11 +31,13 @@ fn bounded_reason(text: &str) -> String {
 pub fn validation_reason(error: &Error) -> Option<String> {
     match error {
         Error::Dispatch { source, .. } => validation_reason(source),
-        Error::Validation { reason } => Some(bounded_reason(reason)),
-        Error::Provider { detail, .. } | Error::RateLimited { detail, .. } => {
-            Some(bounded_reason(detail))
+        Error::ProviderReconnectRequired { .. } => {
+            Some(bounded_reason(shared_errors::PROVIDER_RECONNECT_REASON))
         }
-        _ => None,
+        Error::Provider { detail, .. }
+        | Error::FeedbackDeliveryUncertain { detail }
+        | Error::RateLimited { detail, .. } => Some(bounded_reason(detail)),
+        error => error.validation_reason().map(bounded_reason),
     }
 }
 

@@ -177,6 +177,14 @@ pub enum RepositoryAgentRunStatsOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OwnershipGapUnavailability {
+    #[serde(rename = "ownership syntax unknown")]
+    SyntaxUnknown,
+    #[serde(untagged)]
+    Limited(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OwnershipGapFile {
     pub path: String,
@@ -205,7 +213,7 @@ pub enum OwnershipGaps {
     IndexBuilding,
     SnapshotReplaced,
     Unavailable {
-        reason: String,
+        reason: OwnershipGapUnavailability,
     },
     RepositoryUnavailable {
         reason: String,

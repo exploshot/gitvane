@@ -14,7 +14,6 @@ const COMMAND: &str = "diff";
 const REVISION_PAIR_LEN: usize = 2;
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
-const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
@@ -40,15 +39,13 @@ pub struct DiffRange {
 }
 
 pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
-    let (old, new) = value
-        .split_once(RANGE_SEPARATOR)
-        .ok_or_else(|| Error::Validation { reason: MALFORMED_RANGE.to_owned() })?;
+    let (old, new) = value.split_once(RANGE_SEPARATOR).ok_or(Error::DiffRangeMalformed)?;
     if old.is_empty()
         || new.is_empty()
         || value.contains(THREE_DOT_SEPARATOR)
         || new.contains(RANGE_SEPARATOR)
     {
-        return Err(Error::Validation { reason: MALFORMED_RANGE.to_owned() });
+        return Err(Error::DiffRangeMalformed);
     }
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
@@ -193,11 +190,11 @@ async fn positional_range(
         let known_path = path_is_known(target, &DiffTarget::WorkdirToIndex, &normalized).await?;
         let selected = match parse_range(first) {
             Ok(selected) => selected,
-            Err(Error::Validation { reason }) if reason == MALFORMED_RANGE => {
+            Err(error @ Error::DiffRangeMalformed) => {
                 if known_path {
                     return Ok(None);
                 }
-                return Err(Error::Validation { reason }.into());
+                return Err(error.into());
             }
             Err(error) => return Err(error.into()),
         };

@@ -21,7 +21,7 @@ use workspace_runtime::pull_request_inbox_sweep::PR_INBOX_BUCKETS;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
-use crate::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
+use crate::provider_service::ProviderService;
 use crate::pull_request_inbox::{account_statuses, every_bucket_filter, provider_account_ids};
 use crate::pull_requests::normalize_pull_request;
 use crate::review_drafts::ConnectedAccountIdentity;
@@ -399,7 +399,7 @@ pub async fn resolve_review_repository_record(
         provider.registered_connected_account_identity(&review.connection_id).await?;
     let account = find_account(store, identity).await?;
     if account.id != registered_account_id {
-        return Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED));
+        return Err(Error::ProviderAccountNotConnected);
     }
     provider.require_connection_registered_account(&review.connection_id, &account.id).await?;
     let repository = store

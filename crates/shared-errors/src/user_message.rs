@@ -22,6 +22,20 @@ pub enum MessageAudience {
 }
 
 impl Error {
+    pub fn validation_reason(&self) -> Option<&str> {
+        match self {
+            Self::Validation { reason }
+            | Self::ReviewHeadChanged { reason }
+            | Self::RevisionSpecInvalid { reason } => Some(reason),
+            Self::ProviderAccountNotConnected => Some(crate::ACCOUNT_NOT_CONNECTED_REASON),
+            Self::OAuthCallbackUnmatched => Some(crate::CALLBACK_UNMATCHED_REASON),
+            Self::ProviderPageRepeated => Some(crate::PAGE_REPEATED_REASON),
+            Self::DiffRangeMalformed => Some(crate::DIFF_RANGE_REASON),
+            Self::StackCandidateStale => Some(crate::STACK_CANDIDATE_REASON),
+            _ => None,
+        }
+    }
+
     pub fn user_message(&self, audience: MessageAudience) -> String {
         match self {
             Self::Dispatch { source, .. } => source.user_message(audience),
@@ -51,8 +65,11 @@ impl Error {
             Self::SettingsFile { line: None, .. } if audience == MessageAudience::Remote => {
                 format!("{SETTINGS_FILE_INVALID_MESSAGE} ({})", self.code())
             }
-            Self::Validation { reason }
-                if audience == MessageAudience::Remote && !is_wire_safe_reason(reason) =>
+            error
+                if audience == MessageAudience::Remote
+                    && error
+                        .validation_reason()
+                        .is_some_and(|reason| !is_wire_safe_reason(reason)) =>
             {
                 format!("{VALIDATION_REDACTED_MESSAGE} ({})", self.code())
             }

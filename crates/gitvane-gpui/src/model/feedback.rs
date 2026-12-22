@@ -290,8 +290,10 @@ impl FeedbackForm {
         self.uncertain
     }
 
-    pub fn mark_uncertain(&mut self, uncertain: bool) {
-        self.uncertain = uncertain;
+    pub fn mark_uncertain(&mut self, error: &Error) -> bool {
+        let uncertain = matches!(error, Error::FeedbackDeliveryUncertain { .. });
+        self.uncertain |= uncertain;
+        uncertain
     }
 
     pub fn can_send(&self) -> bool {

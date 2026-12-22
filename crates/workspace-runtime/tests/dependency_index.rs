@@ -220,3 +220,21 @@ fn nested_packages_past_the_shared_cap_scan_no_blob_again() {
     usages("log");
     usages("serde");
 }
+#[test]
+fn malformed_revision_is_an_unavailable_dependency_inventory() {
+    let (_root, path) = repository(SOURCE);
+    let revision = DependencyRevision::try_new("HEAD^{bogus}".into()).unwrap();
+    assert!(matches!(
+        git_engine::resolve_revision(&path, revision.as_str()),
+        Err(shared_errors::Error::RevisionSpecInvalid { .. })
+    ));
+    let outcome =
+        read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &DependencyIndex::default())
+            .unwrap();
+    assert_eq!(
+        outcome,
+        DependencyInventoryOutcome::Unavailable {
+            reason: shared_types::DependencyUnavailable::Revision
+        }
+    );
+}

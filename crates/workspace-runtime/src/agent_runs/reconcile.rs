@@ -617,13 +617,6 @@ impl RunServices {
                         return Err(error);
                     }
                 }
-                Err(Error::Validation { reason }) => {
-                    self.fail_queued(run_id, RunFailure::Validation { reason: reason.clone() })
-                        .await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(Error::Validation { reason });
-                    }
-                }
                 Err(error @ Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } }) => {
                     self.fail_queued(
                         run_id,
@@ -656,6 +649,14 @@ impl RunServices {
                     }
                 }
                 Err(error) => {
+                    if let Some(reason) = error.validation_reason() {
+                        let reason = reason.to_owned();
+                        self.fail_queued(run_id, RunFailure::Validation { reason }).await?;
+                        if submitted_run == Some(run_id) {
+                            return Err(error);
+                        }
+                        continue;
+                    }
                     if submitted_run == Some(run_id) {
                         self.settle_dispatch_error(run_id, &error).await?;
                         return Err(error);

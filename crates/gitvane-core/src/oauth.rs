@@ -57,9 +57,7 @@ pub async fn deliver_oauth_callback_with_session(
 ) -> shared_errors::Result<()> {
     match registry.deliver_callback(url).await {
         Ok(()) => Ok(()),
-        Err(Error::Validation { reason })
-            if reason == providers::oauth::attempt::UNMATCHED_CALLBACK =>
-        {
+        Err(Error::OAuthCallbackUnmatched) => {
             deliver_oauth_callback_to_session(directory, url).await
         }
         Err(error) => Err(error),
@@ -97,19 +95,17 @@ pub enum SessionValidationReason {
     NotDeviceCode,
     Finished,
     NoVerification,
-    UnmatchedCallback,
     RejectedCallback,
     Cancelled,
 }
 
 impl SessionValidationReason {
-    const MESSAGES: [(Self, &'static str); 8] = [
+    const MESSAGES: [(Self, &'static str); 7] = [
         (Self::InvalidAttempt, attempt::INVALID_ATTEMPT_ID),
         (Self::UnknownAttempt, attempt::UNKNOWN_ATTEMPT),
         (Self::NotDeviceCode, attempt::ATTEMPT_NOT_DEVICE_CODE),
         (Self::Finished, attempt::ATTEMPT_ALREADY_TERMINAL),
         (Self::NoVerification, attempt::ATTEMPT_NO_VERIFICATION_URL),
-        (Self::UnmatchedCallback, attempt::UNMATCHED_CALLBACK),
         (Self::RejectedCallback, providers::oauth::code::REJECTED_CALLBACK),
         (Self::Cancelled, attempt::MESSAGE_CANCELLED),
     ];
@@ -121,6 +117,7 @@ pub enum SessionError {
     Validation { reason: SessionValidationReason },
     Provider { provider: ProviderKind, code: ProviderSignInErrorCode },
     Unavailable {},
+    CallbackUnmatched {},
     Startup { reason: shared_errors::OAuthSessionStartFailure },
     Browser {},
     Other {},
@@ -153,6 +150,7 @@ impl From<Error> for SessionError {
             }
             Error::Ipc { detail } if detail == BROWSER_UNAVAILABLE => Self::Browser {},
             Error::OAuthSessionUnavailable => Self::Unavailable {},
+            Error::OAuthCallbackUnmatched => Self::CallbackUnmatched {},
             Error::OAuthSessionStart { reason } => Self::Startup { reason },
             _ => Self::Other {},
         }
@@ -173,6 +171,7 @@ impl SessionError {
                 detail: attempt::failure_message(code).to_owned(),
             },
             Self::Unavailable {} => session_unavailable(),
+            Self::CallbackUnmatched {} => Error::OAuthCallbackUnmatched,
             Self::Startup { reason } => Error::OAuthSessionStart { reason },
             Self::Browser {} => browser_unavailable(),
             Self::Other {} => Error::Ipc {

@@ -19,7 +19,6 @@ use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_pull_request_lookup::resolve_provider_pull_request;
-use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_deferrals::{
     PullRequestDeferral, defer_pull_request, last_defer_minutes, list_deferrals,
     undefer_pull_request,
@@ -148,8 +147,7 @@ impl OfflineSet {
                     repository_remote_id: target.remote_id,
                     pull_request: OfflinePullRequestRef::Number(target.number),
                 }),
-                None => failed
-                    .push(Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }),
+                None => failed.push(Error::ProviderAccountNotConnected),
             }
         }
         (selections, failed)
@@ -163,10 +161,7 @@ async fn repository_set(
     let Some(account) =
         environment.provider().connected_account_id(&repository.connection_id).await
     else {
-        return (
-            Vec::new(),
-            vec![Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }],
-        );
+        return (Vec::new(), vec![Error::ProviderAccountNotConnected]);
     };
     match repository_offline_selections(environment.store(), &account, &repository.remote_id).await
     {
@@ -821,7 +816,7 @@ async fn connected_account(
         .provider()
         .connected_account_id(connection_id)
         .await
-        .ok_or_else(|| Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() })
+        .ok_or(Error::ProviderAccountNotConnected)
 }
 
 async fn linked_account(

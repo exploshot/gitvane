@@ -214,7 +214,9 @@ fn unknown_provider_returns_typed_ownership_syntax_unavailable() {
     .expect("typed result");
     assert!(matches!(
         result,
-        OwnershipGaps::Unavailable { reason } if reason == "ownership syntax unknown"
+        OwnershipGaps::Unavailable {
+            reason: shared_types::repository_insights::OwnershipGapUnavailability::SyntaxUnknown
+        }
     ));
 }
 

@@ -24,7 +24,7 @@ impl WorktreeFailure {
             return Self::EndpointUnsupported;
         }
         match unavailable_reason(error) {
-            Some(reason) if !matches!(error, Error::Validation { .. }) => Self::Unavailable(reason),
+            Some(reason) if error.validation_reason().is_none() => Self::Unavailable(reason),
             _ => Self::Unreadable { detail: error.to_string() },
         }
     }

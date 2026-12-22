@@ -703,6 +703,25 @@ async fn github_create_stack_readback_repository_error_has_sanitized_detail() {
 }
 
 #[tokio::test]
+async fn github_create_stack_missing_stack_error_keeps_readback_http_status() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: include_bytes!("fixtures/github/stacks/missing.json").to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { detail } if detail.ends_with("HTTP 404")));
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
 async fn github_add_to_stack_confirms_after_matching_readback() {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
@@ -1098,11 +1117,7 @@ async fn github_missing_stack_uses_live_documented_404_as_not_found() {
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.get_stack(&identity(&scope), 999999).await.unwrap_err();
-    assert!(matches!(
-        error,
-        Error::ProviderResponse { status_code: 404, detail, .. }
-            if detail == "the requested native stack does not exist"
-    ));
+    assert!(matches!(error, Error::ProviderNativeStackMissing { .. }));
     transport.assert_exhausted(2);
 }
 

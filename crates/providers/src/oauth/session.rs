@@ -20,8 +20,6 @@ use crate::transport::{
 
 pub const REFRESH_SKEW_SECONDS: i64 = 120;
 const REFRESH_TOPIC: &str = "oauth-refresh";
-const RECONNECT_REQUIRED: &str =
-    "the stored provider authorization is no longer valid; reconnect the account";
 const UNSUPPORTED_REFRESH: &str = "this provider grant cannot be refreshed without reconnecting";
 const INVALID_SESSION: &str =
     "provider OAuth session does not match its cloud account, client or grant";
@@ -389,13 +387,7 @@ fn invalid_session() -> Error {
     Error::Validation { reason: INVALID_SESSION.to_owned() }
 }
 pub fn reconnect_required(scope: &AccountScope) -> Error {
-    Error::Provider {
-        provider: scope.instance().kind().label().to_owned(),
-        detail: RECONNECT_REQUIRED.to_owned(),
-    }
-}
-pub fn is_reconnect_required(error: &Error) -> bool {
-    matches!(error, Error::Provider { detail, .. } if detail == RECONNECT_REQUIRED)
+    Error::ProviderReconnectRequired { provider: scope.instance().kind().label().to_owned() }
 }
 fn refresh_refused(provider: &str, refusal: RefreshRefusal) -> Error {
     let detail = match refusal {

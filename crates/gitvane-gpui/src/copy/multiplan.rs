@@ -287,6 +287,10 @@ pub const MULTIPLAN_WINDOW_END_PLACEHOLDER: &str = "End HH:MM";
 pub const MULTIPLAN_WINDOW_ZONE_PLACEHOLDER: &str = "Time zone";
 pub const MULTIPLAN_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const MULTIPLAN_WINDOW_ENABLED: &str = "Enabled";
+pub const MULTIPLAN_WINDOW_KEEP_OPEN: &str =
+    "Keep GitVane open: approved builds start only while it runs";
+pub const JOB_RUNNING_DUE_BUILDS: &str = "Running scheduled programme builds";
+pub const MULTIPLAN_DUE_BUILDS_FAILED: &str = "Could not start a scheduled build";
 pub const MULTIPLAN_STACK_ACTION: &str = "Create from stack";
 pub const MULTIPLAN_NEW_PROGRAMME: &str = "New programme";
 pub const MULTIPLAN_META_SEPARATOR: &str = " · ";

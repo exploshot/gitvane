@@ -761,6 +761,7 @@ fn window_editor(tab: &MultiplanTab, on: &Act) -> Div {
                 ))
                 .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED)),
         )
+        .child(muted_text(copy::MULTIPLAN_WINDOW_KEEP_OPEN))
         .child(button(
             ButtonKind::Secondary,
             MULTIPLAN_WINDOW_APPLY_ID,

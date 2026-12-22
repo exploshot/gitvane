@@ -3367,30 +3367,27 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let preferred = match read {
-                DiffRead::File(file) => {
-                    let file = diff_of_file(&session, path, target, file, ignore_whitespace);
-                    return Ok(vec![file.await?]);
+            match read {
+                DiffRead::File(None) => return Ok(Vec::new()),
+                DiffRead::File(Some(file)) => {
+                    let read =
+                        ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
+                    let files = session.load(path, read).await?.into_diff_path()?;
+                    let wanted = files.into_iter().find(|entry| {
+                        [&entry.old_path, &entry.new_path]
+                            .into_iter()
+                            .flatten()
+                            .any(|at| *at == file)
+                    });
+                    return Ok(wanted.into_iter().collect());
                 }
                 DiffRead::Everything if !ignore_whitespace => {
                     return session.load(path, ReadOperation::Diff { target }).await?.into_diff();
                 }
-                DiffRead::Everything => None,
-                DiffRead::Preferred(file) => Some(file),
-            };
-            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
-            let mut summaries = session.load(path.clone(), read).await?.into_diff_files()?;
-            if let Some(preferred) = preferred {
-                let named = preferred.as_deref().and_then(|wanted| {
-                    summaries.iter().find(|summary| {
-                        summary.old_path.as_deref() == Some(wanted)
-                            || summary.new_path.as_deref() == Some(wanted)
-                    })
-                });
-                let chosen: Vec<_> =
-                    named.or_else(|| summaries.first()).cloned().into_iter().collect();
-                summaries = chosen;
+                DiffRead::Everything => {}
             }
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let summaries = session.load(path.clone(), read).await?.into_diff_files()?;
             let mut files = Vec::with_capacity(summaries.len());
             for summary in summaries {
                 let file = summary

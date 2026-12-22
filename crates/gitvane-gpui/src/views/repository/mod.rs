@@ -77,7 +77,7 @@ use crate::model::{
     CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
     ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
     ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffRead, DiffStatus, DiscardTarget,
+    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
     GraphModel, GraphRefAction, GraphRefView, GraphStatus, HistoryPurgeModel, HistoryReorder,
     HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect,
@@ -423,7 +423,6 @@ pub struct RepositoryView {
     working_side: Option<WorkingGroup>,
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
-    diff_scope: DiffScope,
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
     source: SourceEditModel,
@@ -640,7 +639,6 @@ impl RepositoryView {
             working_side: None,
             status_request: StatusRequest::Passive,
             pending_file: None,
-            diff_scope: DiffScope::default(),
             pending_discard: None,
             composer,
             source: SourceEditModel::default(),
@@ -2426,9 +2424,13 @@ impl RepositoryView {
             return;
         };
         self.compare_file = Some(index);
-        self.scroll_to_file(&title, cx);
+        self.show_loaded_file(&title, cx);
         self.select_dependency_file();
         cx.notify();
+    }
+
+    fn compared_file(&self) -> Option<usize> {
+        self.compare_file.or_else(|| self.diff.focused())
     }
 
     fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -2441,7 +2443,7 @@ impl RepositoryView {
             COMPARE_FILES_ID,
             &self.compare_files_scroll,
             entries,
-            self.compare_file,
+            self.compared_file(),
             compare_file_id,
             std::convert::identity,
             &on_select,
@@ -2711,8 +2713,8 @@ impl RepositoryView {
                 Some(index) => self.select_compare_file(index, cx),
                 None => self.scroll_to_file(&title, cx),
             }
-        } else if self.diff_scope == DiffScope::Scrolling
-            && matches!(self.shown_diff().locate_file(&title), FileLocation::Row(_))
+        } else if self.diff.scope() == DiffScope::Scrolling
+            && matches!(self.shown_diff_mut().reveal_file(&title), FileLocation::Row(_))
         {
             self.scroll_to_file(&title, cx);
         } else {
@@ -2771,6 +2773,8 @@ impl RepositoryView {
         if slot == DiffSlot::History {
             self.show_untracked_when_tracked_empty(cx);
             self.scroll_to_pending_file(cx);
+        } else {
+            self.local_review.select_file(self.review_diff.focused());
         }
         if !self.detail_sources_dependencies(slot) {
             self.load_dependencies(slot, cx);
@@ -2877,8 +2881,13 @@ impl RepositoryView {
         }
     }
 
+    fn show_loaded_file(&mut self, title: &str, cx: &mut Context<Self>) {
+        self.scroll_to_file(title, cx);
+        self.load_sources(self.shown_slot(), cx);
+    }
+
     fn scroll_to_file(&mut self, title: &str, cx: &mut Context<Self>) {
-        match self.shown_diff().locate_file(title) {
+        match self.shown_diff_mut().reveal_file(title) {
             FileLocation::Row(row) => {
                 let heights = self.shown_diff().row_heights(flow_width_px(&self.diff_scroll));
                 jump_to_row(&self.diff_scroll, &heights, row)
@@ -3425,12 +3434,8 @@ impl RepositoryView {
     }
 
     fn scoped_working_diff(&self, side: WorkingGroup) -> RuntimeFuture<Vec<DiffFile>> {
-        let file = self.shown().selected_path().map(str::to_owned);
-        let read = match diff_read(self.diff_scope, file) {
-            DiffRead::File(file) => DiffRead::Preferred(Some(file)),
-            other => other,
-        };
-        self.scoped_diff_read(self.shown_path(), side.diff_target(), read)
+        let selected = self.shown().selected_path().or_else(|| self.diff.focused_path());
+        self.scoped_diff(self.shown_path(), side.diff_target(), selected.map(str::to_owned))
     }
 
     fn scoped_diff(
@@ -3439,23 +3444,16 @@ impl RepositoryView {
         target: DiffTarget,
         file: Option<String>,
     ) -> RuntimeFuture<Vec<DiffFile>> {
-        self.scoped_diff_read(path, target, diff_read(self.diff_scope, file))
-    }
-
-    fn scoped_diff_read(
-        &self,
-        path: PathBuf,
-        target: DiffTarget,
-        read: DiffRead,
-    ) -> RuntimeFuture<Vec<DiffFile>> {
         let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
         let ignore_whitespace = self.diff.ignore_whitespace() && !live;
+        let read = diff_read(self.diff.scope(), file);
         self.runtime.scoped_diff(path, target, read, ignore_whitespace)
     }
 
     pub fn set_diff_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
-        if self.diff_scope != scope {
-            self.diff_scope = scope;
+        if self.diff.scope() != scope {
+            self.diff.set_scope(scope);
+            self.review_diff.set_scope(scope);
             self.reload_open_diff(cx);
         }
     }
@@ -3469,7 +3467,9 @@ impl RepositoryView {
             if let Some(side) = self.working_side {
                 self.refresh_working_diff(side, cx);
             }
-        } else if let Some((path, _)) = self.revision_file() {
+        } else if !self.comparing()
+            && let Some((path, _)) = self.revision_file()
+        {
             self.load_commit_file(path, cx);
         }
     }

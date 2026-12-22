@@ -541,7 +541,7 @@ impl RepositoryView {
     ) {
         let target = self
             .review_diff
-            .new_path(index)
+            .listed_path(index)
             .map(|path| ContextTarget::ReviewFile(path.to_owned()))
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);

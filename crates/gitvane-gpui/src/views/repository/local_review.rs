@@ -81,7 +81,7 @@ impl RepositoryView {
         };
         self.local_review.select_file(Some(index));
         self.open_diff(cx);
-        self.scroll_to_file(&title, cx);
+        self.show_loaded_file(&title, cx);
         self.select_dependency_file();
     }
 

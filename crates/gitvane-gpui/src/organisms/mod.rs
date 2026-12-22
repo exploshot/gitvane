@@ -156,7 +156,7 @@ pub use discard_confirmation::{
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};
-pub use flow_inspector::{flow_limits_inspector, flow_step_inspector};
+pub use flow_inspector::{flow_limits_inspector, flow_step_inspector, flow_versions_inspector};
 pub use flow_palette::flow_palette;
 pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;

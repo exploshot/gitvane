@@ -936,13 +936,14 @@ impl AgentsView {
     }
 
     fn edit_flow_text(&mut self, field: FlowField, text: String, cx: &mut Context<Self>) {
-        let admitted = if field == FlowField::ImportText {
+        let admitted = if matches!(field, FlowField::ImportText | FlowField::Yaml) {
             flows::ensure_yaml_within_limit(&text)
         } else {
             Ok(())
         };
         match admitted {
             Ok(()) => self.model.set_text(field, text),
+            Err(error) if field == FlowField::Yaml => self.report_edit(Err(error), cx),
             Err(error) => report_to(
                 &self.messages,
                 copy::FLOWS_ACTION_GROUP,
@@ -961,6 +962,11 @@ impl AgentsView {
         }
         if !matches!(action, FlowAction::Focus(_) | FlowAction::Edit(..)) {
             self.edit(cx, FlowLibraryModel::blur_step_text);
+        }
+        if self.model.holds_yaml(&action) {
+            self.warn(copy::FLOW_YAML_UNAPPLIED.to_owned(), cx);
+            cx.notify();
+            return;
         }
         if action.needs_saved_draft()
             && let Some(name) = self.model.unsaved_name()
@@ -1009,6 +1015,29 @@ impl AgentsView {
             FlowAction::Disconnect { from, outcome } => {
                 self.edit(cx, |model| model.disconnect(&from, &outcome))
             }
+            FlowAction::Undo => self.edit(cx, FlowLibraryModel::undo),
+            FlowAction::Redo => self.edit(cx, FlowLibraryModel::redo),
+            FlowAction::CopyStep => self.model.copy_step(),
+            FlowAction::PasteStep => self.edit(cx, FlowLibraryModel::paste_step),
+            FlowAction::DuplicateStep => self.edit(cx, FlowLibraryModel::duplicate_step),
+            FlowAction::ToggleYaml => self.edit(cx, FlowLibraryModel::toggle_yaml),
+            FlowAction::ApplyYaml => self.edit(cx, FlowLibraryModel::apply_yaml),
+            FlowAction::ViewVersionYaml(number) => {
+                self.edit(cx, |model| model.view_version_yaml(number))
+            }
+            FlowAction::CopyVersion(number) => self.edit(cx, |model| model.copy_version(number)),
+            FlowAction::OpenAgentRun(id) => match AgentRunId::try_from(id) {
+                Ok(run_id) => self.show_run(run_id, cx),
+                Err(error) => report_to(
+                    &self.messages,
+                    copy::FLOW_RUNS_GROUP,
+                    MessageKind::FlowLibraryFailed,
+                    None,
+                    copy::FLOW_RUN_OPEN_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            },
             FlowAction::ShowRun(id) => self.model.show_run(&id),
             FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
             FlowAction::ToggleMore => self.model.toggle_more(),

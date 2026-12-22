@@ -1,5 +1,6 @@
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeState,
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeRunRole,
+    FlowNodeState,
 };
 
 use super::flow_workspace::FlowDetailRow;
@@ -219,6 +220,34 @@ pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<T
             tone: node_state_tone(node.state),
             timing: step_duration(node, now_seconds),
             absolute: None,
+        })
+        .collect()
+}
+
+fn run_role_label(role: FlowNodeRunRole) -> &'static str {
+    match role {
+        FlowNodeRunRole::Planner => copy::FLOW_ROLE_PLANNER,
+        FlowNodeRunRole::Author => copy::FLOW_ROLE_AUTHOR,
+        FlowNodeRunRole::Reviewer => copy::FLOW_ROLE_REVIEWER,
+    }
+}
+
+pub struct ExecutionRunLink {
+    pub run_id: String,
+    pub label: String,
+}
+
+pub fn execution_run_links(execution: &FlowExecution) -> Vec<ExecutionRunLink> {
+    execution
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            let step = node_label(&execution.definition, &node.node_id)
+                .map_or_else(|| node.node_id.clone(), str::to_owned);
+            node.runs.iter().map(move |run| ExecutionRunLink {
+                run_id: run.run_id.clone(),
+                label: [step.as_str(), run_role_label(run.role)].join(copy::FLOW_RUN_SEPARATOR),
+            })
         })
         .collect()
 }

@@ -17,7 +17,7 @@ use crate::model::{
 use crate::molecules::{flow_stepper_row, inspector_field_row, labeled_input};
 use crate::theme::ThemeStyle;
 use gpui_base::{h_flex, v_flex};
-use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
+use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowVersion};
 
 const DISCONNECT_ACTION: &str = "disconnect";
 
@@ -156,6 +156,12 @@ pub fn flow_step_inspector(
         .children(role_field)
         .children(provider_row)
         .children(steppers)
+        .children(
+            node.settings
+                .workspace
+                .clone()
+                .map(|workspace| inspector_field_row(copy::FLOW_DETAIL_ISOLATION, workspace, None)),
+        )
         .child(edges(definition, node, on_action))
         .child(button(
             ButtonKind::Danger,
@@ -163,6 +169,38 @@ pub fn flow_step_inspector(
             copy::FLOW_DELETE_STEP,
             press(action_click(on_action, FlowAction::DeleteSelected)),
         ))
+}
+
+pub fn flow_versions_inspector(
+    versions: &[FlowVersion],
+    on_action: &ActionHandler<FlowAction>,
+) -> Div {
+    let rows = versions.iter().rev().map(|version| {
+        let number = version.number;
+        let key = number.to_string();
+        let link = |label: &'static str, action: FlowAction| {
+            text_action(flow_action_id(&key, label), label, press(action_click(on_action, action)))
+        };
+        v_flex()
+            .gap_1()
+            .child(muted_text(copy::flow_version_summary(
+                number,
+                version.definition.nodes.len(),
+                version.definition.edges.len(),
+            )))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(link(copy::FLOW_VERSION_YAML, FlowAction::ViewVersionYaml(number)))
+                    .child(link(copy::FLOW_VERSION_COPY, FlowAction::CopyVersion(number))),
+            )
+    });
+    let empty = versions.is_empty().then(|| muted_text(copy::FLOW_VERSIONS_EMPTY));
+    v_flex()
+        .gap_2()
+        .child(section_title(copy::flow_versions_title(versions.len())))
+        .children(rows)
+        .children(empty)
 }
 
 pub fn flow_limits_inspector(

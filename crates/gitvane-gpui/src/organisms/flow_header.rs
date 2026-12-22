@@ -116,7 +116,7 @@ pub fn flow_header(
                     FLOW_DISCARD_ID,
                     copy::FLOW_DISCARD,
                     press_if(
-                        edit_enabled && model.dirty(),
+                        edit_enabled && (model.dirty() || model.yaml_unapplied()),
                         action_click(on_action, FlowAction::Discard),
                     ),
                 ))

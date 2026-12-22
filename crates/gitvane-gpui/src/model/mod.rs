@@ -314,8 +314,8 @@ pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
     DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter, TimelineRow,
     allowed_flow_decisions, execution_detail_rows, execution_event_lines, execution_output_lines,
-    execution_state_label, execution_step_rows, execution_tone, is_failure, node_state_label,
-    node_state_tone, run_duration_label, run_started_label,
+    execution_run_links, execution_state_label, execution_step_rows, execution_tone, is_failure,
+    node_state_label, node_state_tone, run_duration_label, run_started_label,
 };
 pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,

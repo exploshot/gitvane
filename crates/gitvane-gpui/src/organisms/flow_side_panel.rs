@@ -9,15 +9,17 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     FLOW_PANEL_SELECTOR, FLOW_PANEL_TOGGLE_ID, FLOW_RUNS_DETAILS_SELECTOR, FLOW_RUNS_REFRESH_ID,
-    flow_decision_id,
+    flow_action_id, flow_decision_id,
 };
 use crate::model::{
     FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, allowed_flow_decisions,
-    execution_detail_rows, execution_output_lines, execution_state_label, execution_step_rows,
-    execution_tone, flow_detail_rows,
+    execution_detail_rows, execution_output_lines, execution_run_links, execution_state_label,
+    execution_step_rows, execution_tone, flow_detail_rows,
 };
 use crate::molecules::{inspector_field_row, timeline_rows};
-use crate::organisms::{flow_limits_inspector, flow_step_inspector, side_panel};
+use crate::organisms::{
+    flow_limits_inspector, flow_step_inspector, flow_versions_inspector, side_panel,
+};
 use crate::theme;
 use gpui_base::v_flex;
 use shared_types::flow::FlowExecution;
@@ -25,6 +27,20 @@ use shared_types::flow::FlowExecution;
 fn field_rows(rows: Vec<FlowDetailRow>) -> Div {
     layout::column(layout::NORMAL)
         .children(rows.into_iter().map(|row| inspector_field_row(row.label, row.value, None)))
+}
+
+fn run_links(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Div {
+    let rows = execution_run_links(execution).into_iter().map(|link| {
+        layout::inline(layout::NORMAL)
+            .justify_between()
+            .child(muted_text(link.label).min_w_0().truncate())
+            .child(text_action(
+                flow_action_id(&link.run_id, copy::FLOW_RUN_OPEN_AGENT),
+                copy::FLOW_RUN_OPEN_AGENT,
+                press(action_click(on_action, FlowAction::OpenAgentRun(link.run_id))),
+            ))
+    });
+    layout::column(layout::COMPACT).children(rows)
 }
 
 fn run_body(
@@ -59,6 +75,7 @@ fn run_body(
         .child(field_rows(execution_detail_rows(execution, now_seconds)))
         .child(section_title(copy::FLOW_STEPS_TITLE))
         .child(timeline_rows(&execution_step_rows(execution, now_seconds)))
+        .child(run_links(execution, on_action))
         .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
         .children(execution_output_lines(execution, now_seconds).into_iter().map(muted_text))
         .child(layout::wrap(layout::NORMAL).items_center().children(decisions).child(text_action(
@@ -95,7 +112,8 @@ fn subject(
                     copy::FLOW_PANEL_FLOW_TITLE,
                     layout::column(layout::LOOSE)
                         .child(field_rows(flow_detail_rows(record, definition)))
-                        .child(flow_limits_inspector(definition, on_action)),
+                        .child(flow_limits_inspector(definition, on_action))
+                        .child(flow_versions_inspector(&record.versions, on_action)),
                 ),
             };
             Some((title, body.into_any_element()))

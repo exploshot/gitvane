@@ -2,7 +2,7 @@ use std::path::Path;
 
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowNodeType, FlowPackage, FlowRecord, FlowSummary,
+    FlowDefinition, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord, FlowSummary,
 };
 use workspace_runtime::{flow_edit, flows};
 
@@ -13,6 +13,8 @@ use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use super::node_canvas::Point2;
 use crate::copy;
 
+const FLOW_HISTORY_LIMIT: usize = 100;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlowField {
     Search,
@@ -21,11 +23,12 @@ pub enum FlowField {
     Run(RunField),
     NodeLabel,
     NodeRole,
+    Yaml,
 }
 
 impl FlowField {
     pub fn multiline(self) -> bool {
-        matches!(self, Self::ImportText | Self::Run(RunField::Brief | RunField::Plan))
+        matches!(self, Self::ImportText | Self::Yaml | Self::Run(RunField::Brief | RunField::Plan))
     }
 }
 
@@ -67,12 +70,44 @@ pub enum FlowAction {
     CycleProvider,
     Adjust { stepper: FlowStepper, increase: bool },
     Disconnect { from: String, outcome: String },
+    Undo,
+    Redo,
+    CopyStep,
+    PasteStep,
+    DuplicateStep,
+    ToggleYaml,
+    ApplyYaml,
+    ViewVersionYaml(u32),
+    CopyVersion(u32),
+    OpenAgentRun(String),
     Decide(FlowDecision),
     ConfirmDecision,
     DismissDecision,
 }
 
 impl FlowAction {
+    pub fn replaces_yaml(&self) -> bool {
+        matches!(
+            self,
+            Self::Undo
+                | Self::Redo
+                | Self::AddNode(_)
+                | Self::PasteStep
+                | Self::DuplicateStep
+                | Self::DeleteSelected
+                | Self::CycleProvider
+                | Self::Adjust { .. }
+                | Self::Disconnect { .. }
+                | Self::CopyVersion(_)
+                | Self::ToggleYaml
+                | Self::ViewVersionYaml(_)
+                | Self::Open(_)
+                | Self::Create
+                | Self::SubmitImport
+                | Self::Duplicate(_)
+        )
+    }
+
     pub fn needs_saved_draft(&self) -> bool {
         matches!(
             self,
@@ -110,6 +145,11 @@ pub struct FlowLibraryModel {
     validated: bool,
     node_label: String,
     node_role: String,
+    undo: Vec<FlowDefinition>,
+    redo: Vec<FlowDefinition>,
+    clipboard: Option<FlowNode>,
+    yaml: String,
+    yaml_base: Option<String>,
 }
 
 impl FlowLibraryModel {
@@ -137,7 +177,14 @@ impl FlowLibraryModel {
         self.more_open = false;
         self.draft = None;
         self.validated = false;
+        self.clear_history();
         self.sync_node_text();
+    }
+
+    fn clear_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.close_yaml();
     }
 
     pub fn visible(&self) -> Vec<&FlowSummary> {
@@ -285,6 +332,7 @@ impl FlowLibraryModel {
     pub fn discard(&mut self) -> Result<()> {
         self.draft = None;
         self.validated = false;
+        self.clear_history();
         self.reconcile_step()?;
         self.apply_prepared()
     }
@@ -315,15 +363,167 @@ impl FlowLibraryModel {
     }
 
     fn edit<T>(&mut self, op: impl FnOnce(&mut FlowDefinition) -> Result<T>) -> Result<T> {
-        let mut candidate =
-            self.working().cloned().ok_or(Error::Flow { reason: FlowRejection::NotFound })?;
+        let before = self.working_copy()?;
+        let mut candidate = before.clone();
         let outcome = op(&mut candidate)?;
-        if self.working() != Some(&candidate) {
-            self.draft = Some(candidate);
-            self.validated = false;
+        if before != candidate {
+            if self.undo.len() >= FLOW_HISTORY_LIMIT {
+                self.undo.remove(0);
+            }
+            self.undo.push(before);
+            self.redo.clear();
+            self.replace_draft(candidate);
         }
         self.reconcile_step()?;
         Ok(outcome)
+    }
+
+    fn working_copy(&self) -> Result<FlowDefinition> {
+        self.working().cloned().ok_or(Error::Flow { reason: FlowRejection::NotFound })
+    }
+
+    fn replace_draft(&mut self, definition: FlowDefinition) {
+        let saved = self.record().is_some_and(|record| record.draft == definition);
+        self.draft = (!saved).then_some(definition);
+        self.validated = false;
+        self.close_yaml();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) -> Result<()> {
+        self.travel(false)
+    }
+
+    pub fn redo(&mut self) -> Result<()> {
+        self.travel(true)
+    }
+
+    fn travel(&mut self, forward: bool) -> Result<()> {
+        let current = self.working_copy()?;
+        let (from, to) = if forward {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        let Some(definition) = from.pop() else {
+            return Ok(());
+        };
+        to.push(current);
+        self.replace_draft(definition);
+        self.reconcile_step()?;
+        self.apply_prepared()
+    }
+
+    fn selected_node(&self) -> Option<&FlowNode> {
+        let id = self.step.as_deref()?;
+        self.working()?.nodes.iter().find(|node| node.id == id)
+    }
+
+    pub fn copy_step(&mut self) {
+        if let Some(node) = self.selected_node().cloned() {
+            self.clipboard = Some(node);
+        }
+    }
+
+    pub fn paste_step(&mut self) -> Result<()> {
+        let Some(node) = self.clipboard.clone() else {
+            return Ok(());
+        };
+        self.insert_step(&node)?;
+        self.copy_step();
+        Ok(())
+    }
+
+    pub fn duplicate_step(&mut self) -> Result<()> {
+        match self.selected_node().cloned() {
+            Some(node) => self.insert_step(&node),
+            None => Ok(()),
+        }
+    }
+
+    fn insert_step(&mut self, source: &FlowNode) -> Result<()> {
+        let id = self.edit(|definition| flow_edits::insert_copy(definition, source))?;
+        self.step = Some(id);
+        self.sync_node_text();
+        Ok(())
+    }
+
+    pub fn editing_yaml(&self) -> bool {
+        self.yaml_base.is_some()
+    }
+
+    pub fn yaml_unapplied(&self) -> bool {
+        self.yaml_base.as_ref().is_some_and(|base| *base != self.yaml)
+    }
+
+    pub fn holds_yaml(&self, action: &FlowAction) -> bool {
+        action.replaces_yaml() && self.yaml_unapplied()
+    }
+
+    pub fn toggle_yaml(&mut self) -> Result<()> {
+        if self.editing_yaml() {
+            self.close_yaml();
+            return Ok(());
+        }
+        let text = flows::render_draft_yaml(&self.working_copy()?)?;
+        self.open_yaml(text);
+        Ok(())
+    }
+
+    pub fn view_version_yaml(&mut self, number: u32) -> Result<()> {
+        let text = flows::render_draft_yaml(self.version_definition(number)?)?;
+        self.open_yaml(text);
+        Ok(())
+    }
+
+    fn open_yaml(&mut self, text: String) {
+        self.yaml_base = Some(text.clone());
+        self.yaml = text;
+        self.step = None;
+        self.sync_node_text();
+    }
+
+    fn close_yaml(&mut self) {
+        self.yaml.clear();
+        self.yaml_base = None;
+        if self.focus == Some(FlowField::Yaml) {
+            self.focus = None;
+        }
+    }
+
+    pub fn apply_yaml(&mut self) -> Result<()> {
+        let parsed = flows::parse_draft_yaml(&self.yaml)?;
+        self.edit(|definition| {
+            if definition.id != parsed.id {
+                return Err(Error::Flow { reason: FlowRejection::Identity });
+            }
+            *definition = parsed;
+            Ok(())
+        })?;
+        self.close_yaml();
+        Ok(())
+    }
+
+    fn version_definition(&self, number: u32) -> Result<&FlowDefinition> {
+        self.record()
+            .and_then(|record| record.versions.iter().find(|version| version.number == number))
+            .map(|version| &version.definition)
+            .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })
+    }
+
+    pub fn copy_version(&mut self, number: u32) -> Result<()> {
+        let source = self.version_definition(number)?.clone();
+        self.edit(|definition| {
+            *definition = FlowDefinition { name: definition.name.clone(), ..source };
+            Ok(())
+        })
     }
 
     pub fn add_node(&mut self, kind: FlowNodeType, center: Point2) -> Result<()> {
@@ -380,9 +580,11 @@ impl FlowLibraryModel {
                 let role = self.node_role.clone();
                 self.edit(|definition| flow_edits::set_role(definition, &id, &role))
             }
-            FlowField::Search | FlowField::NewName | FlowField::ImportText | FlowField::Run(_) => {
-                Ok(())
-            }
+            FlowField::Search
+            | FlowField::NewName
+            | FlowField::ImportText
+            | FlowField::Run(_)
+            | FlowField::Yaml => Ok(()),
         }
     }
 
@@ -577,6 +779,7 @@ impl FlowLibraryModel {
             FlowField::Run(field) => self.run.text(field),
             FlowField::NodeLabel => &self.node_label,
             FlowField::NodeRole => &self.node_role,
+            FlowField::Yaml => &self.yaml,
         }
     }
 
@@ -588,6 +791,11 @@ impl FlowLibraryModel {
             FlowField::Run(field) => self.run.set_text(field, text),
             FlowField::NodeLabel => self.node_label = text,
             FlowField::NodeRole => self.node_role = text,
+            FlowField::Yaml => {
+                if self.editing_yaml() {
+                    self.yaml = text;
+                }
+            }
         }
     }
 

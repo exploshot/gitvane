@@ -378,6 +378,7 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::Unreachable } => "flow_unreachable", InvalidInput,
     Error::Flow { reason: FlowRejection::UnboundedCycle } => "flow_unbounded_cycle", InvalidInput,
     Error::Flow { reason: FlowRejection::Yaml } => "flow_yaml", InvalidInput,
+    Error::Flow { reason: FlowRejection::YamlSyntax { .. } } => "flow_yaml_syntax", InvalidInput,
     Error::Flow { reason: FlowRejection::IdUnavailable } => "flow_id_unavailable", Unavailable,
     Error::Flow { reason: FlowRejection::FileUnreadable } => "flow_file_unreadable", Unavailable,
     Error::Flow { reason: FlowRejection::SimulationChoice } => "flow_simulation_choice", InvalidInput,

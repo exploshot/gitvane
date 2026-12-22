@@ -41,16 +41,17 @@ use crate::messages::{
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CheckDetail, CheckLog, CiInsightsBody, CommentRef,
-    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
-    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction,
-    InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel,
-    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
-    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
-    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
+    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, ContextIntent,
+    DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DraftComposer,
+    DraftRecoveryAction, InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
+    RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
+    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
+    thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -1808,6 +1809,7 @@ impl ReviewView {
                 self.constellation.begin_resize(unit, edge, at)
             }
             CanvasAction::ResetSize(unit) => self.constellation.reset_card_size(unit),
+            CanvasAction::OpenFile(unit) => self.open_unit_file(unit, cx),
             CanvasAction::Delete => {}
         }
         cx.notify();
@@ -2234,6 +2236,53 @@ impl ReviewView {
             }
         }
         cx.notify();
+    }
+
+    fn fold_diff(
+        &mut self,
+        file: usize,
+        hunk: usize,
+        intent: ContextIntent,
+        cx: &mut Context<Self>,
+    ) {
+        match intent {
+            ContextIntent::Fold => self.model.diff_mut().toggle_hunk_fold(file, hunk),
+            ContextIntent::FoldAll => self.model.diff_mut().toggle_all_folds(),
+            ContextIntent::Expand(_) | ContextIntent::Less => {}
+        }
+        cx.notify();
+    }
+
+    fn open_in_files(&mut self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+        let Some(index) = self.model.file_index(path) else {
+            let error = Error::Validation { reason: copy::review_thread_file_missing(path) };
+            return self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        };
+        self.set_mode(ReviewMode::Files, cx);
+        self.select(index, cx);
+        if let Some(row) = line.and_then(|line| self.model.diff().new_line_row(line)) {
+            let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+            jump_to_row(&self.scroll, &heights, row);
+        }
+        cx.notify();
+    }
+
+    fn open_unit_file(&mut self, unit: usize, cx: &mut Context<Self>) {
+        let target = self
+            .constellation
+            .constellation()
+            .and_then(|constellation| constellation.nodes().get(unit))
+            .map(|node| (node.path.clone(), node.lines.map(|(first, _)| first)));
+        if let Some((path, line)) = target {
+            self.open_in_files(&path, line, cx);
+        }
+    }
+
+    fn scope_tree(&mut self, scope: Option<HashSet<String>>, cx: &mut Context<Self>) {
+        if let Err(error) = self.model.set_scope(scope) {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        }
+        self.tree_scroll.set_offset(point(px(0.0), px(0.0)));
     }
 
     fn apply_suggestion(&mut self, at: CommentRef, cx: &mut Context<Self>) {
@@ -3212,6 +3261,22 @@ impl ReviewView {
                     analysis.select_group(index);
                 }
             }
+            ReviewAction::ToggleGroupFile(path) => {
+                if let Some(analysis) = self.analysis.as_mut() {
+                    analysis.toggle_file(path);
+                }
+            }
+            ReviewAction::OpenSection { path, line } => self.open_in_files(&path, line, cx),
+            ReviewAction::ScopeTreeToGroup => {
+                let paths = self
+                    .analysis
+                    .iter()
+                    .flat_map(|analysis| analysis.selected_paths())
+                    .map(str::to_owned)
+                    .collect();
+                self.scope_tree(Some(paths), cx);
+            }
+            ReviewAction::ClearTreeScope => self.scope_tree(None, cx),
             ReviewAction::OpenStackLayer(index) => {
                 self.stack_open = false;
                 if let Some(target) = self.stack.sibling(index, self.model.target()) {
@@ -3293,7 +3358,12 @@ impl Render for ReviewView {
             })
         };
         let hunk_action = self.revert_action(cx);
-        let no_context: GapAction = Rc::new(|_, _, _, _| {});
+        let on_fold: GapAction = {
+            let entity = entity.clone();
+            Rc::new(move |file, hunk, intent, cx: &mut App| {
+                entity.update(cx, |view, cx| view.fold_diff(file, hunk, intent, cx))
+            })
+        };
         let no_less: FocusAction = Rc::new(|_| {});
         let on_hunk_step: HunkStepAction = {
             let entity = entity.clone();
@@ -3419,7 +3489,7 @@ impl Render for ReviewView {
                     blame: &self.blame,
                     picture_of: &picture_of,
                 }),
-                on_context: &no_context,
+                on_context: &on_fold,
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,
                 on_wrap: &on_wrap,
@@ -3740,6 +3810,7 @@ impl Render for ReviewView {
                 step_selected,
                 step_count,
                 tree_scroll: &self.tree_scroll,
+                tree_scoped: self.model.scoped(),
                 marks_available: self.model.marks_available(),
                 notice: self.model.file_notice(self.linked.is_some()),
                 preview_block: self

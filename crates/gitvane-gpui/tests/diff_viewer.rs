@@ -131,6 +131,26 @@ fn toggling_the_layout_rebuilds_rows_without_a_reload() {
 }
 
 #[test]
+fn folded_hunks_hide_their_lines_until_reopened_or_reloaded() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk(), mixed_hunk()])]));
+    let open = model.len();
+    model.toggle_hunk_fold(0, 0);
+    assert_eq!(model.len(), open - 5);
+    assert!(!model.all_folded());
+    model.toggle_all_folds();
+    assert!(model.all_folded());
+    assert_eq!(model.len(), 3, "file + two hunk headers");
+    model.toggle_all_folds();
+    assert_eq!(model.len(), open);
+    model.toggle_all_folds();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk(), mixed_hunk()])]));
+    assert_eq!(model.len(), open);
+}
+
+#[test]
 fn a_huge_diff_mounts_a_bounded_window() {
     let bound =
         (VIEWPORT_PX / theme::ROW_H_DENSE_PX).ceil() as usize + 2 * theme::COMMIT_OVERSCAN_ROWS + 1;

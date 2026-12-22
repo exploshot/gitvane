@@ -14,6 +14,8 @@ pub enum ContextDirection {
 pub enum ContextIntent {
     Expand(ContextDirection),
     Less,
+    Fold,
+    FoldAll,
 }
 
 #[derive(Debug, Clone)]

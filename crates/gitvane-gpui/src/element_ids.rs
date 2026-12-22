@@ -813,6 +813,7 @@ pub const DIFF_MARKER_SELECTOR: &str = "diff-marker";
 pub const DIFF_TOKEN_TEXT_ID: &str = "diff-dependency-token-text";
 pub const DEPENDENCY_CARD_SELECTOR: &str = "dependency-token-card";
 pub const DIFF_LESS_ALL_ID: &str = "diff-less-context";
+pub const DIFF_FOLD_ALL_ID: &str = "diff-fold-all";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const DETAIL_LIST_ID: &str = "detail-list";
@@ -890,6 +891,8 @@ const DIFF_CONTEXT_PREFIX: &str = "diff-context-";
 const DIFF_CONTEXT_UP: &str = "up";
 const DIFF_CONTEXT_DOWN: &str = "down";
 const DIFF_CONTEXT_LESS: &str = "less";
+const DIFF_CONTEXT_FOLD: &str = "fold";
+const DIFF_CONTEXT_FOLD_ALL: &str = "fold-all";
 
 pub fn working_row_selector(index: usize) -> String {
     format!("{WORKING_ROW_PREFIX}{index}")
@@ -935,6 +938,8 @@ pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> 
         ContextIntent::Expand(ContextDirection::Up) => DIFF_CONTEXT_UP,
         ContextIntent::Expand(ContextDirection::Down) => DIFF_CONTEXT_DOWN,
         ContextIntent::Less => DIFF_CONTEXT_LESS,
+        ContextIntent::Fold => DIFF_CONTEXT_FOLD,
+        ContextIntent::FoldAll => DIFF_CONTEXT_FOLD_ALL,
     };
     format!("{DIFF_CONTEXT_PREFIX}{kind}-{file}-{gap}")
 }
@@ -2072,6 +2077,10 @@ pub const REVIEW_LIST_NEXT_ID: &str = "review-list-next";
 pub const REVIEW_LIST_POSITION_ID: &str = "review-list-position";
 pub const REVIEW_VERDICT_MENU_ID: &str = "review-verdict-menu";
 pub const REVIEW_GROUPS_TOGGLE_ID: &str = "review-groups-toggle";
+pub const REVIEW_GROUP_SCOPE_ID: &str = "review-group-scope";
+pub const REVIEW_TREE_SCOPE_CLEAR_ID: &str = "review-tree-scope-clear";
+const REVIEW_GROUP_NOTES_PREFIX: &str = "review-group-notes-";
+const REVIEW_GROUP_SECTION_PREFIX: &str = "review-group-section-";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
 const REVIEW_GROUP_PREFIX: &str = "review-group-";
 const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
@@ -2187,6 +2196,11 @@ prefixed_id!(review_pending_cancel_id, REVIEW_PENDING_CANCEL_PREFIX, usize);
 prefixed_id!(review_pending_recovery_id, REVIEW_PENDING_RECOVERY_PREFIX, usize);
 prefixed_id!(review_group_id, REVIEW_GROUP_PREFIX, usize);
 prefixed_id!(review_group_file_id, REVIEW_GROUP_FILE_PREFIX, usize);
+prefixed_id!(review_group_notes_id, REVIEW_GROUP_NOTES_PREFIX, usize);
+
+pub fn review_group_section_id(file: usize, section: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_GROUP_SECTION_PREFIX}{file}-{section}"))
+}
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX, usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX, usize);
 prefixed_id!(review_check_log_group_id, REVIEW_CHECK_LOG_GROUP_PREFIX, usize);
@@ -2615,6 +2629,7 @@ pub const CONSTELLATION_CARD_PREFIX: &str = "constellation-card";
 
 pub const CONSTELLATION_DIFF_PREFIX: &str = "constellation-diff";
 pub const CONSTELLATION_TITLE_PREFIX: &str = "constellation-title";
+pub const CONSTELLATION_OPEN_PREFIX: &str = "constellation-open";
 pub const CONSTELLATION_REVIEWED_PREFIX: &str = "constellation-reviewed";
 
 pub const CONSTELLATION_LOCATION_PREFIX: &str = "constellation-location";
@@ -2637,6 +2652,10 @@ pub fn constellation_card_id(index: usize) -> String {
 
 pub fn constellation_line_id(index: usize, line: usize) -> SharedString {
     format!("{CONSTELLATION_DIFF_PREFIX}-{index}-{line}").into()
+}
+
+pub fn constellation_open_id(index: usize) -> SharedString {
+    format!("{CONSTELLATION_OPEN_PREFIX}-{index}").into()
 }
 
 pub fn constellation_reviewed_id(index: usize) -> SharedString {

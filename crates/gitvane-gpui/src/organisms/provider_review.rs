@@ -23,8 +23,9 @@ use crate::element_ids::{
     REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
     REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STACK_LINK_ID,
-    REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR,
-    REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
+    REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR, REVIEW_TREE_TOGGLE_ID,
+    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX,
+    review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
@@ -111,6 +112,10 @@ pub enum ReviewAction {
     ToggleTree,
     ToggleGroups,
     SelectGroup(usize),
+    ToggleGroupFile(String),
+    OpenSection { path: String, line: Option<u32> },
+    ScopeTreeToGroup,
+    ClearTreeScope,
     OpenStackLayer(usize),
     Thread(ThreadIntent),
     SubmitThreadCompose,
@@ -150,6 +155,7 @@ pub struct ReviewWorkspace<'a> {
     pub step_selected: Option<usize>,
     pub step_count: usize,
     pub tree_scroll: &'a ScrollHandle,
+    pub tree_scoped: bool,
     pub marks_available: bool,
     pub notice: Option<SharedString>,
     pub preview_block: Option<&'static str>,
@@ -619,7 +625,11 @@ pub(super) fn pane(width: f32) -> Div {
     surface(SurfaceVariant::Island).flex_none().w(px(width)).min_h_0()
 }
 
-fn tree_header(props: &ReviewWorkspace<'_>, toggle: Stateful<Div>) -> Div {
+fn tree_header(
+    props: &ReviewWorkspace<'_>,
+    toggle: Stateful<Div>,
+    on_action: &ReviewHandler,
+) -> Div {
     div()
         .flex()
         .flex_none()
@@ -638,6 +648,13 @@ fn tree_header(props: &ReviewWorkspace<'_>, toggle: Stateful<Div>) -> Div {
         .child(
             layout::inline(layout::NORMAL)
                 .child(meta_text(copy::review_tree_progress(props.file_count, props.changed_total)))
+                .children(props.tree_scoped.then(|| {
+                    text_action(
+                        REVIEW_TREE_SCOPE_CLEAR_ID,
+                        copy::REVIEW_TREE_SCOPE_CLEAR,
+                        press(action_click(on_action, ReviewAction::ClearTreeScope)),
+                    )
+                }))
                 .child(toggle),
         )
 }
@@ -652,7 +669,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     if props.tree_collapsed {
         return frame.child(untitled_panel_header().child(toggle));
     }
-    frame.child(tree_header(props, toggle)).child(virtual_list(
+    frame.child(tree_header(props, toggle, on_action)).child(virtual_list(
         REVIEW_TREE_LIST_ID,
         props.tree_scroll,
         props.rows.len(),

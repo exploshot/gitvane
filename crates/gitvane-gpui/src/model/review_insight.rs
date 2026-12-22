@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shared_types::stack::{Stack, StackNode};
-use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
+use shared_types::{DiffSide, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
 
 use super::provider_review::ReviewTarget;
 use crate::copy;
@@ -10,11 +10,43 @@ const PERCENT_SCALE: f64 = 100.0;
 const GROUP_VISIBLE_LIMIT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionNote {
+    pub title: String,
+    pub explanation: String,
+    pub line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileNotes {
+    pub explanation: String,
+    pub sections: Vec<SectionNote>,
+}
+
+fn file_notes(file: &ReviewFile) -> FileNotes {
+    let sections = file.section_tree.iter().flat_map(|tree| tree.sections.iter());
+    FileNotes {
+        explanation: file.explanation.clone(),
+        sections: sections
+            .map(|section| SectionNote {
+                title: section.title.clone(),
+                explanation: section.explanation.clone(),
+                line: section
+                    .changed_line_ranges
+                    .iter()
+                    .find(|anchor| anchor.side == DiffSide::New)
+                    .map(|anchor| anchor.line_start),
+            })
+            .collect(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewGroupRow {
     pub order: u32,
     pub title: String,
     pub why: String,
     pub paths: Vec<String>,
+    pub notes: BTreeMap<String, FileNotes>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,6 +61,7 @@ impl ReviewGroups {
             title: page.stack.title.clone(),
             why: page.stack.explanation.clone(),
             paths: page.files.iter().map(|file| file.path.clone()).collect(),
+            notes: page.files.iter().map(|file| (file.path.clone(), file_notes(file))).collect(),
         });
     }
 }
@@ -41,6 +74,7 @@ pub struct ReviewIntent {
     pub groups: Vec<ReviewGroupRow>,
     selected_group: Option<usize>,
     pub all_groups: bool,
+    open_files: BTreeSet<String>,
 }
 
 impl ReviewIntent {
@@ -55,6 +89,7 @@ impl ReviewIntent {
             selected_group: (!groups.is_empty()).then_some(0),
             groups,
             all_groups: false,
+            open_files: BTreeSet::new(),
         }
     }
 
@@ -82,6 +117,20 @@ impl ReviewIntent {
 
     pub fn selected_group(&self) -> Option<usize> {
         self.selected_group
+    }
+
+    pub fn notes(&self, path: &str) -> Option<&FileNotes> {
+        self.groups.get(self.selected_group?)?.notes.get(path)
+    }
+
+    pub fn file_open(&self, path: &str) -> bool {
+        self.open_files.contains(path)
+    }
+
+    pub fn toggle_file(&mut self, path: String) {
+        if !self.open_files.remove(&path) {
+            self.open_files.insert(path);
+        }
     }
 
     pub fn selected_paths(&self) -> impl Iterator<Item = &str> {

@@ -545,6 +545,7 @@ pub struct ProviderReviewModel {
     hotspots: HashMap<String, u32>,
     selected: Option<usize>,
     collapsed: HashSet<String>,
+    scope: Option<HashSet<String>>,
     entries: Vec<FileEntry>,
     tree: FileTree,
     parsed: RecencyCache<String, Arc<DiffFile>>,
@@ -596,6 +597,7 @@ impl ProviderReviewModel {
             hotspots: HashMap::new(),
             selected: None,
             collapsed: HashSet::new(),
+            scope: None,
             entries: Vec::new(),
             tree: FileTree::default(),
             parsed: RecencyCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
@@ -1428,6 +1430,7 @@ impl ProviderReviewModel {
         self.request = Some(detail.request);
         self.row = self.build_pull_request_row();
         self.collapsed = collapsed;
+        self.scope = None;
         self.marks.clear();
         self.hotspots.clear();
         self.entries = entries;
@@ -1506,12 +1509,30 @@ impl ProviderReviewModel {
     pub fn next_unreviewed_file(&self) -> Option<usize> {
         let after = self.selected?;
         self.files.iter().enumerate().skip(after + 1).find_map(|(index, file)| {
-            (self.marks.available() && !self.marks.is_reviewed(&file.path)).then_some(index)
+            let open = self.in_scope(&file.path) && !self.marks.is_reviewed(&file.path);
+            (self.marks.available() && open).then_some(index)
         })
     }
 
     pub fn step_target(&self, delta: isize) -> Option<usize> {
-        self.selected?.checked_add_signed(delta).filter(|index| *index < self.files.len())
+        std::iter::successors(self.selected?.checked_add_signed(delta), |index| {
+            index.checked_add_signed(delta)
+        })
+        .take_while(|index| *index < self.files.len())
+        .find(|index| self.files.get(*index).is_some_and(|file| self.in_scope(&file.path)))
+    }
+
+    fn in_scope(&self, path: &str) -> bool {
+        self.scope.as_ref().is_none_or(|scope| scope.contains(path))
+    }
+
+    pub fn scoped(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    pub fn set_scope(&mut self, scope: Option<HashSet<String>>) -> Result<()> {
+        self.scope = scope;
+        self.rebuild_rows()
     }
 
     pub fn toggle_directory(&mut self, path: &str) -> Result<()> {
@@ -1546,7 +1567,7 @@ impl ProviderReviewModel {
         &self.rows
     }
 
-    fn file_index(&self, path: &str) -> Option<usize> {
+    pub fn file_index(&self, path: &str) -> Option<usize> {
         self.files.iter().position(|file| file.path == path)
     }
 
@@ -1557,10 +1578,27 @@ impl ProviderReviewModel {
         }
     }
 
+    fn scoped_tree(&self) -> Result<Option<FileTree>> {
+        let Some(scope) = &self.scope else {
+            return Ok(None);
+        };
+        let mut tree = FileTree::default();
+        for (index, path) in tree_paths(&self.files)?.iter().enumerate() {
+            if scope.contains(path.as_str()) {
+                tree.extend(std::slice::from_ref(path), index);
+            }
+        }
+        Ok(Some(tree))
+    }
+
     fn rebuild_rows(&mut self) -> Result<()> {
+        let scoped = self.scoped_tree()?;
         self.rows = review_rows(
             &self.files,
-            &self.tree,
+            match &scoped {
+                Some(tree) => tree,
+                None => &self.tree,
+            },
             &self.entries,
             &self.collapsed,
             &self.marks,

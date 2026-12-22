@@ -2258,18 +2258,22 @@ impl RepositoryRuntime {
 
     pub fn preview_report(
         &self,
-        session: (PreviewIdentity, u64),
         source_prefix: String,
         message: String,
         changed: Vec<String>,
-    ) -> RuntimeFuture<Option<PreviewAdapterSnapshot>> {
+    ) -> RuntimeFuture<PreviewAdapterSnapshot> {
+        run_on(&self.handle, preview_host::report(source_prefix, message, changed))
+    }
+
+    pub fn preview_publish(
+        &self,
+        session: (PreviewIdentity, u64),
+        snapshot: PreviewAdapterSnapshot,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<bool> {
         self.preview_operation(
-            |_| None,
-            move |service, _| async move {
-                preview_host::report(service, session, source_prefix, message, changed)
-                    .await
-                    .map(Some)
-            },
+            |_| false,
+            move |service, _| preview_host::publish(service, session, snapshot, changed),
         )
     }
 

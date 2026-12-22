@@ -264,6 +264,7 @@ impl RepositoryView {
                     page.components.reselect();
                 }
                 if refiled {
+                    page.components.refile();
                     page.send_files(&reviewed.changed(side));
                 }
             }
@@ -394,6 +395,7 @@ impl RepositoryView {
             view: None,
             components: PreviewComponents::new(String::new()),
         });
+        self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, None, cx);
         let Some(key) = live else {
             return;
         };
@@ -469,7 +471,7 @@ impl RepositoryView {
         key: &PageKey,
         document: WebViewDocument,
         cx: &mut Context<Self>,
-    ) -> Option<RuntimeFuture<Option<PreviewAdapterSnapshot>>> {
+    ) -> Option<RuntimeFuture<PreviewAdapterSnapshot>> {
         let components = &mut self.preview_pages.current(side, key)?.components;
         components.begin_document(document.number);
         cx.notify();
@@ -483,29 +485,65 @@ impl RepositoryView {
             page.send_files(&changed);
         }
         let prefix = page.components.source_prefix().to_owned();
-        Some(self.runtime.preview_report(key.clone(), prefix, message, changed))
+        Some(self.runtime.preview_report(prefix, message, changed))
     }
 
     fn settle_preview_page(
         &mut self,
         side: PreviewSide,
         key: &PageKey,
-        (document, outcome): (u64, Result<Option<PreviewAdapterSnapshot>>),
+        (document, outcome): (u64, Result<PreviewAdapterSnapshot>),
         cx: &mut Context<Self>,
     ) {
         let Some(page) = self.preview_pages.current(side, key) else {
             return;
         };
-        let failure = page
-            .components
-            .settle(document, outcome)
-            .err()
-            .map(|error| (copy::PREVIEW_COMPONENTS_FAILED, Some(error.to_string())));
-        self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
+        if let Err(error) = page.components.settle(document, outcome) {
+            let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, Some(error.to_string())));
+            self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
+        }
+        self.publish_preview_page(side, key, cx);
         if self.preview_pages.shown == side {
             self.reveal_preview_file(side);
         }
         cx.notify();
+    }
+
+    fn publish_preview_page(&mut self, side: PreviewSide, key: &PageKey, cx: &mut Context<Self>) {
+        let Some(changed) = self.reviewed_files().map(|reviewed| reviewed.changed(side)) else {
+            return;
+        };
+        let Some(snapshot) =
+            self.preview_pages.current(side, key).and_then(|page| page.components.begin_publish())
+        else {
+            return;
+        };
+        let key = key.clone();
+        let publishing = self.runtime.preview_publish(key.clone(), snapshot, changed);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let published = publishing.await;
+            if published.is_ok() {
+                cx.background_executor().timer(theme::PREVIEW_PUBLISH_INTERVAL).await;
+            }
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                let Some(page) = view.preview_pages.current(side, &key) else {
+                    return;
+                };
+                match published {
+                    Ok(_) => {
+                        page.components.end_publish();
+                        view.publish_preview_page(side, &key, cx);
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::PREVIEW_MAPPING_FAILED, &error, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn preview_page_event(

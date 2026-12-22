@@ -100,7 +100,7 @@ fn file_places(
         .limited
         .then(|| muted_text(copy::preview_components_limited(MAX_PREVIEW_ADAPTER_INSTANCES)));
     layout::column(layout::COMPACT)
-        .child(muted_text(file.path.clone()))
+        .child(muted_text(file.path.clone()).min_w_0().truncate())
         .children(file.position.map(|(position, total)| {
             hunk_stepper(
                 HunkStepper {

@@ -73,6 +73,8 @@ pub const PREVIEW_PAGE_OUTDATED: &str = "GitVane can show the preview page on ma
 pub const PREVIEW_COMPONENTS_GROUP: &str = "pull-request-preview-components";
 pub const PREVIEW_COMPONENTS_FAILED: &str =
     "The preview runs, but GitVane could not read the components of its page.";
+pub const PREVIEW_MAPPING_FAILED: &str =
+    "The preview runs, but GitVane could not save which changed files its page shows.";
 pub const PREVIEW_FILE_NEW: &str = "New in this pull request.";
 pub const PREVIEW_FILE_REMOVED: &str = "Removed in this pull request.";
 pub const PREVIEW_FILE_ABSENT: &str = "This file is not on the page shown.";

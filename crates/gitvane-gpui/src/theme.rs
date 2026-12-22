@@ -730,6 +730,7 @@ pub const HSCROLLBAR_MIN_THUMB_PX: f32 = 24.0;
 pub const PROVIDER_REFERENCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 pub const PREVIEW_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 pub const PREVIEW_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+pub const PREVIEW_PUBLISH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 pub const CHECK_LOG_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 pub const CHECK_LOG_BACKOFF_MAX_DOUBLINGS: u32 = 3;
 pub const FEEDBACK_LOG_VIEWPORT_PX: f32 = 128.0;

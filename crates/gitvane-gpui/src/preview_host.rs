@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewIdentity, PreviewSessionOutcome,
-    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewAdapterSnapshot, PreviewIdentity, PreviewSessionOutcome, PreviewStartOutcome,
+    PreviewUnavailable, StartPreviewRequest,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -13,7 +13,7 @@ use workspace_runtime::guest_layers;
 use workspace_runtime::preview::{
     PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
 };
-use workspace_runtime::preview_adapter::{read_report, snapshot_without_instances};
+use workspace_runtime::preview_adapter::read_report;
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -23,6 +23,7 @@ const PREVIEW_SESSION_OPERATION: &str = "preview_session";
 const PREVIEW_CLOSE_OPERATION: &str = "preview_close";
 const PREVIEW_PAGE_OPERATION: &str = "preview_page";
 const PREVIEW_REPORT_OPERATION: &str = "preview_report";
+const PREVIEW_PUBLISH_OPERATION: &str = "preview_publish";
 
 pub struct PreviewHost {
     store: Arc<store::SqlStore>,
@@ -170,20 +171,22 @@ pub async fn page_address(
 }
 
 pub async fn report(
-    service: Arc<PreviewService>,
-    (identity, generation): (PreviewIdentity, u64),
     source_prefix: String,
     message: String,
     changed: Vec<String>,
 ) -> Result<PreviewAdapterSnapshot> {
-    run_blocking(PREVIEW_REPORT_OPERATION, move || {
-        let read = read_report(&message, &source_prefix, &changed);
-        let published = match &read {
-            Ok(snapshot) => snapshot.clone(),
-            Err(_) => snapshot_without_instances(PreviewAdapterStatus::Error),
-        };
-        service.publish_adapter(identity, generation, published, Some(changed))?;
-        read
+    run_blocking(PREVIEW_REPORT_OPERATION, move || read_report(&message, &source_prefix, &changed))
+        .await
+}
+
+pub async fn publish(
+    service: Arc<PreviewService>,
+    (identity, generation): (PreviewIdentity, u64),
+    snapshot: PreviewAdapterSnapshot,
+    changed: Vec<String>,
+) -> Result<bool> {
+    run_blocking(PREVIEW_PUBLISH_OPERATION, move || {
+        service.publish_adapter(identity, generation, snapshot, Some(changed))
     })
     .await
 }

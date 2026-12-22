@@ -1,5 +1,5 @@
 use git2::{Repository, Signature};
-use shared_errors::Error;
+use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
     GuestLiveness, MAX_PREVIEW_ADAPTER_INSTANCES, MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
     PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewAdapterStatus, PreviewCapabilities,
@@ -17,7 +17,7 @@ use workspace_runtime::preview::{
     PreviewClock, PreviewGuest, PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop,
     PreviewLaunchRequest, PreviewPairStart, PreviewService, prepare_preview_workspace,
 };
-use workspace_runtime::preview_adapter::read_report;
+use workspace_runtime::preview_adapter::{existing_source_paths, read_report};
 use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -64,6 +64,29 @@ fn a_page_can_only_name_changed_files_in_a_small_well_formed_report() {
     ] {
         assert!(matches!(read(&forged), Err(Error::Validation { .. })), "{forged}");
     }
+}
+
+#[test]
+fn preview_sources_stay_inside_the_checkout_and_must_exist() {
+    let directory = tempfile::tempdir().expect("directory");
+    let root = directory.path().join("checkout");
+    std::fs::create_dir(&root).expect("checkout");
+    std::fs::write(root.join("App.vue"), "app").expect("source");
+    std::fs::write(directory.path().join("secret.vue"), "secret").expect("outside file");
+    std::os::unix::fs::symlink("../secret.vue", root.join("Link.vue")).expect("link");
+    let read = |path: &str| existing_source_paths(&root, &[path.to_owned()]);
+
+    assert_eq!(read("App.vue").expect("a source in the checkout"), ["App.vue"]);
+    for outside in ["../secret.vue", "Link.vue"] {
+        assert!(matches!(read(outside), Err(Error::Validation { .. })), "{outside}");
+    }
+    assert!(matches!(
+        read("Missing.vue"),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
+    ));
 }
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

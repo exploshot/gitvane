@@ -120,10 +120,10 @@ fn a_file_is_found_only_in_the_document_that_reported_it_and_its_places_wrap_aro
     let mut components = PreviewComponents::new("web/".to_owned());
     components.begin_document(1);
     components.begin_document(2);
-    components.settle(1, Ok(Some(snapshot.clone()))).expect("a late report is dropped");
+    components.settle(1, Ok(snapshot.clone())).expect("a late report is dropped");
     assert_eq!(components.reveal(path), None);
 
-    components.settle(2, Ok(Some(snapshot))).expect("the current report counts");
+    components.settle(2, Ok(snapshot.clone())).expect("the current report counts");
     assert_eq!(components.reveal(path).as_deref(), Some("4"));
     assert_eq!(components.reveal(path), None);
     assert_eq!(components.step(path, PreviewStep::Previous).as_deref(), Some("9"));
@@ -131,6 +131,16 @@ fn a_file_is_found_only_in_the_document_that_reported_it_and_its_places_wrap_aro
     let file = changed(DiffFileStatus::Modified, path, None);
     let view = components.view(&file, PreviewSide::Head).expect("the file has a view");
     assert_eq!(view.position, Some((1, 2)));
+
+    assert_eq!(components.begin_publish().as_ref(), Some(&snapshot));
+    components.end_publish();
+    assert_eq!(components.begin_publish(), None);
+    let forged = || read_report("{}", "web/", &[path.to_owned()]);
+    components.settle(2, forged()).expect_err("the first bad report is a failure");
+    components.begin_document(3);
+    components.settle(3, forged()).expect("later reports are ignored");
+    components.settle(3, Ok(snapshot)).expect("later reports are ignored");
+    assert_eq!(components.step(path, PreviewStep::Next), None);
 }
 
 #[test]

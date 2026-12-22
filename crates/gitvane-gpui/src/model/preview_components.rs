@@ -4,10 +4,12 @@ use shared_types::preview::{
     MAX_PREVIEW_ADAPTER_INSTANCES, PreviewAdapterSnapshot, PreviewAdapterStatus,
 };
 use shared_types::provider::ProviderChangedFile;
+use workspace_runtime::preview_adapter::snapshot_without_instances;
 use workspace_runtime::preview_mapping::renders;
 
 use super::pull_request_preview::PreviewSide;
 use crate::copy;
+use crate::messages::escape_control;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewStep {
@@ -69,6 +71,8 @@ pub struct PreviewComponents {
     report: PageReport,
     position: usize,
     unseen: bool,
+    published: Option<PreviewAdapterSnapshot>,
+    publishing: bool,
 }
 
 impl PreviewComponents {
@@ -80,6 +84,8 @@ impl PreviewComponents {
             report: PageReport::Waiting,
             position: 0,
             unseen: true,
+            published: None,
+            publishing: false,
         }
     }
 
@@ -91,8 +97,10 @@ impl PreviewComponents {
         if self.document != document {
             self.document = document;
             self.greeted = false;
-            self.report = PageReport::Waiting;
             self.position = 0;
+            if !self.ended() {
+                self.report = PageReport::Waiting;
+            }
         }
     }
 
@@ -104,21 +112,35 @@ impl PreviewComponents {
         matches!(self.report, PageReport::Failed)
     }
 
-    pub fn settle(
-        &mut self,
-        document: u64,
-        outcome: Result<Option<PreviewAdapterSnapshot>>,
-    ) -> Result<()> {
-        let current = self.document == document;
-        let read = outcome.inspect_err(|_| {
-            if current {
-                self.report = PageReport::Failed;
-            }
-        })?;
-        if let Some(snapshot) = read.filter(|_| current) {
-            self.report = PageReport::Read(snapshot);
+    pub fn settle(&mut self, document: u64, outcome: Result<PreviewAdapterSnapshot>) -> Result<()> {
+        if self.document != document || self.ended() {
+            return Ok(());
         }
+        let snapshot = outcome.inspect_err(|_| self.report = PageReport::Failed)?;
+        self.report = PageReport::Read(snapshot);
         Ok(())
+    }
+
+    pub fn begin_publish(&mut self) -> Option<PreviewAdapterSnapshot> {
+        let latest = match &self.report {
+            PageReport::Waiting => return None,
+            PageReport::Read(snapshot) => snapshot.clone(),
+            PageReport::Failed => snapshot_without_instances(PreviewAdapterStatus::Error),
+        };
+        if self.publishing || self.published.as_ref() == Some(&latest) {
+            return None;
+        }
+        self.publishing = true;
+        self.published = Some(latest.clone());
+        Some(latest)
+    }
+
+    pub fn end_publish(&mut self) {
+        self.publishing = false;
+    }
+
+    pub fn refile(&mut self) {
+        self.published = None;
     }
 
     pub fn reselect(&mut self) {
@@ -165,7 +187,7 @@ impl PreviewComponents {
         };
         let Some(path) = file.on(side) else {
             return Some(PreviewFileView {
-                path: file.on(other)?.to_owned(),
+                path: escape_control(file.on(other)?),
                 line: Some(missing),
                 limited: false,
                 position: None,
@@ -192,6 +214,6 @@ impl PreviewComponents {
             }
             PageReport::Waiting | PageReport::Failed => (None, false),
         };
-        Some(PreviewFileView { path: path.to_owned(), line, limited, position })
+        Some(PreviewFileView { path: escape_control(path), line, limited, position })
     }
 }

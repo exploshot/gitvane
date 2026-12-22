@@ -19,7 +19,7 @@ use agents::microvm::overlay::{
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKind};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
+use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt, WorktreeId};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -613,8 +613,9 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     assert!(identity.is_empty());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
+        let run_id = AgentRunId::generate().expect("run id");
         let mut description = SessionDescription::new(
-            AgentRunId::generate().expect("run id"),
+            run_id,
             IsolationClass::MicroVm,
             if cfg!(target_arch = "aarch64") {
                 GuestArchitecture::Aarch64
@@ -641,7 +642,10 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
             })
             .to_string(),
             scratch_path: scratch.to_str().expect("scratch path").to_owned(),
-            worktree_identity: "guest-filesystem-fixture".to_owned(),
+            worktree_identity: format!(
+                "gitvane-agent-{run_id}-{}",
+                WorktreeId::generate().expect("worktree id")
+            ),
             created_at_ms: 0,
             updated_at_ms: 0,
             oauth_revoked_at_ms: None,

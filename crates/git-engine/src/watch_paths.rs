@@ -9,6 +9,8 @@ use crate::repository::{git_err, open_repository};
 
 const LOCK_SUFFIX: &str = ".lock";
 const INDEX_LOCK_FILE_NAME: &str = "index.lock";
+const INDEX_ENTRY: &str = "index";
+const GIT_ENTRY: &str = ".git";
 const WORKTREE_METADATA_DIRECTORY: &str = "worktrees";
 const STATUS_REFRESH_FILE_NAME: &str = "gitvane-status-refresh";
 const LEASE_FILE_PREFIX: &str = "gitvane-lease";
@@ -29,28 +31,69 @@ pub fn repository_watch_paths(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
     Ok(roots.into_iter().collect())
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepositoryWatchImpact {
+    pub repository: bool,
+    pub current: bool,
+    pub checkouts: BTreeSet<PathBuf>,
+}
+
+impl RepositoryWatchImpact {
+    pub fn everything() -> Self {
+        Self { repository: true, ..Self::default() }
+    }
+
+    pub fn is_none(&self) -> bool {
+        !self.repository && self.checkouts.is_empty()
+    }
+
+    pub fn touches_checkout(&self) -> bool {
+        self.repository || self.current
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.repository |= other.repository;
+        self.current |= other.current;
+        self.checkouts.extend(other.checkouts);
+    }
+}
+
 struct WatchedWorktree {
     root: PathBuf,
+    git_dir: PathBuf,
+    current: bool,
     repository: Repository,
 }
 
 impl WatchedWorktree {
-    fn affects_repository(&self, path: &Path) -> Result<bool, Error> {
+    fn impact(&self, path: &Path) -> Result<RepositoryWatchImpact, Error> {
         let relative = path
             .strip_prefix(&self.root)
             .map_err(|_| invalid("watch event escaped its worktree"))?;
+        if relative.as_os_str().is_empty() || relative == Path::new(GIT_ENTRY) {
+            return Ok(RepositoryWatchImpact::everything());
+        }
         match self.is_unignored_or_indexed(relative) {
-            Err(Error::Git { .. }) => Ok(true),
-            outcome => outcome,
+            Ok(false) => Ok(RepositoryWatchImpact::default()),
+            Ok(true) => Ok(self.touched()),
+            Err(Error::Git { .. }) => Ok(RepositoryWatchImpact::everything()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn touched(&self) -> RepositoryWatchImpact {
+        RepositoryWatchImpact {
+            repository: false,
+            current: self.current,
+            checkouts: BTreeSet::from([self.root.clone()]),
         }
     }
 
     fn is_unignored_or_indexed(&self, relative: &Path) -> Result<bool, Error> {
-        if relative.as_os_str().is_empty()
-            || !self
-                .repository
-                .status_should_ignore(relative)
-                .map_err(|error| git_err(OPERATION, error))?
+        if !self
+            .repository
+            .status_should_ignore(relative)
+            .map_err(|error| git_err(OPERATION, error))?
         {
             return Ok(true);
         }
@@ -86,18 +129,21 @@ impl RepositoryWatchRelevance {
     }
 
     pub fn affects_repository(&self, paths: &[PathBuf]) -> Result<bool, Error> {
-        if paths.is_empty() {
-            return Ok(true);
-        }
-        for path in paths {
-            if self.path_affects_repository(path)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        self.impact(paths).map(|impact| !impact.is_none())
     }
 
-    fn path_affects_repository(&self, path: &Path) -> Result<bool, Error> {
+    pub fn impact(&self, paths: &[PathBuf]) -> Result<RepositoryWatchImpact, Error> {
+        if paths.is_empty() {
+            return Ok(RepositoryWatchImpact::everything());
+        }
+        let mut impact = RepositoryWatchImpact::default();
+        for path in paths {
+            impact.merge(self.path_impact(path)?);
+        }
+        Ok(impact)
+    }
+
+    fn path_impact(&self, path: &Path) -> Result<RepositoryWatchImpact, Error> {
         let git_dir = self
             .git_dirs
             .iter()
@@ -112,19 +158,33 @@ impl RepositoryWatchRelevance {
             (Some(directory), Some(worktree))
                 if worktree.root.components().count() > directory.components().count() =>
             {
-                worktree.affects_repository(path)
+                worktree.impact(path)
             }
-            (Some(directory), _) => path
-                .strip_prefix(directory)
-                .map(|relative| {
-                    !is_read_artifact(relative)
-                        && (is_git_state_path(relative)
-                            || (self.unknown_metadata_relevant && !is_bulk_git_store(relative)))
-                })
-                .map_err(|_| invalid("watch event escaped its git directory")),
-            (None, Some(worktree)) => worktree.affects_repository(path),
-            (None, None) => Ok(true),
+            (Some(directory), _) => self.metadata_impact(directory, path),
+            (None, Some(worktree)) => worktree.impact(path),
+            (None, None) => Ok(RepositoryWatchImpact::everything()),
         }
+    }
+
+    fn metadata_impact(
+        &self,
+        directory: &Path,
+        path: &Path,
+    ) -> Result<RepositoryWatchImpact, Error> {
+        let relative = path
+            .strip_prefix(directory)
+            .map_err(|_| invalid("watch event escaped its git directory"))?;
+        let relevant = !is_read_artifact(relative)
+            && (is_git_state_path(relative)
+                || (self.unknown_metadata_relevant && !is_bulk_git_store(relative)));
+        if !relevant {
+            return Ok(RepositoryWatchImpact::default());
+        }
+        let staged = self
+            .worktrees
+            .iter()
+            .find(|worktree| relative == Path::new(INDEX_ENTRY) && worktree.git_dir == directory);
+        Ok(staged.map_or_else(RepositoryWatchImpact::everything, WatchedWorktree::touched))
     }
 }
 
@@ -168,8 +228,9 @@ pub fn repository_watch_relevance(repo_path: &str) -> Result<RepositoryWatchRele
         }
         let repository = open_repository(&worktree.path)?;
         let root = Path::new(&worktree.path).canonicalize().map_err(io_error)?;
-        git_dirs.push(repository.path().canonicalize().map_err(io_error)?);
-        worktrees.push(WatchedWorktree { root, repository });
+        let git_dir = repository.path().canonicalize().map_err(io_error)?;
+        git_dirs.push(git_dir.clone());
+        worktrees.push(WatchedWorktree { root, git_dir, current: worktree.is_current, repository });
     }
     Ok(RepositoryWatchRelevance { git_dirs, worktrees, unknown_metadata_relevant: false })
 }

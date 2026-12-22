@@ -97,7 +97,7 @@ fn watched_generation(root: &Path) -> Result<Option<u64>> {
 }
 
 fn cache_key(path: &str) -> Result<Option<String>> {
-    match git_engine::get_repository_change_token(path) {
+    match git_engine::get_checkout_change_token(path) {
         Ok(token) => Ok(Some(token)),
         Err(error @ Error::RepositoryPathUnavailable { .. }) => Err(error),
         Err(error) => {

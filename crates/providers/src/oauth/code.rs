@@ -7,7 +7,6 @@ use super::config::{
     GITHUB_CALLBACK_PATH, GITLAB_AUTHORIZE_URL, GITLAB_CALLBACK_PATH, GITLAB_REDIRECT_URI,
     GITLAB_TOKEN_URL, OAUTH_CALLBACK_HOST, OAUTH_CALLBACK_SCHEME,
 };
-use super::device::sanitized;
 use super::form::{endpoint, post_form};
 use super::grant::{GrantedToken, provider_error_code, sanitized};
 use super::pkce::{CHALLENGE_METHOD, PkcePair};

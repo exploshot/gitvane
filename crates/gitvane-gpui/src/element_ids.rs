@@ -2121,6 +2121,7 @@ pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
 pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
 pub const REVIEW_STACK_CLOSE_ID: &str = "review-stack-close";
 pub const REVIEW_STACK_CHOICE_ID: &str = "review-stack-choice";
+pub const REVIEW_OPEN_RUN_ID: &str = "review-open-run";
 pub const REVIEW_STACK_LINK_ID: &str = "review-stack-link";
 pub const REVIEW_LIST_PREVIOUS_ID: &str = "review-list-previous";
 pub const REVIEW_LIST_NEXT_ID: &str = "review-list-next";
@@ -2132,6 +2133,7 @@ pub const REVIEW_TREE_SCOPE_CLEAR_ID: &str = "review-tree-scope-clear";
 const REVIEW_GROUP_NOTES_PREFIX: &str = "review-group-notes-";
 const REVIEW_GROUP_SECTION_PREFIX: &str = "review-group-section-";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
+const REVIEW_RUN_PREFIX: &str = "review-run-";
 const REVIEW_GROUP_PREFIX: &str = "review-group-";
 const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
@@ -2252,6 +2254,7 @@ pub fn review_group_section_id(file: usize, section: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_GROUP_SECTION_PREFIX}{file}-{section}"))
 }
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX, usize);
+prefixed_id!(review_run_id, REVIEW_RUN_PREFIX, usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX, usize);
 prefixed_id!(review_check_log_group_id, REVIEW_CHECK_LOG_GROUP_PREFIX, usize);
 prefixed_id!(review_check_id, REVIEW_CHECK_PREFIX, usize);

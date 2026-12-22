@@ -13,8 +13,8 @@ use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishOutcome,
-    AuthorPublishRefusal, MULTIPLAN_AUTHOR_PREFIX, author_artifact, prepare_author_worktree,
-    publish_author_artifact, publish_author_run,
+    AuthorPublishRefusal, MULTIPLAN_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX, author_artifact,
+    authored_pull_request, prepare_author_worktree, publish_author_artifact, publish_author_run,
 };
 
 const REPOSITORY: &str = "/repository";
@@ -134,6 +134,19 @@ fn identity() -> AgentWorktreeIdentity {
         canonical_path: WORKTREE.into(),
         admin_identity: "agent-admin".to_owned(),
     }
+}
+
+#[test]
+fn an_author_run_names_the_pull_request_it_wrote() {
+    let new = record(format!("author:{BASE}:Title"), RunState::Completed);
+    let revision =
+        record(format!("{REVISION_AUTHOR_PREFIX}{ID}:{REVISION}:{BASE}"), RunState::Running);
+
+    assert_eq!(
+        authored_pull_request(&new).expect("new task"),
+        Some(format!("local-{}", new.run.run_id))
+    );
+    assert_eq!(authored_pull_request(&revision).expect("revision task"), Some(ID.to_owned()));
 }
 
 #[test]

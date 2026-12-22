@@ -136,6 +136,7 @@ mod review_drafts;
 mod review_insight;
 mod review_marks;
 mod review_panes;
+mod review_runs;
 mod reviewer_suggestions;
 mod revised;
 mod revision_browser;
@@ -557,6 +558,7 @@ pub use review_insight::{
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
 pub use review_panes::ReviewPanes;
+pub use review_runs::{ReviewRunEntry, ReviewRuns, ReviewRunsIntent};
 pub use reviewer_suggestions::{
     REVIEWER_QUERY_MIN_CHARS, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
     rank_reviewer_suggestions,

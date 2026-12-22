@@ -9,10 +9,11 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    TooltipExt, action_click, badge, button, count_pill, highlight_card, icon, icon_badge,
-    icon_button, measured_list, meta_text, muted_text, order_circle, press, press_if, pressable,
-    resize_list, section_title, side_card, surface, text_action, toned_bar, underline_tab,
+    ActionHandler, BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion,
+    SurfaceVariant, TooltipExt, action_click, badge, button, count_pill, highlight_card, icon,
+    icon_badge, icon_button, measured_list, meta_text, muted_text, order_circle, press, press_if,
+    pressable, resize_list, section_title, side_card, surface, text_action, toned_bar,
+    underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -35,13 +36,14 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
-    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
-    ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
+    ReviewGroupRow, ReviewIntent, ReviewRuns, ReviewRunsIntent, ReviewSideTab, ReviewStackLayer,
+    ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadUi,
+    grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, ThreadIntent, changed_file_row,
-    dismissable_overlay, draft_editor, empty_state, icon_empty_state, ownership_section,
-    plain_comment_body, section_caption, thread_header,
+    dismissable_overlay, draft_editor, empty_state, icon_empty_state, open_run_control,
+    ownership_section, plain_comment_body, section_caption, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{ci_insights_content, danger_tint_panel};
@@ -86,6 +88,7 @@ pub struct ReviewSide<'a> {
     pub selected_file: Option<usize>,
     pub analysis_state: &'a AnalysisState,
     pub ownership: &'a OwnershipRows,
+    pub runs: &'a ReviewRuns,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -988,8 +991,15 @@ pub fn review_side_pane(
             scroller().child(analysis_body(props, on_action)).into_any_element()
         }
     };
+    let on_runs: ActionHandler<ReviewRunsIntent> = {
+        let handler = on_action.clone();
+        Rc::new(move |intent, cx| handler(ReviewAction::Runs(intent), cx))
+    };
+    let open_run = open_run_control(props.runs, &on_runs)
+        .map(|control| div().flex().flex_none().justify_end().px_3().py_1().child(control));
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
+        .children(open_run)
         .child(tab_bar(props, on_action))
         .child(content)
         .children((props.tab == ReviewSideTab::Pending).then(|| pending_footer(props, on_action)))

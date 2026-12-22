@@ -19,9 +19,10 @@ use gpui::{
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
-    BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
-    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
-    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
+    AgentRunId, BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope,
+    DiffTarget, GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
+    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -238,6 +239,7 @@ pub enum RepositoryEvent {
     OpenAccountSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
+    OpenAgentRun(AgentRunId),
     RunAgentOnWorktree(TaskBase),
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,

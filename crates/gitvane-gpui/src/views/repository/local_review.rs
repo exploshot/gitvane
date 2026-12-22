@@ -6,8 +6,9 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};
+use workspace_runtime::agent_author::PullRequestRef;
 
-use super::{DiffSlot, RepositoryState, RepositoryView};
+use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::split_gutter;
 use crate::copy;
 use crate::element_ids::{
@@ -100,6 +101,7 @@ impl RepositoryView {
                     Ok(snapshot) => {
                         if view.local_review.apply(generation, snapshot) {
                             view.load_local_review_diff(cx);
+                            view.load_local_review_runs(cx);
                         }
                     }
                     Err(error) => {
@@ -111,6 +113,38 @@ impl RepositoryView {
                 cx.notify();
             },
         );
+    }
+
+    fn load_local_review_runs(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.local_review.id().map(str::to_owned) else {
+            return;
+        };
+        let loading = self.runtime.pull_request_runs(
+            self.path.clone(),
+            PullRequestRef::Local(id.clone()),
+            self.local_review.runs_mut().stamp(),
+        );
+        self.spawn_loading(copy::JOB_LOADING_REVIEW_RUNS, loading, cx, move |view, outcome, cx| {
+            if view.local_review.id() != Some(id.as_str()) {
+                return;
+            }
+            match outcome {
+                Ok(None) => {}
+                Ok(Some(found)) => {
+                    if let Some(count) = view.local_review.runs_mut().settle(found) {
+                        view.messages.update(cx, |messages, cx| {
+                            let text = copy::review_runs_unreadable(count);
+                            messages.push_severity(MessageSeverity::Warning, text, None, None, cx)
+                        });
+                    }
+                }
+                Err(error) => {
+                    view.local_review.runs_mut().clear();
+                    view.report_operation_error(copy::REVIEW_RUNS_LOAD_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn local_review_action(
@@ -129,6 +163,11 @@ impl RepositoryView {
             LocalReviewAction::RunChecks => self.run_local_checks(cx),
             LocalReviewAction::Ask(choice) => self.local_review.ask(choice),
             LocalReviewAction::CancelMerge => self.local_review.cancel_ask(),
+            LocalReviewAction::Runs(intent) => {
+                if let Some(run) = self.local_review.runs_mut().apply(intent) {
+                    cx.emit(RepositoryEvent::OpenAgentRun(run));
+                }
+            }
             LocalReviewAction::ConfirmMerge => {
                 if let Some(choice) = self.local_review.take_ask() {
                     self.merge_local_review(choice, cx);

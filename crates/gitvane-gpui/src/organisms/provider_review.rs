@@ -29,7 +29,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
-    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
+    ReviewHeader, ReviewMode, ReviewRow, ReviewRunsIntent, ReviewSideTab, ReviewStackLayer,
+    ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, IssueOpen, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
@@ -43,6 +44,7 @@ use shared_types::provider::ProviderReviewAction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewAction {
+    Runs(ReviewRunsIntent),
     Back,
     Refresh,
     OpenProvider,

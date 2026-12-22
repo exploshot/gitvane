@@ -127,6 +127,19 @@ pub const JOB_RESOLVING_PREVIEW_TAB: &str = "Finding the repository tab";
 pub const JOB_LOADING_REVIEW_COMMENTS: &str = "Loading pull request comments";
 pub const JOB_LOADING_REVIEW_REPOSITORY: &str = "Finding the linked repository";
 pub const JOB_LOADING_REVIEW_STACK: &str = "Loading the review stack";
+pub const REVIEW_OPEN_RUN: &str = "Open run";
+pub const JOB_LOADING_REVIEW_RUNS: &str = "Finding the agent runs of this pull request";
+pub const REVIEW_RUNS_LOAD_FAILED: &str = "Could not find the agent runs of this pull request";
+pub const REVIEW_RUN_OPEN_FAILED: &str = "Could not open the agent run";
+pub const REVIEW_RUN_REPOSITORY_CLOSED: &str = "Open the repository of this run first";
+
+pub fn review_runs_unreadable(count: usize) -> String {
+    format!("Agent runs that could not be read and are not offered: {count}")
+}
+
+pub fn review_run_label(title: &str, state: &str) -> String {
+    format!("{title} \u{b7} {state}")
+}
 
 pub fn review_thread_location(path: &str, line: Option<u64>) -> String {
     match line {

@@ -60,7 +60,7 @@ fn quota() -> ScratchQuota {
 
 fn temp() -> tempfile::TempDir {
     let parent = std::env::temp_dir().canonicalize().expect("canonical temp parent");
-    tempfile::tempdir_in(parent).expect("temp")
+    tempfile::Builder::new().prefix("gitvane-preview-").tempdir_in(parent).expect("temp")
 }
 
 fn root_entries(path: &Path) -> BTreeSet<PathBuf> {

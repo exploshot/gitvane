@@ -140,7 +140,12 @@ fn timeout_crash_malformed_oversized_and_stale_response_decline() {
         let executable = directory.path().join("gitvane");
         fs::write(&executable, b"executable location").unwrap();
         let helper = directory.path().join("gitvane-structural-helper");
-        fs::copy(program, &helper).unwrap();
+        fs::copy(&program, &helper).unwrap();
+        fs::copy(
+            script_fixture::body_path(Path::new(&program)),
+            script_fixture::body_path(&helper),
+        )
+        .unwrap();
         configure_helper_executable(executable).unwrap();
         let actual = resolve_structurally(&blobs()).unwrap();
         assert_eq!(format!("{actual:?}"), std::env::var(EXPECTED_ENV).unwrap());

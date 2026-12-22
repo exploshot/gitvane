@@ -176,10 +176,10 @@ fn clone_process_spawns_an_argument_vector_with_a_scrubbed_environment() {
     }
     let inherited_manifest = std::env::var(MANIFEST_ENV).unwrap();
     assert!(!inherited_manifest.is_empty());
-    let path = std::env::var("PATH").unwrap();
-    let home = std::env::var("HOME").unwrap();
 
     let fixture = Fixture::new("success");
+    let path = std::env::var("PATH").unwrap();
+    let home = std::env::var("HOME").unwrap();
     fixture.process().run(|_update| {}).unwrap();
 
     let arguments = fixture.arguments();

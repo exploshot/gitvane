@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use serde::{Deserialize, Serialize};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, LEASE_LEDGER, Record, RecordKey, RecordVersion, WriteSet,
@@ -85,7 +85,8 @@ impl LeaseLedger {
 }
 
 pub struct LeaseLedgerStore {
-    engine: Engine,
+    path: PathBuf,
+    engine: Mutex<Option<Arc<Engine>>>,
 }
 
 impl LeaseLedgerStore {
@@ -98,13 +99,38 @@ impl LeaseLedgerStore {
         if let Some(ledger) = open.get(&path).and_then(Weak::upgrade) {
             return Ok(ledger);
         }
-        let ledger = Arc::new(Self { engine: Engine::open(&path, DEFAULT_COMMIT_LIMITS)? });
+        let ledger = Arc::new(Self { path: path.clone(), engine: Mutex::new(None) });
+        ledger.engine()?;
         open.insert(path, Arc::downgrade(&ledger));
         Ok(ledger)
     }
 
+    fn slot(&self) -> Result<MutexGuard<'_, Option<Arc<Engine>>>> {
+        self.engine
+            .lock()
+            .map_err(|error| store_failure("open", LEDGER_SUBJECT, &error.to_string()))
+    }
+
+    fn engine(&self) -> Result<Arc<Engine>> {
+        let mut slot = self.slot()?;
+        if let Some(engine) = slot.as_ref() {
+            return Ok(Arc::clone(engine));
+        }
+        let engine = Arc::new(Engine::open(&self.path, DEFAULT_COMMIT_LIMITS)?);
+        *slot = Some(Arc::clone(&engine));
+        Ok(engine)
+    }
+
+    fn discard(&self, failed: &Arc<Engine>) -> Result<()> {
+        let mut slot = self.slot()?;
+        if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, failed)) {
+            *slot = None;
+        }
+        Ok(())
+    }
+
     pub fn read(&self) -> Result<Record<LeaseLedger>> {
-        match self.engine.snapshot()?.get(&LEASE_LEDGER, &RecordKey::new())? {
+        match self.engine()?.snapshot()?.get(&LEASE_LEDGER, &RecordKey::new())? {
             Some(record) => Ok(record),
             None => Ok(Record { version: RecordVersion::ABSENT, value: LeaseLedger::GENESIS }),
         }
@@ -113,6 +139,11 @@ impl LeaseLedgerStore {
     pub fn write(&self, expected: RecordVersion, ledger: &LeaseLedger) -> Result<RecordVersion> {
         let mut set = WriteSet::new();
         set.put_if(&LEASE_LEDGER, &RecordKey::new(), expected, ledger)?;
-        self.engine.submit(set)?.wait()
+        let engine = self.engine()?;
+        let written = engine.submit(set)?.wait();
+        if !matches!(&written, Ok(_) | Err(Error::StoreWriteConflict { .. })) {
+            self.discard(&engine)?;
+        }
+        written
     }
 }

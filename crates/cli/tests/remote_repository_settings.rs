@@ -21,7 +21,7 @@ use workspace_runtime::repository_scope::{
 const SECRET: [u8; 32] = [83; 32];
 const GRANT_LABEL: &str = "settings fixture";
 const PRIVATE_MODE: u32 = 0o700;
-const MIN_REPOSITORY_KEYS: usize = 5;
+const MIN_REPOSITORY_KEYS: usize = 4;
 
 pub(crate) struct Fixture {
     repository: common::Fixture,

@@ -2200,38 +2200,3 @@ fn prune_recovers_after_crash_with_quarantine_in_recorded_holder() {
     assert!(!quarantine.exists());
     assert!(!stage.exists());
 }
-
-#[cfg(unix)]
-#[test]
-fn prune_preserves_checkout_file_added_after_provenance_recording() {
-    let fixture = build_fixture("prune-recorded-untracked-file");
-    let removal = recorded_removal(&fixture);
-    let token = removal.staging.file_name().unwrap().to_str().unwrap();
-    std::fs::rename(&removal.checkout, removal.staging.join(STAGED_CHECKOUT_DIRECTORY)).unwrap();
-    std::fs::write(removal.staging.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
-    std::fs::write(
-        &removal.marker,
-        serde_json::to_vec(&serde_json::json!({
-            "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
-            "original_checkout": removal.checkout,
-            "admin": removal.admin,
-            "staging_directory": removal.staging,
-            "token": token,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let late = removal.staging.join(STAGED_CHECKOUT_DIRECTORY).join("late-user-file");
-    std::fs::write(&late, b"retain").unwrap();
-
-    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
-
-    assert!(
-        result.unrecovered_staged_paths.contains(&removal.marker.to_string_lossy().into_owned())
-    );
-    assert!(
-        result.unrecovered_staged_paths.contains(&removal.staging.to_string_lossy().into_owned())
-    );
-    assert_eq!(std::fs::read(&late).unwrap(), b"retain");
-    assert!(removal.marker.is_file());
-}

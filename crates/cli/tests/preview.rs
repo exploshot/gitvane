@@ -583,7 +583,8 @@ fn preview_compare_preserves_foreign_sessions_when_capacity_is_full() {
     }
     let share = record_foreign_running_session(&sql, &after, data.path(), OTHER_VM_SESSION_ID);
     let mut unrelated = before.clone();
-    unrelated.pull_request_id = "other-pull-request".to_owned();
+    unrelated.pull_request_id =
+        store::RecordId::generate().expect("unrelated pull request id").as_str().to_owned();
     let unrelated_data = data.path().join("unrelated");
     std::fs::create_dir(&unrelated_data).expect("unrelated directory");
     let unrelated_share =

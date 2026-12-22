@@ -18,21 +18,15 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
-    StoredDeployment, StoredProviderKind,
-};
+use store::{ProviderRepositoryRecord, RecordId};
 use workspace_runtime::pull_request_sync_coordinator::DeltaSourceFactory;
 
-const API_ORIGIN: &str = "https://gitlab.com/api/v4";
-const WEB_ORIGIN: &str = "https://gitlab.com";
-const CANONICAL_ORIGIN: &str = "https://gitlab.com:443";
-const HOST: &str = "gitlab.com";
+const API_ORIGIN: &str = "https://gitlab.com:443/api/v4";
+const WEB_ORIGIN: &str = "https://gitlab.com:443";
 const ACCOUNT_ID: &str = "1";
 const REMOTE_REPOSITORY_ID: &str = "42";
 const FULL_PATH: &str = "group/project";
 const LOGIN: &str = "viewer";
-const CREDENTIAL: &str = "keychain:gitlab.com/1";
 const ETAG: &str = "\"discussions-v1\"";
 const ETAG_HEADER: &str = "etag";
 const DATE_HEADER: &str = "date";
@@ -90,19 +84,14 @@ fn discussions_reply() -> TransportResult {
 
 async fn seeded_store(
     directory: &tempfile::TempDir,
+    profile: &ProviderProfile,
 ) -> (Arc<store::SqlStore>, PullRequestSnapshotKey) {
     let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
-    let account = ProviderAccountRecord {
-        id: RecordId::generate().unwrap(),
-        provider_kind: StoredProviderKind::GitLab,
-        deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse(HOST).unwrap(),
-        origin: CANONICAL_ORIGIN.to_owned(),
-        remote_account_id: ACCOUNT_ID.to_owned(),
-        credential_reference: CredentialReference::parse(CREDENTIAL).unwrap(),
-        login: Some(LOGIN.to_owned()),
-    };
-    sql.upsert_provider_account(account.clone()).await.unwrap();
+    let scope = gitvane_core::provider_commands::profile_scope(profile).expect("profile scope");
+    let registration =
+        gitvane_core::provider_adapter::account_registration(&scope, &profile.account)
+            .expect("account registration");
+    let account = sql.register_provider_account(registration).await.expect("account stored");
     let repository = ProviderRepositoryRecord {
         id: RecordId::generate().unwrap(),
         provider_account_id: account.id,
@@ -121,7 +110,6 @@ async fn seeded_store(
 #[tokio::test]
 async fn a_rejected_thread_mirror_retains_comments_without_a_validator() {
     let directory = tempfile::tempdir().unwrap();
-    let (sql, key) = seeded_store(&directory).await;
     let transport =
         Arc::new(ScriptedTransport { replies: Mutex::new(VecDeque::from([discussions_reply()])) });
     let profile = ProviderProfile {
@@ -140,6 +128,7 @@ async fn a_rejected_thread_mirror_retains_comments_without_a_validator() {
         trusted_root_pem: None,
         oauth: None,
     };
+    let (sql, key) = seeded_store(&directory, &profile).await;
     let provider = provider_service_support::restored(
         Arc::clone(&sql),
         &profile,

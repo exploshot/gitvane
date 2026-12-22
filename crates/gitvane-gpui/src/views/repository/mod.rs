@@ -1374,9 +1374,12 @@ impl RepositoryView {
     }
 
     fn restore_scroll(&mut self) {
-        let Some(anchor) = self.scroll_anchor.take() else {
-            return;
-        };
+        if let Some(anchor) = self.scroll_anchor.take() {
+            self.shift_to_anchor(&anchor);
+        }
+    }
+
+    fn shift_to_anchor(&mut self, anchor: &ScrollAnchor) {
         let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
         };
@@ -3057,7 +3060,7 @@ impl RepositoryView {
             WorkingEffect::Unavailable => self.dismiss_worktree_messages(&[path_text], cx),
             WorkingEffect::Stale => return,
         }
-        self.sync_graph_worktrees();
+        self.sync_graph_worktrees_preserving_scroll();
         cx.notify();
     }
 
@@ -3102,6 +3105,14 @@ impl RepositoryView {
 
     fn sync_graph_worktrees(&mut self) {
         self.graph.set_wip(self.graph_worktrees());
+    }
+
+    fn sync_graph_worktrees_preserving_scroll(&mut self) {
+        let anchor = self.first_visible_anchor();
+        self.sync_graph_worktrees();
+        if let Some(anchor) = anchor {
+            self.shift_to_anchor(&anchor);
+        }
     }
 
     fn report_unavailable_worktrees(&mut self, rows: &[WorktreeRowView], cx: &mut Context<Self>) {

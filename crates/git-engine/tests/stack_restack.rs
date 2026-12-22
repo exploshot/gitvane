@@ -3898,6 +3898,7 @@ fn source_conflict_scenario_with_policy(
 
 #[test]
 fn enabled_structural_policy_resolves_restack_and_carries_drop_records() {
+    common::configure_real_structural_helper();
     const CASE_DIRECTORY: &str = "rs_adjacent_functions";
     const SOURCE_PATH: &str = "module.rs";
     let directory =
@@ -4049,6 +4050,7 @@ fn aborting_a_paused_restack_discards_its_drops() {
 
 #[test]
 fn changed_structural_input_rejects_the_old_preview() {
+    common::configure_real_structural_helper();
     const CASE_DIRECTORY: &str = "rs_adjacent_functions";
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);

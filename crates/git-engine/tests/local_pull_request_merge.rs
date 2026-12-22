@@ -272,6 +272,7 @@ fn commit_named(
 
 #[test]
 fn desktop_merge_resolves_independent_functions_only_when_enabled() {
+    common::configure_real_structural_helper();
     let fixture = Fixture::structural();
     let before_index = fixture.repository.index().expect("index").write_tree().expect("tree");
     let expected = fs::read(

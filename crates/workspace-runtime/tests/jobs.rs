@@ -78,7 +78,10 @@ async fn cancellation_before_registration_never_executes_or_takes_a_permit() {
     assert!(matches!(result, Err(Error::JobCancelled { .. })));
     assert!(!executed.load(Ordering::Acquire));
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
-    scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap();
+    scheduler
+        .run(GitOperationKind::Read, None, Some(job("permit-reuse")), |_| Ok(()))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -706,7 +709,10 @@ async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on
     release.send(()).unwrap();
     assert!(matches!(pending.await.unwrap(), Err(Error::JobCancelled { .. })));
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
-    scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap();
+    scheduler
+        .run(GitOperationKind::Read, None, Some(job("permit-reuse")), |_| Ok(()))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

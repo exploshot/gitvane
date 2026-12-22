@@ -203,27 +203,6 @@ async fn assert_invalid_remote_grant(command: &[&str]) {
 async fn remote_session_remotes_resolve_connected_ci_repository() {
     let directory = tempfile::tempdir().expect("directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
-    let account_id = store::RecordId::generate().expect("account id");
-    let account = store::ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").expect("host"),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
-        credential_reference: store::CredentialReference::parse("keychain:fixture")
-            .expect("credential reference"),
-        login: Some("fixture".to_owned()),
-    };
-    sql.upsert_provider_account(account.clone()).await.expect("account stored");
-    let cached = store::ProviderRepositoryRecord {
-        id: store::RecordId::generate().expect("repository id"),
-        provider_account_id: account_id.clone(),
-        remote_repository_id: "42".to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: FULL_PATH.to_owned(),
-    };
-    sql.seed_provider_repository(cached.clone()).await.expect("repository stored");
     let profile = ProviderProfile {
         account: ProviderAccount {
             connection_id: CONNECTION_ID.to_owned(),
@@ -240,6 +219,19 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
         trusted_root_pem: None,
         oauth: None,
     };
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).expect("profile scope");
+    let registration =
+        gitvane_core::provider_adapter::account_registration(&scope, &profile.account)
+            .expect("account registration");
+    let account = sql.register_provider_account(registration).await.expect("account stored");
+    let cached = store::ProviderRepositoryRecord {
+        id: store::RecordId::generate().expect("repository id"),
+        provider_account_id: account.id.clone(),
+        remote_repository_id: "42".to_owned(),
+        display_name: "repository".to_owned(),
+        full_path: FULL_PATH.to_owned(),
+    };
+    sql.seed_provider_repository(cached.clone()).await.expect("repository stored");
     let service = provider_service_support::restored(
         Arc::clone(&sql),
         &profile,

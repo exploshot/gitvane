@@ -2706,13 +2706,11 @@ fn worker_error(error: WorkerError) -> Error {
 fn worker_start_error(error: WorkerError, bound: &BoundRepository) -> Error {
     let admission = bound.admission();
     let path = admission.local();
-    if matches!(&error, WorkerError::Lease(LeaseError::AuthorityRefused | LeaseError::Fenced))
-        && path.to_str().is_some_and(|text| {
-            git_engine::repository_metadata(text)
-                .err()
-                .is_some_and(|cause| shared_errors::is_repository_unavailable_code(cause.code()))
-        })
-    {
+    if path.to_str().is_some_and(|text| {
+        git_engine::repository_metadata(text)
+            .err()
+            .is_some_and(|cause| shared_errors::is_repository_unavailable_code(cause.code()))
+    }) {
         Error::RepositoryPathUnavailable { path: path.to_path_buf() }
     } else {
         worker_error(error)

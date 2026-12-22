@@ -644,12 +644,10 @@ pub async fn agent_settings_status(
     };
     let (effective_backend, fallback_reason, layers) = match guest_layer_status(data_dir).await {
         Ok(layers) => match scratch_root_refusal(data_dir).await? {
-            Some(reason) => (host_isolation_fallback(), Some(reason), Vec::new()),
+            Some(reason) => (None, Some(reason), Vec::new()),
             None => (Some(preferred), None, layers),
         },
-        Err(error) => {
-            (host_isolation_fallback(), Some(recoverable_guest_refusal(error)?), Vec::new())
-        }
+        Err(error) => (None, Some(recoverable_guest_refusal(error)?), Vec::new()),
     };
     let antigravity_installed = match effective_backend {
         Some(IsolationClass::MicroVm) => {
@@ -731,10 +729,6 @@ pub fn agent_setup_gaps(
     .into_iter()
     .flatten()
     .collect()
-}
-
-fn host_isolation_fallback() -> Option<IsolationClass> {
-    cfg!(any(target_os = "macos", target_os = "linux")).then_some(IsolationClass::OsSandbox)
 }
 
 fn guest_cli_layer_available(name: &str, statuses: &[GuestLayerStatus]) -> Result<bool> {

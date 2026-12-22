@@ -1165,9 +1165,6 @@ impl RunServices {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }
         self.select_runner(record.run.required_isolation)?;
-        if record.run.required_isolation == IsolationClass::OsSandbox {
-            self.require_os_sandbox_opt_in(Path::new(&record.run.repository_id))?;
-        }
         #[cfg(feature = "test-support")]
         if record.run.required_isolation == IsolationClass::DirectProcess
             && (record.run.kind != RunKind::LocalTask

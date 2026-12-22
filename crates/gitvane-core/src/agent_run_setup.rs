@@ -10,7 +10,7 @@ use shared_errors::{
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunRequest, IsolationClass};
+use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -642,12 +642,6 @@ pub fn initialize_run_services(
     if let Ok(detector) = detector {
         services =
             services.with_micro_vm_redetector(Arc::new(move |digest| detector.detect(digest)));
-    }
-    if local_check_vm.is_none()
-        && agents::os_sandbox::available()
-        && services.select_runner(IsolationClass::DirectProcess).is_err()
-    {
-        services = services.with_os_sandbox_runner()?;
     }
     Ok((Arc::new(services), local_check_vm))
 }

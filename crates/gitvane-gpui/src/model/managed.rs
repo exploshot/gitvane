@@ -661,10 +661,12 @@ fn account_actions(
                 unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
             }
         };
-        if matches!(account.availability, ModelProviderAvailability::SignedOut) {
-            actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+        if account.enabled || !personal {
+            if matches!(account.availability, ModelProviderAvailability::SignedOut) {
+                actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+            }
+            actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
         }
-        actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
         if personal && matches!(account.availability, ModelProviderAvailability::SignedIn) {
             actions.push(action(
                 copy::MODEL_ANTIGRAVITY_SIGN_OUT,
@@ -932,11 +934,12 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
 pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
     let mut rows = copy::GUEST_LAYER_LABELS
         .iter()
-        .map(|(name, label)| {
-            let layer = layers.iter().find(|layer| layer.name == *name).ok_or_else(|| {
-                Error::Validation { reason: copy::labelled(copy::GUEST_LAYER_MISSING, name) }
-            })?;
-            Ok(guest_layer_row(label, layer))
+        .filter_map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
+            Some(layer) => Some(Ok(guest_layer_row(label, layer))),
+            None if *name == guest_layers::ANTIGRAVITY_LAYER_NAME => None,
+            None => Some(Err(Error::Validation {
+                reason: copy::labelled(copy::GUEST_LAYER_MISSING, name),
+            })),
         })
         .collect::<Result<Vec<_>>>()?;
     rows.push(row(

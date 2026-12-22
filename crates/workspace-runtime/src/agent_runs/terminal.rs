@@ -577,20 +577,13 @@ impl RunServices {
                 cursor = Some(run_id);
                 let record = self.store.get_agent_run(run_id).await?;
                 let runner = match record.run.required_isolation {
-                    IsolationClass::OsSandbox => {
-                        self.backend.borrow().runner_for(IsolationClass::OsSandbox)
-                    }
-                    IsolationClass::DirectProcess => {
+                    IsolationClass::OsSandbox | IsolationClass::DirectProcess => {
                         match self.backend.borrow().runner_for(IsolationClass::DirectProcess) {
-                            Some(runner) => Some(runner),
-                            None => Some(Arc::clone(&direct)),
+                            Some(runner) => runner,
+                            None => Arc::clone(&direct),
                         }
                     }
                     IsolationClass::MicroVm => return Err(persistence()),
-                };
-                let Some(runner) = runner else {
-                    pending = true;
-                    continue;
                 };
                 let fence = match RepositoryLeaseFence::new(value) {
                     Ok(fence) => fence,

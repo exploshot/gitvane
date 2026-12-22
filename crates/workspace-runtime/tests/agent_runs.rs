@@ -1246,20 +1246,9 @@ async fn live_fixture() -> Fixture {
 }
 
 #[tokio::test]
-async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation() {
+async fn an_opted_in_repository_still_refuses_an_os_sandbox_run() {
     let fixture = live_fixture().await;
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
-    assert_eq!(
-        services.effective_isolation().expect("effective isolation"),
-        IsolationClass::OsSandbox
-    );
-    let mut run_request = request(&fixture.path);
-    run_request.required_isolation = IsolationClass::MicroVm;
-    let denied = services.submit(run_request.clone()).await;
-    assert!(matches!(
-        denied,
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
-    ));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
     workspace_runtime::repository_settings::execute(
@@ -1270,15 +1259,29 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
         ),
     )
     .expect("enable OS sandbox");
-    assert!(matches!(
-        services.submit(run_request.clone()).await,
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
-    ));
-    run_request.required_isolation = services.effective_isolation().expect("available isolation");
-    let _submitted = services.submit(run_request.clone()).await;
-    let stored = fixture.store.get_agent_run(run_request.run_id).await.expect("run admitted");
-    assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
-    assert_ne!(stored.run.actual_isolation, Some(IsolationClass::DirectProcess));
+    let mut run_request = request(&fixture.path);
+    run_request.required_isolation = IsolationClass::OsSandbox;
+    for refused in
+        [services.effective_isolation().map(|_| ()), services.submit(run_request).await.map(|_| ())]
+    {
+        assert!(matches!(
+            refused,
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn run_again_keeps_the_chosen_antigravity_account() {
+    let fixture = live_fixture().await;
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let mut chosen = request(&fixture.path);
+    chosen.input = chosen.input.with_selected_cli(AgentCli::Antigravity).with_account_pin(account);
+    let input = chosen.input.clone();
+    let started = fixture.services.submit(chosen).await.expect("start process");
+    fixture.services.cancel(started.run_id, started.revision).await.expect("cancel");
+    let again = fixture.services.rerun_request(started.run_id).await.expect("run again");
+    assert_eq!(again.input, input);
 }
 
 #[tokio::test]

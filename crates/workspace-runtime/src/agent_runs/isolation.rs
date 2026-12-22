@@ -142,7 +142,7 @@ impl RunServices {
         if isolation == IsolationClass::DirectProcess {
             return Ok((runner, lifecycle));
         }
-        if !matches!(isolation, IsolationClass::MicroVm | IsolationClass::OsSandbox) {
+        if isolation != IsolationClass::MicroVm {
             return Err(isolation_unavailable());
         }
         Ok((runner, lifecycle))
@@ -203,36 +203,20 @@ impl RunServices {
 
     fn select_isolation(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<Selection> {
         let cli = self.cli_for_run(kind, input)?;
-        let (unavailable, fallback_reason) = match self.select_runner(IsolationClass::MicroVm) {
-            Ok(_) => {
-                return match self.current_launch()?.resolve_guest_run(cli) {
-                    Ok(_) => Ok((Ok(IsolationClass::MicroVm), None)),
-                    Err(error) => refused(error),
-                };
-            }
+        match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => match self.current_launch()?.resolve_guest_run(cli) {
+                Ok(_) => Ok((Ok(IsolationClass::MicroVm), None)),
+                Err(error) => refused(error),
+            },
             Err(error) => match &error {
                 Error::AgentRun {
                     reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
                 } => {
                     let reason = micro_vm_refusal.or(Some(MicroVmRefusal::RunnerUnavailable));
-                    (error, reason)
+                    Ok((Err(error), reason))
                 }
-                _ => return Err(error),
+                _ => Err(error),
             },
-        };
-        match self.current_launch()?.resolve_configured_local_task() {
-            Ok(_) => {}
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
-                return Ok((Err(unavailable), fallback_reason));
-            }
-            Err(error) => return refused(error),
-        }
-        match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => Ok((Ok(IsolationClass::OsSandbox), fallback_reason)),
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
-                Ok((Err(unavailable), fallback_reason))
-            }
-            Err(error) => Err(error),
         }
     }
 
@@ -328,6 +312,9 @@ impl RunServices {
     }
 
     pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
+        if input.selected_cli() == Some(AgentCli::Antigravity) {
+            return Ok(input);
+        }
         let cli = self.cli_for_run(kind, None)?;
         let input = match input.selected_cli() {
             Some(original) if original != cli => {

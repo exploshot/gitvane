@@ -391,22 +391,12 @@ impl RunServices {
             RunProvenance::ThirdParty
         };
         let required = require_isolation(request.kind, provenance)?;
-        if request.required_isolation == IsolationClass::DirectProcess
-            && required == IsolationClass::MicroVm
+        if request.required_isolation == IsolationClass::OsSandbox
+            || request.required_isolation == IsolationClass::DirectProcess
+                && required == IsolationClass::MicroVm
         {
             return Err(isolation_unavailable());
         }
-        let required = if self.select_runner(IsolationClass::OsSandbox).is_ok()
-            && request.required_isolation == IsolationClass::OsSandbox
-        {
-            let admission = self.scope.admit(Path::new(&request.repository_path))?;
-            self.require_os_sandbox_opt_in(admission.common())?;
-            IsolationClass::OsSandbox
-        } else if request.required_isolation == IsolationClass::OsSandbox {
-            return Err(isolation_unavailable());
-        } else {
-            required
-        };
         #[cfg(feature = "test-support")]
         let required = if request.required_isolation == IsolationClass::DirectProcess
             && self.runner_configured()
@@ -430,16 +420,6 @@ impl RunServices {
             request.input,
         )?
         .with_origin(request.display_name, request.provider, request.ticket_ref)
-    }
-
-    pub(super) fn require_os_sandbox_opt_in(&self, common_directory: &Path) -> Result<()> {
-        self.scope.require_granted_common_directory(common_directory)?;
-        if !crate::repository_settings::read(self.store.as_ref(), common_directory)?
-            .os_sandbox_agents()
-        {
-            return Err(isolation_unavailable());
-        }
-        Ok(())
     }
 
     pub(super) async fn try_dispatch_locked(

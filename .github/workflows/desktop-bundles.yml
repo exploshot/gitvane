@@ -19,7 +19,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DAGGER_BROKER_URL: http://engine-broker.example:8480
+  DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+  GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
   DAGGER_VERSION: 0.21.12
   DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
   DAGGER_DOWNLOAD_RETRIES: 3

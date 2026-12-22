@@ -82,7 +82,8 @@ On Linux, also set `NGG_MICROVM_BENCH_SIDECAR_DIR` and
 `NGG_MICROVM_BENCH_SIDECAR_SHA256` to the absolute bundle directory and its
 manifest digest. Run from the repository root. The runner writes
 `tools/benchmarks/microvm/records/<run>.json` only after all requested cycles finish
-with clean teardown. It refuses before starting a cycle when KVM or the macOS
+with clean teardown. Git ignores that directory: records name the host, its
+processes and its paths. It refuses before starting a cycle when KVM or the macOS
 virtualization entitlement is unavailable. A guest that never emits stdout or
 stderr fails the run rather than receiving a fabricated first-output time. The
 runner then executes `/bin/true` through the guest task protocol and requires a
@@ -147,14 +148,7 @@ from stop request through cleanup. Host RAM, signing mode, scratch filesystem,
 manifest, kernel, rootfs and sidecar SHA-256 digests, artifact sizes and
 repetitions accompany the per-cycle evidence. Report misses against the plan's
 200 ms target without changing the data. Match artifact digests and source
-revision before comparing records in this tree.
-
-The six 2026-10-21 orchestrator records predate these fields. Their
-`historical_gaps` arrays identify host facts, spawn timings and start
-classifications that were never captured. Available maximum timings were
-derived from the recorded cycles. Artifact sizes were matched by digest
-against staged files, and teardown percentiles were derived from the recorded
-cycles. These legacy records are incomplete acceptance evidence.
+revision before comparing records.
 
 ## GPUI dashboard cold start (NGG-2276)
 

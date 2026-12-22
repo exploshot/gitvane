@@ -30,47 +30,16 @@ on:
       - tools/ci/tailnet_ci.py
       - tools/ci/tests/test_tailnet_ci.py
       - .github/workflows/guest-image.yml
-  pull_request:
-    paths:
-      - flake.nix
-      - flake.lock
-      - nix/**
-      - ci/src/guest_arch.ts
-      - ci/src/guest_image.ts
-      - ci/src/sidecar_bundle.ts
-      - ci/src/index.ts
-      - Makefile
-      - tools/ci/verify_guest_release_index.py
-      - tools/ci/tests/test_verify_guest_release_index.py
-      - tools/ci/validate_guest_image.py
-      - tools/ci/tests/test_validate_guest_image.py
-      - tools/ci/guest_image_pins.py
-      - tools/ci/guest_image_media.py
-      - tools/ci/guest_image_registry.py
-      - tools/ci/publish_guest_image_dev.py
-      - tools/ci/pull_guest_image_dev.py
-      - tools/ci/install_guest_image.py
-      - tools/ci/tests/test_guest_image_pins.py
-      - tools/ci/tests/test_install_guest_image.py
-      - tools/ci/tests/test_publish_guest_image_dev.py
-      - tools/ci/tailnet_ci.py
-      - tools/ci/tests/test_tailnet_ci.py
-      - .github/workflows/guest-image.yml
 
 permissions:
   contents: read
 
-concurrency:
-  group: ngg-guest-image-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
-  DAGGER_BROKER_URL: http://engine-broker.example:8480
-  GUEST_IMAGE_DEV_REGISTRY: https://registry.example
+  DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+  GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
 
 jobs:
   guest-image:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       max-parallel: 1

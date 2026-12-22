@@ -41,7 +41,7 @@ as the next job on this slot must not share it with them); if it cannot be empti
 A small watchdog process (own session, holds a pipe to the wrapper) kills the group when the wrapper dies without releasing (SIGKILL).
 
 Engine identity (NGG-4131): the wrapped command gets the leased engine's stable name and id in its environment:
-  DAGGER_ENGINE_NAME        e.g. macbook, engine-broker, dagger-engine (absent without a lease)
+  DAGGER_ENGINE_NAME        e.g. build-engine-a (absent without a lease)
   DAGGER_ENGINE_ID          the broker's stable engine id (equals the name unless the broker configures another)
   DAGGER_ENGINE_SLOTS       positive engine capacity: /lease reply overrides an operator value.
                             No lease: remote engines (ssh Docker, tcp fallback) require an explicit

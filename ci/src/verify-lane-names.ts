@@ -20,7 +20,7 @@ export const LIGHT_LANE_NAMES: ReadonlySet<string> = new Set<(typeof VERIFY_LANE
 
 export const FAST_VERIFY_LANE_NAMES = [RUST_LANE, CI_TESTS_LANE] as const
 
-export const HOOK_SOURCE_PREFIXES = ['.claude/hooks/', 'tools/shims/'] as const
+export const HOOK_SOURCE_PREFIXES = ['.claude/hooks/', 'tools/shims/', 'tools/ci/touched_lanes.py'] as const
 
 export function touchesHookSources(changedPaths: string): boolean {
   return changedPaths.split('\n').some(path => HOOK_SOURCE_PREFIXES.some(prefix => path.startsWith(prefix)))

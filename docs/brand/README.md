@@ -86,14 +86,3 @@ Run from the repository root using an existing runtime that has both packages:
 ```sh
 node docs/brand/render.cjs
 ```
-
-In the Codex desktop runtime used to prepare these assets:
-
-```sh
-NODE_PATH=/Users/dev/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules \
-  /Users/dev/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node \
-  docs/brand/render.cjs
-```
-
-No build, test, Make, Dagger, cargo or pnpm command was run. Product integration
-and its gate remain deferred to the orchestrator.

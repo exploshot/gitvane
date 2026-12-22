@@ -1,0 +1,43 @@
+name: Fork pull request
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  contribution:
+    name: Contribution rules
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PULL_REQUEST: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+    steps:
+      - name: Require a sign-off by the author of every commit
+        env:
+          COMMIT_COUNT: ${{ github.event.pull_request.commits }}
+        run: |
+          set -euo pipefail
+          commits="$RUNNER_TEMP/commits.json"
+          gh api --paginate "$PULL_REQUEST/commits" > "$commits"
+          listed=$(jq -r '.[].sha' "$commits" | wc -l)
+          test "$listed" -eq "$COMMIT_COUNT" || { echo "::error::Only $listed of $COMMIT_COUNT commits can be checked; split the pull request"; exit 1; }
+          unsigned=$(jq -r '.[] | select((.parents | length) < 2) | ("<" + (.commit.author.email | ascii_downcase) + ">") as $author | select(any(.commit.message | split("\n")[] | rtrimstr("\r"); test("^Signed-off-by: [^<]") and (ascii_downcase | endswith($author))) | not) | .sha' "$commits")
+          test -z "$unsigned" || { printf '::error::Commit %s has no Signed-off-by line of its author; see CONTRIBUTING.md\n' $unsigned; exit 1; }
+
+      - name: Refuse changes to the workflows
+        if: always()
+        env:
+          FILE_COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/files.json"
+          gh api --paginate "$PULL_REQUEST/files" > "$files"
+          listed=$(jq -r '.[].sha' "$files" | wc -l)
+          test "$listed" -eq "$FILE_COUNT" || { echo "::error::Only $listed of $FILE_COUNT files can be checked; split the pull request"; exit 1; }
+          touched=$(jq -r '.[] | .filename, (.previous_filename // empty) | select(startswith(".github/"))' "$files" | wc -l)
+          test "$touched" -eq 0 || { echo '::error::Changes under .github are made by a maintainer; open an issue instead'; exit 1; }

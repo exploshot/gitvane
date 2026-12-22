@@ -2,7 +2,7 @@
 
 This page covers the GPUI app release output. To build from source, use the developer path in [`README.md`](../README.md#getting-started).
 
-There is no downloadable installer yet. No workflow publishes bundles, a registry tag or a release. Signed and installable bundles (`.dmg`, `.deb`, AppImage, notarization) are open work: NGG-3645.
+There is no downloadable installer yet. No workflow publishes bundles, a registry tag or a release. Signed and installable bundles (`.dmg`, `.deb`, AppImage, notarization) are open work.
 
 ## Where the output comes from
 
@@ -32,7 +32,7 @@ Copy `gitvane-gpui` to a directory on `PATH`, and copy `share/` into `~/.local/s
 
 ### Build from source
 
-`nix run .#gitvane-gpui` compiles the package first. Measured on an 8 vCPU, 16 GiB x86_64 VM without swap, using `--cores 4 --max-jobs 1` (NGG-2925):
+`nix run .#gitvane-gpui` compiles the package first. Measured on an 8 vCPU, 16 GiB x86_64 VM without swap, using `--cores 4 --max-jobs 1`:
 
 | Resource | First build |
 | --- | --- |
@@ -51,7 +51,7 @@ nix build .#gitvane-daemon-deps --out-link "$HOME/gitvane-daemon-deps"
 
 ### AppArmor
 
-The profile `packaging/linux/apparmor/gitvane` and its post-install script exist in the tree. The script attempts to load it when AppArmor is enabled and `apparmor_parser` is available. A load failure does not abort installation. The current GPUI output does not install the profile, and no package runs the script (NGG-3645).
+The profile `packaging/linux/apparmor/gitvane` and its post-install script exist in the tree. The script attempts to load it when AppArmor is enabled and `apparmor_parser` is available. A load failure does not abort installation. The current GPUI output does not install the profile, and no package runs the script.
 
 ### First launch
 
@@ -81,7 +81,7 @@ No CI job launches the macOS app. Report any launch failure with the contents of
 2. Choose **Sign in with GitHub** (device code flow) or **Sign in with GitLab** (browser flow).
 3. Approve in the browser. The tokens go to the OS keychain; the UI never shows them.
 
-Builds use the compiled-in registered OAuth clients for GitHub.com and GitLab.com. The GitLab browser callback uses the `dev.gitvane.app://oauth/gitlab` redirect; the GPUI bundle declares no URL scheme handler, so that callback is not verified for the app output. Registration, client IDs and callback behaviour: NGG-A-75 (native callback and lifecycle).
+Builds use the compiled-in registered OAuth clients for GitHub.com and GitLab.com. The GitLab browser callback uses the `dev.gitvane.app://oauth/gitlab` redirect; the GPUI bundle declares no URL scheme handler, so that callback is not verified for the app output.
 
 ## Related
 

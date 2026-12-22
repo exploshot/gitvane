@@ -295,7 +295,7 @@ impl IssueIntake {
             issue_id.to_owned(),
             move |_, _| async move { Ok::<_, Error>(configured) },
             |url| {
-                open::that(url).map_err(|error| Error::Validation {
+                shared_types::browser::open(url).map_err(|error| Error::Validation {
                     reason: format!("{OPEN_FAILED}: {error}"),
                 })
             },

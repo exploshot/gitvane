@@ -1,0 +1,59 @@
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use shared_errors::{Error, Result};
+
+const STARTUP_WINDOW: Duration = Duration::from_millis(500);
+const STARTUP_POLL: Duration = Duration::from_millis(10);
+const OPEN_FAILED: &str = "the system browser could not be opened";
+
+pub fn open(url: &str) -> Result<()> {
+    launch(open::commands(url))
+}
+
+pub fn launch(commands: impl IntoIterator<Item = Command>) -> Result<()> {
+    let mut failure = Error::Ipc { detail: OPEN_FAILED.to_owned() };
+    for mut command in commands {
+        match launch_command(&mut command) {
+            Ok(()) => return Ok(()),
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
+}
+
+fn launch_command(command: &mut Command) -> Result<()> {
+    let failed = |error| Error::Ipc { detail: format!("{OPEN_FAILED}: {error}") };
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(failed)?;
+    let (sender, receiver) = std::sync::mpsc::channel::<Child>();
+    if let Err(error) =
+        std::thread::Builder::new().spawn(move || receiver.recv().map(|mut child| child.wait()))
+    {
+        child.kill().map_err(failed)?;
+        child.wait().map_err(failed)?;
+        return Err(failed(error));
+    }
+    let deadline = std::time::Instant::now() + STARTUP_WINDOW;
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(Error::Ipc { detail: format!("{OPEN_FAILED}: {status}") });
+            }
+            Err(error) => break Err(failed(error)),
+            Ok(None) => {}
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break Ok(());
+        }
+        std::thread::sleep(remaining.min(STARTUP_POLL));
+    };
+    sender.send(child).map_err(|error| Error::Ipc { detail: error.to_string() })?;
+    result
+}

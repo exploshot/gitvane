@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::cli_provider::LinkedAccount;
@@ -81,13 +80,6 @@ const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
 const START_COMPLETE: &str = "pull request start page opened in browser\n";
 const SNAPSHOT_COMMAND_MISMATCH: &str = "pull request snapshot command did not match its handler";
 const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
-const BROWSER_STARTUP_WINDOW: Duration = Duration::from_millis(500);
-const BROWSER_STARTUP_POLL: Duration = Duration::from_millis(10);
-#[cfg(target_os = "macos")]
-const BROWSER_LAUNCHER: &str = "open";
-#[cfg(not(target_os = "macos"))]
-const BROWSER_LAUNCHER: &str = "xdg-open";
-
 #[derive(Clone, serde::Serialize)]
 struct ReviewTabLinkMutation {
     #[serde(skip)]
@@ -1370,40 +1362,8 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
 }
 
 fn open_browser_url(url: &str) -> Result<(), Failure> {
-    open_browser_url_with_launcher(url, BROWSER_LAUNCHER)
-}
-
-pub fn open_browser_url_with_launcher(url: &str, launcher: &str) -> Result<(), Failure> {
-    let mut child = std::process::Command::new(launcher)
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() })?;
-    let deadline = Instant::now() + BROWSER_STARTUP_WINDOW;
-    await_browser_startup(&mut child, deadline)
-}
-
-pub fn await_browser_startup(
-    child: &mut std::process::Child,
-    deadline: Instant,
-) -> Result<(), Failure> {
-    loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return Ok(());
-        };
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) | Err(_) => {
-                return Err(Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into());
-            }
-            Ok(None) => std::thread::sleep(remaining.min(BROWSER_STARTUP_POLL)),
-        }
-    }
+    shared_types::browser::open(url)
+        .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into())
 }
 
 pub async fn browse_command_with_source<S, F>(

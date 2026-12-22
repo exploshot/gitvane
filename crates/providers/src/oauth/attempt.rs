@@ -57,6 +57,19 @@ pub trait BrowserOpener: Send + Sync {
     fn open(&self, url: &str) -> Result<BrowserExit>;
 }
 
+pub struct SystemBrowser;
+
+impl BrowserOpener for SystemBrowser {
+    fn open(&self, url: &str) -> Result<BrowserExit> {
+        let url = url.to_owned();
+        Ok(Box::pin(async move {
+            tokio::task::spawn_blocking(move || shared_types::browser::open(&url))
+                .await
+                .map_err(|error| Error::Ipc { detail: error.to_string() })?
+        }))
+    }
+}
+
 pub struct SignInCompletion {
     pub kind: ProviderKind,
     pub client_id: String,

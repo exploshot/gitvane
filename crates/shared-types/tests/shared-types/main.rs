@@ -142,3 +142,5 @@ mod user_guest_layer;
 
 #[path = "../feedback.rs"]
 mod feedback;
+#[path = "../browser.rs"]
+mod browser;

@@ -9,11 +9,13 @@ use gitvane_core::issue_trackers::{
     remove_leftover_credentials_impl, update_connection_impl,
 };
 use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
-use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
+use gitvane_core::oauth::sign_in_registry;
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
-use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
+use providers::oauth::attempt::{
+    ConnectFuture, SignInCompletion, SignInRegistry, SignInSink, SystemBrowser,
+};
 use providers::transport::HttpTransport;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};

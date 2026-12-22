@@ -3,10 +3,7 @@ use common::json_in;
 
 use clap::{Parser, ValueEnum};
 use gitvane_cli::Cli;
-use gitvane_cli::commands::pr::{
-    PrCommand, PrStateArg, await_browser_startup, browse_with_source,
-    open_browser_url_with_launcher, start_with_source,
-};
+use gitvane_cli::commands::pr::{PrCommand, PrStateArg, browse_with_source, start_with_source};
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
@@ -83,7 +80,6 @@ const FIXTURE_CERTIFICATE_VERSION: i32 = 2;
 const FIXTURE_CERTIFICATE_VALID_DAYS: u32 = 1;
 const OAUTH_FIXTURE_CLIENT_ID: &str = "fixture-client";
 const OAUTH_FIXTURE_SCOPE: &str = "repo";
-const EXPIRED_BROWSER_DEADLINE_OFFSET: Duration = Duration::from_secs(1);
 
 fn unused<'a, T>() -> ProviderFuture<'a, T> {
     Box::pin(async { Err(Error::Validation { reason: "unused operation".to_owned() }) })
@@ -434,6 +430,15 @@ fn assert_captured_url(path: &Path, expected: &str) {
             Err(error) => panic!("browser URL was not captured: {error}"),
         }
     }
+}
+
+fn open_browser_url_with_launcher(
+    url: &str,
+    launcher: &str,
+) -> Result<(), gitvane_cli::reply::Failure> {
+    let mut command = std::process::Command::new(launcher);
+    command.arg(url);
+    shared_types::browser::launch([command]).map_err(Into::into)
 }
 
 fn launcher_script(path: &Path, body: &str) {
@@ -1101,18 +1106,6 @@ fn browser_launcher_returns_before_a_long_running_handler_exits() {
         .expect("browser launched");
     assert!(start.elapsed() < MAX_LAUNCH_TIME);
     assert_captured_url(&capture, START_URL);
-}
-
-#[test]
-fn browser_launcher_ignores_nonzero_exit_after_startup_deadline() {
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", "exit 37"])
-        .spawn()
-        .expect("browser handler");
-    let status = child.wait().expect("handler exit");
-    assert!(!status.success());
-    let deadline = Instant::now() - EXPIRED_BROWSER_DEADLINE_OFFSET;
-    await_browser_startup(&mut child, deadline).expect("startup window has elapsed");
 }
 
 #[tokio::test]

@@ -1103,7 +1103,8 @@ pub async fn jira_with_source(
 }
 
 fn open_issue_url(url: &str) -> Result<(), Error> {
-    open::that(url).map_err(|_| Error::Ipc { detail: ISSUE_BROWSER_FAILED.to_owned() })
+    shared_types::browser::open(url)
+        .map_err(|_| Error::Ipc { detail: ISSUE_BROWSER_FAILED.to_owned() })
 }
 
 pub async fn tracker_browse_with<F, Fut, O>(

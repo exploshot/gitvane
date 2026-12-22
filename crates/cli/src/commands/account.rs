@@ -268,7 +268,7 @@ fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
     stderr
         .write_all(prompt.as_bytes())
         .map_err(|error| Error::Ipc { detail: format!("{GITVANE_STDERR_OPERATION}: {error}") })?;
-    if open::that(&enrollment.verification_url).is_err() {
+    if shared_types::browser::open(&enrollment.verification_url).is_err() {
         stderr.write_all(GITVANE_BROWSER_UNAVAILABLE.as_bytes()).map_err(|error| Error::Ipc {
             detail: format!("{GITVANE_STDERR_OPERATION}: {error}"),
         })?;

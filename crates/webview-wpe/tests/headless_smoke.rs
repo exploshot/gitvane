@@ -13,8 +13,7 @@ const BYTES_PER_PIXEL: usize = 4;
 const RED_BGRA: [u8; BYTES_PER_PIXEL] = [0x00, 0x00, 0xFF, 0xFF];
 const RED_FIXTURE: &str = "<html><body style=\"margin:0;background:#ff0000;\"></body></html>";
 
-#[test]
-fn headless_red_fixture_renders_a_red_pixel() {
+fn main() {
     let display = Display::new_headless().expect("headless WPEDisplay");
     let view = View::new(&display).expect("WebKitWebView bound to the headless display");
     view.resize(VIEW_WIDTH, VIEW_HEIGHT).expect("toplevel resize");

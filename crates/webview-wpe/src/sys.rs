@@ -74,13 +74,8 @@ pub enum WPEEventType {
     PointerDown = 1,
     PointerUp = 2,
     PointerMove = 3,
-    Scroll = 6,
     KeyboardKeyDown = 7,
     KeyboardKeyUp = 8,
-    TouchDown = 9,
-    TouchUp = 10,
-    TouchMove = 11,
-    TouchCancel = 12,
 }
 
 #[repr(C)]

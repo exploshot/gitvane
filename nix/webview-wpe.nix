@@ -11,7 +11,7 @@ craneLib.buildPackage {
   inherit src version;
   cargoVendorDir = craneLib.vendorCargoDeps { inherit src; };
   cargoExtraArgs = "--locked";
-  cargoTestExtraArgs = "--test headless_smoke -- --include-ignored";
+  cargoTestExtraArgs = "--test headless_smoke";
   nativeBuildInputs = [ pkgs.pkg-config ];
   buildInputs = [ wpewebkit pkgs.libwpe pkgs.glib ];
   doCheck = true;

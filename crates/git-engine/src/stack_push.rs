@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 use std::{collections::BTreeSet, io::Write, path::Path};
 
 use git2::{Buf, Direction, ErrorCode, Oid, Remote, RemoteRedirect, Repository};
@@ -214,12 +215,12 @@ fn lease_push_to_filesystem(
     let remote_repo = Repository::open_bare(remote_path).map_err(|err| {
         git_err(OP_OPEN_FILESYSTEM_REMOTE, err).with_dispatch_phase(DispatchPhase::PreSend)
     })?;
-    let mut transaction = remote_repo.transaction().map_err(|err| {
-        git_err(OP_LOCK_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PreSend)
-    })?;
-    transaction.lock_ref(branch_ref).map_err(|err| {
-        git_err(OP_LOCK_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PreSend)
-    })?;
+    let mut transaction =
+        transaction(&remote_repo, crate::GitEnvironmentPolicy::ScrubInherited, OP_LOCK_REMOTE_REF)
+            .map_err(|err| err.with_dispatch_phase(DispatchPhase::PreSend))?;
+    transaction
+        .lock_ref(branch_ref)
+        .map_err(|err| err.with_dispatch_phase(DispatchPhase::PreSend))?;
     let observed_oid = filesystem_ref_oid(&remote_repo, branch_ref)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     match decide_submission_lease(local_oid, expected_oid, observed_oid) {
@@ -236,12 +237,10 @@ fn lease_push_to_filesystem(
     }
     transfer_objects(repo, &remote_repo, remote_path, local_oid)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-    transaction.set_target(branch_ref, local_oid, None, LEASE_REFLOG_MESSAGE).map_err(|err| {
-        git_err(OP_UPDATE_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PreSend)
-    })?;
-    transaction.commit().map_err(|err| {
-        git_err(OP_UPDATE_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PostSend)
-    })?;
+    transaction
+        .set_target(branch_ref, local_oid, None, LEASE_REFLOG_MESSAGE)
+        .map_err(|err| err.with_dispatch_phase(DispatchPhase::PreSend))?;
+    transaction.finish().map_err(|err| err.with_dispatch_phase(DispatchPhase::PostSend))?;
     Ok(SubmissionLeasePushOutcome::Pushed)
 }
 

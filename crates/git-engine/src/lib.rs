@@ -105,6 +105,7 @@ pub use code_index::{
     blob_symbols, blob_symbols_with_limits,
 };
 pub use structural_policy::StructuralPolicy;
+mod ref_transaction;
 mod ref_write;
 mod submodules;
 mod suggestion_apply;

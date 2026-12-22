@@ -238,7 +238,15 @@ fn blocked_completion(repository: &Repository, name: &str) -> PathBuf {
     assert_eq!(recovery_registrations(repository).unwrap().len(), 1);
     let execution =
         RebaseExecution { sequencer_head_oid: String::new(), applied_step_count: 0, pause: None };
-    assert!(finish_session(Ok(execution), &path, repository).is_err());
+    assert!(
+        finish_session(
+            Ok(execution),
+            &path,
+            repository,
+            crate::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err()
+    );
     path
 }
 
@@ -275,10 +283,14 @@ fn failed_completed_session_removal_stays_retryable_and_does_not_block_start() {
         next_step_index: 0,
     };
     let workdir = directory.path().to_str().unwrap();
-    cleanup_rebase_session(workdir, pause.clone()).unwrap();
+    cleanup_rebase_session(workdir, pause.clone(), crate::GitEnvironmentPolicy::ScrubInherited)
+        .unwrap();
     assert!(recovery_registrations(&repository).unwrap().is_empty());
     assert!(!path.exists());
-    assert!(cleanup_rebase_session(workdir, pause).is_err());
+    assert!(
+        cleanup_rebase_session(workdir, pause, crate::GitEnvironmentPolicy::ScrubInherited)
+            .is_err()
+    );
     assert!(ensure_no_active_rebase_in(&repository).is_ok());
 }
 
@@ -288,11 +300,13 @@ fn start_reclaim_finishes_a_failed_completed_session_removal() {
     let repository = Repository::init(directory.path()).unwrap();
     let path = blocked_completion(&repository, "reclaim");
     assert_single_completed(&repository, &path);
-    assert!(reclaim_recovery_journal(&repository).is_err());
+    assert!(
+        reclaim_recovery_journal(&repository, crate::GitEnvironmentPolicy::ScrubInherited).is_err()
+    );
     assert_single_completed(&repository, &path);
     make_removable(&path);
-    reclaim_recovery_journal(&repository).unwrap();
+    reclaim_recovery_journal(&repository, crate::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(recovery_registrations(&repository).unwrap().is_empty());
     assert!(!path.exists());
-    reclaim_recovery_journal(&repository).unwrap();
+    reclaim_recovery_journal(&repository, crate::GitEnvironmentPolicy::ScrubInherited).unwrap();
 }

@@ -1125,7 +1125,11 @@ async fn run_one(
     let LocalCheckRunHooks { sources, dependencies, gate, progress } = hooks;
     let creation = match gate {
         Some(gate) => gate.create(repo_path, head_oid).await,
-        None => git_engine::create_local_check_worktree(repo_path, head_oid),
+        None => git_engine::create_local_check_worktree(
+            repo_path,
+            head_oid,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
     };
     let worktree = match creation {
         Ok(worktree) => worktree,

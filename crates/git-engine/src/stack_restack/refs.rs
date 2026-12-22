@@ -114,49 +114,27 @@ pub(super) fn provisional_targets(
 }
 
 pub(super) fn stage_provisional(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     moves: &[BranchMove],
 ) -> Result<(), Error> {
-    if moves.is_empty() {
-        return Ok(());
-    }
-    let names = moves
+    let targets: Vec<_> = moves
         .iter()
         .map(|branch_move| {
-            checked_ref_name(provisional_ref(operation_id, &branch_move.branch_name))
+            (provisional_ref(operation_id, &branch_move.branch_name), Some(branch_move.target))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for name in &names {
-        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    for (name, branch_move) in names.iter().zip(moves) {
-        transaction
-            .set_target(name, branch_move.target, None, REFLOG_MESSAGE)
-            .map_err(|err| git_err(OPERATION, err))?;
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+        .collect();
+    transaction(repository, &targets)?.finish()
 }
 
 pub(super) fn delete_provisional(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
 ) -> Result<(), Error> {
     let scope = format!("{STACK_RESTACK_PROVISIONAL_REF_PREFIX}{}/", operation_id.as_str());
-    let names: Vec<String> =
-        refs_under(repository, &scope)?.into_iter().map(|(name, _)| name).collect();
-    if names.is_empty() {
-        return Ok(());
-    }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for name in &names {
-        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    for name in &names {
-        transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    let targets: Vec<_> =
+        refs_under(repository, &scope)?.into_iter().map(|(name, _)| (name, None)).collect();
+    transaction(repository, &targets)?.finish()
 }
 
 pub(super) fn pick_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
@@ -180,16 +158,12 @@ pub(super) fn cancelled_ref(operation_id: &StackOperationId, branch_name: &str) 
 }
 
 pub(super) fn write_cancelled_pause(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     branch_name: &str,
     original: Oid,
 ) -> Result<(), Error> {
-    let name = checked_ref_name(cancelled_ref(operation_id, branch_name))?;
-    repository
-        .reference(&name, original, false, REFLOG_MESSAGE)
-        .map_err(|err| git_err(OPERATION, err))?;
-    Ok(())
+    create_ref(repository, cancelled_ref(operation_id, branch_name), original)
 }
 
 pub(super) fn ref_tip(repository: &Repository, ref_name: &str) -> Result<Option<Oid>, Error> {
@@ -227,72 +201,41 @@ pub(super) fn tip_mismatch(branch_name: &str, expected: Oid, observed: Oid) -> E
 }
 
 pub(super) fn write_backups(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     backups: &[(String, Oid)],
 ) -> Result<(), Error> {
-    if backups.is_empty() {
-        return Ok(());
-    }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for (branch_name, _) in backups {
-        let ref_name = checked_ref_name(backup_ref(operation_id, branch_name))?;
-        transaction.lock_ref(&ref_name).map_err(|err| git_err(OPERATION, err))?;
-        if ref_tip(repository, &ref_name)?.is_some() {
+    let targets: Vec<_> =
+        backups.iter().map(|(name, oid)| (backup_ref(operation_id, name), Some(*oid))).collect();
+    let transaction = transaction(repository, &targets)?;
+    for (name, _) in &targets {
+        if ref_tip(repository, name)?.is_some() {
             return Err(Error::Validation { reason: BACKUP_ALREADY_PRESENT.to_string() });
         }
     }
-    for (branch_name, original) in backups {
-        transaction
-            .set_target(&backup_ref(operation_id, branch_name), *original, None, REFLOG_MESSAGE)
-            .map_err(|err| git_err(OPERATION, err))?;
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.finish()
 }
 
 pub(super) fn delete_backups(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     branch_names: &[String],
 ) -> Result<(), Error> {
-    if branch_names.is_empty() {
-        return Ok(());
-    }
-    let names: Vec<String> = branch_names
-        .iter()
-        .map(|branch_name| checked_ref_name(backup_ref(operation_id, branch_name)))
-        .collect::<Result<_, _>>()?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for name in &names {
-        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    for name in &names {
-        if ref_tip(repository, name)?.is_some() {
-            transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
-        }
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    let targets: Vec<_> =
+        branch_names.iter().map(|name| (backup_ref(operation_id, name), None)).collect();
+    transaction(repository, &targets)?.finish()
 }
 
 pub(super) fn delete_abort_refs(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
 ) -> Result<(), Error> {
-    let mut names = Vec::new();
+    let mut targets = Vec::new();
     for prefix in ABORT_RESIDUE_REF_PREFIXES {
         let scope = format!("{prefix}{}/", operation_id.as_str());
-        names.extend(refs_under(repository, &scope)?.into_iter().map(|(name, _)| name));
+        targets.extend(refs_under(repository, &scope)?.into_iter().map(|(name, _)| (name, None)));
     }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for name in &names {
-        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    for name in &names {
-        if ref_tip(repository, name)?.is_some() {
-            transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
-        }
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction(repository, &targets)?.finish()
 }
 
 pub(super) fn abort_ref_residue_present(
@@ -308,70 +251,36 @@ pub(super) fn abort_ref_residue_present(
     Ok(false)
 }
 
-pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Result<(), Error> {
-    if moves.is_empty() {
-        return Ok(());
-    }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for branch_move in moves {
-        transaction
-            .lock_ref(&branch_ref(&branch_move.branch_name))
-            .map_err(|err| git_err(OPERATION, err))?;
-    }
+pub(super) fn move_branches(
+    repository: &RestackRepository,
+    moves: &[BranchMove],
+) -> Result<(), Error> {
+    let targets: Vec<_> = moves
+        .iter()
+        .map(|branch_move| (branch_ref(&branch_move.branch_name), Some(branch_move.target)))
+        .collect();
+    let transaction = transaction(repository, &targets)?;
     for branch_move in moves {
         require_tip(repository, &branch_move.branch_name, branch_move.expected)?;
     }
-    for branch_move in moves {
-        transaction
-            .set_target(
-                &branch_ref(&branch_move.branch_name),
-                branch_move.target,
-                None,
-                REFLOG_MESSAGE,
-            )
-            .map_err(|err| git_err(OPERATION, err))?;
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.finish()
 }
 
 pub(super) fn write_pause_site(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     branch_name: &str,
     site: &PauseRefs,
 ) -> Result<(), Error> {
-    let pick_name = checked_ref_name(pick_ref(operation_id, branch_name))?;
-    let base_name = checked_ref_name(base_ref(operation_id, branch_name))?;
-    let secondary_name = checked_ref_name(secondary_ref(operation_id, branch_name))?;
-    let carry_name = checked_ref_name(carry_ref(operation_id, branch_name))?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    transaction.lock_ref(&pick_name).map_err(|err| git_err(OPERATION, err))?;
-    transaction.lock_ref(&base_name).map_err(|err| git_err(OPERATION, err))?;
-    transaction.lock_ref(&carry_name).map_err(|err| git_err(OPERATION, err))?;
-    if site.secondary_tip.is_some() {
-        transaction.lock_ref(&secondary_name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    transaction
-        .set_target(&pick_name, site.picked, None, REFLOG_MESSAGE)
-        .map_err(|err| git_err(OPERATION, err))?;
-    transaction
-        .set_target(&base_name, site.base, None, REFLOG_MESSAGE)
-        .map_err(|err| git_err(OPERATION, err))?;
+    let mut targets = vec![
+        (pick_ref(operation_id, branch_name), Some(site.picked)),
+        (base_ref(operation_id, branch_name), Some(site.base)),
+        (carry_ref(operation_id, branch_name), site.carry),
+    ];
     if let Some(tip) = site.secondary_tip {
-        transaction
-            .set_target(&secondary_name, tip, None, REFLOG_MESSAGE)
-            .map_err(|err| git_err(OPERATION, err))?;
+        targets.push((secondary_ref(operation_id, branch_name), Some(tip)));
     }
-    match site.carry {
-        Some(tip) => transaction
-            .set_target(&carry_name, tip, None, REFLOG_MESSAGE)
-            .map_err(|err| git_err(OPERATION, err))?,
-        None if ref_tip(repository, &carry_name)?.is_some() => {
-            transaction.remove(&carry_name).map_err(|err| git_err(OPERATION, err))?
-        }
-        None => {}
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction(repository, &targets)?.finish()
 }
 
 fn repause_ref(prefix: &str, operation_id: &StackOperationId, branch_name: &str) -> String {
@@ -418,59 +327,28 @@ pub(super) fn repause_intent(
 const PAUSE_INTENT_INCOMPLETE: &str = "re-pause intent has incomplete refs";
 
 pub(super) fn write_repause_intent(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     branch_name: &str,
     intent: &PauseRefs,
 ) -> Result<(), Error> {
     delete_repause_intent(repository, operation_id, branch_name)?;
-    let mut targets = vec![(
-        checked_ref_name(repause_ref(
-            STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
-            operation_id,
-            branch_name,
-        ))?,
-        intent.picked,
-    )];
-    if let Some(secondary) = intent.secondary_tip {
-        targets.push((
-            checked_ref_name(repause_ref(
-                STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
-                operation_id,
-                branch_name,
-            ))?,
-            secondary,
-        ));
-    }
-    if let Some(carry) = intent.carry {
-        targets.push((
-            checked_ref_name(repause_ref(
-                STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
-                operation_id,
-                branch_name,
-            ))?,
-            carry,
-        ));
-    }
-    let base_name = checked_ref_name(repause_ref(
-        STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
-        operation_id,
-        branch_name,
-    ))?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for (name, _) in &targets {
-        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    for (name, target) in &targets {
-        transaction
-            .set_target(name, *target, None, REFLOG_MESSAGE)
-            .map_err(|err| git_err(OPERATION, err))?;
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))?;
-    repository
-        .reference(&base_name, intent.base, false, REFLOG_MESSAGE)
-        .map_err(|err| git_err(OPERATION, err))?;
-    Ok(())
+    let targets: Vec<_> = [
+        (STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, Some(intent.picked)),
+        (STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, intent.secondary_tip),
+        (STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, intent.carry),
+    ]
+    .into_iter()
+    .filter_map(|(prefix, tip)| {
+        tip.map(|tip| (repause_ref(prefix, operation_id, branch_name), Some(tip)))
+    })
+    .collect();
+    transaction(repository, &targets)?.finish()?;
+    create_ref(
+        repository,
+        repause_ref(STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, operation_id, branch_name),
+        intent.base,
+    )
 }
 
 pub(super) fn repause_picked(
@@ -483,7 +361,7 @@ pub(super) fn repause_picked(
 }
 
 pub(super) fn mark_repause_picked(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     branch_name: &str,
     picked: Oid,
@@ -493,14 +371,11 @@ pub(super) fn mark_repause_picked(
         operation_id,
         branch_name,
     ))?;
-    repository
-        .reference(&marker, picked, true, REFLOG_MESSAGE)
-        .map_err(|err| git_err(OPERATION, err))?;
-    Ok(())
+    transaction(repository, &[(marker, Some(picked))])?.finish()
 }
 
 pub(super) fn delete_repause_intent(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     branch_name: &str,
 ) -> Result<(), Error> {
@@ -516,9 +391,11 @@ pub(super) fn delete_repause_intent(
     Ok(())
 }
 
-pub(super) fn delete_ref(repository: &Repository, ref_name: &str) -> Result<(), Error> {
+pub(super) fn delete_ref(repository: &RestackRepository, ref_name: &str) -> Result<(), Error> {
     match repository.find_reference(ref_name) {
-        Ok(mut reference) => reference.delete().map_err(|err| git_err(OPERATION, err)),
+        Ok(reference) => {
+            crate::ref_transaction::delete_reference(repository, &reference, repository.environment)
+        }
         Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
         Err(err) => Err(git_err(OPERATION, err)),
     }
@@ -922,27 +799,13 @@ fn restore_scope(operation_id: &StackOperationId) -> String {
 }
 
 pub(super) fn write_restore_point(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     originals: &[(String, Oid)],
 ) -> Result<(), Error> {
-    if originals.is_empty() {
-        return Ok(());
-    }
-    let mut names = Vec::with_capacity(originals.len());
-    for (branch_name, _) in originals {
-        names.push(checked_ref_name(restore_ref(operation_id, branch_name))?);
-    }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
-    for ref_name in &names {
-        transaction.lock_ref(ref_name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    for (ref_name, (_, original)) in names.iter().zip(originals) {
-        transaction
-            .set_target(ref_name, *original, None, REFLOG_MESSAGE)
-            .map_err(|err| git_err(OPERATION, err))?;
-    }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    let targets: Vec<_> =
+        originals.iter().map(|(name, oid)| (restore_ref(operation_id, name), Some(*oid))).collect();
+    transaction(repository, &targets)?.finish()
 }
 
 pub(super) fn restore_point(
@@ -980,7 +843,7 @@ fn refs_under(repository: &Repository, prefix: &str) -> Result<Vec<(String, Oid)
 // see NGG-417: deletes every restore ref for one operation, refusing rather
 // than silently skipping a ref that fails to delete.
 pub(super) fn delete_restore_scope(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
 ) -> Result<(), Error> {
     let scope = restore_scope(operation_id);
@@ -1006,4 +869,59 @@ pub(super) fn restore_point_operation_ids(
         ids.insert(operation_id.to_string());
     }
     Ok(ids)
+}
+
+pub(super) struct RestackRepository {
+    repository: Repository,
+    environment: crate::GitEnvironmentPolicy,
+}
+
+impl RestackRepository {
+    pub(super) fn open(
+        path: &str,
+        environment: crate::GitEnvironmentPolicy,
+    ) -> Result<Self, Error> {
+        Ok(Self { repository: crate::repository::open_repository(path)?, environment })
+    }
+}
+
+impl std::ops::Deref for RestackRepository {
+    type Target = Repository;
+    fn deref(&self) -> &Repository {
+        &self.repository
+    }
+}
+
+fn transaction<'a>(
+    repository: &'a RestackRepository,
+    targets: &[(String, Option<Oid>)],
+) -> Result<crate::ref_transaction::RefTransaction<'a>, Error> {
+    let mut transaction =
+        crate::ref_transaction::transaction(repository, repository.environment, OPERATION)?;
+    for (name, _) in targets {
+        checked_ref_name(name.clone())?;
+        transaction.lock_ref(name)?;
+    }
+    for (name, target) in targets {
+        match target {
+            Some(oid) => transaction.set_target(name, *oid, None, REFLOG_MESSAGE)?,
+            None if ref_tip(repository, name)?.is_some() => transaction.remove(name)?,
+            None => {}
+        }
+    }
+    Ok(transaction)
+}
+
+fn create_ref(repository: &RestackRepository, name: String, oid: Oid) -> Result<(), Error> {
+    checked_ref_name(name.clone())?;
+    let zero = crate::validation::repository_zero_oid(repository)
+        .map_err(|error| git_err(OPERATION, error))?;
+    crate::ref_transaction::update(
+        repository,
+        repository.environment,
+        &name,
+        Some(oid),
+        zero,
+        REFLOG_MESSAGE,
+    )
 }

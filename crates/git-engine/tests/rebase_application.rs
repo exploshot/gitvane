@@ -185,7 +185,12 @@ fn moved_source_tip_refusal_preserves_branch_index_and_worktree() {
     );
     assert_eq!(fixture.snapshot(), snapshot);
     assert!(Path::new(&pause.sequencer_path).is_dir());
-    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    git_engine::cleanup_rebase_session(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -204,7 +209,12 @@ fn dirty_worktree_refusal_preserves_unstaged_and_staged_edits() {
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("local changes")));
     assert_eq!(fixture.snapshot(), snapshot);
-    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    git_engine::cleanup_rebase_session(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 }
 
 #[test]

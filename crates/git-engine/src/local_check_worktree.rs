@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use git2::{ErrorCode, WorktreeAddOptions, WorktreePruneOptions};
+use git2::{ErrorCode, Repository, WorktreeAddOptions, WorktreePruneOptions};
 use shared_errors::Error;
 use tempfile::{Builder, TempDir};
 
@@ -10,8 +10,8 @@ use crate::repository::{git_err, open_repository, open_repository_directory};
 
 pub const LOCAL_CHECK_WORKTREE_ROOT_PREFIX: &str = "gitvane-local-checks-v1";
 const WORKTREE_PREFIX: &str = "check-";
-const TEMP_REF_PREFIX: &str = "refs/heads/gitvane/local-checks/";
-const REFLOG_MESSAGE: &str = "GitVane local check worktree";
+pub(crate) const TEMP_REF_PREFIX: &str = "refs/heads/gitvane/local-checks/";
+const TEMP_BRANCH_PREFIX: &str = "gitvane/local-checks/";
 const RANDOM_BYTES: usize = 16;
 const HEX_DIGITS_PER_BYTE: usize = 2;
 const CREATE_OPERATION: &str = "create_local_check_worktree";
@@ -65,6 +65,12 @@ pub fn recover_local_check_worktree(
     name: &str,
     path: &Path,
 ) -> Result<(), Error> {
+    let _reservation = lock_common(common_repository_path)?;
+    let repository = open_repository_directory(common_repository_path, RECOVER_OPERATION)?;
+    recover_locked(&repository, name, path)
+}
+
+fn recover_locked(repository: &Repository, name: &str, path: &Path) -> Result<(), Error> {
     let root = std::env::temp_dir().join(LOCAL_CHECK_WORKTREE_ROOT_PREFIX);
     let managed_path = path
         .file_name()
@@ -93,8 +99,6 @@ pub fn recover_local_check_worktree(
             });
         }
     }
-    let repository = open_repository_directory(common_repository_path, RECOVER_OPERATION)?;
-    let _reservation = lock_common(common_repository_path)?;
     match repository.find_worktree(name) {
         Ok(worktree) => {
             if worktree.path() != path {
@@ -147,6 +151,7 @@ pub fn preview_source_context(repo_path: &str) -> Result<(PathBuf, Option<String
 pub fn create_local_check_worktree(
     repo_path: &str,
     head_oid: &str,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<LocalCheckWorktree, Error> {
     let source_repository = open_repository(repo_path)?;
     if source_repository.is_bare() {
@@ -210,19 +215,34 @@ pub fn create_local_check_worktree(
         detail: error.to_string(),
     })?;
     let _reservation = lock_common(&common_repository_path)?;
-    let reference = repository
-        .reference(&reference_name, oid, true, REFLOG_MESSAGE)
-        .map_err(|error| git_err(CREATE_OPERATION, error))?;
-    let mut options = WorktreeAddOptions::new();
-    options.reference(Some(&reference));
-    let worktree = repository
-        .worktree(&name, &path, Some(&options))
-        .map_err(|error| git_err(CREATE_OPERATION, error))?;
-    let isolated = crate::repository::open_repository_from_worktree(&worktree, CREATE_OPERATION)?;
-    isolated.set_head_detached(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
-    repository
-        .find_reference(&reference_name)
-        .and_then(|mut reference| reference.delete())
-        .map_err(|error| git_err(CREATE_OPERATION, error))?;
+    let result = (|| {
+        let branch = crate::ref_transaction::create_branch(
+            &repository,
+            &format!("{TEMP_BRANCH_PREFIX}{suffix}"),
+            oid,
+            environment,
+        )?;
+        let reference = branch.get();
+        let mut options = WorktreeAddOptions::new();
+        options.reference(Some(reference));
+        let worktree = repository
+            .worktree(&name, &path, Some(&options))
+            .map_err(|error| git_err(CREATE_OPERATION, error))?;
+        let isolated =
+            crate::repository::open_repository_from_worktree(&worktree, CREATE_OPERATION)?;
+        isolated.set_head_detached(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
+        crate::ref_transaction::delete_reference(&repository, reference, environment)
+    })();
+    if let Err(original) = result {
+        let original =
+            crate::worktrees::with_rollback(original, recover_locked(&repository, &name, &path));
+        let cleanup = crate::ref_transaction::discard_local_check_reference(
+            &repository,
+            &reference_name,
+            oid,
+            environment,
+        );
+        return Err(crate::worktrees::with_rollback(original, cleanup));
+    }
     Ok(LocalCheckWorktree { common_repository_path, path, name, directory })
 }

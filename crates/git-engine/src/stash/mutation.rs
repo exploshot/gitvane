@@ -113,7 +113,13 @@ fn mark_same_second_index_entries_for_content_check(repository: &Repository) -> 
 pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
     let lock_repository = open_repository(repo_path)?;
-    let stash = LockedStash::new(APPLY_OPERATION, &lock_repository, request.index, &request.oid)?;
+    let stash = LockedStash::new(
+        APPLY_OPERATION,
+        &lock_repository,
+        request.index,
+        &request.oid,
+        crate::GitEnvironmentPolicy::ScrubInherited,
+    )?;
     apply_without_conflict(
         APPLY_OPERATION,
         &mut repository,
@@ -126,10 +132,20 @@ pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<Stash
     crate::stash::list_stashes(repo_path)
 }
 
-pub fn pop_stash(repo_path: &str, request: &StashPopRequest) -> Result<StashListing, Error> {
+pub fn pop_stash(
+    repo_path: &str,
+    request: &StashPopRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
     let lock_repository = open_repository(repo_path)?;
-    let stash = LockedStash::new(POP_OPERATION, &lock_repository, request.index, &request.oid)?;
+    let stash = LockedStash::new(
+        POP_OPERATION,
+        &lock_repository,
+        request.index,
+        &request.oid,
+        environment,
+    )?;
     apply_without_conflict(
         POP_OPERATION,
         &mut repository,
@@ -305,9 +321,14 @@ fn index_conflict_paths(index: &Index, operation: &'static str) -> Result<BTreeS
     })
 }
 
-pub fn drop_stash(repo_path: &str, request: &StashDropRequest) -> Result<StashListing, Error> {
+pub fn drop_stash(
+    repo_path: &str,
+    request: &StashDropRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<StashListing, Error> {
     let repository = open_repository(repo_path)?;
-    LockedStash::new(DROP_OPERATION, &repository, request.index, &request.oid)?.remove()?;
+    LockedStash::new(DROP_OPERATION, &repository, request.index, &request.oid, environment)?
+        .remove()?;
     drop(repository);
     crate::stash::list_stashes(repo_path)
 }

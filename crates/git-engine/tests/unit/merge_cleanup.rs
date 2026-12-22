@@ -2741,9 +2741,14 @@ fn detached_stale_cleanup_allows_unrelated_removal_modes_and_reserves_claimed_br
                 worktree_path: unrelated.to_str().expect("path").to_owned(),
                 branch_name: "unrelated".to_owned(),
             };
-            git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-                .expect("unrelated branch removal")
-                .cleanup_recovery
+            git_engine::remove_worktree_with_branch(
+                repo_path,
+                &request,
+                0,
+                crate::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect("unrelated branch removal")
+            .cleanup_recovery
         } else {
             git_engine::remove_worktree(repo_path, unrelated.to_str().expect("path"), 0)
                 .expect("unrelated checkout removal")
@@ -2796,8 +2801,13 @@ fn remove_with_branch_reports_cleanup_completed_during_reservation_preflight() {
     assert_eq!(population, 2);
     let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
 
-    let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-        .expect("remove independently bound branch after cleanup replay");
+    let result = git_engine::remove_worktree_with_branch(
+        repo_path,
+        &request,
+        0,
+        crate::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("remove independently bound branch after cleanup replay");
 
     assert_eq!(result.cleanup_recovery.len(), 1);
     assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
@@ -2845,6 +2855,7 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
                 force: true,
                 expected_tip_oid: Some(tip.to_string()),
             },
+            crate::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect_err("ordinary branch deletion keeps the unavailable-worktree guard");
         assert!(
@@ -2854,8 +2865,13 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
         );
         assert!(unrelated.join("tracked").is_file());
 
-        let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-            .expect("proven unrelated missing cleanup does not block removal");
+        let result = git_engine::remove_worktree_with_branch(
+            repo_path,
+            &request,
+            0,
+            crate::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("proven unrelated missing cleanup does not block removal");
 
         assert_eq!(result.cleanup_recovery.len(), 1);
         let outcome = &result.cleanup_recovery[0];
@@ -2905,8 +2921,13 @@ fn remove_with_branch_ignores_unrelated_missing_worktree_reservations() {
     let tip = commit.id();
     let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
 
-    let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-        .expect("unrelated missing worktree does not block branch removal");
+    let result = git_engine::remove_worktree_with_branch(
+        repo_path,
+        &request,
+        0,
+        crate::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("unrelated missing worktree does not block branch removal");
 
     assert_eq!(result.cleanup_recovery.len(), 1);
     assert_eq!(
@@ -3101,6 +3122,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                     force: true,
                     expected_tip_oid: Some(commit.id().to_string()),
                 },
+                crate::GitEnvironmentPolicy::ScrubInherited,
             )
             .expect_err("ordinary deletion requires verified reservations");
             assert!(
@@ -3125,8 +3147,13 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
             .expect_err("unbound cleanup evidence protects its missing checkout");
         if ambiguous {
-            let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-                .expect_err("unidentified branch reservation refuses branch deletion");
+            let error = git_engine::remove_worktree_with_branch(
+                repo_path,
+                &request,
+                0,
+                crate::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect_err("unidentified branch reservation refuses branch deletion");
             assert!(
                 matches!(&error, shared_errors::Error::MergeCleanupRecovery { .. }),
                 "{evidence:?}: {error:?}; raw={raw_names:?}; visible={visible_names:?}"
@@ -3146,7 +3173,12 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 population
             );
         } else {
-            let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0);
+            let result = git_engine::remove_worktree_with_branch(
+                repo_path,
+                &request,
+                0,
+                crate::GitEnvironmentPolicy::ScrubInherited,
+            );
             assert!(result.is_ok(), "{evidence:?}: {result:?}");
             let result = result.expect("independently bound unrelated checkout is removable");
             assert!(!result.cleanup_recovery.is_empty());
@@ -4641,4 +4673,84 @@ fn merge_cleanup_lone_intent_preflight_reports_an_unreadable_journal() {
     std::fs::remove_dir(&fixture.record).expect("restore file type");
     std::fs::write(&fixture.record, saved).expect("restore trusted journal");
     assert!(fixture.staged.join("tracked").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn branch_delete_preserves_branch_claimed_by_pending_detached_cleanup() {
+    let fixture = detached_replay_fixture();
+    let path = fixture.repo.workdir().unwrap().to_str().unwrap();
+    let tip = fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    let error = git_engine::delete_branch(
+        path,
+        &shared_types::BranchDeleteRequest {
+            branch_name: "feature".to_owned(),
+            force: true,
+            expected_tip_oid: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Git { operation: "delete_branch", .. }));
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/feature").unwrap(), tip);
+    assert!(fixture.staged.join("tracked").is_file());
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn branch_delete_allows_unrelated_missing_detached_checkout_with_pending_cleanup() {
+    let fixture = detached_replay_fixture();
+    git2::Repository::open(&fixture.staged).unwrap().set_head("refs/heads/feature").unwrap();
+    for path in [&fixture.record, &fixture.pointer] {
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        record["staging_identity"] = serde_json::json!([0, 0]);
+        std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+    }
+    let repo = &fixture.repo;
+    let tip = repo.refname_to_id("refs/heads/feature").unwrap();
+    repo.branch("unrelated", &repo.find_commit(tip).unwrap(), false).unwrap();
+    let checkout = fixture._checkout_root.path().join("unrelated");
+    repo.worktree("unrelated", &checkout, None).unwrap();
+    git2::Repository::open(&checkout).unwrap().set_head_detached(tip).unwrap();
+    std::fs::remove_dir_all(&checkout).unwrap();
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let worktrees = git_engine::list_worktrees(path).unwrap();
+    assert_eq!(worktrees.len(), 3);
+    assert_eq!(
+        worktrees.iter().filter(|worktree| worktree.unavailable_reason.is_some()).count(),
+        2
+    );
+    let record = std::fs::read(&fixture.record).unwrap();
+
+    let request = shared_types::BranchDeleteRequest {
+        branch_name: "unrelated".to_owned(),
+        force: true,
+        expected_tip_oid: Some(tip.to_string()),
+    };
+    git_engine::delete_branch(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .unwrap();
+
+    assert_eq!(
+        repo.find_branch("unrelated", git2::BranchType::Local).unwrap_err().code(),
+        git2::ErrorCode::NotFound
+    );
+    assert_eq!(repo.refname_to_id("refs/heads/feature").unwrap(), tip);
+    assert_eq!(std::fs::read(&fixture.record).unwrap(), record);
+    assert!(fixture.staged.join("tracked").is_file());
+    let intent = std::path::PathBuf::from(
+        fixture
+            .pointer
+            .to_str()
+            .unwrap()
+            .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+    );
+    std::fs::write(&intent, b"{").unwrap();
+    repo.branch("unrelated", &repo.find_commit(tip).unwrap(), false).unwrap();
+    assert!(
+        git_engine::delete_branch(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .is_err()
+    );
+    assert_eq!(repo.refname_to_id("refs/heads/unrelated").unwrap(), tip);
 }

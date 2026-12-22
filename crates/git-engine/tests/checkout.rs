@@ -36,6 +36,7 @@ fn create(fixture: &BareRemoteFixture, name: &str, start: &str) -> Result<(), Er
     create_branch(
         repo_path(fixture),
         &BranchCreateRequest { branch_name: name.into(), start_point: start.into() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
 }
 
@@ -57,6 +58,7 @@ fn delete(fixture: &BareRemoteFixture, name: &str, force: bool) -> Result<(), Er
     delete_branch(
         repo_path(fixture),
         &BranchDeleteRequest { branch_name: name.into(), force, expected_tip_oid: None },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
 }
 
@@ -73,6 +75,7 @@ fn delete_at_tip(
             force,
             expected_tip_oid: Some(expected_tip_oid.to_string()),
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
 }
 
@@ -455,7 +458,7 @@ fn delete_refuses_a_branch_that_advanced_after_confirmation() {
 }
 
 #[test]
-fn delete_at_tip_refuses_unavailable_worktree_without_removing_branch() {
+fn delete_at_tip_skips_unrelated_unavailable_worktree_and_preserves_claimed_branch() {
     let fixture = BareRemoteFixture::new("branch-delete-unavailable-worktree");
     create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
     create(&fixture, RESERVED_BRANCH, MAIN_BRANCH).unwrap();
@@ -470,18 +473,28 @@ fn delete_at_tip_refuses_unavailable_worktree_without_removing_branch() {
     .unwrap();
     std::fs::remove_dir_all(&linked.worktree.path).unwrap();
 
-    let error = delete_at_tip(&fixture, TOPIC, true, &tip).unwrap_err();
-
-    assert!(matches!(
-        error,
-        Error::Git { operation: "delete_branch", detail }
-            if detail.contains("worktree reservation state could not be verified")
-                && detail.contains(MISSING_WORKTREE_DETAIL)
-    ));
+    delete_at_tip(&fixture, TOPIC, true, &tip).unwrap();
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_err());
+    let error = delete(&fixture, RESERVED_BRANCH, true).unwrap_err();
+    assert!(matches!(error, Error::Git { operation: "delete_branch", detail }
+        if detail.contains(MISSING_WORKTREE_DETAIL)));
+    assert_eq!(
+        fixture.local.find_branch(RESERVED_BRANCH, BranchType::Local).unwrap().get().target(),
+        Some(tip)
+    );
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    delete(&fixture, TOPIC, true).unwrap();
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    std::fs::remove_file(fixture.local.commondir().join("worktrees/reserved/HEAD")).unwrap();
+    assert!(delete(&fixture, TOPIC, true).is_err());
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
         Some(tip)
     );
+    std::fs::write(fixture.local.commondir().join("worktrees/reserved/HEAD"), format!("{tip}\n"))
+        .unwrap();
+    delete(&fixture, TOPIC, true).unwrap();
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_err());
 }
 
 #[test]
@@ -531,6 +544,7 @@ fn delete_at_tip_waits_for_checkout_reservation_and_rechecks_head() {
                     force: true,
                     expected_tip_oid: Some(oid.to_string()),
                 },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             ))
             .unwrap();
     });
@@ -619,6 +633,37 @@ fn checkout_preserves_unrelated_untracked_file() {
     std::fs::write(&path, INITIAL_CONTENT).unwrap();
     checkout(&fixture, TOPIC).unwrap();
     assert_eq!(std::fs::read(path).unwrap(), INITIAL_CONTENT.as_bytes());
+    #[cfg(unix)]
+    {
+        checkout(&fixture, MAIN_BRANCH).unwrap();
+        delete(&fixture, TOPIC, true).unwrap();
+        let hook = fixture.local.path().join("hooks/reference-transaction");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        crate::common::script_fixture::write_executable(
+            &hook,
+            "#!/bin/sh\ncat > /dev/null\nexit 1\n",
+        );
+        assert!(matches!(
+            checkout(&fixture, TOPIC_UPSTREAM),
+            Err(Error::ReferenceTransactionHookRejected { .. })
+        ));
+        assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_err());
+        crate::common::script_fixture::write_executable(
+            &hook,
+            "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\nwhile read old new name; do\n[ \"$new\" != 0000000000000000000000000000000000000000 ] || exit 1\ndone\n",
+        );
+        std::fs::write(fixture.local.workdir().unwrap().join(TRACKED_FILE), DIRTY_CONTENT).unwrap();
+        let error = checkout(&fixture, TOPIC_UPSTREAM).unwrap_err();
+        let Error::WorktreeRollbackFailed { original, rollback_detail } = error else {
+            panic!("expected combined checkout and rollback failures")
+        };
+        assert!(matches!(*original, Error::Git { operation: "checkout_refused", .. }));
+        assert!(rollback_detail.contains("reference-transaction"));
+        assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+        assert!(!fixture.local.path().join("refs/heads/topic.lock").exists());
+        std::fs::remove_file(hook).unwrap();
+        delete(&fixture, TOPIC, true).unwrap();
+    }
 }
 
 #[test]
@@ -905,4 +950,62 @@ fn incomplete_administrative_record_is_not_silently_skipped() {
         Err(Error::Git { operation: "checkout_refused", .. })
     ));
     assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), before);
+}
+
+#[test]
+fn branch_delete_preserves_branch_rebasing_in_missing_detached_worktree() {
+    let fixture = BareRemoteFixture::new("branch-delete-missing-rebase");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let tip = fixture.local.refname_to_id(&format!("refs/heads/{TOPIC}")).unwrap();
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        RESERVED_BRANCH,
+        TOPIC,
+        TOPIC,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let isolated = git2::Repository::open(&linked.worktree.path).unwrap();
+    isolated.set_head_detached(tip).unwrap();
+    let rebase = isolated.path().join("rebase-merge");
+    std::fs::create_dir(&rebase).unwrap();
+    std::fs::write(rebase.join("head-name"), format!("refs/heads/{TOPIC}\n")).unwrap();
+    std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+    assert!(delete(&fixture, TOPIC, true).is_err());
+    assert_eq!(fixture.local.refname_to_id(&format!("refs/heads/{TOPIC}")).unwrap(), tip);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn branch_delete_does_not_read_malformed_cleanup_records_for_available_worktrees() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = BareRemoteFixture::new("branch-delete-available-malformed-cleanup");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let record = fixture.local.path().join("gitvane-merge-cleanup-intent-malformed.json");
+    std::fs::write(&record, b"{").unwrap();
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+    assert_eq!(worktrees.len(), 1);
+    assert!(worktrees.iter().all(|worktree| worktree.unavailable_reason.is_none()));
+    let descriptor = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(descriptor >= 0, "{}", std::io::Error::last_os_error());
+    let mut notifications = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(descriptor) });
+    let name = std::ffi::CString::new(record.as_os_str().as_bytes()).unwrap();
+    assert!(
+        unsafe { libc::inotify_add_watch(notifications.as_raw_fd(), name.as_ptr(), libc::IN_OPEN) }
+            >= 0
+    );
+
+    delete(&fixture, TOPIC, true).unwrap();
+
+    let mut events = [0_u8; 1024];
+    let error = std::io::Read::read(&mut notifications, &mut events)
+        .expect_err("ordinary branch deletion must not open the malformed cleanup record");
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(std::fs::read(&record).unwrap(), b"{");
+    assert_eq!(
+        fixture.local.find_branch(TOPIC, BranchType::Local).unwrap_err().code(),
+        git2::ErrorCode::NotFound
+    );
 }

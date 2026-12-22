@@ -525,7 +525,12 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
     assert_eq!(exit, 0, "{reply}");
     common::assert_success(&reply, "rebase.abort", "abortRebase");
     assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
-    git_engine::cleanup_rebase_session(path, pause).unwrap();
+    git_engine::cleanup_rebase_session(
+        path,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -826,7 +831,12 @@ fn rebase_skip_refuses_an_older_retained_pause_without_changing_it() {
     common::assert_failure(&reply, "validation", "invalid_input");
     assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
     assert_eq!(git_engine::list_rebase_recoveries(path).unwrap().entries.len(), 1);
-    git_engine::cleanup_rebase_session(path, pause).unwrap();
+    git_engine::cleanup_rebase_session(
+        path,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 }
 
 // NGG-596

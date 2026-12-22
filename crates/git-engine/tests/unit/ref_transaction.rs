@@ -1,0 +1,232 @@
+#![cfg(unix)]
+
+use super::transaction;
+use crate::GitEnvironmentPolicy;
+use git2::{Repository, Signature};
+
+#[test]
+fn rejected_prepare_preserves_every_ref_and_releases_locks() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    repo.config().unwrap().set_str("user.name", "test").unwrap();
+    repo.config().unwrap().set_str("user.email", "test@example.test").unwrap();
+    let signature = Signature::now("test", "test@example.test").unwrap();
+    let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let oid = repo.commit(None, &signature, &signature, "initial", &tree, &[]).unwrap();
+    let names = ["refs/backup/first", "refs/backup/second"];
+    for name in names {
+        repo.reference(name, oid, false, "seed").unwrap();
+    }
+    let hook = repo.path().join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh"),
+        &hook,
+    )
+    .unwrap();
+    std::fs::write(
+        hook.with_file_name("reference-transaction.body"),
+        "#!/bin/sh\ncat >> hook-input\nprintf '%s\\n' \"$1\" >> hook-states\nexit 1\n",
+    )
+    .unwrap();
+    let mut transaction =
+        transaction(&repo, GitEnvironmentPolicy::ScrubInherited, "test_ref_transaction").unwrap();
+    for name in names {
+        transaction.lock_ref(name).unwrap();
+    }
+    let next = repo.blob(b"changed").unwrap();
+    transaction.set_target(names[0], next, Some(&signature), "update").unwrap();
+    transaction.remove(names[1]).unwrap();
+    let created = "refs/backup/third";
+    transaction.lock_ref(created).unwrap();
+    transaction.set_target(created, oid, Some(&signature), "create").unwrap();
+    assert!(matches!(
+        transaction.commit(),
+        Err(shared_errors::Error::ReferenceTransactionHookRejected { .. })
+    ));
+    assert_eq!(repo.references_glob("refs/backup/*").unwrap().count(), 2);
+    for name in names {
+        assert_eq!(repo.refname_to_id(name).unwrap(), oid);
+        assert!(!repo.path().join(format!("{name}.lock")).exists());
+    }
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("hook-states")).unwrap(),
+        "prepared\naborted\n"
+    );
+    let input = std::fs::read_to_string(directory.path().join("hook-input")).unwrap();
+    assert_eq!(input.lines().count(), 6);
+    assert!(input.contains(&format!("{oid} {next} {}\n", names[0])));
+    assert!(input.contains(&format!("{oid} {} {}\n", "0".repeat(40), names[1])));
+    assert!(input.contains(&format!("{} {oid} {created}\n", "0".repeat(40))));
+    assert!(repo.find_reference(created).is_err());
+    assert!(!repo.path().join(format!("{created}.lock")).exists());
+    std::fs::remove_file(hook).unwrap();
+    let live = "refs/heads/live";
+    repo.reference(live, oid, false, "live seed").unwrap();
+    let live_log = std::fs::read(repo.path().join(format!("logs/{live}"))).unwrap();
+    super::create_branch(&repo, "born", oid, GitEnvironmentPolicy::ScrubInherited).unwrap();
+    assert_eq!(
+        repo.reflog("refs/heads/born").unwrap().get(0).unwrap().message(),
+        Some(format!("branch: Created from {oid}").as_str())
+    );
+    assert!(matches!(
+        super::create_branch(&repo, "born", oid, GitEnvironmentPolicy::ScrubInherited),
+        Err(shared_errors::Error::BranchMutationRefused { .. })
+    ));
+    repo.reference_symbolic("refs/heads/unborn", "refs/heads/not-created", false, "seed").unwrap();
+    assert!(matches!(
+        super::create_branch(&repo, "unborn", oid, GitEnvironmentPolicy::ScrubInherited),
+        Err(shared_errors::Error::BranchMutationRefused { .. })
+    ));
+    assert_eq!(
+        repo.find_reference("refs/heads/unborn").unwrap().symbolic_target().unwrap(),
+        Some("refs/heads/not-created")
+    );
+    assert!(!repo.path().join("refs/heads/unborn.lock").exists());
+    for packed in [false, true] {
+        for (first, next) in [("feature", "feature/x"), ("feature/x", "feature")] {
+            let first = format!("refs/heads/{first}");
+            let next = format!("refs/heads/{next}");
+            repo.reference(&first, oid, false, "old lifetime").unwrap();
+            assert!(repo.reflog(&first).unwrap().len() > 0);
+            if packed {
+                repo.refdb().unwrap().compress().unwrap();
+                assert!(!repo.path().join(&first).exists());
+            }
+            super::delete_reference(
+                &repo,
+                &repo.find_reference(&first).unwrap(),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap();
+            assert!(!repo.path().join(format!("logs/{first}")).exists());
+            assert!(!repo.path().join(format!("{first}.lock")).exists());
+            repo.reference(&next, oid, false, "new lifetime").unwrap();
+            assert_eq!(repo.reflog(&next).unwrap().len(), 1);
+            super::delete_reference(
+                &repo,
+                &repo.find_reference(&next).unwrap(),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap();
+            repo.reference(&first, oid, false, "same name new lifetime").unwrap();
+            assert_eq!(repo.reflog(&first).unwrap().len(), 1);
+            super::delete_reference(
+                &repo,
+                &repo.find_reference(&first).unwrap(),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap();
+            assert_eq!(std::fs::read(repo.path().join(format!("logs/{live}"))).unwrap(), live_log);
+        }
+    }
+}
+
+#[test]
+fn ref_deletes_and_raw_transactions_cannot_bypass_writer() {
+    use syn::visit::Visit;
+
+    #[derive(Default)]
+    struct Calls {
+        deletes: usize,
+        transactions: usize,
+    }
+    impl<'ast> Visit<'ast> for Calls {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            match call.method.to_string().as_str() {
+                "delete" => self.deletes += 1,
+                "transaction" => self.transactions += 1,
+                _ => {}
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let mut directories = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut files = 0;
+    let mut writer_transactions = 0;
+    let mut total = Calls::default();
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            files += 1;
+            let source = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let mut calls = Calls::default();
+            calls.visit_file(&source);
+            if path.file_name().unwrap() == "ref_transaction.rs" {
+                writer_transactions += calls.transactions;
+            }
+            total.deletes += calls.deletes;
+            total.transactions += calls.transactions;
+        }
+    }
+    let source_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let library =
+        syn::parse_file(&std::fs::read_to_string(source_root.join("lib.rs")).unwrap()).unwrap();
+    let root_modules = library
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(module) if module.content.is_none() => Some(module.ident.to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(!root_modules.is_empty());
+    assert!(files > root_modules.len(), "every declared root module plus lib.rs must be scanned");
+    assert_eq!(writer_transactions, 1);
+    assert_eq!(total.transactions, writer_transactions);
+    assert_eq!(total.deletes, 0);
+}
+
+#[test]
+fn bare_relative_hook_lookup_shares_execution_access_check() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init_bare(directory.path()).unwrap();
+    repo.config().unwrap().set_str("core.hooksPath", "relative-hooks").unwrap();
+    let hooks = repo.path().join("relative-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    std::os::unix::fs::symlink(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh"),
+        &hook,
+    )
+    .unwrap();
+    std::fs::write(hook.with_file_name("reference-transaction.body"), "#!/bin/sh\nexit 1\n")
+        .unwrap();
+    assert!(
+        crate::pre_push_hook::hook_installed(
+            &repo,
+            GitEnvironmentPolicy::ScrubInherited,
+            "reference-transaction"
+        )
+        .unwrap()
+    );
+    let error = crate::pre_push_hook::run_hook(
+        &repo,
+        GitEnvironmentPolicy::ScrubInherited,
+        "reference-transaction",
+        &["prepared"],
+        "",
+        |stderr| shared_errors::Error::ReferenceTransactionHookRejected { stderr },
+    )
+    .unwrap_err();
+    assert!(matches!(error, shared_errors::Error::ReferenceTransactionHookRejected { .. }));
+    std::fs::remove_file(&hook).unwrap();
+    std::fs::write(&hook, "exit 1").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        !crate::pre_push_hook::hook_installed(
+            &repo,
+            GitEnvironmentPolicy::ScrubInherited,
+            "reference-transaction"
+        )
+        .unwrap()
+    );
+}

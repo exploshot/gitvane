@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 use git2::{ErrorCode, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
@@ -17,7 +18,11 @@ const MISSING_REF: &str = "reference does not exist";
 const ZERO_NEW_OID: &str = "new object id must not be all zeros; delete the reference instead";
 const SET_REFLOG: &str = "gv ref set";
 
-pub fn set_ref(repo_path: &str, request: &RefSetRequest) -> Result<RefWriteOutcome, Error> {
+pub fn set_ref(
+    repo_path: &str,
+    request: &RefSetRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<RefWriteOutcome, Error> {
     validated_ref_name(&request.ref_name, request.allow_protected)?;
     let new_oid = validated_oid(&request.new_oid)?;
     if new_oid.is_zero() {
@@ -26,24 +31,25 @@ pub fn set_ref(repo_path: &str, request: &RefSetRequest) -> Result<RefWriteOutco
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
+    let mut transaction = transaction(&repo, environment, SET_REF)?;
+    transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
-    match expected {
-        Some(expected) if !expected.is_zero() => repo
-            .reference_matching(&request.ref_name, new_oid, true, expected, SET_REFLOG)
-            .map(drop),
-        Some(_) => repo.reference(&request.ref_name, new_oid, false, SET_REFLOG).map(drop),
-        None => repo.reference(&request.ref_name, new_oid, true, SET_REFLOG).map(drop),
-    }
-    .map_err(|err| git_err(SET_REF, err))?;
+    transaction.set_target(&request.ref_name, new_oid, None, SET_REFLOG)?;
+    let warnings = transaction.commit()?;
     Ok(RefWriteOutcome {
+        warnings,
         ref_name: request.ref_name.clone(),
         old_oid: current.map(|oid| oid.to_string()),
         new_oid: Some(new_oid.to_string()),
     })
 }
 
-pub fn delete_ref(repo_path: &str, request: &RefDeleteRequest) -> Result<RefWriteOutcome, Error> {
+pub fn delete_ref(
+    repo_path: &str,
+    request: &RefDeleteRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<RefWriteOutcome, Error> {
     if request.ref_name == HEAD_REF {
         return Err(Error::RefWriteProtected { ref_name: request.ref_name.clone() });
     }
@@ -51,13 +57,15 @@ pub fn delete_ref(repo_path: &str, request: &RefDeleteRequest) -> Result<RefWrit
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
+    let mut transaction = transaction(&repo, environment, DELETE_REF)?;
+    transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
     let current = current.ok_or_else(|| Error::Validation { reason: MISSING_REF.to_owned() })?;
-    repo.find_reference(&request.ref_name)
-        .and_then(|mut reference| reference.delete())
-        .map_err(|err| git_err(DELETE_REF, err))?;
+    transaction.remove(&request.ref_name)?;
+    let warnings = transaction.commit()?;
     Ok(RefWriteOutcome {
+        warnings,
         ref_name: request.ref_name.clone(),
         old_oid: Some(current.to_string()),
         new_oid: None,
@@ -84,7 +92,7 @@ fn strip_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str>
     head.eq_ignore_ascii_case(prefix).then(|| &value[prefix.len()..])
 }
 
-fn refuse_checked_out_branch(repo_path: &str, ref_name: &str) -> Result<(), Error> {
+pub(crate) fn refuse_checked_out_branch(repo_path: &str, ref_name: &str) -> Result<(), Error> {
     let Some(branch_name) = strip_prefix_ignore_case(ref_name, LOCAL_BRANCH_REF_PREFIX) else {
         return Ok(());
     };

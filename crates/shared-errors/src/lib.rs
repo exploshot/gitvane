@@ -894,6 +894,9 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
+    #[error("the reference-transaction hook refused the update{}", hook_output_display(stderr))]
+    ReferenceTransactionHookRejected { stderr: String },
+
     #[error("the {hook} hook refused the push to '{remote_name}'{}", hook_output_display(stderr))]
     PushHookRejected { remote_name: String, hook: String, stderr: String },
 

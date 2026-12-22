@@ -64,7 +64,12 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
         .expect("fixture commit");
     let path = directory.path().to_str().expect("fixture path");
 
-    let worktree = create_local_check_worktree(path, &head_oid.to_string()).expect("worktree");
+    let worktree = create_local_check_worktree(
+        path,
+        &head_oid.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree");
     let isolated = Repository::open(worktree.path()).expect("isolated repository");
     assert!(isolated.head_detached().expect("head state"));
     assert_eq!(isolated.head().expect("head").target(), Some(head_oid));
@@ -88,6 +93,42 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
     assert!(!worktree_path.exists(), "worktree directory remains");
     let common_repository = Repository::open(common_repository_path).expect("common repository");
     assert_eq!(common_repository.worktrees().expect("list worktrees").len(), 0);
+    let hook = repository.path().join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    crate::common::script_fixture::write_executable(
+        &hook,
+        "#!/bin/sh\nwhile read old new reference; do printf '%s %s %s\\n' \"$old\" \"$new\" \"$reference\" >> hook-input; case \"$new\" in 0000000000000000000000000000000000000000) exit 1;; esac; done\n",
+    );
+    let error = match create_local_check_worktree(
+        path,
+        &head_oid.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("temporary reference deletion must be refused"),
+    };
+    assert!(
+        matches!(error, shared_errors::Error::WorktreeRollbackFailed { original, rollback_detail }
+        if matches!(*original, shared_errors::Error::ReferenceTransactionHookRejected { .. })
+            && rollback_detail == shared_errors::Error::ReferenceTransactionHookRejected { stderr: String::new() }.to_string())
+    );
+    assert_eq!(repository.worktrees().unwrap().len(), 0);
+    let references = repository.references().unwrap().map(Result::unwrap).collect::<Vec<_>>();
+    assert!(!references.is_empty());
+    assert!(references.iter().all(|reference| {
+        !reference.name().unwrap().starts_with("refs/heads/gitvane/local-checks/")
+    }));
+    let input = std::fs::read_to_string(directory.path().join("hook-input")).unwrap();
+    assert_eq!(input.lines().count(), 6);
+    assert!(
+        input.starts_with(&format!(
+            "{} {head_oid} refs/heads/gitvane/local-checks/",
+            "0".repeat(40)
+        ))
+    );
+    assert!(
+        input.contains(&format!("{head_oid} {} refs/heads/gitvane/local-checks/", "0".repeat(40)))
+    );
 }
 
 #[test]
@@ -101,8 +142,12 @@ fn interrupted_local_check_worktree_with_independent_directory_name_is_recovered
         .commit(Some("HEAD"), &signature, &signature, MESSAGE, &tree, &[])
         .expect("fixture commit");
     let active_path = directory.path().to_str().expect("active path");
-    let workspace =
-        create_local_check_worktree(active_path, &head_oid.to_string()).expect("managed workspace");
+    let workspace = create_local_check_worktree(
+        active_path,
+        &head_oid.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("managed workspace");
     let (active_context, _) = preview_source_context(active_path).expect("active context");
     let (managed_context, _) =
         preview_source_context(workspace.path().to_str().expect("managed path"))
@@ -168,7 +213,11 @@ fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
     let (sender, receiver) = mpsc::channel();
     let creation = std::thread::spawn(move || {
         sender
-            .send(create_local_check_worktree(&path, &head_oid.to_string()))
+            .send(create_local_check_worktree(
+                &path,
+                &head_oid.to_string(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            ))
             .expect("send creation result");
     });
 

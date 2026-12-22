@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 mod storage;
 mod usage_cache;
 
@@ -1146,14 +1147,15 @@ fn pin(
     let names = [request.pair_refs(), request.current_refs()].concat();
     let signature =
         git2::Signature::now(PIN_SIGNATURE_NAME, PIN_SIGNATURE_EMAIL).map_err(corrupt)?;
-    let mut transaction = repo.transaction().map_err(corrupt)?;
+    let mut transaction =
+        transaction(repo, crate::GitEnvironmentPolicy::ScrubInherited, OPERATION)?;
     for name in &names {
-        transaction.lock_ref(name).map_err(corrupt)?;
+        transaction.lock_ref(name)?;
     }
     for (name, oid) in names.iter().zip([request.base, request.head].into_iter().cycle()) {
-        transaction.set_target(name, oid, Some(&signature), EMPTY_REF_MESSAGE).map_err(corrupt)?;
+        transaction.set_target(name, oid, Some(&signature), EMPTY_REF_MESSAGE)?;
     }
-    transaction.commit().map_err(corrupt)
+    transaction.finish()
 }
 
 #[derive(Default)]

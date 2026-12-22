@@ -519,11 +519,24 @@ fn every_completion_crash_point_is_retryable_and_does_not_block_start() {
             .is_ok(),
             "{point:?}"
         );
-        git_engine::cleanup_rebase_session(fixture.path(), pause.clone()).unwrap();
+        git_engine::cleanup_rebase_session(
+            fixture.path(),
+            pause.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
         assert!(journal_files(&fixture).is_empty(), "{point:?}");
         assert!(recovery_refs(&fixture.repository).is_empty(), "{point:?}");
         assert!(!Path::new(&pause.sequencer_path).exists(), "{point:?}");
-        assert!(git_engine::cleanup_rebase_session(fixture.path(), pause).is_err(), "{point:?}");
+        assert!(
+            git_engine::cleanup_rebase_session(
+                fixture.path(),
+                pause,
+                git_engine::GitEnvironmentPolicy::ScrubInherited
+            )
+            .is_err(),
+            "{point:?}"
+        );
         assert_eq!(fixture.snapshot(), before, "{point:?}");
     }
 }
@@ -574,7 +587,14 @@ fn rebase_start_removes_the_recovery_refs_of_a_tombstoned_session() {
     assert!(stale_recovery_refs(&fixture.repository, &stale).is_empty());
     assert!(!files[0].exists());
     assert!(!Path::new(&stale.sequencer_path).exists());
-    assert!(git_engine::cleanup_rebase_session(fixture.path(), stale).is_err());
+    assert!(
+        git_engine::cleanup_rebase_session(
+            fixture.path(),
+            stale,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -659,7 +679,12 @@ fn markerless_unjournaled_sequencer_is_reported_preserved_and_does_not_block_sta
         edit_commit_oid: fixture.plan.head_oid.clone(),
         next_step_index: 0,
     };
-    let refused = git_engine::cleanup_rebase_session(fixture.path(), incomplete_pause).unwrap_err();
+    let refused = git_engine::cleanup_rebase_session(
+        fixture.path(),
+        incomplete_pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     let shared_errors::Error::Rebase { detail, .. } = &refused else {
         panic!("unowned sequencer cleanup must be a rebase error, got {refused:?}");
     };
@@ -727,7 +752,12 @@ fn registered_markerless_sequencer_is_reported_cleaned_and_does_not_block_start(
     assert!(!unavailable[0].registration_path.is_empty());
     assert!(available_recoveries(fixture.path()).unwrap().is_empty());
     assert!(!rebase_is_blocked(&fixture));
-    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    git_engine::cleanup_rebase_session(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert!(!sequencer.exists());
     assert!(journal_files(&fixture).is_empty());
     assert!(recovery_entries(fixture.path()).is_empty());
@@ -761,7 +791,12 @@ fn registered_sequencer_with_damaged_marker_blocks_until_cleanup() {
             )
             .is_err()
         );
-        git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+        git_engine::cleanup_rebase_session(
+            fixture.path(),
+            pause,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
         assert!(!sequencer.exists(), "{damage:?}");
         assert!(journal_files(&fixture).is_empty(), "{damage:?}");
         assert!(recovery_entries(fixture.path()).is_empty(), "{damage:?}");
@@ -795,7 +830,12 @@ fn registered_sequencer_replaced_by_symlink_is_refused_by_name_without_mutation(
         unavailable[0].reason,
         shared_types::RebaseRecoveryUnavailableReason::SequencerDamaged
     );
-    let refused = git_engine::cleanup_rebase_session(fixture.path(), pause.clone()).unwrap_err();
+    let refused = git_engine::cleanup_rebase_session(
+        fixture.path(),
+        pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     let shared_errors::Error::Rebase { detail, .. } = &refused else {
         panic!("symlinked sequencer cleanup must be a rebase error, got {refused:?}");
     };
@@ -890,7 +930,12 @@ fn damaged_session_can_be_cleaned_up_with_or_without_registration() {
             ),
             Err(shared_errors::Error::RebaseInProgress)
         ));
-        git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+        git_engine::cleanup_rebase_session(
+            fixture.path(),
+            pause,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
         assert!(journal_files(&fixture).is_empty());
         assert_eq!(fixture.snapshot(), before);
         assert!(
@@ -1455,7 +1500,12 @@ fn explicit_cleanup_removes_only_the_bound_session_and_its_registration() {
     let other = fixture.pause();
     fs::write(fixture.directory.path().join(FILE), b"source edits must remain\xff").unwrap();
     let before = fixture.snapshot();
-    git_engine::cleanup_rebase_session(fixture.path(), selected.clone()).unwrap();
+    git_engine::cleanup_rebase_session(
+        fixture.path(),
+        selected.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(fixture.snapshot(), before);
     assert!(!Path::new(&selected.sequencer_path).exists());
     assert!(Path::new(&other.sequencer_path).is_dir());
@@ -1471,10 +1521,24 @@ fn explicit_cleanup_rejects_cross_repository_and_forged_pause() {
     let pause = fixture.pause();
     let before = fixture.snapshot();
     let other_before = other.snapshot();
-    assert!(git_engine::cleanup_rebase_session(other.path(), pause.clone()).is_err());
+    assert!(
+        git_engine::cleanup_rebase_session(
+            other.path(),
+            pause.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err()
+    );
     let mut forged = pause.clone();
     forged.next_step_index += 1;
-    assert!(git_engine::cleanup_rebase_session(fixture.path(), forged).is_err());
+    assert!(
+        git_engine::cleanup_rebase_session(
+            fixture.path(),
+            forged,
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err()
+    );
     assert_eq!(fixture.snapshot(), before);
     assert_eq!(other.snapshot(), other_before);
     assert!(Path::new(&pause.sequencer_path).is_dir());
@@ -1491,7 +1555,14 @@ fn explicit_cleanup_refuses_symlink_replacement_without_deleting_target() {
     fs::rename(original, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, original).unwrap();
     let state = fs::read(moved.join(SESSION)).unwrap();
-    assert!(git_engine::cleanup_rebase_session(fixture.path(), pause.clone()).is_err());
+    assert!(
+        git_engine::cleanup_rebase_session(
+            fixture.path(),
+            pause.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(moved.join(SESSION)).unwrap(), state);
     fs::remove_file(original).unwrap();
     fs::rename(moved, original).unwrap();
@@ -1526,7 +1597,12 @@ fn malformed_and_temporary_registrations_do_not_hide_or_block_a_valid_session() 
     }
     let aborted = git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap();
     assert_eq!(aborted.phase, RebaseRecoveryPhase::Aborted);
-    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    git_engine::cleanup_rebase_session(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(fs::read(malformed).unwrap(), b"{broken");
     assert_eq!(fs::read(temporary).unwrap(), b"partial");
     assert_eq!(recovery_entries(fixture.path()).len(), 2);
@@ -1616,7 +1692,12 @@ fn non_utf8_registration_names_keep_lossless_display_identity_and_valid_actions(
         .collect();
     assert_eq!(identities.len(), paths.len());
     git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap();
-    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    git_engine::cleanup_rebase_session(
+        fixture.path(),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(recovery_entries(fixture.path()).len(), paths.len());
     for path in &paths {
         assert_eq!(fs::read(path).unwrap(), b"broken");

@@ -397,8 +397,9 @@ pub fn remove(
     repo_path: &str,
     base_ref: &str,
     request: &BranchRemovalRequest,
+    environment: git_engine::GitEnvironmentPolicy,
 ) -> SharedResult<BranchRemovalOutcome> {
-    git_engine::remove_branch_and_worktree(repo_path, base_ref, request)
+    git_engine::remove_branch_and_worktree(repo_path, base_ref, request, environment)
 }
 
 pub fn undo(repo_path: &str, branch_name: &str) -> SharedResult<BranchRemovalUndo> {

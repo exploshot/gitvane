@@ -340,6 +340,7 @@ fn remove_worktree_with_branch_removes_the_worktree_and_the_branch() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("worktree and branch must be removed");
     assert_eq!(removed.worktree.path, worktree_path);
@@ -374,6 +375,7 @@ fn remove_worktree_with_branch_refuses_the_current_worktree() {
         &worktree_path,
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("removing the current worktree must be refused");
     assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
@@ -406,6 +408,7 @@ fn remove_worktree_with_branch_refuses_a_locked_worktree() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("removing a locked worktree must be refused");
     assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
@@ -495,6 +498,7 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("removing an unmerged branch must be refused");
     assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
@@ -533,6 +537,7 @@ fn worktree_removal_accepts_a_head_reachable_from_its_upstream() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert!(!Path::new(&worktree_path).exists());
@@ -549,6 +554,7 @@ fn remove_worktree_with_branch_refuses_a_path_outside_the_repository() {
         repo_path(&fixture),
         &removal_request(&path_string(&outside.path)),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("a path outside the repository must be refused");
     assert!(matches!(err, Error::Worktree { .. }), "unexpected error: {err}");
@@ -594,6 +600,7 @@ fn consequence_preview_agrees_with_the_executed_removal() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("the previewed removal must succeed");
 
@@ -643,6 +650,7 @@ fn consequence_preview_reports_dirty_paths_and_the_dirty_blocker() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("removing a dirty worktree must be refused");
     assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
@@ -687,6 +695,7 @@ fn remove_worktree_with_branch_reports_partial_success_when_branch_delete_fails(
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("branch deletion must fail while the main repository is mid-merge");
     assert!(
@@ -718,6 +727,7 @@ fn remove_worktree_with_branch_blocker_message_is_human_readable_not_debug_forma
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("removing a locked worktree must be refused");
     let message = err.to_string();
@@ -748,6 +758,7 @@ fn remove_worktree_with_branch_force_overrides_locked_and_dirty_blockers() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(refused.is_err(), "an unforced removal must still be blocked");
 
@@ -755,6 +766,7 @@ fn remove_worktree_with_branch_force_overrides_locked_and_dirty_blockers() {
         repo_path(&fixture),
         &removal_request(&worktree_path),
         2,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("a doubled force must override both the lock and the dirty blockers");
     assert_eq!(removed.worktree.path, worktree_path);
@@ -808,8 +820,13 @@ fn worktree_removal_accepts_a_remote_branch_from_a_lagging_linked_checkout() {
     .unwrap();
     assert!(preview.removed_worktree_paths.len() >= MINIMUM_POPULATION);
     assert!(preview.blockers.is_empty());
-    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
-        .unwrap();
+    git_engine::remove_worktree_with_branch(
+        &lagging_path,
+        &removal_request(&worktree_path),
+        0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     assert!(!Path::new(&worktree_path).exists());
     assert!(fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err());
@@ -832,8 +849,13 @@ fn worktree_removal_refuses_when_neither_head_nor_a_remote_branch_contains_the_t
     .unwrap();
     assert_population(preview.blockers.len(), EXPECTED_BLOCKER_COUNT, "unmerged blockers");
     assert!(matches!(&preview.blockers[0], ConsequenceBlocker::BranchUnmerged { .. }));
-    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
-        .expect_err("an uncontained branch must preserve the worktree");
+    git_engine::remove_worktree_with_branch(
+        &lagging_path,
+        &removal_request(&worktree_path),
+        0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("an uncontained branch must preserve the worktree");
     assert_feature_survives(&fixture, &worktree_path, tip);
     assert!(Path::new(&lagging_path).exists());
 }

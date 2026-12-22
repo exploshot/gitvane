@@ -8,8 +8,7 @@ use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
 use crate::command_failure::full_failure_detail;
 use crate::git_environment::{
-    GitEnvironmentPolicy, configured_hooks_path, select_repository_location_without_selection,
-    spawn_error,
+    GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
 };
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -55,9 +54,6 @@ const REBASE_HEAD_NAME: &str = "head-name";
 const BISECT_START: &str = "BISECT_START";
 const MAX_OPERATION_FILE_BYTES: u64 = 4096;
 const OPERATION_FILE_TOO_LARGE: &str = "operation state file exceeds its bound";
-const UPDATE_REF: &str = "update-ref";
-const NO_DEREF: &str = "--no-deref";
-const DELETE_REF: &str = "-d";
 const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,7 +95,6 @@ const TRUST_CTIME: &str = "core.trustctime=true";
 const IGNORE_CTIME: &str = "core.trustctime=false";
 const CONFIG: &str = "-c";
 const HOOK_NAME: &str = "reference-transaction";
-const HOOKS_DIRECTORY: &str = "hooks";
 const HOOK_ACTIVE: &str = "linked worktree cleanup cannot run with a reference-transaction hook";
 const STAGING_PREFIX: &str = "gitvane-merge-cleanup-";
 #[cfg(unix)]
@@ -145,8 +140,6 @@ const WORKTREE_ADMIN_GITDIR: &str = "gitdir";
 const ADMIN_SNAPSHOT: &str = "admin";
 const PARTIAL_ADMIN: &str = "partial-admin";
 const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
-#[cfg(unix)]
-const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 
 fn cleanup_git_error(error: impl std::fmt::Display) -> Error {
     Error::Git { operation: OPERATION, detail: error.to_string() }
@@ -799,22 +792,23 @@ fn operation_holds_branch(
         }
         RepositoryState::Rebase
         | RepositoryState::RebaseInteractive
-        | RepositoryState::RebaseMerge => {
-            let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
-            for directory in REBASE_DIRECTORIES {
-                let head_name = repo.path().join(directory).join(REBASE_HEAD_NAME);
-                if read_operation_file(&head_name)?
-                    .is_some_and(|name| name.trim_end() == branch_ref)
-                {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
+        | RepositoryState::RebaseMerge => rebase_claims_branch(repo.path(), &candidate.branch_name),
         RepositoryState::Bisect => Ok(read_operation_file(&repo.path().join(BISECT_START))?
             .is_some_and(|name| name.trim_end() == candidate.branch_name)),
         _ => Ok(false),
     }
+}
+
+fn rebase_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    for directory in REBASE_DIRECTORIES {
+        if read_operation_file(&admin.join(directory).join(REBASE_HEAD_NAME))?
+            .is_some_and(|head| head.trim_end() == branch_ref)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn read_operation_file(path: &Path) -> Result<Option<String>, Error> {
@@ -1022,35 +1016,6 @@ fn partial_failure(path: &str, branch_name: &str, detail: String) -> Error {
         detail: format!(
             "cleanup of worktree '{path}' and branch '{branch_name}' did not complete: {detail}"
         ),
-    }
-}
-
-fn reference_transaction_hook_exists(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<bool, Error> {
-    let directory = match configured_hooks_path(repo, environment)? {
-        Some(path) if path.is_absolute() => path,
-        Some(path) => {
-            repo.workdir().ok_or_else(|| refused(HOOK_NAME, OPERATION_ACTIVE))?.join(path)
-        }
-        None => repo.commondir().join(HOOKS_DIRECTORY),
-    };
-    match std::fs::metadata(directory.join(HOOK_NAME)) {
-        Ok(metadata) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                Ok(metadata.is_file()
-                    && metadata.permissions().mode() & EXECUTABLE_PERMISSION_BITS != 0)
-            }
-            #[cfg(not(unix))]
-            {
-                Ok(metadata.is_file())
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
     }
 }
 
@@ -2301,30 +2266,40 @@ impl MergeCleanupRecovery {
 
     pub(crate) fn permits_unrelated_missing_detached_checkout(
         &self,
+        repo: &Repository,
         checkout: &Path,
         branch_name: &str,
-    ) -> bool {
+        head_available: bool,
+    ) -> Result<bool, Error> {
         let mut matched = false;
         for (scope, _) in &self.pending {
-            if !scope.validated {
-                return false;
-            }
-            if scope.checkout.as_deref() != Some(checkout) {
+            if scope.checkout.as_deref().is_some_and(|path| path != checkout) {
                 continue;
+            }
+            if !scope.validated || scope.checkout.is_none() {
+                return Ok(false);
             }
             let Some(claimed) = scope
                 .claimed_branch_ref
                 .as_deref()
                 .and_then(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
             else {
-                return false;
+                return Ok(false);
             };
             if claimed == branch_name {
-                return false;
+                return Ok(false);
             }
             matched = true;
         }
-        matched
+        for name in repo.worktrees().map_err(|error| git_err(OPERATION, error))?.iter() {
+            let name = name.map_err(|error| git_err(OPERATION, error))?;
+            let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+            let admin = repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
+            if worktree.path() == checkout && rebase_claims_branch(&admin, branch_name)? {
+                return Ok(false);
+            }
+        }
+        Ok(matched || head_available)
     }
 
     pub(crate) fn check_target(
@@ -3087,7 +3062,7 @@ pub(crate) fn replay_merge_cleanup_quarantines(
 }
 
 #[cfg(unix)]
-fn collect_merge_cleanup_recovery(
+pub(crate) fn collect_merge_cleanup_recovery(
     repo: &Repository,
     replay_records: bool,
 ) -> Result<MergeCleanupRecovery, Error> {
@@ -3319,22 +3294,7 @@ fn recreate_branch(
 ) -> Result<(), Error> {
     let zero =
         crate::validation::repository_zero_oid(repo).map_err(|error| git_err(OPERATION, error))?;
-    let output = command(repo, environment)?
-        .arg(UPDATE_REF)
-        .arg(NO_DEREF)
-        .arg(branch_ref)
-        .arg(tip.to_string())
-        .arg(zero.to_string())
-        .output()
-        .map_err(|error| spawn_error(OPERATION, &error))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(Error::Git {
-            operation: OPERATION,
-            detail: full_failure_detail(&output.stdout, &output.stderr),
-        })
-    }
+    crate::ref_transaction::update(repo, environment, branch_ref, Some(tip), zero, OPERATION)
 }
 
 pub fn validate_merge_cleanup_branch(
@@ -3702,11 +3662,10 @@ fn cleanup_branch_inner(
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
-    let mut delete = command(&repo, environment)?;
+    if bound.is_some() && crate::pre_push_hook::hook_installed(&repo, environment, HOOK_NAME)? {
+        return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
+    }
     let mut prune_recovery = if let Some((path, missing)) = &bound {
-        if reference_transaction_hook_exists(&repo, environment)? {
-            return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
-        }
         let registration = registered_worktree(&repo, path)?;
         if *missing && !registration.is_prunable(None).map_err(|error| git_err(OPERATION, error))? {
             return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
@@ -3988,38 +3947,12 @@ fn cleanup_branch_inner(
     } else {
         None
     };
-    let deletion = delete
-        .arg(UPDATE_REF)
-        .arg(NO_DEREF)
-        .arg(DELETE_REF)
-        .arg(&branch_ref)
-        .arg(&candidate.tip_oid)
-        .output()
-        .map_err(|error| spawn_error(OPERATION, &error))
-        .and_then(|output| {
-            if output.status.success() {
-                Ok(())
-            } else {
-                match repo.find_reference(&branch_ref) {
-                    Ok(reference) if reference.target() != Some(tip) => {
-                        return Err(refused(&candidate.branch_name, TIP_MOVED));
-                    }
-                    Err(error) if error.code() == ErrorCode::NotFound => {
-                        return Err(refused(&candidate.branch_name, TIP_MOVED));
-                    }
-                    Err(error) => return Err(git_err(OPERATION, error)),
-                    Ok(_) => {}
-                }
-                Err(Error::Git {
-                    operation: OPERATION,
-                    detail: format!(
-                        "{UPDATE_REF} exited {}: {}",
-                        output.status,
-                        full_failure_detail(&output.stdout, &output.stderr)
-                    ),
-                })
-            }
-        });
+    let deletion =
+        crate::ref_transaction::update(&repo, environment, &branch_ref, None, tip, OPERATION)
+            .map_err(|error| match error {
+                Error::RefOldValueMismatch { .. } => refused(&candidate.branch_name, TIP_MOVED),
+                error => error,
+            });
     if let Err(error) = deletion {
         if let (Some((path, false)), Some((linked, backup, stage_dir))) = (&bound, &staged) {
             restore_recovery_checkout(linked, path, backup, &branch_ref).map_err(

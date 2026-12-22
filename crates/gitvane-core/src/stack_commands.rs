@@ -285,7 +285,11 @@ fn prune_stale_restore_points(
     let stale_restore_points =
         stale_stack_restore_point_ids(store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {
-        git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
+        git_engine::delete_restore_points(
+            &workspace.repo_path,
+            &stale_restore_points,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )?;
     }
     Ok(())
 }
@@ -296,6 +300,7 @@ fn restack_context<'a>(
     now_unix_ms: i64,
 ) -> shared_errors::Result<git_engine::StackRestackContext<'a>> {
     Ok(git_engine::StackRestackContext {
+        environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
         repo_path: &workspace.repo_path,
         worktree_root: &workspace.worktree_root,
         now_unix_ms,
@@ -1119,8 +1124,13 @@ pub fn restore_stack_backup_impl(
     ))?;
     let mut restored = stack.clone();
     restored.edges = restored_edges(&stack, &snapshot)?;
-    let restore =
-        git_engine::restore_stack_backup(&workspace.repo_path, &validated, &operation, &in_flight)?;
+    let restore = git_engine::restore_stack_backup(
+        &workspace.repo_path,
+        &validated,
+        &operation,
+        &in_flight,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )?;
     for entry in &restore.restored_refs {
         let node = restored
             .nodes
@@ -1422,7 +1432,11 @@ pub fn delete_stack_impl(
     .map(|id| id.as_str().to_string())
     .collect();
     if !operation_ids.is_empty() {
-        git_engine::delete_restore_points(&workspace.repo_path, &operation_ids)?;
+        git_engine::delete_restore_points(
+            &workspace.repo_path,
+            &operation_ids,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )?;
     }
     let deleted = block_on(store.delete_stack(stack_id.clone(), workspace.repository_identity))?;
     if !deleted {

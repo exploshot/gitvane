@@ -1149,7 +1149,7 @@ fn dispatch_mutation(
                 .map(MutationResult::ResolveConflicts)
         }
         MutationOperation::RemoveBranchAndWorktree { base_ref, request } => {
-            git_engine::remove_branch_and_worktree(path, &base_ref, &request)
+            git_engine::remove_branch_and_worktree(path, &base_ref, &request, environment)
                 .map(MutationResult::RemoveBranchAndWorktree)
         }
         MutationOperation::UndoBranchRemoval { branch_name } => {
@@ -1302,6 +1302,7 @@ fn dispatch_mutation(
             &source_worktree_path,
             &request,
             pause,
+            environment,
         )
         .map(MutationResult::AbortBranchIntegrationRebase),
         MutationOperation::UndoBranchIntegration {
@@ -1385,7 +1386,7 @@ fn dispatch_mutation(
             git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)
         }
         MutationOperation::RemoveWorktreeWithBranch { request, force } => {
-            git_engine::remove_worktree_with_branch(path, &request, force)
+            git_engine::remove_worktree_with_branch(path, &request, force, environment)
                 .map(MutationResult::RemoveWorktreeWithBranch)
         }
         MutationOperation::PruneWorktrees { abandon_cleanup } => {
@@ -1421,10 +1422,10 @@ fn dispatch_mutation(
             git_engine::bundle_fetch(path, &request, environment).map(MutationResult::BundleFetch)
         }
         MutationOperation::SetRef { request } => {
-            git_engine::set_ref(path, &request).map(MutationResult::SetRef)
+            git_engine::set_ref(path, &request, environment).map(MutationResult::SetRef)
         }
         MutationOperation::DeleteRef { request } => {
-            git_engine::delete_ref(path, &request).map(MutationResult::DeleteRef)
+            git_engine::delete_ref(path, &request, environment).map(MutationResult::DeleteRef)
         }
         MutationOperation::ResetBranch { request } => {
             git_engine::reset_branch(path, &request, environment).map(MutationResult::ResetBranch)
@@ -1551,10 +1552,10 @@ fn dispatch_mutation(
                 .map(MutationResult::CheckoutCommit)
         }
         MutationOperation::CreateBranch { request } => {
-            git_engine::create_branch(path, &request).map(MutationResult::CreateBranch)
+            git_engine::create_branch(path, &request, environment).map(MutationResult::CreateBranch)
         }
         MutationOperation::DeleteBranch { request } => {
-            git_engine::delete_branch(path, &request).map(MutationResult::DeleteBranch)
+            git_engine::delete_branch(path, &request, environment).map(MutationResult::DeleteBranch)
         }
         MutationOperation::SetBranchUpstream { request } => {
             git_engine::set_branch_upstream(path, &request).map(MutationResult::SetBranchUpstream)
@@ -1645,10 +1646,10 @@ fn dispatch_mutation(
             git_engine::apply_stash(path, &request).map(MutationResult::ApplyStash)
         }
         MutationOperation::PopStash { request } => {
-            git_engine::pop_stash(path, &request).map(MutationResult::PopStash)
+            git_engine::pop_stash(path, &request, environment).map(MutationResult::PopStash)
         }
         MutationOperation::DropStash { request } => {
-            git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
+            git_engine::drop_stash(path, &request, environment).map(MutationResult::DropStash)
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
             Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })

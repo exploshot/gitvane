@@ -999,11 +999,12 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check!(
         RefWriteOutcome,
         RefWriteOutcome {
+            warnings: Vec::new(),
             ref_name: "refs/heads/topic".into(),
             old_oid: None,
             new_oid: Some("e".repeat(40))
         },
-        ["newOid", "oldOid", "refName"]
+        ["newOid", "oldOid", "refName", "warnings"]
     );
     check!(
         WorktreeRemoveWithBranchRequest,

@@ -1,0 +1,301 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use git2::{Error, ErrorCode, Oid, Reflog, Repository, Signature, Transaction};
+
+use crate::{
+    GitEnvironmentPolicy, pre_push_hook::run_hook, repository::git_err,
+    validation::repository_zero_oid,
+};
+use shared_errors::Error as SharedError;
+use shared_types::RefTransactionWarning;
+
+const HOOK: &str = "reference-transaction";
+const PREPARED: &str = "prepared";
+const COMMITTED: &str = "committed";
+const ABORTED: &str = "aborted";
+const CHANGED: &str = "reference changed while preparing transaction";
+const SYMBOLIC_UPDATE: &str = "expected a direct reference or an absent reference";
+const NON_UTF8_PATH: &str = "repository path is not UTF-8";
+const UNLOCKED: &str = "reference must be locked before staging an update";
+
+pub(crate) struct RefTransaction<'repo> {
+    repo: &'repo Repository,
+    operation: &'static str,
+    zero: Oid,
+    inner: Transaction<'repo>,
+    environment: GitEnvironmentPolicy,
+    changes: BTreeMap<String, (Oid, Option<Oid>)>,
+    reflogs: BTreeSet<String>,
+}
+
+impl<'repo> RefTransaction<'repo> {
+    pub(crate) fn lock_ref(&mut self, name: &str) -> Result<(), SharedError> {
+        self.inner.lock_ref(name).map_err(|error| git_err(self.operation, error))?;
+        let old = match self.repo.refname_to_id(name) {
+            Ok(oid) => oid,
+            Err(error) if error.code() == ErrorCode::NotFound => self.zero,
+            Err(error) => return Err(git_err(self.operation, error)),
+        };
+        self.changes.insert(name.to_owned(), (old, None));
+        Ok(())
+    }
+
+    pub(crate) fn set_target(
+        &mut self,
+        name: &str,
+        target: Oid,
+        signature: Option<&Signature<'_>>,
+        message: &str,
+    ) -> Result<(), SharedError> {
+        self.inner
+            .set_target(name, target, signature, message)
+            .map_err(|error| git_err(self.operation, error))?;
+        self.stage(name, target)
+    }
+
+    pub(crate) fn remove(&mut self, name: &str) -> Result<(), SharedError> {
+        self.inner.remove(name).map_err(|error| git_err(self.operation, error))?;
+        self.stage(name, self.zero)
+    }
+
+    fn stage(&mut self, name: &str, target: Oid) -> Result<(), SharedError> {
+        self.changes
+            .get_mut(name)
+            .ok_or_else(|| git_err(self.operation, Error::from_str(UNLOCKED)))?
+            .1 = Some(target);
+        Ok(())
+    }
+
+    pub(crate) fn set_reflog(&mut self, name: &str, reflog: Reflog<'_>) -> Result<(), SharedError> {
+        self.inner.set_reflog(name, reflog).map_err(|error| git_err(self.operation, error))?;
+        self.reflogs.insert(name.to_owned());
+        Ok(())
+    }
+
+    pub(crate) fn commit(self) -> Result<Vec<RefTransactionWarning>, SharedError> {
+        let input: String = self
+            .changes
+            .iter()
+            .filter_map(|(name, (old, new))| new.map(|new| format!("{old} {new} {name}\n")))
+            .collect();
+        let run = |state| {
+            run_hook(self.repo, self.environment, HOOK, &[state], &input, |stderr| {
+                SharedError::ReferenceTransactionHookRejected { stderr }
+            })
+        };
+        let notify = |state| match run(state) {
+            Ok(_) | Err(SharedError::ReferenceTransactionHookRejected { .. }) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if input.is_empty() {
+            self.inner.commit().map_err(|error| git_err(self.operation, error))?;
+            return Ok(Vec::new());
+        }
+        let mut warnings = Vec::new();
+        match run(PREPARED) {
+            Ok(Some(warning)) => warnings.push(RefTransactionWarning::IgnoredHook { warning }),
+            Ok(None) => {}
+            Err(error) => {
+                drop(self.inner);
+                return Err(crate::worktrees::with_rollback(error, notify(ABORTED)));
+            }
+        }
+        if let Err(error) = self.inner.commit() {
+            return Err(crate::worktrees::with_rollback(
+                git_err(self.operation, error),
+                notify(ABORTED),
+            ));
+        }
+        let cleanup = (|| {
+            for (name, (_, new)) in &self.changes {
+                if new.is_some_and(|oid| oid.is_zero()) && !self.reflogs.contains(name) {
+                    let mut guard = transaction(self.repo, self.environment, self.operation)?;
+                    guard.lock_ref(name)?;
+                    match self.repo.find_reference(name) {
+                        Ok(_) => continue,
+                        Err(error) if error.code() == ErrorCode::NotFound => {}
+                        Err(error) => return Err(git_err(HOOK, error)),
+                    }
+                    match self.repo.reflog_delete(name) {
+                        Ok(()) => {}
+                        Err(error) if error.code() == ErrorCode::NotFound => {}
+                        Err(error) => return Err(git_err(HOOK, error)),
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = cleanup {
+            warnings.push(RefTransactionWarning::ReflogCleanup { detail: error.to_string() });
+        }
+        match run(COMMITTED) {
+            Err(error) => {
+                warnings.push(RefTransactionWarning::CommittedHook { detail: error.to_string() })
+            }
+            Ok(Some(warning)) => warnings.push(RefTransactionWarning::IgnoredHook { warning }),
+            Ok(None) => {}
+        }
+        Ok(warnings)
+    }
+
+    pub(crate) fn finish(self) -> Result<(), SharedError> {
+        for warning in self.commit()? {
+            tracing::warn!(?warning);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn delete_reference(
+    repo: &Repository,
+    reference: &git2::Reference<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), SharedError> {
+    let name = reference.name().map_err(|error| git_err(HOOK, error))?;
+    let mut transaction = transaction(repo, environment, HOOK)?;
+    transaction.lock_ref(name)?;
+    let current = repo.find_reference(name).map_err(|error| git_err(HOOK, error))?;
+    if current.target() != reference.target()
+        || current.symbolic_target() != reference.symbolic_target()
+    {
+        return Err(git_err(
+            HOOK,
+            Error::new(ErrorCode::Modified, git2::ErrorClass::Reference, CHANGED),
+        ));
+    }
+    transaction.remove(name)?;
+    transaction.finish()
+}
+
+#[cfg(unix)]
+pub(crate) fn discard_local_check_reference(
+    repo: &Repository,
+    name: &str,
+    expected: Oid,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), SharedError> {
+    if !name.starts_with(crate::local_check_worktree::TEMP_REF_PREFIX) {
+        return Err(SharedError::Validation { reason: CHANGED.to_owned() });
+    }
+    let discard = |run_hook| {
+        let mut transaction = transaction(repo, environment, HOOK)?;
+        transaction.lock_ref(name)?;
+        match repo.find_reference(name) {
+            Ok(reference) if reference.target() == Some(expected) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
+            Ok(_) => return Err(git_err(HOOK, Error::from_str(CHANGED))),
+            Err(error) => return Err(git_err(HOOK, error)),
+        }
+        transaction.remove(name)?;
+        if run_hook {
+            return transaction.finish();
+        }
+        transaction.inner.commit().map_err(|error| git_err(HOOK, error))?;
+        match repo.reflog_delete(name) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+            Err(error) => Err(git_err(HOOK, error)),
+        }
+    };
+    match discard(true) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(crate::worktrees::with_rollback(error, discard(false))),
+    }
+}
+
+pub(crate) fn delete_branch(
+    repo: &Repository,
+    branch: &git2::Branch<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), SharedError> {
+    let name = branch.get().name().map_err(|error| git_err(HOOK, error))?;
+    let directory = match repo.workdir() {
+        Some(path) => path,
+        None => repo.path(),
+    };
+    let path = directory
+        .to_str()
+        .ok_or_else(|| SharedError::Validation { reason: NON_UTF8_PATH.to_owned() })?;
+    crate::ref_write::refuse_checked_out_branch(path, name)?;
+    delete_reference(repo, branch.get(), environment)?;
+    crate::checkout::remove_branch_config(
+        repo,
+        branch.name().map_err(|error| git_err(HOOK, error))?,
+    )
+}
+
+pub(crate) fn transaction<'repo>(
+    repo: &'repo Repository,
+    environment: GitEnvironmentPolicy,
+    operation: &'static str,
+) -> Result<RefTransaction<'repo>, SharedError> {
+    Ok(RefTransaction {
+        repo,
+        inner: repo.transaction().map_err(|error| git_err(operation, error))?,
+        operation,
+        zero: repository_zero_oid(repo).map_err(|error| git_err(operation, error))?,
+        environment,
+        changes: BTreeMap::new(),
+        reflogs: BTreeSet::new(),
+    })
+}
+
+pub(crate) fn create_branch<'repo>(
+    repo: &'repo Repository,
+    name: &str,
+    oid: Oid,
+    environment: GitEnvironmentPolicy,
+) -> Result<git2::Branch<'repo>, SharedError> {
+    let reference = format!("{}{name}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
+    let mut transaction = transaction(repo, environment, HOOK)?;
+    transaction.lock_ref(&reference)?;
+    match repo.find_reference(&reference) {
+        Ok(_) => {
+            return Err(SharedError::BranchMutationRefused {
+                branch_name: name.to_owned(),
+                detail: crate::checkout::BRANCH_EXISTS.to_owned(),
+            });
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(git_err(HOOK, error)),
+    }
+    transaction.set_target(&reference, oid, None, &format!("branch: Created from {oid}"))?;
+    transaction.finish()?;
+    repo.find_branch(name, git2::BranchType::Local).map_err(|error| git_err(HOOK, error))
+}
+
+pub(crate) fn update(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    name: &str,
+    new: Option<Oid>,
+    expected: Oid,
+    message: &str,
+) -> Result<(), SharedError> {
+    let mut transaction = transaction(repo, environment, HOOK)?;
+    transaction.lock_ref(name)?;
+    let current = match repo.find_reference(name) {
+        Ok(reference) if reference.kind() == Some(git2::ReferenceType::Direct) => {
+            reference.target()
+        }
+        Ok(_) => return Err(SharedError::Validation { reason: SYMBOLIC_UPDATE.to_owned() }),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(HOOK, error)),
+    };
+    if current != (!expected.is_zero()).then_some(expected) {
+        return Err(SharedError::RefOldValueMismatch {
+            ref_name: name.to_owned(),
+            expected: expected.to_string(),
+            actual: current.map(|oid| oid.to_string()),
+        });
+    }
+    match new {
+        Some(oid) => transaction.set_target(name, oid, None, message),
+        None => transaction.remove(name),
+    }?;
+    transaction.finish()
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/ref_transaction.rs"]
+mod tests;

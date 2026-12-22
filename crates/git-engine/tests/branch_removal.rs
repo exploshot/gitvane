@@ -349,6 +349,7 @@ fn removal_refuses_a_malformed_backup_ref_before_deleting_the_branch() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(MALFORMED_BACKUP_BRANCH, tip, landed_verdict(tip)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert_eq!(error.code(), "branch_removal_backup_ref_malformed");
@@ -385,6 +386,7 @@ fn exhausted_sequence_backup_collision() -> (BranchRemovalRejection, String) {
             scratch.path(),
             BASE_BRANCH,
             &removal_request(BACKUP_COLLISION_BRANCH, tip, landed_verdict(tip)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     );
@@ -410,6 +412,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             malformed.path(),
             EMPTY_BASE_REF,
             &removal_request(LANDED_BRANCH, malformed_root, landed_verdict(malformed_root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -422,6 +425,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             unresolved.path(),
             MISSING_BASE_REF,
             &removal_request(LANDED_BRANCH, unresolved_root, landed_verdict(unresolved_root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -434,6 +438,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             not_found.path(),
             BASE_BRANCH,
             &removal_request(MISSING_BRANCH, not_found_root, landed_verdict(not_found_root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -446,6 +451,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             is_base.path(),
             BASE_BRANCH,
             &removal_request(BASE_BRANCH, is_base_root, landed_verdict(is_base_root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -463,6 +469,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
                 observed_tip_oid: STALE_TIP_OID.to_string(),
                 observed_verdict: landed_verdict(stale_root),
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -485,6 +492,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             &checked_out_worktree_path,
             BASE_BRANCH,
             &removal_request(CURRENT_BRANCH, checked_out_tip, landed_verdict(checked_out_tip)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -506,6 +514,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             dirty.path(),
             BASE_BRANCH,
             &removal_request(DIRTY_BRANCH, dirty_root, landed_verdict(dirty_root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -528,6 +537,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             locked.path(),
             BASE_BRANCH,
             &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -541,6 +551,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             diverged.path(),
             BASE_BRANCH,
             &removal_request(DIVERGED_BRANCH, diverged_root, diverged_verdict()),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -554,6 +565,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
             unclassified.path(),
             BASE_BRANCH,
             &removal_request(UNCLASSIFIED_BRANCH, unclassified_root, unclassified_verdict()),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -570,6 +582,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
                 gone_unique_history.branch_tip,
                 gone_verdict(&gone_upstream_ref(GONE_UNIQUE_BRANCH), None),
             ),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -585,6 +598,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
                 mismatch_history.branch_tip,
                 landed_verdict(mismatch_history.base_tip),
             ),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     ));
@@ -602,6 +616,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         already_exists.path(),
         BASE_BRANCH,
         &removal_request(LANDED_BRANCH, already_exists_root, landed_verdict(already_exists_root)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     set_branch(&already_exists.repo, LANDED_BRANCH, already_exists_root);
@@ -635,6 +650,7 @@ fn a_landed_branch_with_no_worktree_is_removed_and_can_be_undone() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(LANDED_BRANCH, root, landed_verdict(root)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(outcome.branch_name, LANDED_BRANCH);
@@ -665,7 +681,13 @@ fn branch_advanced_after_backup_survives_conditional_delete() {
     );
     set_branch(&scratch.repo, ADVANCED_BRANCH, advanced_tip);
 
-    let error = delete_branch_if_tip(scratch.path(), ADVANCED_BRANCH, backed_up_tip).unwrap_err();
+    let error = delete_branch_if_tip(
+        scratch.path(),
+        ADVANCED_BRANCH,
+        backed_up_tip,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(
         rejection(error),
         BranchRemovalRejection::ClassificationStale {
@@ -704,6 +726,7 @@ fn a_landed_branch_with_a_clean_worktree_removes_both_together() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(CLEAN_WORKTREE_BRANCH, root, landed_verdict(root)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
@@ -742,6 +765,7 @@ fn a_fresh_branch_cannot_advance_during_its_worktree_removal() {
                     .map_err(|error| error.code()),
             );
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -783,6 +807,7 @@ fn a_fresh_branch_cannot_lose_base_tip_equality_during_worktree_removal() {
                     .map_err(|error| error.code()),
             );
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -814,6 +839,7 @@ fn a_repository_operation_refuses_fresh_removal_before_worktree_or_backup_change
         scratch.path(),
         BASE_BRANCH,
         &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 
@@ -850,6 +876,7 @@ fn a_post_removal_branch_refusal_reports_the_removed_worktree() {
             linked_repo.set_head_detached(root).unwrap();
             scratch.repo.set_head(&branch_ref).unwrap();
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 
@@ -890,6 +917,7 @@ fn a_fresh_verdict_is_refused_when_the_base_tip_moves() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     let (branch_name, tip_oid, observed, recomputed) = verdict_mismatch(error);
@@ -929,6 +957,7 @@ fn a_landed_branch_with_an_ignored_only_worktree_is_removed() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(CLEAN_WORKTREE_BRANCH, root, landed_verdict(root)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -950,6 +979,7 @@ fn a_branch_that_recomputes_as_superseded_is_removed() {
             history.branch_tip,
             superseded_verdict(history.base_tip, history.fork),
         ),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert_eq!(outcome.branch_name, SUPERSEDED_BRANCH);
@@ -966,6 +996,7 @@ fn supplying_landed_for_a_diverged_branch_with_an_unmoved_tip_is_refused() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(DIVERGED_BRANCH, history.branch_tip, landed_verdict(history.base_tip)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 
@@ -991,6 +1022,7 @@ fn supplying_superseded_for_a_landed_branch_is_refused() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(LANDED_BRANCH, root, superseded_verdict(root, root)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 
@@ -1019,6 +1051,7 @@ fn a_gone_branch_with_a_commit_reachable_from_no_other_ref_is_refused() {
             history.branch_tip,
             gone_verdict(&gone_upstream_ref(GONE_UNIQUE_BRANCH), None),
         ),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
 
@@ -1050,6 +1083,7 @@ fn a_gone_branch_whose_commit_is_reachable_from_another_ref_is_removed() {
             history.branch_tip,
             gone_verdict(&gone_upstream_ref(GONE_REACHABLE_BRANCH), None),
         ),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -1072,6 +1106,7 @@ fn backup_retention_prunes_to_the_configured_count_per_branch() {
             scratch.path(),
             BASE_BRANCH,
             &removal_request(RETENTION_BRANCH, root, landed_verdict(root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     }
@@ -1110,6 +1145,7 @@ fn a_backup_ref_whose_lock_is_held_is_refused_as_a_collision() {
             scratch.path(),
             BASE_BRANCH,
             &removal_request(BACKUP_LOCK_BRANCH, root, landed_verdict(root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     );
@@ -1141,6 +1177,7 @@ fn two_removals_of_the_same_branch_with_no_delay_produce_distinct_restorable_bac
         scratch.path(),
         BASE_BRANCH,
         &removal_request(NO_DELAY_BRANCH, first_tip, landed_verdict(first_tip)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -1152,6 +1189,7 @@ fn two_removals_of_the_same_branch_with_no_delay_produce_distinct_restorable_bac
         scratch.path(),
         BASE_BRANCH,
         &removal_request(NO_DELAY_BRANCH, second_tip, landed_verdict(second_tip)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -1198,6 +1236,7 @@ fn a_locked_worktree_with_a_deleted_directory_still_refuses_branch_removal() {
             locked.path(),
             BASE_BRANCH,
             &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap_err(),
     );

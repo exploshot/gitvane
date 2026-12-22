@@ -1,6 +1,8 @@
-use git2::{ErrorCode, Reflog, Repository, Transaction};
+use crate::ref_transaction::transaction;
+use git2::{ErrorCode, Reflog, Repository};
 use shared_errors::{Error, StashMutationRefusal};
 
+use crate::ref_transaction::RefTransaction as Transaction;
 use crate::repository::git_err;
 
 use super::STASH_REF;
@@ -19,9 +21,10 @@ impl<'repo> LockedStash<'repo> {
         repository: &'repo Repository,
         index: usize,
         expected_oid: &str,
+        environment: crate::GitEnvironmentPolicy,
     ) -> Result<Self, Error> {
-        let mut transaction = repository.transaction().map_err(|err| git_err(operation, err))?;
-        transaction.lock_ref(STASH_REF).map_err(|err| git_err(operation, err))?;
+        let mut transaction = transaction(repository, environment, operation)?;
+        transaction.lock_ref(STASH_REF)?;
         let reflog = match repository.reflog(STASH_REF) {
             Ok(reflog) => reflog,
             Err(err) if err.code() == ErrorCode::NotFound => {
@@ -53,20 +56,16 @@ impl<'repo> LockedStash<'repo> {
     pub(super) fn remove(mut self) -> Result<(), Error> {
         self.reflog.remove(self.index, true).map_err(|err| git_err(self.operation, err))?;
         if self.reflog.is_empty() {
-            self.transaction.remove(STASH_REF).map_err(|err| git_err(self.operation, err))?;
+            self.transaction.remove(STASH_REF)?;
         } else if self.index == 0 {
             let newest = self.reflog.get(0).ok_or(Error::StashMutationRefused {
                 operation: self.operation,
                 reason: StashMutationRefusal::IndexOutOfRange { index: 0, count: 0 },
             })?;
-            self.transaction
-                .set_target(STASH_REF, newest.id_new(), None, "")
-                .map_err(|err| git_err(self.operation, err))?;
+            self.transaction.set_target(STASH_REF, newest.id_new(), None, "")?;
         }
-        self.transaction
-            .set_reflog(STASH_REF, self.reflog)
-            .map_err(|err| git_err(self.operation, err))?;
-        self.transaction.commit().map_err(|err| git_err(self.operation, err))
+        self.transaction.set_reflog(STASH_REF, self.reflog)?;
+        self.transaction.finish()
     }
 }
 

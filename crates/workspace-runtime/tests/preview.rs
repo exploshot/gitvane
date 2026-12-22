@@ -2253,6 +2253,7 @@ async fn missing_recovery_repository_does_not_block_other_preview_sessions_or_st
     let workspace = git_engine::create_local_check_worktree(
         directory.path().to_str().expect("repository path"),
         &revision.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("workspace");
     let healthy_path = workspace.path().to_path_buf();

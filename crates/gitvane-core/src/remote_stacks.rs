@@ -453,6 +453,7 @@ pub fn drop_stale_tracking_refs(
                 git_engine::delete_ref(
                     repo_path,
                     &RefDeleteRequest { ref_name, expected_old_oid: None, allow_protected: false },
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
                 )?;
             }
             Err(Error::RevisionNotFound { .. }) => {}

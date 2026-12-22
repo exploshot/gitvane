@@ -36,4 +36,12 @@ fn hook_rejection_names_the_remote_hook_and_output() {
         stderr: "lint failed".into(),
     };
     assert_eq!(error.to_string(), "the pre-push hook refused the push to 'origin': lint failed");
+    let error = Error::ReferenceTransactionHookRejected { stderr: "policy refused".into() };
+    assert_eq!(
+        error.to_string(),
+        "the reference-transaction hook refused the update: policy refused"
+    );
+    assert_eq!(error.code(), "reference_transaction_hook_rejected");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Refused);
+    assert_eq!(shared_errors::error_class_for_code(error.code()), Some(error.class()));
 }

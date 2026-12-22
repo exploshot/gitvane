@@ -115,8 +115,12 @@ fn prune_unescaped_remote_refs(repo_path: &str) -> Result<(), Error> {
             stale.push(reference);
         }
     }
-    for mut reference in stale {
-        reference.delete().map_err(failed(OP_PRUNE))?;
+    for reference in stale {
+        crate::ref_transaction::delete_reference(
+            &repo,
+            &reference,
+            crate::GitEnvironmentPolicy::ScrubInherited,
+        )?;
     }
     Ok(())
 }

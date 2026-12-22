@@ -332,12 +332,15 @@ fn antigravity_built_in_tool_ends_the_run_and_a_denied_one_does_not() -> Result<
         .to_string()
     };
     let lazy = serde_json::json!({"parameters": {"ServerName": "gitvane", "ToolName": "status"}});
+    let server = serde_json::json!({"parameters": {"ServerName": "gitvane"}});
     let foreign = serde_json::json!({"parameters": {"ServerName": "other", "ToolName": "status"}});
     let denied = serde_json::json!({"error": "denied by permissions"});
     for allowed in [
         step("mcp_gitvane_repository_status", serde_json::Value::Null),
         step("mcp_gitvane_conflict_bundle_read_chunk", serde_json::Value::Null),
         step("call_mcp_tool", lazy),
+        step("list_resources", server.clone()),
+        step("read_resource", server),
     ] {
         assert!(matches!(
             driver.parse_record(allowed.as_bytes())?.0.as_slice(),

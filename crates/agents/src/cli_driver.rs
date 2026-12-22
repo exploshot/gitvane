@@ -570,6 +570,9 @@ fn antigravity_tool(step: &Value, name: &str) -> Result<Option<AgentStreamEvent>
             (Some(server), Some(tool)) if ANTIGRAVITY_MCP_SERVERS.contains(&server) => {
                 return tool_use(server, tool).map(Some);
             }
+            (Some(server), None) if ANTIGRAVITY_MCP_SERVERS.contains(&server) => {
+                return tool_use(server, name).map(Some);
+            }
             _ => {}
         }
     }

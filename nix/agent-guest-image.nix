@@ -41,7 +41,7 @@ let
   codex = pkgsUnstable.codex;
   antigravityPermissions = pkgs.writeText "antigravity-settings.json" (builtins.toJSON {
     agentMode = "default";
-    toolPermission = "strict";
+    toolPermission = "request-review";
     permissions = {
       allow = [ "mcp(*)" ];
       deny = [

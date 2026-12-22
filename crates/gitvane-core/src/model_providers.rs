@@ -363,7 +363,7 @@ fn mutate_prepared(
     expected_revision: String,
     mutation: AccountRegistryMutation,
 ) -> Result<PreparedSnapshot> {
-    let mut removed_disk = None;
+    let mut removed = None;
     if let AccountRegistryMutation::Remove(account) = &mutation {
         let (registry, _) = store.load_configured_account_registry_revision()?;
         if let Some(profile) = registry
@@ -371,13 +371,23 @@ fn mutate_prepared(
             .iter()
             .find(|profile| &profile.id == account && profile.tool == AccountToolKind::Antigravity)
         {
-            removed_disk = antigravity::account_disk(&profile_root.join(profile.directory_name()))?;
+            removed = antigravity::account_disk(&profile_root.join(profile.directory_name()))?
+                .map(|disk| (disk, profile.clone()));
         }
     }
     let (registry, revision) =
         store.mutate_configured_account_registry(expected_revision, mutation)?;
-    if let Some(disk) = removed_disk {
-        disk.delete()?;
+    if let Some((disk, profile)) = removed
+        && let Err(error) = disk.delete()
+    {
+        return Err(
+            match store
+                .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(profile))
+            {
+                Ok(_) => error,
+                Err(restore) => error.with_cleanup(restore),
+            },
+        );
     }
     prepare_applied_mutation(store, profile_root, &registry, revision)
 }

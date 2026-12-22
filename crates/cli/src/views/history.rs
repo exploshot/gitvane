@@ -1,5 +1,5 @@
 use super::{render_table, sanitize, shell_quote};
-use shared_types::history_purge::{PurgeManifest, PurgeReport};
+use shared_types::history_purge::{PURGE_REPORTED_PATH_LIMIT, PurgeManifest, PurgeReport};
 
 const REF_HEADERS: [&str; 4] = ["REF", "OLD", "NEW", "BACKUP"];
 const PURGE_HEADERS: [&str; 3] = ["PURGE_ID", "REFS", "SIGNED_COMMITS"];
@@ -19,6 +19,19 @@ pub fn report(report: &PurgeReport, dry_run: bool) -> String {
         report.blobs_redacted,
         report.signatures_dropped,
     );
+    if report.removed_path_count > 0 {
+        text.push_str("Matched paths\n");
+        for path in report.removed_paths.iter().take(PURGE_REPORTED_PATH_LIMIT) {
+            text.push_str(&format!("{}\n", sanitize(path)));
+        }
+        if let Some(remaining) = report
+            .removed_path_count
+            .checked_sub(report.removed_paths.len().min(PURGE_REPORTED_PATH_LIMIT))
+            && remaining > 0
+        {
+            text.push_str(&format!("and {remaining} more\n"));
+        }
+    }
     let rows = report
         .refs_updated
         .iter()

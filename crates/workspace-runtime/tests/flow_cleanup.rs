@@ -325,3 +325,80 @@ async fn cleanup_names_missing_run_instead_of_assuming_release() -> TestResult {
     })
     .await?
 }
+
+#[tokio::test]
+async fn cleanup_refuses_a_recorded_reviewer_resumed_after_review() -> TestResult {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let flow = prepare_delivery().await?;
+        let before = runs(&flow).await?;
+        let reviewer =
+            before.iter().find(|run| run.kind == RunKind::Reviewer).ok_or("reviewer missing")?;
+        let current = flow.source.store.get_agent_run(reviewer.run_id).await?;
+        let (queued, step) = agents::apply_run_transition(
+            &current,
+            &agents::RunTransition::ResumeQueued,
+            current.run.updated_at_ms,
+        )?;
+        flow.source
+            .store
+            .transition_agent_run(reviewer.run_id, reviewer.revision, queued, step)
+            .await?;
+        let error = flow
+            .live
+            .cleanup_stopped(&flow.source.execution)
+            .await
+            .err()
+            .ok_or("resumed reviewer skipped")?;
+        assert!(matches!(error, Error::AgentRun {
+            reason: AgentRunError::WorktreeChanged { run_id }
+        } if run_id == reviewer.run_id.to_hex()));
+        let retained = flow.source.store.get_agent_run(reviewer.run_id).await?;
+        assert_eq!(retained.run.state, RunState::Queued);
+        assert_eq!(retained.run.disposition, WorktreeDisposition::Active);
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn cleanup_refuses_a_failed_author_with_an_unreleased_worktree() -> TestResult {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let source = idle_author_flow(true).await;
+        let authors = source
+            .execution
+            .nodes
+            .iter()
+            .find(|node| node.node_id == IMPLEMENT_NODE)
+            .ok_or("author node missing")?;
+        assert_eq!(authors.runs.len(), 1);
+        let author = source
+            .store
+            .get_agent_run(AgentRunId::try_from(authors.runs[0].run_id.clone())?)
+            .await?;
+        assert_eq!(author.run.state, RunState::Idle);
+        assert!(authors.runs[0].local_pull_request_id.is_some());
+        let (failed, step) = agents::apply_run_transition(
+            &author,
+            &agents::RunTransition::Failed(shared_types::agent_runtime::RunFailure::RunnerLost),
+            author.run.updated_at_ms,
+        )?;
+        source
+            .store
+            .transition_agent_run(author.run.run_id, author.run.revision, failed, step)
+            .await?;
+        let live =
+            LiveFlowRunner::new(Arc::clone(&source.services), Arc::clone(&source.store), None);
+        let error =
+            live.cleanup_stopped(&source.execution).await.err().ok_or("failed author skipped")?;
+        assert!(matches!(error, Error::AgentRun {
+            reason: AgentRunError::WorktreeChanged { run_id }
+        } if run_id == author.run.run_id.to_hex()));
+        let retained = source.store.get_agent_run(author.run.run_id).await?;
+        assert_eq!(retained.run.state, RunState::Failed);
+        assert!(
+            Path::new(retained.run.worktree_path.as_deref().ok_or("author path missing")?).exists()
+        );
+        Ok(())
+    })
+    .await?
+}

@@ -1100,3 +1100,82 @@ fn peer_kill_releases_pending_driver_and_decision_waits_without_runtime_timer() 
         drop(decision_lock.expect("decision wait"));
     });
 }
+
+fn legacy_run_migration(json: &str) -> (tempfile::TempDir, PathBuf) {
+    use redb::{Database, TableDefinition};
+    use store::engine::{
+        DEFAULT_COMMIT_LIMITS, Engine, FLOW_EXECUTIONS, MigrationBackup, RecordKey,
+    };
+    const RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
+    let directory = scratch();
+    let path = directory.path().join("flow-migration.redb");
+    Engine::open_at(&path, DEFAULT_COMMIT_LIMITS, 13, &[], MigrationBackup::Retain)
+        .expect("legacy engine")
+        .close()
+        .expect("close");
+    let payload =
+        postcard::to_allocvec(&("execution", "flow", 1_i64, 0_u64, json)).expect("legacy record");
+    let stored = [1_u64.to_be_bytes().as_slice(), &[1], payload.as_slice()].concat();
+    let key =
+        [FLOW_EXECUTIONS.prefix().bytes, RecordKey::new().text("execution").as_bytes()].concat();
+    let database = Database::create(&path).expect("raw engine");
+    let transaction = database.begin_write().expect("write");
+    {
+        let mut table = transaction.open_table(RECORDS).expect("records");
+        table.insert(key.as_slice(), stored.as_slice()).expect("legacy execution");
+    }
+    transaction.commit().expect("commit");
+    (directory, path)
+}
+
+fn legacy_execution_json(run_ids: &[&str], pull_request_ids: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "definition": {"nodes": [{"id": "worker", "type": "agents.run"}]},
+        "nodes": [{"nodeId": "worker", "agentRunIds": run_ids, "localPullRequestIds": pull_request_ids}]
+    })
+}
+
+#[test]
+fn flow_run_migration_refuses_json_that_expands_over_the_execution_cap() {
+    use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
+    let mut legacy = legacy_execution_json(&["author"], &["pr"]);
+    legacy["padding"] = serde_json::Value::String(String::new());
+    let empty_len = legacy.to_string().len();
+    legacy["padding"] = serde_json::Value::String("x".repeat(MAX_EXECUTION_JSON_BYTES - empty_len));
+    let json = legacy.to_string();
+    assert_eq!(json.len(), MAX_EXECUTION_JSON_BYTES);
+    let (_directory, path) = legacy_run_migration(&json);
+    assert!(matches!(
+        Engine::open(&path, DEFAULT_COMMIT_LIMITS),
+        Err(Error::Flow { reason: FlowRejection::Size })
+    ));
+}
+
+#[test]
+fn flow_run_migration_pairs_author_runs_and_rejects_unpaired_pull_requests() {
+    use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, FLOW_EXECUTIONS, RecordKey};
+    let legacy = legacy_execution_json(&["author-a", "author-b"], &["pr-a"]);
+    let (_directory, path) = legacy_run_migration(&legacy.to_string());
+    let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("migrate");
+    let row = engine
+        .snapshot()
+        .expect("snapshot")
+        .get(&FLOW_EXECUTIONS, &RecordKey::new().text("execution"))
+        .expect("lookup")
+        .expect("execution");
+    let value = serde_json::to_value(row.value).expect("execution value");
+    let json: serde_json::Value =
+        serde_json::from_str(value["execution_json"].as_str().expect("json"))
+            .expect("migrated json");
+    assert_eq!(
+        json["nodes"][0]["runs"],
+        serde_json::json!([
+            {"runId": "author-a", "role": "author", "localPullRequestId": "pr-a"},
+            {"runId": "author-b", "role": "author", "localPullRequestId": null}
+        ])
+    );
+    engine.close().expect("close");
+    let legacy = legacy_execution_json(&["author-a"], &["pr-a", "pr-b"]);
+    let (_directory, path) = legacy_run_migration(&legacy.to_string());
+    assert!(matches!(Engine::open(&path, DEFAULT_COMMIT_LIMITS), Err(Error::Store { .. })));
+}

@@ -136,7 +136,7 @@ use crate::views::BlameHost;
 use crate::views::diff_images::load_diff_images;
 use crate::views::scoped_view::ScopedView;
 use gpui_base::v_flex;
-use worktree_inspection::{InspectedWorktree, WorkingTarget};
+use worktree_inspection::{InspectedWorktree, WatchSignal, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
 const WORKTREE_STATUS_BATCH_PATHS: usize = 4;
@@ -146,6 +146,9 @@ const LEASES_MESSAGE_GROUP: &str = "repository-leases";
 const SUBMODULES_MESSAGE_GROUP: &str = "repository-submodules";
 const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
+const COMPARE_OLD_REF_PICKER: &str = "compare-old-ref-picker";
+const COMPARE_NEW_REF_PICKER: &str = "compare-new-ref-picker";
+const COMPARE_TAG_REF_PREFIX: &str = "refs/tags/";
 const REPOSITORY_UNAVAILABLE_GROUP: &str = "repository-unavailable";
 const WORKING_STATS_GROUP_SUFFIX: &str = ":working-stats";
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -354,6 +357,7 @@ pub struct RepositoryView {
     repo_pr_search_debounce: Option<Task<()>>,
     reported_pr_search_refusal: Option<String>,
     compare_form: CompareForm,
+    compare_ref_menu: Option<CompareField>,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
     compare_files: CompareFiles,
@@ -571,6 +575,7 @@ impl RepositoryView {
             repo_pr_search_debounce: None,
             reported_pr_search_refusal: None,
             compare_form: CompareForm::default(),
+            compare_ref_menu: None,
             compare_subject: None,
             compare_file: None,
             compare_files: CompareFiles::default(),
@@ -735,14 +740,16 @@ impl RepositoryView {
         let watching = view.runtime.watch(view.path.clone());
         let generation = view.loads.current();
         view._watching = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            follow(&this, &followed, watching, generation, cx).await;
+            follow(&this, &followed, watching, generation, None, cx).await;
         }));
         view
     }
 
     pub fn set_recents(&mut self, recents: Vec<RowView>, cx: &mut Context<Self>) {
-        self.recents = recents;
-        cx.notify();
+        if self.recents != recents {
+            self.recents = recents;
+            cx.notify();
+        }
     }
 
     pub(super) fn shows_path(&self) -> bool {
@@ -2080,6 +2087,7 @@ impl RepositoryView {
 
     fn open_compare_form(&mut self, cx: &mut Context<Self>) {
         self.history_menu_open = false;
+        self.compare_ref_menu = None;
         if self.compare_form.is_open() {
             self.compare_form.close();
         } else {
@@ -2124,15 +2132,70 @@ impl RepositoryView {
             CompareField::New => COMPARE_NEW_INPUT_ID,
             CompareField::Path => COMPARE_PATH_INPUT_ID,
         };
-        self.search_field(id).on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ENTER {
-                this.run_compare_form(cx);
-            } else if event.keystroke.key == KEY_ESCAPE {
-                this.compare_form.close();
-                cx.stop_propagation();
+        let input =
+            self.search_field(id).on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ENTER {
+                    this.run_compare_form(cx);
+                } else if event.keystroke.key == KEY_ESCAPE {
+                    this.compare_form.close();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }));
+        let (picker, label) = match field {
+            CompareField::Old => (COMPARE_OLD_REF_PICKER, copy::COMPARE_OLD_PLACEHOLDER),
+            CompareField::New => (COMPARE_NEW_REF_PICKER, copy::COMPARE_NEW_PLACEHOLDER),
+            CompareField::Path => return input,
+        };
+        #[derive(Clone)]
+        enum Pick {
+            Menu(bool),
+            Reference(String),
+        }
+        let entity = cx.entity();
+        let on_pick: ActionHandler<Pick> = Rc::new(move |action, cx| {
+            entity.update(cx, |view, cx| {
+                match action {
+                    Pick::Menu(open) => view.compare_ref_menu = open.then_some(field),
+                    Pick::Reference(reference) => {
+                        view.edit_compare_field(field, reference, cx);
+                        view.compare_ref_menu = None;
+                    }
+                }
                 cx.notify();
-            }
-        }))
+            })
+        });
+        let choices: Vec<_> = match &self.state {
+            RepositoryState::Ready(data) => data
+                .branches
+                .iter()
+                .filter(|branch| {
+                    matches!(branch.kind, RefKind::LocalBranch | RefKind::RemoteBranch)
+                })
+                .map(|branch| branch.full_name.clone())
+                .chain(
+                    data.tags
+                        .listed()
+                        .into_iter()
+                        .flatten()
+                        .map(|tag| format!("{COMPARE_TAG_REF_PREFIX}{tag}")),
+                )
+                .map(|reference| (reference.clone(), Pick::Reference(reference)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        layout::column(layout::COMPACT).child(input).child(crate::molecules::select_row(
+            picker,
+            label,
+            copy::COMPARE_PICK_REF,
+            crate::molecules::SelectState {
+                open: self.compare_ref_menu == Some(field),
+                enabled: true,
+            },
+            Pick::Menu,
+            choices,
+            &on_pick,
+        ))
     }
 
     fn compare_with_current(&mut self, cx: &mut Context<Self>) {
@@ -2203,6 +2266,7 @@ impl RepositoryView {
     }
 
     fn clear_selection(&mut self) {
+        self.supersede_reveal();
         self.context.close();
         self.shown_stash = None;
         self.graph_selected = None;
@@ -2968,6 +3032,11 @@ impl RepositoryView {
                 });
             }
             WorkingEffect::Applied => {
+                if target == WorkingTarget::Inspected
+                    && let Some(counts) = self.inspected_working.change_counts()
+                {
+                    self.worktree_counts.insert(path_text.clone(), WorktreeReadout::Counts(counts));
+                }
                 self.dismiss_worktree_messages(&[path_text], cx);
                 self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
@@ -3482,6 +3551,9 @@ impl RepositoryView {
         let path = self.shown_path();
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
+            if target == WorkingTarget::Inspected && !view.inspects(&path) {
+                return;
+            }
             view.working_model_mut(target).finish();
             match outcome {
                 Ok(results) => {
@@ -4222,10 +4294,6 @@ impl RepositoryView {
                 self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx)
             }
         }
-    }
-
-    pub fn graph_columns(&self) -> GraphColumns {
-        self.graph_columns
     }
 
     pub fn palette_refs(&self) -> Vec<RefRowView> {
@@ -6017,12 +6085,23 @@ async fn follow(
     messages: &Entity<MessageCentre>,
     watching: RuntimeFuture<HubSubscription>,
     generation: u64,
+    inspection: Option<PathBuf>,
     cx: &mut AsyncApp,
 ) {
     let mut watch = match watching.await {
         Ok(watch) => watch,
         Err(error) => {
             let effect = watch_start_effect(&error);
+            if let Some(path) = inspection {
+                let signal = match effect.unavailable {
+                    Some(reason) => WatchSignal::Unavailable(reason),
+                    None => WatchSignal::Failed(error.to_string()),
+                };
+                if let Some(entity) = view.upgrade() {
+                    entity.update(cx, |view, cx| view.apply_inspection_watch(&path, signal, cx));
+                }
+                return;
+            }
             if let Some(detail) = effect.toast.clone() {
                 deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
             }
@@ -6040,12 +6119,17 @@ async fn follow(
     let Some(entity) = view.upgrade() else {
         return;
     };
-    entity.update(cx, |view, cx| view.open_loads(cx));
+    if inspection.is_none() {
+        entity.update(cx, |view, cx| view.open_loads(cx));
+    }
     while let Some(event) = watch.events.recv().await {
         let Some(entity) = view.upgrade() else {
             break;
         };
-        entity.update(cx, |view, cx| view.apply_watch(event, cx));
+        entity.update(cx, |view, cx| match &inspection {
+            Some(path) => view.apply_inspection_watch(path, WatchSignal::of(event), cx),
+            None => view.apply_watch(event, cx),
+        });
     }
 }
 

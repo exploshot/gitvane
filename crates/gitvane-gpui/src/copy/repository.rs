@@ -104,6 +104,7 @@ pub const HISTORY_ACTIONS: &str = "History actions";
 pub const COMPARE_ACTION: &str = "Compare";
 pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
+pub const COMPARE_PICK_REF: &str = "References";
 pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
 pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const COMPARE_PATH_PLACEHOLDER: &str = "Limit to path (optional)";

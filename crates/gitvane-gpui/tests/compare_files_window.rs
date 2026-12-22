@@ -54,3 +54,45 @@ fn repository_diff_file_list_reveals_files_beyond_the_old_cap_on_scroll() {
         "repository diff_file_list cannot reveal a file beyond the old row cap"
     );
 }
+
+#[test]
+fn compare_ref_pickers_load_the_diff_between_the_selected_named_refs() {
+    use gitvane_gpui::element_ids::{
+        COMPARE_LOAD_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, choice_id,
+        select_trigger_selector,
+    };
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(
+        &repository,
+        &[("a.txt".to_owned(), "before\n".to_owned())],
+        "before",
+    );
+    git_fixture::git(&repository, &["branch", "before"]);
+    repository_mount::commit_files(
+        &repository,
+        &[("a.txt".to_owned(), "after\n".to_owned())],
+        "after",
+    );
+    let tokio = Runtime::new().expect("runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let view =
+        shell.read_with(&*window, |shell, _| shell.repository_view().cloned()).expect("view");
+    let refs = view.read_with(&*window, |view, _| view.palette_refs());
+    assert_eq!(refs.len(), 2);
+    crate::click_support::click(window, HISTORY_ACTIONS_ID.to_owned());
+    support::redraw(window);
+    crate::click_support::click(window, HISTORY_COMPARE_FORM_MENU_ID.to_owned());
+    support::redraw(window);
+    for (picker, index) in [("compare-old-ref-picker", 0), ("compare-new-ref-picker", 1)] {
+        crate::click_support::click(window, select_trigger_selector(picker));
+        support::redraw(window);
+        crate::click_support::click(window, choice_id(picker, index).to_string());
+        support::redraw(window);
+    }
+    crate::click_support::click(window, COMPARE_LOAD_ID.to_owned());
+    repository_mount::wait_until(window, "selected refs never produced a diff", |window| {
+        view.read_with(&*window, |view, _| view.diff_paths() == ["a.txt"])
+    });
+}

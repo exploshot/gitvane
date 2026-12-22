@@ -630,3 +630,27 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_on_
     }
     assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }
+
+#[test]
+fn clearing_selection_for_the_composer_supersedes_a_pending_reveal() {
+    let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
+    let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    let first_job = mounted.started_jobs();
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    click_support::click(
+        mounted.cx,
+        gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_COMMIT)
+            .to_string(),
+    );
+    mounted.wait_until(
+        |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_job),
+        "reveal never finished",
+    );
+    mounted.wait_until(|mounted| mounted.active_jobs() == 0, "jobs never settled");
+    assert_eq!(mounted.selected(), None);
+}

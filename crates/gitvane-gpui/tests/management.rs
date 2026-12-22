@@ -1129,3 +1129,16 @@ fn refused_submodule_inspection_shows_the_reason_text() {
         shared_types::SubmoduleRefusal::PathIsSymlink
     )));
 }
+
+#[test]
+fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
+    let mut report = purge_report(None);
+    report.removed_paths = vec!["secret\n\t\r\u{1b}\u{202e}.env".to_owned()];
+    report.removed_path_count = 3;
+    let (heading, paths) = copy::history_purge_paths(&report).expect("matched paths");
+    assert_eq!(heading, copy::HISTORY_PURGE_MATCHED_PATHS);
+    assert_eq!(paths, ["secret\\n\\t\\r\\u{1b}\\u{202e}.env", "and 2 more"]);
+    report.removed_paths.clear();
+    report.removed_path_count = 0;
+    assert!(copy::history_purge_paths(&report).is_none());
+}

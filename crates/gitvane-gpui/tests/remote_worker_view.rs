@@ -1495,3 +1495,28 @@ fn a_deleted_linked_worktree_is_left_out_of_the_graph_and_raises_no_toast() {
     assert!(shown.is_empty());
     drop(mounted.view);
 }
+
+#[test]
+fn identical_recents_do_not_notify_the_repository_view() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    settle(window, |cx| mounted.jobs.read_with(&*cx, |jobs, _| jobs.active_count() == 0));
+    let recents = vec![recent_row("/recent/repository", "repository")];
+    mounted.view.update(window, |view, cx| view.set_recents(recents.clone(), cx));
+    window.run_until_parked();
+    let notifications = Rc::new(std::cell::Cell::new(0));
+    let observed = notifications.clone();
+    let _subscription = window.update(|_, cx| {
+        cx.observe(&mounted.view, move |_, _| {
+            observed.set(observed.get() + 1);
+        })
+    });
+    mounted.view.update(window, |view, cx| view.set_recents(recents, cx));
+    window.run_until_parked();
+    assert_eq!(notifications.get(), 0);
+    mounted.view.update(window, |view, cx| view.set_recents(Vec::new(), cx));
+    window.run_until_parked();
+    assert_eq!(notifications.get(), 1);
+}

@@ -1463,7 +1463,9 @@ impl LiveFlowRunner {
                     }
                     Err(error) => return Err(error),
                 };
-                if !was_recorded_before_dispatch_tracking(node_run, run.state) {
+                if node_run.role == FlowNodeRunRole::Author
+                    && node_run.local_pull_request_id.is_none()
+                {
                     continue;
                 }
                 if retain_local_tasks && run.kind == RunKind::LocalTask {
@@ -1563,13 +1565,5 @@ impl FlowNodeRunner for LiveFlowRunner {
         execution: &'a FlowExecution,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move { self.cleanup(execution, FlowCleanup::Stopped).await.map(|_| ()) })
-    }
-}
-
-fn was_recorded_before_dispatch_tracking(node_run: &FlowNodeRun, state: RunState) -> bool {
-    match node_run.role {
-        FlowNodeRunRole::Planner => true,
-        FlowNodeRunRole::Author => node_run.local_pull_request_id.is_some(),
-        FlowNodeRunRole::Reviewer => matches!(state, RunState::Completed | RunState::Idle),
     }
 }

@@ -118,3 +118,23 @@ pub fn history_purge_previous_row(id: &str, refs: usize, timestamp: i64) -> Stri
 pub fn history_purge_paths_remainder(remaining: usize) -> String {
     format!("and {remaining} more")
 }
+
+pub fn history_purge_paths(
+    report: &shared_types::history_purge::PurgeReport,
+) -> Option<(&'static str, Vec<String>)> {
+    if report.removed_path_count == 0 {
+        return None;
+    }
+    let mut paths: Vec<String> = report
+        .removed_paths
+        .iter()
+        .take(shared_types::history_purge::PURGE_REPORTED_PATH_LIMIT)
+        .map(|path| shared_types::text_safety::sanitize(path))
+        .collect();
+    if let Some(remaining) = report.removed_path_count.checked_sub(paths.len())
+        && remaining > 0
+    {
+        paths.push(history_purge_paths_remainder(remaining));
+    }
+    Some((HISTORY_PURGE_MATCHED_PATHS, paths))
+}

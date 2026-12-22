@@ -1234,6 +1234,7 @@ struct InventoryData {
     facts: Vec<NodeFacts>,
     manifests: Vec<String>,
     online_scan_available: bool,
+    advisories_matched: bool,
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
@@ -2082,8 +2083,9 @@ impl DependencyInsightsModel {
         }
         let mut lines = Vec::new();
         for (group, keys) in groups {
-            let collapsed = matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed)
-                != state.group_toggles.contains(&group);
+            let quiet = group == RiskGroup::UpToDate
+                || (group == RiskGroup::Unassessed && data.advisories_matched);
+            let collapsed = quiet != state.group_toggles.contains(&group);
             lines.push(Line::Group { group, count: keys.len(), collapsed });
             if !collapsed {
                 lines.extend(keys.into_iter().map(Line::Row));
@@ -2185,6 +2187,12 @@ impl DependencyInsightsModel {
         self.inventory.loads.latest_handle()
     }
 
+    pub fn list_inventory(&mut self, listed: MatchedInventory) {
+        if !matches!(self.inventory.load, InventoryLoad::Ready(_)) {
+            self.show_inventory(listed, false);
+        }
+    }
+
     pub fn apply_inventory(
         &mut self,
         generation: u64,
@@ -2193,7 +2201,25 @@ impl DependencyInsightsModel {
         if !self.inventory.loads.admits(generation) {
             return (None, None);
         }
-        let MatchedInventory { outcome, transitive, online } = matched;
+        let direct = self.show_inventory(matched, true);
+        (direct, self.finish_matching())
+    }
+
+    pub fn finish_matching(&mut self) -> Option<Vec<String>> {
+        self.inventory.matching = false;
+        self.reorder_compare();
+        self.inventory
+            .explore
+            .take_pending_tree()
+            .and_then(|(generation, data)| self.apply_explore(generation, data))
+    }
+
+    fn show_inventory(
+        &mut self,
+        inventory: MatchedInventory,
+        advisories_matched: bool,
+    ) -> Option<Vec<DependencyInsight>> {
+        let MatchedInventory { outcome, transitive, online } = inventory;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(mut read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
@@ -2235,6 +2261,7 @@ impl DependencyInsightsModel {
                     facts,
                     manifests,
                     online_scan_available: online,
+                    advisories_matched,
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,
@@ -2248,15 +2275,8 @@ impl DependencyInsightsModel {
                 (InventoryLoad::Unavailable(reason), None)
             }
         };
-        self.inventory.matching = false;
         self.inventory.load = load;
-        self.reorder_compare();
-        let failures = self
-            .inventory
-            .explore
-            .take_pending_tree()
-            .and_then(|(generation, data)| self.apply_explore(generation, data));
-        (direct, failures)
+        direct
     }
 
     pub fn inventory_admits(&self, generation: u64) -> bool {
@@ -2347,7 +2367,7 @@ impl DependencyInsightsModel {
         let data = self.inventory.data()?;
         let node = data.nodes.get(key)?;
         let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
-        let loaded = Some(data.loaded.clone());
+        let loaded = data.advisories_matched.then(|| data.loaded.clone());
         let head = data.loaded.revision.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;

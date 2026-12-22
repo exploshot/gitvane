@@ -10,18 +10,18 @@ use crate::error::store_err;
 
 const INVENTORY_SUBJECT: &str = DEPENDENCY_INVENTORY.name();
 const ECOSYSTEM_SEPARATOR: &str = ",";
-const TREE_IDENTITY_PREFIX: &str = "tree:";
+const DOCUMENTS_IDENTITY_PREFIX: &str = "documents:";
 pub const MAX_INVENTORIES_PER_REPOSITORY: usize = 4;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CachedDependencyInventory(Vec<u8>);
 
-fn inventory_key(repository_id: &str, identity: &str, ecosystems: &[Ecosystem]) -> RecordKey {
+fn inventory_key(repository_id: &str, documents: &str, ecosystems: &[Ecosystem]) -> RecordKey {
     let mut names = ecosystems.iter().map(|ecosystem| ecosystem.name()).collect::<Vec<_>>();
     names.sort_unstable();
     RecordKey::new()
         .text(repository_id)
-        .text(identity)
+        .text(&format!("{DOCUMENTS_IDENTITY_PREFIX}{documents}"))
         .u32(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)
         .u32(DEPENDENCY_RESOLVER_VERSION)
         .text(&names.join(ECOSYSTEM_SEPARATOR))
@@ -30,12 +30,11 @@ fn inventory_key(repository_id: &str, identity: &str, ecosystems: &[Ecosystem]) 
 pub fn get_dependency_inventory(
     engine: &Engine,
     repository_id: &str,
-    tree_oid: &str,
+    documents: &str,
     commit_oid: &str,
     ecosystems: &[Ecosystem],
 ) -> Result<Option<DependencyInventoryRead>> {
-    let key =
-        inventory_key(repository_id, &format!("{TREE_IDENTITY_PREFIX}{tree_oid}"), ecosystems);
+    let key = inventory_key(repository_id, documents, ecosystems);
     let snapshot = engine.snapshot()?;
     let cached = snapshot.get(&DEPENDENCY_INVENTORY, &key)?;
     let Some(record) = cached else { return Ok(None) };
@@ -48,12 +47,11 @@ pub fn get_dependency_inventory(
 pub fn put_dependency_inventory(
     engine: &Engine,
     repository_id: &str,
-    tree_oid: &str,
+    documents: &str,
     ecosystems: &[Ecosystem],
     read: &DependencyInventoryRead,
 ) -> Result<()> {
-    let key =
-        inventory_key(repository_id, &format!("{TREE_IDENTITY_PREFIX}{tree_oid}"), ecosystems);
+    let key = inventory_key(repository_id, documents, ecosystems);
     let encoded = serde_json::to_vec(read).map_err(store_err("encode", INVENTORY_SUBJECT))?;
     let cached = CachedDependencyInventory(encoded);
     engine.commit_optimistic(|snapshot| {

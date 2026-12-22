@@ -211,7 +211,15 @@ pub async fn collect(
         repository.remote_id
     );
     let mut attempts = store::get_ci_check_attempts(cache, &repository_id, &branch, number)?;
-    let unread = unread_heads(service, &repository_id, &request.head_oid, &heads, &attempts).await;
+    let settled_key = |head_oid: &str| format!("{repository_id}#{number}@{head_oid}");
+    let mut unread = Vec::new();
+    for head_oid in &heads {
+        let stored = attempts.iter().filter(|known| known.head_oid == *head_oid).count();
+        let settled = service.settled_checks(&settled_key(head_oid)).await;
+        if *head_oid == request.head_oid || settled.is_none_or(|checks| stored < checks) {
+            unread.push(head_oid.clone());
+        }
+    }
     attempts.retain(|known| heads.contains(&known.head_oid) && !unread.contains(&known.head_oid));
     let mut diagnostics = Vec::new();
     let reads = join_all(unread.iter().map(|head_oid| {
@@ -237,8 +245,11 @@ pub async fn collect(
         if attempts.len() + collected.attempts.len() > CI_INSIGHT_MAX_ATTEMPTS {
             return Ok(unavailable(CiInsightsUnavailableReason::HistoryIncomplete));
         }
-        if collected.attempts.is_empty() && *head_oid != request.head_oid {
-            service.note_head_without_checks(&repository_id, head_oid).await;
+        if *head_oid != request.head_oid
+            && collected.diagnostics.is_empty()
+            && collected.attempts.iter().all(|attempt| attempt.conclusion.is_some())
+        {
+            service.note_settled_checks(&settled_key(head_oid), collected.attempts.len()).await;
         }
         attempts.append(&mut collected.attempts);
         diagnostics.append(&mut collected.diagnostics);
@@ -255,28 +266,6 @@ pub async fn collect(
         CiInsights::Ready(report) => CiInsights::Ready(CiInsightsReport { diagnostics, ..report }),
         unavailable => unavailable,
     })
-}
-
-async fn unread_heads(
-    service: &ProviderService,
-    repository_id: &str,
-    current_head: &str,
-    heads: &[String],
-    known: &[CiCheckAttempt],
-) -> Vec<String> {
-    let mut unread = Vec::new();
-    for head in heads {
-        let mut checks = known.iter().filter(|attempt| attempt.head_oid == *head).peekable();
-        let settled = if checks.peek().is_some() {
-            checks.all(|attempt| attempt.conclusion.is_some())
-        } else {
-            service.head_without_checks(repository_id, head).await
-        };
-        if head == current_head || !settled {
-            unread.push(head.clone());
-        }
-    }
-    unread
 }
 
 async fn commit_heads(

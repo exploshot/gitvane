@@ -123,14 +123,33 @@ async fn collected(
     gitvane_core::ci_insights::collect(service, cache, repository, 7).await
 }
 
+#[derive(Clone, Copy)]
+struct PullRequestStage {
+    head: &'static str,
+    run_readable: bool,
+}
+
 struct CheckedPullRequestHttp {
     requested: Mutex<Vec<String>>,
+    stage: Mutex<PullRequestStage>,
+}
+
+impl CheckedPullRequestHttp {
+    fn at(stage: PullRequestStage) -> Arc<Self> {
+        Arc::new(Self { requested: Mutex::new(Vec::new()), stage: Mutex::new(stage) })
+    }
+
+    fn reads_of(&self, oid: &str) -> usize {
+        let requested = self.requested.lock().expect("request log");
+        requested.iter().filter(|path| path.contains(oid)).count()
+    }
 }
 
 impl HttpTransport for CheckedPullRequestHttp {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         let path = request.url().path().to_owned();
         self.requested.lock().expect("request log").push(path.clone());
+        let stage = *self.stage.lock().expect("stage");
         Box::pin(async move {
             let repository = json!({"id": 42, "full_name": FULL_PATH, "fork": false,
                 "html_url": "https://github.com/fixture/repository"});
@@ -139,17 +158,23 @@ impl HttpTransport for CheckedPullRequestHttp {
             let head = if path.contains(BASE_OID) { BASE_OID } else { HEAD_OID };
             let body = if path.ends_with("/pulls/7") {
                 json!({"id": 900, "number": 7, "title": "title", "body": "", "state": "open",
-                    "user": {"login": "ada"}, "head": branch("topic", HEAD_OID),
+                    "user": {"login": "ada"}, "head": branch("topic", stage.head),
                     "base": branch("main", BASE_OID), "created_at": TIMESTAMP,
                     "updated_at": TIMESTAMP,
                     "html_url": "https://github.com/fixture/repository/pull/7"})
             } else if path.ends_with("/pulls/7/commits") {
-                json!([{"sha": BASE_OID}, {"sha": HEAD_OID}])
+                let pushed = [BASE_OID, HEAD_OID].into_iter();
+                let listed = pushed.take(if stage.head == BASE_OID { 1 } else { 2 });
+                json!(listed.map(|oid| json!({"sha": oid})).collect::<Vec<_>>())
+            } else if path.ends_with("/actions/runs/5") && stage.run_readable {
+                json!({"name": "ci", "run_number": 3, "run_attempt": 1})
             } else if path.ends_with("/check-runs") {
                 let id = if head == BASE_OID { 1 } else { 2 };
                 json!({"total_count": 1, "check_runs": [{"id": id, "name": "build",
                     "head_sha": head, "status": "completed", "conclusion": "success",
-                    "started_at": TIMESTAMP, "completed_at": TIMESTAMP}]})
+                    "started_at": TIMESTAMP, "completed_at": TIMESTAMP,
+                    "app": {"slug": "github-actions"}, "details_url":
+                        format!("https://github.com/{FULL_PATH}/actions/runs/5/job/{id}")}]})
             } else if path.ends_with("/statuses") {
                 json!([])
             } else {
@@ -167,22 +192,40 @@ impl HttpTransport for CheckedPullRequestHttp {
 #[tokio::test]
 async fn ci_insights_read_the_finished_checks_of_an_older_commit_once() {
     let directory = tempfile::tempdir().expect("store directory");
-    let transport = Arc::new(CheckedPullRequestHttp { requested: Mutex::new(Vec::new()) });
+    let transport =
+        CheckedPullRequestHttp::at(PullRequestStage { head: HEAD_OID, run_readable: true });
     let (service, cache) = connected_service(directory.path(), transport.clone()).await;
-    let reads_of = |oid: &str| {
-        let requested = transport.requested.lock().expect("request log");
-        requested.iter().filter(|path| path.contains(oid)).count()
-    };
 
     let first = collected(&service, &cache).await.expect("first report");
     assert!(matches!(first, CiInsights::Ready(_)), "{first:?}");
-    let (older, current) = (reads_of(BASE_OID), reads_of(HEAD_OID));
+    let (older, current) = (transport.reads_of(BASE_OID), transport.reads_of(HEAD_OID));
     assert!(older >= 1 && current >= 1);
 
     let second = collected(&service, &cache).await.expect("second report");
     assert_eq!(second, first);
-    assert_eq!(reads_of(BASE_OID), older);
-    assert_eq!(reads_of(HEAD_OID), current * 2);
+    assert_eq!(transport.reads_of(BASE_OID), older);
+    assert_eq!(transport.reads_of(HEAD_OID), current * 2);
+}
+
+#[tokio::test]
+async fn ci_insights_reread_an_older_commit_until_one_clean_read_after_the_next_push() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let transport =
+        CheckedPullRequestHttp::at(PullRequestStage { head: BASE_OID, run_readable: false });
+    let (service, cache) = connected_service(directory.path(), transport.clone()).await;
+    let mut reads = Vec::new();
+    for (head, run_readable) in
+        [(BASE_OID, false), (HEAD_OID, false), (HEAD_OID, true), (HEAD_OID, true)]
+    {
+        *transport.stage.lock().expect("stage") = PullRequestStage { head, run_readable };
+        let before = transport.reads_of(BASE_OID);
+        let report = collected(&service, &cache).await.expect("report");
+        let CiInsights::Ready(report) = report else { panic!("{report:?}") };
+        assert_eq!(report.diagnostics.is_empty(), run_readable);
+        reads.push(transport.reads_of(BASE_OID) - before);
+    }
+    assert!(reads[..3].iter().all(|count| *count >= 1), "{reads:?}");
+    assert_eq!(reads[3], 0);
 }
 
 #[tokio::test]

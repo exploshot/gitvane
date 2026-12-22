@@ -1,10 +1,12 @@
 pub const DEPENDENCIES_OPEN: &str = "Dependencies";
 pub const JOB_LOADING_DEPENDENCY_INVENTORY: &str = "Loading dependency inventory";
+pub const JOB_MATCHING_DEPENDENCY_ADVISORIES: &str = "Checking dependencies for advisories";
 pub const JOB_FETCHING_DEPENDENCY_RELEASES: &str = "Fetching dependency releases";
 pub const JOB_LOADING_CACHED_DEPENDENCY_RELEASES: &str = "Loading cached dependency releases";
 pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
+pub const DEPENDENCY_MATCHING_FAILED: &str = "Dependencies could not be checked for advisories";
 pub const DEPENDENCY_LOCKFILE_NOTICE: &str = "Some dependencies were read without their lockfile";
 pub const DEPENDENCY_MANIFEST_NOTICE: &str = "Some manifests could not be read";
 pub const DEPENDENCY_OMISSION_NOTICE: &str = "Some dependencies were not read";
@@ -263,7 +265,7 @@ pub fn dependency_age(days: i64) -> String {
 }
 
 pub const DEPENDENCY_LABEL_CLEAR: &str = "No advisories";
-pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Unknown";
+pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Not checked";
 pub const DEPENDENCY_LABEL_UNSUPPORTED: &str = "Unsupported";
 pub const DEPENDENCY_LABEL_STALE: &str = "Stale";
 pub const DEPENDENCY_LABEL_OFFLINE: &str = "Offline";

@@ -211,10 +211,6 @@ pub enum RevisionTreeListingTruncation {
 }
 
 impl RevisionBlobReader<'_> {
-    pub fn tree_identity(&self) -> String {
-        self.tree.id().to_string()
-    }
-
     pub fn agent_setup_input_bytes(
         &self,
         repo_relative_path: &str,

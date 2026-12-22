@@ -109,4 +109,6 @@ pub enum TeamDocumentRejection {
          sync or sync-peer"
     )]
     OwnedElsewhere,
+    #[error("team document update reuses an operation id")]
+    ReusedOperationId,
 }

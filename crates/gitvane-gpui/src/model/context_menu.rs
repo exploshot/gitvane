@@ -1550,7 +1550,7 @@ struct Prompt {
 struct Open {
     target: ContextTarget,
     confirm: Option<Confirmation>,
-    consequence: Option<ConsequenceRead>,
+    preview: Option<Preview>,
     choosing_mainline: bool,
     choosing_reset: bool,
     prompt: Option<Prompt>,
@@ -1561,6 +1561,22 @@ struct Open {
 struct Confirmation {
     command: ContextCommand,
     mainline: u32,
+}
+
+#[derive(Debug, Clone)]
+struct Preview {
+    head: Option<HeadTip>,
+    read: ConsequenceRead,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeadTip {
+    name: String,
+    oid: String,
+}
+
+fn head_tip(head: Option<&BranchRef>) -> Option<HeadTip> {
+    head.map(|branch| HeadTip { name: branch.name.clone(), oid: branch.target_sha.clone() })
 }
 
 #[derive(Debug, Default)]
@@ -1654,7 +1670,7 @@ impl ContextMenu {
         self.open = Some(Open {
             target,
             confirm: None,
-            consequence: None,
+            preview: None,
             choosing_mainline: false,
             choosing_reset: false,
             prompt: None,
@@ -1731,21 +1747,24 @@ impl ContextMenu {
             },
             _ => return None,
         };
-        open.consequence = Some(ConsequenceRead::Pending);
+        open.preview = Some(Preview { head: head_tip(head), read: ConsequenceRead::Pending });
         Some((self.generation, operation))
     }
 
     pub fn set_consequence(&mut self, generation: u64, read: ConsequenceRead) {
         let current = self.generation;
-        if let Some(open) = self.open.as_mut().filter(|_| generation == current) {
-            open.consequence = Some(read);
+        let open = self.open.as_mut().filter(|_| generation == current);
+        if let Some(preview) = open.and_then(|open| open.preview.as_mut()) {
+            preview.read = read;
         }
     }
 
     pub fn consequence_view(&self) -> ConsequenceView {
-        match self.open.as_ref().and_then(|open| open.consequence.as_ref()) {
-            Some(read) => ConsequenceView::of(read),
-            None => ConsequenceView::none(),
+        let preview = self.open.as_ref().and_then(|open| open.preview.as_ref());
+        match preview.map(|preview| &preview.read) {
+            Some(read @ ConsequenceRead::Ready(_)) => ConsequenceView::of(read),
+            Some(ConsequenceRead::Failed) => ConsequenceView::unknown(),
+            Some(ConsequenceRead::Pending) | None => ConsequenceView::none(),
         }
     }
 
@@ -1870,6 +1889,10 @@ impl ContextMenu {
         let Some(confirm) = open.confirm else {
             return Ok(None);
         };
+        if open.preview.as_ref().is_some_and(|preview| preview.head != head_tip(head)) {
+            self.close();
+            return Err(OperationRefusal::TargetChanged);
+        }
         let outcome = effect_on_mainline(&open.target, confirm.command, head, confirm.mainline)?;
         self.close();
         Ok(Some(outcome))

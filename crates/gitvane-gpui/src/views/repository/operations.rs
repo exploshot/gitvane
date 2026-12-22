@@ -553,7 +553,7 @@ impl RepositoryView {
                                 && view.graph_selected == selected
                                 && let Some(sha) = &reveal
                             {
-                                view.reveal_commit(sha, cx);
+                                view.select_revealed(sha, cx);
                             }
                         }
                         Err(error) => {

@@ -4753,7 +4753,12 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
-        self.begin_reveal(cx);
+        self.open_diff(cx);
+        self.select_revealed(revision, cx);
+    }
+
+    fn select_revealed(&mut self, revision: &str, cx: &mut Context<Self>) {
+        self.restart_reveal();
         if self.show_revealed(revision, cx) {
             return;
         }
@@ -4762,9 +4767,13 @@ impl RepositoryView {
     }
 
     fn begin_reveal(&mut self, cx: &mut Context<Self>) {
+        self.restart_reveal();
+        self.open_diff(cx);
+    }
+
+    fn restart_reveal(&mut self) {
         self.supersede_reveal();
         self.reveal_retries = 0;
-        self.open_diff(cx);
     }
 
     fn supersede_reveal(&mut self) {

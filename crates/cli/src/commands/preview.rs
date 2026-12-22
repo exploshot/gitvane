@@ -340,17 +340,13 @@ pub async fn run_foreground_start(
     )
     .with_repository_scope(scoped_repository(&repository_path)?);
     let mut cancelled = false;
-    let mut start_cause: Option<String> = None;
-    let outcome = {
+    let (outcome, start_cause) = {
         let request = StartPreviewRequest { repository_path, identity: identity.clone() };
         let mut start = std::pin::pin!(service.start(request));
         loop {
             let exit_status = tokio::select! {
                 outcome = &mut start => {
-                    let (started, recovered) =
-                        recover_preview(outcome, PreviewStartOutcome::Unavailable)?;
-                    start_cause = recovered;
-                    break started;
+                    break recover_preview(outcome, PreviewStartOutcome::Unavailable)?;
                 }
                 _ = interrupt.recv() => EXIT_INTERRUPTED,
                 _ = terminate.recv() => EXIT_TERMINATED,

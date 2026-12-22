@@ -32,6 +32,7 @@ shared-errors = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 jiff = { workspace = true }
+futures-util = { workspace = true, features = ["sink"] }
 tokio = { workspace = true, features = ["net", "signal", "sync", "time", "macros"] }
 rustix = { workspace = true, features = ["process", "event"] }
 getrandom = { workspace = true }
@@ -45,7 +46,6 @@ openssl = { workspace = true, optional = true, features = ["vendored"] }
 [dev-dependencies]
 gitvane-daemon = { path = ".", features = ["test-support"] }
 clap = { workspace = true }
-futures-util = { workspace = true, features = ["sink"] }
 git2 = { workspace = true }
 gitvane-cli = { workspace = true }
 libc = { workspace = true }

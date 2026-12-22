@@ -36,7 +36,9 @@ use team_docs::DeviceId;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::daemon_runtime::{
     FINISH_SIGNAL_PROTOCOL, SOCKET_NAME, TOKEN_BYTES, TOKEN_NAME, run_host_directory,
@@ -53,7 +55,7 @@ const REQUEST_MARK: &[u8] = b"agentRun";
 const WATCHES: usize = 40;
 const RUN_OUTPUT: &str = "seen-on-the-phone";
 const LAUNCHER_MODE: u32 = 0o755;
-
+const PRIVATE_MODE: u32 = 0o700;
 const DAEMON_LAUNCHER: &str =
     concat!("#!/bin/sh\nexec '", env!("CARGO_BIN_EXE_gitvane-daemon"), "' \"$@\"\n");
 const SHELL_SCRIPT: &str =
@@ -135,7 +137,11 @@ async fn wait_for(host: &RunHost, common: &Path, run_id: AgentRunId, state: RunS
 
 #[test]
 fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_another() {
-    let root = tempfile::Builder::new().prefix("gvh").tempdir_in("/tmp").unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("gvh")
+        .permissions(Permissions::from_mode(PRIVATE_MODE))
+        .tempdir_in("/tmp")
+        .unwrap();
     let root = root.path().canonicalize().unwrap();
     let (common, linked) = repository_with_linked_worktree(&root);
     install_daemon(&root.join("resources"));
@@ -193,7 +199,7 @@ async fn a_silent_configured_daemon_does_not_hide_the_host(
 ) {
     let host = run_host_directory(common);
     let silent = base.join("gv-silent");
-    std::fs::DirBuilder::new().mode(0o700).create(&silent).unwrap();
+    std::fs::DirBuilder::new().mode(PRIVATE_MODE).create(&silent).unwrap();
     std::fs::copy(host.join(TOKEN_NAME), silent.join(TOKEN_NAME)).unwrap();
     let listener = UnixListener::bind(silent.join(SOCKET_NAME)).unwrap();
     let relay = tokio::spawn(relay_until_asked(listener, host.join(SOCKET_NAME)));
@@ -206,14 +212,20 @@ async fn a_silent_configured_daemon_does_not_hide_the_host(
     std::fs::remove_dir_all(silent).unwrap();
 }
 
+struct KeepUpgrade<'a>(&'a mut Option<Request>);
+
+impl Callback for KeepUpgrade<'_> {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        *self.0 = Some(request.clone());
+        Ok(response)
+    }
+}
+
 async fn relay_until_asked(listener: UnixListener, host: PathBuf) {
     loop {
         let (stream, _) = listener.accept().await.unwrap();
         let mut upgrade = None;
-        let keep = |request: &Request, response: Response| {
-            upgrade = Some(request.clone());
-            Ok(response)
-        };
+        let keep = KeepUpgrade(&mut upgrade);
         let Ok(mut caller) = tokio_tungstenite::accept_hdr_async(stream, keep).await else {
             continue;
         };
@@ -327,7 +339,7 @@ async fn older_host_is_replaced_after_it_ends(common: &Path) {
     })
     .await
     .unwrap();
-    std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+    std::fs::DirBuilder::new().mode(PRIVATE_MODE).create(&runtime).unwrap();
     std::fs::write(runtime.join(TOKEN_NAME), [7; TOKEN_BYTES]).unwrap();
     let ended = Arc::new(Notify::new());
     let listener = UnixListener::bind(runtime.join(SOCKET_NAME)).unwrap();

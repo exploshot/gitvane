@@ -59,6 +59,7 @@ const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte off
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const INJECT_ACCOUNT_REQUIRED: &str = "credential injection requires an account pin in the request";
+const INJECT_ACCOUNT_LOCAL_ONLY: &str = "an Antigravity account runs only on this computer";
 const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
@@ -129,6 +130,8 @@ const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
 const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const ANTIGRAVITY_ACCOUNT_HELP: &str =
+    "Run with Antigravity and this account instead of the agent from the settings";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
@@ -432,6 +435,8 @@ pub enum RunCommand {
         title: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
         task: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = ANTIGRAVITY_ACCOUNT_HELP)]
+        antigravity_account: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -741,6 +746,17 @@ fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunReq
     Ok(request)
 }
 
+pub(crate) fn chooses_antigravity(command: &RunCommand) -> Result<bool, Failure> {
+    match command {
+        RunCommand::Author { antigravity_account, .. } => Ok(antigravity_account.is_some()),
+        RunCommand::Start { request, .. } => {
+            Ok(parse_run_request(request, None)?.input.selected_cli()
+                == Some(shared_types::AgentCli::Antigravity))
+        }
+        _ => Ok(false),
+    }
+}
+
 async fn local_injected_credential(
     request: &AgentRunRequest,
 ) -> Result<InjectedCredential, Failure> {
@@ -756,6 +772,9 @@ async fn local_injected_credential(
         &store, &data_dir, account_id, &transport,
     )
     .await?;
+    if profile.payload().is_empty() {
+        return Err(Error::Validation { reason: INJECT_ACCOUNT_LOCAL_ONLY.to_owned() }.into());
+    }
     Ok(InjectedCredential::from_profile(&profile))
 }
 
@@ -821,7 +840,13 @@ async fn run_remote(
         RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
-        RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
+        RunCommand::Author {
+            run_id: None,
+            title: Some(title),
+            task: Some(task),
+            antigravity_account,
+        } => {
+            let antigravity_account = antigravity_account.map(account_id_value).transpose()?;
             let head = source
                 .read(ReadOperation::Status {})
                 .await?
@@ -830,7 +855,12 @@ async fn run_remote(
                 .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
             (
                 AUTHOR_START_COMMAND,
-                AgentRunOperation::StartAuthor { head, title, instructions: task },
+                AgentRunOperation::StartAuthor {
+                    head,
+                    title,
+                    instructions: task,
+                    antigravity_account,
+                },
             )
         }
         RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),

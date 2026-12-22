@@ -7,9 +7,11 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState, WorktreeDisposition,
 };
+use shared_types::durable::AgentCli;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore};
@@ -220,16 +222,28 @@ fn instructions_or_refuse(instructions: &str) -> Result<&str> {
     Ok(instructions)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct RunBrief<'a> {
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub antigravity_account: Option<&'a AccountId>,
+}
+
 fn run_request(
     services: &RunServices,
     repository: &str,
     kind: RunKind,
     task_ref: String,
     task: String,
-    title: &str,
+    brief: RunBrief<'_>,
 ) -> Result<AgentRunRequest> {
     let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
-    let input = services.pin_run_cli(kind, input)?;
+    let input = match brief.antigravity_account {
+        Some(account) => {
+            input.with_selected_cli(AgentCli::Antigravity).with_account_pin(account.clone())
+        }
+        None => services.pin_run_cli(kind, input)?,
+    };
     let isolation = services.effective_isolation_for(kind, Some(&input))?;
     AgentRunRequest::new(
         AgentRunId::generate()?,
@@ -239,21 +253,19 @@ fn run_request(
         isolation,
         input,
     )?
-    .with_origin(Some(title.trim().to_owned()), None, None)
+    .with_origin(Some(brief.title.trim().to_owned()), None, None)
 }
 
 pub fn author_run_request(
     services: &RunServices,
     repository: &str,
     head: &str,
-    title: &str,
-    instructions: &str,
+    brief: RunBrief<'_>,
 ) -> Result<AgentRunRequest> {
-    let title = title.trim();
-    let instructions = instructions_or_refuse(instructions)?;
-    let task_ref = author_task_ref(head, title)?;
+    let instructions = instructions_or_refuse(brief.instructions)?;
+    let task_ref = author_task_ref(head, brief.title.trim())?;
     let task = format!("{instructions}\n\n{AUTHOR_COMMIT_INSTRUCTION}");
-    run_request(services, repository, RunKind::Author, task_ref, task, title)
+    run_request(services, repository, RunKind::Author, task_ref, task, brief)
 }
 
 async fn resolve_review_range(
@@ -338,14 +350,13 @@ pub async fn review_run_request(
     repository: &str,
     current_head: &str,
     target: &ReviewTarget,
-    title: &str,
-    instructions: &str,
+    brief: RunBrief<'_>,
 ) -> Result<AgentRunRequest> {
-    let instructions = instructions_or_refuse(instructions)?;
+    let instructions = instructions_or_refuse(brief.instructions)?;
     let (base, head) = resolve_review_range(session, repository, current_head, target).await?;
     let task_ref = format!("{REVIEW_TARGET_PREFIX}{base}:{head}");
     let task = format!("{instructions}\n\n{REVIEW_TARGET_INSTRUCTION} {base}..{head}");
-    run_request(services, repository, RunKind::Reviewer, task_ref, task, title)
+    run_request(services, repository, RunKind::Reviewer, task_ref, task, brief)
 }
 
 fn parse_new_author(id: Option<LocalPullRequestId>, body: &str) -> Result<AuthorTask> {

@@ -1,6 +1,7 @@
 pub mod advisory;
 #[cfg(unix)]
 mod agent_environment_cache;
+pub mod antigravity;
 pub mod guest_layer_cache;
 #[cfg(unix)]
 mod owned_remote_data;

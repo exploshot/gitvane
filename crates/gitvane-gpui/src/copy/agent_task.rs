@@ -12,6 +12,8 @@ pub const AGENT_TASK_KIND_FEATURE: &str = "Feature";
 pub const AGENT_TASK_KIND_FEATURE_DETAIL: &str = "Implements a change in its own worktree.";
 pub const AGENT_TASK_KIND_REVIEWER_DETAIL: &str =
     "Reviews a local branch or commit range in its own worktree.";
+pub const AGENT_TASK_AGENT_LABEL: &str = "Agent";
+pub const AGENT_TASK_AGENT_DEFAULT: &str = "From settings";
 pub const AGENT_TASK_TARGET_LABEL: &str = "Review target";
 pub const AGENT_TASK_TARGET_BRANCH: &str = "Local branch";
 pub const AGENT_TASK_TARGET_RANGE: &str = "Commit range";

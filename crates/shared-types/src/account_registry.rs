@@ -116,6 +116,7 @@ impl std::fmt::Display for AccountId {
 pub enum AccountToolKind {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -218,7 +219,13 @@ impl AccountProfile {
     pub fn validate(&self) -> Result<()> {
         validate_label(&self.label)?;
         self.credential.validate()?;
-        if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP {
+        let personal = self.tool == AccountToolKind::Antigravity;
+        if personal && self.credential != AccountCredentialReference::SubscriptionProfile {
+            return Err(Rejection::InvalidCredentialReference { field: FIELD_KEYCHAIN_HANDLE });
+        }
+        if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP
+            || (personal && self.concurrency_cap != DEFAULT_ACCOUNT_CONCURRENCY_CAP)
+        {
             return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP });
         }
         if self.created_at_unix_seconds <= 0

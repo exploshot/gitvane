@@ -500,7 +500,12 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
 
 async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {
     let author = run_with_services(
-        RunCommand::Author { run_id: Some(run.run_id.to_hex()), title: None, task: None },
+        RunCommand::Author {
+            run_id: Some(run.run_id.to_hex()),
+            title: None,
+            task: None,
+            antigravity_account: None,
+        },
         &fixture.local,
         Arc::clone(&fixture.store),
         &fixture.services,
@@ -712,7 +717,12 @@ async fn run_scoped_commands_refuse_another_repository_before_read_or_control() 
             offset: 0,
             max_bytes: ARTIFACT_CHUNK_BYTES + 1,
         },
-        RunCommand::Author { run_id: Some(run_id.to_hex()), title: None, task: None },
+        RunCommand::Author {
+            run_id: Some(run_id.to_hex()),
+            title: None,
+            task: None,
+            antigravity_account: None,
+        },
         RunCommand::Publish { run_id: run_id.to_hex() },
         RunCommand::Session { run_id: run_id.to_hex() },
         RunCommand::Cancel { run_id: run_id.to_hex(), revision: queued.revision },

@@ -34,6 +34,7 @@ const CODEX_AUTH_HOST: &str = "auth.openai.com";
 const CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const NIX_CACHE_HOST: &str = "cache.nixos.org";
+const ANTIGRAVITY_TUNNEL_URL: &str = "https://oauth2.googleapis.com/";
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
 const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
 
@@ -373,6 +374,50 @@ async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
     let (mut broad_proxy, broad_nonce) =
         EgressProxy::new(broad_id.clone(), broad_policy).expect("proxy");
     assert_denied(broad_proxy.authorize(&broad_id, &broad_nonce, &wrong_method, &resolver));
+}
+
+#[test]
+fn antigravity_tunnel_opens_only_for_its_account_and_the_pinned_hosts() {
+    let registry = AccountRegistry::new(
+        vec![
+            model_account(MODEL_ACCOUNT_ID, AccountToolKind::Antigravity, true),
+            model_account(DISABLED_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
+        ],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("registry");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let request = |url: &str, method| EgressRequest {
+        url: url.to_owned(),
+        method,
+        account_id: String::new(),
+        headers: Vec::new(),
+    };
+    let proxy = |account: &str| {
+        let account = AccountId::try_from(account.to_owned()).expect("account");
+        let (policy, _) =
+            ProfileCredentials::from_configuration(&[], &registry, Some(&account)).expect("policy");
+        EgressProxy::new(session('a'), policy).expect("proxy")
+    };
+    let id = session('a');
+    let (mut tunnel, nonce) = proxy(MODEL_ACCOUNT_ID);
+    let open = request(ANTIGRAVITY_TUNNEL_URL, EgressMethod::Connect);
+    tunnel.authorize(&id, &nonce, &open, &resolver).expect("pinned host");
+    for (url, method) in [
+        (ANTIGRAVITY_TUNNEL_URL, EgressMethod::Get),
+        ("https://oauth2.googleapis.com:8443/", EgressMethod::Connect),
+        ("https://storage.googleapis.com/", EgressMethod::Connect),
+        ("https://oauth2.googleapis.com.example.test/", EgressMethod::Connect),
+        ("https://8.8.8.8/", EgressMethod::Connect),
+        ("https://registry.npmjs.org/", EgressMethod::Connect),
+    ] {
+        assert_denied(tunnel.authorize(&id, &nonce, &request(url, method), &resolver));
+    }
+    let private = FakeResolver::new(&[PRIVATE_REBIND_ADDRESS]);
+    assert_denied(tunnel.authorize(&id, &nonce, &open, &private));
+    let (mut other, other_nonce) = proxy(DISABLED_ACCOUNT_ID);
+    assert_denied(other.authorize(&id, &other_nonce, &open, &resolver));
 }
 
 #[tokio::test]

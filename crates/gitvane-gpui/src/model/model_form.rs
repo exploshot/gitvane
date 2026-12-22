@@ -20,6 +20,7 @@ pub enum ModelFormAction {
 pub enum ModelField {
     Label,
     Credential,
+    Code,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,7 @@ impl ModelField {
     pub fn label(self, lane: ModelLane) -> &'static str {
         match (self, lane) {
             (Self::Label, _) => copy::MODEL_FIELD_LABEL,
+            (Self::Code, _) => copy::MODEL_ANTIGRAVITY_CODE,
             (Self::Credential, ModelLane::ApiKey) => copy::MODEL_FIELD_KEYCHAIN,
             (Self::Credential, ModelLane::Local) => copy::MODEL_FIELD_ENDPOINT,
         }
@@ -62,6 +64,7 @@ impl ModelField {
     pub fn placeholder(self, lane: ModelLane) -> &'static str {
         match (self, lane) {
             (Self::Label, _) => copy::MODEL_FIELD_LABEL_PLACEHOLDER,
+            (Self::Code, _) => copy::MODEL_ANTIGRAVITY_CODE,
             (Self::Credential, ModelLane::ApiKey) => copy::MODEL_FIELD_KEYCHAIN_PLACEHOLDER,
             (Self::Credential, ModelLane::Local) => copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER,
         }
@@ -81,6 +84,9 @@ enum Mode {
         account: String,
         label: String,
         revision: String,
+    },
+    Code {
+        account: String,
     },
 }
 
@@ -112,8 +118,16 @@ impl ModelForm {
         self.mode != Mode::Closed
     }
 
-    pub fn renaming(&self) -> bool {
-        matches!(self.mode, Mode::Rename { .. })
+    pub fn account_field(&self) -> Option<(ModelField, &'static str)> {
+        match self.mode {
+            Mode::Rename { .. } => Some((ModelField::Label, copy::MODEL_RENAME_SUBMIT)),
+            Mode::Code { .. } => Some((ModelField::Code, copy::MODEL_ANTIGRAVITY_SEND_CODE)),
+            _ => None,
+        }
+    }
+
+    pub fn entering_code(&self) -> bool {
+        matches!(self.mode, Mode::Code { .. })
     }
 
     pub fn removing(&self) -> Option<&str> {
@@ -124,7 +138,7 @@ impl ModelForm {
     }
 
     pub fn account_scoped(&self) -> bool {
-        matches!(self.mode, Mode::Rename { .. } | Mode::Remove { .. })
+        matches!(self.mode, Mode::Rename { .. } | Mode::Remove { .. } | Mode::Code { .. })
     }
 
     pub fn toggle(&mut self) {
@@ -136,6 +150,10 @@ impl ModelForm {
 
     pub fn open_rename(&mut self, account: String, label: String, revision: String) {
         *self = Self { mode: Mode::Rename { account, revision }, label, ..Self::default() };
+    }
+
+    pub fn open_code(&mut self, account: String) {
+        *self = Self { mode: Mode::Code { account }, ..Self::default() };
     }
 
     pub fn open_remove(&mut self, account: String, label: String, revision: String) {
@@ -176,7 +194,7 @@ impl ModelForm {
     pub fn cycle_tool(&mut self) {
         self.tool = match self.tool {
             AccountToolKind::Codex => AccountToolKind::ClaudeCode,
-            AccountToolKind::ClaudeCode => AccountToolKind::Codex,
+            AccountToolKind::ClaudeCode | AccountToolKind::Antigravity => AccountToolKind::Codex,
         };
     }
 
@@ -192,6 +210,7 @@ impl ModelForm {
         match self.mode {
             Mode::Add => &[ModelField::Label, ModelField::Credential],
             Mode::Rename { .. } => &[ModelField::Label],
+            Mode::Code { .. } => &[ModelField::Code],
             Mode::Closed | Mode::Remove { .. } => &[],
         }
     }
@@ -199,14 +218,14 @@ impl ModelForm {
     pub fn text(&self, field: ModelField) -> &str {
         match field {
             ModelField::Label => &self.label,
-            ModelField::Credential => &self.credential,
+            ModelField::Credential | ModelField::Code => &self.credential,
         }
     }
 
     pub fn set_text(&mut self, field: ModelField, text: String) {
         match field {
             ModelField::Label => self.label = text,
-            ModelField::Credential => self.credential = text,
+            ModelField::Credential | ModelField::Code => self.credential = text,
         }
     }
 
@@ -217,13 +236,22 @@ impl ModelForm {
                 revision: revision.clone(),
             });
         }
+        if let Mode::Code { account } = &self.mode {
+            return match self.credential.trim() {
+                "" => Err(ModelFormRefusal::Incomplete(ModelField::Code, self.lane)),
+                code => Ok(ManagedCommand::SubmitModelCode {
+                    account: account.clone(),
+                    code: code.to_owned(),
+                }),
+            };
+        }
         let label = self.label.trim();
         if label.is_empty() {
             return Err(ModelFormRefusal::Incomplete(ModelField::Label, self.lane));
         }
         let credential = self.credential.trim();
         match &self.mode {
-            Mode::Closed | Mode::Remove { .. } => {
+            Mode::Closed | Mode::Remove { .. } | Mode::Code { .. } => {
                 Err(ModelFormRefusal::Incomplete(ModelField::Label, self.lane))
             }
             Mode::Rename { account, revision } => Ok(ManagedCommand::RenameModel {

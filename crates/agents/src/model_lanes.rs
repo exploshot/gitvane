@@ -14,8 +14,9 @@ use url::Url;
 use crate::cli_driver::{CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY};
 use crate::microvm::session::{CLAUDE_GUEST_PROFILE, CODEX_GUEST_PROFILE};
 use crate::{
-    AccountLeaseGuard, AccountPool, AgentCliDriver, AgentLaunchRequest, ClaudeCodeDriver,
-    CodexDriver, CodexLocalProvider, GuestCommandSpec, PoolAdmission, PoolPackage,
+    AccountLeaseGuard, AccountPool, AgentCliDriver, AgentLaunchRequest, AntigravityDriver,
+    ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec, PoolAdmission,
+    PoolPackage,
 };
 
 const API_VERSION: &str = "v1";
@@ -174,6 +175,7 @@ impl ModelLaneAdapter for SubscriptionLane {
         match profile.tool {
             AccountToolKind::ClaudeCode => "anthropic",
             AccountToolKind::Codex => "openai",
+            AccountToolKind::Antigravity => "google",
         }
     }
 
@@ -181,6 +183,7 @@ impl ModelLaneAdapter for SubscriptionLane {
         match profile.tool {
             AccountToolKind::ClaudeCode => crate::CLAUDE_CODE_CLI_VERSION,
             AccountToolKind::Codex => crate::CODEX_CLI_VERSION,
+            AccountToolKind::Antigravity => crate::ANTIGRAVITY_CLI_VERSION,
         }
     }
 
@@ -198,6 +201,9 @@ impl ModelLaneAdapter for SubscriptionLane {
         if !self.supports(&profile.credential) || !profile.enabled {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
         }
+        if profile.tool == AccountToolKind::Antigravity {
+            return injected_subscription_launch(profile.tool, model, request, &profile.id);
+        }
         let directory = checked_profile_directory(profile_root, profile)?;
         let directory =
             directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
@@ -214,6 +220,7 @@ pub fn injected_subscription_launch(
     let directory = match tool {
         AccountToolKind::ClaudeCode => CLAUDE_GUEST_PROFILE,
         AccountToolKind::Codex => CODEX_GUEST_PROFILE,
+        AccountToolKind::Antigravity => "",
     };
     subscription_launch(tool, model, request, directory, account)
 }
@@ -225,16 +232,21 @@ fn subscription_launch(
     directory: &str,
     account: &AccountId,
 ) -> Result<LaneLaunch> {
-    let (key, driver): (&str, Box<dyn AgentCliDriver>) = match tool {
+    let (key, driver): (Option<&str>, Box<dyn AgentCliDriver>) = match tool {
         AccountToolKind::ClaudeCode => {
-            (CLAUDE_CONFIG_DIR_KEY, Box::new(ClaudeCodeDriver::new(model.clone())))
+            (Some(CLAUDE_CONFIG_DIR_KEY), Box::new(ClaudeCodeDriver::new(model.clone())))
         }
-        AccountToolKind::Codex => (CODEX_HOME_KEY, Box::new(CodexDriver::new(model.clone(), None))),
+        AccountToolKind::Codex => {
+            (Some(CODEX_HOME_KEY), Box::new(CodexDriver::new(model.clone(), None)))
+        }
+        AccountToolKind::Antigravity => (None, Box::new(AntigravityDriver::new(model.clone()))),
     };
-    let request = request.with_environment(vec![
-        (key.to_owned(), directory.to_owned()),
-        (GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned()),
-    ])?;
+    let environment = key
+        .map(|key| (key.to_owned(), directory.to_owned()))
+        .into_iter()
+        .chain([(GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned())])
+        .collect();
+    let request = request.with_environment(environment)?;
     Ok(LaneLaunch::Subscription(driver.guest_launch(&request)?))
 }
 
@@ -282,6 +294,7 @@ impl ApiKeyLane {
             match profile.tool {
                 AccountToolKind::ClaudeCode => ModelVendor::Anthropic,
                 AccountToolKind::Codex => ModelVendor::OpenAi,
+                AccountToolKind::Antigravity => ModelVendor::Other,
             }
         } else {
             self.vendor

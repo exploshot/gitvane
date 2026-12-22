@@ -500,6 +500,7 @@ enum SettingsKey {
     AgentsMaxConcurrentAgents,
     AgentsCodexModel,
     AgentsClaudeCodeModel,
+    AgentsAntigravityModel,
     SandboxingIsolationBackend,
     SandboxingNetworkPolicy,
     SandboxingCpuCount,
@@ -557,6 +558,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.agents.maxConcurrentAgents", SettingsKey::AgentsMaxConcurrentAgents),
     ("app.agents.codexModel", SettingsKey::AgentsCodexModel),
     ("app.agents.claudeCodeModel", SettingsKey::AgentsClaudeCodeModel),
+    ("app.agents.antigravityModel", SettingsKey::AgentsAntigravityModel),
     ("app.sandboxing.isolationBackend", SettingsKey::SandboxingIsolationBackend),
     ("app.sandboxing.networkPolicy", SettingsKey::SandboxingNetworkPolicy),
     ("app.sandboxing.cpuCount", SettingsKey::SandboxingCpuCount),
@@ -693,6 +695,7 @@ impl SettingsKey {
             }
             Self::AgentsCodexModel => setting_value(&settings.app.agents.codex_model),
             Self::AgentsClaudeCodeModel => setting_value(&settings.app.agents.claude_code_model),
+            Self::AgentsAntigravityModel => setting_value(&settings.app.agents.antigravity_model),
             Self::SandboxingIsolationBackend => {
                 setting_value(&settings.app.sandboxing.isolation_backend)
             }
@@ -961,6 +964,7 @@ impl SettingsKey {
             }
             Self::AgentsCodexModel => settings.app.agents.codex_model = model()?,
             Self::AgentsClaudeCodeModel => settings.app.agents.claude_code_model = model()?,
+            Self::AgentsAntigravityModel => settings.app.agents.antigravity_model = model()?,
             Self::SandboxingIsolationBackend => {
                 settings.app.sandboxing.isolation_backend =
                     serde_json::from_value(string()).map_err(|_| invalid())?

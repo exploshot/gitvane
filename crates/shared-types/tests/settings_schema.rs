@@ -53,6 +53,21 @@ fn every_choice_option_deserializes_into_its_field_and_other_strings_do_not() {
 }
 
 #[test]
+fn settings_stored_before_antigravity_load_and_no_role_defaults_to_it() {
+    let mut stored = serde_json::to_value(AppSettings::default()).expect("serialize defaults");
+    assert!(stored["agents"].get("antigravityModel").is_none());
+    let settings: AppSettings = serde_json::from_value(stored.clone()).expect("stored settings");
+    assert_eq!(settings.agents.antigravity_model, None);
+    for role in ["reviewerCli", "featureCli", "conflictCli"] {
+        let previous = stored["agents"][role].take();
+        stored["agents"][role] = Value::String("antigravity".to_owned());
+        let chosen: AppSettings = serde_json::from_value(stored.clone()).expect("known agent");
+        assert!(chosen.validated().is_err(), "{role}");
+        stored["agents"][role] = previous;
+    }
+}
+
+#[test]
 fn no_descriptor_key_names_a_secret() {
     assert!(!SETTING_DESCRIPTORS.is_empty());
     assert!(SETTING_DESCRIPTORS.iter().all(|descriptor| {

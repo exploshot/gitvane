@@ -361,7 +361,10 @@ fn literal_credential_key(value: &str) -> bool {
 }
 
 pub fn is_cli_session_key(value: &str) -> bool {
-    matches!(normalized_credential_name(value).as_str(), "SESSIONID" | "THREADID")
+    matches!(
+        normalized_credential_name(value).as_str(),
+        "SESSIONID" | "THREADID" | "CONVERSATIONID"
+    )
 }
 
 pub(crate) fn is_credential_flag(value: &str) -> bool {

@@ -1,4 +1,4 @@
-use crate::agent_author::{AuthorArtifact, AuthorPublishOutcome, author_run_request};
+use crate::agent_author::{AuthorArtifact, AuthorPublishOutcome, RunBrief, author_run_request};
 use crate::agent_run_credential::InjectedCredential;
 use crate::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, OwnershipField, OwnershipFieldResult, OwnershipPage,
@@ -8,6 +8,7 @@ use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentRunDetail, AgentRunLog, AgentRunLogCursor,
 };
@@ -34,6 +35,8 @@ pub enum AgentRunOperation {
         head: String,
         title: String,
         instructions: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        antigravity_account: Option<AccountId>,
     },
     Show {
         run_id: AgentRunId,
@@ -263,13 +266,16 @@ pub async fn execute(
                 .await
                 .map(AgentRunResult::Run)
         }
-        AgentRunOperation::StartAuthor { head, title, instructions } => {
+        AgentRunOperation::StartAuthor { head, title, instructions, antigravity_account } => {
             let request = author_run_request(
                 services,
                 &repository_path(admission)?,
                 &head,
-                &title,
-                &instructions,
+                RunBrief {
+                    title: &title,
+                    instructions: &instructions,
+                    antigravity_account: antigravity_account.as_ref(),
+                },
             )?;
             services.submit_external_admitted(request).await.map(AgentRunResult::Run)
         }

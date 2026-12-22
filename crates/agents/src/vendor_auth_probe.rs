@@ -83,10 +83,11 @@ fn open_directory(path: &Path) -> Result<File> {
     Ok(directory)
 }
 
-fn credential_name(tool: AccountToolKind) -> &'static OsStr {
+fn credential_name(tool: AccountToolKind) -> Result<&'static OsStr> {
     match tool {
-        AccountToolKind::Codex => OsStr::new(CODEX_CREDENTIAL_FILE),
-        AccountToolKind::ClaudeCode => OsStr::new(CLAUDE_CREDENTIAL_FILE),
+        AccountToolKind::Codex => Ok(OsStr::new(CODEX_CREDENTIAL_FILE)),
+        AccountToolKind::ClaudeCode => Ok(OsStr::new(CLAUDE_CREDENTIAL_FILE)),
+        AccountToolKind::Antigravity => Err(unavailable()),
     }
 }
 
@@ -811,7 +812,7 @@ fn publish_codex_credential<Lock>(
     hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
 ) -> Result<CredentialPublication> {
     validate_credential(bytes)?;
-    let credential = credential_name(AccountToolKind::Codex);
+    let credential = credential_name(AccountToolKind::Codex)?;
     let (source, source_bytes) =
         read_credential_snapshot(directory, credential)?.ok_or_else(unavailable)?;
     let previous = read_managed_snapshot(directory)?;
@@ -903,7 +904,8 @@ pub fn codex_login_stamp(profile_root: &Path, profile: &Path) -> Result<Option<C
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    let Some((_, bytes)) = read_file_snapshot(&directory, credential_name(AccountToolKind::Codex))?
+    let Some((_, bytes)) =
+        read_file_snapshot(&directory, credential_name(AccountToolKind::Codex)?)?
     else {
         return Ok(None);
     };
@@ -923,12 +925,11 @@ pub fn read_selected_cli_credential(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    match tool {
-        AccountToolKind::Codex => effective_credential(&directory, credential_name(tool)),
-        AccountToolKind::ClaudeCode => {
-            read_credential_in_directory(&directory, credential_name(tool))?.ok_or_else(unavailable)
-        }
+    let name = credential_name(tool)?;
+    if tool == AccountToolKind::Codex {
+        return effective_credential(&directory, name);
     }
+    read_credential_in_directory(&directory, name)?.ok_or_else(unavailable)
 }
 
 pub struct VendorSignIn {
@@ -1038,12 +1039,13 @@ pub fn vendor_sign_in(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    let Some(credential) = read_credential_in_directory(&directory, credential_name(tool))? else {
+    let Some(credential) = read_credential_in_directory(&directory, credential_name(tool)?)? else {
         return Ok(VendorSignIn { signed_in: false, email: LoginEmail::Absent });
     };
     let email = classify(match tool {
         AccountToolKind::Codex => codex_email(&credential),
         AccountToolKind::ClaudeCode => claude_email(&directory),
+        AccountToolKind::Antigravity => return Err(unavailable()),
     });
     Ok(VendorSignIn { signed_in: true, email })
 }

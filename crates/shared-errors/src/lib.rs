@@ -50,10 +50,10 @@ pub use agent_tooling::{
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure, HostFailureCause,
-    HostFailureSource, HostFileType, HostMetadata, HostOperation, HostPredicate,
-    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue,
-    VzErrorDomain, VzOperation,
+    AntigravityDownloadFailure, GuestBootEvent, GuestBootStage, GuestFetchFailure,
+    GuestImageProbeFailure, HostFailureCause, HostFailureSource, HostFileType, HostMetadata,
+    HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
+    MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;

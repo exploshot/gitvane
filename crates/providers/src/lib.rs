@@ -2,6 +2,7 @@ pub mod guest_layers;
 use std::net::IpAddr;
 
 pub mod advisory;
+pub mod antigravity;
 pub mod avatar;
 pub mod companion_iroh;
 pub mod contract;

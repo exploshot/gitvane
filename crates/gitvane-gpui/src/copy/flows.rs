@@ -1,4 +1,6 @@
-use workspace_runtime::flows::{FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX};
+use workspace_runtime::flows::{
+    FLOW_AGENT_ANTIGRAVITY, FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX,
+};
 
 use super::SPACED_ARROW;
 
@@ -249,6 +251,7 @@ pub fn flow_agent_label(value: &str) -> &str {
         FLOW_AGENT_AUTOMATIC => "Automatic",
         FLOW_AGENT_CODEX => "Codex",
         FLOW_AGENT_CLAUDE => "Claude Code",
+        FLOW_AGENT_ANTIGRAVITY => "Antigravity",
         model => model,
     }
 }

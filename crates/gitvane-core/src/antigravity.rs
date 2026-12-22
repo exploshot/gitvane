@@ -1,0 +1,308 @@
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use agents::microvm::backend::{
+    ANTIGRAVITY_ACCOUNT_DISK_BYTES, ANTIGRAVITY_PROGRAM_DISK_NAME, AntigravityDisks, GuestLayerDisk,
+};
+use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
+pub use providers::antigravity::ANTIGRAVITY_TERMS_URL;
+use providers::antigravity::antigravity_pin;
+use serde::Serialize;
+use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::microvm::{GuestExit, SessionEvent};
+use store::SqlStore;
+use store::antigravity::{AntigravityAccountDisk, antigravity_program, antigravity_signed_in};
+use tokio::sync::{mpsc, watch};
+use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle};
+use workspace_runtime::guest_layers::{
+    ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, pinned_artifact, verified_layer_disk,
+};
+
+use crate::agent_run_egress::ProviderSessionGateway;
+use crate::agent_run_setup::discover_packaged_resource_directory;
+
+const PROGRAM: &str = "/bin/agy";
+const LOGIN_ARGUMENTS: [&str; 2] = ["login", "--no-browser"];
+const STATUS_ARGUMENTS: [&str; 2] = ["login", "--status"];
+const SUCCESS_CODE: i32 = 0;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(60);
+const TASK_GRACE: Duration = Duration::from_secs(5);
+const TASK_OUTPUT_UPDATES: usize = 256;
+const OUTPUT_LIMIT: usize = 65_536;
+const CODE_LIMIT: usize = 4_096;
+const SIGN_IN_ORIGIN: &str = "https://accounts.google.com/";
+const SIGN_IN_HOST: &str = "accounts.google.com";
+const SIGN_IN_CODE_INVALID: &str = "paste the code that Google shows after you sign in";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AntigravityAvailability {
+    Ready,
+    DownloadRequired,
+    GuestImageOutdated,
+}
+
+pub fn availability(data_dir: &Path) -> Result<AntigravityAvailability> {
+    let architecture = host_architecture()?;
+    match pinned_artifact(architecture, ANTIGRAVITY_LAYER_NAME) {
+        Ok(_) => {}
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestImageOutdated, .. }) => {
+            return Ok(AntigravityAvailability::GuestImageOutdated);
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(match antigravity_program(data_dir, antigravity_pin(architecture).version)? {
+        Some(_) => AntigravityAvailability::Ready,
+        None => AntigravityAvailability::DownloadRequired,
+    })
+}
+
+pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
+    let reason = match availability(data_dir)? {
+        AntigravityAvailability::Ready => return Ok(()),
+        AntigravityAvailability::DownloadRequired => MicroVmRefusal::AntigravityProgramMissing,
+        AntigravityAvailability::GuestImageOutdated => MicroVmRefusal::GuestImageOutdated,
+    };
+    Err(refused(reason))
+}
+
+pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
+    let fetcher = crate::guest_layers::fetcher(store)?;
+    fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await?;
+    fetcher.download_antigravity(data_dir, antigravity_pin(host_architecture()?)).await
+}
+
+pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AntigravityDisks> {
+    let (data_dir, profile) = (data_dir.to_path_buf(), profile.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        if !antigravity_signed_in(&profile)? {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable });
+        }
+        let disk =
+            Arc::new(AntigravityAccountDisk::lease(&profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?);
+        account_disks(&data_dir, &disk)
+    })
+    .await
+    .map_err(|_| Error::ModelProviderLoginFailed)?
+}
+
+fn account_disks(
+    data_dir: &Path,
+    account: &Arc<AntigravityAccountDisk>,
+) -> Result<AntigravityDisks> {
+    let version = antigravity_pin(host_architecture()?).version;
+    let program = antigravity_program(data_dir, version)?
+        .ok_or_else(|| refused(MicroVmRefusal::AntigravityProgramMissing))?;
+    Ok(AntigravityDisks {
+        program: GuestLayerDisk::new(
+            ANTIGRAVITY_PROGRAM_DISK_NAME.to_owned(),
+            program.path,
+            program.sha256,
+            program.bytes,
+        ),
+        account: account.path().to_path_buf(),
+        lease: Arc::<AntigravityAccountDisk>::clone(account),
+    })
+}
+
+pub(crate) fn delete_account_disk(profile: &Path) -> Result<()> {
+    if !profile.exists() {
+        return Ok(());
+    }
+    AntigravityAccountDisk::lease(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?.delete()
+}
+
+pub async fn sign_out(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    account: &AccountId,
+) -> Result<()> {
+    let profile_root = profile_root.to_path_buf();
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || {
+        let (registry, _) = store.load_configured_account_registry_revision()?;
+        let profile = registry
+            .accounts()
+            .iter()
+            .find(|profile| profile.id == account && profile.tool == AccountToolKind::Antigravity)
+            .ok_or(Error::ModelProviderLoginFailed)?;
+        delete_account_disk(&profile_root.join(profile.directory_name()))
+    })
+    .await
+    .map_err(|_| Error::ModelProviderLoginFailed)?
+}
+
+pub(crate) fn checked_code(code: &str) -> Result<String> {
+    let code = code.trim();
+    if code.is_empty()
+        || code.len() > CODE_LIMIT
+        || !code.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return Err(Error::Validation { reason: SIGN_IN_CODE_INVALID.to_owned() });
+    }
+    Ok(format!("{code}\n"))
+}
+
+pub fn sign_in_url(output: &str) -> Option<String> {
+    let link = &output[output.find(SIGN_IN_ORIGIN)?..];
+    let end = link.find(|character: char| {
+        !character.is_ascii_graphic() || matches!(character, '"' | '\'' | '<' | '>')
+    })?;
+    let url = url::Url::parse(&link[..end]).ok()?;
+    (url.host_str() == Some(SIGN_IN_HOST) && url.username().is_empty() && url.port().is_none())
+        .then(|| url.into())
+}
+
+pub(crate) struct SignInControls {
+    pub codes: mpsc::Receiver<String>,
+    pub cancel: watch::Receiver<bool>,
+}
+
+pub(crate) struct SignIn {
+    store: Arc<SqlStore>,
+    data_dir: PathBuf,
+    account: AccountId,
+    launcher: GuestLayerDisk,
+    disk: Arc<AntigravityAccountDisk>,
+}
+
+impl SignIn {
+    pub(crate) async fn prepare(
+        store: Arc<SqlStore>,
+        data_dir: &Path,
+        profile: &Path,
+        account: AccountId,
+    ) -> Result<Self> {
+        let fetcher = crate::guest_layers::fetcher(Arc::clone(&store))?;
+        fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await?;
+        let launcher = verified_layer_disk(data_dir, ANTIGRAVITY_LAYER_NAME).await?;
+        let disk = AntigravityAccountDisk::lease(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?;
+        Ok(Self {
+            store,
+            data_dir: data_dir.to_path_buf(),
+            account,
+            launcher,
+            disk: Arc::new(disk),
+        })
+    }
+
+    pub(crate) async fn run(
+        &self,
+        controls: SignInControls,
+        announce: impl Fn(String) -> Result<()>,
+    ) -> Result<bool> {
+        let mut session = self.open().await?;
+        let login = log_in(&mut session, controls, announce).await;
+        session.finish(matches!(login, Ok(true))).await?;
+        if !login? {
+            return Ok(false);
+        }
+        let session = self.open().await?;
+        let status = check_status(&session).await;
+        session.finish(status.is_ok()).await?;
+        if status? {
+            self.disk.record_sign_in()?;
+            Ok(true)
+        } else {
+            self.disk.clear_sign_in()?;
+            Err(Error::ModelProviderLoginFailed)
+        }
+    }
+
+    async fn open(&self) -> Result<AccountSession> {
+        let resources = discover_packaged_resource_directory()?
+            .ok_or_else(|| refused(MicroVmRefusal::MissingGuestImage))?;
+        let disks = account_disks(&self.data_dir, &self.disk)?;
+        let data_dir = self.data_dir.clone();
+        let bundle = tokio::task::spawn_blocking(move || {
+            MicroVmBundle::locate_for_user_layer_build(&resources, &data_dir)
+        })
+        .await
+        .map_err(|_| Error::ModelProviderLoginFailed)??;
+        bundle
+            .open_account_session(
+                Arc::clone(&self.store),
+                Arc::new(ProviderSessionGateway::configured(Arc::clone(&self.store))),
+                self.account.clone(),
+                self.launcher.clone(),
+                disks,
+            )
+            .await
+    }
+}
+
+async fn log_in(
+    session: &mut AccountSession,
+    mut controls: SignInControls,
+    announce: impl Fn(String) -> Result<()>,
+) -> Result<bool> {
+    session.session.launch_guest_task(&task(LOGIN_ARGUMENTS, LOGIN_TIMEOUT)?).await?;
+    let mut output = String::new();
+    let mut announced = false;
+    loop {
+        tokio::select! {
+            event = session.events.recv() => match event {
+                Some(SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. }) => {
+                    let bytes = bytes.as_slice();
+                    let kept = bytes.len().min(OUTPUT_LIMIT.saturating_sub(output.len()));
+                    output.push_str(&String::from_utf8_lossy(&bytes[..kept]));
+                    if !announced && let Some(url) = sign_in_url(&output) {
+                        announce(url)?;
+                        announced = true;
+                    }
+                }
+                Some(SessionEvent::Exited { outcome, .. }) => {
+                    return match outcome {
+                        GuestExit::Code { code: SUCCESS_CODE } => Ok(true),
+                        _ => Err(Error::ModelProviderLoginFailed),
+                    };
+                }
+                Some(_) => {}
+                None => return Err(Error::ModelProviderLoginFailed),
+            },
+            Some(code) = controls.codes.recv() => {
+                session.session.write_stdin(code.as_bytes()).await?;
+            }
+            changed = controls.cancel.changed() => {
+                changed.map_err(|_| Error::ModelProviderLoginFailed)?;
+                if *controls.cancel.borrow() {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+}
+
+async fn check_status(session: &AccountSession) -> Result<bool> {
+    let result = session.session.run_guest_task(&task(STATUS_ARGUMENTS, STATUS_TIMEOUT)?).await?;
+    Ok(result.exit_code == SUCCESS_CODE)
+}
+
+fn task(arguments: [&str; 2], max_runtime: Duration) -> Result<GuestTask> {
+    let invalid = || refused(MicroVmRefusal::InvalidGuestProtocol);
+    let profile = WorkerProcessProfile::new(
+        PathBuf::from(PROGRAM),
+        arguments.map(OsString::from).to_vec(),
+        Vec::new(),
+    )
+    .map_err(|_| invalid())?;
+    GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime,
+            termination_grace: TASK_GRACE,
+            drain_deadline: TASK_GRACE,
+            output_updates: TASK_OUTPUT_UPDATES,
+        },
+    })
+    .map_err(|_| invalid())
+}
+
+fn refused(reason: MicroVmRefusal) -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason }
+}

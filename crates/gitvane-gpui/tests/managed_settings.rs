@@ -397,6 +397,7 @@ fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> Agent
     AgentSettingsStatus {
         codex_installed: codex,
         claude_code_installed: claude,
+        antigravity_installed: None,
         effective_backend: guest.then_some(IsolationClass::MicroVm),
         fallback_reason: None,
         mcp_endpoint_enabled: false,

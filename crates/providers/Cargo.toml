@@ -45,7 +45,7 @@ graphql_client = { workspace = true }
 futures-util = { workspace = true }
 tracing = { workspace = true }
 tokio-tungstenite = { workspace = true }
-tokio = { workspace = true, features = ["sync", "macros", "rt", "time", "process", "io-util"] }
+tokio = { workspace = true, features = ["net", "sync", "macros", "rt", "time", "process", "io-util"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))'.dependencies]
 dbus-secret-service = { workspace = true }

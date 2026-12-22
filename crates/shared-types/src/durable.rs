@@ -468,6 +468,7 @@ pub enum AgentCli {
     #[default]
     Codex,
     ClaudeCode,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -478,6 +479,8 @@ pub struct AgentsSettings {
     pub conflict_cli: AgentCli,
     pub codex_model: Option<crate::agent_tooling::ModelField>,
     pub claude_code_model: Option<crate::agent_tooling::ModelField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub antigravity_model: Option<crate::agent_tooling::ModelField>,
     pub max_concurrent_agents: u32,
 }
 
@@ -489,6 +492,7 @@ impl Default for AgentsSettings {
             conflict_cli: AgentCli::Codex,
             codex_model: None,
             claude_code_model: None,
+            antigravity_model: None,
             max_concurrent_agents: DEFAULT_CONCURRENT_AGENTS,
         }
     }
@@ -526,6 +530,8 @@ pub struct SandboxingSettings {
 pub struct AgentSettingsStatus {
     pub codex_installed: Option<bool>,
     pub claude_code_installed: Option<bool>,
+    #[serde(default)]
+    pub antigravity_installed: Option<bool>,
     pub effective_backend: Option<crate::agent_runtime::IsolationClass>,
     pub fallback_reason: Option<shared_errors::MicroVmRefusal>,
     pub mcp_endpoint_enabled: bool,
@@ -671,6 +677,7 @@ pub fn scratch_root_shape_valid(raw: &str) -> bool {
 
 const INVALID_SCRATCH_ROOT: &str = "micro VM scratch root must be a bounded absolute path";
 const INVALID_AGENT_LIMITS: &str = "agent settings exceed runtime limits";
+const ANTIGRAVITY_NEEDS_CHOICE: &str = "Antigravity runs only where you choose it for a run";
 const INVALID_WORKTREE_SETTINGS: &str = "invalid worktree settings";
 const WORKTREE_PARENT_PLACEHOLDERS: [&str; 2] = ["{repo}", "{branch}"];
 
@@ -736,6 +743,11 @@ impl AppSettings {
                 .contains(&self.sandboxing.output_bytes)
         {
             return Err(invalid(INVALID_AGENT_LIMITS.to_owned()));
+        }
+        if [self.agents.reviewer_cli, self.agents.feature_cli, self.agents.conflict_cli]
+            .contains(&AgentCli::Antigravity)
+        {
+            return Err(invalid(ANTIGRAVITY_NEEDS_CHOICE.to_owned()));
         }
         if self
             .sandboxing

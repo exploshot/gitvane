@@ -36,8 +36,9 @@ use store::{
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::cli_driver::{
-    ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, CODEX_STDIN_ARGUMENT,
-    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
+    ANTHROPIC_BASE_URL_KEY, ANTIGRAVITY_MCP_KEY, ANTIGRAVITY_PROGRAM, AgentCliDriver,
+    AgentLaunchRequest, CODEX_STDIN_ARGUMENT, ClaudeCodeDriver, CodexDriver,
+    GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
 };
 use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, launch_descriptor};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
@@ -55,8 +56,8 @@ use crate::{
 use shared_errors::{WorkerError, WorkerResult};
 
 use super::backend::{
-    BackendHandle, BackendSpec, BootTraceKind, DevicePlan, EGRESS_PORT, GuestArtifacts,
-    GuestLayerDisk, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
+    AntigravityDisks, BackendHandle, BackendSpec, BootTraceKind, DevicePlan, EGRESS_PORT,
+    GuestArtifacts, GuestLayerDisk, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
     MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, SHA256_BYTES, ShareBinding, VmStartTiming, VmStream,
 };
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
@@ -116,6 +117,7 @@ const EGRESS_UPLOAD_ACK_OVERLAP: usize = 2;
 const MAX_PENDING_EGRESS_UPLOADS: usize = MAX_PENDING_EGRESS_REQUESTS * EGRESS_UPLOAD_ACK_OVERLAP;
 const MAX_EGRESS_DUPLEX_CHUNK_BYTES: usize = 64 * 1024;
 const EGRESS_WEBSOCKET_STATUS: u16 = 101;
+const EGRESS_TUNNEL_STATUS: u16 = 200;
 const EGRESS_WEBSOCKET_ACCEPT_BYTES: usize = 28;
 const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_OPCODE_BYTES: usize = std::mem::size_of::<u8>();
@@ -132,10 +134,14 @@ const CONTROL_PROFILE_INSTALLED: &[u8] = b"oauth-installed:";
 const CONTROL_PROFILE_REVOKE: &[u8] = b"oauth-revoke:";
 const CONTROL_PROFILE_REVOKED: &[u8] = b"oauth-revoked:";
 const CODEX_PROGRAM: &str = "/bin/codex";
-const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_CLI: &str = "codex";
 const CLAUDE_CLI: &str = "claude";
-const CLAUDE_CLI_LAYER: &str = "claude-code";
+pub(crate) const ANTIGRAVITY_CLI: &str = "antigravity";
+const GUEST_CLIS: [(&str, &str, &str); 3] = [
+    (CODEX_CLI, CODEX_PROGRAM, CODEX_CLI),
+    (CLAUDE_CLI, "/bin/claude", "claude-code"),
+    (ANTIGRAVITY_CLI, ANTIGRAVITY_PROGRAM, ANTIGRAVITY_CLI),
+];
 const CODEX_HOME_KEY: &str = "CODEX_HOME";
 const CODEX_REFRESH_TOKEN_URL_KEY: &str = "CODEX_REFRESH_TOKEN_URL_OVERRIDE";
 const CODEX_REFRESH_GUEST_ROUTE: &str = "http://127.0.0.1:43175/codex-auth";

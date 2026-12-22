@@ -2,12 +2,12 @@ use agents::conflict_delivery::ConflictBundleFile;
 use agents::microvm::task_protocol::GuestTaskProtocol;
 use agents::{
     AccountLeaseGuard, AccountPool, AccountPoolClock, AgentCliDriver, AgentCliStream,
-    AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
-    CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver,
-    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, ModelAccount,
-    PoolAdmission, PoolPackage, PoolSwitchOutcome, agent_messages,
-    completed_session_from_cli_output, final_agent_reply, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, AntigravityDriver,
+    CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention,
+    CliRecordSequence, CodexDriver, GuestCommandSpec, MAX_CLI_STREAM_BYTES,
+    MAX_CLI_STREAM_EVENT_BYTES, ModelAccount, PoolAdmission, PoolPackage, PoolSwitchOutcome,
+    agent_messages, completed_session_from_cli_output, final_agent_reply,
+    reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -34,12 +34,14 @@ use std::time::{Duration, Instant};
 
 const CLAUDE_MODEL: &str = "claude-sonnet-5";
 const CODEX_MODEL: &str = "gpt-5.4";
+const ANTIGRAVITY_MODEL: &str = "gemini-3-pro";
 const UNAVAILABLE_MODEL: &str = "unavailable-model";
 const CLAUDE_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CODEX_SESSION: &str = "550e8400-e29b-41d4-a716-446655440001";
 const INSTRUCTIONS: &str = "Review the changes";
 const CLAUDE_FIXTURE: &str = include_str!("fixtures/claude_2_1_286.jsonl");
 const CODEX_FIXTURE: &str = include_str!("fixtures/codex_0_114_0.jsonl");
+const ANTIGRAVITY_FIXTURE: &str = include_str!("fixtures/antigravity_1_6_2.jsonl");
 const MISSING_TERMINAL_FIXTURE: &str =
     include_str!("fixtures/codex_0_114_0_missing_terminal.jsonl");
 const MALFORMED_FIXTURE: &str = include_str!("fixtures/claude_2_1_286_malformed.jsonl");
@@ -62,6 +64,8 @@ const CLAUDE_TERMINAL_RATE_LIMIT: &[u8] =
     b"{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
 const CODEX_TERMINAL_USAGE_LIMIT: &[u8] =
     b"{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
+const ANTIGRAVITY_TERMINAL_RATE_LIMIT: &[u8] =
+    b"{\"event\":\"result\",\"result\":{\"conversation_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"status\":\"ERROR\",\"response\":\"\",\"error\":{\"code\":\"rate_limit_exceeded\"}}}";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const STATED_RESET_MS: i64 = 20_000;
 
@@ -288,6 +292,33 @@ fn codex_fixture_maps_start_tool_and_terminal() -> Result<()> {
     assert!(matches!(&events[1], AgentStreamEvent::ToolUse { server, tool }
         if server.as_str() == "gitvane" && tool.as_str() == "repository_status"));
     assert_eq!(events[2], AgentStreamEvent::Completed { success: true });
+    Ok(())
+}
+
+#[tokio::test]
+async fn antigravity_records_map_to_events_and_usage_and_resume_keeps_the_conversation()
+-> Result<()> {
+    let driver = AntigravityDriver::new(model(ANTIGRAVITY_MODEL)?);
+    let recorded = events(&driver, ANTIGRAVITY_FIXTURE)?;
+    assert_eq!(recorded.len(), 3);
+    assert!(matches!(&recorded[0], AgentStreamEvent::Started { session_id, .. }
+        if session_id.as_str() == CLAUDE_SESSION));
+    assert!(matches!(&recorded[1], AgentStreamEvent::ToolUse { server, tool }
+        if server.as_str() == "gitvane" && tool.as_str() == "repository_status"));
+    assert_eq!(recorded[2], AgentStreamEvent::Completed { success: true });
+    assert_eq!(final_agent_reply(ANTIGRAVITY_FIXTURE)?, "Reviewed");
+    let usage = reported_usage_from_cli_output(
+        AccountToolKind::Antigravity,
+        ANTIGRAVITY_FIXTURE.as_bytes(),
+    )?
+    .expect("usage");
+    assert_eq!((usage.input_tokens, usage.output_tokens), (Some(120), Some(7)));
+    let session = CliSessionId::new(CLAUDE_SESSION.to_owned())?;
+    let resume = AgentResumeRequest::new(request(ANTIGRAVITY_MODEL)?);
+    let command = driver.resume_session(&session, &resume).await?;
+    assert_eq!(command.program, "/bin/agy");
+    assert_eq!(command.resume_session, Some(session));
+    assert!(!command.arguments.iter().any(|argument| argument.contains("dangerously")));
     Ok(())
 }
 
@@ -739,6 +770,7 @@ fn only_terminal_error_records_classify_a_limit_failure() -> Result<()> {
         (CLAUDE_RATE_LIMIT, None),
         (CLAUDE_TERMINAL_RATE_LIMIT, Some(LimitKind::Rate)),
         (CODEX_TERMINAL_USAGE_LIMIT, Some(LimitKind::Quota)),
+        (ANTIGRAVITY_TERMINAL_RATE_LIMIT, Some(LimitKind::Rate)),
     ];
     assert!(!cases.is_empty());
     for (record, expected) in cases {

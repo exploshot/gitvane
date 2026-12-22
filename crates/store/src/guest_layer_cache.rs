@@ -44,7 +44,8 @@ const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
 const TEMP_NAME_BYTES: usize = 16;
-const LAYER_NAMES: [&str; 5] = ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
+const LAYER_NAMES: [&str; 6] =
+    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder", "antigravity"];
 const USER_LAYER_PREFIX: &str = "user:";
 const MAX_USER_LAYERS: usize = 128;
 const ACTIVE_USER_LAYER_FILE: &str = "active-user-v1";

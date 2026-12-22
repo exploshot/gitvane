@@ -321,11 +321,13 @@ pub(super) async fn send_egress_response<P: EgressPeer>(
     };
     let (body, stream_length, upgrade_accept) = match body {
         GatewayEgressBody::WebSocket { accept, sender, receiver } => {
-            if status != EGRESS_WEBSOCKET_STATUS
-                || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
-                || !accept
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+            let tunnel = status == EGRESS_TUNNEL_STATUS && accept.is_empty();
+            if !tunnel
+                && (status != EGRESS_WEBSOCKET_STATUS
+                    || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
+                    || !accept
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte)))
             {
                 return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
             }

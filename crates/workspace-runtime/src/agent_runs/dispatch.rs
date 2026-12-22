@@ -1235,7 +1235,7 @@ impl RunServices {
             return Ok(None);
         }
         let role = match run_kind {
-            RunKind::LocalTask | RunKind::UserLayerBuild => {
+            RunKind::LocalTask | RunKind::UserLayerBuild | RunKind::AccountSignIn => {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
             }
             RunKind::Author => AgentRole::Author,

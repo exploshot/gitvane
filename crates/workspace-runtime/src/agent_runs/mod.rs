@@ -21,10 +21,10 @@ use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::{McpHostChannel, SelectedCliProfile};
 use agents::{
     ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentEnvironmentCommand,
-    AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
-    CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage,
-    PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream, validate_guest_run_input,
+    AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, AntigravityDriver,
+    ClaudeCodeDriver, CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission,
+    PoolPackage, PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, RunnerOutputStream, validate_guest_run_input,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,

@@ -736,6 +736,7 @@ impl AgentsView {
                     self.runs.set_mode(AgentsMode::Runs);
                     self.task = Some(AgentTaskDraft::default());
                     self.load_task_branches(cx);
+                    self.load_task_agents(cx);
                 }
             }
             AgentRunAction::EditTask(field, text) => {
@@ -752,6 +753,12 @@ impl AgentsView {
             AgentRunAction::PickTaskBranch(name) => {
                 self.update_task(|draft| draft.pick_branch(name))
             }
+            AgentRunAction::SetTaskAgentMenu(open) => {
+                self.update_task(|draft| draft.set_agent_menu(open))
+            }
+            AgentRunAction::PickTaskAgent(agent) => {
+                self.update_task(|draft| draft.pick_agent(agent))
+            }
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::OpenSetup => self.open_setup(cx),
             AgentRunAction::CloseTask => {
@@ -767,6 +774,7 @@ impl AgentsView {
         if !self.task_pending() {
             self.task.get_or_insert_with(AgentTaskDraft::default).set_base(base);
             self.load_task_branches(cx);
+            self.load_task_agents(cx);
         }
         cx.notify();
     }

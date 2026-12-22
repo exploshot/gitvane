@@ -40,7 +40,7 @@ fn chosen_agent(node: &FlowNode) -> Result<Option<(AgentCli, AgentRunInput)>> {
         return Ok(None);
     };
     let agent = FlowAgent::parse(value)?;
-    let FlowAgent::Chosen { cli, .. } = agent else {
+    let Some(cli) = agent.cli() else {
         return Ok(None);
     };
     let input = AgentRunInput::new(BoundedText::new(node.label.clone())?, Vec::new())?;
@@ -306,6 +306,25 @@ impl RunServices {
         let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
         crate::operational_settings::model_for_cli(&settings, cli)
             .ok_or_else(|| run_error(AgentRunError::ModelRequired))
+    }
+
+    pub(super) fn chosen_antigravity_account(&self, input: AgentRunInput) -> Result<AgentRunInput> {
+        if input.selected_cli() != Some(AgentCli::Antigravity) || input.account_pin().is_some() {
+            return Ok(input);
+        }
+        let registry = self.store.load_configured_account_registry()?;
+        let mut accounts = registry
+            .accounts()
+            .iter()
+            .filter(|account| account.enabled && account.tool == AccountToolKind::Antigravity);
+        match (accounts.next(), accounts.next()) {
+            (Some(account), None) => Ok(input.with_account_pin(account.id.clone())),
+            (None, _) => Err(run_error(AgentRunError::PoolNoAccounts)),
+            (Some(_), Some(_)) => Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::AccountChoiceRequired,
+            }),
+        }
     }
 
     pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {

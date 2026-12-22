@@ -22,6 +22,7 @@ use crate::model::{
 use crate::organisms::model_provider_form;
 use crate::runtime::RuntimeFuture;
 use crate::theme;
+use crate::views::open_external;
 
 struct LoginEnd {
     outcome: JobOutcome,
@@ -131,6 +132,14 @@ impl SettingsView {
             ManagedCommand::BeginRemoveModel { account, label, revision } => {
                 self.models.form.open_remove(account.clone(), label.clone(), revision.clone());
             }
+            ManagedCommand::OpenLink(url) => open_external(
+                Ok(Some(url.clone())),
+                copy::MODEL_LINK_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
+            ManagedCommand::BeginModelCode(account) => self.models.form.open_code(account.clone()),
             ManagedCommand::ConnectModel(tool) => self.begin_model_login(command, *tool, None, cx),
             ManagedCommand::SignInModel { account, tool } => {
                 self.begin_model_login(command, *tool, Some(account.clone()), cx)
@@ -232,7 +241,7 @@ impl SettingsView {
                 return LoginEnd::quiet(JobOutcome::Cancelled);
             };
             let ended = LoginEnd::of(&status);
-            let seen = Some((status.phase, status.terminal_fallback));
+            let seen = Some((status.phase, status.terminal_fallback, status.sign_in_url.is_some()));
             if ended.is_none() && shown != seen {
                 view.update(cx, |view, cx| view.reload_models(cx));
             }
@@ -263,6 +272,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.models.busy.end(claim);
+        if self.models.form.entering_code() {
+            self.models.form.close();
+        }
         self.finish_model_job(job, end.outcome, cx);
         match end.report {
             Some((summary, detail)) => self.report_model_login(summary, detail, cx),

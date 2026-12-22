@@ -547,6 +547,11 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Stream, id))?
     }
 
+    pub async fn launch_guest_task(&self, task: &GuestTask) -> Result<()> {
+        let request = task_protocol::encode_request(task)?;
+        self.launch_guest_request(request, GuestStdinMode::Interactive, None).await
+    }
+
     pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
         let request = task_protocol::encode_request(task)?;
         self.run_guest_task_request(

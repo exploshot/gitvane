@@ -12,11 +12,13 @@ use store::SqlStore;
 const ACCOUNT_POOL_INITIALIZATION_ATTEMPTS: usize = 8;
 const CLAUDE_MODEL_FAMILY: &str = "claude";
 const CODEX_MODEL_FAMILY: &str = "codex";
+const ANTIGRAVITY_MODEL_FAMILY: &str = "antigravity";
 
 pub fn tool_for_cli(cli: AgentCli) -> AccountToolKind {
     match cli {
         AgentCli::Codex => AccountToolKind::Codex,
         AgentCli::ClaudeCode => AccountToolKind::ClaudeCode,
+        AgentCli::Antigravity => AccountToolKind::Antigravity,
     }
 }
 
@@ -30,6 +32,7 @@ pub fn model_family(tool: AccountToolKind) -> &'static str {
     match tool {
         AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
         AccountToolKind::Codex => CODEX_MODEL_FAMILY,
+        AccountToolKind::Antigravity => ANTIGRAVITY_MODEL_FAMILY,
     }
 }
 

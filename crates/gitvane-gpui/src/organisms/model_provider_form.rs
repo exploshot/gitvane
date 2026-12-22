@@ -29,23 +29,27 @@ fn field_row(
         field.placeholder(form.lane()),
         edit_action(on_action, move |text| ModelFormAction::Edit(field, text)),
     )
-    .autofocus(field == ModelField::Label)
+    .autofocus(field != ModelField::Credential)
     .on_enter_action(on_action, ModelFormAction::Submit);
     layout::column(layout::COMPACT).child(section_title(label)).child(input)
 }
 
-fn rename_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
+fn account_form(
+    form: &ModelForm,
+    (field, submit): (ModelField, &'static str),
+    on_action: &ActionHandler<ModelFormAction>,
+) -> Div {
     div()
         .debug_selector(|| MODEL_FORM_ID.to_owned())
         .flex()
         .flex_col()
         .gap_3()
-        .child(field_row(form, ModelField::Label, on_action))
+        .child(field_row(form, field, on_action))
         .child(
             layout::row(layout::LOOSE)
                 .child(text_action(
                     MODEL_RENAME_SAVE_ID,
-                    copy::MODEL_RENAME_SUBMIT,
+                    submit,
                     press(action_click(on_action, ModelFormAction::Submit)),
                 ))
                 .child(text_action(
@@ -118,11 +122,11 @@ fn add_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div
 }
 
 pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
-    let body: Option<AnyElement> = match (form.is_open(), form.renaming(), form.removing()) {
-        (false, ..) => None,
-        (true, _, Some(label)) => Some(remove_confirmation(label, on_action).into_any_element()),
-        (true, true, None) => Some(rename_form(form, on_action).into_any_element()),
-        (true, false, None) => Some(add_form(form, on_action).into_any_element()),
+    let body: Option<AnyElement> = match (form.account_field(), form.removing()) {
+        _ if !form.is_open() => None,
+        (_, Some(label)) => Some(remove_confirmation(label, on_action).into_any_element()),
+        (Some(field), None) => Some(account_form(form, field, on_action).into_any_element()),
+        (None, None) => Some(add_form(form, on_action).into_any_element()),
     };
     let toggle = text_action(
         MODEL_ADD_TOGGLE_ID,

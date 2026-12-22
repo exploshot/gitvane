@@ -20,9 +20,10 @@ const PINS: &str = include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt"
 #[cfg(not(debug_assertions))]
 const PINS: &str = include_str!("guest_image_pins.txt");
 const ARCHITECTURES: [&str; 2] = guest_pin_records::ARCHITECTURES;
-const ARTIFACTS: [&str; 5] = guest_pin_records::ARTIFACTS;
+const ARTIFACTS: [&str; 6] = guest_pin_records::ARTIFACTS;
 pub const BASE_LAYER_NAME: &str = guest_pin_records::BASE_LAYER_NAME;
 pub const NIX_BUILDER_LAYER_NAME: &str = guest_pin_records::NIX_BUILDER_LAYER_NAME;
+pub const ANTIGRAVITY_LAYER_NAME: &str = guest_pin_records::ANTIGRAVITY_LAYER_NAME;
 pub const CODEX_LAYER_NAME: &str = guest_pin_records::CODEX_LAYER_NAME;
 pub const CLAUDE_CODE_LAYER_NAME: &str = guest_pin_records::CLAUDE_CODE_LAYER_NAME;
 pub const RUST_TOOLCHAIN_LAYER_NAME: &str = guest_pin_records::RUST_TOOLCHAIN_LAYER_NAME;
@@ -113,7 +114,7 @@ pub fn pinned_artifact(
         .find(|record| {
             record.architecture == architecture_name(architecture) && record.artifact == artifact
         })
-        .ok_or_else(unavailable)?;
+        .ok_or_else(|| missing_layer(artifact))?;
     #[cfg(debug_assertions)]
     if let Some(repository) = option_env!("GITVANE_DEV_GUEST_REPOSITORY") {
         return GuestArtifactPin::new_dev(
@@ -161,23 +162,8 @@ pub fn status_against_pin(
             match pinned_artifact(architecture, name) {
                 Ok(pin) => pin,
                 Err(Error::MicroVmRefused {
-                    reason: MicroVmRefusal::GuestLayerUnavailable,
-                    ..
-                }) if name == NIX_BUILDER_LAYER_NAME => {
-                    statuses.push(GuestLayerStatus {
-                        name: name.to_owned(),
-                        installed: false,
-                        corrupt: false,
-                        fetching: false,
-                        sha256: None,
-                        bytes: None,
-                        version: None,
-                        shipped_bytes: None,
-                        installed_bytes: None,
-                        pinned_digest: String::new(),
-                    });
-                    continue;
-                }
+                    reason: MicroVmRefusal::GuestImageOutdated, ..
+                }) => continue,
                 Err(error) => return Err(error),
             }
         };
@@ -396,8 +382,11 @@ pub async fn fetch_with_pin_and_probe(
         if let Some(context) = context {
             context.report(BASE_FETCH_UNITS, Some(total))?;
         }
-        let layer =
-            base.layers().iter().find(|layer| layer.name() == name).ok_or_else(unavailable)?;
+        let layer = base
+            .layers()
+            .iter()
+            .find(|layer| layer.name() == name)
+            .ok_or_else(|| missing_layer(name))?;
         if verified_layer_off_runtime(data_dir, name, layer.sha256(), layer.shipped_bytes())
             .await?
             .is_none()
@@ -484,7 +473,9 @@ pub async fn fetch_with_pin_and_probe(
 }
 
 pub fn fetchable_names() -> impl Iterator<Item = &'static str> {
-    ARTIFACTS.into_iter().filter(|name| *name != NIX_BUILDER_LAYER_NAME)
+    ARTIFACTS
+        .into_iter()
+        .filter(|name| ![NIX_BUILDER_LAYER_NAME, ANTIGRAVITY_LAYER_NAME].contains(name))
 }
 
 pub async fn fetch_all(
@@ -514,8 +505,11 @@ fn verified_layer_disk_blocking(
     name: &str,
 ) -> Result<agents::microvm::backend::GuestLayerDisk> {
     let manifest = load_base(data_dir, host_architecture()?)?;
-    let layer =
-        manifest.layers().iter().find(|entry| entry.name() == name).ok_or_else(unavailable)?;
+    let layer = manifest
+        .layers()
+        .iter()
+        .find(|entry| entry.name() == name)
+        .ok_or_else(|| missing_layer(name))?;
     let cache = GuestLayerCache::new(data_dir)?;
     let lease = cache.lease_object(layer.sha256())?;
     let path = cache
@@ -646,6 +640,13 @@ fn invalid() -> Error {
 }
 fn unavailable() -> Error {
     refused(MicroVmRefusal::GuestLayerUnavailable)
+}
+fn missing_layer(name: &str) -> Error {
+    if name == ANTIGRAVITY_LAYER_NAME {
+        refused(MicroVmRefusal::GuestImageOutdated)
+    } else {
+        unavailable()
+    }
 }
 pub(crate) fn worker_failed() -> Error {
     Error::Validation { reason: BLOCKING_WORKER_FAILED.to_owned() }

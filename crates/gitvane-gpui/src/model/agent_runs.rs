@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
@@ -203,6 +204,7 @@ pub fn run_kind_label(kind: RunKind) -> &'static str {
         RunKind::Reviewer => copy::AGENT_RUN_KIND_REVIEWER,
         RunKind::Conflict => copy::AGENT_RUN_KIND_CONFLICT,
         RunKind::UserLayerBuild => copy::AGENT_RUN_KIND_USER_LAYER_BUILD,
+        RunKind::AccountSignIn => copy::AGENT_RUN_KIND_ACCOUNT_SIGN_IN,
     }
 }
 
@@ -481,6 +483,8 @@ pub enum AgentRunAction {
     ClearTaskBase,
     SetTaskBranchMenu(bool),
     PickTaskBranch(String),
+    SetTaskAgentMenu(bool),
+    PickTaskAgent(Option<AccountId>),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

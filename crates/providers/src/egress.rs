@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use sha1::{Digest, Sha1};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use reqwest::{
     Url,
@@ -48,6 +48,16 @@ const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
+const ANTIGRAVITY_HOSTS: [&str; 6] = [
+    "accounts.google.com",
+    "oauth2.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "aicode.googleapis.com",
+    "www.googleapis.com",
+];
+const TUNNEL_STATUS: u16 = 200;
+const TUNNEL_PATH: &str = "/";
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const CODEX_AUTH_HOST: &str = "auth.openai.com";
@@ -152,6 +162,15 @@ pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
 pub enum EgressMethod {
     Get,
     Post,
+    Connect,
+}
+
+pub fn model_host_methods(host: &str) -> Vec<EgressMethod> {
+    if ANTIGRAVITY_HOSTS.contains(&host) {
+        vec![EgressMethod::Connect]
+    } else {
+        vec![EgressMethod::Get, EgressMethod::Post]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,6 +315,9 @@ impl HttpTransport for PinnedHttpsTransport {
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         Box::pin(async move {
+            if request.method == EgressMethod::Connect {
+                return open_tunnel(destination).await;
+            }
             let timeouts = egress_timeout_contract()?;
             let websocket_key = websocket_request_key(request)?;
             let client = reqwest::Client::builder()
@@ -310,6 +332,7 @@ impl HttpTransport for PinnedHttpsTransport {
             let mut builder = match request.method {
                 EgressMethod::Get => client.get(&request.url),
                 EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
+                EgressMethod::Connect => return Err(refused()),
             };
             if request.method == EgressMethod::Post {
                 builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
@@ -426,11 +449,41 @@ pub async fn receive_upstream_websocket(
         .await
         .map_err(|_| refused())?
         .map_err(|_| refused())?;
+    let (sender, receiver) = relay_duplex(upgraded)?;
+    Ok(HttpResponse {
+        status: WEBSOCKET_STATUS,
+        location: None,
+        body: EgressBody::WebSocket { accept: expected_accept, sender, receiver },
+    })
+}
+
+async fn open_tunnel(destination: &PinnedDestination) -> Result<HttpResponse> {
+    let connection = tokio::time::timeout(
+        EGRESS_FIRST_REPLY_TIMEOUT,
+        tokio::net::TcpStream::connect(destination.address()),
+    )
+    .await
+    .map_err(|_| refused())?
+    .map_err(|_| refused())?;
+    let (sender, receiver) = relay_duplex(connection)?;
+    Ok(HttpResponse {
+        status: TUNNEL_STATUS,
+        location: None,
+        body: EgressBody::WebSocket { accept: String::new(), sender, receiver },
+    })
+}
+
+type DuplexChannels = (mpsc::Sender<Vec<u8>>, mpsc::Receiver<Result<Option<Vec<u8>>>>);
+
+fn relay_duplex<S>(connection: S) -> Result<DuplexChannels>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
     let (sender, mut input) = mpsc::channel::<Vec<u8>>(STREAM_CHANNEL_CAPACITY);
     let (output, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let timeout = Duration::from_secs(egress_timeout_contract()?.inter_chunk_seconds);
     tokio::spawn(async move {
-        let (mut read, mut write) = tokio::io::split(upgraded);
+        let (mut read, mut write) = tokio::io::split(connection);
         let download = async {
             let mut buffer = vec![0; STREAM_CHUNK_BYTES];
             let mut received = 0_usize;
@@ -472,11 +525,7 @@ pub async fn receive_upstream_websocket(
         };
         let _ = output.send(result).await;
     });
-    Ok(HttpResponse {
-        status: WEBSOCKET_STATUS,
-        location: None,
-        body: EgressBody::WebSocket { accept: expected_accept, sender, receiver },
-    })
+    Ok((sender, receiver))
 }
 
 async fn receive_upstream_response(
@@ -754,6 +803,7 @@ impl ProfileCredentials {
                 AccountCredentialReference::SubscriptionProfile => &MODEL_CHATGPT_WORKSPACE_HOSTS,
                 _ => &[MODEL_OPENAI_HOST],
             },
+            AccountToolKind::Antigravity => &ANTIGRAVITY_HOSTS,
         };
         let handle = match credential {
             AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
@@ -762,9 +812,7 @@ impl ProfileCredentials {
         };
         for host in hosts.iter().copied() {
             if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                policy
-                    .hosts
-                    .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
+                policy.hosts.push(AllowedHost::new(host, model_host_methods(host))?);
             }
             self.model_entries.push(ModelCredential {
                 host,
@@ -1073,7 +1121,7 @@ impl EgressService {
             return Err(refused());
         }
         if body.len() > MAX_REQUEST_BODY_BYTES
-            || (request.method == EgressMethod::Get && !body.is_empty())
+            || (request.method != EgressMethod::Post && !body.is_empty())
         {
             proxy.record(
                 &event_host(&request.url),
@@ -1111,7 +1159,9 @@ impl EgressService {
                 proxy.authorize_redirect(session, nonce, &request, &resolved)?
             };
             let url = Url::parse(&request.url).map_err(|_| refused())?;
-            let authorization =
+            let authorization = if request.method == EgressMethod::Connect {
+                None
+            } else {
                 match credentials.authorization(pinned.tls_host(), &request.account_id, &url) {
                     Ok(value) => value,
                     Err(_) => {
@@ -1121,7 +1171,8 @@ impl EgressService {
                         );
                         return Err(refused());
                     }
-                };
+                }
+            };
             let answers = match resolve_with_deadline(
                 resolver,
                 pinned.tls_host(),
@@ -1314,6 +1365,10 @@ impl EgressProxy {
             || url.password().is_some()
             || url.port().is_some()
             || url.fragment().is_some()
+            || (request.method == EgressMethod::Connect
+                && (url.path() != TUNNEL_PATH
+                    || url.query().is_some()
+                    || !request.headers.is_empty()))
         {
             return Err(EgressRefusal::InvalidRequest);
         }

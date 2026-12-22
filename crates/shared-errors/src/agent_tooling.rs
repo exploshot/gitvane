@@ -83,11 +83,14 @@ pub enum AgentStreamRecord {
     Assistant,
     User,
     Result,
+    AntigravityInit,
+    AntigravityStep,
+    AntigravityResult,
     Unclassified,
 }
 
 impl AgentStreamRecord {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::ThreadStarted,
         Self::TurnStarted,
         Self::TurnCompleted,
@@ -100,6 +103,9 @@ impl AgentStreamRecord {
         Self::Assistant,
         Self::User,
         Self::Result,
+        Self::AntigravityInit,
+        Self::AntigravityStep,
+        Self::AntigravityResult,
         Self::Unclassified,
     ];
 
@@ -117,6 +123,9 @@ impl AgentStreamRecord {
             "assistant" => Self::Assistant,
             "user" => Self::User,
             "result" => Self::Result,
+            "antigravity.init" => Self::AntigravityInit,
+            "antigravity.step_update" => Self::AntigravityStep,
+            "antigravity.result" => Self::AntigravityResult,
             _ => Self::Unclassified,
         }
     }
@@ -135,6 +144,9 @@ impl AgentStreamRecord {
             Self::Assistant => "assistant",
             Self::User => "user",
             Self::Result => "result",
+            Self::AntigravityInit => "antigravity.init",
+            Self::AntigravityStep => "antigravity.step_update",
+            Self::AntigravityResult => "antigravity.result",
             Self::Unclassified => "unclassified",
         }
     }
@@ -171,6 +183,17 @@ pub enum AgentStreamField {
     CacheReadInputTokens,
     CacheCreationInputTokens,
     TotalCostUsd,
+    Event,
+    Init,
+    StepUpdate,
+    Result,
+    ConversationId,
+    StepType,
+    State,
+    ToolName,
+    Status,
+    Response,
+    CacheReadTokens,
 }
 
 impl AgentStreamField {
@@ -198,6 +221,17 @@ impl AgentStreamField {
             Self::CacheReadInputTokens => "cache_read_input_tokens",
             Self::CacheCreationInputTokens => "cache_creation_input_tokens",
             Self::TotalCostUsd => "total_cost_usd",
+            Self::Event => "event",
+            Self::Init => "init",
+            Self::StepUpdate => "step_update",
+            Self::Result => "result",
+            Self::ConversationId => "conversation_id",
+            Self::StepType => "step_type",
+            Self::State => "state",
+            Self::ToolName => "tool_name",
+            Self::Status => "status",
+            Self::Response => "response",
+            Self::CacheReadTokens => "cache_read_tokens",
         }
     }
 }

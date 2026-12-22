@@ -142,6 +142,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ConflictCli => setting("Conflict CLI", "Agent CLI for conflict runs.", "Agent CLIs", ""),
         SettingId::CodexModel => setting("Codex model", "Model used by the Codex CLI.", "Models", ""),
         SettingId::ClaudeCodeModel => setting("Claude Code model", "Model used by the Claude Code CLI.", "Models", ""),
+        SettingId::AntigravityModel => setting("Antigravity model", "Model used by the Antigravity CLI.", "Models", "google gemini"),
         SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Agent runs executing at once.", "Limits", "parallel workers"),
         SettingId::IsolationBackend => setting("Isolation backend", "Sandbox that isolates agent runs.", "Isolation", ""),
         SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs.", "Isolation", ""),

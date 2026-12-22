@@ -285,9 +285,11 @@ pub(super) fn cli_record_cause(error: &Error, record: &[u8]) -> AgentRunOutputIn
     if let Some(sha256) = agents::unknown_cli_event_sha256(error, record) {
         return AgentRunOutputInvalidCause::CliEventUnknown { sha256 };
     }
-    if !serde_json::from_slice::<serde_json::Value>(record)
-        .is_ok_and(|value| value.get("type").and_then(serde_json::Value::as_str).is_some())
-    {
+    if !serde_json::from_slice::<serde_json::Value>(record).is_ok_and(|value| {
+        ["type", "event"]
+            .iter()
+            .any(|name| value.get(name).and_then(serde_json::Value::as_str).is_some())
+    }) {
         return AgentRunOutputInvalidCause::CliRecordMalformed;
     }
     if let Error::AgentTooling { reason } = error {

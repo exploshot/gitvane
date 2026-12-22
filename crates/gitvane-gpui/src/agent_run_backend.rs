@@ -4,12 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::submit_agent_run;
+use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
 };
 use gitvane_core::run_host;
 use shared_errors::{Error, Result, RunHostUnavailableReason};
-use shared_types::account_registry::AccountRegistry;
+use shared_types::account_registry::{AccountRegistry, AccountToolKind};
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
@@ -26,7 +27,7 @@ use shared_types::{
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{
-    AuthorPublishOutcome, author_run_request, review_run_request,
+    AuthorPublishOutcome, RunBrief, author_run_request, review_run_request,
 };
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService};
 use workspace_runtime::agent_environment::{
@@ -41,8 +42,10 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
+use crate::copy;
 use crate::model::{
-    ExtraBusPages, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, throughput_window_start_ms,
+    ExtraBusPages, RunBusSnapshot, RunToolingSnapshot, TaskAgents, TaskSubmission,
+    throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
 
@@ -143,7 +146,8 @@ impl AgentRunBackend {
                 .to_str()
                 .map(str::to_owned)
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            let TaskSubmission { title, instructions, review, base_branch } = submission;
+            let TaskSubmission { title, instructions, review, base_branch, antigravity_account } =
+                submission;
             let head = match base_branch {
                 Some(name) => engine
                     .session
@@ -158,6 +162,11 @@ impl AgentRunBackend {
                 None => engine.head_oid(path).await?,
             };
             let services = engine.agent_run_services()?;
+            let brief = RunBrief {
+                title: &title,
+                instructions: &instructions,
+                antigravity_account: antigravity_account.as_ref(),
+            };
             let request = match review {
                 Some(target) => {
                     review_run_request(
@@ -166,12 +175,11 @@ impl AgentRunBackend {
                         &repository,
                         &head,
                         &target,
-                        &title,
-                        &instructions,
+                        brief,
                     )
                     .await?
                 }
-                None => author_run_request(&services, &repository, &head, &title, &instructions)?,
+                None => author_run_request(&services, &repository, &head, brief)?,
             };
             submit_agent_run(&services, request).await
         })
@@ -493,6 +501,28 @@ impl AgentRunBackend {
             let registry = store.load_configured_account_registry_revision()?.0;
             let concurrency = enabled_pool_concurrency(&registry)?;
             Ok((registry, concurrency))
+        })
+    }
+
+    pub fn task_agents(&self) -> RuntimeFuture<TaskAgents> {
+        self.with_blocking(|store, data_dir| {
+            let registry = store.load_configured_account_registry_revision()?.0;
+            Ok(TaskAgents {
+                antigravity: registry
+                    .accounts()
+                    .iter()
+                    .filter(|account| {
+                        account.enabled && account.tool == AccountToolKind::Antigravity
+                    })
+                    .map(|account| {
+                        (
+                            account.id.clone(),
+                            copy::labelled(copy::MODEL_ANTIGRAVITY_NAME, &account.label),
+                        )
+                    })
+                    .collect(),
+                availability: antigravity::availability(data_dir)?,
+            })
         })
     }
 

@@ -39,10 +39,35 @@ let
   worktreeMountRetryDelay = "0.1";
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
+  antigravityPermissions = pkgs.writeText "antigravity-settings.json" (builtins.toJSON {
+    permissions = {
+      allow = [ "mcp(*)" ];
+      deny = [
+        "command(*)"
+        "unsandboxed(*)"
+        "read_file(*)"
+        "write_file(*)"
+        "read_url(*)"
+        "execute_url(*)"
+      ];
+    };
+  });
   # see NGG-4350: Google's terms forbid shipping agy, the host supplies it
   antigravity = pkgs.writeScriptBin "agy" ''
     #!${busybox}/bin/sh
     export AGY_CLI_DISABLE_AUTO_UPDATE=true
+    export HOME=/run/gitvane/antigravity-home
+    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+    export HTTPS_PROXY=http://127.0.0.1:43175
+    umask 077
+    mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli"
+    if [ -z "''${GITVANE_ANTIGRAVITY_MCP:-}" ]; then
+      GITVANE_ANTIGRAVITY_MCP='{}'
+    fi
+    printf '%s' "$GITVANE_ANTIGRAVITY_MCP" > "$HOME/.gemini/config/mcp_config.json"
+    cat ${antigravityPermissions} > "$HOME/.gemini/antigravity-cli/settings.json"
+    unset GITVANE_ANTIGRAVITY_MCP
+    cd /run/gitvane/antigravity
     exec /run/gitvane/antigravity/antigravity "$@"
   '';
   glibcLoader =
@@ -385,6 +410,24 @@ let
           ${busybox}/bin/mount -o remount,bind,ro,nosuid,nodev "$target"
         fi
       done
+    fi
+    step antigravity
+    if [ -b /dev/vdj ]; then
+      ${busybox}/bin/rm -rf /scratch/antigravity
+      ${busybox}/bin/mkdir -p /run/gitvane/antigravity /run/gitvane/antigravity-home /scratch/antigravity
+      ${busybox}/bin/chmod 0700 /scratch/antigravity /run/gitvane/antigravity-home
+      ${busybox}/bin/cp /dev/vdi /scratch/antigravity/antigravity
+      ${busybox}/bin/chmod 0555 /scratch/antigravity/antigravity
+      ${busybox}/bin/touch /run/gitvane/antigravity/antigravity
+      ${busybox}/bin/mount --bind /scratch/antigravity/antigravity /run/gitvane/antigravity/antigravity
+      ${busybox}/bin/mount -o remount,bind,ro,nosuid,nodev /run/gitvane/antigravity/antigravity
+      accountMagic=$(${busybox}/bin/dd if=/dev/vdj bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
+      if [ "$accountMagic" != "${scratchMagicHex}" ]; then
+        ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdj
+        ${busybox}/bin/sync
+      fi
+      ${busybox}/bin/chown ${toString scratchDeviceUid}:${toString scratchDeviceGid} /dev/vdj
+      ${busybox}/bin/chmod ${scratchDeviceMode} /dev/vdj
     fi
     step store-registration
     if [ -x /bin/nix-store ]; then

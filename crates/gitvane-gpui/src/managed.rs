@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::antigravity;
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
@@ -221,12 +222,14 @@ impl LoginBook {
         match (position, tool, status.phase) {
             (Some(position), _, ModelProviderLoginPhase::Running) => {
                 logins[position].terminal_fallback = status.terminal_fallback;
+                logins[position].sign_in_url.clone_from(&status.sign_in_url);
             }
             (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
                 account_id: id.clone(),
                 tool,
                 connecting: true,
                 terminal_fallback: status.terminal_fallback,
+                sign_in_url: status.sign_in_url.clone(),
             }),
             (Some(position), _, _) => {
                 logins.remove(position);
@@ -814,9 +817,20 @@ impl ManagedBackend {
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)
+                | ManagedCommand::OpenLink(_)
+                | ManagedCommand::BeginModelCode(_)
                 | ManagedCommand::SetModelMenu(_)
                 | ManagedCommand::CopyText(_) => {
                     Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })
+                }
+                ManagedCommand::SubmitModelCode { account, code } => {
+                    model_providers::submit_login_code(&account, &code).map(|()| None)
+                }
+                ManagedCommand::SignOutModel(id) => {
+                    antigravity::sign_out(store, &root, &account(id)?).await.map(|()| None)
+                }
+                ManagedCommand::DownloadAntigravity => {
+                    antigravity::download(store, &data_dir).await.map(|()| None)
                 }
                 ManagedCommand::RemoveModel { account: id, revision } => {
                     let mutation = AccountRegistryMutation::Remove(account(id)?);

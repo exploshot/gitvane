@@ -271,6 +271,62 @@ class GuestEgressTests(unittest.TestCase):
         self.assertEqual(forwarded[0]['headers'], [])
         self.assertEqual(forwarded[0]['account_id'], '')
 
+    def test_antigravity_tunnel_passes_only_pinned_hosts_of_its_own_guest(self):
+        forwarded = []
+        inspected = []
+
+        def certificate(host):
+            inspected.append(host)
+            raise OSError(host)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            program = Path(directory) / 'antigravity'
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK,
+                                                                     module.WEBSOCKET_LENGTH))
+
+                def connect(authority):
+                    with socket.create_connection(server.server_address,
+                                                  HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
+                            client.makefile('rb') as reader:
+                        client.sendall(f'CONNECT {authority} HTTP/1.1\r\n\r\n'.encode())
+                        return int(reader.readline().split()[1])
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module, 'ANTIGRAVITY_PROGRAM_PATH', str(program)), \
+                            mock.patch.object(module.REGISTRY_CERTIFICATES, 'context',
+                                              side_effect=certificate):
+                        self.assertNotEqual(connect('oauth2.googleapis.com:443'), HTTP_OK)
+                        program.touch()
+                        self.assertEqual(connect('oauth2.googleapis.com:443'), HTTP_OK)
+                        self.assertNotEqual(connect('storage.googleapis.com:443'), HTTP_OK)
+                        for authority in ('oauth2.googleapis.com:80', '142.250.1.1:443'):
+                            with self.subTest(authority=authority):
+                                self.assertEqual(connect(authority), module.HTTP_FORBIDDEN)
+                finally:
+                    server.shutdown()
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        self.assertEqual(inspected, ['oauth2.googleapis.com', 'storage.googleapis.com'])
+        self.assertEqual(forwarded, [{
+            'account_id': '', 'url': 'https://oauth2.googleapis.com/', 'method': 'CONNECT',
+            'body': [], 'headers': [],
+        }])
+
     def test_package_cache_route_rejects_invalid_paths_and_post(self):
         cases = (('GET', '/package/cache.nixos.org/../secrets'),
                  ('GET', '/package/cache.nixos.org/%2e%2e/secrets'),

@@ -13,6 +13,7 @@ use shared_types::{
 
 use crate::cli_provider::{
     HeadlessConnection, LinkedAccount, LinkedAccountLookup, find_linked_account,
+    persisted_link_profile,
 };
 use crate::provider_commands::ProviderFuture;
 use crate::repository_provider_links;
@@ -131,17 +132,17 @@ pub fn git_config_source(repository: &Path) -> Arc<dyn git_engine::CredentialSou
     ))
 }
 
-struct HelperAfterSignInFailure {
+struct HelperAfterFailure {
     helper: Arc<dyn git_engine::CredentialSource>,
-    sign_in: Error,
+    cause: Error,
 }
 
-impl git_engine::CredentialSource for HelperAfterSignInFailure {
+impl git_engine::CredentialSource for HelperAfterFailure {
     fn credential(
         &self,
         request: &git_engine::CredentialRequest,
     ) -> Result<git_engine::GitCredential> {
-        self.helper.credential(request).map_err(|_| self.sign_in.clone())
+        self.helper.credential(request).map_err(|_| self.cause.clone())
     }
 
     fn interactive_credentials(&self) -> bool {
@@ -175,6 +176,7 @@ struct ProviderFirstSource {
     helper: Arc<dyn git_engine::CredentialSource>,
     // see NGG-4270
     bound_account: Option<AccountScope>,
+    linked_directory: Option<PathBuf>,
     selected: std::sync::Mutex<
         Option<(git_engine::RemoteIdentity, Arc<dyn git_engine::CredentialSource>)>,
     >,
@@ -194,8 +196,27 @@ impl ProviderFirstSource {
         {
             return Ok(Arc::clone(source));
         }
-        let mut source = Arc::clone(&self.helper);
+        let source = match self.account_source(remote) {
+            Ok(source) => source,
+            Err(cause) => Arc::new(HelperAfterFailure { helper: Arc::clone(&self.helper), cause }),
+        };
+        *selected = Some((remote.clone(), Arc::clone(&source)));
+        Ok(source)
+    }
+
+    fn account_source(
+        &self,
+        remote: &git_engine::RemoteIdentity,
+    ) -> Result<Arc<dyn git_engine::CredentialSource>> {
         let store = (self.open_store)()?;
+        if let Some(directory) = &self.linked_directory
+            && let Some(profile) = block_on(persisted_link_profile(&store, directory))?
+            && git_engine::RemoteIdentity::parse(&profile.account.web_origin)
+                .is_ok_and(|origin| origin == *remote)
+        {
+            let helper = Arc::clone(&self.helper);
+            return block_on(refreshed_account_source(&store, &profile, helper));
+        }
         for profile in store::list_provider_profiles(&store)?.profiles {
             if !git_engine::RemoteIdentity::parse(&profile.account.web_origin)
                 .is_ok_and(|origin| origin == *remote)
@@ -206,16 +227,14 @@ impl ProviderFirstSource {
             if self.bound_account.as_ref().is_some_and(|bound| *bound != scope) {
                 continue;
             }
-            source = Arc::new(StoredProviderCredentialSource::new(
+            return Ok(Arc::new(StoredProviderCredentialSource::new(
                 remote.clone(),
                 scope,
                 profile,
                 Arc::clone(&self.helper),
-            ));
-            break;
+            )));
         }
-        *selected = Some((remote.clone(), Arc::clone(&source)));
-        Ok(source)
+        Ok(Arc::clone(&self.helper))
     }
 }
 
@@ -277,7 +296,7 @@ pub async fn recovery_credentials(
     }
 }
 
-pub async fn refreshed_account_source(
+async fn refreshed_account_source(
     store: &Arc<store::SqlStore>,
     profile: &ProviderProfile,
     helper: Arc<dyn git_engine::CredentialSource>,
@@ -289,8 +308,8 @@ pub async fn refreshed_account_source(
         Ok(())
     }
     .await;
-    if let Err(sign_in) = refreshed {
-        return Ok(Arc::new(HelperAfterSignInFailure { helper, sign_in }));
+    if let Err(cause) = refreshed {
+        return Ok(Arc::new(HelperAfterFailure { helper, cause }));
     }
     let scope = crate::provider_commands::profile_scope(profile)?;
     let store = Arc::clone(store);
@@ -317,6 +336,20 @@ pub fn provider_first_source(
     provider_first_over(open_store, helper, None)
 }
 
+pub fn linked_repository_source(
+    open_store: StoreOpener,
+    common_directory: PathBuf,
+    helper: Arc<dyn git_engine::CredentialSource>,
+) -> Arc<dyn git_engine::CredentialSource> {
+    Arc::new(ProviderFirstSource {
+        open_store,
+        helper,
+        bound_account: None,
+        linked_directory: Some(common_directory),
+        selected: std::sync::Mutex::new(None),
+    })
+}
+
 fn provider_first_over(
     open_store: StoreOpener,
     helper: Arc<dyn git_engine::CredentialSource>,
@@ -326,6 +359,7 @@ fn provider_first_over(
         open_store,
         helper,
         bound_account,
+        linked_directory: None,
         selected: std::sync::Mutex::new(None),
     })
 }

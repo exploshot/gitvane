@@ -224,7 +224,7 @@ pub async fn find_linked_account(
     })))
 }
 
-pub async fn persisted_link_profile(
+pub(crate) async fn persisted_link_profile(
     sql: &SqlStore,
     canonical_git_dir: &Path,
 ) -> Result<Option<ProviderProfile>> {

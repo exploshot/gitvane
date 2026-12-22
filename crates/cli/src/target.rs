@@ -1240,7 +1240,7 @@ impl Local {
         Arc::clone(&self.gate)
     }
 
-    pub async fn transport_credentials(
+    pub fn transport_credentials(
         &self,
         operation: &TransportOperation,
         token: &TokenArgs,
@@ -1250,7 +1250,7 @@ impl Local {
         {
             return Ok(credentials);
         }
-        self.default_credentials(operation).await
+        self.default_credentials(operation)
     }
 
     pub fn admission(&self) -> Result<Arc<RepositoryAdmission>, Failure> {
@@ -1481,7 +1481,7 @@ impl Local {
             let result = self.execute_transport(operation, credentials).await?;
             return Ok(TransportResponse { result, warning: None });
         }
-        let source = self.default_credentials(&operation).await?;
+        let source = self.default_credentials(&operation)?;
         let result = self.execute_transport(operation, source.clone()).await;
         settle_transport_result(source, result).await
     }
@@ -1506,7 +1506,7 @@ impl Local {
         Ok((response.result.into_team_document_sync()?, response.warning))
     }
 
-    async fn default_credentials(
+    fn default_credentials(
         &self,
         operation: &TransportOperation,
     ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
@@ -1551,21 +1551,9 @@ impl Local {
         if remote.scheme() != git_engine::RemoteScheme::Https {
             return Ok(helper);
         }
-        let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-        let linked =
-            gitvane_core::cli_provider::persisted_link_profile(&store, &self.common_directory)
-                .await?;
-        if let Some(profile) = linked
-            && git_engine::RemoteIdentity::parse(&profile.account.web_origin)
-                .is_ok_and(|origin| origin == remote)
-        {
-            return Ok(gitvane_core::stack_submission_session::refreshed_account_source(
-                &store, &profile, helper,
-            )
-            .await?);
-        }
-        Ok(gitvane_core::stack_submission_session::provider_first_source(
-            Box::new(move || Ok(Arc::clone(&store))),
+        Ok(gitvane_core::stack_submission_session::linked_repository_source(
+            Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
+            self.common_directory.clone(),
             helper,
         ))
     }

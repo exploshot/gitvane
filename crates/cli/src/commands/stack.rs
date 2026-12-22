@@ -944,8 +944,7 @@ async fn adopt_remote(
         .remote_name
         .ok_or_else(|| Error::Validation { reason: NO_REMOTE_STACK_CANDIDATES.to_owned() })?;
     let request = remote_stacks::member_fetch_request(&remote_name, &branches)?;
-    let source =
-        local.transport_credentials(&TransportOperation::Fetch { request }, &token).await?;
+    let source = local.transport_credentials(&TransportOperation::Fetch { request }, &token)?;
     let warnings: CredentialWarningSink =
         Arc::new(|warning| eprintln!("{CREDENTIAL_WARNING_PREFIX}{warning}"));
     let adopted = remote_stacks::adopt_remote_stack_with(

@@ -119,13 +119,13 @@ pub async fn load_thread_document(
         migrate_team_document(&store, &legacy, &name, |updates| {
             let migrated = ThreadDocument::new(fresh_team_document_peer()?)?;
             for update in updates {
-                migrated.merge(update)?;
+                migrated.merge_stored(update)?;
             }
             migrated.snapshot()
         })?;
         let document = ThreadDocument::new(fresh_team_document_peer()?)?;
         for update in list_team_changes(&store, &name)? {
-            document.merge(&update)?;
+            document.merge_stored(&update)?;
         }
         Ok(document)
     })
@@ -143,7 +143,7 @@ pub async fn persist_thread_document(
     tokio::task::spawn_blocking(move || {
         merge_team_snapshot(&store, &name, |stored| {
             for update in stored {
-                document.merge(update)?;
+                document.merge_stored(update)?;
             }
             document.snapshot()
         })

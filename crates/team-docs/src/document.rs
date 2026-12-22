@@ -73,6 +73,9 @@ impl TeamDocumentKind {
 
 pub trait ReplicaDocument {
     fn merge(&self, bytes: &[u8]) -> Result<()>;
+    fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
+        self.merge(bytes)
+    }
     fn snapshot(&self) -> Result<Vec<u8>>;
     fn record_count(&self) -> usize;
 }

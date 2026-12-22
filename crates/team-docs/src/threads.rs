@@ -73,6 +73,10 @@ impl ReplicaDocument for ThreadDocument {
         ThreadDocument::merge(self, bytes)
     }
 
+    fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
+        ThreadDocument::merge_stored(self, bytes)
+    }
+
     fn snapshot(&self) -> Result<Vec<u8>> {
         ThreadDocument::snapshot(self)
     }
@@ -105,14 +109,29 @@ impl ThreadDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
+        merge_verified(&self.doc, bytes, |incoming| {
+            Self::verify(incoming)?;
+            self.require_changed_provider_bounds(incoming)
+        })
+    }
+
+    pub fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
         merge_verified(&self.doc, bytes, Self::verify)
+    }
+
+    fn require_changed_provider_bounds(&self, incoming: &LoroDoc) -> Result<()> {
+        let live = Self::records(&self.doc, PROVIDER_THREADS)?;
+        for record in Self::records(incoming, PROVIDER_THREADS)? {
+            if !live.contains(&record) {
+                Self::require_provider_bounds(&record)?;
+            }
+        }
+        Ok(())
     }
 
     fn verify(doc: &LoroDoc) -> Result<()> {
         verify_roots(doc, &[PROVIDER_THREADS, LOCAL_THREADS, POSTED_LOCAL_THREADS], false)?;
-        for record in Self::records(doc, PROVIDER_THREADS)? {
-            Self::require_provider_bounds(&record)?;
-        }
+        Self::records(doc, PROVIDER_THREADS)?;
         for container in [LOCAL_THREADS, POSTED_LOCAL_THREADS] {
             for record in Self::records(doc, container)? {
                 Self::require_local_bounds(&record)?;

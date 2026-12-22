@@ -201,8 +201,13 @@ fn merge_local_updates(
     skipped.extend(reads.skipped);
     let mut merged = 0;
     for update in reads.updates {
-        let merge = SignedUpdate::open(&update.bytes, document_name, trusted)
-            .and_then(|payload| document.merge(&payload));
+        let merge = SignedUpdate::open(&update.bytes, document_name, trusted).and_then(|payload| {
+            if update.peer == own_peer {
+                document.merge_stored(&payload)
+            } else {
+                document.merge(&payload)
+            }
+        });
         match merge {
             Ok(()) => merged += 1,
             Err(Error::TeamDocument { reason }) if update.peer != own_peer => {
@@ -227,7 +232,7 @@ fn fold_local_store(
     let store = store::open_peer_sql_store(data_dir)?;
     store::merge_team_snapshot(&store, name, |stored| {
         for update in stored {
-            document.merge(update)?;
+            document.merge_stored(update)?;
         }
         document.snapshot()
     })

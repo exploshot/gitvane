@@ -3,8 +3,9 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use team_docs::{
     DeviceKey, KeyVault, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD,
-    MAX_PROVIDER_THREAD_BYTES, MAX_REVIEW_THREADS, ReadMarksDocument, ReviewThreadDocument,
-    SignedUpdate, ThreadAnchor, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
+    MAX_PROVIDER_THREAD_BYTES, MAX_REVIEW_THREADS, ProviderThread, ReadMarksDocument,
+    ReviewThreadDocument, SignedUpdate, ThreadAnchor, ThreadComment, ThreadDocument, ThreadOrigin,
+    ThreadRecord,
 };
 
 const LOCAL_PEER: u64 = 1;
@@ -268,5 +269,39 @@ fn oversize_provider_thread_is_refused_and_document_unchanged() -> Result<()> {
         .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
     refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::ThreadTooLarge);
     assert_eq!(local.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn over_cap_stored_document_opens_and_heals_on_the_next_mirror() -> Result<()> {
+    let origin = ThreadOrigin { provider: "github".to_owned(), thread_id: "t1".to_owned() };
+    let comment =
+        |body: String| ThreadComment { external_id: None, author: "ann".to_owned(), body };
+    let record = ThreadRecord {
+        origin: Some(origin.clone()),
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![comment("b".repeat(MAX_PROVIDER_THREAD_BYTES))],
+    };
+    let encoded = serde_json::to_string(&record)
+        .map_err(|_| Error::Validation { reason: "encode".to_owned() })?;
+    let remote = remote_of(&ThreadDocument::new(LOCAL_PEER)?.snapshot()?)?;
+    remote
+        .get_map("provider_threads")
+        .insert("github:t1", encoded)
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    let stored = ThreadDocument::new(LOCAL_PEER)?;
+    stored.merge_stored(&update_of(&remote)?)?;
+    stored.mirror_provider(&[ProviderThread {
+        origin,
+        path: record.path,
+        line: record.line,
+        resolved: false,
+        comments: vec![comment("short".to_owned())],
+    }])?;
+    let peer = ThreadDocument::new(REMOTE_PEER + 1)?;
+    peer.merge(&stored.snapshot()?)?;
+    assert_eq!(peer.provider_threads()?[0].comments[0].body, "short");
     Ok(())
 }

@@ -427,8 +427,9 @@ GIT_INLINE(int) stream_write(
 	const char *data,
 	size_t len)
 {
-	git_trace(GIT_TRACE_TRACE,
-	          "Sending request:\n%.*s", (int)len, data);
+	if (!git_socket_stream__has_checkpoint())
+		git_trace(GIT_TRACE_TRACE,
+		          "Sending request:\n%.*s", (int)len, data);
 
 	return git_stream__write_full(server->stream, data, len, 0);
 }
@@ -438,9 +439,10 @@ GIT_INLINE(int) client_write_request(git_http_client *client)
 	git_stream *stream = client->current_server == PROXY ?
 		             client->proxy.stream : client->server.stream;
 
-	git_trace(GIT_TRACE_TRACE,
-	          "Sending request:\n%.*s",
-	          (int)client->request_msg.size, client->request_msg.ptr);
+	if (!git_socket_stream__has_checkpoint())
+		git_trace(GIT_TRACE_TRACE,
+		          "Sending request:\n%.*s",
+		          (int)client->request_msg.size, client->request_msg.ptr);
 
 	return git_stream__write_full(stream,
 				      client->request_msg.ptr,
@@ -1042,7 +1044,8 @@ static int server_trust_location(
 	char *configured = NULL;
 	int error;
 
-	error = git__getenv(&value, environment);
+	error = git_socket_stream__has_checkpoint() ? GIT_ENOTFOUND :
+		git__getenv(&value, environment);
 	if (!error) {
 		if (!(error = git_str_sets(source, environment)))
 			error = git_buf_fromstr(out, &value);
@@ -1221,8 +1224,10 @@ GIT_INLINE(int) client_read(git_http_client *client)
 	if (read_len >= 0) {
 		client->read_buf.size += read_len;
 
-		git_trace(GIT_TRACE_TRACE, "Received:\n%.*s",
-		          (int)read_len, buf);
+		if (!git_socket_stream__has_checkpoint())
+			git_trace(GIT_TRACE_TRACE, "Received:\n%.*s",
+			          (int)read_len, buf);
+
 	}
 
 	return (int)read_len;

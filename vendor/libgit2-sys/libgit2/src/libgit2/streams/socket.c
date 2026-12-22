@@ -11,6 +11,7 @@
 #include "registry.h"
 #include "runtime.h"
 #include "stream.h"
+#include "git2/remote.h"
 
 #ifndef _WIN32
 # include <sys/types.h>
@@ -34,6 +35,183 @@
 
 int git_socket_stream__connect_timeout = 0;
 int git_socket_stream__timeout = 0;
+
+#define CHECKPOINT_POLL_MILLISECONDS 10
+
+#if defined(_MSC_VER)
+# define SOCKET_THREAD_LOCAL __declspec(thread)
+#else
+# define SOCKET_THREAD_LOCAL __thread
+#endif
+
+static SOCKET_THREAD_LOCAL git_network_checkpoint_cb network_checkpoint;
+static SOCKET_THREAD_LOCAL void *network_payload;
+
+int git_remote_fetch_with_checkpoint(
+	git_remote *remote, const git_strarray *refspecs,
+	const git_fetch_options *opts, const char *reflog_message,
+	git_network_checkpoint_cb checkpoint, void *payload)
+{
+	git_network_checkpoint_cb previous = network_checkpoint;
+	void *previous_payload = network_payload;
+	int error;
+
+	GIT_ASSERT_ARG(remote);
+	GIT_ASSERT_ARG(checkpoint);
+
+	network_checkpoint = checkpoint;
+	network_payload = payload;
+	error = checkpoint(payload);
+	if (!error)
+		error = git_remote_fetch(remote, refspecs, opts, reflog_message);
+	git_remote_disconnect(remote);
+	network_checkpoint = previous;
+	network_payload = previous_payload;
+	return error;
+}
+
+bool git_socket_stream__has_checkpoint(void)
+{
+	return network_checkpoint != NULL;
+}
+
+static int socket_checkpoint(void)
+{
+	if (network_checkpoint && network_checkpoint(network_payload) < 0) {
+		git_error_set(GIT_ERROR_NET, "network operation cancelled");
+		return GIT_EUSER;
+	}
+	return 0;
+}
+
+static int checkpoint_poll(struct pollfd *fd, int timeout)
+{
+	int result, remaining = timeout, slice;
+
+	if (!network_checkpoint)
+		return p_poll(fd, 1, timeout);
+
+	do {
+		if (socket_checkpoint() < 0)
+			return GIT_EUSER;
+		slice = remaining > 0 && remaining < CHECKPOINT_POLL_MILLISECONDS ?
+			remaining : CHECKPOINT_POLL_MILLISECONDS;
+		result = p_poll(fd, 1, slice);
+		if (result != 0)
+			return result;
+		if (remaining > 0)
+			remaining -= slice;
+	} while (timeout <= 0 || remaining > 0);
+	return 0;
+}
+
+#if !defined(GIT_WIN32) && defined(GIT_THREADS)
+typedef struct {
+	pthread_mutex_t mutex;
+	char *host, *port;
+	struct addrinfo hints, *info;
+	int error;
+	bool done, abandoned;
+} socket_resolver;
+
+static void resolver_free(socket_resolver *resolver)
+{
+	if (resolver->info)
+		p_freeaddrinfo(resolver->info);
+	pthread_mutex_destroy(&resolver->mutex);
+	git__free(resolver->host);
+	git__free(resolver->port);
+	git__free(resolver);
+}
+
+static void *resolver_run(void *payload)
+{
+	socket_resolver *resolver = payload;
+	int error = p_getaddrinfo(resolver->host, resolver->port,
+		&resolver->hints, &resolver->info);
+
+	pthread_mutex_lock(&resolver->mutex);
+	if (resolver->abandoned) {
+		pthread_mutex_unlock(&resolver->mutex);
+		resolver_free(resolver);
+		return NULL;
+	}
+	resolver->error = error;
+	resolver->done = true;
+	pthread_mutex_unlock(&resolver->mutex);
+	return NULL;
+}
+#endif
+
+static int checkpoint_resolve(const char *host, const char *port,
+	const struct addrinfo *hints, struct addrinfo **info)
+{
+#if !defined(GIT_WIN32) && defined(GIT_THREADS)
+	socket_resolver *resolver;
+	pthread_t thread;
+	pthread_attr_t attributes;
+	int error;
+
+	if (!network_checkpoint)
+		return p_getaddrinfo(host, port, hints, info);
+	if (socket_checkpoint() < 0)
+		return EAI_FAIL;
+	resolver = git__calloc(1, sizeof(socket_resolver));
+	if (!resolver)
+		return EAI_MEMORY;
+	resolver->host = git__strdup(host);
+	resolver->port = port ? git__strdup(port) : NULL;
+	resolver->hints = *hints;
+	if (!resolver->host || (port && !resolver->port)) {
+		git__free(resolver->host);
+		git__free(resolver->port);
+		git__free(resolver);
+		return EAI_MEMORY;
+	}
+	if ((error = pthread_mutex_init(&resolver->mutex, NULL)) != 0) {
+		git__free(resolver->host);
+		git__free(resolver->port);
+		git__free(resolver);
+		return EAI_SYSTEM;
+	}
+	error = pthread_attr_init(&attributes);
+	if (!error) {
+		error = pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+		if (!error)
+			error = pthread_create(&thread, &attributes, resolver_run, resolver);
+		pthread_attr_destroy(&attributes);
+	}
+	if (error) {
+		resolver_free(resolver);
+		return EAI_SYSTEM;
+	}
+	for (;;) {
+		pthread_mutex_lock(&resolver->mutex);
+		if (resolver->done) {
+			error = resolver->error;
+			*info = resolver->info;
+			resolver->info = NULL;
+			pthread_mutex_unlock(&resolver->mutex);
+			resolver_free(resolver);
+			return error;
+		}
+		if (socket_checkpoint() < 0) {
+			resolver->abandoned = true;
+			pthread_mutex_unlock(&resolver->mutex);
+			return EAI_FAIL;
+		}
+		pthread_mutex_unlock(&resolver->mutex);
+		p_poll(NULL, 0, CHECKPOINT_POLL_MILLISECONDS);
+	}
+#else
+	if (network_checkpoint) {
+		git_error_set(GIT_ERROR_NET, "bounded resolution requires POSIX threads");
+		return EAI_FAIL;
+	}
+	return p_getaddrinfo(host, port, hints, info);
+#endif
+}
+
 
 #ifdef GIT_WIN32
 static void net_set_error(const char *str)
@@ -140,7 +318,7 @@ static int connect_with_timeout(
 	struct pollfd fd;
 	int error;
 
-	if (timeout && (error = set_nonblocking(socket)) < 0)
+	if ((timeout || network_checkpoint) && (error = set_nonblocking(socket)) < 0)
 		return error;
 
 	error = connect(socket, address, address_len);
@@ -152,7 +330,7 @@ static int connect_with_timeout(
 	fd.events = POLLOUT;
 	fd.revents = 0;
 
-	error = p_poll(&fd, 1, timeout);
+	error = checkpoint_poll(&fd, timeout);
 
 	if (error == 0) {
 		return GIT_TIMEOUT;
@@ -182,7 +360,7 @@ static int socket_connect(git_stream *stream)
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_family = AF_UNSPEC;
 
-	if ((error = p_getaddrinfo(st->host, st->port, &hints, &info)) != 0) {
+	if ((error = checkpoint_resolve(st->host, st->port, &hints, &info)) != 0) {
 		git_error_set(GIT_ERROR_NET,
 			   "failed to resolve address for %s: %s",
 			   st->host, p_gai_strerror(error));
@@ -246,7 +424,7 @@ static int socket_connect(git_stream *stream)
 		goto done;
 	}
 
-	if (st->parent.timeout && !st->parent.connect_timeout &&
+	if ((st->parent.timeout || network_checkpoint) && !st->parent.connect_timeout &&
 	    (error = set_nonblocking(s)) < 0)
 		return error;
 
@@ -271,15 +449,18 @@ static ssize_t socket_write(
 	GIT_ASSERT(flags == 0);
 	GIT_UNUSED(flags);
 
+	if (socket_checkpoint() < 0)
+		return GIT_EUSER;
+
 	ret = p_send(st->s, data, len, 0);
 
-	if (st->parent.timeout && ret < 0 &&
-	    (errno == EAGAIN || errno != EWOULDBLOCK)) {
+	if ((st->parent.timeout || network_checkpoint) && ret < 0 &&
+	    (errno == EAGAIN || errno == EWOULDBLOCK)) {
 		fd.fd = st->s;
 		fd.events = POLLOUT;
 		fd.revents = 0;
 
-		ret = p_poll(&fd, 1, st->parent.timeout);
+		ret = checkpoint_poll(&fd, st->parent.timeout);
 
 		if (ret == 1) {
 			ret = p_send(st->s, data, len, 0);
@@ -307,15 +488,18 @@ static ssize_t socket_read(
 	struct pollfd fd;
 	ssize_t ret;
 
+	if (socket_checkpoint() < 0)
+		return GIT_EUSER;
+
 	ret = p_recv(st->s, data, len, 0);
 
-	if (st->parent.timeout && ret < 0 &&
-	    (errno == EAGAIN || errno != EWOULDBLOCK)) {
+	if ((st->parent.timeout || network_checkpoint) && ret < 0 &&
+	    (errno == EAGAIN || errno == EWOULDBLOCK)) {
 		fd.fd = st->s;
 		fd.events = POLLIN;
 		fd.revents = 0;
 
-		ret = p_poll(&fd, 1, st->parent.timeout);
+		ret = checkpoint_poll(&fd, st->parent.timeout);
 
 		if (ret == 1) {
 			ret = p_recv(st->s, data, len, 0);

@@ -194,3 +194,12 @@ use the new signature. `git diff --check` passes. These are source checks, not
 compiled evidence. The child regression also requires libtest to report exactly
 one passing test, so a filter miss cannot pass silently.
 No git writes, tracker calls or scratch files were made.
+
+NGG-4310: `git_remote_http_proxy_config` returns the URL-scoped proxy setting
+without the environment fallback. `git_remote_fetch_with_checkpoint` runs a fetch
+with a thread-scoped checkpoint that is polled during DNS lookup, connect, read
+and write on the built-in POSIX socket stream; a negative result cancels the
+fetch. An abandoned DNS lookup finishes on a detached thread and frees its own
+state. While a checkpoint is set, `GIT_SSL_CAINFO` and `GIT_SSL_CAPATH` are
+ignored and raw HTTP requests and responses are not traced. The socket read and
+write wait now requires EAGAIN or EWOULDBLOCK instead of any other error.

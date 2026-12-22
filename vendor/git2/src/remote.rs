@@ -382,6 +382,52 @@ impl<'repo> Remote<'repo> {
         Ok(())
     }
 
+    #[doc = "Read the URL-scoped HTTP proxy configuration without environment fallback."]
+    pub fn http_proxy_config(&self) -> Result<String, Error> {
+        let buf = Buf::new();
+        unsafe {
+            try_call!(raw::git_remote_http_proxy_config(buf.raw(), self.raw));
+        }
+        Ok(buf.as_str()?.to_owned())
+    }
+
+    #[doc = "Fetch with a thread-scoped checkpoint during DNS and socket I/O."]
+    #[doc = "Returning false cancels; requires the built-in POSIX socket stream."]
+    #[doc = "Ignores environment CA overrides and suppresses raw HTTP tracing."]
+    pub fn fetch_with_checkpoint<Str, F>(
+        &mut self,
+        refspecs: &[Str],
+        opts: Option<&mut FetchOptions<'_>>,
+        reflog_msg: Option<&str>,
+        mut checkpoint: F,
+    ) -> Result<(), Error>
+    where
+        Str: AsRef<str> + crate::IntoCString + Clone,
+        F: FnMut() -> bool,
+    {
+        extern "C" fn check<F: FnMut() -> bool>(payload: *mut std::os::raw::c_void) -> i32 {
+            let callback = unsafe { &mut *(payload as *mut F) };
+            match crate::panic::wrap(std::panic::AssertUnwindSafe(|| callback())) {
+                Some(true) => 0,
+                Some(false) | None => raw::GIT_EUSER as i32,
+            }
+        }
+        let (_a, _b, arr) = crate::util::iter2cstrs(refspecs.iter())?;
+        let msg = crate::opt_cstr(reflog_msg)?;
+        let raw = opts.map(|o| o.raw());
+        unsafe {
+            try_call!(raw::git_remote_fetch_with_checkpoint(
+                self.raw,
+                &arr,
+                raw.as_ref(),
+                msg,
+                check::<F> as extern "C" fn(*mut std::os::raw::c_void) -> i32,
+                &mut checkpoint as *mut F as *mut std::os::raw::c_void
+            ));
+        }
+        Ok(())
+    }
+
     /// Update the tips to the new state
     pub fn update_tips(
         &mut self,

@@ -455,6 +455,32 @@ fn add_subtree_squash_produces_split_trailer_without_mainline() {
 }
 
 #[test]
+fn subtree_fetch_refuses_userinfo_in_a_configured_remote() {
+    let main = Fixture::new();
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
+    main.commit_with_message("main root");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    main.repository
+        .remote(
+            "origin",
+            &format!("https://user:subtree-secret@{}/repo.git", listener.local_addr().unwrap()),
+        )
+        .unwrap();
+    let error =
+        git_engine::add_subtree(&main.path_argument(), "vendor/lib", "origin", "main", true)
+            .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
+    ));
+    assert!(!error.to_string().contains("subtree-secret"));
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[test]
 fn subtree_mutations_reject_unadmitted_network_url_with_configured_header() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");

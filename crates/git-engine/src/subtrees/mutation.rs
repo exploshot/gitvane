@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
-    CertificateCheckStatus, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions,
-    ObjectType, Oid, PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort,
+    AutotagOption, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, ObjectType, Oid,
+    ProxyOptions, PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort,
     StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
@@ -39,12 +39,17 @@ static SUBTREE_FETCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const CHILD_GLOB_SUFFIX: &str = "/**";
 const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const PUSH_DEADLINE_OPERATION: &str = "subtree push";
-const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
+const FETCH_OPERATION: &str = "subtree fetch";
+const FETCH_FAILED: &str = "anonymous subtree fetch failed";
+const HEADER_SUFFIX: &str = ".extraheader";
+const AMBIENT_HEADER_KEY: &str = "http.extraheader";
+const FETCH_URL_REWRITTEN_REASON: &str = "subtree fetch URL was rewritten";
+const HTTP_PREFIX: &str = "http.";
 const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
     "anonymous subtree fetch does not support credentials";
 const PUSH_URL_REWRITTEN_REASON: &str = "subtree push URL was rewritten";
 const SPLIT_MESSAGE_NOT_UTF8_REASON: &str = "subtree split commit message is not UTF-8";
-const NO_REFLOG_MESSAGE: Option<&str> = None;
+const FETCH_REFLOG_MESSAGE: &str = "subtree fetch";
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
 const MAINLINE_TRAILER_PREFIX: &str = "git-subtree-mainline:";
@@ -891,6 +896,9 @@ fn validated_remote_url(
     };
     match sanitized_url(&source) {
         Ok(url) => {
+            if url.redacted {
+                return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlRejected));
+            }
             if !matches!(url.scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative)
                 && classify_remote_url(&url.display).is_err()
             {
@@ -961,59 +969,10 @@ fn fetch_anonymous<'repo>(
     let scheme = sanitized_url(url)
         .map_err(|_| refused(operation, prefix, SubtreeMutationRefusal::UrlRejected))?
         .scheme;
-    let fetched_oid = match scheme {
-        SubmoduleUrlScheme::Http | SubmoduleUrlScheme::Https | SubmoduleUrlScheme::Git => {
-            let scratch = super::fetch_process::fetch(
-                operation,
-                prefix,
-                repo,
-                url,
-                git_ref,
-                FETCH_TIME_BUDGET,
-                configured,
-            )?;
-            checkpoint()?;
-            let imported = match scratch.path().to_str() {
-                Some(scratch_path) => perform_fetch(
-                    operation,
-                    prefix,
-                    repo,
-                    scratch_path,
-                    super::fetch_process::fetched_ref(),
-                    true,
-                    checkpoint,
-                ),
-                None => Err(Error::Validation {
-                    reason: "subtree scratch path is not UTF-8".to_string(),
-                }),
-            };
-            let cleanup = scratch.close();
-            match (imported, cleanup) {
-                (Ok(oid), Ok(())) => oid,
-                (Err(error), Ok(())) => return Err(error),
-                (Ok(_), Err(error)) => {
-                    return Err(Error::Git { operation, detail: error.to_string() });
-                }
-                (Err(error), Err(cleanup)) => {
-                    return Err(Error::SubtreeRollbackFailed {
-                        operation,
-                        prefix: prefix.to_string(),
-                        original: Box::new(error),
-                        rollback_detail: cleanup.to_string(),
-                    });
-                }
-            }
-        }
-        SubmoduleUrlScheme::Ssh | SubmoduleUrlScheme::ScpLike => {
-            return Err(Error::Git {
-                operation,
-                detail: NO_ANONYMOUS_CREDENTIALS_REASON.to_string(),
-            });
-        }
-        SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => {
-            perform_fetch(operation, prefix, repo, url, git_ref, true, checkpoint)?
-        }
-    };
+    if matches!(scheme, SubmoduleUrlScheme::Ssh | SubmoduleUrlScheme::ScpLike) {
+        return Err(Error::Git { operation, detail: NO_ANONYMOUS_CREDENTIALS_REASON.to_string() });
+    }
+    let fetched_oid = perform_fetch(operation, prefix, repo, url, git_ref, configured, checkpoint)?;
     repo.find_commit(fetched_oid).map_err(|err| git_err(operation, err))
 }
 
@@ -1022,13 +981,68 @@ fn subtree_fetch_ref_name() -> String {
     format!("{SUBTREE_FETCH_REF_PREFIX}{}-{sequence}", std::process::id())
 }
 
-fn deadline_exceeded(deadline: Instant, timed_out: &Cell<bool>) -> bool {
-    if Instant::now() >= deadline {
-        timed_out.set(true);
-        true
-    } else {
-        false
+fn fetch_headers(
+    operation: &'static str,
+    repo: &Repository,
+    destination: &str,
+    configured: bool,
+) -> Result<Vec<String>, Error> {
+    let fault = |_| Error::Git { operation, detail: FETCH_FAILED.to_owned() };
+    let config = repo.config().map_err(fault)?;
+    let mut entries = config.entries(None).map_err(fault)?;
+    let mut headers = Vec::new();
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(fault)?;
+        let name = entry.name().map_err(fault)?;
+        let normalized = name.to_ascii_lowercase();
+        if !normalized.starts_with(HTTP_PREFIX) || !normalized.ends_with(HEADER_SUFFIX) {
+            continue;
+        }
+        let matches = if normalized == AMBIENT_HEADER_KEY {
+            configured
+        } else {
+            let scope = &name[HTTP_PREFIX.len()..name.len() - HEADER_SUFFIX.len()];
+            header_scope_matches(scope, destination)
+        };
+        if matches {
+            let value = entry.value().map_err(fault)?;
+            if !entry.has_value() || value.chars().any(char::is_control) {
+                return Err(Error::Git { operation, detail: FETCH_FAILED.to_owned() });
+            }
+            headers.push((entry.level() as i32, value.to_owned()));
+        }
     }
+    headers.sort_by_key(|(level, _)| *level);
+    let mut selected = Vec::new();
+    for (_, header) in headers {
+        if header.is_empty() {
+            selected.clear();
+        } else {
+            selected.push(header);
+        }
+    }
+    Ok(selected)
+}
+
+fn header_scope_matches(scope: &str, destination: &str) -> bool {
+    let (Ok(scope), Ok(destination)) = (url::Url::parse(scope), url::Url::parse(destination))
+    else {
+        return false;
+    };
+    if scope.scheme() != destination.scheme()
+        || scope.host_str() != destination.host_str()
+        || scope.port_or_known_default() != destination.port_or_known_default()
+        || scope.username() != destination.username()
+        || scope.password() != destination.password()
+        || scope.query().is_some()
+        || scope.fragment().is_some()
+    {
+        return false;
+    }
+    let Some(remainder) = destination.path().strip_prefix(scope.path()) else {
+        return false;
+    };
+    remainder.is_empty() || scope.path().ends_with('/') || remainder.starts_with('/')
 }
 
 pub(super) fn perform_fetch(
@@ -1037,69 +1051,69 @@ pub(super) fn perform_fetch(
     repo: &Repository,
     url: &str,
     git_ref: &str,
-    exact_url: bool,
+    configured: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Oid, Error> {
+    let bounded = with_deadline(checkpoint, FETCH_TIME_BUDGET, FETCH_OPERATION);
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
-    let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
-    let resolved = remote.url().map_err(|error| git_err(operation, error))?;
-    let scheme = sanitized_url(resolved)
-        .map_err(|_| Error::Validation {
-            reason: "subtree local import URL is invalid".to_string(),
-        })?
-        .scheme;
-    if !matches!(scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative)
-        || exact_url && resolved != url
+    let fault = |_| Error::Git { operation, detail: FETCH_FAILED.to_owned() };
+    let source = sanitized_url(url)
+        .map_err(|_| refused(operation, prefix, SubtreeMutationRefusal::UrlRejected))?;
+    if source.redacted
+        || !matches!(
+            source.scheme,
+            SubmoduleUrlScheme::File
+                | SubmoduleUrlScheme::Relative
+                | SubmoduleUrlScheme::Http
+                | SubmoduleUrlScheme::Https
+                | SubmoduleUrlScheme::Git
+        )
     {
-        return Err(Error::Validation {
-            reason: "subtree local import URL was rewritten".to_string(),
-        });
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlRejected));
+    }
+    let mut remote = repo.remote_anonymous(url).map_err(fault)?;
+    if remote.url().map_err(fault)? != url {
+        return Err(Error::Validation { reason: FETCH_URL_REWRITTEN_REASON.to_owned() });
+    }
+    let headers = fetch_headers(operation, repo, url, configured)?;
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    let mut proxy = ProxyOptions::new();
+    if matches!(source.scheme, SubmoduleUrlScheme::Http | SubmoduleUrlScheme::Https) {
+        let configured_proxy = remote.http_proxy_config().map_err(fault)?;
+        if !configured_proxy.is_empty() {
+            proxy.url(&configured_proxy).map_err(fault)?;
+        }
     }
     let mut options = FetchOptions::new();
-    options.follow_redirects(RemoteRedirect::None);
-    let deadline = Instant::now() + FETCH_TIME_BUDGET;
-    let timed_out = Rc::new(Cell::new(false));
-    let failure = Rc::new(Cell::new(None));
-
+    options
+        .follow_redirects(RemoteRedirect::None)
+        .proxy_options(proxy)
+        .download_tags(AutotagOption::None)
+        .update_fetchhead(false)
+        .custom_headers(&headers)
+        .map_err(fault)?;
+    let failure = Cell::new(None);
+    let check = || match checkpoint() {
+        Ok(()) => true,
+        Err(error) => {
+            failure.set(Some(error));
+            false
+        }
+    };
     let mut callbacks = RemoteCallbacks::new();
-    let transfer_timed_out = Rc::clone(&timed_out);
-    let transfer_failure = Rc::clone(&failure);
-    callbacks.transfer_progress(move |_progress| {
-        if let Err(error) = checkpoint() {
-            transfer_failure.set(Some(error));
-            return false;
-        }
-        !deadline_exceeded(deadline, &transfer_timed_out)
-    });
-    let sideband_timed_out = Rc::clone(&timed_out);
-    let sideband_failure = Rc::clone(&failure);
-    callbacks.sideband_progress(move |_data| {
-        if let Err(error) = checkpoint() {
-            sideband_failure.set(Some(error));
-            return false;
-        }
-        !deadline_exceeded(deadline, &sideband_timed_out)
-    });
-    let credentials_timed_out = Rc::clone(&timed_out);
-    // see NGG-193: anonymous subtree fetch never supplies credentials; this
-    // callback only extends the deadline bound into the auth-negotiation phase.
-    callbacks.credentials(move |_url, _username, _allowed_types| {
-        deadline_exceeded(deadline, &credentials_timed_out);
-        Err(git2::Error::from_str(NO_ANONYMOUS_CREDENTIALS_REASON))
-    });
-    let certificate_timed_out = Rc::clone(&timed_out);
-    callbacks.certificate_check(move |_cert, _host| {
-        if deadline_exceeded(deadline, &certificate_timed_out) {
-            Err(git2::Error::from_str(FETCH_TIMED_OUT_REASON))
-        } else {
-            Ok(CertificateCheckStatus::CertificatePassthrough)
-        }
-    });
+    callbacks.transfer_progress(|_| check());
+    callbacks.sideband_progress(|_| check());
     options.remote_callbacks(callbacks);
 
     let ref_name = subtree_fetch_ref_name();
     let refspec = format!("+{git_ref}:{ref_name}");
-    let fetch_outcome = remote.fetch(&[refspec.as_str()], Some(&mut options), NO_REFLOG_MESSAGE);
+    let fetch_outcome = remote.fetch_with_checkpoint(
+        &[refspec.as_str()],
+        Some(&mut options),
+        Some(FETCH_REFLOG_MESSAGE),
+        check,
+    );
     let outcome = if let Some(error) = failure.take() {
         Err(error)
     } else {
@@ -1111,10 +1125,7 @@ pub(super) fn perform_fetch(
                 }
                 Err(err) => Err(git_err(operation, err)),
             }),
-            Err(_) if timed_out.get() => {
-                Err(Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() })
-            }
-            Err(err) => Err(git_err(operation, err)),
+            Err(error) => Err(fault(error)),
         }
     };
     combine_with_ref_cleanup(operation, prefix, repo, &ref_name, outcome)
@@ -1343,3 +1354,7 @@ fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>,
     })?;
     Ok(paths.into_iter().collect())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/subtree_fetch.rs"]
+mod fetch_tests;

@@ -1143,6 +1143,15 @@ GIT_EXTERN(int) git_remote_fetch(
 		const git_fetch_options *opts,
 		const char *reflog_message);
 
+GIT_EXTERN(int) git_remote_http_proxy_config(git_buf *out, git_remote *remote);
+
+typedef int GIT_CALLBACK(git_network_checkpoint_cb)(void *payload);
+
+GIT_EXTERN(int) git_remote_fetch_with_checkpoint(
+        git_remote *remote, const git_strarray *refspecs,
+        const git_fetch_options *opts, const char *reflog_message,
+        git_network_checkpoint_cb checkpoint, void *payload);
+
 /**
  * Prune tracking refs that are no longer present on remote.
  *

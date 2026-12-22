@@ -206,6 +206,13 @@ pub struct SuggestionRange<'a> {
 }
 
 impl ReviewThread {
+    pub fn same_thread(&self, other: &Self) -> bool {
+        self.id == other.id
+            && (self.id.is_some()
+                || (self.root_comment_id.is_some()
+                    && self.root_comment_id == other.root_comment_id))
+    }
+
     pub fn started_by_bot(&self) -> bool {
         self.comments.first().is_some_and(|comment| comment.bot)
     }
@@ -1309,11 +1316,12 @@ impl ProviderReviewModel {
         };
         let mut threads = self.threads.clone();
         for thread in arrived {
-            match threads.iter_mut().find(|known| known.id.is_some() && known.id == thread.id) {
+            match threads.iter_mut().find(|known| known.same_thread(&thread)) {
                 Some(known) => *known = thread,
                 None => threads.push(thread),
             }
         }
+        threads.sort_by(|left, right| thread_order(left, right));
         self.set_threads(threads, self.threads_status)
     }
 
@@ -1904,6 +1912,14 @@ fn thread_comment(
     }
 }
 
+fn thread_order(left: &ReviewThread, right: &ReviewThread) -> Ordering {
+    left.state
+        .cmp(&right.state)
+        .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
+        .then_with(|| left.line.cmp(&right.line))
+        .then_with(|| left.id.cmp(&right.id))
+}
+
 fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
     match (left, right) {
         (Some(left), Some(right)) => natural(left, right),
@@ -2013,13 +2029,7 @@ fn thread_rows(
                 .collect(),
         });
     }
-    threads.sort_by(|left, right| {
-        left.state
-            .cmp(&right.state)
-            .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
-            .then_with(|| left.line.cmp(&right.line))
-            .then_with(|| left.id.cmp(&right.id))
-    });
+    threads.sort_by(thread_order);
     (threads.into_iter().map(Arc::new).collect(), refusals)
 }
 

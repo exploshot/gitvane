@@ -1472,7 +1472,7 @@ impl ReviewView {
             });
         }
         let (pages, mut arrivals) = mpsc::unbounded_channel();
-        let loading = self.runtime.provider_review_comments(repository, number, pages);
+        let loading = self.runtime.provider_review_comments(repository, number, Some(pages));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some(comments) = arrivals.recv().await {
                 let Some(view) = this.upgrade() else { break };

@@ -117,18 +117,36 @@ pub fn thread_slot(
 
 impl ThreadUi {
     pub fn carried_over(&self, previous: &[Arc<ReviewThread>], next: &[Arc<ReviewThread>]) -> Self {
+        let thread_at = |index: usize| {
+            let thread = previous.get(index)?;
+            next.iter().position(|candidate| candidate.same_thread(thread))
+        };
+        let comment_at = |index: usize, comment: usize| {
+            let id = previous.get(index)?.comments.get(comment)?.node_id.as_ref()?;
+            let thread = thread_at(index)?;
+            let comments = &next.get(thread)?.comments;
+            let comment = comments.iter().position(|known| known.node_id.as_ref() == Some(id))?;
+            Some((thread, comment))
+        };
         let flipped = self
             .flipped
             .iter()
             .filter_map(|index| {
-                let thread = previous.get(*index)?;
-                let id = thread.id.as_ref()?;
-                let carried = next.iter().position(|thread| thread.id.as_ref() == Some(id))?;
-                (self.is_open(thread, *index) != opens_by_default(&next[carried]))
-                    .then_some(carried)
+                let carried = thread_at(*index)?;
+                let open = self.is_open(previous.get(*index)?, *index);
+                (open != opens_by_default(next.get(carried)?)).then_some(carried)
             })
             .collect();
-        Self { flipped, ..Self::default() }
+        let expanded = self
+            .expanded
+            .iter()
+            .filter_map(|(thread, comment)| comment_at(*thread, *comment))
+            .collect();
+        let prompt = self.prompt.and_then(|(thread, prompt)| {
+            let (thread, comment) = comment_at(thread, prompt.comment)?;
+            Some((thread, CommentPrompt { comment, ..prompt }))
+        });
+        Self { flipped, expanded, prompt }
     }
 
     pub fn is_open(&self, thread: &ReviewThread, id: usize) -> bool {

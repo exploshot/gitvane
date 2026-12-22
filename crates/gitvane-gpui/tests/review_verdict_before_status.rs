@@ -165,14 +165,16 @@ fn a_later_thread_page_adds_to_the_first_and_its_failure_keeps_it() {
     let shown = |model: &ProviderReviewModel| -> Vec<Option<String>> {
         model.threads().iter().map(|thread| thread.id.clone()).collect()
     };
-    model.apply_comment_page(generation, &[comment("first")]).unwrap();
+    let mut resolved = comment("first");
+    resolved.resolved = Some(true);
+    model.apply_comment_page(generation, &[resolved]).unwrap();
     assert_eq!(model.threads_status(), ReviewThreadsStatus::Loading);
     model.apply_comment_page(generation, &[comment("second")]).unwrap();
-    assert_eq!(shown(&model), [Some("first".to_owned()), Some("second".to_owned())]);
+    assert_eq!(shown(&model), [Some("second".to_owned()), Some("first".to_owned())]);
     let refused = Err(Error::Validation { reason: "provider is down".to_owned() });
     assert!(model.apply_comments(generation, refused).is_err());
     assert_eq!(model.threads_status(), ReviewThreadsStatus::Failed);
-    assert_eq!(shown(&model), [Some("first".to_owned()), Some("second".to_owned())]);
+    assert_eq!(shown(&model), [Some("second".to_owned()), Some("first".to_owned())]);
 }
 
 #[test]

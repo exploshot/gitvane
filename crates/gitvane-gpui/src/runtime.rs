@@ -251,6 +251,7 @@ const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
+const COMMENT_PAGES_QUERY_KEY: &str = "review-comment-pages";
 const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
@@ -334,6 +335,15 @@ async fn open_tracked_issue(
     let repository = path_text(&path)?;
     let configured = tracker_bindings(&session, &issues, &path).await?;
     issues.open(repository, &connection_id, &issue_id, configured).await
+}
+
+fn comment_pages_closed() -> Error {
+    Error::JobCancelled {
+        query_key: COMMENT_PAGES_QUERY_KEY.to_owned(),
+        sequence: 0,
+        reason: COMMENT_PAGES_CLOSED.to_owned(),
+        cause: JobCancellationCause::RequestedByUser,
+    }
 }
 
 fn repository_text(path: &Path) -> Result<&str> {
@@ -1772,7 +1782,7 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
-        pages: mpsc::UnboundedSender<Vec<ProviderReviewComment>>,
+        pages: Option<mpsc::UnboundedSender<Vec<ProviderReviewComment>>>,
     ) -> RuntimeFuture<ProviderCommentPage> {
         let providers = self.providers();
         run_on(&self.handle, async move {
@@ -1780,10 +1790,9 @@ impl RepositoryRuntime {
                 providers?.environment.provider().as_ref(),
                 repository,
                 number,
-                &move |items| {
-                    pages
-                        .send(items)
-                        .map_err(|_| Error::Validation { reason: COMMENT_PAGES_CLOSED.to_owned() })
+                &move |items| match &pages {
+                    Some(pages) => pages.send(items).map_err(|_| comment_pages_closed()),
+                    None => Ok(()),
                 },
             )
             .await
@@ -1822,7 +1831,7 @@ impl RepositoryRuntime {
         number: u64,
     ) -> ConversationReads {
         let stored = self.stored_review_comments(repository.clone(), number);
-        let live = self.provider_review_comments(repository, number);
+        let live = self.provider_review_comments(repository, number, None);
         ConversationReads {
             stored: Box::pin(async move { conversation_comments(stored.await?) }),
             live: Box::pin(async move { conversation_comments(live.await?.items) }),

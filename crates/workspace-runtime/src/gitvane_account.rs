@@ -419,15 +419,6 @@ pub fn account_status(
     GitVaneAccountStatus { state, device_id, enrollment: None, endpoint: None }
 }
 
-fn send_hint(events: &broadcast::Sender<WatchHint>, hint: WatchHint) {
-    match events.send(hint) {
-        Ok(_) => {}
-        Err(broadcast::error::SendError(_)) => {
-            // New subscribers receive RefreshEverything before reading this channel.
-        }
-    }
-}
-
 fn publish_account(account: &watch::Sender<GitVaneAccountStatus>, next: GitVaneAccountStatus) {
     account.send_if_modified(|current| {
         if current.state == next.state && current.device_id == next.device_id {
@@ -483,13 +474,13 @@ async fn watch_connected(
                     RelayWatchEvent::Watching => {
                         watching_since.get_or_insert_with(Instant::now);
                         coordinator.report_saas(SaasState::Ok)?;
-                        send_hint(events, WatchHint::RefreshEverything);
+                        drop(events.send(WatchHint::RefreshEverything));
                     }
                     RelayWatchEvent::Hint(hint) => {
-                        send_hint(events, WatchHint::Repository(hint));
+                        drop(events.send(WatchHint::Repository(hint)));
                     }
                     RelayWatchEvent::Lagged => {
-                        send_hint(events, WatchHint::RefreshEverything);
+                        drop(events.send(WatchHint::RefreshEverything));
                     }
                 }
             }

@@ -1,7 +1,13 @@
 use redb::{Database, ReadableDatabase, ReadableTableMetadata, TableDefinition};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+const CRASH_CHILD_PATH: &str = "NGG55_RECOVERY_RETENTION_CRASH_CHILD_PATH";
+const CRASH_TEST: &str = "recovery_retention::interrupted_write_leaves_no_partial_cache_entry";
+const CRASH_ACKNOWLEDGED: &str = "recovery-retention-crash-child-wrote";
 
 struct FixtureDirectory(std::path::PathBuf);
 
@@ -93,4 +99,61 @@ fn retention_evicts_in_byte_key_order_and_preserves_incoming_snapshot() {
     for key in &keys[1..] {
         assert!(store::get_commit_graph(&database, key).unwrap().is_some());
     }
+}
+
+#[test]
+fn corrupt_entry_decodes_as_a_typed_error_and_recovers_on_overwrite() {
+    let directory = FixtureDirectory::new();
+    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
+    let key = store::commit_graph_cache_key("repository", &[]);
+    let transaction = database.begin_write().unwrap();
+    {
+        let mut table = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
+        table.insert(key.as_slice(), b"\x01invalid".as_slice()).unwrap();
+        assert_eq!(table.len().unwrap(), 1);
+    }
+    transaction.commit().unwrap();
+
+    assert!(matches!(
+        store::get_commit_graph(&database, &key),
+        Err(Error::Store { operation: "decode", .. })
+    ));
+
+    let nodes = graph();
+    store::put_commit_graph(&database, &key, &nodes).unwrap();
+    assert_eq!(store::get_commit_graph(&database, &key).unwrap().unwrap().len(), nodes.len());
+}
+
+#[test]
+fn interrupted_write_leaves_no_partial_cache_entry() {
+    let key = store::commit_graph_cache_key("repository", &[]);
+    if let Some(path) = std::env::var_os(CRASH_CHILD_PATH) {
+        let database = store::open_or_create(std::path::Path::new(&path)).unwrap();
+        let transaction = database.begin_write().unwrap();
+        {
+            let mut table = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
+            table.insert(key.as_slice(), b"uncommitted".as_slice()).unwrap();
+        }
+        println!("{CRASH_ACKNOWLEDGED}");
+        std::io::stdout().flush().unwrap();
+        std::io::stdin().read_exact(&mut [0_u8]).unwrap();
+        return;
+    }
+    let directory = FixtureDirectory::new();
+    let path = directory.path().join("state.redb");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CRASH_TEST, "--nocapture"])
+        .env(CRASH_CHILD_PATH, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let acknowledged =
+        output.lines().map(|line| line.unwrap()).any(|line| line.contains(CRASH_ACKNOWLEDGED));
+    assert!(acknowledged, "writer never acknowledged its write");
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let database = store::open_or_create(&path).unwrap();
+    assert!(store::get_commit_graph(&database, &key).unwrap().is_none());
 }

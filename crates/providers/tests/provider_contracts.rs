@@ -1401,43 +1401,114 @@ fn linked(value: Value, next: &str) -> TransportResult {
 }
 
 #[tokio::test]
-async fn clone_listing_reads_the_first_and_second_page_of_every_forge() {
-    let github = "https://api.github.com/user/repos?per_page=100&sort=pushed&page=2";
-    let gitlab = "https://gitlab.com/api/v4/projects?imported=false&include_hidden=false&membership=true&order_by=last_activity_at&owned=false&page=2&per_page=100&simple=false&sort=desc&starred=false";
-    let project = json!({"id":42,"path_with_namespace":"group/project","visibility":"private",
-        "star_count":1,"web_url":"https://gitlab.com/group/project"});
-    let mut repository = github_repository(&instance(ProviderKind::GitHub, Deployment::Cloud));
-    repository["visibility"] = json!("private");
-    repository["stargazers_count"] = json!(1);
-    for (kind, item, link) in
-        [(ProviderKind::GitHub, repository, github), (ProviderKind::GitLab, project, gitlab)]
-    {
-        let transport =
-            ScriptedTransport::new(vec![linked(json!([item]), link), response(json!([item]))]);
-        let api = client(account_scope(kind, Deployment::Cloud, "1"), transport.clone());
-        let pages = [1, 2].map(|page| ForgeRepositoryQuery::new(None, None, page).unwrap());
-        let mut listed = Vec::new();
-        match kind {
-            ProviderKind::GitHub => {
-                let adapter = GithubAdapter::new(api).unwrap();
-                for page in &pages {
-                    listed.push(adapter.forge_repositories(page).await.unwrap());
-                }
+async fn forge_listings_return_rows_and_load_the_second_page() {
+    let mut checked = 0;
+    for (kind, search, owner, path, filters) in [
+        (ProviderKind::GitHub, None, None, "user/repos", "sort=pushed"),
+        (ProviderKind::GitHub, Some("tool"), None, "search/repositories", "q=tool+user%3Amine"),
+        (ProviderKind::GitHub, None, Some("mine"), "search/repositories", "q=user%3Amine"),
+        (ProviderKind::GitLab, None, None, "projects", "order_by=last_activity_at&membership=true"),
+        (
+            ProviderKind::GitLab,
+            Some("tool"),
+            None,
+            "projects",
+            "order_by=last_activity_at&search=tool&membership=true",
+        ),
+        (
+            ProviderKind::GitLab,
+            Some("tool"),
+            Some("mine"),
+            "groups/mine/projects",
+            "order_by=last_activity_at&search=tool&include_subgroups=true",
+        ),
+        (
+            ProviderKind::GitLab,
+            None,
+            Some("gitlab-org"),
+            "groups/gitlab-org/projects",
+            "order_by=last_activity_at&include_subgroups=true",
+        ),
+    ] {
+        let scope = account_scope(kind, Deployment::Cloud, "1");
+        let row = match kind {
+            ProviderKind::GitHub => json!({"id":42,"full_name":"mine/tool","fork":false,
+                "private":false,"stargazers_count":0,"html_url":"https://github.com/mine/tool"}),
+            ProviderKind::GitLab => json!({"id":42,"path_with_namespace":"mine/tool",
+                "visibility":"public","star_count":0,"web_url":"https://gitlab.com/mine/tool"}),
+        };
+        let mut next_row = row.clone();
+        next_row["id"] = json!(43);
+        let body = |row| {
+            if kind == ProviderKind::GitHub && path == "search/repositories" {
+                json!({"items":[row]})
+            } else {
+                json!([row])
             }
-            ProviderKind::GitLab => {
-                let adapter = GitlabAdapter::new(api).unwrap();
-                for page in &pages {
-                    listed.push(adapter.forge_repositories(page).await.unwrap());
-                }
-            }
+        };
+        let next = format!(
+            "{}/{path}?per_page=100&{filters}&page=2",
+            scope.instance().origin().canonical()
+        );
+        let link = if kind == ProviderKind::GitLab && owner == Some("gitlab-org") {
+            format!(
+                "{next}&id=gitlab-org&include_ancestor_groups=false&owned=false&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true"
+            )
+        } else {
+            next.clone()
+        };
+        let needs_login = kind == ProviderKind::GitHub && search.is_some() && owner.is_none();
+        let mut replies = Vec::new();
+        if needs_login {
+            replies.push(response(json!({"login":"mine"})));
         }
-        let shape: Vec<_> = listed.iter().map(|page| (page.items.len(), page.has_more)).collect();
-        assert_eq!(shape, [(1, true), (1, false)], "{kind:?}");
-        transport.assert_exhausted(2);
+        replies.push(linked(body(row), &link));
+        if needs_login {
+            replies.push(response(json!({"login":"mine"})));
+        }
+        replies.push(response(body(next_row)));
+        let transport = ScriptedTransport::new(replies);
+        for page in 1..=2 {
+            let query = ForgeRepositoryQuery::new(
+                search.map(str::to_owned),
+                owner.map(str::to_owned),
+                page,
+            )
+            .unwrap();
+            let api = client(scope.clone(), transport.clone());
+            let listing = match kind {
+                ProviderKind::GitHub => {
+                    GithubAdapter::new(api).unwrap().forge_repositories(&query).await
+                }
+                ProviderKind::GitLab => {
+                    GitlabAdapter::new(api).unwrap().forge_repositories(&query).await
+                }
+            }
+            .unwrap();
+            assert_eq!(listing.items.len(), 1, "{kind:?} {path} page {page}");
+            assert_eq!(
+                listing.items[0].summary.remote_id,
+                RemoteRepositoryId::from_number(41 + u64::from(page))
+            );
+            assert_eq!(listing.has_more, page == 1);
+        }
+        transport.assert_exhausted(if needs_login { 4 } else { 2 });
         let requests = transport.requests.lock().unwrap();
-        assert!(requests[1].url().query_pairs().any(|(key, value)| key == "page" && value == "2"));
-        assert!(!requests[1].url().query_pairs().any(|(key, _)| key == "starred"));
+        let listing_requests: Vec<_> =
+            requests.iter().filter(|request| request.url().path().ends_with(path)).collect();
+        assert_eq!(listing_requests.len(), 2);
+        for (request, page) in listing_requests.iter().zip(1..=2) {
+            let sent = if page == 1 { next.trim_end_matches("&page=2") } else { next.as_str() };
+            let expected = Url::parse(sent).unwrap();
+            let mut expected: Vec<_> = expected.query_pairs().collect();
+            let mut actual: Vec<_> = request.url().query_pairs().collect();
+            expected.sort();
+            actual.sort();
+            assert_eq!(actual, expected);
+        }
+        checked += 1;
     }
+    assert_eq!(checked, 7);
 }
 
 #[tokio::test]

@@ -77,7 +77,7 @@ impl ForgeCloneView {
                     for failure in &loaded.unavailable {
                         view.report(copy::ACCOUNTS_LOAD_FAILED, &failure.error, cx);
                     }
-                    view.browser.set_accounts(loaded.accounts);
+                    view.browser.set_accounts(loaded.accounts, !loaded.unavailable.is_empty());
                     view.query(false, cx);
                 }
                 Err(error) => {
@@ -102,7 +102,7 @@ impl ForgeCloneView {
                     move |view, outcome, cx| match outcome {
                         Ok(page) => view.browser.apply(generation, page),
                         Err(error) => {
-                            view.browser.fail(generation, more);
+                            view.browser.fail(generation);
                             view.report(copy::FORGE_LIST_FAILED, &error, cx);
                         }
                     },

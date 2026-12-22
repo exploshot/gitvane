@@ -9,8 +9,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FORGE_CONNECT_ID, FORGE_EMPTY_SELECTOR, FORGE_LIST_ID, FORGE_MORE_ID, FORGE_RETRY_ID,
-    FORGE_SEARCH_ID, forge_account_id, forge_owner_id, forge_row_clone_id, forge_row_id,
+    FORGE_CONNECT_ID, FORGE_EMPTY_SELECTOR, FORGE_FAILED_SELECTOR, FORGE_LIST_ID,
+    FORGE_LOADING_SELECTOR, FORGE_MORE_ID, FORGE_RETRY_ID, FORGE_SEARCH_ID, forge_account_id,
+    forge_owner_id, forge_row_clone_id, forge_row_id,
 };
 use crate::model::{ForgeAction, ForgeBrowser, ForgeListing};
 use crate::molecules::{empty_state, filter_tabs};
@@ -128,23 +129,27 @@ fn rows(
 
 fn prompt(
     line: &'static str,
+    selector: &'static str,
     id: &'static str,
     label: &'static str,
     action: ForgeAction,
     on_action: &ForgeHandler,
 ) -> Div {
-    v_flex()
-        .items_center()
-        .gap_2()
-        .child(empty_state(line, None, FORGE_EMPTY_SELECTOR))
-        .child(button(ButtonKind::Primary, id, label, press(action_click(on_action, action))))
+    v_flex().items_center().gap_2().child(empty_state(line, None, selector)).child(button(
+        ButtonKind::Primary,
+        id,
+        label,
+        press(action_click(on_action, action)),
+    ))
 }
 
 fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
     match browser.listing() {
-        ForgeListing::Loading => v_flex().child(skeleton_rows(theme::PR_SKELETON_ROWS)),
+        ForgeListing::Loading => skeleton_rows(theme::PR_SKELETON_ROWS)
+            .debug_selector(|| FORGE_LOADING_SELECTOR.to_owned()),
         ForgeListing::Failed => prompt(
             copy::FORGE_NOT_LOADED,
+            FORGE_FAILED_SELECTOR,
             FORGE_RETRY_ID,
             copy::RETRY,
             ForgeAction::Retry,
@@ -152,6 +157,7 @@ fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
         ),
         ForgeListing::Loaded if browser.accounts().is_empty() => prompt(
             copy::FORGE_NOT_CONNECTED,
+            FORGE_EMPTY_SELECTOR,
             FORGE_CONNECT_ID,
             copy::FORGE_CONNECT,
             ForgeAction::Connect,

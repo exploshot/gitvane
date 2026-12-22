@@ -134,7 +134,7 @@ impl ForgeBrowser {
         self.accounts.get(self.account).map(|account| account.connection_id.clone())
     }
 
-    pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>) {
+    pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>, unreadable: bool) {
         let kept = self.connection_id().and_then(|connection| {
             accounts.iter().position(|account| account.connection_id == connection)
         });
@@ -148,7 +148,7 @@ impl ForgeBrowser {
         }
         self.reset_results();
         if self.accounts.is_empty() {
-            self.listing = ForgeListing::Loaded;
+            self.listing = if unreadable { ForgeListing::Failed } else { ForgeListing::Loaded };
         }
     }
 
@@ -189,11 +189,14 @@ impl ForgeBrowser {
         }
         let page = if more { self.next_page } else { FIRST_FORGE_PAGE };
         let search = Some(self.search.trim().to_owned()).filter(|search| !search.is_empty());
+        if !more {
+            self.clear_rows();
+        }
         let query = match ForgeRepositoryQuery::new(search, self.owner.clone(), page) {
             Ok(query) => query,
             Err(error) => {
                 self.generation += 1;
-                self.fail(self.generation, more);
+                self.fail(self.generation);
                 return Err(error);
             }
         };
@@ -204,14 +207,9 @@ impl ForgeBrowser {
         Ok(Some((self.generation, query)))
     }
 
-    pub fn fail(&mut self, generation: u64, more: bool) {
-        if generation != self.generation {
-            return;
-        }
-        self.listing = ForgeListing::Failed;
-        if !more {
-            self.rows.clear();
-            self.has_more = false;
+    pub fn fail(&mut self, generation: u64) {
+        if generation == self.generation {
+            self.listing = ForgeListing::Failed;
         }
     }
 
@@ -220,16 +218,17 @@ impl ForgeBrowser {
             return;
         }
         self.listing = ForgeListing::Loaded;
-        if page.page == FIRST_FORGE_PAGE {
-            self.rows.clear();
-        }
         self.owners.extend(
             page.items
                 .iter()
                 .filter_map(|row| row.full_path.rsplit_once(OWNER_SEPARATOR))
                 .map(|(owner, _)| owner.to_owned()),
         );
-        self.rows.extend(page.items);
+        for row in page.items {
+            if self.rows.iter().all(|listed| listed.clone_url != row.clone_url) {
+                self.rows.push(row);
+            }
+        }
         self.has_more = page.has_more;
         self.next_page = page.page + 1;
     }
@@ -259,10 +258,14 @@ impl ForgeBrowser {
         self.owners.clear();
     }
 
-    fn reset_results(&mut self) {
+    fn clear_rows(&mut self) {
         self.rows.clear();
         self.selected.clear();
         self.has_more = false;
+    }
+
+    fn reset_results(&mut self) {
+        self.clear_rows();
         self.listing = ForgeListing::Loading;
         self.generation += 1;
     }

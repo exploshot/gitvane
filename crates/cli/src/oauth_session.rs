@@ -25,7 +25,6 @@ const SERVICE_ARGUMENT: &str = "--oauth-session-service";
 const CALLBACK_INPUT_INVALID: &str = "provider callback input is invalid";
 const CALLBACK_LINE_END_BYTES: usize = 2;
 const SERVICE_IDLE_SECONDS: u64 = 60 * 15;
-const FIXTURE_IDLE_SECONDS: u64 = 60;
 const FIRST_PRIVATE_FD: i32 = 3;
 const SOCKET_PERMISSIONS: u32 = 0o600;
 const SOCKET_CONNECT_OPERATION: &str = "oauth_socket_connect";
@@ -262,13 +261,8 @@ pub async fn serve(channel: &mut Option<std::fs::File>) -> shared_errors::Result
         store::open_peer_sql_store(&directory)
             .map_err(|_| startup_failure(OAuthSessionStartFailure::Database))?,
     );
-    let fixture = std::env::var_os(providers::oauth::device::DEVICE_ENDPOINT_ENV).is_some();
-    let transport = if fixture {
-        ReqwestTransport::oauth_loopback_fixture()
-    } else {
-        ReqwestTransport::new(TransportConfig::default())
-    }
-    .map_err(|_| startup_failure(OAuthSessionStartFailure::Transport))?;
+    let transport = ReqwestTransport::new(TransportConfig::default())
+        .map_err(|_| startup_failure(OAuthSessionStartFailure::Transport))?;
     let registry = gitvane_core::oauth::sign_in_registry_with_transport(
         Arc::new(transport),
         Arc::new(SystemBrowser),
@@ -276,10 +270,10 @@ pub async fn serve(channel: &mut Option<std::fs::File>) -> shared_errors::Result
     );
     drop(startup_lock);
     signal_startup(channel, Ok(()))?;
-    let idle_seconds = if fixture { FIXTURE_IDLE_SECONDS } else { SERVICE_IDLE_SECONDS };
     loop {
         let accepted =
-            tokio::time::timeout(Duration::from_secs(idle_seconds), listener.accept()).await;
+            tokio::time::timeout(Duration::from_secs(SERVICE_IDLE_SECONDS), listener.accept())
+                .await;
         let stream = match accepted {
             Ok(Ok((stream, _))) => stream,
             Ok(Err(_)) | Err(_) => break,

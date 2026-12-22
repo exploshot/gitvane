@@ -459,14 +459,6 @@ struct Journal {
 }
 impl Journal {
     fn directory(&mut self, parent: &File, name: &str) -> Result<File> {
-        self.directory_with(parent, name, open_private_directory)
-    }
-    fn directory_with(
-        &mut self,
-        parent: &File,
-        name: &str,
-        open: impl FnOnce(&File, &str) -> Result<File>,
-    ) -> Result<File> {
         let retained_parent = parent.try_clone().map_err(|error| io("retain_parent", error))?;
         match mkdirat(parent, name, private_mode(PRIVATE_DIRECTORY)?) {
             Ok(()) => {}
@@ -483,7 +475,7 @@ impl Journal {
             directory: true,
             mode: PRIVATE_DIRECTORY,
         });
-        let file = open(parent, name)?;
+        let file = open_private_directory(parent, name)?;
         if identity(&file)? != inode {
             return Err(Error::UnsafeResource);
         }

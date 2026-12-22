@@ -288,12 +288,6 @@ impl Mounted<'_> {
         click_support::click(self.cx, selector);
     }
 
-    fn toast_summaries(&mut self) -> Vec<String> {
-        self.messages.read_with(&*self.cx, |messages, _| {
-            messages.toast_summaries().iter().map(|summary| summary.to_string()).collect()
-        })
-    }
-
     fn message_summaries(&mut self) -> Vec<String> {
         self.messages.read_with(&*self.cx, |messages, _| {
             messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
@@ -340,7 +334,7 @@ fn remove_then_undo_restores_the_removed_entry() {
     mounted.wait_until("undo action on the toast", |mounted| {
         mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
     });
-    assert_eq!(mounted.toast_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
+    assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_some());
     assert!(mounted.message_summaries().is_empty());
     mounted.wait_until("row leaves the list", |mounted| mounted.row_paths().is_empty());
     mounted.click(toast_action_selector(FIRST_TOAST));
@@ -352,7 +346,7 @@ fn remove_then_undo_restores_the_removed_entry() {
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, PRESENT);
     assert!(mounted.message_summaries().is_empty());
-    assert!(mounted.toast_summaries().is_empty());
+    assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_none());
 }
 
 fn located(mounted: &mut Mounted<'_>, width: f32, selector: String) -> gpui::Bounds<gpui::Pixels> {

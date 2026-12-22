@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
-use gitvane_gpui::views::AppShell;
+use gitvane_gpui::views::DashboardView;
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
@@ -18,12 +18,14 @@ const SCROLL_PIXELS: f32 = 100_000.0;
 const COMMIT_MESSAGE: &str = "commit";
 const FIXTURE_FILE: &str = "a.txt";
 
-fn wait_until_listed_and_settled(window: &mut VisualTestContext, shell: &Entity<AppShell>) {
+fn wait_until_listed_and_settled(
+    window: &mut VisualTestContext,
+    dashboard: &Entity<DashboardView>,
+) {
     repository_mount::wait_until(window, "history never settled", |window| {
         support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).is_some()
-            && shell.read_with(&*window, |shell, cx| {
-                shell.repository_view().is_some_and(|view| view.read(cx).history_settled())
-            })
+            && dashboard
+                .read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).active_count() == 0)
     });
 }
 
@@ -45,11 +47,11 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
     let oldest = git_fixture::git(&repository, &["rev-list", "--max-parents=0", "HEAD"]);
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
     let view = shell
         .read_with(&*window, |shell, _| shell.repository_view().cloned())
         .expect("repository view");
-    wait_until_listed_and_settled(window, &shell);
+    wait_until_listed_and_settled(window, &dashboard);
     for _ in 0..WARMUP_DRAWS {
         support::redraw(window);
     }
@@ -59,7 +61,7 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
     );
     let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
     window.simulate_mouse_move(list.center(), None, Modifiers::none());
-    wait_until_listed_and_settled(window, &shell);
+    wait_until_listed_and_settled(window, &dashboard);
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     window.update(|_, cx| {

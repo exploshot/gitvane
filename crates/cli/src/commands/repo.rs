@@ -526,12 +526,6 @@ fn repository_descriptors() -> impl Iterator<Item = &'static SettingDescriptor> 
     SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == SettingScope::Repository)
 }
 
-pub fn settings_key_names() -> impl Iterator<Item = String> {
-    repository_descriptors()
-        .map(|descriptor| format!("{SETTINGS_REPOSITORY_PREFIX}{}", descriptor.id.key()))
-        .chain(SETTINGS_KEYS.iter().map(|(name, _)| (*name).to_owned()))
-}
-
 impl SettingsKey {
     fn is_repository(&self) -> bool {
         matches!(self, Self::Repository(_))

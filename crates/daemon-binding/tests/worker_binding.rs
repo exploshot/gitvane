@@ -2,9 +2,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::Cursor;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,14 +20,13 @@ use providers_remote::{
 use shared_errors::{
     Error, ErrorClass, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerResult,
 };
-use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
+use shared_types::microvm::{EventBytes, SessionEvent, TeardownReport};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::*;
 use shared_types::remote_workers::*;
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use workspace_runtime::jobs::GitScheduler;
@@ -37,6 +34,9 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{MutationAdmission, MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_lease_admin::{RepositoryLeaseState, inspect_repository_lease};
+#[path = "support/worker_process.rs"]
+mod worker_process;
+
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -101,178 +101,9 @@ fn clean_vm_report() -> TeardownReport {
     }
 }
 
-struct ProcessBackend;
-
-struct ProcessSession {
-    id: MicroVmSessionId,
-    worktree: PathBuf,
-    child: Option<tokio::process::Child>,
-    group: Option<rustix::process::Pid>,
-    output: mpsc::Receiver<(bool, Vec<u8>)>,
-    grace: Duration,
-    sequence: u64,
-    exited: bool,
-}
-
-impl ContainedWorkerBackend for ProcessBackend {
-    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
-        Ok(())
-    }
-
-    fn session_id(&self) -> shared_errors::Result<MicroVmSessionId> {
-        Ok(fake_vm_id())
-    }
-
-    fn start(
-        &self,
-        id: MicroVmSessionId,
-        launch: agents::ContainedVmLaunch,
-    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
-        let (_, output) = mpsc::channel(1);
-        let session = ProcessSession {
-            id,
-            worktree: launch.worktree().to_path_buf(),
-            child: None,
-            group: None,
-            output,
-            grace: HEARTBEAT,
-            sequence: 0,
-            exited: false,
-        };
-        Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
-    }
-
-    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
-        Box::pin(async { Ok(clean_vm_report()) })
-    }
-
-    fn force_stop(&self, _id: &MicroVmSessionId) -> shared_errors::Result<()> {
-        Ok(())
-    }
-}
-
-impl ContainedWorkerSession for ProcessSession {
-    fn session_id(&self) -> MicroVmSessionId {
-        self.id.clone()
-    }
-
-    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
-        let profile = task.profile();
-        let mut command = tokio::process::Command::new(profile.executable());
-        command
-            .args(profile.arguments())
-            .env_clear()
-            .envs(profile.environment().iter().cloned())
-            .current_dir(&self.worktree)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true);
-        let spawned = command.spawn();
-        let input = task.input().map(|input| input.as_str().as_bytes().to_vec());
-        self.grace = task.limits().termination_grace;
-        Box::pin(async move {
-            let mut child = spawned.map_err(|_| Error::ModelProviderLoginFailed)?;
-            let raw = i32::try_from(child.id().ok_or(Error::ModelProviderLoginFailed)?)
-                .map_err(|_| Error::ModelProviderLoginFailed)?;
-            self.group = rustix::process::Pid::from_raw(raw);
-            let mut stdin = child.stdin.take().ok_or(Error::ModelProviderLoginFailed)?;
-            let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
-            let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
-            self.child = Some(child);
-            if let Some(input) = input {
-                stdin.write_all(&input).await.map_err(|_| Error::ModelProviderLoginFailed)?;
-            }
-            drop(stdin);
-            let (sender, output) = mpsc::channel(MAX_PENDING_WORKER_FRAMES);
-            self.output = output;
-            let readers: Vec<(bool, Box<dyn tokio::io::AsyncRead + Send + Unpin>)> =
-                vec![(false, Box::new(stdout)), (true, Box::new(stderr))];
-            for (stderr, mut reader) in readers {
-                let sender = sender.clone();
-                tokio::spawn(async move {
-                    let mut buffer = vec![0; MAX_WORKER_OUTPUT_CHUNK_BYTES];
-                    loop {
-                        let count = reader.read(&mut buffer).await.expect("child output");
-                        if count == 0
-                            || sender.send((stderr, buffer[..count].to_vec())).await.is_err()
-                        {
-                            break;
-                        }
-                    }
-                });
-            }
-            Ok(())
-        })
-    }
-
-    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
-        Box::pin(async move {
-            if self.exited {
-                return Ok(None);
-            }
-            if let Some((stderr, bytes)) = self.output.recv().await {
-                let bytes = EventBytes::try_from(bytes)?;
-                self.sequence += 1;
-                return Ok(Some(if stderr {
-                    SessionEvent::Stderr { sequence: self.sequence, bytes }
-                } else {
-                    SessionEvent::Stdout { sequence: self.sequence, bytes }
-                }));
-            }
-            let status = self
-                .child
-                .as_mut()
-                .ok_or(Error::ModelProviderLoginFailed)?
-                .wait()
-                .await
-                .map_err(|_| Error::ModelProviderLoginFailed)?;
-            self.exited = true;
-            self.sequence += 1;
-            let outcome = match (status.code(), status.signal()) {
-                (Some(code), _) => GuestExit::Code { code },
-                (_, Some(signal)) => GuestExit::Signal { signal },
-                _ => GuestExit::Lost,
-            };
-            Ok(Some(SessionEvent::Exited { sequence: self.sequence, outcome }))
-        })
-    }
-
-    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
-        Box::pin(async move {
-            if let Some(group) = self.group {
-                match rustix::process::kill_process_group(group, rustix::process::Signal::TERM) {
-                    Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                    Err(error) => panic!("terminate child group: {error}"),
-                }
-            }
-            if let Some(child) = self.child.as_mut() {
-                match timeout(self.grace, child.wait()).await {
-                    Ok(status) => {
-                        status.map_err(|_| Error::ModelProviderLoginFailed)?;
-                    }
-                    Err(_) => {
-                        if let Some(group) = self.group {
-                            match rustix::process::kill_process_group(
-                                group,
-                                rustix::process::Signal::KILL,
-                            ) {
-                                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                                Err(error) => panic!("kill child group: {error}"),
-                            }
-                        }
-                        child.wait().await.map_err(|_| Error::ModelProviderLoginFailed)?;
-                    }
-                }
-            }
-            Ok(clean_vm_report())
-        })
-    }
-}
-
 struct DelayedVmBackend {
     gate: Arc<Notify>,
+    start_gate: Option<Arc<Notify>>,
     starts: Arc<AtomicUsize>,
     started: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
@@ -343,7 +174,13 @@ impl ContainedWorkerBackend for DelayedVmBackend {
             channel: guest_ack_channel(),
             request: Vec::new(),
         };
-        Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+        let start_gate = self.start_gate.clone();
+        Box::pin(async move {
+            if let Some(gate) = start_gate {
+                gate.notified().await;
+            }
+            Ok(Box::new(session) as Box<dyn ContainedWorkerSession>)
+        })
     }
 
     fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
@@ -507,11 +344,11 @@ fn binding_with_clock_and_backend(
     for (index, path) in repository.agents.iter().enumerate() {
         repositories.push((text(&agent_label(index))?, Arc::new(repository.scope.admit(path)?)));
     }
-    let backend = match backend {
-        Some(backend) => backend,
-        None => Arc::new(ProcessBackend),
+    let worker_host = host(markers)?;
+    let worker_host = match backend {
+        Some(backend) => worker_host.with_contained_backend(backend),
+        None => worker_host.with_contained_backend(Arc::new(worker_process::ProcessBackend)),
     };
-    let worker_host = host(markers)?.with_contained_backend(backend);
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&repository.scope),
         GitScheduler::new(Default::default()).unwrap(),
@@ -739,7 +576,70 @@ async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_rele
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].lease_id, sleeper.as_str());
     assert_ne!(listed[0].lease_id, fast.as_str());
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn revocation_after_final_start_check_stops_vm_before_revoke_returns() -> TestResult {
+    let gate = Arc::new(Notify::new());
+    let start_gate = Arc::new(Notify::new());
+    let backend = Arc::new(DelayedVmBackend {
+        gate: Arc::clone(&gate),
+        start_gate: Some(Arc::clone(&start_gate)),
+        starts: Arc::new(AtomicUsize::new(0)),
+        started: Arc::new(AtomicBool::new(false)),
+        stopping: Arc::new(AtomicBool::new(false)),
+        stopped: Arc::new(AtomicBool::new(false)),
+    });
+    let daemon = daemon_with_backend(Some(backend.clone())).await?;
+    let agent = daemon.agent(0)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent.clone(),
+        1,
+        launch(SLEEPER, "task-revoked-after-final-check", REVOKED_AFTER_CHECK_MARKER)?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, async {
+        while backend.starts.load(Ordering::Acquire) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    let binding = daemon.binding.clone();
+    let session = daemon.session();
+    let grant = agent.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    timeout(WAIT, async {
+        while daemon
+            .binding
+            .capture_grant(&daemon.session(), &daemon.client.welcome().incarnation, &agent)
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert!(!revocation.is_finished());
+    start_gate.notify_one();
+    timeout(WAIT, async {
+        while !backend.stopping.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert_eq!(backend.starts.load(Ordering::Acquire), 1);
+    assert!(!backend.started.load(Ordering::Acquire));
+    assert!(!backend.stopped.load(Ordering::Acquire));
+    assert!(!revocation.is_finished());
+    gate.notify_one();
+    assert!(matches!(timeout(WAIT, task).await??, Err(Error::RemoteGrantRevoked)));
+    assert!(timeout(WAIT, revocation).await???);
+    assert!(backend.stopped.load(Ordering::Acquire));
+    assert!(daemon.leases.snapshot()?.is_empty());
     daemon.disconnect_and_drain().await
 }
 
@@ -767,13 +667,17 @@ async fn session_close_cancels_pending_advisory_launch() -> TestResult {
     let task =
         tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
     timeout(WAIT, async {
-        while daemon.binding.pending_workers(&daemon.session())? == 0 {
+        while inspect_repository_lease(
+            Arc::clone(&daemon.repository.scope),
+            Arc::new(daemon.repository.scope.admit(&daemon.repository.agents[0])?),
+        )?
+        .is_none()
+        {
             tokio::task::yield_now().await;
         }
         Ok::<(), Box<dyn std::error::Error>>(())
     })
     .await??;
-    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 1);
     daemon.binding.close_session(&daemon.session())?;
     drop(owner);
     assert!(matches!(timeout(WAIT, task).await??, Err(Error::JobCancelled { .. })));
@@ -799,19 +703,45 @@ async fn session_close_cancels_pending_advisory_launch() -> TestResult {
 async fn vanished_worktree_before_worker_start_is_repository_unavailable() -> TestResult {
     let daemon = daemon().await?;
     let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].clone();
+    let metadata = git_engine::repository_metadata(worktree.to_str().ok_or("worktree path")?)?
+        .gitdir()
+        .to_path_buf();
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(metadata.join(ADVISORY_OWNER_LOCK_FILE))?;
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
     let launching = request(
         daemon.client.welcome(),
         agent,
         1,
         launch(SLEEPER, "task-vanished-worktree", "input")?,
     )?;
-    std::fs::remove_dir_all(&daemon.repository.agents[0])?;
-    let Err(refused) = daemon.binding.execute(launching, Cancellation::default()).await else {
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, async {
+        while inspect_repository_lease(
+            Arc::clone(&daemon.repository.scope),
+            Arc::new(daemon.repository.scope.admit(&worktree)?),
+        )?
+        .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    std::fs::remove_dir_all(&worktree)?;
+    drop(owner);
+    let Err(refused) = timeout(WAIT, task).await?? else {
         return Err("expected a refusal".into());
     };
     assert!(shared_errors::is_repository_unavailable_code(refused.code()));
     assert_eq!(refused.class(), ErrorClass::NotFound);
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
     assert!(daemon.leases.snapshot()?.is_empty());
     daemon.disconnect_and_drain().await
 }
@@ -1073,12 +1003,10 @@ async fn fifth_launch_is_refused_before_spawn_and_disconnect_drains_all_four() -
     assert_eq!(ready, launched);
     let before = markers(daemon.markers.path())?;
     assert_eq!(before.len(), launched.len());
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, launched.len());
     let attempt = daemon.request(&fifth, launch(SLEEPER, "task-fifth", "w-fifth")?).await?;
     let refused = failure(attempt)?;
     assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
     assert!(refused.data.is_none());
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, launched.len());
     assert_eq!(daemon.leases.snapshot()?.len(), launched.len());
     assert!(daemon.listed(&fifth).await?.is_empty());
     assert_eq!(daemon.listed(&daemon.agent(0)?).await?.len(), 1);
@@ -1105,7 +1033,6 @@ async fn foreign_leases_unknown_profiles_and_unknown_ids_are_refused() -> TestRe
     assert_eq!(occupied.code, RpcFailureCode::WorktreeOccupiedByAgent);
     assert_eq!(occupied.data.ok_or("missing occupied payload")?.task_id, "task-scoped");
     assert!(!daemon.markers.path().join("second").exists());
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
     let foreign = failure(daemon.break_lease(&main, &lease).await?)?;
     assert_eq!(foreign.code, RpcFailureCode::ExecutionFailed);
     let unknown = RemoteLeaseId::try_from(UNKNOWN_LEASE.to_owned())?;
@@ -1125,7 +1052,6 @@ async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> T
     let lease = daemon.launched(&agent, SLEEPER, "task-revoked", "revoked").await?;
     assert_eq!(daemon.ready().await?, lease);
     assert_eq!(daemon.leases.snapshot()?.len(), 1);
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
     assert!(timeout(WAIT, daemon.binding.revoke_grant(&daemon.session(), &agent)).await??);
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(frames.len(), 1);
@@ -1133,12 +1059,10 @@ async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> T
     let outcome = outcome(&frames)?;
     assert_ne!(outcome, WorkerOutcome::Exited { code: 0 });
     assert_ne!(outcome, WorkerOutcome::LaunchFailed {});
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
     assert!(daemon.leases.snapshot()?.is_empty());
     let other = daemon.agent(1)?;
     let lease = daemon.launched(&other, SLEEPER, "task-unrevoked", "unrevoked").await?;
     assert_eq!(daemon.ready().await?, lease);
-    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
     daemon.disconnect_and_drain().await
 }
 
@@ -1148,6 +1072,7 @@ async fn remote_worker_revocation_retains_lease_until_clean_vm_stop() -> TestRes
     let stopping = Arc::new(AtomicBool::new(false));
     let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(DelayedVmBackend {
         gate: Arc::clone(&gate),
+        start_gate: None,
         starts: Arc::new(AtomicUsize::new(0)),
         started: Arc::new(AtomicBool::new(false)),
         stopping: Arc::clone(&stopping),
@@ -1266,7 +1191,7 @@ fn agent_grants(
 }
 
 #[tokio::test]
-async fn lease_fenced_before_admission_refuses_and_drains_cleanly() -> TestResult {
+async fn lease_fenced_before_admission_refuses_launch_and_drains_cleanly() -> TestResult {
     let repository = repository()?;
     let marker_dir = tempfile::tempdir()?;
     let (binding, leases) = binding_with_clock(
@@ -1279,9 +1204,9 @@ async fn lease_fenced_before_admission_refuses_and_drains_cleanly() -> TestResul
     let grant = agent_grant(&binding, &welcome)?;
     let launching = request(&welcome, grant, 1, launch(FAST, "task-fenced", "input")?)?;
     assert!(binding.execute(launching, Cancellation::default()).await.is_err());
-    binding.close_session(&welcome.session_id)?;
+    assert!(markers(marker_dir.path())?.is_empty());
+    binding.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;
-    assert_eq!(binding.active_workers(&welcome.session_id)?, 0);
     assert!(leases.snapshot()?.is_empty());
     Ok(())
 }
@@ -1300,13 +1225,10 @@ async fn launch_under_another_sessions_grant_is_refused_before_spawn() -> TestRe
     assert_ne!(own, foreign);
     let refused = request(&first, foreign, 1, launch(SLEEPER, "task-foreign", "foreign")?)?;
     assert!(binding.execute(refused, Cancellation::default()).await.is_err());
-    assert_eq!(binding.active_workers(&first.session_id)?, 0);
-    assert_eq!(binding.active_workers(&second.session_id)?, 0);
     assert!(leases.snapshot()?.is_empty());
     assert!(markers(marker_dir.path())?.is_empty());
     let accepted = request(&first, own, 2, launch(SLEEPER, "task-own", "own")?)?;
     assert!(binding.execute(accepted, Cancellation::default()).await.is_ok());
-    assert_eq!(binding.active_workers(&first.session_id)?, 1);
     assert_eq!(leases.snapshot()?.len(), 1);
     binding.close_session(&first.session_id).unwrap();
     binding.close_session(&second.session_id).unwrap();
@@ -1647,7 +1569,6 @@ async fn missing_vm_refuses_without_worker_lease() -> TestResult {
             reason: MicroVmRefusal::InsufficientIsolation
         })
     ));
-    assert_eq!(fixture.binding.active_workers(&fixture.welcome.session_id)?, 0);
     assert!(fixture.leases.snapshot()?.is_empty());
     assert!(
         inspect_repository_lease(

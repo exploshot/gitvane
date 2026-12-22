@@ -970,9 +970,10 @@ impl ReviewView {
             let followed = match opened {
                 Ok(mut stream) => {
                     if this.upgrade().is_none() {
-                        return;
+                        runtime.close_review_stream(&stream.key)
+                    } else {
+                        Self::follow_checks(&this, &runtime, &mut stream, generation, cx).await
                     }
-                    Self::follow_checks(&this, &runtime, &mut stream, generation, cx).await
                 }
                 Err(error) => Err(error),
             };

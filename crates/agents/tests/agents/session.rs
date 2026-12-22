@@ -88,8 +88,7 @@ use tempfile::TempDir;
 mod contained_output;
 
 #[cfg(target_os = "linux")]
-#[path = "../private/process_identity.rs"]
-mod process_identity;
+use crate::process_identity;
 
 struct AllowRunStartFence;
 

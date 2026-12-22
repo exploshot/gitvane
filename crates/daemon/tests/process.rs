@@ -52,6 +52,11 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
 
+const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
+const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
+const REPLY_SUCCESS: &str = "success";
+const REPLY_FAILURE: &str = "failure";
+const RUN_HOST_STARTING_CODE: &str = "agent_run_host_starting";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RESOURCE_DIRECTORY: &str = "resources";
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
@@ -237,6 +242,22 @@ async fn unsafe_host_config_is_refused_before_missing_ssh_auth_sock() {
     )
     .await;
 }
+async fn wait_for_run_host(root: &Path) {
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let reply = gv_remote(root, &["agent", "run", "list"]).await;
+            if reply["status"] == REPLY_SUCCESS {
+                break;
+            }
+            assert_eq!(reply["status"], REPLY_FAILURE, "{reply}");
+            assert_eq!(reply["code"], RUN_HOST_STARTING_CODE, "{reply}");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("run host ready timeout");
+}
+
 async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     let mut arguments = vec![
         "gv".to_owned(),

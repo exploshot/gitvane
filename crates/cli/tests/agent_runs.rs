@@ -9,7 +9,6 @@ use shared_types::account_registry::AccountId;
 use shared_types::account_registry::AccountProfile;
 use shared_types::account_registry::AccountToolKind;
 
-use shared_types::agent_runtime::AgentRun;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_runtime::AgentRunRequest;

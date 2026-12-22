@@ -1,5 +1,4 @@
-#[path = "../private/process_identity.rs"]
-mod process_identity;
+use crate::process_identity;
 
 use agents::current_process_identity_json;
 use serde_json::{Value, json};

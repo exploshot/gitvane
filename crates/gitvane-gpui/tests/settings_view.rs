@@ -3,7 +3,6 @@ use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
     EffectInputs, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
-    live_effect,
 };
 
 use gitvane_gpui::views::SettingsView;

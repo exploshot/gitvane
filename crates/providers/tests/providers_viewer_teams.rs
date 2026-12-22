@@ -82,14 +82,6 @@ fn reply(status: StatusCode, body: Value, link: Option<&str>) -> TransportResult
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&body).unwrap() })
 }
 
-fn raw_reply(status: StatusCode, body: &str, pairs: &[(&'static str, &str)]) -> TransportResult {
-    let mut headers = HeaderMap::new();
-    for (name, value) in pairs {
-        headers.insert(HeaderName::from_static(name), HeaderValue::from_str(value).unwrap());
-    }
-    Ok(HttpResponse { status, headers, body: body.as_bytes().to_vec() })
-}
-
 fn team(organization: &str, slug: &str) -> Value {
     json!({ "slug": slug, "organization": { "login": organization } })
 }

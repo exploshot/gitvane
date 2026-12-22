@@ -1,3 +1,5 @@
+use git_engine as validation;
+
 #[path = "../admitted_reopen_structure.rs"]
 mod admitted_reopen_structure;
 #[path = "../agent_snapshot.rs"]

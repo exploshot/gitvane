@@ -4,19 +4,17 @@ use std::os::unix::fs::PermissionsExt;
 #[path = "agent_runs/flow_local_tasks.rs"]
 mod flow_local_tasks;
 
+use crate::raw_records::write_blob;
 use agents::guest_mcp::effective_configuration_digest;
 
 use agents::LeaseService;
 use agents::SystemLeaseClock;
 use git_engine::AGENT_WORKTREE_DIRECTORY;
 
-use git2::Repository;
-use git2::Signature;
 use shared_errors::AgentRunError;
 use shared_errors::AgentToolingRejection;
 use shared_errors::Error;
 
-use shared_types::agent_runtime::AgentRun;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_runtime::AgentRunRequest;
@@ -29,11 +27,8 @@ use shared_types::agent_tooling::McpServerActivation;
 
 use shared_types::agent_tooling::ToolApproval;
 use shared_types::agent_tooling::ToolApprovalScope;
-use shared_types::flow::FlowExecution;
 use shared_types::flow::FlowExecutionState;
-use shared_types::flow::FlowNode;
 
-use shared_types::flow::FlowNodeType;
 use shared_types::flow::FlowPackage;
 
 use shared_types::repository_configuration::ConfigurationScope;
@@ -44,12 +39,12 @@ use shared_types::repository_configuration::McpServerDefinition;
 use shared_types::repository_configuration::McpServerTransport;
 use shared_types::repository_configuration::RepositoryConfiguration;
 use shared_types::repository_configuration::ResolutionContext;
+use shared_types::repository_configuration::SCOPE_KEY_SEPARATOR;
 use shared_types::repository_configuration::resolve_configuration;
 
 use std::ffi::OsString;
 use std::future::Future;
 
-use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 
@@ -59,7 +54,6 @@ use store::open_app_sql_store;
 
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 
-use workspace_runtime::agent_run_remote::execute;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_runs::validate_active_server_definitions;
@@ -67,9 +61,6 @@ use workspace_runtime::agent_runs::validate_active_server_definitions;
 use workspace_runtime::agent_tooling::AgentToolingService;
 use workspace_runtime::agent_tooling::StoreToolConfiguration;
 use workspace_runtime::agent_tooling::WorkspaceToolingSource;
-use workspace_runtime::flow_execution::FlowNodeResult;
-use workspace_runtime::flow_execution::FlowNodeRunner;
-use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::jobs::GitScheduler;
@@ -283,7 +274,7 @@ async fn store_guest_mcp_configuration_with_definition(
     let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&configuration).expect("configuration payload"));
     let key = repository_configuration_key(repository_identity.as_str());
-    store::put_raw_durable_blob_for_test(
+    write_blob(
         &fixture.store,
         &store::engine::REPOSITORY_CONFIGURATION,
         &store::engine::RecordKey::new().text(repository_identity.as_str()).text(&key),

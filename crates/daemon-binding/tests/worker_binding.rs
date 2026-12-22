@@ -75,6 +75,7 @@ const UNKNOWN_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
+const REVOKED_AFTER_CHECK_MARKER: &str = "revoked-after-check";
 const CLOSED_PENDING_MARKER: &str = "closed-pending";
 const FAKE_VM_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const GUEST_ACK: &[u8] = b"ACK1";

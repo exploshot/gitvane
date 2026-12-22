@@ -6,7 +6,7 @@ use agents::{
     RunnerStopVerdict, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
     WorktreeDisposition, WorktreeId,

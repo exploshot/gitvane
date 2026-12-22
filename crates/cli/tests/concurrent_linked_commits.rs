@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
-use common::AUTHOR;
-use common::EMAIL;
-use common::repository;
+use crate::common::AUTHOR;
+use crate::common::EMAIL;
+use crate::common::repository;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 

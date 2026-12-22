@@ -1,4 +1,5 @@
 use super::*;
+use agents::RunHandle;
 
 #[tokio::test]
 async fn cli_exit_requires_clean_eof_after_cleanup() {

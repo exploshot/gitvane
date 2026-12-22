@@ -184,6 +184,8 @@ mod pull_request_inbox_gate;
 mod pull_request_snapshot_sync;
 #[path = "../pull_request_sync_coordinator.rs"]
 mod pull_request_sync_coordinator;
+#[path = "../../../store/tests/support/raw_records.rs"]
+mod raw_records;
 #[path = "../read_invalidation.rs"]
 mod read_invalidation;
 #[path = "../read_lane_isolation.rs"]

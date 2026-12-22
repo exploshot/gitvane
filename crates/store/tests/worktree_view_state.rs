@@ -123,7 +123,7 @@ fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
             worktree_path: worktree.to_string_lossy().into_owned(),
             changes:
                 serde_json::from_value::<std::collections::BTreeMap<String, serde_json::Value>>(
-                    serde_json::to_value(&view_state(&worktree)).unwrap(),
+                    serde_json::to_value(view_state(&worktree)).unwrap(),
                 )
                 .unwrap()
                 .into_iter()
@@ -290,7 +290,7 @@ fn sqlite_view_state_evicts_oldest_entries_at_the_durable_limit() {
                 worktree_path: path.to_string_lossy().into_owned(),
                 changes: serde_json::from_value::<
                     std::collections::BTreeMap<String, serde_json::Value>,
-                >(serde_json::to_value(&view_state(&path)).unwrap())
+                >(serde_json::to_value(view_state(&path)).unwrap())
                 .unwrap()
                 .into_iter()
                 .filter(|(key, _)| key != "worktreePath")
@@ -514,7 +514,7 @@ fn missing_and_replaced_worktrees_have_distinct_recovery_behavior() {
             worktree_path: worktree.to_string_lossy().into_owned(),
             changes:
                 serde_json::from_value::<std::collections::BTreeMap<String, serde_json::Value>>(
-                    serde_json::to_value(&view_state(&worktree)).unwrap(),
+                    serde_json::to_value(view_state(&worktree)).unwrap(),
                 )
                 .unwrap()
                 .into_iter()

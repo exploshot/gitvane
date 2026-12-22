@@ -803,10 +803,12 @@ fn linked_replay_fixture_with_quarantine(recorded: bool) -> LinkedReplayFixture 
     let backup_staging = backup.parent().expect("backup staging").to_path_buf();
     let recovery = git_engine::move_merge_cleanup_recovery_with(&fixture.staged, &backup)
         .expect("move recovery");
+    let recorded_quarantine = write_recorded_quarantine(&recovery, &fixture.record, &entries);
     let quarantine = if recorded {
-        Some(write_recorded_quarantine(&recovery, &fixture.record, &entries))
+        Some(recorded_quarantine)
     } else {
         std::fs::remove_dir_all(&recovery).expect("remove staged checkout");
+        std::fs::remove_dir(&recorded_quarantine).expect("remove quarantine");
         None
     };
     assert!(!fixture.checkout.exists());

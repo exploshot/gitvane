@@ -80,22 +80,16 @@ fn codex_browser_url_stays_on_openai_hosts() {
 #[test]
 fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
     let profile = Path::new("/tmp/model-provider-profiles/account-1");
-    let browser_script = profile.join("browser/open-browser");
-    let browser_url_file = profile.join("browser/browser-url");
+    let browser_helper = std::env::current_exe().expect("helper");
+    let browser_socket = profile.join("browser/socket");
     let discovered_paths = cli_search_paths().expect("CLI search paths");
     let mut expected_path = vec![Path::new("/bin").to_path_buf()];
     expected_path.extend(discovered_paths);
     for (tool, config_key) in
         [(AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"), (AccountToolKind::Codex, "CODEX_HOME")]
     {
-        let environment = login_environment(
-            tool,
-            profile,
-            Path::new("/bin/sh"),
-            &browser_script,
-            &browser_url_file,
-        )
-        .expect("login environment");
+        let environment = login_environment(tool, profile, Path::new("/bin/sh"), &browser_socket)
+            .expect("login environment");
         assert_eq!(environment.len(), 6);
         let keys = environment.iter().map(|(key, _)| key.as_os_str()).collect::<Vec<_>>();
         assert_eq!(
@@ -106,16 +100,16 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
                 std::ffi::OsStr::new("XDG_CONFIG_HOME"),
                 std::ffi::OsStr::new(config_key),
                 std::ffi::OsStr::new("BROWSER"),
-                std::ffi::OsStr::new("GITVANE_BROWSER_URL_FILE"),
+                std::ffi::OsStr::new("GITVANE_BROWSER_SOCKET"),
             ]
         );
         for (key, value) in environment {
             if key == "PATH" {
                 assert_eq!(std::env::split_paths(&value).collect::<Vec<_>>(), expected_path);
             } else if key == "BROWSER" {
-                assert_eq!(value.as_os_str(), browser_script.as_os_str());
-            } else if key == "GITVANE_BROWSER_URL_FILE" {
-                assert_eq!(value.as_os_str(), browser_url_file.as_os_str());
+                assert_eq!(value.as_os_str(), browser_helper.as_os_str());
+            } else if key == "GITVANE_BROWSER_SOCKET" {
+                assert_eq!(value.as_os_str(), browser_socket.as_os_str());
             } else {
                 assert_eq!(value.as_os_str(), profile.as_os_str());
             }
@@ -316,4 +310,63 @@ fn codex_login_stamp_reports_a_partial_write_as_not_yet_complete() {
         agents::codex_login_stamp(&root_path, &profile),
         Err(Error::ModelProviderLoginCredentialPending)
     ));
+}
+
+#[tokio::test]
+async fn browser_socket_is_private_bounded_validated_and_removed() {
+    use gitvane_core::model_providers::LoginBrowserHandoff;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use tokio::io::AsyncWriteExt;
+    let profile = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("profile");
+    for (url, accepted) in [
+        ("https://chatgpt.com/auth/login".to_owned(), true),
+        ("https://evil.example/auth/login?secret=fixture".to_owned(), false),
+        ("x".repeat(8193), false),
+    ] {
+        let browser = LoginBrowserHandoff::new(profile.path()).expect("socket");
+        let socket = browser.socket_path();
+        let directory = socket.parent().expect("directory").to_owned();
+        assert_eq!(
+            std::fs::metadata(&directory).expect("metadata").permissions().mode() & 0o777,
+            0o700
+        );
+        let entries = std::fs::read_dir(&directory)
+            .expect("entries")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("entries");
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].file_type().expect("type").is_socket());
+        let mut sender = tokio::net::UnixStream::connect(&socket).await.expect("connect");
+        let send = async {
+            sender.write_all(url.as_bytes()).await.expect("write");
+            sender.shutdown().await.expect("shutdown");
+        };
+        let (_, result) = tokio::join!(send, browser.take_url());
+        assert_eq!(result.is_ok(), accepted);
+        if accepted {
+            assert_eq!(result.expect("URL"), url);
+        } else {
+            assert!(matches!(result, Err(Error::ModelProviderLoginFailed)));
+        }
+        assert!(!socket.exists());
+        assert!(!directory.exists());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_socket_stalled_message_has_a_deadline_and_cancellation_cleans_up() {
+    use gitvane_core::model_providers::LoginBrowserHandoff;
+    let profile = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("profile");
+    let browser = LoginBrowserHandoff::new(profile.path()).expect("socket");
+    let socket = browser.socket_path();
+    let _sender = tokio::net::UnixStream::connect(&socket).await.expect("connect");
+    assert!(browser.take_url().await.is_err());
+    assert!(!socket.exists());
+    let browser = LoginBrowserHandoff::new(profile.path()).expect("socket");
+    let socket = browser.socket_path();
+    let task = tokio::spawn(async move { browser.take_url().await });
+    tokio::task::yield_now().await;
+    task.abort();
+    assert!(task.await.expect_err("cancelled").is_cancelled());
+    assert!(!socket.exists());
 }

@@ -14,13 +14,14 @@ use shared_types::{AgentSettingsStatus, IsolationBackendPreference};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::future::Future;
-use std::io::Read;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
 pub use workspace_runtime::agent_run_launch::{
@@ -39,17 +40,15 @@ const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-const LOGIN_BROWSER_SCRIPT_PERMISSIONS: u32 = 0o700;
 const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 const LOGIN_CREDENTIAL_POLL: Duration = Duration::from_secs(1);
-const LOGIN_BROWSER_POLL: Duration = Duration::from_millis(100);
+const LOGIN_BROWSER_MESSAGE_TIMEOUT: Duration = Duration::from_secs(3);
 const LOGIN_BROWSER_URL_MAX_BYTES: usize = 8_192;
-const LOGIN_BROWSER_SCRIPT: &str = "#!/bin/sh\nset -eu\nprintf '%s' \"$1\" > \"$GITVANE_BROWSER_URL_FILE.pending\"\nmv \"$GITVANE_BROWSER_URL_FILE.pending\" \"$GITVANE_BROWSER_URL_FILE\"\n";
-const LOGIN_BROWSER_SCRIPT_NAME: &str = "open-browser";
-const LOGIN_BROWSER_URL_NAME: &str = "browser-url";
+const LOGIN_BROWSER_SOCKET_ENV: &str = "GITVANE_BROWSER_SOCKET";
+const LOGIN_BROWSER_SOCKET_NAME: &str = "browser.sock";
 const LOGIN_HOSTS: [&str; 6] = [
     "claude.ai",
     "claude.com",
@@ -762,8 +761,7 @@ pub fn login_environment(
     tool: AccountToolKind,
     profile: &Path,
     program: &Path,
-    browser_script: &Path,
-    browser_url_file: &Path,
+    browser_socket: &Path,
 ) -> Result<Vec<(OsString, OsString)>> {
     let (_, _, config_key) = login_program(tool);
     if !executable_file(program) {
@@ -771,60 +769,77 @@ pub fn login_environment(
     }
     let path = login_path_from_discovery(program, cli_search_paths())?;
     let profile = profile.as_os_str().to_os_string();
+    let helper = std::env::current_exe().map_err(|_| login_error())?;
     Ok(vec![
         (OsString::from("PATH"), path),
         (OsString::from("HOME"), profile.clone()),
         (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
         (OsString::from(config_key), profile),
-        (OsString::from("BROWSER"), browser_script.as_os_str().to_os_string()),
-        (OsString::from("GITVANE_BROWSER_URL_FILE"), browser_url_file.as_os_str().to_os_string()),
+        (OsString::from("BROWSER"), helper.into_os_string()),
+        (OsString::from(LOGIN_BROWSER_SOCKET_ENV), browser_socket.as_os_str().to_os_string()),
     ])
 }
 
-struct LoginBrowserHandoff {
-    _directory: tempfile::TempDir,
-    script: PathBuf,
-    url_file: PathBuf,
+pub struct LoginBrowserHandoff {
+    listener: UnixListener,
+    directory: tempfile::TempDir,
 }
 
 impl LoginBrowserHandoff {
-    fn new(profile: &Path) -> Result<Self> {
-        let directory = tempfile::tempdir_in(profile).map_err(|_| login_error())?;
-        let script = directory.path().join(LOGIN_BROWSER_SCRIPT_NAME);
-        let url_file = directory.path().join(LOGIN_BROWSER_URL_NAME);
-        std::fs::write(&script, LOGIN_BROWSER_SCRIPT).map_err(|_| login_error())?;
-        std::fs::set_permissions(
-            &script,
-            std::fs::Permissions::from_mode(LOGIN_BROWSER_SCRIPT_PERMISSIONS),
-        )
-        .map_err(|_| login_error())?;
-        Ok(Self { _directory: directory, script, url_file })
+    pub fn new(directory_root: &Path) -> Result<Self> {
+        let directory = tempfile::tempdir_in(directory_root).map_err(|_| login_error())?;
+        let listener = UnixListener::bind(directory.path().join(LOGIN_BROWSER_SOCKET_NAME))
+            .map_err(|_| login_error())?;
+        Ok(Self { listener, directory })
     }
 
-    fn take_url(&self) -> Result<Option<String>> {
-        let file = match std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&self.url_file)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(login_error()),
-        };
-        let metadata = file.metadata().map_err(|_| login_error())?;
-        if !metadata.is_file() || metadata.len() > LOGIN_BROWSER_URL_MAX_BYTES as u64 {
+    pub fn socket_path(&self) -> PathBuf {
+        self.directory.path().join(LOGIN_BROWSER_SOCKET_NAME)
+    }
+
+    pub async fn take_url(self) -> Result<String> {
+        let (stream, _) = self.listener.accept().await.map_err(|_| login_error())?;
+        if stream.peer_cred().map_err(|_| login_error())?.uid() != unsafe { libc::geteuid() } {
             return Err(login_error());
         }
         let mut raw = String::new();
-        file.take((LOGIN_BROWSER_URL_MAX_BYTES + 1) as u64)
-            .read_to_string(&mut raw)
-            .map_err(|_| login_error())?;
-        if raw.len() > LOGIN_BROWSER_URL_MAX_BYTES {
+        tokio::time::timeout(
+            LOGIN_BROWSER_MESSAGE_TIMEOUT,
+            stream.take((LOGIN_BROWSER_URL_MAX_BYTES + 1) as u64).read_to_string(&mut raw),
+        )
+        .await
+        .map_err(|_| login_error())?
+        .map_err(|_| login_error())?;
+        if raw.len() > LOGIN_BROWSER_URL_MAX_BYTES || !allowed_login_url(&raw) {
             return Err(login_error());
         }
-        std::fs::remove_file(&self.url_file).map_err(|_| login_error())?;
-        Ok(Some(raw))
+        Ok(raw)
     }
+}
+
+pub fn model_login_browser_helper() {
+    let Some(socket) = std::env::var_os(LOGIN_BROWSER_SOCKET_ENV) else { return };
+    let result = (|| -> Result<()> {
+        let mut arguments = std::env::args_os().skip(1);
+        let raw = arguments.next().ok_or_else(login_error)?;
+        let raw = raw.to_str().ok_or_else(login_error)?;
+        if arguments.next().is_some() || raw.len() > LOGIN_BROWSER_URL_MAX_BYTES {
+            return Err(login_error());
+        }
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| login_error())?
+            .block_on(async {
+                tokio::time::timeout(LOGIN_BROWSER_MESSAGE_TIMEOUT, async {
+                    UnixStream::connect(socket).await?.write_all(raw.as_bytes()).await
+                })
+                .await
+                .map_err(|_| login_error())?
+                .map_err(|_| login_error())
+            })
+    })();
+    std::process::exit(i32::from(result.is_err()));
 }
 
 pub fn allowed_login_url(raw: &str) -> bool {
@@ -1220,13 +1235,15 @@ async fn run_login(
     let mut terminal = TerminalLogin::new(tool, profile_root, profile)?;
     let mut credential_poll = tokio::time::interval(LOGIN_CREDENTIAL_POLL);
     credential_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let browser = LoginBrowserHandoff::new(profile)?;
+    let browser = LoginBrowserHandoff::new(profile_root.parent().ok_or_else(login_error)?)?;
     let process = agents::start_bounded_host_process(
         &program,
         args,
         profile,
-        login_environment(tool, profile, &program, &browser.script, &browser.url_file)?,
+        login_environment(tool, profile, &program, &browser.socket_path())?,
     )?;
+    let browser_url = browser.take_url();
+    tokio::pin!(browser_url);
     let mut child = process.child;
     let mut group = agents::ProcessGroupGuard::new(&child)?;
     let mut output = process.output;
@@ -1235,7 +1252,6 @@ async fn run_login(
     let mut fallback = false;
     let mut output_open = true;
     let mut child_running = true;
-    let mut browser_poll = tokio::time::interval(LOGIN_BROWSER_POLL);
     let deadline = tokio::time::sleep(LOGIN_TIMEOUT);
     tokio::pin!(deadline);
     loop {
@@ -1252,14 +1268,13 @@ async fn run_login(
                     return Ok(LoginExit::SignedIn);
                 }
             }
-            _ = browser_poll.tick() => {
-                if !browser_attempted && let Some(url) = browser.take_url()? {
-                    if automatic_login_url(tool, &url) {
-                        browser_attempted = true;
-                        fallback = hand_off_login(url, terminal.is_some()).await?;
-                    } else {
-                        fallback = terminal.is_some();
-                    }
+            url = &mut browser_url, if !browser_attempted => {
+                let url = url?;
+                browser_attempted = true;
+                if automatic_login_url(tool, &url) {
+                    fallback = hand_off_login(url, terminal.is_some()).await?;
+                } else {
+                    fallback = terminal.is_some();
                 }
             }
             changed = cancel.changed() => {

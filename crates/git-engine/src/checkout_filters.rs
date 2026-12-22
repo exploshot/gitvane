@@ -14,6 +14,7 @@ use shared_errors::{CheckoutFilterRefusal, Error};
 use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
+    checkout::CHECKOUT_REFUSED,
     git_environment::{capture_capped_output, select_repository_location},
     repository::{git_err, open_repository_path},
 };
@@ -127,6 +128,20 @@ pub(crate) fn materialize(
     let diff = repo
         .diff_tree_to_tree(previous.as_ref(), Some(&tree), None)
         .map_err(|error| git_err(OPERATION, error))?;
+    let previous = match &previous {
+        Some(tree) => tree.id(),
+        None => Oid::hash_object_ext(ObjectType::Tree, &[], repo.object_format())
+            .map_err(|error| git_err(OPERATION, error))?,
+    };
+    let (previous, target) = (previous.to_string(), tree.id().to_string());
+    run_plumbing(repo, environment, &REFRESH_INDEX)?;
+    run_plumbing(repo, environment, &["read-tree", "-m", "-u", "--dry-run", &previous, &target])
+        .map_err(|error| match error {
+            Error::CheckoutFilterFailed { detail } => {
+                Error::Git { operation: CHECKOUT_REFUSED, detail }
+            }
+            error => error,
+        })?;
     let directory = tempfile::tempdir_in(repo.path()).map_err(io_error)?;
     let mut backup = std::collections::BTreeMap::new();
     for delta in diff.deltas() {
@@ -157,16 +172,7 @@ pub(crate) fn materialize(
             }
         }
     }
-    let result = (|| {
-        let previous = match &previous {
-            Some(tree) => tree.id(),
-            None => Oid::hash_object_ext(ObjectType::Tree, &[], repo.object_format())
-                .map_err(|error| git_err(OPERATION, error))?,
-        };
-        let (previous, target) = (previous.to_string(), tree.id().to_string());
-        run_plumbing(repo, environment, &REFRESH_INDEX)?;
-        run_plumbing(repo, environment, &["read-tree", "-m", "-u", &previous, &target])
-    })();
+    let result = run_plumbing(repo, environment, &["read-tree", "-m", "-u", &previous, &target]);
     if let Err(error) = result {
         let mut failures = Vec::new();
         for (relative, saved) in backup {

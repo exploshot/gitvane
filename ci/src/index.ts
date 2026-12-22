@@ -3,7 +3,7 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizeMuslReleaseBuild, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
 import { HOOK_TESTS_LANE, MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -191,7 +191,9 @@ const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claud
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
-const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git', 'lld', 'file']
+const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git', 'lld', 'file', 'mimalloc2']
+// musl malloc spends most rustc time in the kernel, see NGG-3711
+const MUSL_COMPILER_ALLOCATOR = '/usr/lib/libmimalloc.so.2'
 const MUSL_NATIVE_RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=-fuse-ld=lld'
 const MUSL_TARGET_AARCH64 = 'aarch64-unknown-linux-musl'
 const MUSL_TARGET_X86_64 = 'x86_64-unknown-linux-musl'
@@ -511,10 +513,6 @@ export class Ci {
     return sizeReleaseBuild(await this.engineCapacity(source))
   }
 
-  private async probedMuslReleaseCargoJobs(source: Directory): Promise<number> {
-    return sizeMuslReleaseBuild(await this.engineCapacity(source))
-  }
-
   private async fetchCargoRegistry(source: Directory): Promise<void> {
     const rustSource = dag.directory().withDirectory('/', source, { include: RUST_SOURCE })
     const digest = await rustSource.digest()
@@ -562,6 +560,8 @@ export class Ci {
     const packaged = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES, ...(crossTarget === undefined ? [] : DAEMON_CROSS_PACKAGES)])
+      .withExec(['test', '-f', MUSL_COMPILER_ALLOCATOR])
+      .withEnvVariable('LD_PRELOAD', MUSL_COMPILER_ALLOCATOR)
     let container = this.withMuslCFlags(this.withInstalledToolchain(packaged, source), target)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('OPENSSL_NO_VENDOR', '1')
@@ -623,7 +623,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const crossCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
-    const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedMuslReleaseCargoJobs(source), cross ? target : undefined)
+    const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source), cross ? target : undefined)
     const verifierBins = merged ? ['--bin', 'verify_daemon_bundle', '--bin', DAEMON_BINARY] : ['--bin', 'verify_daemon_bundle']
     const nativeVerifier = (merged ? nativeContainer.with(withBuildCommit(buildCommit)) : nativeContainer)
       .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, ...verifierBins, '--target', nativeTarget])
@@ -662,7 +662,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async nativeDaemonProbeArtifacts(source: Directory, nativeTarget: string, buildCommit: string): Promise<{ verifier: File, daemon: File }> {
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const built = `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}`
-    const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedMuslReleaseCargoJobs(source))
+    const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source))
       .with(withBuildCommit(buildCommit))
       .withExec(['sh', '-ec', [
         `cargo build --locked --profile ${DAEMON_RELEASE_PROFILE} -p ${DAEMON_PACKAGE} --bin verify_daemon_bundle --bin ${DAEMON_BINARY} --target ${nativeTarget}`,

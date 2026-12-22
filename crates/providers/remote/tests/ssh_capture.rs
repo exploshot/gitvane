@@ -220,11 +220,6 @@ fn session_failure_classification_preserves_priority() {
             b"ssh: connect to host fixture.example.test port 22: Connection refused".as_slice(),
             SessionFailure::HostUnreachable,
         ),
-        (
-            b"ssh: Could not resolve hostname fixture.example.test: Name or service not known"
-                .as_slice(),
-            SessionFailure::HostUnreachable,
-        ),
         (b"Connection closed by 49.12.32.17 port 22".as_slice(), SessionFailure::HostUnreachable),
         (
             b"ssh: connect to host fixture.example.test port 22: Operation timed out".as_slice(),
@@ -246,6 +241,26 @@ fn session_failure_classification_preserves_priority() {
     assert_eq!(
         ssh_capture::classify_session_failure(b"Permission denied\nHost key verification failed."),
         SessionFailure::HostKeyUnverified
+    );
+}
+
+#[test]
+fn linux_resolver_failure_is_host_unreachable() {
+    assert_eq!(
+        ssh_capture::classify_session_failure(
+            b"ssh: Could not resolve hostname fixture.example.test: Name or service not known"
+        ),
+        SessionFailure::HostUnreachable
+    );
+}
+
+#[test]
+fn macos_resolver_failure_is_host_unreachable() {
+    assert_eq!(
+        ssh_capture::classify_session_failure(
+            b"ssh: Could not resolve hostname fixture.example.test: nodename nor servname provided, or not known\r\n"
+        ),
+        SessionFailure::HostUnreachable
     );
 }
 

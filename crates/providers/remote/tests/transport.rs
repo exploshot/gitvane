@@ -2665,6 +2665,8 @@ async fn unreadable_response_names_the_request_method() -> TestResult {
     };
     assert_eq!(code, "remote_protocol_version_mismatch");
     assert!(message.contains("repository.read"), "{message}");
+    assert!(message.contains("shape mismatch"), "{message}");
+    assert!(message.contains("reopen the repository"), "{message}");
     server_task.abort();
     Ok(())
 }

@@ -581,7 +581,7 @@ fn summaries(mounted: &Mounted, cx: &VisualTestContext) -> Vec<String> {
 }
 
 #[test]
-fn a_remote_endpoint_opens_the_workers_panel_on_request_without_a_load_failure() {
+fn an_unsupported_repository_load_reports_without_blocking_the_workers_panel() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
@@ -589,8 +589,9 @@ fn a_remote_endpoint_opens_the_workers_panel_on_request_without_a_load_failure()
     mounted.view.update(window, |view, cx| view.open_workers(cx));
     settle(window, |cx| support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some());
     assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
-    let shown = summaries(&mounted, window);
-    assert!(!shown.iter().any(|summary| summary == copy::REPOSITORY_LOAD_FAILED));
+    let detail = Error::RepositoryEndpointUnsupported { scheme: "remote" }.to_string();
+    wait_for_entry(&mounted, window, copy::REPOSITORY_LOAD_FAILED);
+    assert_eq!(entries_for(&mounted, window, copy::REPOSITORY_LOAD_FAILED), vec![Some(detail)]);
     drop(mounted.view);
 }
 

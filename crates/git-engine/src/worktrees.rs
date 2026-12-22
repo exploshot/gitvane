@@ -91,7 +91,7 @@ const PRUNE_OPERATION: &str = "prune";
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_REFUSAL: &str = "staged tree reaches the maximum depth";
 pub(crate) const REMOVE_OPERATION: &str = "remove";
-const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+pub(crate) const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 pub(crate) const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
@@ -1978,9 +1978,10 @@ fn remove_worktree_internal(
         .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let agent_root = common.join(crate::agent_worktrees::AGENT_WORKTREE_DIRECTORY);
     let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
+    let canonical_parent = checkout_parent.canonicalize().map_err(remove_error)?;
     let inside_repository = common.file_name() == Some(std::ffi::OsStr::new(GITLINK_FILE))
-        && common.parent().is_some_and(|main| checkout_parent.starts_with(main))
-        && removal_identity(checkout_parent, REMOVE_OPERATION)?.device
+        && common.parent().is_some_and(|main| canonical_parent.starts_with(main))
+        && removal_identity(&canonical_parent, REMOVE_OPERATION)?.device
             == removal_identity(&common, REMOVE_OPERATION)?.device;
     let staging = if inside_repository || checkout_parent.parent() == Some(agent_root.as_path()) {
         common.join(&name)

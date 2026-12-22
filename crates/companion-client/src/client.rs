@@ -232,7 +232,7 @@ impl Link {
                     Err(error) => return HoldOutcome::Lost(after_hold_loss(&error)),
                 },
                 () = self.wake.notified() => {
-                    if self.resting() {
+                    if !self.publish(Phase::Connected(connection.clone())) {
                         connection.close(VarInt::from_u32(CLIENT_CLOSE), &[]);
                         return HoldOutcome::Suspended;
                     }

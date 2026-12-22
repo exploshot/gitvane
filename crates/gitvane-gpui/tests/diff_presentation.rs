@@ -277,7 +277,7 @@ fn thread_comment() -> ProviderReviewComment {
         "path": "src/a.ts",
         "line": 4,
         "side": "new",
-        "diffHunk": "@@ -3,3 +3,3 @@\n `;\n const done = true;\n const r = `",
+        "diffHunk": "@@ -3,3 +3,3 @@\n `;\n \tconst done = true;\n const r = `",
         "author": { "login": "reviewer", "kind": null },
         "body": "body",
         "createdAt": "2026-12-10T00:00:00Z",
@@ -286,12 +286,19 @@ fn thread_comment() -> ProviderReviewComment {
     .expect("comment deserializes")
 }
 
-fn keyword_colored_at_line_four(model: &ProviderReviewModel) -> bool {
+fn keyword_start_at_line_four(model: &ProviderReviewModel) -> Option<usize> {
     let thread = model.threads().first().expect("thread");
-    thread.hunk.as_deref().into_iter().flatten().zip(&thread.hunk_emphases).any(
+    thread.hunk.as_deref().into_iter().flatten().zip(&thread.hunk_emphases).find_map(
         |(line, emphasis)| {
-            line.new_lineno == Some(4)
-                && emphasis.syntax().iter().any(|entry| entry.kind == SyntaxKind::Keyword)
+            (line.new_lineno == Some(4))
+                .then(|| {
+                    emphasis
+                        .syntax()
+                        .iter()
+                        .find(|entry| entry.kind == SyntaxKind::Keyword)
+                        .map(|entry| entry.range.start)
+                })
+                .flatten()
         },
     )
 }
@@ -325,13 +332,22 @@ fn a_thread_hunk_recolors_once_its_file_source_loads() {
         next_cursor: None,
     };
     model.apply_comments(generation, Ok(page)).expect("comments apply");
-    assert!(!keyword_colored_at_line_four(&model), "no whole-file source cached yet");
+    assert_eq!(keyword_start_at_line_four(&model), None, "no whole-file source cached yet");
 
-    const SOURCE: &str = "const q = `\nfrom\n`;\nconst done = true;\nconst r = `\n`;\n";
+    const SOURCE: &str = "const q = `\nfrom\n`;\n\tconst done = true;\nconst r = `\n`;\n";
     let key = "typescript:head-0:src/a.ts".to_owned();
     let parsed = vec![(key, Ok(SourceSyntax::parse(language, SOURCE)))];
     assert_eq!(model.diff_mut().apply_sources(Ok(parsed)), DiffEffect::Applied);
 
     assert!(model.recolor_threads(), "the matching thread should recolor");
-    assert!(keyword_colored_at_line_four(&model), "the full file now explains the context");
+    assert_eq!(
+        keyword_start_at_line_four(&model),
+        Some(theme::DIFF_TAB_WIDTH),
+        "the leading tab must shift the keyword range, not just carry the colour over"
+    );
+
+    assert!(
+        !model.recolor_threads(),
+        "a second recolour of already-correct colours must report no change"
+    );
 }

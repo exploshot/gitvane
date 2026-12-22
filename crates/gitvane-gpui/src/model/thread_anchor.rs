@@ -56,7 +56,7 @@ impl HunkLine {
             origin: self.origin,
             old_lineno: self.old_lineno,
             new_lineno: self.new_lineno,
-            content: self.text.to_string(),
+            content: self.raw.to_string(),
             raw_content: Vec::new(),
         }
     }

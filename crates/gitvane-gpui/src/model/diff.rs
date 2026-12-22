@@ -1333,7 +1333,19 @@ impl DiffModel {
         path: &str,
         side: DiffSide,
     ) -> Option<SourceSyntax> {
-        self.sources.cached(language, path, side)
+        let lookup = match side {
+            DiffSide::Old => self.old_path_of(path).unwrap_or(path),
+            DiffSide::New => path,
+        };
+        self.sources.cached(language, lookup, side)
+    }
+
+    fn old_path_of(&self, new_path: &str) -> Option<&str> {
+        self.loaded
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some(new_path))?
+            .old_path
+            .as_deref()
     }
 
     pub fn source_revision(&self) -> u64 {
@@ -1358,6 +1370,11 @@ impl DiffModel {
         self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
         self.revealed = None;
+        self.reflow();
+    }
+
+    pub fn recolor_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
+        self.threads = threads;
         self.reflow();
     }
 

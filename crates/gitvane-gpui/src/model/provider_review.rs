@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -60,7 +59,7 @@ use crate::model::{
     card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::model::{
-    Before, Emphasis, SyntaxLanguage, recolor_sourced, sourced_emphases, syntax_language,
+    Before, Emphasis, SyntaxLanguage, diff_text, recolor_sourced, sourced_emphases, syntax_language,
 };
 use crate::theme;
 
@@ -1391,7 +1390,7 @@ impl ProviderReviewModel {
             })
             .collect();
         if changed {
-            self.diff.set_threads(recolored.clone());
+            self.diff.recolor_threads(recolored.clone());
             self.threads = recolored;
         }
         changed
@@ -1978,12 +1977,7 @@ fn recolor_thread(thread: &ReviewThread, diff: &DiffModel) -> Option<ReviewThrea
         diff.cached_source(language, path, DiffSide::Old),
         diff.cached_source(language, path, DiffSide::New),
     ];
-    let hunk_emphases = recolor_sourced(
-        &sided,
-        |line| Cow::Borrowed(line.content.as_str()),
-        thread.hunk_emphases.clone(),
-        sources,
-    )?;
+    let hunk_emphases = recolor_sourced(&sided, thread.hunk_emphases.clone(), sources)?;
     Some(ReviewThread { hunk_emphases, ..thread.clone() })
 }
 
@@ -2046,7 +2040,7 @@ fn thread_rows(
             sourced_emphases(
                 language,
                 &sided,
-                |line| Cow::Borrowed(line.content.as_str()),
+                |line| diff_text(&line.content),
                 |language, side| {
                     let path = path?;
                     diff.cached_source(language, path, side)

@@ -519,7 +519,9 @@ impl AppShell {
                 let Some(shell) = this.upgrade() else { return };
                 shell.update(cx, |shell, cx| {
                     let before = shell.remote_health.health(Path::new(event.endpoint()));
-                    shell.remote_health.apply(&event);
+                    for recovered in shell.remote_health.apply(&event) {
+                        shell.retire_watch_stopped(recovered, cx);
+                    }
                     let after = shell.remote_health.health(Path::new(event.endpoint()));
                     let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
                     shell.apply_remote_invalidation(&event, newly_stopped, cx);
@@ -547,7 +549,7 @@ impl AppShell {
                     .filter_map(OpenRepository::view);
                 for view in views {
                     view.update(cx, |view, cx| {
-                        view.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx)
+                        view.refresh_impact(&RepositoryWatchImpact::everything(), cx)
                     });
                 }
             }
@@ -558,6 +560,11 @@ impl AppShell {
         }
     }
 
+    fn retire_watch_stopped(&self, endpoint: String, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(endpoint, MessageKind::RemoteWatchStopped);
+        self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+    }
+
     fn report_watch_stopped(&mut self, endpoint: String, cx: &mut Context<Self>) {
         let remote = self.remote_runtime();
         let name = match repository_display(Path::new(&endpoint), remote.as_deref()) {
@@ -566,6 +573,7 @@ impl AppShell {
         };
         let shell = cx.weak_entity();
         let messages = self.messages.clone();
+        let key = MessageKey::bare(endpoint.clone(), MessageKind::RemoteWatchStopped);
         let action = ToastAction::new(copy::REWATCH_REMOTE, move |_, cx| {
             let endpoint = endpoint.clone();
             if shell.update(cx, |shell, cx| shell.restart_watch(endpoint, cx)).is_err() {
@@ -574,13 +582,7 @@ impl AppShell {
             }
         });
         self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Error,
-                copy::REMOTE_WATCH_STOPPED,
-                Some(name),
-                Some(action),
-                cx,
-            )
+            messages.push_keyed_with_action(key, copy::REMOTE_WATCH_STOPPED, name, action, cx)
         });
     }
 
@@ -606,6 +608,7 @@ impl AppShell {
             {
                 shell.update(cx, |shell, cx| {
                     shell.remote_health.rewatched(&endpoint);
+                    shell.retire_watch_stopped(endpoint, cx);
                     cx.notify();
                 });
             }

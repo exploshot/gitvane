@@ -412,8 +412,6 @@ pub struct RepositoryView {
     worktree_health: WorktreeHealth,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
     pending: BTreeSet<LoadKind>,
-    watch_refresh: Option<(Instant, Task<()>)>,
-    watch_impact: RepositoryWatchImpact,
     watch_settled: bool,
     worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
@@ -631,8 +629,6 @@ impl RepositoryView {
             worktree_health: WorktreeHealth::default(),
             flights: BTreeMap::new(),
             pending: BTreeSet::new(),
-            watch_refresh: None,
-            watch_impact: RepositoryWatchImpact::default(),
             watch_settled: remote,
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
@@ -1582,8 +1578,6 @@ impl RepositoryView {
         self.ownership_subscription = None;
         self.ownership.reset();
         self.cancel_flights(cx);
-        self.watch_refresh = None;
-        self.watch_impact = RepositoryWatchImpact::default();
         self.forget_worktree_reads(cx);
         self.divergence_requested.clear();
         self.diff.reset();
@@ -1620,54 +1614,25 @@ impl RepositoryView {
         } else if let Some(detail) = event.error {
             push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
         } else {
-            self.schedule_watch_refresh(event.impact, cx);
+            self.refresh_impact(&event.impact, cx);
         }
     }
 
     fn settle_watch(&mut self, unchanged: bool, cx: &mut Context<Self>) {
         self.watch_settled = true;
         if !unchanged {
-            self.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx);
+            self.refresh_impact(&RepositoryWatchImpact::everything(), cx);
         } else if !self.open_deferred {
             self.refresh_working(cx);
             self.load_listings(cx);
         }
     }
 
-    pub(crate) fn schedule_watch_refresh(
+    pub(crate) fn refresh_impact(
         &mut self,
-        impact: RepositoryWatchImpact,
+        impact: &RepositoryWatchImpact,
         cx: &mut Context<Self>,
     ) {
-        self.watch_impact.merge(impact);
-        let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
-        let wait = theme::WATCH_REFRESH_DEBOUNCE
-            .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));
-        let settled = self.runtime.settle(wait);
-        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = settled.await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if let Some((_, task)) = view.watch_refresh.take() {
-                        task.detach();
-                    }
-                    match outcome {
-                        Ok(()) => view.refresh_impact(cx),
-                        Err(error) => push_note(
-                            &view.messages,
-                            copy::REPOSITORY_WATCH_FAILED,
-                            Some(error.to_string()),
-                            cx,
-                        ),
-                    }
-                });
-            }
-        });
-        self.watch_refresh = Some((since, task));
-    }
-
-    fn refresh_impact(&mut self, cx: &mut Context<Self>) {
-        let impact = std::mem::take(&mut self.watch_impact);
         let (stale, submodules) = match &self.state {
             RepositoryState::Ready(data) => (
                 impact.repository || (impact.current && data.operation().is_some()),

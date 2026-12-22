@@ -25,10 +25,11 @@ use shared_types::{
     SubmoduleUrl,
 };
 
+use crate::GitEnvironmentPolicy;
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
 use crate::remotes::{
-    RemoteEndpoint, RemoteSession, TransportCheckpointPhase, classify_remote_url,
-    filesystem_remote_path,
+    RemoteEndpoint, RemoteSession, SshContext, TransportCheckpointPhase, classify_remote_url,
+    download_and_disconnect, filesystem_remote_path, is_ssh,
 };
 use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, is_budget_exhausted, with_deadline};
@@ -98,6 +99,8 @@ const SUBMODULE_FETCH_REFS: [&str; 3] = [
     "+HEAD:refs/remotes/origin/HEAD",
 ];
 const SUBMODULE_FETCH_TIME_BUDGET: Duration = Duration::from_secs(10);
+const SUBMODULE_SSH_SOURCE_UNSUPPORTED: &str =
+    "a bound SSH submodule source needs credentials this update does not carry";
 const SUBMODULE_FETCH_TIMEOUT_REASON: &str = "submodule fetch exceeded its time budget";
 const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
     "submodule Git directory is not owned by this repository";
@@ -457,19 +460,21 @@ where
                 Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
             }
             checkpoint()?;
-            let anonymous = submodule.update(false, None);
-            match anonymous {
-                Ok(()) => return Ok(()),
-                Err(error) => {
-                    let session = RemoteSession::open(&url, &MissingCredentialSource)?;
-                    let classified = session.error(SUBMODULE_UPDATE_OPERATION, error);
-                    if !matches!(classified, Error::Authentication { .. }) {
-                        return Err(classified);
+            if !is_ssh(&url)? {
+                match submodule.update(false, None) {
+                    Ok(()) => return Ok(()),
+                    Err(error) => {
+                        let classified = RemoteSession::classifier(&url, &MissingCredentialSource)?
+                            .error(SUBMODULE_UPDATE_OPERATION, error);
+                        if !matches!(classified, Error::Authentication { .. }) {
+                            return Err(classified);
+                        }
                     }
                 }
             }
             submodule.reload(true).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
-            let session = RemoteSession::open(&url, credentials)?;
+            let context = SshContext::new(&repository, GitEnvironmentPolicy::ScrubInherited);
+            let session = RemoteSession::open(&url, credentials, RemoteIntent::Fetch, context)?;
             let callbacks = session.callbacks(RemoteIntent::Fetch);
             let mut fetch = FetchOptions::new();
             fetch.remote_callbacks(callbacks);
@@ -483,7 +488,8 @@ where
                     }
                     error => error,
                 }
-            })
+            })?;
+            session.release()
         }
     }
 }
@@ -566,6 +572,9 @@ fn update_submodule_from_bound_source(
     let recorded = submodule
         .index_id()
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    if is_ssh(source)? {
+        return Err(Error::RemoteTransport { reason: SUBMODULE_SSH_SOURCE_UNSUPPORTED });
+    }
     checkpoint()?;
     if uninitialized {
         require_parent_source_url(repository, source)?;
@@ -647,29 +656,35 @@ fn download_missing_recorded_objects(
         Err(error) if error.code() == ErrorCode::NotFound => {}
         Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
     }
-    let mut anonymous =
-        child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
-    let Err(error) = anonymous.download(&SUBMODULE_FETCH_REFS, None) else {
-        return Ok(());
-    };
-    let classified = RemoteSession::open(url, &MissingCredentialSource)?
-        .error(SUBMODULE_UPDATE_OPERATION, error);
-    if !matches!(classified, Error::Authentication { .. }) {
-        return Err(classified);
+    if !is_ssh(url)? {
+        let mut anonymous = child
+            .remote_anonymous(url)
+            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        let Err(error) = anonymous.download(&SUBMODULE_FETCH_REFS, None) else {
+            return Ok(());
+        };
+        let classified = RemoteSession::classifier(url, &MissingCredentialSource)?
+            .error(SUBMODULE_UPDATE_OPERATION, error);
+        if !matches!(classified, Error::Authentication { .. }) {
+            return Err(classified);
+        }
     }
-    let session = RemoteSession::open(url, credentials)?;
+    let context = SshContext::new(child, GitEnvironmentPolicy::ScrubInherited);
+    let session = RemoteSession::open(url, credentials, RemoteIntent::Fetch, context)?;
     let mut fetch = FetchOptions::new();
     fetch.remote_callbacks(session.callbacks(RemoteIntent::Fetch));
     let mut authenticated =
         child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
-    authenticated.download(&SUBMODULE_FETCH_REFS, Some(&mut fetch)).map_err(|error| {
-        match session.error(SUBMODULE_UPDATE_OPERATION, error) {
-            Error::Authentication { host, username } if !session.credential_attempted() => {
-                Error::MissingCredential { host, username }
-            }
-            error => error,
+    let (downloaded, closed) =
+        download_and_disconnect(&mut authenticated, &SUBMODULE_FETCH_REFS, fetch);
+    downloaded.map_err(|error| match session.error(SUBMODULE_UPDATE_OPERATION, error) {
+        Error::Authentication { host, username } if !session.credential_attempted() => {
+            Error::MissingCredential { host, username }
         }
-    })
+        error => error,
+    })?;
+    closed.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    session.release()
 }
 
 fn download_bound_source(
@@ -686,11 +701,11 @@ fn download_bound_source(
     callbacks.sideband_progress(move |_| fetch_checkpoint(deadline, checkpoint, &sideband_failure));
     let mut options = FetchOptions::new();
     options.remote_callbacks(callbacks);
-    let outcome = remote.download(&SUBMODULE_FETCH_REFS, Some(&mut options));
+    let (outcome, closed) = download_and_disconnect(remote, &SUBMODULE_FETCH_REFS, options);
     if let Some(error) = failure.take() {
         return Err(error);
     }
-    outcome.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    outcome.and(closed).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
     checkpoint()?;
     if Instant::now() >= deadline {
         return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });

@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, App, Deferred, Div, FocusHandle, Pixels, Point, Role, ScrollHandle, Stateful, div,
     px,
 };
-use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{ClickHandler, ScrollRegion, scrolled_rows, virtual_list};
 use crate::copy;
@@ -15,9 +14,9 @@ use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
 };
 use crate::model::{
-    BranchCardView, CardView, CommitCardView, CommitRowView, CommitSelection, GraphColumns,
-    GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture,
-    WorktreeRowView,
+    BranchCardView, CardView, CommitCardView, CommitRowView, CommitSelection, DisplayRail,
+    GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate,
+    SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
@@ -161,7 +160,7 @@ fn commit_item(
     props: &CommitGraph,
     handlers: &CommitGraphHandlers,
     view: Rc<CommitRowView>,
-    rail: RowRail,
+    rail: DisplayRail,
     hover: Option<&GraphHover>,
 ) -> AnyElement {
     let menu = (props.menu == Some(view.sha.as_ref())).then(|| ref_menu(&view, props, handlers));
@@ -252,7 +251,7 @@ fn wip_item(
     props: &CommitGraph,
     handlers: &CommitGraphHandlers,
     worktree: &WorktreeRowView,
-    rail: RowRail,
+    rail: DisplayRail,
     anchor: Option<usize>,
     hover: Option<&GraphHover>,
 ) -> AnyElement {

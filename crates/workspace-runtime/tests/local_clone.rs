@@ -20,7 +20,7 @@ use workspace_runtime::repository_scope::{
 
 const CLONE_SHIM: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/clone-shim.sh");
-const FIXTURE_URL: &str = "ssh://fixture.example.test/srv/repo.git";
+const FIXTURE_URL: &str = "https://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
 const SHIM_WORKER: &str = "GV_LOCAL_CLONE_SHIM_WORKER";
 const REPOSITORY_HELPER: &str = "local_clone::clone_repository_helper";

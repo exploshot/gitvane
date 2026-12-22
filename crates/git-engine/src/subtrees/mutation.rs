@@ -324,7 +324,6 @@ pub fn push_subtree_with_remote(
         push_commit_to_url(
             &repo,
             DetachedPush {
-                repo_path,
                 url: &url.fetch_url,
                 oid: split,
                 destination_ref: &destination,

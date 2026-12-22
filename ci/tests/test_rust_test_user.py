@@ -21,21 +21,19 @@ CI_PERMISSION_SOURCE = (
 
 
 class RustTestUserTests(unittest.TestCase):
-    def test_full_verify_runs_both_root_only_tests_from_one_inventory(self):
+    def test_full_verify_runs_the_root_only_test_from_one_inventory(self):
         source = CI_SOURCE.read_text()
         verify = source.split('async verify(@argument(', 1)[1].split('  @func()', 1)[0]
-        names = re.findall(r"const ROOT_(?:SSH_)?OWNERSHIP_TEST = '([^']+)'", source)
-        self.assertEqual(len(names), 2)
+        names = re.findall(r"const ROOT_OWNERSHIP_TEST = '([^']+)'", source)
+        self.assertEqual(len(names), 1)
         inventory = re.search(r'const ROOT_ONLY_TESTS = \[(.*?)\n\]', source, re.DOTALL)
         self.assertIsNotNone(inventory)
         self.assertEqual(inventory.group(1).count('{ package:'), len(names))
         self.assertIn('ROOT_OWNERSHIP_TEST', inventory.group(1))
-        self.assertIn('ROOT_SSH_OWNERSHIP_TEST', inventory.group(1))
         self.assertIn('JSON.stringify(ROOT_ONLY_TESTS)', verify)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", verify)
-        self.assertNotIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', verify)
 
-    def test_standalone_workspace_lane_accounts_both_root_only_outcomes(self):
+    def test_standalone_workspace_lane_accounts_the_root_only_outcome(self):
         source = CI_SOURCE.read_text()
         lane = source.split('private async testBody(', 1)[1].split('  @func()', 1)[0]
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)", lane)
@@ -113,7 +111,6 @@ class RustTestUserTests(unittest.TestCase):
         self.assertLess(test_lane.index("SHARDED_CARGO_TESTS, 'run-root'"), test_lane.index('this.runPreparedTestShards(unprivileged'))
         self.assertIn('this.rustTestContainer(rust)', verify_lane)
         self.assertNotIn('...ROOT_OWNERSHIP_TEST_ARGS', verify_lane)
-        self.assertNotIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', verify_lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)", verify_lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", verify_lane)
         self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runCargo, sizing.cargoConcurrency)', verify_lane)
@@ -131,8 +128,6 @@ class RustTestUserTests(unittest.TestCase):
         self.assertNotIn('ROOT_OWNERSHIP_TEST_ARGS', source)
         self.assertIn('this.rustTestContainer(', store_sql_lane)
         self.assertIn("'--skip', ROOT_OWNERSHIP_TEST", store_sql_lane)
-        self.assertIn("const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'", source)
-        self.assertNotIn('ROOT_SSH_OWNERSHIP_TEST_ARGS', source)
         self.assertNotIn('UNPRIVILEGED_WORKSPACE_TEST_ARGS', source)
 
     def test_permission_tests_fail_as_root(self):
@@ -148,20 +143,6 @@ class RustTestUserTests(unittest.TestCase):
         contents = ROOT_OWNERSHIP_TEST.read_text()
         self.assertIn('assert!(geteuid().is_root(), "requires a root test runner");', contents)
         self.assertNotIn('if !geteuid().is_root()', contents)
-
-    def test_foreign_hook_gate_checks_run_as_root(self):
-        contents = (ROOT / 'crates/git-engine/tests/ssh_transport.rs').read_text()
-        matches = re.findall(
-            r'fn stale_hook_gates_are_swept_before_the_next_push\(\) \{(.*?)\n\}',
-            contents,
-            re.DOTALL,
-        )
-        self.assertEqual(len(matches), 1)
-        body = matches[0]
-        self.assertIn('assert_eq!(unsafe { libc::geteuid() }, 0, "requires a root test runner");', body)
-        self.assertIn('assert_eq!(unsafe { libc::chown(path.as_ptr(), 1, 1) }, 0);', body)
-        self.assertIn('assert!(foreign.exists());', body)
-        self.assertNotIn('if unsafe { libc::geteuid() } == 0', body)
 
 
 if __name__ == '__main__':

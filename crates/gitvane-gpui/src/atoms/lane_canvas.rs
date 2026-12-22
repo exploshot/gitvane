@@ -5,10 +5,11 @@ use gpui::{
     BorderStyle, Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, outline, point,
     px, rgb, size,
 };
-use workspace_runtime::graph_rows::{RailSegment, RailStyle, RowRail};
+use workspace_runtime::graph_rows::{RailSegment, RailStyle};
 
 use crate::model::{
-    Dimming, GraphHover, HALF, NodeShape, Vertex, edge_spans, lane_color, lane_x, node_shape,
+    Dimming, DisplayRail, GraphHover, HALF, NodeShape, Vertex, edge_dash, lane_color, lane_x,
+    node_shape, spans,
 };
 use crate::theme;
 
@@ -85,14 +86,14 @@ fn translated(origin: Bounds<Pixels>, (x, y): Vertex) -> Vertex {
 }
 
 fn paint_segment(
+    rail: &DisplayRail,
     segment: &RailSegment,
-    row: usize,
     opacity: f32,
     area: Bounds<Pixels>,
     window: &mut Window,
 ) {
     let height = f32::from(area.size.height);
-    for (a, b) in edge_spans(segment, row, height) {
+    for (a, b) in spans(&rail.points(segment, height), edge_dash(segment)) {
         if let Some(path) =
             stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
         {
@@ -130,13 +131,18 @@ fn paint_node(
     }
 }
 
-pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHover>) -> Canvas<()> {
+pub fn lane_canvas(
+    rail: DisplayRail,
+    width: f32,
+    row: usize,
+    hover: Option<GraphHover>,
+) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {
             let dimming = Dimming::new(hover.clone(), row);
             for segment in &rail.segments {
-                paint_segment(segment, row, dimming.edge(segment), area, window);
+                paint_segment(&rail, segment, dimming.edge(segment), area, window);
             }
             let node = match rail.style {
                 RailStyle::Pending => dimming.worktree_node(),

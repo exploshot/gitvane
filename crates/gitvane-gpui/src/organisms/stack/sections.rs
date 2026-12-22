@@ -1,4 +1,6 @@
 use crate::molecules::content_layout as layout;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
@@ -17,8 +19,8 @@ use crate::element_ids::{
     stack_commit_id,
 };
 use crate::model::{
-    StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph,
-    StackSections,
+    DisplayRail, StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup,
+    StackPreviewGraph, StackSections,
 };
 use crate::molecules::{identified_branch_chip, section_caption, stack_grid};
 use crate::theme::{self, ThemeStyle};
@@ -134,7 +136,7 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                     gpui_base::h_flex()
                         .when(row.focused, |element| element.bg(theme::palette().accent_bg.rgba()))
                         .child(lane_canvas(
-                            row.rail.clone(),
+                            DisplayRail::new(row.rail.clone(), index, Rc::default()),
                             theme::GRAPH_RAIL_WIDTH_PX,
                             index,
                             None,

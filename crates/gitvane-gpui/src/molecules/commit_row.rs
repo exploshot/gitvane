@@ -8,7 +8,6 @@ use gpui::{
     AnyElement, App, Bounds, Div, FocusHandle, FontWeight, MouseButton, Pixels, Point, Role,
     SharedString, Stateful, div, px, rgb,
 };
-use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
     ActionHandler, AvatarSource, ClickHandler, CountStyle, HoverHandler, IconName, IconSize,
@@ -23,8 +22,8 @@ use crate::element_ids::{
 };
 use crate::model::times::relative_short;
 use crate::model::{
-    CommitDrag, CommitRowView, DraftEdit, GraphColumn, GraphColumns, GraphHover, GraphRefView,
-    ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason, drag_line,
+    CommitDrag, CommitRowView, DisplayRail, DraftEdit, GraphColumn, GraphColumns, GraphHover,
+    GraphRefView, ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason, drag_line,
 };
 use crate::molecules::{
     BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source, faded,
@@ -190,7 +189,7 @@ fn heat_stripe(percent: u32) -> Div {
 
 pub fn commit_row(
     view: &CommitRowView,
-    rail: RowRail,
+    rail: DisplayRail,
     state: CommitRowState<'_>,
     columns: &GraphColumns,
     menu: Option<AnyElement>,

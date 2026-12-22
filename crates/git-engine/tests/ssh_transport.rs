@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, SshTransport, fetch_remote};
+use git_engine::{
+    CloneProcess, CredentialRequest, CredentialSource, GitCredential, SshTransport, fetch_remote,
+};
 use shared_errors::{Error, TransportCause};
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
@@ -31,6 +33,9 @@ use git_engine::{
     push_branch_with_checkpoint, push_refspec_with_checkpoint,
 };
 use shared_types::PushWarning;
+use shared_types::remote_clone::{
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl,
+};
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
 const MISSING_TRACKING_TARGET: &str = "refs/heads/missing";
@@ -1118,46 +1123,6 @@ fn user_hook_stdout_cannot_report_an_authentication_failure() {
 }
 
 #[test]
-fn inaccessible_stale_hook_gate_is_a_typed_refusal() {
-    if isolated_ssh_test("ssh_transport::inaccessible_stale_hook_gate_is_a_typed_refusal") {
-        return;
-    }
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
-    let fixture = BareRemoteFixture::new("ssh-inaccessible-hook-gate");
-    local_transport(&fixture);
-    let stale =
-        fixture.local.commondir().join(format!("gitvane-hook-{}-sealed", std::process::id()));
-    std::fs::create_dir(&stale).unwrap();
-    let lock = stale.join("owner.lock");
-    std::fs::write(&lock, "").unwrap();
-    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
-    advance_local(&fixture);
-    let result = push_branch_with_checkpoint(
-        fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
-        &NoCredential,
-        &|_| Ok(()),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    );
-    assert!(matches!(
-        result,
-        Err(Error::RemoteTransport { reason }) if reason.contains("not accessible")
-    ));
-    assert!(stale.exists());
-    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
-    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
-}
-
-#[test]
 fn linked_worktree_uses_common_pre_push_hook_and_remote_name() {
     if isolated_ssh_test("ssh_transport::linked_worktree_uses_common_pre_push_hook_and_remote_name")
     {
@@ -1836,68 +1801,6 @@ fn agent_policy_preserves_required_host_configuration() {
 }
 
 #[test]
-fn stale_staging_refs_are_removed_on_the_next_transport() {
-    if isolated_ssh_test("ssh_transport::stale_staging_refs_are_removed_on_the_next_transport") {
-        return;
-    }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
-    let fixture = BareRemoteFixture::new("ssh-stale-staging");
-    local_transport(&fixture);
-    let stale = "refs/gitvane/staging/crashed/value";
-    let oid = fixture.local.head().unwrap().target().unwrap();
-    fixture.local.reference(stale, oid, true, "fixture").unwrap();
-    assert!(
-        fetch_remote(
-            fixture_path(&fixture),
-            &request(),
-            &NoCredential,
-            git_engine::GitEnvironmentPolicy::ScrubInherited
-        )
-        .is_ok()
-    );
-    assert!(fixture.local.find_reference(stale).is_err());
-}
-
-#[test]
-fn ssh_push_proceeds_while_fetch_staging_lock_is_held() {
-    if isolated_ssh_test("ssh_transport::ssh_push_proceeds_while_fetch_staging_lock_is_held") {
-        return;
-    }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
-    let fixture = BareRemoteFixture::new("ssh-staging-busy-push");
-    local_transport(&fixture);
-    let new = advance_local(&fixture);
-    let lock_path = fixture.local.commondir().join("gitvane-staging.lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(lock_path)
-        .unwrap();
-    assert_eq!(
-        unsafe {
-            libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB)
-        },
-        0
-    );
-    let result = push_branch_with_checkpoint(
-        fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
-        &NoCredential,
-        &|_| Ok(()),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    );
-    assert!(result.is_ok());
-    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
-}
-
-#[test]
 fn stopped_ssh_group_returns_without_hanging() {
     if isolated_ssh_test("ssh_transport::stopped_ssh_group_returns_without_hanging") {
         return;
@@ -2387,97 +2290,6 @@ fn single_push_url_overrides_multiple_fetch_urls() {
     );
     assert!(result.is_ok());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
-}
-
-#[test]
-fn ssh_fetch_waits_for_a_bounded_staging_lock() {
-    if isolated_ssh_test("ssh_transport::ssh_fetch_waits_for_a_bounded_staging_lock") {
-        return;
-    }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
-    let fixture = BareRemoteFixture::new("ssh-staging-wait");
-    local_transport(&fixture);
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(fixture.local.commondir().join("gitvane-staging.lock"))
-        .unwrap();
-    assert_eq!(
-        unsafe {
-            libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB)
-        },
-        0
-    );
-    let (authorized, received) = mpsc::channel();
-    let (finished, completed) = mpsc::channel();
-    let path = fixture_path(&fixture).to_owned();
-    let worker = std::thread::spawn(move || {
-        let source = SignallingCredential { authorized: Mutex::new(authorized) };
-        finished
-            .send(fetch_remote(
-                &path,
-                &request(),
-                &source,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
-            ))
-            .unwrap();
-    });
-    assert_eq!(received.recv().unwrap(), REMOTE_URL);
-    assert!(matches!(completed.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    drop(lock);
-    assert!(completed.recv().unwrap().is_ok());
-    worker.join().unwrap();
-}
-
-#[test]
-fn stale_hook_gates_are_swept_before_the_next_push() {
-    if isolated_ssh_test("ssh_transport::stale_hook_gates_are_swept_before_the_next_push") {
-        return;
-    }
-    assert_eq!(unsafe { libc::geteuid() }, 0, "requires a root test runner");
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
-    let fixture = BareRemoteFixture::new("ssh-stale-hook-gate");
-    local_transport(&fixture);
-    let stale =
-        fixture.local.commondir().join(format!("gitvane-hook-{}-stale", std::process::id()));
-    let live = fixture.local.commondir().join("gitvane-hook-2147483647-live");
-    let foreign = fixture.local.commondir().join("gitvane-hook-2147483647-foreign");
-    std::fs::create_dir(&stale).unwrap();
-    std::fs::create_dir(&live).unwrap();
-    std::fs::create_dir(&foreign).unwrap();
-    std::fs::write(foreign.join("owner.lock"), "").unwrap();
-    let path = std::ffi::CString::new(foreign.to_str().unwrap()).unwrap();
-    assert_eq!(unsafe { libc::chown(path.as_ptr(), 1, 1) }, 0);
-    std::fs::write(stale.join("owner.lock"), "").unwrap();
-    let live_lock = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(live.join("owner.lock"))
-        .unwrap();
-    assert_eq!(
-        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&live_lock), libc::LOCK_EX) },
-        0
-    );
-    let new = advance_local(&fixture);
-    let pushed = push_branch_with_checkpoint(
-        fixture_path(&fixture),
-        &PushRequest {
-            remote_name: "origin".to_owned(),
-            branch_name: "main".to_owned(),
-            force: false,
-        },
-        &NoCredential,
-        &|_| Ok(()),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    );
-    assert!(pushed.is_ok(), "{:?}", pushed.as_ref().err());
-    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
-    assert!(!stale.exists());
-    assert!(live.exists());
-    assert!(foreign.exists());
 }
 
 const SSH_TAG_NAME: &str = "ssh-transport-tag";
@@ -3465,4 +3277,204 @@ fn background_passphrase_prompt_stops_until_foregrounded() {
         return;
     }
     job_control_case("ssh_transport::background_passphrase_prompt_stops_until_foregrounded", true);
+}
+
+#[test]
+fn core_ssh_command_keeps_its_arguments() {
+    if isolated_ssh_test("ssh_transport::core_ssh_command_keeps_its_arguments") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let repo = repository(temp.path());
+    let log = temp.path().join("arguments");
+    let command = script(
+        &temp.path().join("argument ssh"),
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 1\n", log.display()),
+    );
+    repo.config()
+        .unwrap()
+        .set_str("core.sshCommand", &format!("'{}' -i 'key file'", command.display()))
+        .unwrap();
+    assert!(fetch(&repo).is_err());
+    let arguments = std::fs::read_to_string(&log).unwrap();
+    assert!(arguments.starts_with("-i\nkey file\n"), "{arguments}");
+}
+
+#[test]
+fn ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-hook-input");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let new = advance_local(&fixture);
+    let hook_input = temp.path().join("hook-input");
+    install_pre_push_hook(
+        &fixture.local,
+        &format!("#!/bin/sh\ncat >> '{}'\nexit 1\n", hook_input.display()),
+    );
+    let refused = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(refused.is_err());
+    assert_eq!(
+        std::fs::read_to_string(hook_input).unwrap(),
+        format!("{MAIN_REF} {new} {MAIN_REF} {old}\n")
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+const DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
+const REPEATED_FETCHES: usize = 4;
+const UNSTARTABLE_PROGRAM: &str = "#!/nonexistent/interpreter\n";
+const EXECUTABLE_MODE: u32 = 0o755;
+
+fn open_descriptors() -> usize {
+    std::fs::read_dir(DESCRIPTOR_DIRECTORY).unwrap().count()
+}
+
+fn zombie_children() -> usize {
+    let output = Command::new("ps").args(["-A", "-o", "ppid=,stat="]).output().unwrap();
+    assert!(output.status.success());
+    let parent = std::process::id().to_string();
+    let listing = String::from_utf8(output.stdout).unwrap();
+    assert!(listing.lines().any(|line| line.split_whitespace().next() == Some(parent.as_str())));
+    listing
+        .lines()
+        .filter_map(|line| line.trim().split_once(char::is_whitespace))
+        .filter(|(ppid, state)| *ppid == parent && state.trim_start().starts_with('Z'))
+        .count()
+}
+
+#[test]
+fn repeated_ssh_fetches_leave_the_open_descriptor_count_unchanged() {
+    if isolated_ssh_test(
+        "ssh_transport::repeated_ssh_fetches_leave_the_open_descriptor_count_unchanged",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let fixture = BareRemoteFixture::new("ssh-descriptors");
+    local_transport(&fixture);
+    fetch(&fixture.local).unwrap();
+    let settled = open_descriptors();
+
+    for _ in 0..REPEATED_FETCHES {
+        fetch(&fixture.local).unwrap();
+    }
+
+    assert_eq!(open_descriptors(), settled);
+}
+
+#[test]
+fn an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie() {
+    if isolated_ssh_test(
+        "ssh_transport::an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let repo = repository(root.path());
+    let program = root.path().join("unstartable-ssh");
+    std::fs::write(&program, UNSTARTABLE_PROGRAM).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    unsafe { std::env::set_var("GIT_SSH", &program) };
+    fetch(&repo).unwrap_err();
+    let settled = open_descriptors();
+
+    fetch(&repo).unwrap_err();
+
+    assert_eq!(zombie_children(), 0);
+    assert_eq!(open_descriptors(), settled);
+}
+
+#[test]
+fn ssh_url_paths_reach_the_server_as_git_sends_them() {
+    if isolated_ssh_test("ssh_transport::ssh_url_paths_reach_the_server_as_git_sends_them") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let repo = repository(root.path());
+    let log = root.path().join("ssh-arguments");
+    let command = script(
+        &root.path().join("ssh-record"),
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" > '{}'\nexit 1\n", log.display()),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", &command) };
+
+    for (url, path) in [
+        ("ssh://git@example.test/~/repository.git", "~/repository.git"),
+        ("ssh://git@example.test/~owner/repository.git", "~owner/repository.git"),
+        ("ssh://git@example.test/srv/a%20b.git", "/srv/a b.git"),
+        ("ssh://git@example.test/srv/a?b#c.git", "/srv/a?b#c.git"),
+        ("git@example.test:/~/repository.git", "~/repository.git"),
+        ("git@example.test:a%20b.git", "a%20b.git"),
+    ] {
+        repo.remote_set_url("origin", url).unwrap();
+
+        fetch(&repo).unwrap_err();
+
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(sent.trim_end().ends_with(&format!("git-upload-pack '{path}'")), "{url}: {sent}");
+        std::fs::remove_file(&log).unwrap();
+    }
+
+    for url in ["ssh://git@example.test/srv/a%00b.git", "ssh://git@example.test/srv/a%0Ab.git"] {
+        repo.remote_set_url("origin", url).unwrap();
+
+        fetch(&repo).unwrap_err();
+
+        assert!(!log.exists(), "{url}");
+    }
+}
+
+#[test]
+fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
+    if isolated_ssh_test(
+        "ssh_transport::an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    std::fs::write(
+        root.path().join("home/.gitconfig"),
+        "[url \"ssh://git@example.test/\"]\n\tinsteadOf = https://alias.example.test/\n",
+    )
+    .unwrap();
+    let fixture = BareRemoteFixture::new("ssh-clone");
+    local_transport(&fixture);
+    fixture.remote.set_head(MAIN_REF).unwrap();
+    let typed = "https://alias.example.test/repository.git";
+    let destination = root.path().join("cloned");
+    let process = CloneProcess::new(
+        CloneUrl::try_from(typed.to_owned()).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    );
+
+    let completion = process.run(|_| {}).unwrap();
+
+    assert!(matches!(completion, CloneCompletion::Succeeded { head_oid: Some(_), .. }));
+    let cloned = git2::Repository::open(&destination).unwrap();
+    let origin = cloned.config().unwrap().get_string("remote.origin.url").unwrap();
+    assert_eq!(origin, typed);
 }

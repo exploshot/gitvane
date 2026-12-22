@@ -2,7 +2,6 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
 use shared_types::WorktreeUnavailableReason;
-use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
     BadgeTone, ClickHandler, IconName, IconSize, TooltipExt, badge, hover_reveal, icon_sized,
@@ -16,8 +15,8 @@ use crate::element_ids::{
     uncommitted_unavailable_selector,
 };
 use crate::model::{
-    ChangeCounts, GraphColumn, GraphColumns, GraphHover, WorktreeReadout, WorktreeRowView,
-    worktree_tooltip,
+    ChangeCounts, DisplayRail, GraphColumn, GraphColumns, GraphHover, WorktreeReadout,
+    WorktreeRowView, worktree_tooltip,
 };
 use crate::molecules::{faded, graph_cell, graph_row_states};
 use crate::theme;
@@ -168,7 +167,7 @@ fn branch_label(path: &str, branch: String) -> Div {
 
 pub fn uncommitted_row(
     worktree: &WorktreeRowView,
-    rail: RowRail,
+    rail: DisplayRail,
     state: UncommittedRowState,
     columns: &GraphColumns,
     handlers: UncommittedRowHandlers,

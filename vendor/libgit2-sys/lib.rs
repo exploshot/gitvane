@@ -5,8 +5,6 @@
 extern crate libz_sys as libz;
 
 use libc::{c_char, c_int, c_uchar, c_uint, c_ushort, c_void, size_t};
-#[cfg(feature = "ssh")]
-use libssh2_sys as libssh2;
 use std::ffi::CStr;
 
 pub const GIT_OID_SHA1_SIZE: usize = 20;
@@ -1783,6 +1781,21 @@ git_enum! {
         GIT_MERGE_PREFERENCE_NO_FASTFORWARD = 1 << 0,
         GIT_MERGE_PREFERENCE_FASTFORWARD_ONLY = 1 << 1,
     }
+}
+
+#[repr(C)]
+pub struct git_ssh_exec_options {
+    pub command: *const c_char,
+    pub command_is_shell: c_int,
+    pub cwd: *const c_char,
+    pub env: *const *const c_char,
+    pub env_count: size_t,
+    pub detach_terminal: c_int,
+    pub upload_pack: *const c_char,
+    pub receive_pack: *const c_char,
+    pub poll: Option<extern "C" fn(c_int, c_uint, *mut c_void) -> c_int>,
+    pub error_output: Option<extern "C" fn(*const c_char, size_t, *mut c_void)>,
+    pub exited: Option<extern "C" fn(c_int, c_int, *mut c_void)>,
 }
 
 pub type git_transport_cb = Option<
@@ -4576,6 +4589,11 @@ extern "C" {
         param: *mut c_void,
     ) -> c_int;
     pub fn git_transport_unregister(prefix: *const c_char) -> c_int;
+    pub fn git_transport_ssh_exec(
+        out: *mut *mut git_transport,
+        owner: *mut git_remote,
+        options: *const git_ssh_exec_options,
+    ) -> c_int;
     pub fn git_transport_smart(
         out: *mut *mut git_transport,
         owner: *mut git_remote,
@@ -5059,7 +5077,6 @@ pub fn init() {
     static INIT: Once = Once::new();
     INIT.call_once(|| unsafe {
         openssl_init();
-        ssh_init();
         let rc = git_libgit2_init();
         if rc >= 0 {
             // Note that we intentionally never schedule `git_libgit2_shutdown`
@@ -5091,14 +5108,6 @@ pub fn openssl_init() {
 #[cfg(any(windows, not(feature = "https")))]
 #[doc(hidden)]
 pub fn openssl_init() {}
-
-#[cfg(feature = "ssh")]
-fn ssh_init() {
-    libssh2::init();
-}
-
-#[cfg(not(feature = "ssh"))]
-fn ssh_init() {}
 
 #[doc(hidden)]
 pub fn vendored() -> bool {

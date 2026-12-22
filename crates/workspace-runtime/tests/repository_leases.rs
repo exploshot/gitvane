@@ -71,13 +71,8 @@ impl Drop for ChildGuard {
 fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let repository = git2::Repository::init(root.path()).unwrap();
-    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(std::path::Path::new("fixture")).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let signature = git_fixtures::signature("fixture", "fixture@example.test");
+    git_fixtures::commit_path(&repository, "fixture", "fixture\n", "fixture", &signature);
     let path = root.path().canonicalize().unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope

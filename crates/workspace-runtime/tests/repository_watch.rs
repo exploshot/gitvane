@@ -1,5 +1,6 @@
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::git;
+use git_fixtures::git_output;
 use shared_errors::{Error, Result as EngineResult};
 use shared_types::{PullPolicy, PullRequest};
 use std::path::Path;
@@ -468,10 +469,6 @@ fn native_watcher_refuses_a_preexisting_symlinked_recovery_ref_ancestor() {
         "a preexisting symlinked ancestor must refuse the subscription up front"
     );
     service.shutdown().unwrap();
-}
-
-fn git_output(path: &Path, args: &[&str]) -> std::process::Output {
-    Command::new("git").arg("-C").arg(path).args(args).output().unwrap()
 }
 
 fn git_lines(path: &Path, args: &[&str]) -> usize {

@@ -1,5 +1,4 @@
 use git2::Repository;
-use git2::Signature;
 use shared_types::JobId;
 use shared_types::JobPhase;
 use shared_types::RepositoryStatus;
@@ -26,19 +25,14 @@ fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("checkout");
     let repository = Repository::init(&path).unwrap();
-    let signature = Signature::now("Fixture", "fixture@example.test").unwrap();
-    let tree_id = repository.treebuilder(None).unwrap().write().unwrap();
-    let tree = repository.find_tree(tree_id).unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
-    drop(tree);
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    git_fixtures::commit_blob_tree(&repository, Some("HEAD"), &[], &[], "initial", &signature);
     Fixture { _root: root, path, repository }
 }
 
 fn stage_file(fixture: &Fixture) {
     std::fs::write(fixture.path.join(STAGED_FILE), b"staged\n").unwrap();
-    let mut index = fixture.repository.index().unwrap();
-    index.add_path(Path::new(STAGED_FILE)).unwrap();
-    index.write().unwrap();
+    git_fixtures::stage(&fixture.repository, STAGED_FILE);
 }
 
 fn status_job(path: &Path) -> JobId {

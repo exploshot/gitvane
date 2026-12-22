@@ -64,13 +64,8 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
 fn repository_with_tracked_file(directory: &Path) -> std::path::PathBuf {
     let repository = directory.join("repository");
     let git = git2::Repository::init(&repository).expect("init");
-    std::fs::write(repository.join(TRACKED_FILE), "one").expect("write");
-    let mut index = git.index().expect("index");
-    index.add_path(Path::new(TRACKED_FILE)).expect("add");
-    index.write().expect("index write");
-    let tree = git.find_tree(index.write_tree().expect("tree")).expect("find tree");
-    let signature = git2::Signature::now("test", "test@example.invalid").expect("signature");
-    git.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).expect("commit");
+    let signature = git_fixtures::signature("test", "test@example.invalid");
+    git_fixtures::commit_path(&git, TRACKED_FILE, "one", "initial", &signature);
     repository
 }
 

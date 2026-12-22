@@ -118,3 +118,20 @@ pub fn commit_file(
 ) -> Oid {
     commit_with_files(repo, parent, message, &[(path, content)])
 }
+
+pub fn local_pull_request_signature() -> git2::Signature<'static> {
+    git2::Signature::new("Fixture", "fixture@example.test", &git2::Time::new(1, 0)).unwrap()
+}
+
+pub fn commit_labeled_tree(repo: &Repository, parents: &[Oid], label: &str) -> Oid {
+    let parent_commits: Vec<_> =
+        parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
+    let base_tree = parent_commits.first().map(|parent| parent.tree().unwrap());
+    let blob = repo.blob(label.as_bytes()).unwrap();
+    let mut builder = repo.treebuilder(base_tree.as_ref()).unwrap();
+    builder.insert(format!("{}.txt", label.replace('/', "-")), blob, BLOB_FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let parent_refs: Vec<_> = parent_commits.iter().collect();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, label, &tree, &parent_refs).unwrap()
+}

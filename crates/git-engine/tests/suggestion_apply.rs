@@ -26,9 +26,7 @@ impl Fixture {
         std::fs::create_dir_all(&repo_dir).unwrap();
         let repo = Repository::init(&repo_dir).unwrap();
         write_file(&repo_dir, TRACKED, content);
-        let mut index = repo.index().unwrap();
-        index.add_path(std::path::Path::new(TRACKED)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&repo, TRACKED);
         let head = commit_all(&repo, "initial", None).to_string();
         Fixture { root, repo_dir, head }
     }

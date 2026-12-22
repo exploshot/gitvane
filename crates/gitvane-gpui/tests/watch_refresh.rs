@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
@@ -22,13 +22,13 @@ use gpui::{
     px,
 };
 use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
+use test_support::isolated_git_command as git_command;
 use tokio::runtime::Runtime;
 
 use crate::click_support;
 use crate::git_fixture::git;
 use crate::support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const HISTORY_COMMITS: usize = 80;
@@ -51,17 +51,6 @@ struct Retained {
     detail: bool,
     diff: Vec<String>,
     row_y: Pixels,
-}
-
-fn git_command(directory: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory);
-    command
 }
 
 fn revision(directory: &Path, name: &str) -> String {

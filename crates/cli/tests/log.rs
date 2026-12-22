@@ -356,13 +356,8 @@ fn append_commit(
     message: &str,
 ) -> git2::Oid {
     std::fs::write(directory.join(TRACKED), contents).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+    test_support::stage(repo, TRACKED);
+    test_support::commit_index(repo, message, &common::signature())
 }
 
 fn append_dated_commit(
@@ -386,13 +381,9 @@ fn append_dated_path_commit(
     timestamp: i64,
 ) -> git2::Oid {
     std::fs::write(directory.join(path), contents).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    test_support::stage(repo, path);
     let signature = git2::Signature::new(author, EMAIL, &git2::Time::new(timestamp, 0)).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+    test_support::commit_index(repo, message, &signature)
 }
 
 fn git_log_shas(directory: &Path, flags: &[&str]) -> Vec<String> {

@@ -1,11 +1,12 @@
 use crate::common;
+use test_support::git_output as git;
 
 use crate::common::configure_identity;
 use common::{gv_in, repository};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 const AMENDED_MESSAGE: &str = "corrected message";
 const SECOND_FILE: &str = "second.txt";
@@ -28,10 +29,6 @@ const HOOK_STDOUT: &str = "pre-commit stdout\n";
 const HOOK_STDERR: &str = "commit-msg stderr\n";
 #[cfg(unix)]
 const AMEND_HOOKS: [&str; 4] = ["pre-commit", "commit-msg", "post-commit", "post-rewrite"];
-
-fn git(repository: &Path, args: &[&str]) -> Output {
-    Command::new("git").arg("-C").arg(repository).args(args).output().unwrap()
-}
 
 fn add_second_commit(repository: &Path) {
     std::fs::write(repository.join(SECOND_FILE), SECOND_CONTENT).unwrap();

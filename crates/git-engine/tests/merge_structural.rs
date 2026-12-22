@@ -220,9 +220,7 @@ fn resolved_merge() -> ResolvedMerge {
     .unwrap();
     assert!(matches!(started.status, MergeStatus::Conflicted));
     std::fs::write(directory.path().join(PATH), RESOLVED_CONTENT).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(PATH)).unwrap();
-    index.write().unwrap();
+    test_support::stage(&repo, PATH);
     assert!(!refreshed_index(&repo).has_conflicts());
     ResolvedMerge { directory, repo }
 }

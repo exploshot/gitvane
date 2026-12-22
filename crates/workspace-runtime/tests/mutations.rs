@@ -54,19 +54,8 @@ async fn generic_mutation_cannot_merge_a_local_pull_request() {
 }
 
 fn subtree_commit(repo: &git2::Repository, file: &str, body: &str) {
-    let workdir = repo.workdir().unwrap();
-    std::fs::write(workdir.join(file), body).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(std::path::Path::new(file)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(SUBTREE_AUTHOR, SUBTREE_EMAIL).unwrap();
-    let parents = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parents: Vec<_> = parents.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, file, &tree, &parents).unwrap();
+    let signature = git_fixtures::signature(SUBTREE_AUTHOR, SUBTREE_EMAIL);
+    git_fixtures::commit_path(repo, file, body, file, &signature);
 }
 
 #[tokio::test]

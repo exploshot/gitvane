@@ -29,6 +29,7 @@ store = { workspace = true }
 openssl = { workspace = true, optional = true, features = ["vendored"] }
 
 [dev-dependencies]
+test-support = { workspace = true }
 clap = { workspace = true }
 futures-util = { workspace = true, features = ["sink"] }
 git2 = { workspace = true }

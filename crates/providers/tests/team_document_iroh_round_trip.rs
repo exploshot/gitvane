@@ -1,5 +1,5 @@
 use git_engine::{SkippedTeamDocumentRef, publish_team_document, read_team_document_updates};
-use git2::{Repository, Signature};
+use git2::Repository;
 use providers::team_document_iroh::{
     Converged, PresenceExchange, TeamDocumentEndpoint, TeamDocumentReplica,
 };
@@ -103,10 +103,8 @@ fn seeded_repository(peer: u64, node: &str) -> (tempfile::TempDir, String) {
 
 fn plant_foreign_ref(path: &str) -> String {
     let repository = Repository::open(path).unwrap();
-    let tree = repository.treebuilder(None).unwrap().write().unwrap();
-    let tree = repository.find_tree(tree).unwrap();
-    let signature = Signature::now("test", "test@localhost").unwrap();
-    let commit = repository.commit(None, &signature, &signature, "foreign", &tree, &[]).unwrap();
+    let signature = test_support::signature("test", "test@localhost");
+    let commit = test_support::commit_blob_tree(&repository, None, &[], &[], "foreign", &signature);
     let ref_name = format!("refs/gitvane/team/{DOCUMENT}/{FOREIGN_REF_PEER}");
     repository.reference(&ref_name, commit, false, "foreign").unwrap();
     ref_name

@@ -5,7 +5,7 @@ use git_engine::{
     capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
     stream_first_parent_history, with_repository_binding,
 };
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::CommitNode;
 use tempfile::TempDir;
@@ -17,8 +17,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let repo = Repository::init(directory.path()).expect("repository");
+        let (directory, repo) = test_support::repository();
         Self { repo, directory }
     }
 
@@ -27,13 +26,8 @@ impl Fixture {
     }
 
     fn commit(&self, message: &str, parents: &[Oid]) -> Oid {
-        let signature = Signature::now("Snapshot", "snapshot@example.test").expect("signature");
-        let tree_oid = self.repo.treebuilder(None).expect("tree builder").write().expect("tree");
-        let tree = self.repo.find_tree(tree_oid).expect("tree object");
-        let parents: Vec<_> =
-            parents.iter().map(|oid| self.repo.find_commit(*oid).unwrap()).collect();
-        let parents: Vec<_> = parents.iter().collect();
-        self.repo.commit(None, &signature, &signature, message, &tree, &parents).expect("commit")
+        let signature = test_support::signature("Snapshot", "snapshot@example.test");
+        test_support::commit_blob_tree(&self.repo, None, parents, &[], message, &signature)
     }
 
     fn branch(&self, name: &str, oid: Oid) {

@@ -26,8 +26,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let repo = Repository::init(directory.path()).expect("repository");
+        let (directory, repo) = test_support::repository();
         Self { repo, directory }
     }
 
@@ -38,14 +37,7 @@ impl Fixture {
     fn commit(&self, message: &str, timestamp: i64, parents: &[Oid]) -> Oid {
         let time = Time::new(timestamp, 0);
         let signature = Signature::new(AUTHOR_NAME, AUTHOR_EMAIL, &time).expect("signature");
-        let tree_oid = self.repo.treebuilder(None).expect("tree builder").write().expect("tree");
-        let tree = self.repo.find_tree(tree_oid).expect("tree object");
-        let parent_commits: Vec<_> =
-            parents.iter().map(|oid| self.repo.find_commit(*oid).expect("parent commit")).collect();
-        let parent_refs: Vec<_> = parent_commits.iter().collect();
-        self.repo
-            .commit(None, &signature, &signature, message, &tree, &parent_refs)
-            .expect("commit")
+        test_support::commit_blob_tree(&self.repo, None, parents, &[], message, &signature)
     }
 
     fn reference(&self, name: &str, oid: Oid) {

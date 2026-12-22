@@ -14,8 +14,8 @@ use shared_types::{
     BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchLandedEvidence,
     BranchRemovalRequest, BranchUnclassifiedReason, WorktreeLockRequest,
 };
+use test_support::commit_blob_tree;
 
-const FILE_MODE: i32 = 0o100_644;
 const BASE_BRANCH: &str = "main";
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
 const BASE_FILE: &str = "base.txt";
@@ -65,12 +65,7 @@ const GONE_REACHABLE_MIRROR_BRANCH: &str = "wip/gone-reachable-mirror";
 const ADVANCED_BRANCH: &str = "wip/advanced-after-backup";
 
 fn root_commit(repo: &Repository) -> Oid {
-    let blob = repo.blob(BASE_CONTENT.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert(BASE_FILE, blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
+    commit_blob_tree(repo, None, &[], &[(BASE_FILE, BASE_CONTENT)], "root", &test_signature())
 }
 
 struct History {

@@ -98,11 +98,7 @@ impl BareRemoteFixture {
     pub fn diverge(&self) -> (Oid, Oid) {
         let parent = self.local.head().unwrap().target().unwrap();
         write_file(self.local.workdir().unwrap(), TRACKED_FILE, LOCAL_CONTENT);
-        {
-            let mut index = self.local.index().unwrap();
-            index.add_path(Path::new(TRACKED_FILE)).unwrap();
-            index.write().unwrap();
-        }
+        test_support::stage(&self.local, TRACKED_FILE);
         let local = commit_all(&self.local, LOCAL_MESSAGE, Some(parent));
         let remote = self.advance_remote();
         (local, remote)

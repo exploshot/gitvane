@@ -136,17 +136,14 @@ struct StackedFixture {
 }
 
 fn advance_trunk(fixture: &common::Fixture, trunk_branch: &str) -> git2::Oid {
-    std::fs::write(fixture.path.join(common::TRACKED), "two\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(common::TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let new_tip = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "advance trunk", &tree, &[&parent])
-        .unwrap();
+    test_support::write_and_stage(&fixture.repo, common::TRACKED, "two\n");
+    let new_tip = test_support::commit_staged_to(
+        &fixture.repo,
+        Some("HEAD"),
+        &[fixture.head],
+        "advance trunk",
+        &common::signature(),
+    );
     assert_eq!(fixture.repo.head().unwrap().shorthand().unwrap(), trunk_branch);
     new_tip
 }

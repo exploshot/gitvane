@@ -1,10 +1,9 @@
 use crate::common;
-
-use std::path::Path;
+use test_support::write_and_stage as stage;
 
 use common::{
     bare_remote::{BareRemoteFixture, DIRTY_CONTENT, MAIN_REF, TRACKED_FILE},
-    commit_all, test_signature, write_file,
+    commit_all, test_signature,
 };
 use git_engine::{continue_revert, revert_commit, revert_commit_aborting_conflicts};
 use git2::{Oid, Repository, build::CheckoutBuilder};
@@ -49,13 +48,6 @@ fn reopen(fixture: &BareRemoteFixture) -> Repository {
     Repository::open(fixture.local.workdir().unwrap()).unwrap()
 }
 
-fn stage(repo: &Repository, path: &str, content: &str) {
-    write_file(repo.workdir().unwrap(), path, content);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-}
-
 fn advance(repo: &Repository, path: &str, content: &str, message: &str) -> Oid {
     stage(repo, path, content);
     let parent = repo.head().unwrap().target().unwrap();
@@ -71,13 +63,13 @@ fn checkout(repo: &Repository, refname: &str) {
 }
 
 fn commit_merge(repo: &Repository, message: &str, first: Oid, second: Oid) -> Oid {
-    let mut index = repo.index().unwrap();
-    let tree_oid = index.write_tree().unwrap();
-    let tree = repo.find_tree(tree_oid).unwrap();
-    let signature = test_signature();
-    let first = repo.find_commit(first).unwrap();
-    let second = repo.find_commit(second).unwrap();
-    repo.commit(Some(MAIN_REF), &signature, &signature, message, &tree, &[&first, &second]).unwrap()
+    test_support::commit_staged_to(
+        repo,
+        Some(MAIN_REF),
+        &[first, second],
+        message,
+        &test_signature(),
+    )
 }
 
 fn request(commit_oid: Oid, mainline_parent_index: u32) -> RevertRequest {

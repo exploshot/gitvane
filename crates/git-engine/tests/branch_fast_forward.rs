@@ -26,22 +26,11 @@ fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
 }
 
 fn commit(repo: &Repository, parent: Option<Oid>, message: &str) -> Oid {
-    std::fs::write(repo.workdir().unwrap().join(FILE), message).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = parent.map(|oid| repo.find_commit(oid).unwrap());
-    repo.commit(
-        if parent.is_none() { Some("HEAD") } else { None },
-        &signature,
-        &signature,
-        message,
-        &tree,
-        &parent.iter().collect::<Vec<_>>(),
-    )
-    .unwrap()
+    test_support::write_and_stage(repo, FILE, message);
+    let signature = test_support::signature(AUTHOR, EMAIL);
+    let reference = if parent.is_none() { Some("HEAD") } else { None };
+    let parents: Vec<_> = parent.into_iter().collect();
+    test_support::commit_staged_to(repo, reference, &parents, message, &signature)
 }
 
 fn request(target: Option<&str>, expected: Option<Oid>) -> BranchFastForwardRequest {

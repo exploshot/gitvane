@@ -1,3 +1,4 @@
+use crate::common::local_pull_request_signature as signature;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -78,10 +79,6 @@ impl CredentialSource for RefusingCredentials {
     }
 }
 
-fn signature() -> Signature<'static> {
-    Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).unwrap()
-}
-
 fn metadata_signature() -> Signature<'static> {
     Signature::new(METADATA_AUTHOR, METADATA_EMAIL, &Time::new(0, 0)).unwrap()
 }
@@ -93,16 +90,14 @@ fn commit(
     content: &str,
     message: &str,
 ) -> Oid {
-    let blob = repository.blob(content.as_bytes()).unwrap();
-    let mut builder = repository.treebuilder(None).unwrap();
-    builder.insert(FILE_NAME, blob, FILE_MODE).unwrap();
-    let tree_oid = builder.write().unwrap();
-    let tree = repository.find_tree(tree_oid).unwrap();
-    let parent_commits: Vec<_> =
-        parents.iter().map(|oid| repository.find_commit(*oid).unwrap()).collect();
-    let parent_refs: Vec<_> = parent_commits.iter().collect();
-    let signature = signature();
-    repository.commit(reference, &signature, &signature, message, &tree, &parent_refs).unwrap()
+    test_support::commit_blob_tree(
+        repository,
+        reference,
+        parents,
+        &[(FILE_NAME, content)],
+        message,
+        &signature(),
+    )
 }
 
 fn create_request(id: &str, base: Oid, head: Oid) -> CreateLocalPullRequestRequest {

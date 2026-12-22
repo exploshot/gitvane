@@ -1,4 +1,5 @@
 use crate::common;
+use crate::common::local_pull_request_signature as signature;
 
 use std::fs;
 use std::path::PathBuf;
@@ -10,7 +11,7 @@ use git_engine::{
     create_local_pull_request, merge_local_pull_request,
     merge_local_pull_request_on_target_with_rendezvous, open_local_pull_request,
 };
-use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
+use git2::{Oid, Repository, WorktreeAddOptions};
 use tempfile::TempDir;
 
 const BASE_REF: &str = "refs/heads/main";
@@ -228,10 +229,6 @@ impl Fixture {
     }
 }
 
-fn signature() -> Signature<'static> {
-    Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature")
-}
-
 fn configure_user(repository: &Repository) {
     let mut config = repository.config().expect("config");
     config.set_str("user.name", USER_NAME).expect("user name");
@@ -256,18 +253,14 @@ fn commit_named(
     content: &str,
     message: &str,
 ) -> Oid {
-    let blob = repository.blob(content.as_bytes()).expect("blob");
-    let mut builder = repository.treebuilder(None).expect("tree builder");
-    builder.insert(path, blob, FILE_MODE).expect("tree entry");
-    let tree_oid = builder.write().expect("tree");
-    let tree = repository.find_tree(tree_oid).expect("find tree");
-    let parent_commits =
-        parents.iter().map(|oid| repository.find_commit(*oid).expect("parent")).collect::<Vec<_>>();
-    let parent_refs = parent_commits.iter().collect::<Vec<_>>();
-    let signature = signature();
-    repository
-        .commit(reference, &signature, &signature, message, &tree, &parent_refs)
-        .expect("commit")
+    test_support::commit_blob_tree(
+        repository,
+        reference,
+        parents,
+        &[(path, content)],
+        message,
+        &signature(),
+    )
 }
 
 #[test]

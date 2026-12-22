@@ -68,9 +68,7 @@ fn assert_config_environment_is_scrubbed() {
         &format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()),
     );
     std::fs::write(directory.path().join(PATH), "next").expect("write change");
-    let mut index = repository.index().expect("index");
-    index.add_path(Path::new(PATH)).expect("stage change");
-    index.write().expect("write index");
+    test_support::stage(&repository, PATH);
     let request = CommitRequest {
         message: "request commit".to_owned(),
         author: RequestSignature {

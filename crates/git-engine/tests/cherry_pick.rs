@@ -1,10 +1,10 @@
-use std::path::Path;
+use test_support::write_and_stage as stage;
 
 use crate::common;
 
 use common::{
     bare_remote::{BareRemoteFixture, DIRTY_CONTENT, MAIN_REF, TRACKED_FILE},
-    commit_all, test_signature, write_file,
+    commit_all, test_signature,
 };
 use git_engine::{
     GitEnvironmentPolicy, abort_cherry_pick, cherry_pick_commits, cherry_pick_in_progress,
@@ -48,13 +48,6 @@ fn path(fixture: &BareRemoteFixture) -> &str {
 
 fn head(repo: &Repository) -> Oid {
     repo.head().unwrap().peel_to_commit().unwrap().id()
-}
-
-fn stage(repo: &Repository, file: &str, content: &str) {
-    write_file(repo.workdir().unwrap(), file, content);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(file)).unwrap();
-    index.write().unwrap();
 }
 
 fn advance(repo: &Repository, file: &str, content: &str, message: &str) -> Oid {

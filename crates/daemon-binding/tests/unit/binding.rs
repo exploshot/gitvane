@@ -10,17 +10,9 @@ const SUBMODULE_PATH: &str = "vendor/library";
 const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
 fn commit_subtree_fixture(repository: &git2::Repository, path: &Path, body: &str) {
     std::fs::write(path.join(SUBTREE_SOURCE_FILE), body).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(SUBTREE_SOURCE_FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let parents = match repository.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parents: Vec<_> = parents.iter().collect();
-    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents).unwrap();
+    test_support::stage(repository, SUBTREE_SOURCE_FILE);
+    let signature = test_support::signature("Fixture", "fixture@example.test");
+    test_support::commit_index(repository, "fixture", &signature);
 }
 
 fn leases() -> Arc<agents::LeaseService> {

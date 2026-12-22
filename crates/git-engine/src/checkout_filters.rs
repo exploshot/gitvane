@@ -6,8 +6,8 @@ use std::{
 };
 
 use git2::{
-    AttrCheckFlags, CheckoutNotificationType, Index, Object, ObjectType, Oid, Repository, Tree,
-    build::CheckoutBuilder,
+    AttrCheckFlags, CheckoutNotificationType, Diff, Index, Object, ObjectType, Oid, Repository,
+    Tree, build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal, Error};
 
@@ -128,7 +128,7 @@ pub(crate) fn requires_filters(repo: &Repository, object: &Object<'_>) -> Result
     }
 }
 
-pub(crate) fn switched_paths_modified(
+pub(crate) fn switch_would_overwrite(
     repo: &Repository,
     from: Oid,
     to: Oid,
@@ -149,7 +149,27 @@ pub(crate) fn switched_paths_modified(
         .map(Path::to_path_buf)
         .collect();
     run_plumbing(repo, environment, &REFRESH_INDEX)?;
-    tracked_changes(repo, &paths, environment)
+    if tracked_changes(repo, &paths, environment)? {
+        return Ok(true);
+    }
+    let added: Vec<&Path> = diff
+        .deltas()
+        .filter(|delta| delta.status() == git2::Delta::Added)
+        .filter_map(|delta| delta.new_file().path())
+        .collect();
+    if added.is_empty() {
+        return Ok(false);
+    }
+    let mut checkout = CheckoutBuilder::new();
+    checkout.dry_run().update_index(false).overwrite_ignored(false).disable_pathspec_match(true);
+    for path in added {
+        checkout.path(path).map_err(|error| git_err(OPERATION, error))?;
+    }
+    match repo.checkout_tree(tree(to)?.as_object(), Some(&mut checkout)) {
+        Ok(()) => Ok(false),
+        Err(error) if error.code() == git2::ErrorCode::Conflict => Ok(true),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
 }
 
 pub(crate) fn materialize(
@@ -189,6 +209,17 @@ pub(crate) fn materialize_from(
             }
             error => error,
         })?;
+    restoring_on_failure(repo, &diff, environment, || {
+        run_plumbing(repo, environment, &["read-tree", "-m", "-u", &previous, &target])
+    })
+}
+
+pub(crate) fn restoring_on_failure(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    environment: GitEnvironmentPolicy,
+    write: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
     let directory = tempfile::tempdir_in(repo.path()).map_err(io_error)?;
     let mut backup = std::collections::BTreeMap::new();
     for delta in diff.deltas() {
@@ -219,8 +250,11 @@ pub(crate) fn materialize_from(
             }
         }
     }
-    let result = run_plumbing(repo, environment, &["read-tree", "-m", "-u", &previous, &target]);
-    if let Err(error) = result {
+    let staged = staged_ids(repo, diff)?;
+    if let Err(error) = write() {
+        if staged_ids(repo, diff)? != staged {
+            return Err(error);
+        }
         let mut failures = Vec::new();
         for (relative, saved) in backup {
             let restored = (|| {
@@ -252,9 +286,22 @@ pub(crate) fn materialize_from(
                 ),
             });
         }
-        return Err(error);
+        return Err(match run_plumbing(repo, environment, &REFRESH_INDEX) {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        });
     }
     Ok(())
+}
+
+fn staged_ids(repo: &Repository, diff: &Diff<'_>) -> Result<Vec<Option<Oid>>, Error> {
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    index.read(true).map_err(|error| git_err(OPERATION, error))?;
+    Ok(diff
+        .deltas()
+        .filter_map(|delta| delta.new_file().path().or_else(|| delta.old_file().path()))
+        .map(|path| index.get_path(path, 0).map(|entry| entry.id))
+        .collect())
 }
 
 fn recovery_path(repo: &Repository, relative: &str) -> Result<PathBuf, Error> {
@@ -339,7 +386,7 @@ fn filter_failure(stderr: &[u8]) -> Error {
     Error::CheckoutFilterFailed { detail: String::from_utf8_lossy(stderr).into_owned() }
 }
 
-fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {
+pub(crate) fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     let mut entries =
         config.entries(Some(FILTER_COMMAND_KEYS)).map_err(|error| git_err(OPERATION, error))?;

@@ -1020,3 +1020,38 @@ fn fast_forward_of_the_checked_out_target_runs_the_configured_smudge_filter() {
     let content = std::fs::read_to_string(fixture.path.join(FILE)).expect("checked out file");
     assert_eq!(content, FEATURE_CONTENT.to_uppercase());
 }
+
+#[test]
+fn a_filtered_change_on_the_target_only_does_not_refuse_a_text_conflict() {
+    const ASSET: &str = "asset.bin";
+    let fixture = Fixture::new();
+    let repository = &fixture.repository;
+    let mut config = repository.config().expect("config");
+    config.set_str("filter.upper.smudge", "tr '[:lower:]' '[:upper:]'").expect("smudge");
+    config.set_str("filter.upper.clean", "tr '[:upper:]' '[:lower:]'").expect("clean");
+    let info = repository.path().join("info");
+    std::fs::create_dir_all(&info).expect("info directory");
+    std::fs::write(info.join("attributes"), "*.bin filter=upper\n").expect("attributes");
+    let base_files = [(FILE, BASE_CONTENT), (ASSET, "one\n")];
+    let shared = commit(repository, MAIN, &[fixture.base], &base_files, "shared");
+    let feature_files = [(FILE, FEATURE_CONTENT), (ASSET, "one\n")];
+    let parents = [fixture.feature, shared];
+    let feature = commit(repository, FEATURE, &parents, &feature_files, "feature");
+    let main_files = [(FILE, "main\n"), (ASSET, "two\n")];
+    let main = commit(repository, MAIN, &[shared], &main_files, "main");
+    checkout(repository);
+    let request = BranchIntegrationRequest {
+        expected_source_oid: feature.to_string(),
+        ..fixture.request(MAIN, main, BranchIntegrationOperation::Merge)
+    };
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("merge with a text conflict");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }), "{outcome:?}");
+    let asset = std::fs::read_to_string(fixture.path.join(ASSET)).expect("target asset");
+    assert_eq!(asset, "two\n");
+}

@@ -644,3 +644,29 @@ fn rebase_pull_runs_the_configured_smudge_filter() {
     assert_eq!(outcome.status, PullStatus::Rebased);
     assert_eq!(std::fs::read(workdir.join(FILTERED_FILE)).unwrap(), b"INCOMING\n");
 }
+
+#[test]
+fn a_failing_smudge_filter_leaves_the_pull_target_untouched() {
+    let fixture = BareRemoteFixture::new("pull-filter-failure");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let target = smudged_remote_commit(&fixture);
+    let mut config = fixture.local.config().unwrap();
+    config.set_str("filter.upper.smudge", "false").unwrap();
+    config.set_str("filter.upper.required", "true").unwrap();
+    git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+    let workdir = fixture.local.workdir().unwrap().to_path_buf();
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert!(!workdir.join(".gitattributes").exists());
+    assert!(!workdir.join(FILTERED_FILE).exists());
+    config.set_str("filter.upper.smudge", "tr '[:lower:]' '[:upper:]'").unwrap();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+}

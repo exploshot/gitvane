@@ -1,5 +1,7 @@
 use crate::checkout::safe_checkout;
-use crate::checkout_filters::{materialize_from, require_unfiltered_checkout};
+use crate::checkout_filters::{
+    conflicts_are_unmodified, materialize_from, require_unfiltered_checkout,
+};
 use std::{
     fs,
     io::Read,
@@ -7,8 +9,8 @@ use std::{
 };
 
 use git2::{
-    ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState, StatusOptions,
-    WorktreeAddOptions, WorktreePruneOptions, build::CheckoutBuilder,
+    CheckoutNotificationType, ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState,
+    StatusOptions, WorktreeAddOptions, WorktreePruneOptions, build::CheckoutBuilder,
 };
 use shared_errors::{BranchIntegrationRejection, CheckoutFilterRefusal, Error};
 use shared_types::{
@@ -706,23 +708,36 @@ fn restore_checkout(
         .and_then(|commit| commit.tree())
         .map_err(|error| git_err(OPERATION, error))?;
     let object = repo.find_object(previous, None).map_err(|error| git_err(OPERATION, error))?;
+    let tree = object.peel_to_tree().map_err(|error| git_err(OPERATION, error))?;
+    let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
-    checkout.safe().baseline(&applied);
-    match require_unfiltered_checkout(repo, Some(&object), None, &checkout) {
+    checkout.safe().baseline(&applied).notify_on(CheckoutNotificationType::CONFLICT);
+    checkout.notify(|_, path, _, _, _| {
+        if let Some(path) = path {
+            paths.push(path.to_path_buf());
+        }
+        true
+    });
+    let result = match require_unfiltered_checkout(repo, Some(&object), None, &checkout) {
         Err(Error::CheckoutFilterUnavailable {
             reason: CheckoutFilterRefusal::Libgit2Checkout,
             ..
-        }) => {
-            let tree = object.peel_to_tree().map_err(|error| git_err(OPERATION, error))?;
-            return materialize_from(repo, Some(&applied), &tree, environment);
-        }
+        }) => return materialize_from(repo, Some(&applied), &tree, environment),
         gated => gated?,
     }
-    .checkout_tree(&object, Some(&mut checkout))
-    .map_err(|error| git_err(OPERATION, error))
+    .checkout_tree(&object, Some(&mut checkout));
+    drop(checkout);
+    if result.is_err() && conflicts_are_unmodified(repo, &paths, environment)? {
+        return materialize_from(repo, Some(&applied), &tree, environment);
+    }
+    result.map_err(|error| git_err(OPERATION, error))
 }
 
-fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<(), Error> {
+fn merge_scoped_checkout(
+    repo: &Repository,
+    source: Oid,
+    target: Oid,
+) -> Result<CheckoutBuilder<'static>, Error> {
     let ancestor = repo.merge_base(source, target).map_err(|error| git_err(OPERATION, error))?;
     let ancestor_tree = repo
         .find_commit(ancestor)
@@ -749,15 +764,34 @@ fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<()
     if paths.is_empty() {
         return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() });
     }
-    let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true);
     for path in paths {
         checkout.path(path).map_err(|error| git_err(OPERATION, error))?;
     }
-    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
-        .checkout_tree(&object, Some(&mut checkout))
-        .map_err(|error| git_err(OPERATION, error))
+    Ok(checkout)
+}
+
+fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<(), Error> {
+    let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
+    let mut checkout = merge_scoped_checkout(repo, source, target)?;
+    match require_unfiltered_checkout(repo, Some(&object), None, &checkout) {
+        Err(Error::CheckoutFilterUnavailable {
+            reason: CheckoutFilterRefusal::Libgit2Checkout,
+            ..
+        }) => return abort_filtered_merge(repo),
+        gated => gated?,
+    }
+    .checkout_tree(&object, Some(&mut checkout))
+    .map_err(|error| git_err(OPERATION, error))
+}
+
+fn abort_filtered_merge(repo: &Repository) -> Result<(), Error> {
+    let path = repo
+        .workdir()
+        .and_then(Path::to_str)
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
+    crate::merge::abort_merge(path, crate::GitEnvironmentPolicy::ScrubInherited).map(|_| ())
 }
 
 fn publish_result(
@@ -1122,8 +1156,7 @@ fn merge(
                 let incoming = worktree
                     .find_object(source, None)
                     .map_err(|error| git_err(OPERATION, error))?;
-                let mut probe = CheckoutBuilder::new();
-                probe.force();
+                let probe = merge_scoped_checkout(&worktree, source, target)?;
                 require_unfiltered_checkout(&worktree, Some(&incoming), None, &probe)?;
             }
             let mut checkout = CheckoutBuilder::new();

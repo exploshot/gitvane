@@ -6,7 +6,7 @@ use shared_types::{
 };
 
 use crate::{
-    checkout_filters::{require_unfiltered_checkout, requires_filters, switched_paths_modified},
+    checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
     git_environment::configured_pull_value,
     merge::{abort_merge, fast_forward_merge, start_merge},
@@ -363,7 +363,7 @@ fn pull_branch_with_conflict_policy(
         let filtered = requires_filters(&repo, target.as_object())?;
         if filtered || has_local_changes {
             if filtered {
-                if switched_paths_modified(&repo, previous, target.id(), environment)? {
+                if switch_would_overwrite(&repo, previous, target.id(), environment)? {
                     return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
                 }
             } else {

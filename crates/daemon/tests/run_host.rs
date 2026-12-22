@@ -149,7 +149,12 @@ fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_an
     unsafe { std::env::remove_var("SSH_AUTH_SOCK") };
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         assert!(run_host::connect(&common).await.unwrap().is_none());
-        let starter = run_host::ensure(&common).await.unwrap().unwrap();
+        let starter = match run_host::ensure(&common).await {
+            Err(Error::AgentRunHostStart { log }) => {
+                panic!("{}", std::fs::read_to_string(log).unwrap())
+            }
+            started => started.unwrap().unwrap(),
+        };
         let run_id = AgentRunId::generate().unwrap();
         let request = AgentRunRequest::new(
             run_id,

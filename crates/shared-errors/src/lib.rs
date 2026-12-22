@@ -291,6 +291,8 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("{reason}")]
+    RelayWatch { reason: RelayWatchError },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -1427,3 +1429,6 @@ pub use code::{
     SECONDARY_RATE_LIMITED_CODE, canonical_error_code, error_class_for_code,
     is_repository_unavailable_code,
 };
+
+mod relay_watch;
+pub use relay_watch::RelayWatchError;

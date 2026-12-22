@@ -69,6 +69,10 @@ impl RelayOrigin {
         &self.account
     }
 
+    pub(crate) fn url(&self) -> &Url {
+        &self.url
+    }
+
     fn contains(&self, candidate: &Url) -> bool {
         candidate.scheme() == self.url.scheme()
             && candidate.host_str() == self.url.host_str()

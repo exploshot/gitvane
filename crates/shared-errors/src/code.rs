@@ -194,6 +194,7 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::RelayWatch { .. } => "relay_watch", Transport,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,

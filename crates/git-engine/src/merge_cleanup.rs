@@ -3612,7 +3612,7 @@ impl DetachedCheckout {
     }
 
     #[cfg(not(unix))]
-    fn delete(&self) -> Result<(), Error> {
+    fn discard_stage(&self) -> Result<(), Error> {
         std::fs::remove_dir_all(&self.stage_dir).map_err(cleanup_git_error)?;
         remove_backup_checkout(&self.backup, &self.stage_dir)
     }
@@ -4032,7 +4032,7 @@ fn cleanup_branch_inner(
             #[cfg(not(unix))]
             let released = {
                 let _ = verified;
-                detached.delete()
+                detached.discard_stage()
             };
             released.map_err(|error| {
                 partial_failure(path, &candidate.branch_name, error.to_string())

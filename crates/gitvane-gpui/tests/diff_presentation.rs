@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use gitvane_gpui::model::{
-    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, SourceSyntax, SyntaxKind,
+    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, FileLocation, SourceSyntax, SyntaxKind,
     SyntaxLanguage, TokenCache, changed_word_ranges, flatten, syntax_emphases,
 };
 use gitvane_gpui::theme;
@@ -179,4 +179,15 @@ fn a_hunk_inside_a_template_literal_is_colored_from_the_full_file() {
 
     assert!(keyword_on_code(&model));
     assert!(model.source_requests().is_empty());
+}
+
+#[test]
+fn a_folder_row_locates_its_first_file_in_the_diff() {
+    let mut model = DiffModel::default();
+    let generation = model.begin("Working tree");
+    let files = vec![file("nested.rs", Vec::new()), file("nested/first.rs", Vec::new())];
+    assert_eq!(model.apply(generation, Ok(files)), DiffEffect::Applied);
+    assert_eq!(model.locate_file("nested/"), model.locate_file("nested/first.rs"));
+    assert!(matches!(model.locate_file("nested/"), FileLocation::Row(_)));
+    assert_eq!(model.locate_file("nested"), FileLocation::Missing);
 }

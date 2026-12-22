@@ -129,12 +129,13 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "79cac5cbd3485c1e3db8eafd5dc69019188f5cb0a39846946af772efa386f624"
-local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added (NGG-3756)"
+local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added (NGG-3756); a Wayland key or modifier event before the keymap is ignored (NGG-4356)"
 
 [crate.patched_files]
 "Cargo.toml" = "cc55907012ddcaf27254208ead242f8e70952025ddae148fdb9a496aa8130c5a"
 "src/linux/wayland/window.rs" = "f68dc3480a1b226dcd4e8fb5b6ea18f2033cefad6a366d92134230f359582629"
 "src/linux/x11/window.rs" = "d1de1bb3293de53fcd92c1db41ed5c7f332b81d68df98e97a241fc001cef7b32"
+"src/linux/wayland/client.rs" = "ff3032650a0dc5d0749305a64c66050213255f5771d72b65865abd44214f6bc5"
 
 [[crate]]
 name = "gpui-pre-macos"

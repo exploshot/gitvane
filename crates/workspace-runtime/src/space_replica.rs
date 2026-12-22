@@ -352,8 +352,8 @@ impl OpenSpace {
         let own = NamedReplica::stored(&self.store, name)?.document().snapshot()?;
         let copy = store::keep_team_document_copy(&self.store, &own)?;
         let snapshot = taken.document().snapshot()?;
-        store::replace_team_changes(&self.store, name, &held, &snapshot)?;
         generations.forget_copy(&self.store, name)?;
+        store::replace_team_changes(&self.store, name, &held, &snapshot)?;
         let mut refused = Vec::new();
         let mut dropped = BTreeSet::new();
         let mut settled = Vec::new();

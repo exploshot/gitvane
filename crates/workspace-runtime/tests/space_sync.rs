@@ -19,7 +19,7 @@ use workspace_runtime::gitvane_account::RelayFuture;
 use workspace_runtime::space_admin::notices;
 use workspace_runtime::space_log::{Replacement, SpaceLog};
 use workspace_runtime::space_replica::{PullOutcome, SpaceReplica};
-use workspace_runtime::space_sync::{PublishOutcome, make_room, publish, pull};
+use workspace_runtime::space_sync::{PublishOutcome, make_room, publish, pull, take_space_version};
 
 pub(crate) const SPACE: [u8; 16] = [7; 16];
 pub(crate) const REPOSITORY: &str = "repository-one";
@@ -428,6 +428,53 @@ fn entry_for(team: &Team, document: &DocumentIdentity, form: UpdateForm, thread:
     write_thread(&replica, thread);
     let payload = replica.all_updates().expect("updates");
     SpaceEntry::seal(&team.keys, &identity(OWNER), document, form, &payload).expect("sealed")
+}
+
+#[tokio::test]
+async fn taking_the_space_version_keeps_the_own_copy_in_a_file() {
+    let team = Team::new();
+    let reader = team.device(READER);
+    let identity_of_document = document('a');
+    let name = identity_of_document.name();
+    let version = |thread: &str| {
+        let replica = TeamDocument::<Threads>::new(77).expect("replica");
+        write_thread(&replica, thread);
+        replica
+    };
+    let claimed = store::claim_team_document(&reader.store, &name, REPOSITORY, ForeignOwner::Keep);
+    assert!(claimed.expect("claim"));
+    let own = version("mine");
+    store::merge_team_snapshot(&reader.store, &name, |_| own.snapshot()).expect("saved");
+    let stored = StoredSpaceDocument {
+        name: name.clone(),
+        root: identity_of_document.root().to_owned(),
+        scope: identity_of_document.scope().to_owned(),
+    };
+    store::register_linked_document(&reader.store, REPOSITORY, &stored).expect("registered");
+    let publish_as = |seed: u8, thread: &str| {
+        let payload = version(thread).all_updates().expect("updates");
+        let signer = identity(seed);
+        let form = UpdateForm::Difference;
+        let sealed = SpaceEntry::seal(&team.keys, &signer, &identity_of_document, form, &payload);
+        team.log.add(&sealed.expect("sealed"))
+    };
+    let hash = publish_as(OWNER, "theirs");
+    let forked = publish_as(REMOVED, "forked");
+    reader.pull().await;
+    let refused = StoredSpaceEntryState::Rejected(SpaceRejection::ReusedOperation);
+    assert_eq!(reader.state(hash), Some(refused));
+
+    let mut replica = reader.connect().await;
+    let mut log = team.log.clone();
+    let taken = take_space_version(&mut replica, &mut log, name).await.expect("taken");
+    assert_eq!(reader.threads(), ["theirs"]);
+    assert_eq!(reader.state(hash), Some(StoredSpaceEntryState::Merged));
+    assert_eq!(reader.state(forked), Some(refused));
+    assert_eq!(taken.refused, [identity(REMOVED).device_id()]);
+    let kept = TeamDocument::<Threads>::new(78).expect("replica");
+    kept.merge(&std::fs::read(taken.copy).expect("copy")).expect("merged");
+    let threads = kept.threads().expect("threads");
+    assert_eq!(threads.into_iter().map(|thread| thread.id).collect::<Vec<_>>(), ["mine"]);
 }
 
 #[tokio::test]

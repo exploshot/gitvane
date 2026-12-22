@@ -115,6 +115,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "space.unlink",
     "space.sync",
     "space.delete",
+    "space.take-version",
+    "space.drop-trust",
     "team-document.create",
     "team-document.rebind",
     "team-document.sync",

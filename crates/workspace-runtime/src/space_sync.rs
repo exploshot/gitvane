@@ -10,7 +10,7 @@ use crate::multiplan::now_ms;
 use crate::space_compaction::compact;
 use crate::space_log::SpaceLog;
 use crate::space_programmes::{local_programmes, state_programmes};
-use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
+use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica, TakenVersion};
 
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_ENTRIES: usize = 100;
@@ -43,6 +43,25 @@ pub async fn publish(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Resu
     outcome.replaced = compact(replica, log, false).await?;
     outcome.pulled = replica.run(|open| open.finish()).await?;
     Ok(outcome)
+}
+
+pub async fn take_space_version(
+    replica: &mut SpaceReplica,
+    log: &mut dyn SpaceLog,
+    document: String,
+) -> Result<TakenVersion> {
+    drain(replica, log).await?;
+    let space = replica.space();
+    let store = replica.store()?;
+    let _puller = store.lock_space(space.as_bytes()).await?;
+    replica.run(|open| open.position()).await?;
+    let name = document.clone();
+    let listed = replica.run(move |open| open.version_entries(&name)).await?;
+    let mut read = Vec::with_capacity(listed.len());
+    for (_, hash) in listed {
+        read.push((hash, log.get(space, hash).await?));
+    }
+    replica.run(move |open| open.take_version(&document, read)).await
 }
 
 pub async fn make_room(

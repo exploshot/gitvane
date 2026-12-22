@@ -209,12 +209,17 @@ impl NamedReplica {
         Ok(Self { name: name.to_owned(), document: team_docs::open_document(name, peer)? })
     }
 
-    pub(crate) fn stored(store: &store::SqlStore, name: &str) -> Result<Self, Error> {
+    pub(crate) fn empty(name: &str) -> Result<Self, Error> {
         let document = team_docs::open_replica(name, store::fresh_team_document_peer()?)?;
-        for update in store::list_team_changes(store, name)? {
-            document.merge_stored(&update)?;
-        }
         Ok(Self { name: name.to_owned(), document })
+    }
+
+    pub(crate) fn stored(store: &store::SqlStore, name: &str) -> Result<Self, Error> {
+        let replica = Self::empty(name)?;
+        for update in store::list_team_changes(store, name)? {
+            replica.document.merge_stored(&update)?;
+        }
+        Ok(replica)
     }
 
     pub(crate) fn document(&self) -> &dyn ReplicaDocument {

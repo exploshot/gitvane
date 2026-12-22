@@ -1,10 +1,11 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use providers::relay_spaces::{RelayRole, RelaySpace};
 use serde::Serialize;
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
-use shared_types::{SpaceRole, SpaceStatus};
-use store::SqlStore;
+use shared_types::{SpaceDevice, SpaceRole, SpaceStatus};
+use store::{SpaceKey, SpaceRejection, SqlStore, StoredSpaceEntryState};
 use team_docs::{
     AdmissionCode, DeviceCode, DeviceId, RecordId, RecoveryKey, Seat, SpaceId, SpaceIdentity,
     refuse,
@@ -17,10 +18,12 @@ use workspace_runtime::space_admin::{
     self, AdminOutcome, PastedDevice, Recovered, Removal, SpaceOffer,
 };
 use workspace_runtime::space_link::{self, LinkOutcome};
-use workspace_runtime::space_replica::SpaceReplica;
+use workspace_runtime::space_replica::{SpaceReplica, TakenVersion};
+use workspace_runtime::space_sync::take_space_version;
 use workspace_runtime::team_identity::trust_scope_at;
 
 use crate::gitvane_account::GitVaneAccountRelay;
+pub use crate::space_log::SpaceAccountName;
 
 const OPERATION: &str = "space_service";
 
@@ -54,6 +57,26 @@ pub enum RepositoryLink {
     NotLinked,
     Linked { space: SpaceId, programmes: bool },
     Unlinked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConflictedDocument {
+    pub name: String,
+    pub scope: String,
+}
+
+fn conflicted(store: &SqlStore, space: &SpaceKey) -> Result<Vec<ConflictedDocument>> {
+    let reused = StoredSpaceEntryState::Rejected(SpaceRejection::ReusedOperation);
+    let names: BTreeSet<String> = store::list_space_entries(store, space)?
+        .into_iter()
+        .filter(|(_, row)| row.state == reused)
+        .filter_map(|(_, row)| row.document)
+        .collect();
+    Ok(store::list_space_documents(store, space)?
+        .into_iter()
+        .filter(|document| names.contains(&document.name))
+        .map(|document| ConflictedDocument { name: document.name, scope: document.scope })
+        .collect())
 }
 
 pub struct JoinOffer {
@@ -159,6 +182,35 @@ impl SpaceService {
 
     pub async fn members(&self, space: SpaceId) -> Result<SpaceStatus> {
         space_status(&mut self.replica(space).await?).await
+    }
+
+    pub async fn conflicts(&self, space: SpaceId) -> Result<Vec<ConflictedDocument>> {
+        self.stored(move |store| conflicted(store, space.as_bytes())).await
+    }
+
+    pub async fn take_space_version(
+        &self,
+        space: SpaceId,
+        document: String,
+    ) -> Result<TakenVersion> {
+        let mut replica = self.replica(space).await?;
+        let mut relay = self.relay.space_connection().await?;
+        take_space_version(&mut replica, &mut relay.log, document).await
+    }
+
+    pub async fn removed_trusted(&self, space: SpaceId) -> Result<Vec<SpaceDevice>> {
+        space_admin::removed_trusted(&mut self.replica(space).await?).await
+    }
+
+    pub async fn drop_removed_trust(&self, space: SpaceId, device: DeviceId) -> Result<()> {
+        space_admin::drop_removed_trust(&mut self.replica(space).await?, device).await
+    }
+
+    pub async fn account_names(
+        &self,
+        space: SpaceId,
+    ) -> Result<BTreeMap<String, SpaceAccountName>> {
+        self.relay.space_account().await?.account_names(space).await
     }
 
     pub async fn read_device(&self, space: SpaceId, code: &str) -> Result<PastedDevice> {

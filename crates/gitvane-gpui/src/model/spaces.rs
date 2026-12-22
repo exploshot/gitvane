@@ -1,7 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use gitvane_core::space_service::{RepositoryLink, SpaceDeletion};
+use gitvane_core::space_service::{
+    ConflictedDocument, RepositoryLink, SpaceAccountName, SpaceDeletion,
+};
 use shared_errors::Error;
 use shared_types::gitvane_account::GitVaneConnectionState;
 use shared_types::{SpaceDevice, SpaceRole};
@@ -27,6 +29,9 @@ pub struct SpaceRow {
     pub admin: bool,
     pub linked_repositories: usize,
     pub devices: Vec<(DeviceId, SpaceDevice)>,
+    pub accounts: BTreeMap<String, SpaceAccountName>,
+    pub conflicts: Vec<ConflictedDocument>,
+    pub removed_trusted: Vec<(DeviceId, SpaceDevice)>,
 }
 
 impl SpaceRow {
@@ -79,6 +84,8 @@ pub enum SpaceStep {
     RecoverName,
     Remove { space: SpaceId, removal: Removal, label: String, own: bool },
     Delete { space: SpaceId, deletion: SpaceDeletion },
+    TakeVersion { space: SpaceId, document: String, scope: String },
+    DropTrust { space: SpaceId, device: DeviceId, label: String },
     Link { path: String, spaces: Vec<SpaceId>, moves_from: Option<SpaceId>, clones: Vec<String> },
     Unlink { path: String, allow_git: bool },
 }

@@ -1126,6 +1126,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "space.unlink",
         "space.sync",
         "space.delete",
+        "space.take-version",
+        "space.drop-trust",
         "team-document.create",
         "team-document.rebind",
         "team-document.sync",

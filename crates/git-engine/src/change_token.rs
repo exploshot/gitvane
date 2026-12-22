@@ -1,7 +1,7 @@
 use std::fs::Metadata;
 use std::path::Path;
 
-use git2::{ObjectType, Oid, Repository};
+use git2::{ObjectType, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::WorktreeUnavailableReason;
 
@@ -30,17 +30,10 @@ pub(crate) const WORKTREE_ENTRIES: [&str; 15] = [
     "locked",
 ];
 
-pub(crate) const COMMON_ENTRIES: [&str; 9] = [
-    "config",
-    "packed-refs",
-    "shallow",
-    "info/exclude",
-    "refs",
-    "refs/heads",
-    "refs/tags",
-    "refs/remotes",
-    "worktrees",
-];
+pub(crate) const CONFIG_ENTRIES: [&str; 2] = ["config", "info/exclude"];
+
+pub(crate) const REF_ENTRIES: [&str; 7] =
+    ["packed-refs", "shallow", "refs", "refs/heads", "refs/tags", "refs/remotes", "worktrees"];
 
 pub fn get_repository_change_token(repo_path: &str) -> Result<String, Error> {
     with_read_repository(repo_path, |active| {
@@ -78,7 +71,11 @@ pub fn get_checkout_change_token(repo_path: &str) -> Result<String, Error> {
     with_read_repository(repo_path, |repo| {
         let mut bytes = Vec::new();
         append_optional_text(&mut bytes, head_oid(repo)?.as_deref());
-        append_repository_metadata(repo, &mut bytes)?;
+        if repo.state() == RepositoryState::Merge {
+            append_repository_metadata(repo, &mut bytes)?;
+        } else {
+            append_checkout_metadata(repo, &mut bytes)?;
+        }
         hash_token(&bytes)
     })
 }
@@ -90,6 +87,14 @@ fn hash_token(bytes: &[u8]) -> Result<String, Error> {
 }
 
 fn append_repository_metadata(repo: &Repository, bytes: &mut Vec<u8>) -> Result<(), Error> {
+    append_checkout_metadata(repo, bytes)?;
+    for entry in REF_ENTRIES {
+        append_entry_metadata(repo.commondir(), entry, bytes)?;
+    }
+    Ok(())
+}
+
+fn append_checkout_metadata(repo: &Repository, bytes: &mut Vec<u8>) -> Result<(), Error> {
     let git_dir = repo.path();
     let common_dir = repo.commondir();
     append_bytes(bytes, git_dir.as_os_str().as_encoded_bytes());
@@ -97,7 +102,7 @@ fn append_repository_metadata(repo: &Repository, bytes: &mut Vec<u8>) -> Result<
     for entry in WORKTREE_ENTRIES {
         append_entry_metadata(git_dir, entry, bytes)?;
     }
-    for entry in COMMON_ENTRIES {
+    for entry in CONFIG_ENTRIES {
         append_entry_metadata(common_dir, entry, bytes)?;
     }
     Ok(())

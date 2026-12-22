@@ -9,7 +9,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
+    BumpTarget, DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
 };
 
 use super::{DiffSlot, LoadKind, RepositoryState, RepositoryView};
@@ -381,7 +381,7 @@ impl RepositoryView {
         );
     }
 
-    fn plan_dependency_bump(&mut self, cx: &mut Context<Self>) {
+    fn plan_dependency_bump(&mut self, target: BumpTarget, cx: &mut Context<Self>) {
         let model = self.history_deps_mut();
         let (Some(generation), Some(identity)) =
             (model.explore_mut().begin_plan(), model.selected_identity().cloned())
@@ -389,7 +389,7 @@ impl RepositoryView {
             return;
         };
         let head = model.loaded_head().to_owned();
-        let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity);
+        let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity, target);
         self.spawn_tracked(
             copy::JOB_PLANNING_DEPENDENCY_BUMP,
             planning,
@@ -621,7 +621,8 @@ impl RepositoryView {
                 let target = self.history_deps().explore().usage(index);
                 self.open_dependency_file(target, cx);
             }
-            DependencyAction::PlanBump => self.plan_dependency_bump(cx),
+            DependencyAction::PlanBump => self.plan_dependency_bump(BumpTarget::Latest, cx),
+            DependencyAction::PlanWantedBump => self.plan_dependency_bump(BumpTarget::Wanted, cx),
             DependencyAction::ConfirmBump => self.confirm_dependency_bump(cx),
             DependencyAction::DismissBump => self.history_deps_mut().explore_mut().dismiss_plan(),
             DependencyAction::Scan

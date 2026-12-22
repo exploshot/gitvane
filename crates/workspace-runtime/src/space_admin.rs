@@ -1,9 +1,9 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use serde::{Serialize, Serializer};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
-use shared_types::{QuotaClaim, SpaceRole, SpaceStatus};
+use shared_types::{QuotaClaim, SpaceDevice, SpaceRole, SpaceStatus};
 use store::{
     SqlStore, StoredSpace, StoredSpaceAdminWork, StoredSpaceChange, StoredSpaceEntry,
     StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceSeat,
@@ -639,6 +639,52 @@ fn finish(
     Ok(cuts_of(open, &dropped, true).into_iter().filter_map(|(_, access)| access).collect())
 }
 
+fn linked_repositories(open: &OpenSpace) -> Result<Vec<String>> {
+    Ok(store::list_space_links(&open.store)?
+        .into_iter()
+        .filter(|(_, link)| link.space == *open.space.as_bytes())
+        .map(|(repository, _)| repository)
+        .collect())
+}
+
+fn trusted_after_removal(open: &OpenSpace) -> Result<Vec<SpaceDevice>> {
+    let mut trusted = BTreeSet::new();
+    for repository in linked_repositories(open)? {
+        trusted.extend(store::list_trusted_devices(&open.store, &repository)?);
+    }
+    let admitted: BTreeSet<String> =
+        open.keys.status().devices.into_iter().map(|device| device.device_id).collect();
+    let removed: BTreeMap<String, SpaceDevice> = open
+        .keys
+        .changes_since(open.keys.genesis())
+        .into_iter()
+        .flat_map(|change| change.removed)
+        .filter(|device| !admitted.contains(&device.device_id))
+        .filter(|device| trusted.contains(&device.device_id))
+        .map(|device| (device.device_id.clone(), device))
+        .collect();
+    Ok(removed.into_values().collect())
+}
+
+pub async fn removed_trusted(replica: &mut SpaceReplica) -> Result<Vec<SpaceDevice>> {
+    replica.run(|open| trusted_after_removal(open)).await
+}
+
+pub async fn drop_removed_trust(replica: &mut SpaceReplica, device: DeviceId) -> Result<()> {
+    replica
+        .run(move |open| {
+            let hex = device.to_hex();
+            if !trusted_after_removal(open)?.iter().any(|removed| removed.device_id == hex) {
+                return Err(refuse(RelaySpaceError::NoTrustToDrop));
+            }
+            for repository in linked_repositories(open)? {
+                store::untrust_device(&open.store, &repository, &hex)?;
+            }
+            Ok(())
+        })
+        .await
+}
+
 fn drop_trust(open: &OpenSpace, cuts: Vec<Cut>) -> Result<()> {
     let removed: HashSet<DeviceId> = cuts
         .into_iter()
@@ -648,11 +694,9 @@ fn drop_trust(open: &OpenSpace, cuts: Vec<Cut>) -> Result<()> {
             AccessCut::Member(devices) => devices,
         })
         .collect();
-    for (repository, link) in store::list_space_links(&open.store)? {
-        if link.space == *open.space.as_bytes() {
-            for device in &removed {
-                store::untrust_device(&open.store, &repository, &device.to_hex())?;
-            }
+    for repository in linked_repositories(open)? {
+        for device in &removed {
+            store::untrust_device(&open.store, &repository, &device.to_hex())?;
         }
     }
     Ok(())

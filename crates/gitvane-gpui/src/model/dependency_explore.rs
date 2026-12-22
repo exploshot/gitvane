@@ -90,6 +90,7 @@ pub struct BumpPlanView {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FixView {
     pub offered: bool,
+    pub wanted_offered: bool,
     pub busy: bool,
     pub plan: Option<BumpPlanView>,
 }
@@ -363,6 +364,7 @@ impl ExploreState {
             },
             fix: FixView {
                 offered: direct,
+                wanted_offered: false,
                 busy: self.applying || self.planning,
                 plan: self.plan.as_ref().map(|plan| BumpPlanView {
                     range: copy::dependency_fix_range(&plan.from, &plan.to),

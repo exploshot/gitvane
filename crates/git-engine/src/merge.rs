@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use crate::StructuralPolicy;
+use crate::checkout_filters::{has_filter_commands, restoring_on_failure};
 use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail};
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location, worktree_git_command,
@@ -19,6 +20,7 @@ const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
 const FF_ONLY: &str = "--ff-only";
+const NO_OVERWRITE_IGNORE: &str = "--no-overwrite-ignore";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
@@ -177,21 +179,38 @@ pub(crate) fn fast_forward_merge(
     {
         return Ok(false);
     }
-    let mut command = command(&repo, environment)?;
-    command
-        .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
-        .arg(MERGE)
-        .arg(FF_ONLY)
-        .arg(ARGUMENT_TERMINATOR)
-        .arg(target.to_string());
-    let output = capture_capped_output(
-        &mut command,
-        MERGE,
-        Some(MAX_MERGE_OUTPUT_BYTES),
-        MAX_MERGE_OUTPUT_BYTES,
-    )?;
-    if !output.status.success() {
-        return Err(output_error(&output));
+    let write = || -> Result<(), Error> {
+        let mut command = command(&repo, environment)?;
+        command
+            .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
+            .arg(MERGE)
+            .arg(FF_ONLY)
+            .arg(NO_OVERWRITE_IGNORE)
+            .arg(ARGUMENT_TERMINATOR)
+            .arg(target.to_string());
+        let output = capture_capped_output(
+            &mut command,
+            MERGE,
+            Some(MAX_MERGE_OUTPUT_BYTES),
+            MAX_MERGE_OUTPUT_BYTES,
+        )?;
+        if !output.status.success() {
+            return Err(output_error(&output));
+        }
+        Ok(())
+    };
+    if has_filter_commands(&repo)? {
+        let tree = |oid| {
+            repo.find_commit(oid)
+                .and_then(|commit| commit.tree())
+                .map_err(|error| git_err(MERGE, error))
+        };
+        let diff = repo
+            .diff_tree_to_tree(Some(&tree(previous)?), Some(&tree(target)?), None)
+            .map_err(|error| git_err(MERGE, error))?;
+        restoring_on_failure(&repo, &diff, environment, write)?;
+    } else {
+        write()?;
     }
     let after = open_repository(repo_path)?;
     let head = after.head().map_err(|error| git_err(MERGE, error))?;

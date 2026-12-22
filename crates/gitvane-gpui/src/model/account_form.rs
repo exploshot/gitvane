@@ -5,6 +5,7 @@ use shared_types::provider::{
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
+use team_docs::Zeroizing;
 
 use crate::copy;
 use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
@@ -188,7 +189,7 @@ pub struct AccountForm {
     scope: ProviderScopeProfile,
     api_origin: String,
     web_origin: String,
-    token: String,
+    token: Zeroizing<String>,
     proxy: String,
     trusted_root: String,
     base_url: String,
@@ -209,7 +210,7 @@ impl Default for AccountForm {
             scope: ProviderScopeProfile::Full,
             api_origin: api_origin(ProviderKind::GitHub).to_owned(),
             web_origin: web_origin(ProviderKind::GitHub).to_owned(),
-            token: String::new(),
+            token: Zeroizing::default(),
             proxy: String::new(),
             trusted_root: String::new(),
             base_url: String::new(),
@@ -247,7 +248,7 @@ impl AccountForm {
         self.label = connection.label.clone();
         self.base_url = connection.base_url.clone();
         self.email.clear();
-        self.token.clear();
+        self.clear_token();
         self.prefixes.clear();
         if let Some(binding) = binding {
             self.prefixes = binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR);
@@ -312,7 +313,7 @@ impl AccountForm {
         self.clear_edit();
         self.menu = None;
         self.kind = kind;
-        self.token.clear();
+        self.clear_token();
         self.deployment = ProviderDeployment::Cloud;
         self.reset_origins();
         self.open = true;
@@ -362,7 +363,7 @@ impl AccountForm {
         match field {
             AccountField::ApiOrigin => self.api_origin = text,
             AccountField::WebOrigin => self.web_origin = text,
-            AccountField::Token => self.token = text,
+            AccountField::Token => self.token = Zeroizing::new(text),
             AccountField::Proxy => self.proxy = text,
             AccountField::TrustedRoot => self.trusted_root = text,
             AccountField::BaseUrl => self.base_url = text,
@@ -414,7 +415,7 @@ impl AccountForm {
                 deployment: self.deployment,
                 api_origin: self.api_origin.trim().to_owned(),
                 web_origin: self.web_origin.trim().to_owned(),
-                token: self.token.trim().to_owned(),
+                token: self.token.trim().to_owned().into(),
                 token_kind: self.token_kind,
                 proxy: optional(&self.proxy),
                 trusted_root_pem: optional(&self.trusted_root),
@@ -431,7 +432,7 @@ impl AccountForm {
     }
 
     pub fn clear_token(&mut self) {
-        self.token.clear();
+        self.token = Zeroizing::default();
     }
 }
 

@@ -74,11 +74,12 @@ impl HttpTransport for RoutedTransport {
 }
 
 fn reply(body: &Value) -> HttpResponse {
-    HttpResponse {
-        status: StatusCode::OK,
-        headers: HeaderMap::new(),
-        body: serde_json::to_vec(body).unwrap(),
-    }
+    let mut headers = HeaderMap::new();
+    headers.append(
+        HeaderName::from_bytes(DATE_HEADER.as_bytes()).unwrap(),
+        HeaderValue::from_str(SERVER_DATE).unwrap(),
+    );
+    HttpResponse { status: StatusCode::OK, headers, body: serde_json::to_vec(body).unwrap() }
 }
 
 fn discussions_reply() -> TransportResult {
@@ -98,10 +99,6 @@ fn discussions_reply() -> TransportResult {
     reply.headers.append(
         HeaderName::from_bytes(ETAG_HEADER.as_bytes()).unwrap(),
         HeaderValue::from_str(ETAG).unwrap(),
-    );
-    reply.headers.append(
-        HeaderName::from_bytes(DATE_HEADER.as_bytes()).unwrap(),
-        HeaderValue::from_str(SERVER_DATE).unwrap(),
     );
     Ok(reply)
 }

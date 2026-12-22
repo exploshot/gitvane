@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 pub mod advisory;
 pub mod avatar;
+pub mod companion_iroh;
 pub mod contract;
 pub mod credential_store;
 pub mod device_key_vault;

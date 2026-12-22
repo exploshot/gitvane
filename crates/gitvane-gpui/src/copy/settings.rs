@@ -108,7 +108,9 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
         SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
-        SettingId::ShowPointer => setting("Show my pointer to other members", "On shared programmes, members of the space see your pointer, selection and typing, and you see theirs. Devices connect directly, so members can see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
+        SettingId::ShowPointer => setting("Show my pointer to other members", "On shared programmes, members of the space see your pointer, selection and typing, and you see theirs. Devices connect directly when they can, so members can see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
+        SettingId::TeamRelay => setting("Relay", "Connects devices that cannot reach each other directly: your GitVane account's relay (none without an account), your own, or none. The relay cannot read the content, but it sees your IP address, which devices talk, when and how much. Signing out in the app applies at once; signing out with gv while the app runs, signing in or changing this applies after a restart.", "Shared programmes", "relay network phone companion roaming self-hosted"),
+        SettingId::TeamRelayUrl => setting("Own relay address", "Used when Relay is set to Own address: https, without user name or password. Empty means no relay. A change applies after a restart.", "Shared programmes", "relay server url self-hosted"),
         SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
         SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
         SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
@@ -195,6 +197,8 @@ pub const fn choice_label(choice: SettingChoice) -> &'static str {
         SettingChoice::Ask => "Ask me",
         SettingChoice::On => "On",
         SettingChoice::Off => "Off",
+        SettingChoice::Account => "Account relay",
+        SettingChoice::Own => "Own address",
         SettingChoice::Allowlist => "Allowlist",
         SettingChoice::Offline => "Offline",
         SettingChoice::Online => "Online",
@@ -277,6 +281,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
         (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
         (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
         (ManagedPage::GuestImage, _) => Some("Image status"),
+        (ManagedPage::Companion, _) => Some("Paired phones"),
         (ManagedPage::About, _) => Some("This installation"),
         (ManagedPage::GitAccounts | ManagedPage::TeamSpace | ManagedPage::UserLayers, _) => None,
     }
@@ -293,6 +298,9 @@ pub fn page_description(page: ManagedPage) -> &'static str {
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
         ManagedPage::EngineRemotes => {
             "Inspect remotes, fetch and push, and review deployment approvals."
+        }
+        ManagedPage::Companion => {
+            "Pair a phone to follow repositories, agent runs and approvals. A paired phone can only read until you allow more here."
         }
         ManagedPage::About => {
             "Inspect the local cache database and the application identity reported by this installation."

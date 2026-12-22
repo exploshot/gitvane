@@ -1,9 +1,9 @@
 use serde_json::Value;
-use shared_types::AppSettings;
 use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
 };
+use shared_types::{AppSettings, TeamRelay, team_relay_url_valid};
 
 const SECRET_KEY_FRAGMENTS: [&str; 3] = ["token", "secret", "password"];
 const REJECTED_OPTION: &str = "notAnOption";
@@ -59,4 +59,23 @@ fn no_descriptor_key_names_a_secret() {
         let key = descriptor.id.key().to_ascii_lowercase();
         !SECRET_KEY_FRAGMENTS.iter().any(|fragment| key.contains(fragment))
     }));
+}
+
+#[test]
+fn a_relay_address_needs_https_or_loopback_and_carries_no_credentials() {
+    for accepted in ["https://relay.example.test", "http://127.0.0.1:3340", "http://[::1]:3340"] {
+        assert!(team_relay_url_valid(accepted), "{accepted}");
+    }
+    for rejected in [
+        "http://relay.example.test",
+        "https://user:pass@relay.example.test",
+        "https://relay.example.test/?key=value",
+        "relay.example.test",
+    ] {
+        assert!(!team_relay_url_valid(rejected), "{rejected}");
+    }
+    let stored: AppSettings =
+        serde_json::from_value(serde_json::json!({ "presence": { "showPointer": "on" } }))
+            .expect("settings stored before the relay choice");
+    assert_eq!(stored.presence.relay, TeamRelay::Account);
 }

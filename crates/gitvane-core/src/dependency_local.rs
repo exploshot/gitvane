@@ -39,6 +39,7 @@ const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count bu
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest or --resolved";
+const MAX_EXPLAINED_VERSIONS: usize = 32;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 pub const ONLINE_BATCH_ROWS: usize = 50;
 const RELEASE_LOOKUP_CONCURRENCY: usize = 8;
@@ -188,6 +189,70 @@ pub fn filter_rows(
     Ok(())
 }
 
+struct IdentitySelector<'a> {
+    name: &'a str,
+    manifest: Option<&'a str>,
+    version: Option<&'a str>,
+}
+
+impl IdentitySelector<'_> {
+    fn selects(&self, identity: &DependencyIdentity, resolved: Option<&str>) -> bool {
+        identity.name == self.name
+            && self.manifest.is_none_or(|path| path == identity.manifest_path)
+            && (self.version.is_none() || self.version == resolved)
+    }
+
+    fn direct(&self, rows: Vec<DependencyInsight>) -> Vec<DependencyIdentity> {
+        rows.into_iter()
+            .filter(|row| {
+                let resolved = row.resolved.as_ref().map(|found| found.version.as_str());
+                self.selects(&row.identity, resolved)
+            })
+            .map(|row| row.identity)
+            .collect()
+    }
+
+    fn locked(&self, nodes: Vec<DependencyNode>) -> Vec<DependencyIdentity> {
+        nodes
+            .into_iter()
+            .filter(|node| self.selects(&node.identity, Some(node.resolved_version.as_str())))
+            .map(|node| node.identity)
+            .collect()
+    }
+}
+
+pub fn locked_identities(
+    direct: Vec<DependencyInsight>,
+    nodes: Vec<DependencyNode>,
+    name: &str,
+    manifest: Option<&str>,
+    version: Option<&str>,
+) -> Result<Vec<DependencyIdentity>> {
+    let selector = IdentitySelector { name, manifest, version };
+    let mut matches: Vec<DependencyIdentity> = nodes
+        .into_iter()
+        .filter(|node| selector.selects(&node.identity, Some(node.resolved_version.as_str())))
+        .map(|node| DependencyIdentity { version: Some(node.resolved_version), ..node.identity })
+        .collect();
+    if matches.is_empty() {
+        matches = selector.direct(direct);
+    }
+    let mut identities: Vec<DependencyIdentity> = Vec::new();
+    for identity in matches {
+        if !identities.contains(&identity) {
+            identities.push(identity);
+        }
+    }
+    if identities.is_empty() {
+        return Err(invalid(DEPENDENCY_NOT_FOUND));
+    }
+    let versions: BTreeSet<_> = identities.iter().map(|identity| &identity.version).collect();
+    if versions.len() > MAX_EXPLAINED_VERSIONS {
+        return Err(invalid(DEPENDENCY_AMBIGUOUS));
+    }
+    Ok(identities)
+}
+
 pub fn resolve_identity(
     direct: Vec<DependencyInsight>,
     nodes: Vec<DependencyNode>,
@@ -195,24 +260,10 @@ pub fn resolve_identity(
     manifest: Option<&str>,
     version: Option<&str>,
 ) -> Result<DependencyIdentity> {
-    let wanted = |identity: &DependencyIdentity, resolved: Option<&str>| {
-        identity.name == name
-            && manifest.is_none_or(|path| path == identity.manifest_path)
-            && (version.is_none() || version == resolved)
-    };
-    let mut matches: Vec<DependencyIdentity> = direct
-        .into_iter()
-        .filter(|row| {
-            wanted(&row.identity, row.resolved.as_ref().map(|found| found.version.as_str()))
-        })
-        .map(|row| row.identity)
-        .collect();
+    let selector = IdentitySelector { name, manifest, version };
+    let mut matches = selector.direct(direct);
     if matches.is_empty() {
-        matches = nodes
-            .into_iter()
-            .filter(|node| wanted(&node.identity, Some(node.resolved_version.as_str())))
-            .map(|node| node.identity)
-            .collect();
+        matches = selector.locked(nodes);
     }
     let identity = matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))?;
     if matches.iter().any(|other| *other != identity) {

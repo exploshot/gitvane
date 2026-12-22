@@ -192,17 +192,22 @@ pub use sql::agent_history::{
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
 pub use sql::branch_review_roots::{branch_review_root, reviewed_branches};
+pub use sql::companion::{
+    begin_companion_action, companion_device, finish_companion_action, list_companion_actions,
+    list_companion_devices, pair_companion_device, record_companion_activity,
+    revoke_companion_device, set_companion_capability,
+};
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
 pub use sql::team_docs::{
     DocumentHolding, ForeignOwner, ReboundTeamDocuments, TeamLogHead, TeamLogRead,
-    append_team_change_after, claim_team_document, create_team_document, list_all_trusted_devices,
-    list_team_changes, list_team_documents_of, list_trusted_devices, merge_team_snapshot,
-    migrate_team_document, read_team_log, rebind_team_documents, remember_team_peer_address,
-    team_document_holding, team_document_repository, team_peer_addresses, trust_device,
-    untrust_device,
+    append_team_change_after, claim_team_document, create_team_document, keep_team_document_copy,
+    list_all_trusted_devices, list_team_changes, list_team_documents_of, list_trusted_devices,
+    merge_team_snapshot, migrate_team_document, read_team_log, rebind_team_documents,
+    remember_team_peer_address, replace_team_changes, team_document_holding,
+    team_document_repository, team_peer_addresses, trust_device, untrust_device,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
@@ -212,10 +217,11 @@ pub use sql::team_spaces::{
     SpaceLogPage, SpacePendingReason, SpaceRejection, StoredSpace, StoredSpaceAdminWork,
     StoredSpaceChange, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind,
     StoredSpaceEntryState, StoredSpaceLink, StoredSpaceRecord, StoredSpaceSeat, adopt_space,
-    allow_git_publishing, commit_space_page, get_space, get_space_link, git_publishing_refusal,
-    link_space_repository, list_programme_links, list_space_documents, list_space_entries,
-    list_space_links, list_spaces, programmes_undecided, register_linked_document, remove_space,
-    rewind_space_cursor, share_space_programmes, unlink_space_repository, update_space,
+    allow_git_publishing, answer_programme_question, commit_space_page, get_space, get_space_link,
+    git_publishing_refusal, link_space_repository, list_programme_links, list_space_documents,
+    list_space_entries, list_space_links, list_spaces, programmes_undecided,
+    register_linked_document, remove_space, rewind_space_cursor, share_repository_programmes,
+    unlink_space_repository, update_space,
 };
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,

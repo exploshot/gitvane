@@ -561,7 +561,7 @@ impl RepositoryWatchService {
                     Err(error) => (RepositoryWatchImpact::everything(), Err(error)),
                 };
                 let touched = impact.checkouts.iter().cloned().collect::<Vec<_>>();
-                let stale = if impact.repository { &callback_roots } else { &touched };
+                let stale = if impact.every_checkout { &callback_roots } else { &touched };
                 if let Err(error) = crate::status_cache::invalidate(stale) {
                     record_callback_error(&callback_error, &error.to_string());
                     callback_stop.store(true, Ordering::Release);

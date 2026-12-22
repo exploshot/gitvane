@@ -98,6 +98,10 @@ pub enum RelaySpaceError {
     AdmissionSpent,
     #[error("space entry reuses an operation id of its document")]
     ReusedOperation { author: [u8; 32] },
+    #[error("the space holds no other version of this document to take")]
+    NoSpaceVersion,
+    #[error("no linked repository still trusts this device after its removal")]
+    NoTrustToDrop,
     #[error("space is not stored on this device")]
     NotStored,
     #[error("reviews of a repository linked to a space are not published to git")]
@@ -114,6 +118,10 @@ pub enum RelaySpaceError {
     WrongRelay,
     #[error("space work was interrupted and must be opened again")]
     Interrupted,
+    #[error("the space is full; a device of the account that owns it has to make room")]
+    OwnerMakesRoom,
+    #[error("the relay is too old to make room in a space safely")]
+    OutdatedRelay,
 }
 
 impl RelaySpaceError {

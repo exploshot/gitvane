@@ -27,6 +27,8 @@ pub use insight_unavailability::InsightUnavailability;
 pub use local_review::LocalReviewRefusal;
 pub use multiplan::MultiplanRejection;
 pub use settings_edit::SettingsEditRejection;
+mod companion;
+pub use companion::CompanionRejection;
 mod team_document;
 pub use team_document::TeamDocumentRejection;
 pub mod account_registry;
@@ -99,9 +101,13 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
-    #[error("libgit2 cannot execute external filters")]
+    #[error(
+        "this operation cannot execute external filters; abort it if it started and run it with git in a terminal"
+    )]
     Libgit2Checkout,
-    #[error("isolated worktrees cannot execute external filters")]
+    #[error(
+        "isolated worktrees cannot execute external filters; do this work in your own checkout"
+    )]
     IsolatedWorktree,
 }
 
@@ -477,6 +483,8 @@ pub enum Error {
     Flow { reason: FlowRejection },
     #[error("multiplan refused: {reason}")]
     Multiplan { reason: MultiplanRejection },
+    #[error("companion request refused: {reason}")]
+    Companion { reason: CompanionRejection },
     #[error("team document refused: {reason}")]
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]
@@ -1046,6 +1054,13 @@ pub enum Error {
         "provider account {connection_id} already has an OAuth credential; disconnect it before signing in again"
     )]
     ProviderAccountInUse { connection_id: String },
+
+    #[error(
+        "guest layer fetch failed: the guest image is missing or no connected GitHub account may \
+         read it (tried {accounts}); connect or reconnect an account with package access \
+         (read:packages) or ask the package owner for access, then retry"
+    )]
+    GuestImageAccessDenied { accounts: String },
 
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },

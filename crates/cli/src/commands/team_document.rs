@@ -178,6 +178,9 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let (replica, _, endpoint) = bind(target, take_ownership).await?;
             let synced = async {
                 let peer = peer.as_deref().map(DeviceId::from_hex).transpose()?;
+                if address.is_empty() {
+                    endpoint.relay_settled().await;
+                }
                 let routes = replica.0.sync_routes(peer, &address, endpoint.has_relay())?;
                 Ok::<_, Error>(endpoint.sync_peers(replica.as_ref(), &document, &routes).await)
             }
@@ -258,8 +261,15 @@ async fn bind(
     let replica = if take_ownership { replica.taking_ownership() } else { replica };
     let replica = Arc::new(PeerDocumentReplica(replica));
     let trusted = Arc::clone(&replica);
-    let (endpoint, presence) =
-        bind_team_endpoint(replica.0.key(), move || trusted.0.trusted_devices(), None).await?;
+    let store = Arc::new(store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?);
+    let (endpoint, presence) = bind_team_endpoint(
+        replica.0.key(),
+        move || trusted.0.trusted_devices(),
+        None,
+        store,
+        crate::BUILD_ACCOUNT_RELAY_URL,
+    )
+    .await?;
     Ok((replica, presence, endpoint))
 }
 

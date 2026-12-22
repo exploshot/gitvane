@@ -8,6 +8,7 @@ pub mod build_identity;
 pub mod ci_finished;
 pub mod ci_insights;
 pub mod cli_provider;
+pub mod companion;
 pub mod conflict_agent;
 pub mod conflict_host;
 pub mod dashboard_pull_requests;

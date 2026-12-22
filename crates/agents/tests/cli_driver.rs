@@ -5,8 +5,9 @@ use agents::{
     AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
     CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver,
     GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, ModelAccount,
-    PoolAdmission, PoolPackage, PoolSwitchOutcome, completed_session_from_cli_output,
-    final_agent_reply, reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
+    PoolAdmission, PoolPackage, PoolSwitchOutcome, agent_messages,
+    completed_session_from_cli_output, final_agent_reply, reported_usage_from_cli_output,
+    terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -791,6 +792,7 @@ fn final_agent_reply_returns_the_last_codex_agent_message() -> Result<()> {
 #[test]
 fn final_agent_reply_returns_the_last_claude_text_block() -> Result<()> {
     assert_eq!(final_agent_reply(CLAUDE_FIXTURE)?, CLAUDE_FINAL_REPLY);
+    assert_eq!(agent_messages(CLAUDE_FIXTURE), CLAUDE_FINAL_REPLY);
     Ok(())
 }
 

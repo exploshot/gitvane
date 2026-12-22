@@ -13,13 +13,14 @@ use shared_types::multiplan::{
 };
 use shared_types::provider::ProviderKind;
 use store::{
-    ForeignOwner, ProviderAccountRecord, RecordId, SpaceHash, SqlStore, StoredProviderKind,
-    StoredSpaceDocument, StoredSpaceLink,
+    ForeignOwner, ProviderAccountRecord, RecordId, SpaceHash, SpacePendingReason, SqlStore,
+    StoredProviderKind, StoredSpaceDocument, StoredSpaceEntryState, StoredSpaceLink,
 };
 use team_docs::{
-    DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PlanFacts, Programme,
-    ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan, ProgrammeStatement,
-    ProgrammeStep, ReportedPlan, SpaceId, SpaceIdentity, SpaceKeys, StateOutcome,
+    DeviceId, DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_HISTORY_SHARE,
+    PROGRAMME_ROTATION_BYTES, PlanFacts, Programme, ProgrammeDependency, ProgrammeGroup,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ProgrammeStep, ReportedPlan, SpaceId,
+    SpaceIdentity, SpaceKeys, StateOutcome, TeamDocumentKind,
 };
 use url::Url;
 
@@ -36,6 +37,7 @@ const REPOSITORY_SEPARATOR: char = '/';
 const BRANCH_SEPARATOR: char = ':';
 const SHARED_REVISION: i64 = 1;
 const UNDATED: i64 = 0;
+const MAX_FIRST_GENERATION: u32 = 1_000;
 const UNREAD_PROGRAMME: &str = "a programme could not be read for its space";
 const UNREAD_REPOSITORY: &str = "a repository of a shared programme is not available";
 
@@ -57,6 +59,7 @@ pub(crate) struct StatedProgrammes {
     pub(crate) held: Vec<String>,
     pub(crate) facts_wait: bool,
     pub(crate) unread: BTreeSet<String>,
+    pub(crate) oversized: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -382,39 +385,214 @@ fn stated_plan(
     }
 }
 
+pub(crate) struct Lineage {
+    id: String,
+    generation: u32,
+    pub(crate) current: DocumentIdentity,
+    pub(crate) earlier: Vec<DocumentIdentity>,
+}
+
+impl Lineage {
+    fn programmes(
+        self,
+        store: &SqlStore,
+        members: &BTreeMap<String, String>,
+    ) -> Result<Vec<(String, Programme)>> {
+        let mut expected: BTreeSet<String> = members.keys().cloned().collect();
+        let mut programmes = Vec::new();
+        for document in std::iter::once(self.current).chain(self.earlier) {
+            let name = document.name();
+            let stored = stored_programme(store, &name)?;
+            programmes.extend(stored.programme(&expected)?.map(|programme| (name, programme)));
+            let present = stored.present()?;
+            expected.retain(|member| !present.contains(member));
+            if expected.is_empty() {
+                break;
+            }
+        }
+        Ok(programmes)
+    }
+}
+
+pub(crate) struct RetiredGeneration {
+    pub(crate) name: String,
+    pub(crate) links_later: bool,
+}
+
+impl OpenSpace {
+    pub(crate) fn members(&self) -> BTreeMap<String, String> {
+        let devices = self.keys.status().devices;
+        devices.into_iter().map(|device| (device.device_id, device.label)).collect()
+    }
+
+    pub(crate) fn lineages(&self) -> Result<Vec<Lineage>> {
+        let (mut handed_over, mut waiting) = (BTreeSet::<String>::new(), BTreeSet::<String>::new());
+        for (_, row) in self.rows()? {
+            if self.keys.was_admin(DeviceId::from_bytes(row.author)) {
+                match row.state {
+                    StoredSpaceEntryState::Merged => handed_over.extend(row.document),
+                    StoredSpaceEntryState::Pending(SpacePendingReason::Gap) => {
+                        waiting.extend(row.document);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut generations: BTreeMap<_, BTreeMap<u32, DocumentIdentity>> = BTreeMap::new();
+        for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
+            let identity = document_identity(&document)?;
+            if let Some((id, generation)) = identity.programme_in(self.space) {
+                let lineage = generations.entry((document.root, id.to_owned())).or_default();
+                lineage.insert(generation, identity);
+            }
+        }
+        let lineages = generations.into_iter().filter_map(|((_, id), mut earlier)| {
+            let mut reached: Option<u32> = None;
+            let mut generation = 0;
+            for (&held, document) in earlier.range(1..) {
+                let name = document.name();
+                let follows = reached.map_or(held <= MAX_FIRST_GENERATION, |last| held - 1 == last);
+                if follows && handed_over.contains(&name) {
+                    reached = Some(held);
+                    generation = held;
+                } else if follows && held >= MAX_FIRST_GENERATION && waiting.contains(&name) {
+                    reached = Some(held);
+                } else if self.opened_programmes.contains(&name) {
+                    generation = held;
+                }
+            }
+            let current = earlier.split_off(&generation).remove(&generation)?;
+            Some(Lineage {
+                id,
+                generation,
+                current,
+                earlier: earlier.into_values().rev().collect(),
+            })
+        });
+        Ok(lineages.collect())
+    }
+
+    pub(crate) fn keep_opened_programmes(&mut self) -> Result<()> {
+        let lineages = self.lineages()?;
+        let opened = lineages.iter().filter(|lineage| lineage.generation > 0);
+        self.opened_programmes.extend(opened.map(|lineage| lineage.current.name()));
+        Ok(())
+    }
+
+    fn settled_generations<'a>(&self, lineage: &'a Lineage) -> Result<Vec<&'a DocumentIdentity>> {
+        let mut settled = Vec::new();
+        if lineage.earlier.is_empty() {
+            return Ok(settled);
+        }
+        let arrived = stored_programme(&self.store, &lineage.current.name())?.present()?;
+        let members = self.members();
+        for document in lineage.earlier.iter().rev() {
+            let authors = stored_programme(&self.store, &document.name())?.present()?;
+            if authors
+                .iter()
+                .any(|author| members.contains_key(author) && !arrived.contains(author))
+            {
+                break;
+            }
+            settled.push(document);
+        }
+        Ok(settled)
+    }
+
+    pub(crate) fn retired_programmes(
+        &self,
+        logged: &BTreeSet<&str>,
+    ) -> Result<Vec<(String, Vec<RetiredGeneration>)>> {
+        let mut retired = Vec::new();
+        for lineage in self.lineages()? {
+            if !lineage.earlier.iter().any(|earlier| logged.contains(earlier.name().as_str())) {
+                continue;
+            }
+            let settled = self.settled_generations(&lineage)?.into_iter().map(|document| {
+                let generation =
+                    document.programme_in(self.space).map(|(_, generation)| generation);
+                let links_later = generation >= Some(MAX_FIRST_GENERATION);
+                RetiredGeneration { name: document.name(), links_later }
+            });
+            retired.push((lineage.current.name(), settled.collect()));
+        }
+        Ok(retired)
+    }
+
+    pub(crate) fn superseded_programmes(&self) -> Result<BTreeSet<String>> {
+        let mut live = BTreeSet::new();
+        for lineage in self.lineages()? {
+            let settled = self.settled_generations(&lineage)?;
+            let held = lineage.earlier.iter().chain([&lineage.current]);
+            let unsettled = held.filter(|document| !settled.contains(document));
+            live.extend(unsettled.map(DocumentIdentity::name));
+        }
+        Ok(store::list_space_documents(&self.store, self.space.as_bytes())?
+            .into_iter()
+            .map(|document| document.name)
+            .filter(|name| {
+                TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::Multiplan)
+                    && !live.contains(name)
+            })
+            .collect())
+    }
+
+    fn hand_over(&mut self, lineage: &mut Lineage) -> Result<Option<String>> {
+        let name = lineage.current.name();
+        let stored: usize =
+            store::list_team_changes(&self.store, &name)?.iter().map(Vec::len).sum();
+        if stored <= PROGRAMME_ROTATION_BYTES || self.owner(&lineage.current)?.is_none() {
+            return Ok(None);
+        }
+        let members = self.members().into_keys().collect();
+        let document = stored_programme(&self.store, &name)?;
+        let stated = document.stated_bytes(&members)?;
+        if stated >= MAX_TEAM_DOCUMENT_BYTES / PROGRAMME_HISTORY_SHARE {
+            return Ok(document.programme(&members)?.map(|programme| programme.outline.title));
+        }
+        if self.is_admin()
+            && stated < stored / PROGRAMME_HISTORY_SHARE
+            && let Some(next) = lineage.current.next_generation(self.space)
+        {
+            self.opened_programmes.insert(next.name());
+            lineage.earlier.insert(0, std::mem::replace(&mut lineage.current, next));
+            lineage.generation += 1;
+        }
+        Ok(None)
+    }
+}
+
 pub(crate) fn state_programmes(
-    open: &OpenSpace,
+    open: &mut OpenSpace,
     local: LocalProgrammes,
 ) -> Result<StatedProgrammes> {
-    let mut registered = Vec::new();
-    for document in store::list_space_documents(&open.store, open.space.as_bytes())? {
-        let identity = document_identity(&document)?;
-        if let Some(id) = identity.programme_in(open.space).map(str::to_owned) {
-            registered.push((id, identity));
-        }
-    }
+    let mut lineages = open.lineages()?;
     let mut outcome = StatedProgrammes::default();
+    for lineage in &mut lineages {
+        outcome.oversized.extend(open.hand_over(lineage)?);
+    }
     let mut settled = BTreeSet::new();
     for (id, error) in local.unread {
-        if registered.iter().any(|(known, _)| *known == id) {
+        if lineages.iter().any(|lineage| lineage.id == id) {
             outcome.unread.insert(error);
         }
         settled.insert(id);
     }
     for LocalProgramme { id, roots, statement, unavailable } in local.stated {
-        let known = registered.iter().find(|(known, identity)| {
-            *known == id && (unavailable.is_some() || roots.contains(identity.root()))
+        let known = lineages.iter().find(|lineage| {
+            lineage.id == id && (unavailable.is_some() || roots.contains(lineage.current.root()))
         });
-        let identity = match (known, roots.first()) {
-            (Some((_, identity)), _) => identity.clone(),
-            (None, Some(root)) => DocumentIdentity::programme(open.space, root, &id)?,
+        let (identity, arrives) = match (known, roots.first()) {
+            (Some(lineage), _) => (lineage.current.clone(), lineage.generation > 0),
+            (None, Some(root)) => (DocumentIdentity::programme(open.space, root, &id)?, false),
             (None, None) => continue,
         };
         let kept = unavailable.is_some();
         outcome.unread.extend(unavailable);
-        let stated = state(open, &identity, |document, key| match kept {
-            true => document.state_readable(key, &statement),
-            false => document.state(key, Some(&statement)),
+        let stated = state(open, &identity, arrives, |document, key| match kept {
+            true if arrives && !document.present()?.contains(&key.device_id().to_hex()) => Ok(None),
+            true => document.state_readable(key, &statement).map(Some),
+            false => document.state(key, Some(&statement)).map(Some),
         });
         match stated {
             Err(Error::TeamDocument { .. }) => outcome.held.push(identity.name()),
@@ -422,8 +600,10 @@ pub(crate) fn state_programmes(
         }
         settled.insert(id);
     }
-    for (_, identity) in registered.iter().filter(|(id, _)| !settled.contains(id)) {
-        state(open, identity, |document, key| document.state(key, None))?;
+    for lineage in lineages.iter().filter(|lineage| !settled.contains(&lineage.id)) {
+        state(open, &lineage.current, lineage.generation > 0, |document, key| {
+            document.state(key, None).map(Some)
+        })?;
     }
     Ok(outcome)
 }
@@ -431,14 +611,21 @@ pub(crate) fn state_programmes(
 fn state(
     open: &OpenSpace,
     identity: &DocumentIdentity,
-    restate: impl FnOnce(&MultiplanDocument, &DeviceKey) -> Result<StateOutcome>,
+    arrives: bool,
+    restate: impl FnOnce(&MultiplanDocument, &DeviceKey) -> Result<Option<StateOutcome>>,
 ) -> Result<StateOutcome> {
     let Some(owner) = open.owner(identity)? else {
         return Ok(StateOutcome::Unchanged);
     };
     let name = identity.name();
     let document = stored_programme(&open.store, &name)?;
-    let outcome = restate(&document, open.identity.signing())?;
+    let key = open.identity.signing();
+    let Some(mut outcome) = restate(&document, key)? else {
+        return Ok(StateOutcome::Unchanged);
+    };
+    if arrives && document.arrive(key)? {
+        outcome = StateOutcome::Stated;
+    }
     if !store::claim_team_document(&open.store, &name, &owner, ForeignOwner::Keep)? {
         return Ok(StateOutcome::Unchanged);
     }
@@ -464,7 +651,7 @@ fn state(
     Ok(outcome)
 }
 
-fn stored_programme(store: &SqlStore, name: &str) -> Result<MultiplanDocument> {
+pub(crate) fn stored_programme(store: &SqlStore, name: &str) -> Result<MultiplanDocument> {
     let document = MultiplanDocument::named(name, store::fresh_team_document_peer()?)?;
     for update in store::list_team_changes(store, name)? {
         document.merge(&update)?;
@@ -497,56 +684,75 @@ fn read_programmes(
         let space = SpaceId::from_bytes(space);
         let linked = linked_roots(store::list_space_links(store)?, space);
         let roots: BTreeSet<String> = linked.into_values().collect();
-        let documents = programme_documents(store, space, &roots, wanted)?;
-        if documents.is_empty() {
+        if !holds_programme(store, space, &roots, wanted)? {
             continue;
         }
         let key = local_device(vault)?;
         let own = key.device_id().to_hex();
-        let labels = Arc::new(device_labels(store, &key, space)?);
-        let members: BTreeSet<String> = labels.keys().cloned().collect();
-        for (id, document) in documents {
-            let stored = stored_programme(store, &document.name)?;
-            let Some(programme) = stored.programme(&members)? else {
-                continue;
-            };
-            let held = store::load_multiplan(store, &id)?;
-            if held.is_some() && programme.authors.iter().all(|author| *author == own) {
+        let identity = Arc::new(SpaceIdentity::of_device(&key)?);
+        let Some(open) = admitted_space(store, identity, space)? else {
+            continue;
+        };
+        let labels = Arc::new(open.members());
+        for lineage in open.lineages()? {
+            if !is_asked(space, &roots, &lineage.current, wanted)? {
                 continue;
             }
-            read.push(ReadProgramme {
-                space,
-                id: if held.is_some() { id } else { shared_id(&document) },
-                document: document.name,
-                programme,
-                own: own.clone(),
-                labels: Arc::clone(&labels),
-                held,
-                repositories: BTreeMap::new(),
-            });
+            let held = store::load_multiplan(store, &lineage.id)?;
+            let shown = match &held {
+                Some(_) => lineage.id.clone(),
+                None => shared_id(&channel_name(space, lineage.current.root(), &lineage.id)?),
+            };
+            for (document, programme) in lineage.programmes(store, &labels)? {
+                if held.is_some() && programme.authors.iter().all(|author| *author == own) {
+                    continue;
+                }
+                read.push(ReadProgramme {
+                    space,
+                    id: shown.clone(),
+                    document,
+                    programme,
+                    own: own.clone(),
+                    labels: Arc::clone(&labels),
+                    held: held.clone(),
+                    repositories: BTreeMap::new(),
+                });
+            }
         }
     }
     Ok(read)
 }
 
-fn programme_documents(
+fn is_asked(
+    space: SpaceId,
+    roots: &BTreeSet<String>,
+    document: &DocumentIdentity,
+    wanted: Option<&str>,
+) -> Result<bool> {
+    let Some((id, _)) = document.programme_in(space) else {
+        return Ok(false);
+    };
+    if !roots.contains(document.root()) {
+        return Ok(false);
+    }
+    let Some(wanted) = wanted else {
+        return Ok(true);
+    };
+    Ok(wanted == id || wanted == shared_id(&channel_name(space, document.root(), id)?))
+}
+
+fn holds_programme(
     store: &SqlStore,
     space: SpaceId,
     roots: &BTreeSet<String>,
     wanted: Option<&str>,
-) -> Result<Vec<(String, StoredSpaceDocument)>> {
-    let mut documents = Vec::new();
+) -> Result<bool> {
     for document in store::list_space_documents(store, space.as_bytes())? {
-        let identity = document_identity(&document)?;
-        let Some(id) = identity.programme_in(space) else {
-            continue;
-        };
-        let asked = wanted.is_none_or(|wanted| wanted == id || wanted == shared_id(&document));
-        if roots.contains(identity.root()) && asked {
-            documents.push((id.to_owned(), document));
+        if is_asked(space, roots, &document_identity(&document)?, wanted)? {
+            return Ok(true);
         }
     }
-    Ok(documents)
+    Ok(false)
 }
 
 pub(crate) struct ProgrammeChannel {
@@ -597,7 +803,7 @@ pub(crate) fn is_in_a_space(store: &SqlStore, shown: &str) -> Result<bool> {
     for (space, _) in store::list_spaces(store)? {
         let space = SpaceId::from_bytes(space);
         let roots = linked_roots(links.clone(), space).into_values().collect();
-        if !programme_documents(store, space, &roots, Some(shown))?.is_empty() {
+        if holds_programme(store, space, &roots, Some(shown))? {
             return Ok(true);
         }
     }
@@ -615,22 +821,24 @@ fn read_channels(
         let space = SpaceId::from_bytes(space);
         let roots = linked_roots(links.clone(), space);
         let shared_roots = roots.values().cloned().collect();
-        let documents = programme_documents(store, space, &shared_roots, Some(shown))?;
-        if documents.is_empty() {
+        if !holds_programme(store, space, &shared_roots, Some(shown))? {
             continue;
         }
-        let Some(keys) = admitted_keys(store, Arc::clone(identity), space)? else {
+        let Some(open) = admitted_space(store, Arc::clone(identity), space)? else {
             continue;
         };
-        let keys = Arc::new(keys);
-        let members: BTreeSet<String> =
-            keys.status().devices.into_iter().map(|device| device.device_id).collect();
-        for (_, document) in documents {
-            let programme = stored_programme(store, &document.name)?.programme(&members)?;
-            let plans = programme.into_iter().flat_map(|programme| programme.plans);
+        let (members, lineages) = (open.members(), open.lineages()?);
+        let keys = Arc::new(open.keys);
+        for lineage in lineages {
+            if !is_asked(space, &shared_roots, &lineage.current, Some(shown))? {
+                continue;
+            }
+            let document = channel_name(space, lineage.current.root(), &lineage.id)?;
+            let generations = lineage.programmes(store, &members)?;
+            let plans = generations.into_iter().flat_map(|(_, programme)| programme.plans);
             channels.push(ProgrammeChannel {
                 keys: Arc::clone(&keys),
-                document: document.name,
+                document,
                 plans: plans.map(|held| (held.plan.id.clone(), held.plan.id)).collect(),
                 roots: roots.clone(),
             });
@@ -639,8 +847,12 @@ fn read_channels(
     Ok(channels)
 }
 
-fn shared_id(document: &StoredSpaceDocument) -> String {
-    format!("{SHARED_PROGRAMME_PREFIX}{}", document.name)
+fn channel_name(space: SpaceId, root: &str, id: &str) -> Result<String> {
+    Ok(DocumentIdentity::programme(space, root, id)?.name())
+}
+
+fn shared_id(channel: &str) -> String {
+    format!("{SHARED_PROGRAMME_PREFIX}{channel}")
 }
 
 pub async fn shared_programmes(
@@ -723,24 +935,14 @@ fn keep_foreign_plans(
     }
 }
 
-fn device_labels(
-    store: &Arc<SqlStore>,
-    key: &DeviceKey,
-    space: SpaceId,
-) -> Result<BTreeMap<String, String>> {
-    let keys = admitted_keys(store, Arc::new(SpaceIdentity::of_device(key)?), space)?;
-    let devices = keys.into_iter().flat_map(|keys| keys.status().devices);
-    Ok(devices.map(|device| (device.device_id, device.label)).collect())
-}
-
-fn admitted_keys(
+fn admitted_space(
     store: &Arc<SqlStore>,
     identity: Arc<SpaceIdentity>,
     space: SpaceId,
-) -> Result<Option<SpaceKeys>> {
+) -> Result<Option<OpenSpace>> {
     match OpenSpace::load(Arc::clone(store), identity, space) {
         Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted }) => Ok(None),
-        open => open.map(|open| Some(open.keys)),
+        open => open.map(Some),
     }
 }
 

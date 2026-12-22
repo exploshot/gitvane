@@ -406,26 +406,31 @@ pub(crate) struct CachedRepository {
     pub id: store::RecordId,
 }
 
+pub(crate) async fn stored_repository(
+    store: &store::SqlStore,
+    source: &RepositorySource,
+) -> Result<Option<store::ProviderRepositoryRecord>> {
+    let ForwardRepositoryLinkResolution::Resolved { repository: linked } =
+        source.forward_link(store).await?.resolution
+    else {
+        return Ok(None);
+    };
+    let account = store::RecordId::parse(&linked.provider_account_id)?;
+    store.find_provider_repository_by_full_path(account, linked.full_path).await
+}
+
 pub(crate) async fn cached_repository(
     environment: &ProviderEnvironment,
     source: &RepositorySource,
 ) -> Result<Option<CachedRepository>> {
-    let store = environment.store();
-    let ForwardRepositoryLinkResolution::Resolved { repository: linked } =
-        source.forward_link(store).await?.resolution
-    else {
+    let Some(cached) = stored_repository(environment.store(), source).await? else {
         return Ok(None);
     };
     let accounts = environment.provider().accounts().await?;
     let Some(account) = accounts
         .accounts
         .iter()
-        .find(|view| view.provider_account_id == linked.provider_account_id)
-    else {
-        return Ok(None);
-    };
-    let id = store::RecordId::parse(&linked.provider_account_id)?;
-    let Some(cached) = store.find_provider_repository_by_full_path(id, linked.full_path).await?
+        .find(|view| view.provider_account_id == cached.provider_account_id.as_str())
     else {
         return Ok(None);
     };
@@ -436,7 +441,7 @@ pub(crate) async fn cached_repository(
     Ok(Some(CachedRepository {
         repository,
         kind: account.kind,
-        account: linked.provider_account_id,
+        account: cached.provider_account_id.as_str().to_owned(),
         id: cached.id,
     }))
 }

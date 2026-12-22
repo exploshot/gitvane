@@ -23,6 +23,7 @@ pub const LOG_PAGE_LIMIT: usize = 500;
 pub const MAX_QUEUED_EVENTS: usize = 256;
 pub const SPACE_MESSAGE_PACE: MessagePace =
     MessagePace { messages: 300, window: Duration::from_secs(60) };
+const RELIED_ENTRIES_FEATURE: &str = "replace_relies_on";
 const REPLY_LIMIT_MULTIPLE: u32 = 4;
 const BLOB_HASH_BYTES: usize = 32;
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -114,6 +115,7 @@ enum Request<'a> {
         space: String,
         data: String,
         seqs: &'a [i64],
+        relies_on: &'a [i64],
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         reserve: bool,
     },
@@ -123,7 +125,10 @@ enum Request<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 enum Wire {
-    Watching,
+    Watching {
+        #[serde(default)]
+        features: Vec<String>,
+    },
     PutOk {
         hash: BlobHash,
     },
@@ -188,6 +193,7 @@ pub struct RelaySession {
     socket: Option<RelaySocket>,
     events: VecDeque<RelaySessionEvent>,
     pacer: MessagePacer,
+    checks_relied_entries: bool,
 }
 
 impl RelaySession {
@@ -201,12 +207,20 @@ impl RelaySession {
             return Err(failure(RelayWatchError::InvalidConfiguration));
         }
         let socket = RelaySocket::connect(origin, token, limits, MAX_SESSION_MESSAGE_BYTES).await?;
-        let mut session = Self { socket: Some(socket), events: VecDeque::new(), pacer };
-        session
-            .request(&Request::Watch, watch_refusal, |answer| {
-                matches!(answer, Wire::Watching).then_some(())
+        let mut session = Self {
+            socket: Some(socket),
+            events: VecDeque::new(),
+            pacer,
+            checks_relied_entries: false,
+        };
+        let features = session
+            .request(&Request::Watch, watch_refusal, |answer| match answer {
+                Wire::Watching { features } => Some(features),
+                _ => None,
             })
             .await?;
+        session.checks_relied_entries =
+            features.iter().any(|feature| feature == RELIED_ENTRIES_FEATURE);
         queue(&mut session.events, RelaySessionEvent::Watch(RelayWatchEvent::Watching));
         Ok(session)
     }
@@ -274,23 +288,33 @@ impl RelaySession {
         .await
     }
 
+    pub fn checks_relied_entries(&self) -> bool {
+        self.checks_relied_entries
+    }
+
     pub async fn replace(
         &mut self,
         space: SpaceId,
         data: &[u8],
         seqs: &[i64],
+        relies_on: &[i64],
         claim: QuotaClaim,
     ) -> Result<i64> {
-        if seqs.len() > MAX_REPLACE_SEQS {
+        if !self.checks_relied_entries {
+            return Err(Error::RelaySpace { reason: RelaySpaceError::OutdatedRelay });
+        }
+        if seqs.len() > MAX_REPLACE_SEQS || relies_on.len() > MAX_REPLACE_SEQS {
             return Err(Error::RelaySpace { reason: RelaySpaceError::TooLarge });
         }
-        if seqs.is_empty() || seqs.iter().collect::<BTreeSet<_>>().len() != seqs.len() {
+        let distinct = seqs.iter().chain(relies_on).collect::<BTreeSet<_>>().len();
+        if seqs.is_empty() || distinct != seqs.len() + relies_on.len() {
             return Err(malformed());
         }
         let request = Request::Replace {
             space: space_uuid(space),
             data: encode_blob(data)?,
             seqs,
+            relies_on,
             reserve: claim == QuotaClaim::OwnerReserve,
         };
         self.request(&request, space_refusal, appended).await

@@ -398,7 +398,7 @@ fn a_crashed_run_host_blocks_no_repository_and_its_own_leftovers_are_removed() {
     let landed = landed();
     let data_dir = directory(landed.fixture.temp.path(), "crashed-host-data", PRIVATE_MODE);
     let root = tempfile::Builder::new().prefix("gvh").tempdir_in("/tmp").unwrap();
-    let base = root.path().canonicalize().unwrap();
+    let base = directory(&root.path().canonicalize().unwrap(), "base", PRIVATE_MODE);
     let common = landed.fixture.repo.commondir().canonicalize().unwrap();
     let crashed = |common: &Path| {
         let name = run_host_directory(common).file_name().unwrap().to_str().unwrap().to_owned();

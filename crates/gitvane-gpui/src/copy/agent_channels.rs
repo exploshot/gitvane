@@ -22,6 +22,10 @@ pub const AGENT_BUS_THREAD_REVIEW: &str = "Review thread";
 pub const AGENT_BUS_THREAD_STEERING: &str = "Your messages to this run";
 pub const AGENT_BUS_LOAD_OLDER: &str = "Load older messages";
 
+pub fn agent_bus_from_phone(fingerprint: &str) -> String {
+    format!("Phone {fingerprint}")
+}
+
 pub const AGENT_TOOLING_SCOPE: &str = "Approval scope";
 pub const AGENT_TOOLING_GRANT: &str = "Tool grant";
 pub const AGENT_TOOLING_PREVIEW: &str = "Preview grant";

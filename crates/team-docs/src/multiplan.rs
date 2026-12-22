@@ -7,7 +7,7 @@ use shared_types::multiplan::{
     MULTIPLAN_GOAL_MAX_CHARS, MultiplanCiStatus, MultiplanDependencyKind, MultiplanPrStatus,
     MultiplanSize,
 };
-use shared_types::{PrReviewDecision, PullRequestMergeability};
+use shared_types::{MAX_TEAM_DOCUMENT_BYTES, PrReviewDecision, PullRequestMergeability};
 use url::Url;
 
 use crate::document::{
@@ -18,7 +18,7 @@ use crate::identity::from_hex;
 use crate::signed_update::{RECORD_DOMAIN, sign_payload, verify_payload};
 use crate::{DeviceId, DeviceKey, encode_hex, rejected};
 
-const PROGRAMME_SCHEMA_VERSION: u32 = 2;
+const PROGRAMME_SCHEMA_VERSION: u32 = 3;
 const PLAN_URL_SCHEME: &str = "https";
 const AUTHORED_PARTS: usize = 4;
 pub const MAX_PROGRAMME_RECORDS: usize = 4096;
@@ -27,6 +27,8 @@ pub const MAX_PROGRAMME_ID_BYTES: usize = 512;
 pub const MAX_PROGRAMME_TEXT_BYTES: usize = 4096;
 pub const MAX_PROGRAMME_PLANS: usize = 1024;
 pub const PROGRAMME_FACTS_INTERVAL_MS: i64 = 5 * 60 * 1000;
+pub const PROGRAMME_ROTATION_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / 2;
+pub const PROGRAMME_HISTORY_SHARE: usize = 3;
 const MAX_PLAN_MINUTES: i64 = 365 * 24 * 60;
 
 trait Record: Serialize + DeserializeOwned {
@@ -91,6 +93,10 @@ pub struct PlanFacts {
     pub mergeable: Option<PullRequestMergeability>,
     pub reported_at_ms: i64,
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgrammeArrival {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +261,18 @@ impl Record for PlanFacts {
     }
 }
 
+impl Record for ProgrammeArrival {
+    const CONTAINER: &'static str = "arrivals";
+
+    fn verify(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn subject(&self) -> String {
+        String::new()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateOutcome {
     Unchanged,
@@ -338,6 +356,7 @@ impl Schema for Multiplan {
         authored(ProgrammePlan::CONTAINER),
         authored(ProgrammeDependency::CONTAINER),
         authored(PlanFacts::CONTAINER),
+        authored(ProgrammeArrival::CONTAINER),
     ];
 
     fn verify_content(records: &Records) -> Result<()> {
@@ -345,7 +364,8 @@ impl Schema for Multiplan {
         verify_records::<ProgrammeGroup>(records)?;
         verify_records::<ProgrammePlan>(records)?;
         verify_records::<ProgrammeDependency>(records)?;
-        verify_records::<PlanFacts>(records)
+        verify_records::<PlanFacts>(records)?;
+        verify_records::<ProgrammeArrival>(records)
     }
 }
 
@@ -407,9 +427,46 @@ impl MultiplanDocument {
         {
             return Ok(StateOutcome::FactsWait);
         }
+        self.write(key, &changes)?;
+        Ok(StateOutcome::Stated)
+    }
+
+    pub fn arrive(&self, key: &DeviceKey) -> Result<bool> {
+        let arrival = self.changes(&key.device_id().to_hex(), &[ProgrammeArrival {}], false)?;
+        let arrives = !arrival.is_empty();
+        if arrives {
+            self.write(key, &[arrival])?;
+        }
+        Ok(arrives)
+    }
+
+    pub fn present(&self) -> Result<BTreeSet<String>> {
+        let mut present = BTreeSet::new();
+        for container in [ProgrammeArrival::CONTAINER, ProgrammeOutline::CONTAINER] {
+            for key in self.keys(container) {
+                let [author, ..] = split::<AUTHORED_PARTS>(&key)?;
+                present.insert(author.to_owned());
+            }
+        }
+        Ok(present)
+    }
+
+    pub fn stated_bytes(&self, members: &BTreeSet<String>) -> Result<usize> {
+        let mut stated = 0;
+        for shape in Multiplan::CONTAINERS {
+            for key in self.keys(shape.name) {
+                let [author, ..] = split::<AUTHORED_PARTS>(&key)?;
+                stated += if members.contains(author) { key.len() } else { 0 };
+            }
+        }
+        Ok(stated)
+    }
+
+    fn write(&self, key: &DeviceKey, changes: &[Change]) -> Result<()> {
+        let author = key.device_id().to_hex();
         let revision = position_text(self.next_revision()?);
         let document = self.name()?;
-        for Change { container, removed, added } in &changes {
+        for Change { container, removed, added } in changes {
             removed.iter().try_for_each(|key| self.remove(container, key))?;
             for text in added {
                 let signed = signed_text(container, &revision, text);
@@ -418,7 +475,7 @@ impl MultiplanDocument {
             }
         }
         self.commit();
-        Ok(StateOutcome::Stated)
+        Ok(())
     }
 
     fn next_revision(&self) -> Result<u64> {

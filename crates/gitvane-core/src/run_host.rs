@@ -9,25 +9,30 @@ use providers_remote::{
 };
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, DaemonArtifactError, Error, InvalidRequestSite, RESOURCE_DIRECTORY_ENV,
-    RemoteConnectError, Result, RunHostUnavailableReason,
+    AgentRunError, DaemonArtifactError, Error, ErrorClass, InvalidRequestSite,
+    RESOURCE_DIRECTORY_ENV, RemoteConnectError, Result, RunHostUnavailableReason,
 };
-use shared_types::agent_runtime::AgentRun;
+use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, RunState};
 use shared_types::daemon_artifact::{DAEMON_ARTIFACT_FILENAME, DaemonArtifactTarget};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
 };
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
 use tokio::time::Instant;
 use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult};
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::{DATA_DIR_ENV_VAR, app_data_dir};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::daemon_runtime::{
@@ -42,6 +47,9 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+const OWNER_SEARCH_INTERVAL: Duration = Duration::from_secs(10);
+const OWNER_TURN_TIMEOUT: Duration = Duration::from_secs(1);
+const OWNER_LOG_TIMEOUT: Duration = Duration::from_secs(5);
 const START_POLL: Duration = Duration::from_millis(50);
 const START_OPERATION: &str = "agent_run_host_start";
 const CONNECT_OPERATION: &str = "agent_run_host_connect";
@@ -119,23 +127,44 @@ pub struct RunHost {
 }
 
 impl RunHost {
+    pub async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult> {
+        settle_response(self.client.request(self.grant.clone(), operation).await?)
+    }
+
     pub async fn agent_run(&self, operation: AgentRunOperation) -> Result<AgentRunResult> {
-        let response = self
-            .client
-            .request(self.grant.clone(), RepositoryOperation::AgentRun(operation))
-            .await?;
-        match settle_response(response)? {
+        match self.request(RepositoryOperation::AgentRun(operation)).await? {
             RepositoryResult::AgentRun(result) => Ok(result),
             _ => Err(mismatch()),
         }
     }
 
+    async fn probe(&self, operation: RepositoryOperation) -> Result<Result<RepositoryResult>> {
+        let asked = self.client.request(self.grant.clone(), operation);
+        let response = tokio::time::timeout(OWNER_LOG_TIMEOUT, asked)
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)??;
+        Ok(settle_response(response))
+    }
+
     pub async fn control(&self, common: &Path, operation: AgentRunOperation) -> Result<AgentRun> {
+        self.control_while(common, operation, || Ok(())).await
+    }
+
+    async fn control_while(
+        &self,
+        common: &Path,
+        operation: AgentRunOperation,
+        admitted: impl Fn() -> Result<()>,
+    ) -> Result<AgentRun> {
+        admitted()?;
         let answered = self.agent_run(operation.clone()).await;
         let owner =
             owner_elsewhere(common, &operation, answered.as_ref().map_err(Error::code)).await?;
         let result = match owner {
-            Some(host) => host.agent_run(operation).await?,
+            Some(host) => {
+                admitted()?;
+                host.agent_run(operation).await?
+            }
             None => answered?,
         };
         match result {
@@ -330,6 +359,222 @@ pub async fn owner_elsewhere(
         }
         _ => Ok(None),
     }
+}
+
+fn refuses_to_serve(error: &Error) -> bool {
+    error.class() == ErrorClass::NotFound
+        || error.code() == Error::RepositoryNotInSession { path: None }.code()
+}
+
+#[derive(Clone, Copy)]
+enum OwnerKind {
+    Configured,
+    Separate,
+}
+
+struct OwnerLink {
+    kind: OwnerKind,
+    host: Option<Arc<RunHost>>,
+    search_at: Instant,
+}
+
+impl OwnerLink {
+    fn new(kind: OwnerKind) -> Self {
+        Self { kind, host: None, search_at: Instant::now() }
+    }
+
+    async fn search(&mut self, common: &Path) -> Result<()> {
+        if self.host.is_none() {
+            let found = match self.kind {
+                OwnerKind::Configured => configured_host(common).await?,
+                OwnerKind::Separate => connect(common).await?,
+            };
+            self.host = found.map(Arc::new);
+            self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+        }
+        Ok(())
+    }
+
+    async fn serving(
+        &mut self,
+        common: &Path,
+        probe: &RepositoryOperation,
+    ) -> Result<Option<Arc<RunHost>>> {
+        loop {
+            let reused = self.host.is_some();
+            match self.search(common).await {
+                Ok(()) => {}
+                Err(error @ Error::AgentRunHostOutdated { .. }) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(code = error.code(), "a run host could not be reached");
+                    return Ok(None);
+                }
+            }
+            let Some(host) = self.host.clone() else { return Ok(None) };
+            match host.probe(probe.clone()).await {
+                Ok(Ok(_)) => return Ok(Some(host)),
+                Ok(Err(error)) if refuses_to_serve(&error) => return Ok(None),
+                Ok(Err(error)) => return Err(error),
+                Err(error) => {
+                    self.host = None;
+                    if !reused {
+                        tracing::warn!(code = error.code(), "a run host did not answer");
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn log(
+        &mut self,
+        common: &Path,
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    ) -> Result<Option<AgentRunLog>> {
+        if Instant::now() >= self.search_at {
+            self.search(common).await?;
+        }
+        let Some(host) = &self.host else { return Ok(None) };
+        let asked = host.agent_run(AgentRunOperation::Log { run_id, after });
+        match tokio::time::timeout(OWNER_LOG_TIMEOUT, asked)
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)??
+        {
+            AgentRunResult::Log(log) => Ok(log),
+            _ => Err(mismatch()),
+        }
+    }
+}
+
+pub struct RunOwner {
+    common: PathBuf,
+    links: Mutex<[OwnerLink; 2]>,
+}
+
+impl RunOwner {
+    pub async fn serving(&self, probe: &RepositoryOperation) -> Result<Option<Arc<RunHost>>> {
+        let mut links = self.links.lock().await;
+        let mut held_back = None;
+        for link in links.iter_mut() {
+            match link.serving(&self.common, probe).await {
+                Ok(Some(host)) => return Ok(Some(host)),
+                Ok(None) => {}
+                Err(error) => {
+                    held_back.get_or_insert(error);
+                }
+            }
+        }
+        held_back.map_or(Ok(None), Err)
+    }
+
+    pub async fn log(
+        &self,
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    ) -> Option<AgentRunLog> {
+        let mut links = tokio::time::timeout(OWNER_TURN_TIMEOUT, self.links.lock()).await.ok()?;
+        for link in links.iter_mut() {
+            match link.log(&self.common, run_id, after).await {
+                Ok(None) => {}
+                Ok(log) => return log,
+                Err(error) => {
+                    tracing::warn!(code = error.code(), "live output of a run host is unavailable");
+                    link.host = None;
+                    link.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+                }
+            }
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+pub struct RunOwners(Mutex<BTreeMap<PathBuf, Weak<RunOwner>>>);
+
+impl RunOwners {
+    pub async fn shared(&self, common: &Path) -> Arc<RunOwner> {
+        let mut owners = self.0.lock().await;
+        if let Some(owner) = owners.get(common).and_then(Weak::upgrade) {
+            return owner;
+        }
+        owners.retain(|_, owner| owner.strong_count() > 0);
+        let links = [OwnerKind::Configured, OwnerKind::Separate].map(OwnerLink::new);
+        let owner = Arc::new(RunOwner { common: common.to_path_buf(), links: Mutex::new(links) });
+        owners.insert(common.to_path_buf(), Arc::downgrade(&owner));
+        owner
+    }
+}
+
+async fn common_directory(services: &RunServices, run_id: AgentRunId) -> Result<PathBuf> {
+    Ok(PathBuf::from(services.get(run_id).await?.repository_id))
+}
+
+async fn settled_by_owner(
+    services: &RunServices,
+    run_id: AgentRunId,
+    revision: u64,
+    outcome: Result<AgentRun>,
+    operation: impl FnOnce(u64) -> AgentRunOperation,
+    admitted: impl Fn(u64) -> Result<()>,
+) -> Result<AgentRun> {
+    match &outcome {
+        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+            let common = common_directory(services, run_id).await?;
+            match find(&common).await? {
+                Some(host) => {
+                    host.control_while(&common, operation(revision), || admitted(revision)).await
+                }
+                None => outcome,
+            }
+        }
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } }) => {
+            let common = common_directory(services, run_id).await?;
+            match ensure(&common).await? {
+                Some(host) => {
+                    let run = services.get(run_id).await?;
+                    if matches!(
+                        run.state,
+                        RunState::Completed | RunState::Failed | RunState::Cancelled
+                    ) {
+                        return Ok(run);
+                    }
+                    let revision = run.revision;
+                    host.control_while(&common, operation(revision), || admitted(revision)).await
+                }
+                None => outcome,
+            }
+        }
+        _ => outcome,
+    }
+}
+
+pub async fn pause(services: &RunServices, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+    let outcome = services.pause(run_id, revision).await;
+    let operation = |revision| AgentRunOperation::Pause { run_id, revision, expected_fence: None };
+    settled_by_owner(services, run_id, revision, outcome, operation, |_| Ok(())).await
+}
+
+pub async fn resume(services: &RunServices, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+    if !services.permits_run(run_id)? {
+        let common = common_directory(services, run_id).await?;
+        if let Some(host) = ensure(&common).await? {
+            let operation = AgentRunOperation::Resume { run_id, revision, expected_fence: None };
+            return host.control(&common, operation).await;
+        }
+    }
+    services.resume(run_id, revision).await
+}
+
+pub async fn cancel(
+    services: &RunServices,
+    run_id: AgentRunId,
+    revision: u64,
+    admitted: impl Fn(u64) -> Result<()>,
+) -> Result<AgentRun> {
+    let outcome = services.cancel(run_id, revision).await;
+    let operation = |revision| AgentRunOperation::Cancel { run_id, revision, expected_fence: None };
+    settled_by_owner(services, run_id, revision, outcome, operation, admitted).await
 }
 
 async fn configured_host(common: &Path) -> Result<Option<RunHost>> {

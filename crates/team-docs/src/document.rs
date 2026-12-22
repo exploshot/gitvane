@@ -93,7 +93,24 @@ pub trait ReplicaDocument {
     }
     fn snapshot(&self) -> Result<Vec<u8>>;
     fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>>;
+    fn held_operations(&self) -> HeldOperations;
     fn record_count(&self) -> usize;
+}
+
+pub struct HeldOperations(VersionVector);
+
+impl HeldOperations {
+    pub fn of(logged: &[OperationSpan]) -> Self {
+        Self(logged_version(logged))
+    }
+
+    pub(crate) fn in_document(doc: &LoroDoc) -> Self {
+        Self(doc.oplog_vv())
+    }
+
+    pub fn include(&self, spans: &[OperationSpan]) -> bool {
+        spans.iter().all(|span| self.0.get(&span.peer).is_some_and(|end| *end >= span.end))
+    }
 }
 
 impl<S: Schema> ReplicaDocument for TeamDocument<S> {
@@ -111,6 +128,10 @@ impl<S: Schema> ReplicaDocument for TeamDocument<S> {
 
     fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>> {
         export_since(&self.doc, logged)
+    }
+
+    fn held_operations(&self) -> HeldOperations {
+        HeldOperations::in_document(&self.doc)
     }
 
     fn record_count(&self) -> usize {

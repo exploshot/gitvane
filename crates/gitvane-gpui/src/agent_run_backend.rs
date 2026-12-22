@@ -8,12 +8,9 @@ use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
 };
 use gitvane_core::run_host;
-use shared_errors::{AgentRunError, Error, Result, RunHostUnavailableReason};
+use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
-use shared_types::agent_bus::{
-    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, MailboxMode,
-    SendBusMessageRequest,
-};
+use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
@@ -24,20 +21,19 @@ use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef, RunState,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef,
 };
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{
     AuthorPublishOutcome, author_run_request, review_run_request,
 };
-use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService, steer_thread};
+use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, enabled_pool_concurrency,
     environment_host_approval, environment_status, environment_target, prune_environment,
     rebuild_environment,
 };
-use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::app_data::app_data_dir;
@@ -63,45 +59,6 @@ const ENVIRONMENT_OPERATION: &str = "agent environment";
 
 fn host_unavailable() -> Error {
     Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::InitializationFailed }
-}
-
-async fn common_directory(services: &RunServices, run_id: AgentRunId) -> Result<PathBuf> {
-    Ok(PathBuf::from(services.get(run_id).await?.repository_id))
-}
-
-async fn settled_by_owner(
-    services: &RunServices,
-    run_id: AgentRunId,
-    revision: u64,
-    outcome: Result<AgentRun>,
-    operation: impl FnOnce(u64) -> AgentRunOperation,
-) -> Result<AgentRun> {
-    match &outcome {
-        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
-            let common = common_directory(services, run_id).await?;
-            match run_host::find(&common).await? {
-                Some(host) => host.control(&common, operation(revision)).await,
-                None => outcome,
-            }
-        }
-        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } }) => {
-            let common = common_directory(services, run_id).await?;
-            match run_host::ensure(&common).await? {
-                Some(host) => {
-                    let run = services.get(run_id).await?;
-                    if matches!(
-                        run.state,
-                        RunState::Completed | RunState::Failed | RunState::Cancelled
-                    ) {
-                        return Ok(run);
-                    }
-                    host.control(&common, operation(run.revision)).await
-                }
-                None => outcome,
-            }
-        }
-        _ => outcome,
-    }
 }
 
 impl AgentRunBackend {
@@ -317,16 +274,7 @@ impl AgentRunBackend {
         idempotency_key: String,
     ) -> RuntimeFuture<()> {
         self.with_bus(move |_, bus| async move {
-            bus.send_gui(SendBusMessageRequest {
-                thread_id: steer_thread(run_id),
-                recipients,
-                kind: BusMessageKind::Note,
-                body,
-                idempotency_key,
-                parent_message_id: None,
-            })
-            .await?;
-            Ok(())
+            bus.steer_run(run_id, None, recipients, body, idempotency_key).await
         })
     }
 
@@ -420,25 +368,13 @@ impl AgentRunBackend {
 
     pub fn pause(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            let outcome = services.pause(run_id, revision).await;
-            settled_by_owner(&services, run_id, revision, outcome, |revision| {
-                AgentRunOperation::Pause { run_id, revision, expected_fence: None }
-            })
-            .await
+            run_host::pause(&services, run_id, revision).await
         })
     }
 
     pub fn resume(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            if !services.permits_run(run_id)? {
-                let common = common_directory(&services, run_id).await?;
-                if let Some(host) = run_host::ensure(&common).await? {
-                    let operation =
-                        AgentRunOperation::Resume { run_id, revision, expected_fence: None };
-                    return host.control(&common, operation).await;
-                }
-            }
-            services.resume(run_id, revision).await
+            run_host::resume(&services, run_id, revision).await
         })
     }
 
@@ -451,11 +387,7 @@ impl AgentRunBackend {
 
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            let outcome = services.cancel(run_id, revision).await;
-            settled_by_owner(&services, run_id, revision, outcome, |revision| {
-                AgentRunOperation::Cancel { run_id, revision, expected_fence: None }
-            })
-            .await
+            run_host::cancel(&services, run_id, revision, |_| Ok(())).await
         })
     }
 

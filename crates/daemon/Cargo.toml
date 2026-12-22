@@ -47,6 +47,8 @@ futures-util = { workspace = true, features = ["sink"] }
 git2 = { workspace = true }
 gitvane-cli = { workspace = true }
 libc = { workspace = true }
+providers = { workspace = true }
 redb = { workspace = true }
+team-docs = { workspace = true }
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }

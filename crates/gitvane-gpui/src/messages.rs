@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
@@ -1056,6 +1056,7 @@ impl Render for MessageCentre {
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
+            .when(!toasts.is_empty(), InteractiveElement::occlude)
             .child(
                 gpui_base::v_flex()
                     .gap(px(theme::SPACE_8_PX))

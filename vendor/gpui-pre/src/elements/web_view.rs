@@ -50,6 +50,9 @@ pub enum WebViewNavigation {
 /// Reports events from the platform to the owner of a [`WebViewHandle`].
 pub type WebViewEventSender = mpsc::UnboundedSender<WebViewEvent>;
 
+/// Reports that the page took the keyboard focus from the window.
+pub type WebViewFocusSender = mpsc::UnboundedSender<()>;
+
 /// Receives the events of a [`WebViewHandle`].
 pub struct WebViewEvents(mpsc::UnboundedReceiver<WebViewEvent>);
 
@@ -130,17 +133,27 @@ impl WebViewHandle {
         }
     }
 
-    fn open(&self, window: &Window) {
+    fn open(&self, window: &Window, cx: &App) {
         let mut state = self.0.borrow_mut();
         let WebViewSlot::Unopened(url) = &state.slot else {
             return;
         };
+        let (focus, mut focused) = mpsc::unbounded();
         let opened = window
             .platform_window
-            .open_web_view(state.port, state.events.clone());
+            .open_web_view(state.port, state.events.clone(), focus);
         state.slot = match opened {
             Ok(view) => {
                 view.load(url);
+                window
+                    .spawn(cx, async move |cx| {
+                        while focused.next().await.is_some() {
+                            if cx.update(|window, cx| window.blur(cx)).is_err() {
+                                return;
+                            }
+                        }
+                    })
+                    .detach();
                 WebViewSlot::Open(view)
             }
             Err(reason) => {
@@ -241,7 +254,7 @@ impl Element for WebView {
         _request_layout: &mut Self::RequestLayoutState,
         hitbox: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         if let Some(global_id) = global_id {
             window.with_element_state(global_id, |presence, _| {
@@ -252,7 +265,7 @@ impl Element for WebView {
                 ((), presence)
             });
         }
-        self.handle.open(window);
+        self.handle.open(window, cx);
         let visible = bounds.intersect(&hitbox.content_mask.bounds);
         let covered = visible.is_empty() || window.is_covered(hitbox);
         self.handle.with_view(|view| {

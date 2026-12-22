@@ -154,6 +154,14 @@ fn live_session(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
     session_of(session).filter(|session| session_active(session))
 }
 
+fn may_run(session: &PreviewSessionOutcome) -> bool {
+    match session {
+        PreviewSessionOutcome::Session(session) => session_active(session),
+        PreviewSessionOutcome::Unavailable(_) => true,
+        PreviewSessionOutcome::Absent => false,
+    }
+}
+
 fn stoppable(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
     session_of(session).filter(|session| session_active(session) || cleanup_pending(session))
 }
@@ -222,7 +230,7 @@ impl PreviewModel {
 
     pub fn close(&mut self) {
         if let Some(PreviewBody::Open(opened)) = self.body.take()
-            && (self.starting || live_session(&opened.session).is_some())
+            && (self.starting || may_run(&opened.session))
         {
             self.abandoned.push(opened.identity);
         }

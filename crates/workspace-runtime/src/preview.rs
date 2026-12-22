@@ -1450,15 +1450,19 @@ impl PreviewService {
         let mut started = Vec::new();
         let mut sessions = Vec::new();
         for identity in identities {
-            if let PreviewSessionOutcome::Session(session) = self.session(identity.clone())?
-                && session_active(&session)
-            {
-                sessions.push(session);
-                continue;
-            }
-            let request =
-                StartPreviewRequest { repository_path: repository_path.to_owned(), identity };
-            let refusal = match self.start_with_capacity(request, capacity).await {
+            let outcome = match self.session(identity.clone()) {
+                Ok(PreviewSessionOutcome::Session(session)) if session_active(&session) => {
+                    sessions.push(session);
+                    continue;
+                }
+                Ok(_) => {
+                    let repository_path = repository_path.to_owned();
+                    let request = StartPreviewRequest { repository_path, identity };
+                    self.start_with_capacity(request, capacity).await
+                }
+                Err(error) => Err(error),
+            };
+            let refusal = match outcome {
                 Ok(PreviewStartOutcome::Session(session)) => {
                     started.push((session.identity.clone(), session.generation));
                     sessions.push(session);

@@ -12,6 +12,7 @@ use crate::model::{
     ComparisonAction, PreviewAction, PreviewModel, PreviewSide, preview_pair_refusal,
 };
 use crate::organisms::PreviewDock;
+use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 
 const PREVIEW_SIDES: [PreviewSide; 2] = [PreviewSide::Head, PreviewSide::Base];
@@ -52,6 +53,21 @@ struct PreviewRun {
     stopping: bool,
 }
 
+async fn stop_if_left<T>(
+    view: WeakEntity<RepositoryView>,
+    runtime: RepositoryRuntime,
+    identities: Vec<PreviewIdentity>,
+    starting: RuntimeFuture<T>,
+) -> Result<T> {
+    let outcome = starting.await;
+    if view.upgrade().is_none() {
+        for identity in identities {
+            runtime.preview_close(identity).await?;
+        }
+    }
+    outcome
+}
+
 impl RepositoryView {
     pub(super) fn preview_action(
         &mut self,
@@ -89,11 +105,13 @@ impl RepositoryView {
             }
             PreviewAction::Start => {
                 if let Some(identity) = model.begin_start() {
+                    let left = vec![identity.clone()];
+                    let starting = runtime.preview_start(path, identity);
                     self.finish_preview(
                         run,
                         copy::JOB_STARTING_PREVIEW,
                         copy::PREVIEW_START_FAILED,
-                        runtime.preview_start(path, identity),
+                        stop_if_left(cx.weak_entity(), runtime, left, starting),
                         PreviewModel::apply_session,
                         cx,
                     );
@@ -236,19 +254,23 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<JobOutcome> {
         let model = self.repository_pull_requests.preview_side_mut(side);
+        if !model.is_current(sequence) {
+            return Some(JobOutcome::Finished);
+        }
         let session = match polled {
             Ok(session) => session,
             Err(error) => {
                 model.end_watch(sequence);
+                *self.preview_pages.side_mut(side) = None;
+                cx.notify();
                 self.report_operation_error(copy::PREVIEW_REFRESH_FAILED, &error, cx);
                 return Some(JobOutcome::Failed);
             }
         };
         let changed = model.apply_poll(sequence, session);
         let ended = (!model.watched(sequence)).then(|| {
-            let failed = model.is_current(sequence) && model.failed();
             model.end_watch(sequence);
-            if failed { JobOutcome::Failed } else { JobOutcome::Finished }
+            if model.failed() { JobOutcome::Failed } else { JobOutcome::Finished }
         });
         if changed {
             self.settle_preview(side, cx);
@@ -358,7 +380,9 @@ impl RepositoryView {
         };
         let sequences = PREVIEW_SIDES
             .map(|side| (side, self.repository_pull_requests.preview_side(side).sequence()));
+        let left = identities.to_vec();
         let starting = self.runtime.preview_start_pair(self.path.clone(), identities);
+        let starting = stop_if_left(cx.weak_entity(), self.runtime.clone(), left, starting);
         self.settle_previews(cx);
         self.spawn_tracked(
             copy::JOB_STARTING_PREVIEW_PAIR,

@@ -1,24 +1,24 @@
 use block2::{DynBlock, RcBlock};
 use gpui::{
-    Bounds, Pixels, PlatformWebView, WebViewEvent, WebViewEventSender, WebViewNavigation,
-    WebViewUnavailable, is_loopback_url,
+    Bounds, Pixels, PlatformWebView, WebViewEvent, WebViewEventSender, WebViewFocusSender,
+    WebViewNavigation, WebViewUnavailable, is_loopback_url,
 };
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
     sel,
 };
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindow};
 use objc2_foundation::{
-    NSError, NSInteger, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
-    NSURLRequest,
+    NSArray, NSError, NSInteger, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSet, NSSize,
+    NSString, NSURL, NSURLRequest,
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigation,
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKUserScript,
-    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationResponsePolicy, WKPermissionDecision, WKPreferences, WKSecurityOrigin,
+    WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use std::{
     cell::RefCell,
@@ -31,14 +31,9 @@ const NAVIGATION_CANCELLED: NSInteger = -999;
 const FRAME_LOAD_INTERRUPTED: NSInteger = 102;
 const SUPERSEDED_ERROR_CODES: [NSInteger; 2] = [NAVIGATION_CANCELLED, FRAME_LOAD_INTERRUPTED];
 const EMPTY_FRAME_URLS: [&str; 2] = ["about:blank", "about:srcdoc"];
-const BLOCK_PEER_CONNECTIONS: &str = "(() => {
-  const blocked = function () {
-    throw new DOMException('WebRTC is not available', 'SecurityError');
-  };
-  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
-    Object.defineProperty(globalThis, name, { value: blocked, writable: false, configurable: false });
-  }
-})();";
+const LOOPBACK_HOST: &str = "127.0.0.1";
+const WEB_TRANSPORT_FEATURE: &str = "WebTransportEnabled";
+const DNS_PREFETCH_FEATURE: &str = "LinkDNSPrefetchEnabled";
 
 fn loopback_rules(port: u16) -> String {
     format!(
@@ -191,6 +186,38 @@ impl WebViewGuard {
 }
 
 define_class!(
+    // SAFETY: `WKWebView` permits subclassing and `PageView` does not implement `Drop`.
+    #[unsafe(super(WKWebView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = WebViewFocusSender]
+    struct PageView;
+
+    impl PageView {
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            // SAFETY: The superclass implements this `NSResponder` method.
+            let accepted: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if accepted {
+                self.ivars().unbounded_send(()).ok();
+            }
+            accepted
+        }
+    }
+);
+
+impl PageView {
+    fn new(
+        configuration: &WKWebViewConfiguration,
+        focused: WebViewFocusSender,
+        marker: MainThreadMarker,
+    ) -> Retained<Self> {
+        let this = Self::alloc(marker).set_ivars(focused);
+        // SAFETY: `initWithFrame:configuration:` is the designated initializer of `WKWebView`.
+        unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO, configuration: configuration] }
+    }
+}
+
+define_class!(
     // SAFETY: `NSView` permits subclassing and `WebViewHost` does not implement `Drop`. The
     // overridden methods keep events the page left unhandled away from the GPUI view behind it.
     #[unsafe(super(NSView))]
@@ -230,7 +257,7 @@ enum PageState {
 }
 
 struct Page {
-    view: Retained<WKWebView>,
+    view: Retained<PageView>,
     state: RefCell<PageState>,
     guard: Retained<WebViewGuard>,
 }
@@ -354,6 +381,7 @@ pub(crate) fn open_web_view(
     native_view: NonNull<AnyObject>,
     port: u16,
     events: WebViewEventSender,
+    focused: WebViewFocusSender,
 ) -> Result<Box<dyn PlatformWebView>, WebViewUnavailable> {
     let marker = MainThreadMarker::new().ok_or(WebViewUnavailable::Platform)?;
     // SAFETY: `native_view` is the live GPUIView, an `NSView` subclass, of an open window.
@@ -369,18 +397,8 @@ pub(crate) fn open_web_view(
             .preferences()
             .setJavaScriptCanOpenWindowsAutomatically(false);
         configuration.setAllowsAirPlayForMediaPlayback(false);
-        let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-            WKUserScript::alloc(marker),
-            &NSString::from_str(BLOCK_PEER_CONNECTIONS),
-            WKUserScriptInjectionTime::AtDocumentStart,
-            false,
-        );
-        configuration.userContentController().addUserScript(&script);
-        let view = WKWebView::initWithFrame_configuration(
-            WKWebView::alloc(marker),
-            NSRect::ZERO,
-            &configuration,
-        );
+        restrict_network(&configuration)?;
+        let view = PageView::new(&configuration, focused, marker);
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guard)));
         view.setUIDelegate(Some(ProtocolObject::from_ref(&*guard)));
         view.setAllowsLinkPreview(false);
@@ -401,6 +419,51 @@ pub(crate) fn open_web_view(
     };
     compile_rules(port, &web_view.page, marker)?;
     Ok(Box::new(web_view))
+}
+
+/// Closes the network paths that content rules do not cover: WebRTC, WebTransport and hosts other
+/// than the loopback address. WebKit only has private settings for them, so a WebKit that lacks one
+/// of these settings shows no page.
+fn restrict_network(configuration: &WKWebViewConfiguration) -> Result<(), WebViewUnavailable> {
+    // SAFETY: The configuration belongs to no web view yet.
+    let preferences = unsafe { configuration.preferences() };
+    let supported = configuration.respondsToSelector(sel!(_setAllowedNetworkHosts:))
+        && preferences.respondsToSelector(sel!(_setPeerConnectionEnabled:))
+        && preferences.respondsToSelector(sel!(_setEnabled:forFeature:))
+        && WKPreferences::class()
+            .class_method(sel!(_features))
+            .is_some();
+    if !supported {
+        return Err(WebViewUnavailable::Policy);
+    }
+    // SAFETY: `_features` is a class property that returns an array of `_WKFeature` objects.
+    let features: Option<Retained<NSArray<NSObject>>> =
+        unsafe { msg_send![WKPreferences::class(), _features] };
+    let features = features.ok_or(WebViewUnavailable::Policy)?;
+    let feature = |key: &str| features.iter().find(|feature| has_key(feature, key));
+    let web_transport = feature(WEB_TRANSPORT_FEATURE).ok_or(WebViewUnavailable::Policy)?;
+    // Only some WebKit releases have this one. The others prefetch nothing or ask the content rules.
+    let dns_prefetch = feature(DNS_PREFETCH_FEATURE);
+    let hosts = NSSet::from_retained_slice(&[NSString::from_str(LOOPBACK_HOST)]);
+    // SAFETY: The receivers respond to these selectors, whose arguments are a set of strings, a
+    // boolean, and a boolean with a feature from `_features`.
+    unsafe {
+        let _: () = msg_send![configuration, _setAllowedNetworkHosts: &*hosts];
+        let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: false];
+        for feature in std::iter::once(web_transport).chain(dns_prefetch) {
+            let _: () = msg_send![&*preferences, _setEnabled: false, forFeature: &*feature];
+        }
+    }
+    Ok(())
+}
+
+fn has_key(feature: &NSObject, wanted: &str) -> bool {
+    if !feature.respondsToSelector(sel!(key)) {
+        return false;
+    }
+    // SAFETY: `key` is a string property of `_WKFeature`.
+    let key: Option<Retained<NSString>> = unsafe { msg_send![feature, key] };
+    key.is_some_and(|key| key.to_string() == wanted)
 }
 
 fn compile_rules(

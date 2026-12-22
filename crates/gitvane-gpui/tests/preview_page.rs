@@ -4,6 +4,7 @@ use gitvane_gpui::model::{PreviewModel, PreviewTarget};
 use gpui::{WebViewHandle, is_loopback_url};
 use shared_types::preview::{
     PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession, PreviewSessionOutcome,
+    PreviewUnavailable,
 };
 use workspace_runtime::preview::{PreviewReview, PreviewReviewState};
 
@@ -55,6 +56,12 @@ fn a_closed_preview_is_left_to_stop_even_when_its_start_finishes_later() {
     active.close();
     assert_eq!(active.take_abandoned(), [identity()]);
     assert!(active.take_abandoned().is_empty());
+
+    let mut unreadable = opened(running());
+    let failed_read = PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage);
+    assert!(unreadable.apply_poll(unreadable.sequence(), failed_read));
+    unreadable.close();
+    assert_eq!(unreadable.take_abandoned(), [identity()]);
 
     let mut starting = opened(PreviewSessionOutcome::Absent);
     let started = starting.sequence();

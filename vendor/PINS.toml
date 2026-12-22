@@ -82,9 +82,9 @@ local_patch = "render_to_image compiled outside test-support so a release window
 "src/app.rs" = "62f812b94e9b156a20dd8e504da41ca051dc88147124ff3a071f5941c8367e5c"
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
 "src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
-"src/elements/web_view.rs" = "2e7ecabf5a5f0ce1e7ce0c78938716937f9b5ef0e620e8666ed37f856dd62429"
-"src/platform.rs" = "e8df2785c232317eeb54ab866a28c710284c2837e89c76b6e3f8c1c7f13a270d"
-"src/window.rs" = "836d603666bfcab33f5f7a328b7018ea26c195b772f1622417e32fe061e6826f"
+"src/elements/web_view.rs" = "0f4a104f008e590a197d87be99efd82876703610555c560a25660d6acb5e5e46"
+"src/platform.rs" = "b8e65a610cbde9f4ea3fd1459c50227f887060a7fec8da5c929cb71d72caa00a"
+"src/window.rs" = "20d473a3162028ddf2893ce3f83184aa7533ce9b5a3894a048854b4162e26f7d"
 
 [[crate]]
 name = "gpui-pre-apple"
@@ -148,10 +148,10 @@ registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82
 local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918); WKWebView child view limited to one loopback origin with a non-persistent data store (NGG-4153)"
 
 [crate.patched_files]
-"Cargo.toml" = "4bcdb1770ec8e6a2c3fcc2604187541aba31b6839c0259433c2ea198b1128942"
+"Cargo.toml" = "16919d9bd580555f99adcb01b569e7bbabf43ff24c6ebb2cf42bbb2564575490"
 "src/gpui_macos.rs" = "51da22ec15b7329b1b0b61e466545d665c5a158129a9cab2e7c44f2654f4e0df"
-"src/web_view.rs" = "af84845b28ce05b73731b44932c66e170cbd201445a349abf8e10f4f689ef1f4"
-"src/window.rs" = "e5d5a5935fe056120c7c657fe20501fa9153e0b3ddad645cecdb1124bdcd4ca8"
+"src/web_view.rs" = "af44fd18230e0a23145358cc23bf27b897cead08261f92bf148f5ea901e7a458"
+"src/window.rs" = "d18dbb3bdd1f03637a17b64f6544456885a5121bce31afbaf10485f2bb56dbb5"
 
 [[crate]]
 name = "gpui-pre-macros"

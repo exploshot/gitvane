@@ -5562,10 +5562,8 @@ impl Window {
                 .take_while(|above| above.id != hitbox.id)
                 .filter(|above| above.behavior != HitboxBehavior::Normal)
                 .any(|above| {
-                    above
-                        .bounds
-                        .intersect(&above.content_mask.bounds)
-                        .intersects(&visible)
+                    let blocked = above.bounds.intersect(&above.content_mask.bounds);
+                    !blocked.is_empty() && blocked.intersects(&visible)
                 })
     }
 

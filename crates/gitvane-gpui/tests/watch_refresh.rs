@@ -416,6 +416,38 @@ fn a_conflict_refreshes_the_working_count_and_keeps_the_selection() {
 }
 
 #[test]
+fn a_working_change_keeps_the_selected_row_below_it_in_place() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    git(&repository, &["switch", "--quiet", "-c", CONFLICT_BRANCH]);
+    git(&repository, &["commit", "--quiet", "--allow-empty", "-m", "newer"]);
+    git(&repository, &["switch", "--quiet", MAIN_BRANCH]);
+    let selected = revision(&repository, SELECTED_REVISION);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.first_page();
+    mounted.select_after_scrolling(&selected);
+    let before = mounted.retained();
+    let canonical = repository.canonicalize().expect("canonical repository path");
+    let count_selector = uncommitted_count_selector(
+        canonical.to_str().expect("repository path"),
+        copy::GRAPH_WIP_MODIFIED,
+    );
+    std::fs::write(repository.join(TRACKED_FILE), "changed\n").expect("write");
+    mounted.wait_retaining(
+        |mounted| mounted.present(count_selector.clone()),
+        &before,
+        "working change never appeared",
+    );
+    git(&repository, &["checkout", "--quiet", "--", TRACKED_FILE]);
+    mounted.wait_retaining(
+        |mounted| !mounted.present(count_selector.clone()),
+        &before,
+        "working change never disappeared",
+    );
+}
+
+#[test]
 fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     let (root, tokio) = fixture(PAGED_COMMITS);
     let repository = root.path().join("repository");

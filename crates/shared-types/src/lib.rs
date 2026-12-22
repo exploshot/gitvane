@@ -688,9 +688,16 @@ pub enum DiffEncoding {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkingBlob {
+    pub path: String,
+    pub modified: (i64, i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiffBlob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub working_path: Option<String>,
+    pub working: Option<WorkingBlob>,
     pub oid: Option<String>,
     pub bytes: u64,
 }

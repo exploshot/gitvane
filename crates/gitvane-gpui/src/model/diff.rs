@@ -545,7 +545,7 @@ fn uasset_blobs(file: &DiffFile) -> impl Iterator<Item = (&String, &DiffBlob)> {
 }
 
 fn uasset_key(blob: &DiffBlob) -> Option<&String> {
-    blob.working_path.as_ref().or(blob.oid.as_ref())
+    blob.working.as_ref().map(|working| &working.path).or(blob.oid.as_ref())
 }
 
 fn apply_blob_preview<T, P>(
@@ -1169,7 +1169,6 @@ impl DiffModel {
             return DiffEffect::Stale;
         }
         if self.status == DiffStatus::Ready
-            && self.uassets.is_empty()
             && outcome
                 .as_ref()
                 .is_ok_and(|files| files.iter().eq(self.files.iter().map(Arc::as_ref)))

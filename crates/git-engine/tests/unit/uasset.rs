@@ -324,7 +324,7 @@ fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
     let asset = directory.path().join("asset.uasset");
     std::fs::write(&asset, &bytes).unwrap();
     let source = shared_types::DiffBlob {
-        working_path: Some("asset.uasset".into()),
+        working: Some(shared_types::WorkingBlob { path: "asset.uasset".into(), modified: (0, 0) }),
         oid: Some(git2::Oid::hash_object(git2::ObjectType::Blob, &bytes).unwrap().to_string()),
         bytes: bytes.len() as u64,
     };
@@ -363,13 +363,12 @@ fn oversized_added_working_asset_and_git_object_report_too_large() {
     let files = crate::diff::diff_workdir_to_index(path).unwrap();
     assert_eq!(files.len(), 1);
     let source = files[0].new_blob.as_ref().unwrap();
-    assert_eq!(source.working_path.as_deref(), Some("added.uasset"));
+    assert_eq!(source.working.as_ref().map(|working| working.path.as_str()), Some("added.uasset"));
     assert!(
         matches!(super::read_uasset_summary(path, source).unwrap(), UassetSummaryRead::TooLarge { size: actual } if actual == size)
     );
     let oid = repo.blob(&vec![0; size as usize]).unwrap();
-    let source =
-        shared_types::DiffBlob { working_path: None, oid: Some(oid.to_string()), bytes: size };
+    let source = shared_types::DiffBlob { working: None, oid: Some(oid.to_string()), bytes: size };
     assert!(
         matches!(super::read_uasset_summary(path, &source).unwrap(), UassetSummaryRead::TooLarge { size: actual } if actual == size)
     );

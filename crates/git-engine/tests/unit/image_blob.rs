@@ -160,6 +160,6 @@ fn listing_unstaged_uassets_writes_no_snapshots() {
     let files = crate::diff::diff_workdir_to_index(path).unwrap();
     assert_eq!(files.len(), 1);
     assert!(files[0].binary);
-    assert_eq!(files[0].new_blob.as_ref().unwrap().working_path.as_deref(), Some("asset.uasset"));
+    assert_eq!(files[0].new_blob.as_ref().unwrap().working.as_ref().unwrap().path, "asset.uasset");
     assert_no_snapshots();
 }

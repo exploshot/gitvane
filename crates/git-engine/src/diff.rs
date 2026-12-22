@@ -13,7 +13,7 @@ use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin,
-    DiffTarget,
+    DiffTarget, WorkingBlob,
 };
 
 use crate::{
@@ -1454,7 +1454,9 @@ fn attach_working_blobs(
             None => file.new_blob.as_ref().and_then(|blob| blob.oid.clone()),
         };
         file.new_blob = Some(DiffBlob {
-            working_path: file.new_path.clone().filter(|_| crate::uasset::is_uasset_path(path)),
+            working: file.new_path.clone().filter(|_| crate::uasset::is_uasset_path(path)).map(
+                |path| WorkingBlob { path, modified: (metadata.mtime(), metadata.mtime_nsec()) },
+            ),
             oid,
             bytes: size,
         });
@@ -1507,12 +1509,12 @@ impl DiffAccumulator {
             status,
             binary: false,
             old_blob: (status != DiffFileStatus::Added).then(|| DiffBlob {
-                working_path: None,
+                working: None,
                 oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
                 bytes: delta.old_file().size(),
             }),
             new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
-                working_path: None,
+                working: None,
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
                 bytes: delta.new_file().size(),
             }),

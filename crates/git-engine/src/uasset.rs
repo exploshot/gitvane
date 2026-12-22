@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use git2::{ErrorCode, ObjectType, Oid};
 use shared_errors::Error;
-use shared_types::{DiffBlob, UassetPackageSummary, UassetSummaryRead, UassetThumbnail};
+use shared_types::{
+    DiffBlob, UassetPackageSummary, UassetSummaryRead, UassetThumbnail, WorkingBlob,
+};
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
@@ -419,7 +421,7 @@ pub(crate) fn is_uasset_path(path: &[u8]) -> bool {
 
 pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetSummaryRead, Error> {
     let repo = open_repository(repo_path)?;
-    if let Some(path) = &source.working_path {
+    if let Some(WorkingBlob { path, .. }) = &source.working {
         return match crate::working_file::inspect_working_blob_at(
             &crate::working_file::working_root(&repo)?,
             path,

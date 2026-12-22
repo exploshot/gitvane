@@ -3454,6 +3454,7 @@ impl RepositoryView {
         if self.diff.scope() != scope {
             self.diff.set_scope(scope);
             self.review_diff.set_scope(scope);
+            self.local_review.select_file(self.review_diff.focused());
             self.reload_open_diff(cx);
         }
     }

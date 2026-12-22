@@ -102,13 +102,6 @@ fn create_reserved_quarantine(parent: &OwnedFd, name: &OsStr) -> io::Result<Owne
     Ok(directory)
 }
 
-#[cfg(unix)]
-struct SnapshotBounds<'a> {
-    parent: Option<(u64, u64)>,
-    root: Option<(u64, u64)>,
-    protected: Option<&'a str>,
-}
-
 #[derive(Clone)]
 pub struct StagedQuarantineIdentity {
     pub staged: (u64, u64),
@@ -536,60 +529,23 @@ pub fn record_staged_checkout_snapshot(
 }
 
 #[cfg(unix)]
-pub fn remove_snapshot_directory(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds { parent: None, root: None, protected: None },
-        record_quarantine,
-    )
-}
-
-#[cfg(unix)]
 pub fn remove_snapshot_directory_bound_all_recorded(
     root: &Path,
     entries: &[SnapshotEntry],
     expected_parent: (u64, u64),
     expected_root: (u64, u64),
     protected_entry: Option<&str>,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds {
-            parent: Some(expected_parent),
-            root: Some(expected_root),
-            protected: protected_entry,
-        },
-        record_quarantine,
-    )
-}
-
-#[cfg(unix)]
-fn remove_snapshot_directory_bound_with_record(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    bounds: SnapshotBounds<'_>,
     mut record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
 ) -> io::Result<()> {
-    let SnapshotBounds { parent: expected_parent, root: expected_root, protected: protected_entry } =
-        bounds;
     let parent = open(
         root.parent().ok_or(io::ErrorKind::InvalidInput)?,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(io::Error::from)?;
-    if let Some(expected) = expected_parent {
-        let metadata = fstat(&parent).map_err(io::Error::from)?;
-        if stat_identity(&metadata)? != expected {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
+    let metadata = fstat(&parent).map_err(io::Error::from)?;
+    if stat_identity(&metadata)? != expected_parent {
+        return Err(io::ErrorKind::InvalidData.into());
     }
     let name = root.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let root_directory = openat(
@@ -601,9 +557,7 @@ fn remove_snapshot_directory_bound_with_record(
     .map_err(io::Error::from)?;
     let root_identity = fstat(&root_directory).map_err(io::Error::from)?;
     let root_identity_value = stat_identity(&root_identity)?;
-    if let Some(expected) = expected_root
-        && root_identity_value != expected
-    {
+    if root_identity_value != expected_root {
         return Err(io::ErrorKind::InvalidData.into());
     }
     for entry in entries {
@@ -889,6 +843,7 @@ fn restore_snapshot_entry(
     })
 }
 
+#[cfg(unix)]
 fn recorded_snapshot_metadata(
     entries: &[SnapshotEntry],
 ) -> io::Result<std::collections::BTreeMap<std::path::PathBuf, SnapshotMetadata>> {
@@ -901,51 +856,6 @@ fn recorded_snapshot_metadata(
                 .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
         })
         .collect()
-}
-
-#[cfg(not(unix))]
-pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::Result<()> {
-    let mut recorded_metadata = recorded_snapshot_metadata(entries)?;
-    if recorded_metadata.len() != entries.len() {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    for entry in entries {
-        validate_snapshot_relative(&entry.relative)?;
-        let recorded = recorded_metadata.get(&entry.relative).ok_or(io::ErrorKind::InvalidData)?;
-        let metadata = std::fs::symlink_metadata(root.join(&entry.relative))?;
-        let matches = match entry.kind {
-            SnapshotKind::Directory => metadata.is_dir(),
-            SnapshotKind::File => metadata.is_file(),
-            SnapshotKind::Symlink => metadata.file_type().is_symlink(),
-        };
-        if !matches {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        if SnapshotMetadata::from_standard(&metadata)? != *recorded {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-    }
-    for entry in entries.iter().rev() {
-        let path = root.join(&entry.relative);
-        let metadata = std::fs::symlink_metadata(&path)?;
-        if Some(&SnapshotMetadata::from_standard(&metadata)?)
-            != recorded_metadata.get(&entry.relative)
-        {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        match entry.kind {
-            SnapshotKind::Directory => std::fs::remove_dir(path)?,
-            SnapshotKind::File | SnapshotKind::Symlink => std::fs::remove_file(path)?,
-        }
-        if let Some(parent) = entry.relative.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let metadata = std::fs::symlink_metadata(root.join(parent))?;
-            recorded_metadata
-                .insert(parent.to_path_buf(), SnapshotMetadata::from_standard(&metadata)?);
-        }
-    }
-    std::fs::remove_dir(root)
 }
 
 pub fn remove_staged_directory_with(

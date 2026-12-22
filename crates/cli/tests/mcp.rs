@@ -1955,7 +1955,7 @@ async fn mcp_refuses_to_start_or_resume_a_flow_that_runs_antigravity() {
         1,
     )
     .expect("execution");
-    sql.create_flow_execution(execution).await.expect("saved execution");
+    sql.admit_flow_execution(execution, false, |_| Ok(())).await.expect("saved execution");
     sql.close().await.expect("closed store");
     drop(sql);
     let mut server = Server::start_with_data_dir(&fixture.path, &root);

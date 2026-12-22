@@ -5,8 +5,7 @@ use shared_types::repository_settings::{FetchOverrides, GitOverrides, PullReques
 use std::path::Path;
 use store::engine::{
     AGENT_RUNS, AGENT_TOOL_CALLS, DEFAULT_COMMIT_LIMITS, DURABLE_ACCOUNT_REGISTRY, Engine,
-    FLOW_EXECUTIONS, KeyspacePrefix, MigrationBackup, REPOSITORY_SETTINGS, RecordKey,
-    stored_engine_format,
+    FLOW_EXECUTIONS, KeyspacePrefix, REPOSITORY_SETTINGS, RecordKey, stored_engine_format,
 };
 use store::{DURABLE_ENGINE_FILE_NAME, open_app_sql_store};
 
@@ -52,16 +51,7 @@ fn key(prefix: KeyspacePrefix, id: &str) -> Vec<u8> {
 }
 
 fn seed_previous_engine(path: &Path, records: &[(Vec<u8>, Vec<u8>)]) {
-    Engine::open_at(
-        path,
-        DEFAULT_COMMIT_LIMITS,
-        PREVIOUS_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Skip,
-    )
-    .expect("previous engine")
-    .close()
-    .expect("close");
+    crate::engine_format::set_format(path, PREVIOUS_ENGINE_FORMAT);
     let database = Database::create(path).expect("raw open");
     let transaction = database.begin_write().expect("raw write");
     {

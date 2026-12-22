@@ -242,7 +242,7 @@ async fn spending_continues_after_a_restart_and_never_passes_the_flow_total() {
         review_verdicts: Vec::new(),
         gate_results: Vec::new(),
     }];
-    store.create_flow_execution(started.clone()).await.expect("create execution");
+    store.admit_flow_execution(started.clone(), false, |_| Ok(())).await.expect("create execution");
     let runs = [(); 2].map(|()| AgentRunId::generate().expect("run id"));
     started.revision = 1;
     started.nodes[0].runs =

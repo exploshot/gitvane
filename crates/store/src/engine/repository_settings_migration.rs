@@ -54,11 +54,6 @@ fn without_sandbox(stored: &[u8]) -> Result<Vec<u8>, Error> {
     }
     let (structural_merge_enabled, _, pull_requests, git): SandboxRecord =
         postcard::from_bytes(payload).map_err(store_err("decode", REPOSITORY_SETTINGS.name()))?;
-    let settings = RepositorySettings {
-        structural_merge_enabled,
-        pull_requests,
-        git,
-        ..RepositorySettings::default()
-    };
+    let settings = RepositorySettings { structural_merge_enabled, pull_requests, git };
     Ok(stored_record(version, &REPOSITORY_SETTINGS.encode_value(&settings)?))
 }

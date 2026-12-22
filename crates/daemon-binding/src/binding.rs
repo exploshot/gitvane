@@ -338,6 +338,7 @@ struct DaemonFlowRunner {
     inner: Arc<dyn FlowNodeRunner>,
     lifecycle: Arc<Lifecycle>,
     operation: GrantOperation,
+    _running: Arc<()>,
 }
 
 impl FlowNodeRunner for DaemonFlowRunner {
@@ -983,6 +984,7 @@ struct Lifecycle {
     worker_failed: AtomicBool,
     worker_failure_reason: Mutex<Option<Error>>,
     cleanup_failed: Arc<AtomicBool>,
+    flow_runners: Arc<()>,
 }
 
 enum WatchOutcome {
@@ -1595,8 +1597,25 @@ impl DaemonReadBinding {
             ),
             lifecycle: Arc::clone(&self.lifecycle),
             operation: GrantOperation::begin(grant)?,
+            _running: Arc::clone(&self.lifecycle.flow_runners),
         });
         Ok((runner, store))
+    }
+
+    pub async fn has_running_work(&self) -> Result<bool> {
+        if self.lifecycle.jobs.load(Ordering::Acquire) > 0
+            || Arc::strong_count(&self.lifecycle.flow_runners) > 1
+        {
+            return Ok(true);
+        }
+        match self.run_host()?.current() {
+            Ok((runs, _)) => runs.has_running_work().await,
+            Err(Error::AgentRunHostUnavailable { reason }) => {
+                Ok(reason == RunHostUnavailableReason::Starting)
+            }
+            Err(Error::PeerDatabaseNewer { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn run_due_builds(&self, now: jiff::Timestamp) -> Result<DueBuildReport> {

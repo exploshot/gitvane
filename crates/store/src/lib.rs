@@ -196,6 +196,7 @@ pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
+pub use sql::ProfileChangeFeed;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,

@@ -5,6 +5,7 @@ use crate::reply::{Failure, expect_read, expect_variant, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
 use gitvane_core::remote_routing::settle_read;
+use gitvane_core::run_host::{self, RunHost, client_hello, read_token};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
@@ -14,14 +15,14 @@ use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION,
-    RemoteGrantId, RequestId, RpcOperation, RpcRequest, RpcResponse,
+    JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RequestId, RpcOperation, RpcRequest,
+    RpcResponse,
 };
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
 };
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, IsTerminal};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,8 +35,8 @@ use workspace_runtime::{
     credential_settlement::settle_credentials_off_runtime,
     daemon_runtime::{
         self, DISCOVERY_TIMEOUT, RUNTIME_INSPECTION_OPERATION, RuntimeBase, RuntimeFault,
-        SOCKET_CONNECT_OPERATION, SOCKET_NAME, SocketProbe, explicit_runtime, probe_socket,
-        runtime_base, runtime_candidates, socket_absent,
+        SOCKET_CONNECT_OPERATION, SOCKET_NAME, SocketProbe, TOKEN_NAME, explicit_runtime,
+        probe_socket, run_host_directory, runtime_base, runtime_candidates, socket_absent,
     },
     flow_remote::{FlowOperation, FlowResult},
     graph_cache::GraphCacheService,
@@ -65,17 +66,10 @@ use workspace_runtime::{
 };
 
 const LEASE_CAPACITY: usize = 1;
-const TOKEN_NAME: &str = "token";
-const TOKEN_BYTES: usize = 32;
-const NONCE_BYTES: usize = 16;
-const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
-const TOKEN_UNREADABLE: &str = "daemon token could not be read";
-const NONCE_OPERATION: &str = "cli_handshake_nonce";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
-const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
@@ -121,6 +115,8 @@ const HISTORY_INDEX_STATE: &str = "commit index progress";
 const UNTRUSTED_GUI_HOST: &str = "a GitVane GUI host in a directory that is not private";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
 const UNTRUSTED_DAEMON_RUNTIME: &str = "a gitvane-daemon runtime that is not private";
+const RUN_HOST_WAITING: &str =
+    "Waiting for the older agent run host to end; press Ctrl-C to stop waiting.";
 const UNREADABLE_DAEMON: &str = "a gitvane-daemon that did not answer";
 const REPOSITORY_LEASE_COMMAND: &str = "agent.lease.repository";
 const JOB_STATE: &str = "live job registry";
@@ -1813,15 +1809,15 @@ impl Remote {
         guard_lease_state: bool,
     ) -> Result<Option<Self>, Failure> {
         let explicit = explicit_runtime(runtime);
-        let candidates = match explicit.as_ref() {
-            Some(runtime) => vec![runtime.clone()],
+        let (candidates, run_hosts) = match explicit.as_ref() {
+            Some(runtime) => (vec![runtime.clone()], Vec::new()),
             None => match runtime_candidates(&runtime_base()).map_err(RuntimeFault::into_error)? {
-                RuntimeBase::Absent => Vec::new(),
+                RuntimeBase::Absent => (Vec::new(), Vec::new()),
                 RuntimeBase::NotPrivate if guard_lease_state => {
                     return Err(Error::AgentLeaseOwnerStale.into());
                 }
                 RuntimeBase::NotPrivate => return Ok(None),
-                RuntimeBase::Candidates(candidates) => candidates,
+                RuntimeBase::Candidates { daemons, run_hosts } => (daemons, run_hosts),
             },
         };
         let mut selected = None;
@@ -1870,7 +1866,7 @@ impl Remote {
                 SocketProbe::TimedOut => continue,
             };
             let token_path = runtime.join(TOKEN_NAME);
-            let token = match read_token(&token_path) {
+            let token = match read_token(&token_path).map_err(Failure::from) {
                 Ok(token) => token,
                 Err(Failure::Local(Error::Validation { .. }))
                     if explicit.is_none() && !guard_lease_state =>
@@ -1890,7 +1886,7 @@ impl Remote {
                 Client::connect_private_stream(
                     stream,
                     &secret,
-                    hello()?,
+                    client_hello()?,
                     TransportLimits::default(),
                 ),
             )
@@ -1931,10 +1927,56 @@ impl Remote {
                 (None, _) => {}
             }
         }
+        if selected.is_none() && !run_hosts.is_empty() {
+            selected = Self::own_run_host(repository, &run_hosts).await?;
+        }
         if selected.is_none() && stale_owner {
             return Err(Error::AgentLeaseOwnerStale.into());
         }
         Ok(selected)
+    }
+
+    async fn own_run_host(
+        repository: &Path,
+        run_hosts: &[PathBuf],
+    ) -> Result<Option<Self>, Failure> {
+        let path = repository
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        let metadata = git_engine::repository_metadata(path)?;
+        if !run_hosts.contains(&run_host_directory(metadata.common())) {
+            return Ok(None);
+        }
+        run_host::connect_settled(metadata.common())
+            .await?
+            .filter(|host| Path::new(&host.repository_path) == repository)
+            .map(Self::from_run_host)
+            .transpose()
+    }
+
+    pub async fn run_host(common: &Path) -> Result<Option<Self>, Failure> {
+        run_host::find(common).await?.map(Self::from_run_host).transpose()
+    }
+
+    pub async fn launch_run_host(common: &Path) -> Result<Option<Self>, Failure> {
+        if !std::io::stderr().is_terminal() {
+            return Self::ensured_run_host(common).await;
+        }
+        let host = run_host::ensure_after_outdated(common, |outdated| {
+            eprintln!(
+                "{}\n{RUN_HOST_WAITING}",
+                crate::output::terminal_safe_field(&outdated.to_string())
+            );
+        });
+        host.await?.map(Self::from_run_host).transpose()
+    }
+
+    pub async fn ensured_run_host(common: &Path) -> Result<Option<Self>, Failure> {
+        run_host::ensure(common).await?.map(Self::from_run_host).transpose()
+    }
+
+    fn from_run_host(host: RunHost) -> Result<Self, Failure> {
+        Self::new(host.client, host.grant, host.repository_path)
     }
 
     async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
@@ -2095,7 +2137,7 @@ pub(crate) async fn open_host_client(runtime: &Path, forwarded: bool) -> Result<
             }
         }
     };
-    Ok(Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
+    Ok(Client::connect_private_stream(stream, &secret, client_hello()?, TransportLimits::default())
         .await?)
 }
 
@@ -2115,36 +2157,10 @@ fn daemon_io(operation: &'static str, path: &Path, error: std::io::Error) -> Fai
     Error::Repo { operation, path: Some(path.to_path_buf()), detail: error.to_string() }.into()
 }
 
-fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take((TOKEN_BYTES + 1) as u64).read_to_end(&mut bytes))
-        .map_err(|_| Failure::Local(Error::CredentialFile { reason: TOKEN_UNREADABLE }))?;
-    <[u8; TOKEN_BYTES]>::try_from(bytes.as_slice())
-        .map_err(|_| Failure::Local(Error::Validation { reason: TOKEN_INVALID.to_owned() }))
-}
-
 fn daemon_error() -> Failure {
     Failure::Local(Error::RemoteSessionUnavailable)
 }
 
 fn job_owner_unavailable() -> Failure {
     Error::ProcessStateUnavailable { state: JOB_STATE, owner: JOB_OWNER }.into()
-}
-
-fn hello() -> Result<ClientHello, Failure> {
-    let mut bytes = [0; NONCE_BYTES];
-    getrandom::fill(&mut bytes).map_err(|error| {
-        Failure::Local(Error::Repo {
-            operation: NONCE_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })
-    })?;
-    let nonce: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(ClientHello {
-        protocol_version: REMOTE_PROTOCOL_VERSION,
-        client_nonce: HandshakeNonce::try_from(nonce)?,
-        client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned())?,
-    })
 }

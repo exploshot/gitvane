@@ -103,6 +103,7 @@ mod dispatch;
 mod egress;
 mod inbox;
 mod isolation;
+mod live_log;
 mod output;
 mod queries;
 mod reconcile;
@@ -113,6 +114,7 @@ pub use artifacts::*;
 pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;
+use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +188,8 @@ const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+const OWNER_LOSS_CONFIRMATION: std::time::Duration = std::time::Duration::from_millis(500);
 
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 
@@ -501,6 +505,7 @@ pub struct RunServices {
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, PendingRecoveryProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
+    live_logs: Arc<LiveLogs>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     dispatch_backoff: Arc<AsyncMutex<DispatchBackoff>>,
     history_root: Option<PathBuf>,
@@ -530,6 +535,7 @@ pub struct RunServices {
 enum ReconcileScope {
     All,
     Blocked,
+    Run(AgentRunId),
 }
 
 #[derive(Clone, Copy)]

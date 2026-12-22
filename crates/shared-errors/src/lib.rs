@@ -462,6 +462,15 @@ pub enum Error {
     AgentRun { reason: AgentRunError },
     #[error("agent run host unavailable: {reason}")]
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
+    #[error("agent run host did not start; its log is {log:?}")]
+    AgentRunHostStart { log: std::path::PathBuf },
+    #[error(
+        "an agent run host of an older GitVane version (process {process}) still has runs; it ends \
+         after them and this version then takes over; 'gv agent stop-host' stops its runs now"
+    )]
+    AgentRunHostOutdated { process: i32, server_version: u16 },
+    #[error("agent run host process {process} is still stopping its runs")]
+    AgentRunHostStop { process: i32 },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
     #[error("multiplan refused: {reason}")]

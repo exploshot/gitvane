@@ -580,7 +580,7 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture { stderr_tail: None, diagnostic_signal: None },
+        OutputCapture { stderr_tail: None, diagnostic_signal: None, live_log: None },
     )
     .await
 }
@@ -598,7 +598,7 @@ pub async fn validate_runner_output_with_stderr_for_test(
         false,
         None,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture { stderr_tail: Some(&stderr_tail), diagnostic_signal: None },
+        OutputCapture { stderr_tail: Some(&stderr_tail), diagnostic_signal: None, live_log: None },
     )
     .await?;
     Ok((output?, bounded_cli_stderr_tail(&stderr_tail.into_inner())?))
@@ -613,6 +613,17 @@ pub(super) struct OutputStopSignals<'a> {
 pub(super) struct OutputCapture<'a> {
     pub(super) stderr_tail: Option<&'a AsyncMutex<Vec<u8>>>,
     pub(super) diagnostic_signal: Option<&'a McpHostExitSignal>,
+    pub(super) live_log: Option<&'a LiveLog>,
+}
+
+impl OutputCapture<'_> {
+    fn log(&self, stream: LogStream, bytes: &[u8]) {
+        if let Some(log) = self.live_log
+            && let Err(error) = log.push(stream, bytes)
+        {
+            eprintln!("agent run live log incomplete: {error}");
+        }
+    }
 }
 
 pub(super) async fn validate_runner_output_until_stop(
@@ -704,6 +715,7 @@ pub(super) async fn validate_runner_output_until_stop(
         };
         match frame {
             RunnerOutputFrame::Stdout(chunk) => {
+                capture.log(LogStream::Stdout, chunk.as_slice());
                 append_output_tail(
                     run_id,
                     &mut stdout_tail,
@@ -736,6 +748,7 @@ pub(super) async fn validate_runner_output_until_stop(
                 observe_cause(&mut invalid, retained);
             }
             RunnerOutputFrame::Stderr(chunk) => {
+                capture.log(LogStream::Stderr, chunk.as_slice());
                 append_output_tail(
                     run_id,
                     &mut stderr_tail,

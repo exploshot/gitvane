@@ -35,6 +35,7 @@ const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-un
 const CLI_LINUX_TARGET_UNSUPPORTED = 'Linux gv builds support only x86_64/aarch64 unknown-linux-gnu or unknown-linux-musl targets'
 const CLI_PACKAGE = 'gitvane-cli'
 const CLI_BINARY = 'gv'
+const CLI_MACOS_CROSS_FEATURE = `${CLI_PACKAGE}/macos-cross`
 const CLI_MUSL_CROSS_FEATURE = `${CLI_PACKAGE}/musl-cross`
 const CLI_MUSL_STATIC_LINK = '(statically linked|static-pie linked)'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
@@ -80,6 +81,7 @@ const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)' }
 const MACOS_TARGET_UNSUPPORTED = 'macOS builds support only aarch64-apple-darwin'
 const STRUCTURAL_HELPER = 'gitvane-structural-helper'
+const MACOS_APP_EXECUTABLES = [GPUI_PACKAGE, CLI_BINARY, STRUCTURAL_HELPER]
 const CLI_SCHEMA_FILE = 'schema'
 const CLI_SCHEMA_SED = 's/.* schema ([0-9]+)[[:space:]]*$/\\1/p'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
@@ -285,9 +287,9 @@ function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
 }
 
-function withInstalledGpuiBinary(build: string, binary: string, format: string, output: string): (container: Container) => Container {
-  const script = [build, `file ${binary} | grep -E '${format}'`, `install -D -m 0755 ${binary} ${output}/${GPUI_PACKAGE}`].join('\n')
-  return container => container.withExec([...MEASURE_EXEC, 'sh', '-ec', script])
+function withInstalledGpuiBinaries(builds: string[], directory: string, binaries: string[], format: string, output: string): (container: Container) => Container {
+  const install = binaries.flatMap((name) => [`file ${directory}/${name} | grep -E '${format}'`, `install -D -m 0755 ${directory}/${name} ${output}/${name}`])
+  return (container) => container.withExec([...MEASURE_EXEC, 'sh', '-ec', [...builds, ...install].join('\n')])
 }
 
 function withAccountRelayUrl(url: string): (container: Container) => Container {
@@ -1193,7 +1195,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async daemonLifecycleTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--test', 'daemon_unit', '--test', 'owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--test', 'verify_daemon_bundle', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--test', 'daemon_unit', '--test', 'owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--test', 'verify_daemon_bundle', '--test', 'run_host', '--no-fail-fast'])
       .stdout()
   }
 
@@ -1790,11 +1792,20 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const builder = this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), MACOS_RELEASE_VOLUME)
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .with(withInstalledGpuiBinary(`cargo zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --target ${target} --features ${features}`, `target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE}`, `Mach-O 64-bit ${architecture} executable`, GPUI_MACOS_OUTPUT))
+      .with(withInstalledGpuiBinaries(
+        [
+          `cargo zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --target ${target} --features ${features}`,
+          `cargo zigbuild --locked --${GPUI_PROFILE} -p ${CLI_PACKAGE} --bin ${CLI_BINARY} -p git-engine --bin ${STRUCTURAL_HELPER} --target ${target} --features ${CLI_MACOS_CROSS_FEATURE}`,
+        ],
+        `target/${target}/${GPUI_PROFILE}`,
+        MACOS_APP_EXECUTABLES,
+        `Mach-O 64-bit ${architecture} executable`,
+        GPUI_MACOS_OUTPUT,
+      ))
     const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
     const contents = `${GPUI_MACOS_OUTPUT}/${MACOS_APP_CONTENTS}`
     const assemble = [
-      `install -D -m 0755 ${GPUI_MACOS_OUTPUT}/${GPUI_PACKAGE} ${contents}/MacOS/${GPUI_PACKAGE}`,
+      ...MACOS_APP_EXECUTABLES.map((name) => `install -D -m 0755 ${GPUI_MACOS_OUTPUT}/${name} ${contents}/MacOS/${name}`),
       `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/icon.icns ${contents}/Resources/icon.icns`,
       `version=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)`,
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
@@ -1824,7 +1835,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .with(withInstalledGpuiBinary(`cargo build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, `target/${GPUI_PROFILE}/${GPUI_PACKAGE}`, `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
+      .with(withInstalledGpuiBinaries([`cargo build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`], `target/${GPUI_PROFILE}`, [GPUI_PACKAGE], `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]

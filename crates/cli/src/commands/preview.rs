@@ -249,7 +249,7 @@ fn resource_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(PREVIEW_RESOURCE_DIR_ENV) {
         return Some(PathBuf::from(path));
     }
-    let executable = std::env::current_exe().ok()?;
+    let executable = std::env::current_exe().and_then(|path| path.canonicalize()).ok()?;
     let directory = executable.parent()?;
     [
         directory.to_path_buf(),

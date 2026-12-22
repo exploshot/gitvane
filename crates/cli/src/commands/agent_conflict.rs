@@ -51,7 +51,7 @@ const ACCEPTED_TEXT: &str = "accepted";
 const PENDING_TEXT: &str = "pending";
 const READY_TEXT: &str = "ready";
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
-const RUN_SETTLEMENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+pub(crate) const RUN_SETTLEMENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Serialize)]
 #[serde(tag = "status", content = "lane", rename_all = "camelCase")]
@@ -389,7 +389,7 @@ pub async fn wait_for_persisted_run_settlement(
     }
 }
 
-fn settled(run: &AgentRun) -> bool {
+pub(crate) fn settled(run: &AgentRun) -> bool {
     matches!(
         run.state,
         RunState::Completed

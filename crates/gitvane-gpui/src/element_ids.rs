@@ -2808,6 +2808,7 @@ pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
 pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
 pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
 pub const AGENT_BUS_HELD_MORE_ID: &str = "agent-bus-held-more";
+pub const AGENT_BUS_OLDER_ID: &str = "agent-bus-older";
 pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";

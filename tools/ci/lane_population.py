@@ -158,16 +158,16 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 440),
     'shared-errors': ('shared_errors_integration', 15),
     'shared-types': ('shared_types_integration', 213),
-    'workspace-runtime': ('workspace_runtime_integration', 708),
-    'gitvane-cli': ('gitvane_cli_integration', 597),
+    'workspace-runtime': ('workspace_runtime_integration', 712),
+    'gitvane-cli': ('gitvane_cli_integration', 598),
     'gitvane-gpui': ('gitvane_gpui_integration', 369),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 250,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 239, 'git-engine': 1044, 'shared-types': 214, 'workspace-runtime': 709, 'gitvane-cli': 595, 'providers': 439}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 716}
+MACOS_CONSOLIDATED_TESTS = {'agents': 239, 'git-engine': 1044, 'shared-types': 214, 'workspace-runtime': 713, 'gitvane-cli': 596, 'providers': 439}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 720}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 8),
     ('gitvane-core', 'remote_consent', 8),
@@ -206,7 +206,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 715)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 719)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/team_document_replica_iroh': 'd5c87385a681fb6c0fc6a5a6573f64b7b4411902bbea7eb1f84e467d9b3294bd',
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
@@ -235,10 +235,10 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '9f906e086b926f08703de93f0d7be398fd3ecea4691f606f45eba808d28c04e0',
     'shared-errors': '5f9425d82c163ee366a7051b28ddf4b00bd4928acb0ead41fd811a5671a7fcd0',
     'shared-types': '8f88be8272141979da93051df066198a7764cd119bab3cd438ac4ed26e7c69a4',
-    'gitvane-cli': '2392c6a6f6e70b1daa59b82fb594c0e7cc79dcb1416e1011dd5035bdb663d7c9',
+    'gitvane-cli': 'd4ddd847966b3634a1ce784a74d99c76ab2fdef03774aa346efbd9919cc2c805',
     'gitvane-gpui': '34febd541ecbd0120b91031aad35a5759896b49858c9dd5951e0bb3cc8c7032a',
-    'workspace-runtime': 'ec4d27aaccb7daa31eab1731d801d33191787577f330e387b37fff8f7b5ded5a',
-    'workspace-runtime+lease-test-support': '1351d0d3f89a7e91e82b4de9bcbcf3b23b465c529f22dbce04db706ff67d9903',
+    'workspace-runtime': '5a60c454efa8f0d0daa980046ba9e8906a6e2f59d339c8ee5f833e3add7b4de2',
+    'workspace-runtime+lease-test-support': '4948b134c40987972d347801b9a3354c96db3c2a30cfb7466c66ffcce41927c4',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -252,9 +252,9 @@ MACOS_NAME_DIGESTS = {
     'git-engine': '99e89928c57942d380ad4cc10247043583c5ba9b920dd331b450d0cfa2d57d48',
     'agents': '9f83e953615dd8e8e4c3d36765b469ecc1c20fa5633a3a30ac59fbee5ae92d3a',
     'shared-types': 'fa1f3566c75b120c62ea18f080654a3eac7bc758ffd6a46dcf3ce52105b8c4da',
-    'gitvane-cli': 'db0a23a71d4177115e08ff73efa6cb818f707fffcd3be9df2388ae0084572634',
-    'workspace-runtime': '3f0f85b7724d05b3b83f21fd54fe16c6c69f116ca5935564240568c385012b2a',
-    'workspace-runtime+lease-test-support': '82609e0e15be820aff37235ede95a323f0115ae46837f19b9937ded07b9453e3',
+    'gitvane-cli': '4c02b7edc31c894d83c75e6bb0912bf42fa68d44438b8394f69d3931c20b2d4e',
+    'workspace-runtime': '7d1e34fe36cffc79ce3df444e5b638fd78bf349fdb319cd2e1f4161d9f898606',
+    'workspace-runtime+lease-test-support': 'c1c8d893eec51dfd8774c8711ada1d112deeeba2d79a14e731b9e9735960eb72',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 420),

@@ -1014,6 +1014,7 @@ fn initialize_and_list_match_the_clap_tree() {
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
         "mcp",
+        "agent.stop-host",
         "agent.launch-profile.set",
         "agent.launch-profile.clear",
         "account.model.connect",
@@ -1138,6 +1139,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.tool.server",
         "agent.tool.scope",
         "agent.conflict.discard",
+        "agent.run.attach",
         "agent.conflict.dispatch",
         "agent.conflict.accept",
         "repo.open",

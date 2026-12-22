@@ -11,6 +11,7 @@ use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsag
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
+use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RunFailure, RunKind,
@@ -554,6 +555,7 @@ pub struct AgentRunsModel {
     visible_fresh: Cell<bool>,
     detail_tab: &'static str,
     flow: Option<(AgentRunId, FlowExecution)>,
+    model_pool: Option<(AgentRunId, ModelPoolObservability)>,
     mode: AgentsMode,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
@@ -580,6 +582,7 @@ impl Default for AgentRunsModel {
             visible_fresh: Cell::new(false),
             detail_tab: DETAIL_TAB_OVERVIEW,
             flow: None,
+            model_pool: None,
             mode: AgentsMode::default(),
             runs: Vec::new(),
             selected: None,
@@ -794,6 +797,17 @@ impl AgentRunsModel {
 
     pub(super) fn selected_detail(&self) -> Option<&AgentRunDetail> {
         self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
+    }
+
+    pub fn apply_model_pool(&mut self, run_id: AgentRunId, pool: ModelPoolObservability) {
+        self.model_pool = Some((run_id, pool));
+    }
+
+    pub(super) fn selected_model_pool(&self) -> Option<&ModelPoolObservability> {
+        self.model_pool
+            .as_ref()
+            .filter(|(run_id, _)| self.selected == Some(*run_id))
+            .map(|(_, pool)| pool)
     }
 
     pub fn runs(&self) -> &[AgentRun] {

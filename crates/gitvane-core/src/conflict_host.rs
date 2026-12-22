@@ -179,7 +179,7 @@ pub fn start(
 ) -> Result<Option<HostHandle>> {
     let host = Arc::new(host);
     private_directory(data_dir)?;
-    let _lock = HostLock::acquire(data_dir)?;
+    let _lock = HostLock::acquire(&data_dir.join(HOST_LOCK_NAME), HOST_LOCK_WAIT)?;
     let path = data_dir.join(SOCKET_NAME);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_socket() => {
@@ -274,10 +274,10 @@ fn abandon_start(files: &[&Path]) -> Error {
     unavailable()
 }
 
-struct HostLock(std::fs::File);
+pub(crate) struct HostLock(std::fs::File);
 
 impl HostLock {
-    fn acquire(data_dir: &Path) -> Result<Self> {
+    pub(crate) fn acquire(path: &Path, wait: Duration) -> Result<Self> {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -285,7 +285,7 @@ impl HostLock {
             .truncate(false)
             .custom_flags(libc::O_NOFOLLOW)
             .mode(HOST_LOCK_MODE)
-            .open(data_dir.join(HOST_LOCK_NAME))
+            .open(path)
             .map_err(|_| unavailable())?;
         let metadata = file.metadata().map_err(|_| unavailable())?;
         if !metadata.is_file()
@@ -294,7 +294,7 @@ impl HostLock {
         {
             return Err(unavailable());
         }
-        let deadline = std::time::Instant::now() + HOST_LOCK_WAIT;
+        let deadline = std::time::Instant::now() + wait;
         loop {
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
                 return Ok(Self(file));
@@ -488,7 +488,7 @@ impl HostClient {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable()),
         }
-        let lock = HostLock::acquire(&data_dir)?;
+        let lock = HostLock::acquire(&data_dir.join(HOST_LOCK_NAME), HOST_LOCK_WAIT)?;
         let marker = data_dir.join(OWNER_MARKER_NAME);
         let socket = data_dir.join(SOCKET_NAME);
         let owner_expected = match std::fs::symlink_metadata(&marker) {

@@ -240,7 +240,8 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 17] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 18] = [
+    "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
     "agent.env.status",
@@ -275,9 +276,10 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 11] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 12] = [
     "account.model",
     "account.gitvane",
+    "agent.run.attach",
     "remote-host.connect",
     "remote-host.reopen",
     "remote.worker.launch",

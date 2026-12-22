@@ -1,12 +1,12 @@
 #![cfg(unix)]
 
-use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use git_engine::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
 use shared_errors::{Error, Result};
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
@@ -15,8 +15,6 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::RemoteCloneJobId;
 use workspace_runtime::clone_operation::{CloneJobRegistry, CloneProgressPublisher};
 
-const CLONE_SHIM: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/clone-shim.sh");
 const FIXTURE_URL: &str = "https://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
 const JOB_A: &str = "ngg291-job-aaaaa";
@@ -28,40 +26,11 @@ const FLAKY_PUBLISH_REFUSAL: &str = "flaky publisher: simulated terminal publish
 const DUPLICATE_JOB_ID_REFUSAL: &str = "remote clone job id is already active";
 const DESTINATION_CONFLICT_REFUSAL: &str = "remote clone destination is already active";
 
-static SHIM_DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
-const SHIM_WORKER: &str = "GV_CLONE_SHIM_WORKER";
+struct NoStoredCredentials;
 
-fn run_with_isolated_shim(test: &str) -> bool {
-    if std::env::var(SHIM_WORKER).as_deref() == Ok("1") {
-        return false;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([test, "--nocapture", "--test-threads=1"])
-        .env(SHIM_WORKER, "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
-    true
-}
-
-fn ensure_shim_on_path() {
-    let shim_directory = SHIM_DIRECTORY.get_or_init(|| {
-        let directory = tempfile::tempdir().unwrap();
-        let git_path = directory.path().join("git");
-        symlink(CLONE_SHIM, &git_path).unwrap();
-        directory
-    });
-    assert_eq!(fs::read_link(shim_directory.path().join("git")).unwrap(), Path::new(CLONE_SHIM));
-    let shim_directory = shim_directory.path().to_str().unwrap();
-    let current = std::env::var("PATH").unwrap_or_default();
-    if !current.split(':').any(|segment| segment == shim_directory) {
-        unsafe { std::env::set_var("PATH", format!("{shim_directory}:{current}")) };
+impl RepositoryCredentials for NoStoredCredentials {
+    fn for_repository(&self, _: &Path) -> Arc<dyn CredentialSource> {
+        Arc::new(MissingCredentialSource)
     }
 }
 
@@ -70,8 +39,12 @@ fn job_id(value: &str) -> RemoteCloneJobId {
 }
 
 fn request(destination: &Path) -> RemoteCloneRequest {
+    request_from(FIXTURE_URL, destination)
+}
+
+fn request_from(url: &str, destination: &Path) -> RemoteCloneRequest {
     RemoteCloneRequest::new(
-        CloneUrl::try_from(FIXTURE_URL.to_owned()).unwrap(),
+        CloneUrl::try_from(url.to_owned()).unwrap(),
         CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
         CloneCredentialMode::HostCredentials,
         CloneDepthMode::Full,
@@ -136,7 +109,7 @@ fn duplicate_active_job_id_preserves_the_first_job() {
     let root = tempfile::tempdir().unwrap();
     let first_destination = root.path().join("first");
     let second_destination = root.path().join("second");
-    let registry = Arc::new(CloneJobRegistry::new());
+    let registry = Arc::new(CloneJobRegistry::new(Arc::new(NoStoredCredentials)));
     let publisher: Arc<dyn CloneProgressPublisher> = Arc::new(SilentPublisher);
     let id = job_id(JOB_A);
     let (started_sender, started_receiver) = mpsc::channel();
@@ -176,7 +149,7 @@ fn duplicate_active_job_id_preserves_the_first_job() {
 }
 
 fn assert_overlap_refused(first_destination: &Path, second_destination: &Path) {
-    let registry = Arc::new(CloneJobRegistry::new());
+    let registry = Arc::new(CloneJobRegistry::new(Arc::new(NoStoredCredentials)));
     let publisher: Arc<dyn CloneProgressPublisher> = Arc::new(SilentPublisher);
     let (started_sender, started_receiver) = mpsc::channel();
     let (release_sender, release_receiver) = mpsc::channel();
@@ -227,7 +200,7 @@ fn overlapping_active_clone_destinations_are_refused_after_normalization() {
 fn panicked_clone_job_releases_its_registry_entry() {
     let root = tempfile::tempdir().unwrap();
     let destination = root.path().join("panicked");
-    let registry = Arc::new(CloneJobRegistry::new());
+    let registry = Arc::new(CloneJobRegistry::new(Arc::new(NoStoredCredentials)));
     let publisher: Arc<dyn CloneProgressPublisher> = Arc::new(SilentPublisher);
     let id = job_id(JOB_A);
     let (started, observed) = mpsc::channel();
@@ -249,18 +222,16 @@ fn panicked_clone_job_releases_its_registry_entry() {
 // see NGG-291
 #[test]
 fn a_terminal_update_survives_a_bounded_number_of_publish_refusals() {
-    if run_with_isolated_shim("a_terminal_update_survives_a_bounded_number_of_publish_refusals") {
-        return;
-    }
-    ensure_shim_on_path();
     let root = tempfile::tempdir().unwrap();
-    fs::write(root.path().join("mode"), "success").unwrap();
+    let source = root.path().join("source");
+    git2::Repository::init(&source).unwrap();
     let destination = root.path().join("dest");
-    let registry = Arc::new(CloneJobRegistry::new());
+    let registry = Arc::new(CloneJobRegistry::new(Arc::new(NoStoredCredentials)));
     let publisher = Arc::new(FlakyThenOkPublisher::new(FLAKY_PUBLISH_FAILURES));
     let handle: Arc<dyn CloneProgressPublisher> = publisher.clone();
 
-    registry.start(job_id(JOB_A), request(&destination), handle).unwrap();
+    let request = request_from(source.to_str().unwrap(), &destination);
+    registry.start(job_id(JOB_A), request, handle).unwrap();
 
     match publisher.wait_for_finished() {
         CloneCompletion::Succeeded { destination: reported, .. } => {

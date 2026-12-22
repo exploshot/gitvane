@@ -10,10 +10,11 @@ use common::script_fixture;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use git_engine::{
-    CloneProcess, CredentialRequest, CredentialSource, GitCredential, SshTransport, fetch_remote,
+    CloneProcess, CredentialRequest, CredentialSource, GitCredential, RepositoryCredentials,
+    SshTransport, fetch_remote,
 };
 use shared_errors::{Error, TransportCause};
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
@@ -138,6 +139,12 @@ impl Drop for Environment {
 }
 
 struct NoCredential;
+
+impl RepositoryCredentials for NoCredential {
+    fn for_repository(&self, _: &Path) -> Arc<dyn CredentialSource> {
+        Arc::new(Self)
+    }
+}
 
 impl CredentialSource for NoCredential {
     fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
@@ -1626,6 +1633,7 @@ fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
         CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
         CloneCredentialMode::HostCredentials,
         CloneDepthMode::Full,
+        Arc::new(NoCredential),
     );
 
     let completion = process.run(|_| {}).unwrap();

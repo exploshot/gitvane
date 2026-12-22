@@ -65,6 +65,7 @@ use gitvane_core::cli_provider::resolve_linked_account;
 use gitvane_core::guarded_pull_request::discover_remotes;
 use gitvane_core::live_jobs::LiveJobController;
 use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, execute_snapshot_operation};
+use providers::git_config_credentials::GitConfigCredentials;
 use providers::transport::SpendCaller;
 use providers_remote::{
     Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationDiscontinuitySource,
@@ -2901,7 +2902,7 @@ impl ReadHandler for DaemonReadBinding {
             invalidation_receiver: Mutex::new(Some(invalidation_receiver)),
             grants: Mutex::new(grants),
             jobs: Mutex::new(BTreeMap::new()),
-            clone_jobs: Arc::new(CloneJobRegistry::new()),
+            clone_jobs: Arc::new(CloneJobRegistry::new(Arc::new(GitConfigCredentials))),
             clone_progress,
             clone_progress_receiver: Mutex::new(Some(clone_progress_receiver)),
             worker_output,

@@ -4,6 +4,7 @@ use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant};
 use clap::Subcommand;
+use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::Error;
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
@@ -169,7 +170,10 @@ pub async fn run_foreground_local(
     }
     let request = clone_request(url, destination, depth)?;
     let sql_store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let registry = LocalCloneRegistry::new(Arc::new(RepositoryScope::default()));
+    let registry = LocalCloneRegistry::new(
+        Arc::new(RepositoryScope::default()),
+        Arc::new(GitConfigCredentials),
+    );
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let start = registry.start_with_store(
         request,
@@ -246,6 +250,12 @@ fn progress_output(progress: &CloneProgressUpdate) -> Result<Output, Failure> {
 
 fn completion_output(completion: CloneCompletion) -> Result<Output, Failure> {
     match &completion {
+        CloneCompletion::Succeeded { destination, checkout_failure: Some(failure), .. } => {
+            Err(Failure::CloneCheckout {
+                destination: destination.as_str().to_owned(),
+                detail: failure.detail.as_ref().map(|value| value.as_str().to_owned()),
+            })
+        }
         CloneCompletion::Succeeded { destination, .. } => {
             Output::new(LOCAL_COMMAND, &completion, format!("Cloned {}\n", destination.as_str()))
         }

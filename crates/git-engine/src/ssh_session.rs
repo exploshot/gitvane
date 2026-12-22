@@ -115,15 +115,7 @@ impl<'a> SshSession<'a> {
         context: SshContext<'_, 'a>,
     ) -> Result<Self, Error> {
         let policy = authorize(source, url, intent)?;
-        Self::with_policy(url, policy, source.interactive_credentials(), context)
-    }
-
-    pub(crate) fn with_policy(
-        url: &str,
-        policy: SshTransport,
-        interactive: bool,
-        context: SshContext<'_, 'a>,
-    ) -> Result<Self, Error> {
+        let interactive = source.interactive_credentials();
         let config = match context.repo {
             Some(repo) => repo.config(),
             None if matches!(policy, SshTransport::Agent { .. })

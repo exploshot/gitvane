@@ -1002,9 +1002,11 @@ async fn follow_clone(
         }
     };
     let outcome = match &completion {
-        Some(CloneCompletion::Succeeded { .. }) => JobOutcome::Finished,
+        Some(CloneCompletion::Succeeded { checkout_failure: None, .. }) => JobOutcome::Finished,
         Some(CloneCompletion::Cancelled) => JobOutcome::Cancelled,
-        Some(CloneCompletion::Failed { .. }) | None => JobOutcome::Failed,
+        Some(CloneCompletion::Succeeded { .. } | CloneCompletion::Failed { .. }) | None => {
+            JobOutcome::Failed
+        }
     };
     let destination = match &completion {
         Some(CloneCompletion::Succeeded { destination, .. }) if openable => {
@@ -1025,19 +1027,17 @@ fn finish_remote_clone(
     completion: Option<CloneCompletion>,
     cx: &mut AsyncApp,
 ) {
-    match completion {
-        Some(CloneCompletion::Succeeded { destination, .. }) => {
-            match cloned_repository_uri(remote, endpoint, requested, &destination) {
-                Ok(uri) => {
-                    if let Some(view) = view.upgrade() {
-                        view.update(cx, |view, cx| view.reopen_remote(uri, cx));
-                    }
+    if let Some(CloneCompletion::Succeeded { destination, .. }) = &completion {
+        match cloned_repository_uri(remote, endpoint, requested, destination) {
+            Ok(uri) => {
+                if let Some(view) = view.upgrade() {
+                    view.update(cx, |view, cx| view.reopen_remote(uri, cx));
                 }
-                Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
             }
+            Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
         }
-        unsuccessful => deliver_unsuccessful_clone(messages, unsuccessful, cx),
     }
+    deliver_unsuccessful_clone(messages, completion, cx);
 }
 
 fn cloned_repository_uri(
@@ -1059,7 +1059,13 @@ fn deliver_unsuccessful_clone(
     cx: &mut AsyncApp,
 ) {
     match completion {
-        Some(CloneCompletion::Succeeded { .. } | CloneCompletion::Cancelled) => {}
+        Some(
+            CloneCompletion::Succeeded { checkout_failure: None, .. } | CloneCompletion::Cancelled,
+        ) => {}
+        Some(CloneCompletion::Succeeded { checkout_failure: Some(failure), .. }) => {
+            let detail = failure.detail.map(|text| text.as_str().to_owned());
+            Notice::reopen(copy::CLONE_CHECKOUT_FAILED, detail).deliver(messages, cx);
+        }
         Some(CloneCompletion::Failed { failure, detail }) => {
             let detail = detail.map(|text| text.as_str().to_owned());
             Notice::reopen(copy::clone_failure(failure), detail).deliver(messages, cx);

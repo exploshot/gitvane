@@ -40,7 +40,7 @@ mod ssh_session;
 pub(crate) use remote_urls::is_ssh;
 pub use ssh_identity::ssh_login_user;
 pub(crate) use ssh_session::SshContext;
-pub(crate) use ssh_session::SshSession;
+use ssh_session::SshSession;
 
 const HTTP_PREFIX: &str = "http://";
 const HTTPS_PREFIX: &str = "https://";
@@ -2258,13 +2258,19 @@ pub fn configured_remote_credential_identity(
 }
 
 pub(crate) fn filesystem_remote_path(url: &str) -> Result<Option<PathBuf>, Error> {
-    if let Some(path) = url.strip_prefix(FILE_SCHEME_PREFIX) {
-        return local_path(path, url).map(Some);
-    }
-    if url.contains(SCHEME_SEPARATOR) || is_scp_like_remote_url(url) {
+    if !is_filesystem_url(url) {
         return Ok(None);
     }
-    local_path(url, url).map(Some)
+    match url.strip_prefix(FILE_SCHEME_PREFIX) {
+        Some(path) => local_path(path, url),
+        None => local_path(url, url),
+    }
+    .map(Some)
+}
+
+pub(crate) fn is_filesystem_url(url: &str) -> bool {
+    url.starts_with(FILE_SCHEME_PREFIX)
+        || !(url.contains(SCHEME_SEPARATOR) || is_scp_like_remote_url(url))
 }
 
 fn local_path(path: &str, url: &str) -> Result<PathBuf, Error> {
@@ -2273,7 +2279,7 @@ fn local_path(path: &str, url: &str) -> Result<PathBuf, Error> {
     })
 }
 
-fn fetch_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
+pub(crate) fn fetch_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
     remote.url().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })
 }
 

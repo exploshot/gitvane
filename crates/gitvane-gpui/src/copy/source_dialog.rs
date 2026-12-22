@@ -92,6 +92,8 @@ pub fn clone_url_invalid(error: &impl std::fmt::Display) -> String {
     format!("Not a cloneable URL: {error}")
 }
 
+pub const CLONE_CHECKOUT_FAILED: &str = "The repository was cloned, but its files could not be checked out. Open it and retry the checkout.";
+
 pub fn clone_failure(failure: CloneFailure) -> &'static str {
     match failure {
         CloneFailure::DestinationRefused => "The destination path was refused.",

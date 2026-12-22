@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use gitvane_gpui::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR};
+use gitvane_gpui::element_ids::{
+    UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR, commit_row_selector,
+};
 use gpui::TestAppContext;
 use tokio::runtime::Runtime;
 
@@ -156,6 +158,9 @@ fn a_changed_uasset_shows_its_thumbnail_and_table_in_the_diff() {
     let view = shell
         .read_with(&*window, |shell, _| shell.repository_view().cloned())
         .expect("repository view");
+    repository_mount::wait_until(window, "the commit row never rendered", |window| {
+        support::bounds(window, commit_row_selector(&head)).is_some()
+    });
     view.update(window, |view, cx| view.select(&head, cx));
     repository_mount::wait_until(window, "uasset diff never loaded", |window| {
         view.read_with(&*window, |view, _| view.diff_paths().iter().any(|path| path == ASSET_PATH))

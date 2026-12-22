@@ -33,6 +33,10 @@ buffer. It sends ssh paths as git does (URL paths percent-decoded with `?` and
 `#` kept, the slash before `~` dropped), refuses control characters in them, and `unix/process.c` opens every pipe close-on-exec, closes
 the status pipe after a start and reaps a child that failed to exec.
 
+NGG-4351: `apply.c` applies the hunks of a removal too, so a deletion needs the
+whole working file to match, and applying to the working directory refuses to
+overwrite an ignored file or a file that stands where a directory is needed.
+
 The git-engine dependency enables vendored-libgit2 so pkg-config cannot silently
 replace these fixes with an unpatched system library. Remove these fixes only
 when upstream releases provide equivalent behavior and the transport tests pass.

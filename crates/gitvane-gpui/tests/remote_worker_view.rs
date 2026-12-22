@@ -109,6 +109,7 @@ struct ScriptedSession {
     profile_requests: AtomicUsize,
     lease_requests: AtomicUsize,
     launches: AtomicUsize,
+    tasks: Mutex<Vec<String>>,
     acknowledged: AtomicUsize,
     released: AtomicUsize,
 }
@@ -179,8 +180,9 @@ impl RemoteSession for ScriptedSession {
             RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
                 profile_id,
                 task_id,
-                ..
+                input,
             }) => {
+                self.tasks.lock().unwrap().push(input.as_str().to_owned());
                 self.launches.fetch_add(1, Ordering::SeqCst);
                 Ok(success(launched(profile_id, task_id)))
             }
@@ -304,6 +306,7 @@ fn fixture_with(faults: Faults) -> Fixture {
         profile_requests: AtomicUsize::new(0),
         lease_requests: AtomicUsize::new(0),
         launches: AtomicUsize::new(0),
+        tasks: Mutex::new(Vec::new()),
         acknowledged: AtomicUsize::new(0),
         released: AtomicUsize::new(0),
     });
@@ -1495,4 +1498,30 @@ fn a_deleted_linked_worktree_is_left_out_of_the_graph_and_raises_no_toast() {
     let shown = summaries(&mounted, window);
     assert!(shown.is_empty());
     drop(mounted.view);
+}
+
+#[test]
+fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    mounted.view.update(window, |view, cx| view.open_workers(cx));
+    settle(window, |cx| {
+        support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
+            && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
+    });
+    click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
+    window.simulate_input(TYPED_INPUT);
+    window.simulate_input(&"x".repeat(shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES));
+    support::redraw(window);
+    assert!(
+        summaries(&mounted, window).iter().any(|summary| summary == copy::WORKER_INPUT_INVALID)
+    );
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
+    settle(window, |cx| {
+        click_support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        fixture.session.launches.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(*fixture.session.tasks.lock().unwrap(), vec![TYPED_INPUT.to_owned()]);
 }

@@ -8,12 +8,13 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, IconName, SurfaceVariant, press, press_if, scrolled_rows, surface, virtual_list,
+    ClickHandler, IconButtonKind, IconName, SurfaceVariant, icon_button, press, press_if,
+    scrolled_rows, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
-    SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
+    SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX, remote_menu_selector,
 };
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefRowKind, RefRowView, RefSection,
@@ -119,7 +120,19 @@ fn heading_row(
     }
     let context = Rc::clone(&actions.context);
     let id = remote_name_row_id(heading);
-    row.on_mouse_down(MouseButton::Right, move |event, _, cx| context(&id, event.position, cx))
+    let menu_context = Rc::clone(&context);
+    let menu_id = id.clone();
+    row.child(icon_button(
+        remote_menu_selector(heading),
+        IconName::Ellipsis,
+        copy::SIDEBAR_MORE_ACTIONS,
+        IconButtonKind::Compact,
+        press(move |event, _, cx| {
+            cx.stop_propagation();
+            menu_context(&menu_id, event.position(), cx)
+        }),
+    ))
+    .on_mouse_down(MouseButton::Right, move |event, _, cx| context(&id, event.position, cx))
 }
 
 fn entry_row(

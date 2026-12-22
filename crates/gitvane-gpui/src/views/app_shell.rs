@@ -516,6 +516,9 @@ impl AppShell {
                 shell.update(cx, |shell, cx| {
                     let before = shell.remote_health.health(Path::new(event.endpoint()));
                     shell.remote_health.apply(&event);
+                    if let Err(error) = shell.remap_reconnected_tabs(&event, cx) {
+                        shell.report(copy::REOPEN_FAILED, error, cx);
+                    }
                     let after = shell.remote_health.health(Path::new(event.endpoint()));
                     let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
                     shell.apply_remote_invalidation(&event, newly_stopped, cx);
@@ -524,6 +527,34 @@ impl AppShell {
             }
         })
         .detach();
+    }
+
+    fn remap_reconnected_tabs(
+        &mut self,
+        event: &RemoteRepositoryEvent,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Error> {
+        if !matches!(event.event(), RemoteRepositoryEventKind::Reconnected { .. }) {
+            return Ok(());
+        }
+        let replacements = self
+            .tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, open)| open.path().map(|path| (index, open, path)))
+            .map(|(index, open, path)| {
+                crate::model::reconnected_repository(path, &open.label, event)
+                    .map(|path| path.map(|path| (index, path)))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        for (index, path) in replacements.into_iter().flatten() {
+            self.retire_tab_messages(index, cx);
+            let open = self.tabs.get_mut(index).ok_or(Error::InvalidEvent)?;
+            open.body = TabBody::Repository { path, content: TabContent::Deferred };
+        }
+        self.tab_changed(cx);
+        Ok(())
     }
 
     fn apply_remote_invalidation(

@@ -41,6 +41,7 @@ fn endpoint_profile(endpoint: &str) -> AccountProfile {
         credential: AccountCredentialReference::Endpoint { url: endpoint.to_owned() },
         enabled: true,
         concurrency_cap: ACCOUNT_CAP,
+        automatic_use: false,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     }

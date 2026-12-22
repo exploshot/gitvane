@@ -1,8 +1,13 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
+use providers::egress::{PinnedHttpsTransport, SystemResolver};
+use providers::model_keys::{
+    ModelKeyCheck, ModelKeychain, ModelSecret, OsModelKeychain, check_model_key, delete_model_key,
+    model_key_handle, model_key_stored, store_model_key,
+};
 use serde::Serialize;
 use shared_errors::{
     AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal,
-    MicroVmStage, Result,
+    MicroVmStage, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -11,18 +16,21 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::{AgentSettingsStatus, IsolationBackendPreference};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
-use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
+pub use workspace_runtime::agent_run_accounts::openai_keys_enabled;
+use workspace_runtime::agent_run_accounts::{
+    account_usable, model_accounts, model_accounts_for_tool,
+};
 pub use workspace_runtime::agent_run_launch::{
     cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
 };
@@ -35,6 +43,7 @@ const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
+const UNKNOWN_ACCOUNT_FIELD: &str = "accounts";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
@@ -80,6 +89,7 @@ pub enum ModelProviderAvailability {
     SignedOut,
     Unreachable,
     Unavailable,
+    ExperimentalOff,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -87,6 +97,7 @@ pub enum ModelProviderAvailability {
 pub enum ModelProviderLane {
     Subscription,
     ApiKey,
+    Service,
     Local,
 }
 
@@ -112,6 +123,11 @@ pub struct ModelProviderAccount {
     pub availability: ModelProviderAvailability,
     pub login_command: Option<String>,
     pub login_email: LoginEmail,
+    pub automatic_use: bool,
+    pub service_url: Option<String>,
+    pub model: Option<String>,
+    pub key_check: Option<ModelKeyCheck>,
+    pub key_refusal: Option<ModelKeyRefusal>,
 }
 
 #[derive(Serialize)]
@@ -202,6 +218,7 @@ fn snapshot_from_registry(
         let lane = match &profile.credential {
             AccountCredentialReference::SubscriptionProfile => ModelProviderLane::Subscription,
             AccountCredentialReference::ApiKey { .. } => ModelProviderLane::ApiKey,
+            AccountCredentialReference::OpenAiCompatible { .. } => ModelProviderLane::Service,
             AccountCredentialReference::Endpoint { .. } => ModelProviderLane::Local,
         };
         let account = account_view(profile, status, lane, profile_root)?;
@@ -352,8 +369,35 @@ fn mutate_prepared(
     expected_revision: String,
     mutation: AccountRegistryMutation,
 ) -> Result<PreparedSnapshot> {
+    if let AccountRegistryMutation::Add(profile) = &mutation
+        && !account_usable(profile)
+    {
+        return Err(Error::OpenAiKeysDisabled);
+    }
+    let removed = match &mutation {
+        AccountRegistryMutation::Remove(account) => Some(account.clone()),
+        _ => None,
+    };
+    let stored_key = match &removed {
+        Some(account) => {
+            let (registry, _) = store.load_configured_account_registry_revision()?;
+            let own = model_key_handle(account.as_str());
+            registry
+                .accounts()
+                .iter()
+                .any(|profile| profile.credential.key_handle() == Some(own.as_str()))
+                .then_some(own)
+        }
+        None => None,
+    };
     let (registry, revision) =
         store.mutate_configured_account_registry(expected_revision, mutation)?;
+    if let Some(account) = &removed {
+        key_checks()?.remove(account.as_str());
+    }
+    if let Some(handle) = stored_key {
+        delete_model_key(&handle)?;
+    }
     prepare_applied_mutation(store, profile_root, &registry, revision)
 }
 
@@ -419,8 +463,9 @@ fn account_view(
                 Err(_) => ModelProviderAvailability::Unavailable,
             }
         }
-        AccountCredentialReference::ApiKey { handle } => {
-            match providers::model_provider_status::api_key_available(handle) {
+        AccountCredentialReference::ApiKey { handle }
+        | AccountCredentialReference::OpenAiCompatible { handle, .. } => {
+            match model_key_stored(handle) {
                 Ok(true) => ModelProviderAvailability::Ready,
                 Ok(false) => ModelProviderAvailability::SignedOut,
                 Err(_) => ModelProviderAvailability::Unavailable,
@@ -430,6 +475,9 @@ fn account_view(
     };
     if status.is_none() {
         availability = ModelProviderAvailability::Unavailable;
+    }
+    if !account_usable(profile) {
+        availability = ModelProviderAvailability::ExperimentalOff;
     }
     let login_command = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
@@ -446,6 +494,7 @@ fn account_view(
         }
         _ => None,
     };
+    let last_check = key_checks()?.get(profile.id.as_str()).copied();
     Ok(ModelProviderAccount {
         id: profile.id.as_str().to_owned(),
         tool: profile.tool,
@@ -459,6 +508,11 @@ fn account_view(
         availability,
         login_command,
         login_email,
+        automatic_use: profile.automatic_use,
+        service_url: profile.credential.service_url(profile.tool).map(str::to_owned),
+        model: profile.credential.endpoint_model().map(str::to_owned),
+        key_check: last_check.and_then(std::result::Result::ok),
+        key_refusal: last_check.and_then(std::result::Result::err),
     })
 }
 
@@ -608,7 +662,8 @@ pub fn agent_setup_gaps(
 ) -> Vec<AgentSetupGap> {
     let provider = registry.accounts().iter().any(|account| {
         account.enabled
-            && matches!(account.tool, AccountToolKind::ClaudeCode | AccountToolKind::Codex)
+            && account_usable(account)
+            && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
     });
     let guest = status.effective_backend == Some(IsolationClass::MicroVm);
     let agent = status.codex_installed == Some(true) || status.claude_code_installed == Some(true);
@@ -902,28 +957,140 @@ fn new_profile(registry: &AccountRegistry, tool: AccountToolKind) -> Result<Acco
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+        automatic_use: false,
         created_at_unix_seconds: now,
         updated_at_unix_seconds: now,
     })
 }
 
-pub async fn add_other_connection(
+type KeyCheckOutcome = std::result::Result<ModelKeyCheck, ModelKeyRefusal>;
+
+static KEY_CHECKS: Mutex<BTreeMap<String, KeyCheckOutcome>> = Mutex::new(BTreeMap::new());
+
+fn key_checks() -> Result<MutexGuard<'static, BTreeMap<String, KeyCheckOutcome>>> {
+    KEY_CHECKS.lock().map_err(|_| unavailable())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelKeyService {
+    Anthropic,
+    OpenAi,
+    Compatible { url: String, model: String },
+}
+
+pub struct NewKeyAccount {
+    pub service: ModelKeyService,
+    pub label: String,
+    pub secret: ModelSecret,
+    pub concurrency_cap: usize,
+}
+
+pub async fn add_key_account(
     store: Arc<SqlStore>,
     profile_root: &Path,
-    tool: AccountToolKind,
-    label: String,
-    credential: AccountCredentialReference,
-    concurrency_cap: usize,
-) -> Result<ModelProviderSnapshot> {
-    if matches!(&credential, AccountCredentialReference::SubscriptionProfile) {
-        return Err(login_error());
+    account: NewKeyAccount,
+) -> Result<String> {
+    let profile_root = profile_root.to_path_buf();
+    blocking_account_task(move || {
+        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        let tool = match &account.service {
+            ModelKeyService::Anthropic => AccountToolKind::ClaudeCode,
+            ModelKeyService::OpenAi | ModelKeyService::Compatible { .. } => AccountToolKind::Codex,
+        };
+        let mut profile = new_profile(&registry, tool)?;
+        let handle = model_key_handle(profile.id.as_str());
+        profile.label = account.label;
+        profile.concurrency_cap = account.concurrency_cap;
+        profile.credential = match account.service {
+            ModelKeyService::Anthropic | ModelKeyService::OpenAi => {
+                AccountCredentialReference::ApiKey { handle: handle.clone() }
+            }
+            ModelKeyService::Compatible { url, model } => {
+                AccountCredentialReference::OpenAiCompatible {
+                    handle: handle.clone(),
+                    url: url.trim_end_matches('/').to_owned(),
+                    model,
+                }
+            }
+        };
+        profile.validate().map_err(|reason| Error::AccountRegistry { reason })?;
+        let id = profile.id.as_str().to_owned();
+        store_model_key(&handle, &account.secret)?;
+        if let Err(error) =
+            mutate(store, &profile_root, revision, AccountRegistryMutation::Add(profile))
+        {
+            if let Err(cleanup) = delete_model_key(&handle) {
+                eprintln!("model key cleanup failed: {cleanup}");
+            }
+            return Err(error);
+        }
+        Ok(id)
+    })
+    .await
+}
+
+async fn blocking_account_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(task).await.map_err(|_| snapshot_task_failed())?
+}
+
+fn key_profile(store: &SqlStore, account_id: &str) -> Result<(AccountProfile, String)> {
+    let (registry, _) = store.load_configured_account_registry_revision()?;
+    let profile =
+        registry.accounts().iter().find(|profile| profile.id.as_str() == account_id).ok_or_else(
+            || Error::AccountRegistry {
+                reason: AccountRegistryRejection::UnknownAccount {
+                    field: UNKNOWN_ACCOUNT_FIELD,
+                    account: account_id.to_owned(),
+                },
+            },
+        )?;
+    let handle = profile.credential.key_handle().ok_or(Error::ModelKeyMissing)?.to_owned();
+    if !account_usable(profile) {
+        return Err(Error::OpenAiKeysDisabled);
     }
-    let (registry, revision) = store.load_configured_account_registry_revision()?;
-    let mut profile = new_profile(&registry, tool)?;
-    profile.label = label;
-    profile.credential = credential;
-    profile.concurrency_cap = concurrency_cap;
-    mutate_with_probe(store, profile_root, revision, AccountRegistryMutation::Add(profile)).await
+    Ok((profile.clone(), handle))
+}
+
+pub async fn replace_account_key(
+    store: Arc<SqlStore>,
+    account_id: String,
+    secret: ModelSecret,
+) -> Result<()> {
+    blocking_account_task(move || {
+        let (_, handle) = key_profile(&store, &account_id)?;
+        store_model_key(&handle, &secret)?;
+        key_checks()?.remove(&account_id);
+        Ok(())
+    })
+    .await
+}
+
+pub async fn check_account_key(store: Arc<SqlStore>, account_id: String) -> Result<ModelKeyCheck> {
+    let checked = account_id.clone();
+    let (profile, secret) = blocking_account_task(move || {
+        let (profile, handle) = key_profile(&store, &checked)?;
+        Ok((profile, OsModelKeychain.read(&handle)?))
+    })
+    .await?;
+    let check = check_model_key(
+        &profile.credential,
+        profile.tool,
+        secret,
+        &SystemResolver,
+        &PinnedHttpsTransport,
+    )
+    .await;
+    let outcome = match &check {
+        Ok(check) => Some(Ok(*check)),
+        Err(Error::ModelKeyRefused { reason }) => Some(Err(*reason)),
+        Err(_) => None,
+    };
+    if let Some(outcome) = outcome {
+        key_checks()?.insert(account_id, outcome);
+    }
+    check
 }
 
 pub async fn begin_login(

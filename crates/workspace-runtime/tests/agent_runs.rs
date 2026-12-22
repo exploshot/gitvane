@@ -14,11 +14,11 @@ use agents::microvm::session::{
     SqlSessionRecords, SystemSessionClock,
 };
 use agents::{
-    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
-    LaneDispatcher, LaneLaunch, LeaseService, MicroVmBackendHandle, ModelAccount, PoolAdmission,
-    PoolPackage, RepositoryLeaseFence, RepositoryLeasePermit, RunContext, RunHandle, RunTransition,
-    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
-    apply_run_transition,
+    AccountPool, AccountPoolClock, AccountPreference, AgentRunFuture, AgentRunner, ApiKeyLane,
+    DirectProcessRunner, LaneDispatcher, LaneLaunch, LeaseService, MicroVmBackendHandle,
+    ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence, RepositoryLeasePermit,
+    RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
+    SubscriptionLane, SystemLeaseClock, apply_run_transition,
 };
 use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AdvanceLocalPullRequestHeadOutcome,
@@ -282,6 +282,7 @@ fn model_account_pool_for_clock(
                 credential: AccountCredentialReference::SubscriptionProfile,
                 enabled: true,
                 concurrency_cap: MODEL_ACCOUNT_CAP,
+                automatic_use: false,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })
@@ -301,6 +302,7 @@ fn model_account_pool_for_clock(
                     tool: AccountToolKind::Codex,
                     enabled: true,
                     concurrency_cap: MODEL_ACCOUNT_CAP,
+                    preference: AccountPreference::Included,
                     model_families: vec![MODEL_FAMILY.to_owned()],
                 })
                 .collect(),
@@ -2252,6 +2254,7 @@ async fn idle_claude_run() -> IdleWake {
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
+        automatic_use: false,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
@@ -2264,6 +2267,7 @@ async fn idle_claude_run() -> IdleWake {
         tool: AccountToolKind::ClaudeCode,
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
+        preference: AccountPreference::Included,
         model_families: vec![CLAUDE_WAKE_FAMILY.to_owned()],
     };
     let registry =
@@ -2955,6 +2959,7 @@ async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
         credential: AccountCredentialReference::ApiKey { handle: API_KEY_HANDLE.to_owned() },
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
+        automatic_use: false,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
@@ -2968,6 +2973,7 @@ async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
                 tool: AccountToolKind::Codex,
                 enabled: true,
                 concurrency_cap: MODEL_ACCOUNT_CAP,
+                preference: AccountPreference::Included,
                 model_families: vec![MODEL_FAMILY.to_owned()],
             }],
             Arc::new(agents::SystemAccountPoolClock),
@@ -2980,7 +2986,7 @@ async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
             registry,
             vec![
                 Box::new(SubscriptionLane) as Box<dyn agents::ModelLaneAdapter>,
-                Box::new(ApiKeyLane::for_account_tools().expect("API lane")),
+                Box::new(ApiKeyLane::new(true)),
             ],
             fixture._scratch.path().to_path_buf(),
         )
@@ -3070,6 +3076,7 @@ async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
             concurrency_cap: MODEL_ACCOUNT_CAP,
+            automatic_use: false,
             created_at_unix_seconds: ACCOUNT_TIMESTAMP,
             updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
         }],
@@ -3087,6 +3094,7 @@ async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
                 tool: AccountToolKind::Codex,
                 enabled: true,
                 concurrency_cap: MODEL_ACCOUNT_CAP,
+                preference: AccountPreference::Included,
                 model_families: vec![MODEL_FAMILY.to_owned()],
             }],
             clock.clone(),
@@ -4377,6 +4385,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
+        automatic_use: false,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
@@ -4394,6 +4403,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
                 tool: AccountToolKind::Codex,
                 enabled: true,
                 concurrency_cap: MODEL_ACCOUNT_CAP,
+                preference: AccountPreference::Included,
                 model_families: vec![MODEL_FAMILY.to_owned()],
             }],
             Arc::new(agents::SystemAccountPoolClock),

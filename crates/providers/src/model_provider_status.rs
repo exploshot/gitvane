@@ -8,8 +8,6 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 const ENDPOINT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const MODEL_CREDENTIAL_SERVICE: &str = "com.gitvane.model.credentials.v1";
-const KEYCHAIN_PREFIX: &str = "keychain:";
 const LOOPBACK_HOST: &str = "localhost";
 const HTTPS_SCHEME: &str = "https";
 const CLAUDE_CONFIG_DIRECTORY: &str = "CLAUDE_CONFIG_DIR";
@@ -45,14 +43,6 @@ pub fn terminal_login_command(tool: AccountToolKind, profile: &Path) -> Result<S
     Ok(format!(
         "{ENV_EXECUTABLE} -i {TERMINAL_PATH} HOME='{escaped}' XDG_CONFIG_HOME='{escaped}' {environment}='{escaped}' {program} {arguments}"
     ))
-}
-
-pub fn api_key_available(handle: &str) -> Result<bool> {
-    let reference = handle.strip_prefix(KEYCHAIN_PREFIX).ok_or_else(|| Error::Validation {
-        reason: "invalid model credential reference".to_owned(),
-    })?;
-    Ok(crate::credential_store::read(MODEL_CREDENTIAL_SERVICE, reference)?
-        .is_some_and(|secret| !secret.is_empty()))
 }
 
 pub fn endpoint_allowed(raw: &str) -> bool {

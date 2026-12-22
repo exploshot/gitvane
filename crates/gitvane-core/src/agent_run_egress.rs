@@ -39,12 +39,12 @@ struct SessionCapability {
     revoked: bool,
     egress: Arc<SessionEgress>,
     credentials: Arc<dyn CredentialAttachment>,
-    model_hosts: Vec<&'static str>,
+    model_hosts: Vec<String>,
     refresh_profile: Option<(AccountId, PathBuf)>,
     run_id: Option<AgentRunId>,
 }
 
-type ConfiguredEgress = (Arc<SessionEgress>, Vec<&'static str>, Option<(AccountId, PathBuf)>);
+type ConfiguredEgress = (Arc<SessionEgress>, Vec<String>, Option<(AccountId, PathBuf)>);
 
 enum EgressAccount<'a> {
     Registered(Option<&'a AccountId>),
@@ -317,7 +317,7 @@ impl SessionGateway for ProviderSessionGateway {
             Vec::new()
         };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
-        for host in model_hosts.iter().copied() {
+        for host in &model_hosts {
             policy_hosts.push(
                 AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
                     .map_err(|_| unavailable())?,

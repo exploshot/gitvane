@@ -166,6 +166,23 @@ impl RunServices {
                 _ => None,
             }
         };
+        if invalid_cause.is_none()
+            && matches!(
+                stop.as_ref().map(RunnerStopReport::verdict),
+                Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    code
+                }))) if *code != SUCCESS_GUEST_EXIT_CODE
+            )
+            && let Some(refusal) = *entry.output_slot.account_refusal.lock().await
+        {
+            self.terminal_failure_transition(
+                current,
+                entry,
+                RunFailure::ModelAccountRefused { refusal },
+            )
+            .await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let artifacts = if invalid_cause.is_none()
             && matches!(
                 stop.as_ref().map(RunnerStopReport::verdict),
@@ -334,6 +351,19 @@ impl RunServices {
             }
         } else {
             failure
+        };
+        let failure = match *entry.output_slot.account_refusal.lock().await {
+            Some(refusal)
+                if matches!(
+                    failure,
+                    RunFailure::AgentCliExited { .. }
+                        | RunFailure::InboxRelayExited { .. }
+                        | RunFailure::InboxRelayUnavailable
+                ) =>
+            {
+                RunFailure::ModelAccountRefused { refusal }
+            }
+            _ => failure,
         };
         self.retry_terminal_failure_transition(&intent, entry, failure).await?;
         self.store.get_agent_run(intent.run.run_id).await

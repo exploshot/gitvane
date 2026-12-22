@@ -3,11 +3,14 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::model_providers::{
-    ModelProviderLoginPhase, ModelProviderLoginStatus, begin_login,
+    ModelKeyService, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
+    add_key_account, begin_login, check_account_key, openai_keys_enabled, replace_account_key,
 };
+use providers::model_keys::{MAX_MODEL_SECRET_BYTES, ModelSecret};
 use shared_errors::Error;
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+    AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP, OPENROUTER_DEFAULT_MODEL,
+    OPENROUTER_SERVICE_URL,
 };
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollment,
@@ -51,6 +54,15 @@ const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavaila
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
 const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
 const TRUSTED_ROOT_NOT_UTF8: &str = "provider trusted root must be UTF-8";
+const KEY_ENV_MISSING: &str = "the environment variable named by --key-env is not set";
+const KEY_FROM_TERMINAL: &str =
+    "pipe the API key into this command or name its environment variable with --key-env";
+const KEY_READ_FAILED: &str = "the API key could not be read from standard input";
+const SERVICE_ADDRESS_REQUIRED: &str = "a compatible service needs --url and --model";
+const SERVICE_ADDRESS_UNEXPECTED: &str =
+    "--url belongs to a compatible service, --model to openrouter or a compatible service";
+const AUTOMATIC_LABEL: &str = "  used for automatic runs";
+const KEY_LINE_END_BYTES: usize = 2;
 const VERIFY_OPENED: &str = "Verification page opened\n";
 const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
@@ -116,6 +128,69 @@ impl From<ModelToolArg> for AccountToolKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum KeyServiceArg {
+    Claude,
+    Openai,
+    Openrouter,
+    Compatible,
+}
+
+fn key_service(
+    service: KeyServiceArg,
+    url: Option<String>,
+    model: Option<String>,
+) -> Result<ModelKeyService, Error> {
+    let refused = |reason: &str| Error::Validation { reason: reason.to_owned() };
+    match (service, url, model) {
+        (KeyServiceArg::Claude, None, None) => Ok(ModelKeyService::Anthropic),
+        (KeyServiceArg::Openai, None, None) if openai_keys_enabled() => Ok(ModelKeyService::OpenAi),
+        (KeyServiceArg::Openai, None, None) => Err(Error::OpenAiKeysDisabled),
+        (KeyServiceArg::Openrouter, None, model) => Ok(ModelKeyService::Compatible {
+            url: OPENROUTER_SERVICE_URL.to_owned(),
+            model: match model {
+                Some(model) => model,
+                None => OPENROUTER_DEFAULT_MODEL.to_owned(),
+            },
+        }),
+        (KeyServiceArg::Compatible, Some(url), Some(model)) => {
+            Ok(ModelKeyService::Compatible { url, model })
+        }
+        (KeyServiceArg::Compatible, ..) => Err(refused(SERVICE_ADDRESS_REQUIRED)),
+        _ => Err(refused(SERVICE_ADDRESS_UNEXPECTED)),
+    }
+}
+
+fn read_key(key_env: Option<String>) -> Result<ModelSecret, Error> {
+    use std::io::{IsTerminal, Read};
+    use std::os::unix::ffi::OsStringExt;
+
+    let refused = |reason: &str| Error::Validation { reason: reason.to_owned() };
+    let mut bytes = match key_env {
+        Some(name) => std::env::var_os(name).ok_or_else(|| refused(KEY_ENV_MISSING))?.into_vec(),
+        None => {
+            let stdin = std::io::stdin();
+            if stdin.is_terminal() {
+                return Err(refused(KEY_FROM_TERMINAL));
+            }
+            let limit = MAX_MODEL_SECRET_BYTES + KEY_LINE_END_BYTES;
+            let mut bytes = Vec::with_capacity(limit);
+            stdin
+                .lock()
+                .take(limit as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|_| refused(KEY_READ_FAILED))?;
+            bytes
+        }
+    };
+    bytes.truncate(bytes.trim_ascii_end().len());
+    ModelSecret::new(bytes)
+}
+
+fn model_account_id(id: String) -> Result<AccountId, Error> {
+    AccountId::try_from(id).map_err(|reason| Error::AccountRegistry { reason })
+}
+
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ModelAccountCommand {
     #[command(about = "Connect a Claude or Codex subscription")]
@@ -123,23 +198,42 @@ pub enum ModelAccountCommand {
         #[arg(value_enum, help = "Model tool to connect")]
         tool: ModelToolArg,
     },
-    #[command(about = "Add a keychain-backed API key account")]
+    #[command(
+        about = "Add an account with your own API key, read from standard input or an environment variable"
+    )]
     ApiKey {
-        #[arg(value_enum, help = "Model tool for the API key account")]
-        tool: ModelToolArg,
+        #[arg(value_enum, help = "Service the API key belongs to")]
+        service: KeyServiceArg,
         #[arg(help = "Display name for the API key account")]
         label: String,
-        #[arg(help = "Keychain handle containing the API key")]
-        handle: String,
+        #[arg(
+            long,
+            help = "HTTPS base address of a compatible service; it must offer the OpenAI Responses API"
+        )]
+        url: Option<String>,
+        #[arg(long, help = "Model that runs with this account use")]
+        model: Option<String>,
+        #[arg(long, value_name = "NAME", help = "Environment variable that holds the API key")]
+        key_env: Option<String>,
     },
-    #[command(about = "Add a local endpoint account")]
-    Local {
-        #[arg(value_enum, help = "Model tool for the local endpoint")]
-        tool: ModelToolArg,
-        #[arg(help = "Display name for the local endpoint account")]
-        label: String,
-        #[arg(help = "URL of the local model endpoint")]
-        url: String,
+    #[command(about = "Replace the stored API key of an account")]
+    ReplaceKey {
+        #[arg(help = "Model account ID whose key to replace")]
+        account_id: String,
+        #[arg(long, value_name = "NAME", help = "Environment variable that holds the API key")]
+        key_env: Option<String>,
+    },
+    #[command(about = "Test the stored API key with free requests")]
+    Test {
+        #[arg(help = "Model account ID to test")]
+        account_id: String,
+    },
+    #[command(about = "Choose whether automatic runs may use an API key account")]
+    Automatic {
+        #[arg(help = "Model account ID to change")]
+        account_id: String,
+        #[arg(long, action = clap::ArgAction::Set, help = "Whether automatic runs may use the account")]
+        enabled: bool,
     },
     #[command(about = "Sign in to a saved subscription")]
     Login {
@@ -367,84 +461,79 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         }
                         shared_types::account_registry::LoginEmail::Absent => String::new(),
                     };
+                    let model = match &account.model {
+                        Some(model) => format!("  {model}"),
+                        None => String::new(),
+                    };
+                    let automatic = if account.automatic_use { AUTOMATIC_LABEL } else { "" };
                     format!(
-                        "{}  {}  {:?}{}\n",
-                        account.id, account.label, account.availability, email
+                        "{}  {}  {:?}{email}{model}{automatic}\n",
+                        account.id, account.label, account.availability
                     )
                 })
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)
         }
-        ModelAccountCommand::ApiKey { tool, label, handle } => {
-            let snapshot = gitvane_core::model_providers::add_other_connection(
-                store,
-                &root,
-                tool.into(),
+        ModelAccountCommand::ApiKey { service, label, url, model, key_env } => {
+            let service = key_service(service, url, model)?;
+            let account = NewKeyAccount {
+                service,
                 label,
-                AccountCredentialReference::ApiKey { handle },
-                DEFAULT_ACCOUNT_CONCURRENCY_CAP,
-            )
-            .await?;
-            Output::new("account.model.api_key", &snapshot, "Model account added\n".to_owned())
+                secret: read_key(key_env)?,
+                concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+            };
+            let id = add_key_account(store, &root, account).await?;
+            let text = format!("{id}  Model account added\n");
+            Output::new("account.model.api_key", &id, text)
         }
-        ModelAccountCommand::Local { tool, label, url } => {
-            let snapshot = gitvane_core::model_providers::add_other_connection(
-                store,
-                &root,
-                tool.into(),
-                label,
-                AccountCredentialReference::Endpoint { url },
-                DEFAULT_ACCOUNT_CONCURRENCY_CAP,
-            )
-            .await?;
-            Output::new("account.model.local", &snapshot, "Model account added\n".to_owned())
+        ModelAccountCommand::ReplaceKey { account_id, key_env } => {
+            replace_account_key(store, account_id, read_key(key_env)?).await?;
+            Output::new("account.model.replace_key", &(), "API key replaced\n".to_owned())
+        }
+        ModelAccountCommand::Test { account_id } => {
+            let check = check_account_key(store, account_id).await?;
+            Output::new("account.model.test", &check, format!("{check}\n"))
         }
         action => {
             let (_, revision) = store.load_configured_account_registry_revision()?;
             let mutation = match action {
                 ModelAccountCommand::Remove { account_id } => {
-                    store::AccountRegistryMutation::Remove(
-                        AccountId::try_from(account_id)
-                            .map_err(|reason| Error::AccountRegistry { reason })?,
-                    )
+                    store::AccountRegistryMutation::Remove(model_account_id(account_id)?)
                 }
                 ModelAccountCommand::Rename { account_id, label } => {
                     store::AccountRegistryMutation::Rename {
-                        account: AccountId::try_from(account_id)
-                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        account: model_account_id(account_id)?,
                         label,
                     }
                 }
                 ModelAccountCommand::Enable { account_id } => {
                     store::AccountRegistryMutation::SetEnabled {
-                        account: AccountId::try_from(account_id)
-                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        account: model_account_id(account_id)?,
                         enabled: true,
                     }
                 }
                 ModelAccountCommand::Disable { account_id } => {
                     store::AccountRegistryMutation::SetEnabled {
-                        account: AccountId::try_from(account_id)
-                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        account: model_account_id(account_id)?,
                         enabled: false,
+                    }
+                }
+                ModelAccountCommand::Automatic { account_id, enabled } => {
+                    store::AccountRegistryMutation::SetAutomaticUse {
+                        account: model_account_id(account_id)?,
+                        automatic_use: enabled,
                     }
                 }
                 ModelAccountCommand::Concurrency { account_id, cap } => {
                     store::AccountRegistryMutation::SetConcurrency {
-                        account: AccountId::try_from(account_id)
-                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        account: model_account_id(account_id)?,
                         concurrency_cap: cap,
                     }
                 }
                 ModelAccountCommand::Reorder { account_ids } => {
-                    let accounts = account_ids
-                        .into_iter()
-                        .map(|id| {
-                            AccountId::try_from(id)
-                                .map_err(|reason| Error::AccountRegistry { reason })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    store::AccountRegistryMutation::Reorder(accounts)
+                    let accounts: Result<Vec<_>, _> =
+                        account_ids.into_iter().map(model_account_id).collect();
+                    store::AccountRegistryMutation::Reorder(accounts?)
                 }
                 _ => return Err(Error::ModelProviderLoginFailed.into()),
             };

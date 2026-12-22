@@ -4,11 +4,12 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gitvane_core::model_providers::{
-    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
+    ModelKeyService, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
+    ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountCredentialReference, AccountToolKind, LoginEmail};
+use shared_types::account_registry::{AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::companion::CompanionCapability;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
@@ -25,7 +26,7 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids;
 use crate::model::times::message_label;
-use crate::model::{CommandKind, CommandReport};
+use crate::model::{CommandKind, CommandReport, KeyText};
 use crate::theme;
 
 const TRACKER_ROW_PREFIX: &str = "tracker:";
@@ -69,60 +70,26 @@ pub enum ManagedCommand {
     RemoveLeftoverCredentials(TrackerConnection),
     BeginRemoveTracker(TrackerConnection),
     BeginEditTracker(TrackerConnection),
-    SetModelEnabled {
-        account: String,
-        enabled: bool,
-        revision: String,
-    },
-    RemoveModel {
-        account: String,
-        revision: String,
-    },
-    RenameModel {
-        account: String,
-        label: String,
-        revision: String,
-    },
-    BeginRenameModel {
-        account: String,
-        label: String,
-        revision: String,
-    },
-    BeginRemoveModel {
-        account: String,
-        label: String,
-        revision: String,
-    },
-    SetModelConcurrency {
-        account: String,
-        cap: usize,
-        revision: String,
-    },
-    ReorderModels {
-        order: Vec<String>,
-        revision: String,
-    },
-    AddModel {
-        tool: AccountToolKind,
-        label: String,
-        credential: AccountCredentialReference,
-        cap: usize,
-    },
+    SetModelEnabled { account: String, enabled: bool, revision: String },
+    RemoveModel { account: String, revision: String },
+    RenameModel { account: String, label: String, revision: String },
+    BeginRenameModel { account: String, label: String, revision: String },
+    BeginRemoveModel { account: String, label: String, revision: String },
+    SetModelConcurrency { account: String, cap: usize, revision: String },
+    ReorderModels { order: Vec<String>, revision: String },
+    AddModel { service: ModelKeyService, label: String, key: KeyText, cap: usize },
+    BeginReplaceModelKey(String),
+    ReplaceModelKey { account: String, key: KeyText },
+    TestModelKey(String),
+    SetModelAutomatic { account: String, automatic_use: bool, revision: String },
     ConnectModel(AccountToolKind),
-    SignInModel {
-        account: String,
-        tool: AccountToolKind,
-    },
+    SignInModel { account: String, tool: AccountToolKind },
     CancelModelLogin(String),
     SetModelMenu(Option<String>),
     CopyText(String),
     ActivateLayer(String),
     RemoveLayer(String),
-    BuildLayer {
-        name: String,
-        packages: Vec<String>,
-        flake_ref: Option<String>,
-    },
+    BuildLayer { name: String, packages: Vec<String>, flake_ref: Option<String> },
     RefreshLayers,
     FetchGuestLayer(String),
     RemoveGuestLayer(String),
@@ -130,25 +97,12 @@ pub enum ManagedCommand {
     PruneGuestLayers,
     RefreshGuestLayers,
     RefreshStorage,
-    BeginRevokeConsent {
-        key: String,
-        destination: String,
-    },
+    BeginRevokeConsent { key: String, destination: String },
     RevokeConsent(String),
     PairCompanion,
-    SettleCompanion {
-        device: String,
-        confirmed: bool,
-    },
-    AllowCompanion {
-        device: String,
-        capability: CompanionCapability,
-        allowed: bool,
-    },
-    BeginRevokeCompanion {
-        device: String,
-        name: String,
-    },
+    SettleCompanion { device: String, confirmed: bool },
+    AllowCompanion { device: String, capability: CompanionCapability, allowed: bool },
+    BeginRevokeCompanion { device: String, name: String },
     RevokeCompanion(String),
     Fetch(String),
     Push(String),
@@ -164,6 +118,8 @@ impl ManagedCommand {
             Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS,
             Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS,
             Self::AddModel { .. } => copy::JOB_ADDING_MODEL,
+            Self::ReplaceModelKey { .. } => copy::JOB_REPLACING_MODEL_KEY,
+            Self::TestModelKey(_) => copy::JOB_TESTING_MODEL_KEY,
             Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS,
             Self::RefreshStorage => copy::JOB_REFRESHING_STORAGE,
             Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER,
@@ -181,6 +137,10 @@ impl ManagedCommand {
             | Self::BeginRenameModel { account, .. }
             | Self::BeginRemoveModel { account, .. }
             | Self::SetModelConcurrency { account, .. }
+            | Self::SetModelAutomatic { account, .. }
+            | Self::ReplaceModelKey { account, .. }
+            | Self::BeginReplaceModelKey(account)
+            | Self::TestModelKey(account)
             | Self::SignInModel { account, .. } => vec![account.clone()],
             Self::ReorderModels { order, .. } => order.clone(),
             Self::ConnectModel(tool) => vec![copy::tool_name(*tool).to_owned()],
@@ -198,6 +158,11 @@ impl ManagedCommand {
                 copy::GUEST_IMAGE_FETCH_FAILED
             }
             Self::FetchGuestLayer(_) => copy::GUEST_LAYER_FETCH_FAILED,
+            Self::AddModel { .. } | Self::ReplaceModelKey { .. } | Self::TestModelKey(_)
+                if matches!(error, Error::ModelKeyRefused { .. }) =>
+            {
+                copy::MODEL_KEY_TEST_FAILED
+            }
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }
@@ -566,9 +531,10 @@ fn model_status(
         (
             ModelProviderAvailability::SignedOut
             | ModelProviderAvailability::Unavailable
-            | ModelProviderAvailability::Unreachable,
+            | ModelProviderAvailability::Unreachable
+            | ModelProviderAvailability::ExperimentalOff,
             _,
-        ) => return Ok(availability_label(account.availability).to_owned()),
+        ) => return Ok(availability_label(account).to_owned()),
         _ => {}
     }
     if let Some(cooling) = &account.cooling {
@@ -580,11 +546,19 @@ fn model_status(
     if account.running > 0 {
         return Ok(copy::model_count(account.running, copy::MODEL_RUNNING));
     }
-    Ok(availability_label(account.availability).to_owned())
+    Ok(availability_label(account).to_owned())
 }
 
-fn lane_label(lane: ModelProviderLane) -> &'static str {
-    match lane {
+fn holds_key(account: &ModelProviderAccount) -> bool {
+    matches!(account.lane, ModelProviderLane::ApiKey | ModelProviderLane::Service)
+}
+
+fn lane_label(account: &ModelProviderAccount) -> &str {
+    match account.lane {
+        ModelProviderLane::Service => match account.service_url.as_deref() {
+            Some(url) if url != OPENROUTER_SERVICE_URL => url,
+            _ => copy::MODEL_LANE_OPENROUTER,
+        },
         ModelProviderLane::Subscription => copy::MODEL_LANE_SUBSCRIPTION,
         ModelProviderLane::ApiKey => copy::MODEL_LANE_API_KEY,
         ModelProviderLane::Local => copy::MODEL_LANE_LOCAL,
@@ -628,6 +602,29 @@ fn account_actions(
         actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
     }
     actions.extend(copy_login_action(account));
+    if holds_key(account)
+        && !matches!(account.availability, ModelProviderAvailability::ExperimentalOff)
+    {
+        actions.extend([
+            action(copy::MODEL_ACTION_TEST_KEY, ManagedCommand::TestModelKey(id.clone())),
+            action(
+                copy::MODEL_ACTION_REPLACE_KEY,
+                ManagedCommand::BeginReplaceModelKey(id.clone()),
+            ),
+            action(
+                if account.automatic_use {
+                    copy::MODEL_ACTION_ONLY_CHOSEN
+                } else {
+                    copy::MODEL_ACTION_AUTOMATIC
+                },
+                ManagedCommand::SetModelAutomatic {
+                    account: id.clone(),
+                    automatic_use: !account.automatic_use,
+                    revision: revision.clone(),
+                },
+            ),
+        ]);
+    }
     actions.push(action(
         copy::MODEL_ACTION_RENAME,
         ManagedCommand::BeginRenameModel {
@@ -693,11 +690,20 @@ fn account_row(
 ) -> Result<ManagedRow> {
     let login = logins.iter().find(|login| login.account_id == account.id);
     let mut fields = vec![
-        lane_label(account.lane).to_owned(),
+        lane_label(account).to_owned(),
         copy::tool_name(account.tool).to_owned(),
         model_status(snapshot, account, login.is_some())?,
         copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
+    fields.extend(account.model.clone());
+    if holds_key(account) {
+        fields.push(
+            if account.automatic_use { copy::MODEL_AUTOMATIC } else { copy::MODEL_ONLY_CHOSEN }
+                .to_owned(),
+        );
+    }
+    fields.extend(account.key_check.map(|check| check.to_string()));
+    fields.extend(account.key_refusal.map(|refusal| refusal.to_string()));
     let mut failure = None;
     match &account.login_email {
         LoginEmail::Known(email) => fields.push(email.clone()),
@@ -737,8 +743,10 @@ pub fn model_provider_rows(
     Ok(tiles.chain(capacity_rows(snapshot)).chain(accounts).collect())
 }
 
-fn availability_label(availability: ModelProviderAvailability) -> &'static str {
-    match availability {
+fn availability_label(account: &ModelProviderAccount) -> &'static str {
+    match account.availability {
+        ModelProviderAvailability::SignedOut if holds_key(account) => copy::MODEL_KEY_NOT_STORED,
+        ModelProviderAvailability::ExperimentalOff => copy::MODEL_EXPERIMENTAL_OFF,
         ModelProviderAvailability::Ready => copy::MODEL_READY,
         ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
         ModelProviderAvailability::SignedOut => copy::MODEL_SIGNED_OUT,

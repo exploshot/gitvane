@@ -3419,7 +3419,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
     )
     .expect("launch request");
-    let guest_command = CodexDriver::new(contained_model(), None)
+    let guest_command = CodexDriver::new(contained_model())
         .resume_session(&session_id, &AgentResumeRequest::new(request))
         .await
         .expect("resume command");
@@ -5812,6 +5812,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
                 shared_types::account_registry::AccountCredentialReference::SubscriptionProfile,
             enabled: true,
             concurrency_cap: 1,
+            automatic_use: false,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
         }),

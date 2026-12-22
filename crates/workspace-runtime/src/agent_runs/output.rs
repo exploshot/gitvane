@@ -580,7 +580,12 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture { stderr_tail: None, diagnostic_signal: None, live_log: None },
+        OutputCapture {
+            stderr_tail: None,
+            diagnostic_signal: None,
+            live_log: None,
+            account_refusal: None,
+        },
     )
     .await
 }
@@ -598,7 +603,12 @@ pub async fn validate_runner_output_with_stderr_for_test(
         false,
         None,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture { stderr_tail: Some(&stderr_tail), diagnostic_signal: None, live_log: None },
+        OutputCapture {
+            stderr_tail: Some(&stderr_tail),
+            diagnostic_signal: None,
+            live_log: None,
+            account_refusal: None,
+        },
     )
     .await?;
     Ok((output?, bounded_cli_stderr_tail(&stderr_tail.into_inner())?))
@@ -614,6 +624,7 @@ pub(super) struct OutputCapture<'a> {
     pub(super) stderr_tail: Option<&'a AsyncMutex<Vec<u8>>>,
     pub(super) diagnostic_signal: Option<&'a McpHostExitSignal>,
     pub(super) live_log: Option<&'a LiveLog>,
+    pub(super) account_refusal: Option<(&'a str, &'a AsyncMutex<Option<ModelKeyRefusal>>)>,
 }
 
 impl OutputCapture<'_> {
@@ -831,6 +842,11 @@ pub(super) async fn validate_runner_output_until_stop(
                 if let Some(store) = &egress {
                     record_egress_allowed(Arc::clone(store), run_id, &host, status, elapsed_ms)
                         .await?;
+                }
+                if let Some((model_host, refusal)) = capture.account_refusal
+                    && host.as_str() == model_host
+                {
+                    *refusal.lock().await = agents::account_refusal_from_status(u64::from(status));
                 }
             }
             RunnerOutputFrame::Terminal(status) => {

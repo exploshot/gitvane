@@ -424,7 +424,9 @@ pub use mermaid_sequence::{DiagramLayout, SequenceDiagram, label_size};
 pub use mermaid_state::parse_state_diagram;
 pub use mermaid_style::NodeStyle;
 pub use message_rows::{MessageRow, group_messages, unread_rows};
-pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
+pub use model_form::{
+    KeyText, ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane,
+};
 pub use multiplan::{
     GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanPopover, MultiplanQueue,

@@ -1427,7 +1427,9 @@ pub fn apply_run_transition(
         (
             Running,
             RunTransition::Failed(
-                RunFailure::RunnerExitCode { .. } | RunFailure::AgentCliExited { .. },
+                RunFailure::RunnerExitCode { .. }
+                | RunFailure::AgentCliExited { .. }
+                | RunFailure::ModelAccountRefused { .. },
             ),
         ) => (Failed, RunStepKind::GuestExit),
         (Running, RunTransition::RecoveryBlocked(RunFailure::AgentCliExited { .. })) => {

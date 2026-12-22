@@ -7,6 +7,10 @@ const LEGACY_ACCOUNT_REGISTRY_SCHEMA_VERSION: u16 = 1;
 pub const ACCOUNT_REGISTRY_DIR_PREFIX: &str = "account-";
 pub const ACCOUNT_KEYCHAIN_SCHEME: &str = "keychain";
 pub const ACCOUNT_ENDPOINT_SCHEME_PREFIX: &str = "https://";
+pub const ANTHROPIC_SERVICE_URL: &str = "https://api.anthropic.com/v1";
+pub const OPENAI_SERVICE_URL: &str = "https://api.openai.com/v1";
+pub const OPENROUTER_SERVICE_URL: &str = "https://openrouter.ai/api/v1";
+pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-5.1-codex-mini";
 pub const ACCOUNT_ID_BYTES: usize = 36;
 pub const MAX_ACCOUNTS: usize = 64;
 pub const MAX_FALLBACKS: usize = 16;
@@ -19,6 +23,7 @@ pub const MAX_LABEL_BYTES: usize = 128;
 pub const MIN_KEYCHAIN_HANDLE_BYTES: usize = 1;
 pub const MAX_KEYCHAIN_HANDLE_BYTES: usize = 256;
 pub const MAX_ENDPOINT_URL_BYTES: usize = 512;
+pub const MAX_ENDPOINT_MODEL_BYTES: usize = 128;
 pub const MAX_REMOTE_URL_BYTES: usize = 512;
 pub const MAX_HOST_BYTES: usize = 253;
 pub const MAX_PATH_SEGMENT_BYTES: usize = 100;
@@ -46,10 +51,14 @@ const DOT_DOT_SEGMENT: &str = "..";
 const FORBIDDEN_URL_BYTES: &[u8] = b"?#\\%";
 const ENDPOINT_FORBIDDEN_BYTES: &[u8] = b"?#\\@";
 
+const OPENAI_DOMAIN: &str = ".openai.com";
+
 const FIELD_ACCOUNT_ID: &str = "accounts.id";
 const FIELD_ACCOUNT_LABEL: &str = "accounts.label";
 const FIELD_KEYCHAIN_HANDLE: &str = "accounts.credential.handle";
 const FIELD_ENDPOINT_URL: &str = "accounts.credential.url";
+const FIELD_ENDPOINT_MODEL: &str = "accounts.credential.model";
+const FIELD_AUTOMATIC_USE: &str = "accounts.automaticUse";
 const FIELD_ACCOUNTS: &str = "accounts";
 const FIELD_CONCURRENCY_CAP: &str = "accounts.concurrencyCap";
 const FIELD_GLOBAL_SELECTIONS: &str = "globalSelections";
@@ -134,6 +143,7 @@ pub enum AccountCredentialReference {
     SubscriptionProfile,
     ApiKey { handle: String },
     Endpoint { url: String },
+    OpenAiCompatible { handle: String, url: String, model: String },
 }
 
 impl AccountCredentialReference {
@@ -142,6 +152,34 @@ impl AccountCredentialReference {
             Self::SubscriptionProfile => Ok(()),
             Self::ApiKey { handle } => validate_keychain_handle(handle),
             Self::Endpoint { url } => validate_endpoint_url(url),
+            Self::OpenAiCompatible { handle, url, model } => {
+                validate_keychain_handle(handle)?;
+                validate_service_url(url)?;
+                validate_endpoint_model(model)
+            }
+        }
+    }
+
+    pub fn key_handle(&self) -> Option<&str> {
+        match self {
+            Self::ApiKey { handle } | Self::OpenAiCompatible { handle, .. } => Some(handle),
+            Self::SubscriptionProfile | Self::Endpoint { .. } => None,
+        }
+    }
+
+    pub fn endpoint_model(&self) -> Option<&str> {
+        match self {
+            Self::OpenAiCompatible { model, .. } => Some(model),
+            Self::SubscriptionProfile | Self::ApiKey { .. } | Self::Endpoint { .. } => None,
+        }
+    }
+
+    pub fn service_url(&self, tool: AccountToolKind) -> Option<&str> {
+        match (self, tool) {
+            (Self::ApiKey { .. }, AccountToolKind::ClaudeCode) => Some(ANTHROPIC_SERVICE_URL),
+            (Self::ApiKey { .. }, AccountToolKind::Codex) => Some(OPENAI_SERVICE_URL),
+            (Self::OpenAiCompatible { url, .. }, _) => Some(url),
+            (Self::SubscriptionProfile | Self::Endpoint { .. }, _) => None,
         }
     }
 }
@@ -193,6 +231,34 @@ fn validate_endpoint_url(url: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn validate_service_url(url: &str) -> Result<()> {
+    let refused = || Rejection::InvalidCredentialReference { field: FIELD_ENDPOINT_URL };
+    if url.len() > MAX_ENDPOINT_URL_BYTES {
+        return Err(Rejection::ValueTooLarge { field: FIELD_ENDPOINT_URL });
+    }
+    let address = url.strip_prefix(ACCOUNT_ENDPOINT_SCHEME_PREFIX).ok_or_else(refused)?;
+    let mut parts = address.split(REMOTE_KEY_SEPARATOR);
+    let authority = parts.next().ok_or_else(refused)?;
+    let host = normalized_host(authority).map_err(|_| refused())?;
+    let registered_name = host
+        .rsplit_once(HOST_LABEL_SEPARATOR)
+        .is_some_and(|(_, top)| top.bytes().any(|byte| byte.is_ascii_lowercase()));
+    if host != authority || !registered_name {
+        return Err(refused());
+    }
+    parts.try_for_each(validate_path_segment).map_err(|_| refused())
+}
+
+fn validate_endpoint_model(model: &str) -> Result<()> {
+    if model.len() > MAX_ENDPOINT_MODEL_BYTES {
+        return Err(Rejection::ValueTooLarge { field: FIELD_ENDPOINT_MODEL });
+    }
+    if model.is_empty() || !model.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(Rejection::InvalidCredentialReference { field: FIELD_ENDPOINT_MODEL });
+    }
+    Ok(())
+}
+
 fn validate_label(label: &str) -> Result<()> {
     if label.len() > MAX_LABEL_BYTES {
         return Err(Rejection::ValueTooLarge { field: FIELD_ACCOUNT_LABEL });
@@ -212,6 +278,8 @@ pub struct AccountProfile {
     pub credential: AccountCredentialReference,
     pub enabled: bool,
     pub concurrency_cap: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_use: bool,
     pub created_at_unix_seconds: i64,
     pub updated_at_unix_seconds: i64,
 }
@@ -220,6 +288,14 @@ impl AccountProfile {
     pub fn validate(&self) -> Result<()> {
         validate_label(&self.label)?;
         self.credential.validate()?;
+        if matches!(self.credential, AccountCredentialReference::OpenAiCompatible { .. })
+            && self.tool != AccountToolKind::Codex
+        {
+            return Err(Rejection::ToolMismatch { field: FIELD_ENDPOINT_URL });
+        }
+        if self.automatic_use && self.credential.key_handle().is_none() {
+            return Err(Rejection::InvalidCredentialReference { field: FIELD_AUTOMATIC_USE });
+        }
         if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP {
             return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP });
         }
@@ -233,6 +309,13 @@ impl AccountProfile {
 
     pub fn directory_name(&self) -> String {
         self.id.directory_name()
+    }
+
+    pub fn uses_openai_key(&self) -> bool {
+        self.credential
+            .service_url(self.tool)
+            .and_then(|url| url.strip_prefix(ACCOUNT_ENDPOINT_SCHEME_PREFIX)?.split('/').next())
+            .is_some_and(|host| host.ends_with(OPENAI_DOMAIN))
     }
 }
 
@@ -492,6 +575,8 @@ struct WireAccountProfile {
     credential: AccountCredentialReference,
     enabled: bool,
     concurrency_cap: Option<usize>,
+    #[serde(default)]
+    automatic_use: bool,
     created_at_unix_seconds: i64,
     updated_at_unix_seconds: i64,
 }
@@ -510,6 +595,7 @@ impl WireAccountProfile {
             credential: self.credential,
             enabled: self.enabled,
             concurrency_cap,
+            automatic_use: self.automatic_use,
             created_at_unix_seconds: self.created_at_unix_seconds,
             updated_at_unix_seconds: self.updated_at_unix_seconds,
         })

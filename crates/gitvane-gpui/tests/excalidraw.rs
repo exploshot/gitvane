@@ -105,7 +105,7 @@ fn oversized_empty_and_foreign_files_are_refused() {
 }
 
 fn moved(from: &str, to: &str, oid: &str) -> DiffFile {
-    let blob = DiffBlob { oid: Some(oid.to_owned()), bytes: 1 };
+    let blob = DiffBlob { working: None, oid: Some(oid.to_owned()), bytes: 1 };
     DiffFile {
         context: None,
         context_unavailable_reason: None,

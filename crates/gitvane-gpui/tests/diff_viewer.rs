@@ -278,6 +278,7 @@ fn oversized_added_asset_has_notice_rows_and_rejects_an_older_preview() {
     use gitvane_gpui::model::UassetPreview;
     use shared_types::{DiffBlob, UassetSummaryRead, WorkingBlob};
 
+    let renderer = || gpui::SvgRenderer::new(std::sync::Arc::new(()));
     let path = "added.uasset";
     let size = git_engine::MAX_UASSET_BLOB_BYTES as u64 + 1;
     let changed = DiffFile {
@@ -313,13 +314,11 @@ fn oversized_added_asset_has_notice_rows_and_rejects_an_older_preview() {
     let second = model.generation();
     assert_ne!(first, second);
     assert_eq!(
-        model.apply_uasset(second, path, Ok(UassetSummaryRead::TooLarge { size }), |_| Err(
-            failure()
-        )),
+        model.apply_uasset(second, path, Ok(UassetSummaryRead::TooLarge { size }), renderer()),
         DiffEffect::Applied
     );
     assert_eq!(
-        model.apply_uasset(first, path, Ok(UassetSummaryRead::Malformed), |_| Err(failure())),
+        model.apply_uasset(first, path, Ok(UassetSummaryRead::Malformed), renderer()),
         DiffEffect::Stale
     );
     assert!(

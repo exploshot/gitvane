@@ -4,6 +4,7 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
 const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [

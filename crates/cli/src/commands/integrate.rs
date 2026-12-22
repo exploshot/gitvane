@@ -616,7 +616,7 @@ fn outcome_output(
     };
     if let Some(leftover) = outcome.leftover() {
         text.push_str(&format!(
-            "The temporary worktree {} was not removed: {}\n",
+            "The working files at {} were not cleaned up: {}\n",
             views::sanitize(&leftover.worktree_path),
             views::sanitize(&leftover.reason)
         ));

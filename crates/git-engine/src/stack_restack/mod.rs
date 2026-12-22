@@ -403,6 +403,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         }));
     }
     let moves = rewritten_moves(&outcomes, |line| Ok(line.original_tip))?;
+    let reservation = lock_common(repository.commondir())?;
     let checkouts = checked_out_branches(context.repo_path, &move_names(&moves))?;
     require_clean_checkouts(&checkouts)?;
     let backups: Vec<(String, Oid)> = outcomes
@@ -459,7 +460,6 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         created_at_unix_ms: context.now_unix_ms,
         updated_at_unix_ms: context.now_unix_ms,
     };
-    let reservation = lock_common(repository.commondir())?;
     journal.begin(&operation)?;
     let mut session = Session {
         context,

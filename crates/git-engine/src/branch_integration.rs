@@ -1487,9 +1487,9 @@ pub fn continue_branch_integration_merge(
     let settled = worktree.cleanup_state().map_err(|error| git_err(OPERATION, error));
     drop((tree, base, head));
     drop(worktree);
-    let retired = settled
-        .and_then(|()| open_repository(repo_path))
+    let retired = open_repository(repo_path)
         .and_then(|root| retire_session(&root, worktree_path, temporary.as_deref()));
+    let retired = if temporary.is_some() { retired } else { settled.and(retired) };
     Ok(with_leftover(outcome, worktree_path, retired))
 }
 

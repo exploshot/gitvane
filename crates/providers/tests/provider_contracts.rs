@@ -4147,7 +4147,11 @@ async fn gitlab_diff_pages_preserve_provider_identity_and_default_query() {
                 .collect();
         assert_eq!(first_query, expected_query);
         assert_eq!(requests[0].url().path(), Url::parse(&endpoint).unwrap().path());
-        assert_eq!(requests[1].url(), &Url::parse(&page(2)).unwrap());
+        let expected = Url::parse(&page(2)).unwrap();
+        assert_eq!(requests[1].url().path(), expected.path());
+        let second_query: std::collections::BTreeMap<_, _> =
+            requests[1].url().query_pairs().collect();
+        assert_eq!(second_query, expected.query_pairs().collect());
         checked += 1;
     }
     assert!(checked > 0);

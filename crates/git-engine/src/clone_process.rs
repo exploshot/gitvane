@@ -261,15 +261,20 @@ impl CloneProcess {
                 drop(spawn_guard.take());
                 let path = Path::new(self.destination.parent())
                     .join(OsStr::from_bytes(staging_name.to_bytes()));
-                let transferred =
-                    transfer_over_ssh(url, &path, self.depth_mode, &self.cancel, on_progress)
-                        .and_then(|head| {
-                            let named =
-                                openat(&parent, &staging_name, DIRECTORY_FLAGS, Mode::empty())
-                                    .map_err(cleanup_errno)?;
-                            ensure_same_directory(&named, &staging)?;
-                            Ok(head)
-                        });
+                let transferred = transfer_over_ssh(
+                    url,
+                    self.url.as_str(),
+                    &path,
+                    self.depth_mode,
+                    &self.cancel,
+                    on_progress,
+                )
+                .and_then(|head| {
+                    let named = openat(&parent, &staging_name, DIRECTORY_FLAGS, Mode::empty())
+                        .map_err(cleanup_errno)?;
+                    ensure_same_directory(&named, &staging)?;
+                    Ok(head)
+                });
                 match transferred {
                     Ok(TransferredHead::Born) => {}
                     Ok(TransferredHead::Unborn) => {
@@ -444,6 +449,7 @@ fn rewritten_by_user_config(url: &str) -> Result<String> {
 
 fn transfer_over_ssh(
     url: &str,
+    origin: &str,
     staging: &Path,
     depth: CloneDepthMode,
     cancel: &CloneCancelHandle,
@@ -477,7 +483,7 @@ fn transfer_over_ssh(
     let mut checkout = CheckoutBuilder::new();
     checkout.dry_run();
     let cloned =
-        RepoBuilder::new().fetch_options(options).with_checkout(checkout).clone(url, staging);
+        RepoBuilder::new().fetch_options(options).with_checkout(checkout).clone(origin, staging);
     session.release()?;
     let repository = match cloned {
         Ok(repository) => repository,

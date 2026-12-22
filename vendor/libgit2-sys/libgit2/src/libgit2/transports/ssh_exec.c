@@ -293,6 +293,31 @@ GIT_INLINE(int) ensure_transport_state(
 	return 0;
 }
 
+static int normalize_ssh_path(git_net_url *url, bool percent_encoded)
+{
+	git_str decoded = GIT_STR_INIT;
+	const char *source = url->path;
+	char *path;
+
+	if (percent_encoded) {
+		if (git_str_decode_percent(&decoded, url->path, strlen(url->path)) < 0)
+			return -1;
+
+		source = decoded.ptr;
+	}
+
+	if (source[0] == '/' && source[1] == '~')
+		source++;
+
+	path = git__strdup(source);
+	git_str_dispose(&decoded);
+	GIT_ERROR_CHECK_ALLOC(path);
+
+	git__free(url->path);
+	url->path = path;
+	return 0;
+}
+
 static int get_ssh_cmdline(
 	git_vector *args,
 	bool *use_shell,
@@ -401,6 +426,7 @@ static int start_ssh(
 	git_vector args = GIT_VECTOR_INIT;
 	bool use_shell = false;
 	const char *command;
+	bool is_url;
 	int error;
 
 	process_opts.capture_in = 1;
@@ -422,12 +448,14 @@ static int start_ssh(
 		goto done;
 	}
 
-	if (git_net_str_is_url(sshpath))
+	is_url = git_net_str_is_url(sshpath);
+
+	if (is_url)
 		error = git_net_url_parse(&url, sshpath);
 	else
 		error = git_net_url_parse_scp(&url, sshpath);
 
-	if (error < 0)
+	if (error < 0 || (error = normalize_ssh_path(&url, is_url)) < 0)
 		goto done;
 
 	if ((error = get_ssh_cmdline(&args, &use_shell,

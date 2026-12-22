@@ -33,7 +33,7 @@ use shared_errors::{
 use crate::{
     CredentialSource, RemoteIntent,
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
-    remotes::{RemoteSession, SshContext},
+    remotes::{RemoteSession, SshContext, download_and_disconnect},
 };
 
 pub const MAX_HOST_BYTES: usize = 253;
@@ -1694,12 +1694,9 @@ fn fetch(
             .follow_redirects(RemoteRedirect::None)
             .proxy_options(ProxyOptions::new());
         let outcome = download_after_advertisement(&bounded, || {
-            connection
-                .remote()
-                .download(&refs, Some(&mut options))
-                .map_err(|error| session.error(MANAGED_FETCH_OPERATION, error))
+            let (downloaded, closed) = download_and_disconnect(connection.remote(), &refs, options);
+            downloaded.and(closed).map_err(|error| session.error(MANAGED_FETCH_OPERATION, error))
         });
-        drop(options);
         control.check()?;
         if let Some(error) = failure.take() {
             return Err(error);

@@ -5,6 +5,10 @@
  * a Linking Exception. For full terms see the included COPYING file.
  */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+# define _GNU_SOURCE
+#endif
+
 #include <stdio.h>
 #include <sys/wait.h>
 #include <poll.h>
@@ -351,11 +355,30 @@ done:
 	return error;
 }
 
+static int create_pipe(int fds[2])
+{
+#ifdef __linux__
+	return pipe2(fds, O_CLOEXEC);
+#else
+	if (pipe(fds) < 0 ||
+	    fcntl(fds[0], F_SETFD, FD_CLOEXEC) < 0 ||
+	    fcntl(fds[1], F_SETFD, FD_CLOEXEC) < 0)
+		return -1;
+
+	return 0;
+#endif
+}
+
+static int redirect_fd(int fd, int target)
+{
+	return fd == target ? fcntl(fd, F_SETFD, 0) : dup2(fd, target);
+}
+
 int git_process_start(git_process *process)
 {
 	int in[2] = { -1, -1 }, out[2] = { -1, -1 },
 	    err[2] = { -1, -1 }, status[2] = { -1, -1 };
-	int fdflags, state, error;
+	int state, error;
 	pid_t pid;
 
 	/* Locate the path (unless we're letting the shell do it for us) */
@@ -363,17 +386,15 @@ int git_process_start(git_process *process)
 		goto on_error;
 
 	/* Set up the pipes to read from/write to the process */
-	if ((process->capture_in && pipe(in) < 0) ||
-	    (process->capture_out && pipe(out) < 0) ||
-	    (process->capture_err && pipe(err) < 0)) {
+	if ((process->capture_in && create_pipe(in) < 0) ||
+	    (process->capture_out && create_pipe(out) < 0) ||
+	    (process->capture_err && create_pipe(err) < 0)) {
 		git_error_set(GIT_ERROR_OS, "could not create pipe");
 		goto on_error;
 	}
 
 	/* Set up a self-pipe for status from the forked process. */
-	if (pipe(status) < 0 ||
-	    (fdflags = fcntl(status[1], F_GETFD)) < 0 ||
-	    fcntl(status[1], F_SETFD, fdflags | FD_CLOEXEC) < 0) {
+	if (create_pipe(status) < 0) {
 		git_error_set(GIT_ERROR_OS, "could not create pipe");
 		goto on_error;
 	}
@@ -396,17 +417,17 @@ int git_process_start(git_process *process)
 
 		if (process->capture_in) {
 			CLOSE_FD(in[1]);
-			dup2(in[0],  STDIN_FILENO);
+			redirect_fd(in[0], STDIN_FILENO);
 		}
 
 		if (process->capture_out) {
 			CLOSE_FD(out[0]);
-			dup2(out[1], STDOUT_FILENO);
+			redirect_fd(out[1], STDOUT_FILENO);
 		}
 
 		if (process->capture_err) {
 			CLOSE_FD(err[0]);
-			dup2(err[1], STDERR_FILENO);
+			redirect_fd(err[1], STDERR_FILENO);
 		}
 
 		if (process->cwd && (error = chdir(process->cwd)) < 0) {
@@ -447,9 +468,11 @@ int git_process_start(git_process *process)
 		}
 
 		/* Try to read the status */
-		process->status = status[0];
-		if ((error = read_status(status[0])) < 0) {
-			waitpid(process->pid, &state, 0);
+		error = read_status(status[0]);
+		CLOSE_FD(status[0]);
+
+		if (error < 0) {
+			while (waitpid(pid, &state, 0) < 0 && errno == EINTR);
 			goto on_error;
 		}
 

@@ -10,8 +10,8 @@ use std::{
 
 use git2::{
     AutotagOption, Branch, Cred, CredentialType, Direction, ErrorCode, FetchOptions, FetchPrune,
-    Oid, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect, RemoteUpdateFlags,
-    Repository,
+    IntoCString, Oid, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
+    RemoteUpdateFlags, Repository,
 };
 use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::{DispatchPhase, Error, PushRejection};
@@ -714,14 +714,23 @@ pub fn fetch_missing_review_commits(
         options.follow_redirects(RemoteRedirect::None);
         options.prune(FetchPrune::Off);
         options.download_tags(AutotagOption::None);
-        let transferred = remote.download(&[source_ref.as_str()], Some(&mut options));
-        let closed = remote.disconnect();
+        let (transferred, closed) =
+            download_and_disconnect(&mut remote, &[source_ref.as_str()], options);
         transferred.map_err(|err| session.error(OP_FETCH, err))?;
         closed.map_err(|err| session.error(OP_FETCH, err))?;
         session.authenticated()?;
         oids
     };
     absent_review_commits(&open_repository(repo_path)?, &oids)
+}
+
+pub(crate) fn download_and_disconnect<S: AsRef<str> + IntoCString + Clone>(
+    remote: &mut Remote<'_>,
+    refspecs: &[S],
+    mut options: FetchOptions<'_>,
+) -> (std::result::Result<(), git2::Error>, std::result::Result<(), git2::Error>) {
+    let downloaded = remote.download(refspecs, Some(&mut options));
+    (downloaded, remote.disconnect())
 }
 
 fn validated_review_commit_oids(
@@ -943,8 +952,7 @@ fn fetch_remote_inner(
         options.follow_redirects(RemoteRedirect::None);
         options.prune(if prune { FetchPrune::On } else { FetchPrune::Off });
         options.download_tags(tag_policy);
-        let transferred = remote.download(&refspecs, Some(&mut options));
-        let closed = remote.disconnect();
+        let (transferred, closed) = download_and_disconnect(&mut remote, &refspecs, options);
         if let Err(err) = transferred {
             if interrupted.get() || cancelled() {
                 session.release()?;

@@ -29,7 +29,7 @@ use crate::GitEnvironmentPolicy;
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
 use crate::remotes::{
     RemoteEndpoint, RemoteSession, SshContext, TransportCheckpointPhase, classify_remote_url,
-    filesystem_remote_path, is_ssh,
+    download_and_disconnect, filesystem_remote_path, is_ssh,
 };
 use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, is_budget_exhausted, with_deadline};
@@ -675,8 +675,8 @@ fn download_missing_recorded_objects(
     fetch.remote_callbacks(session.callbacks(RemoteIntent::Fetch));
     let mut authenticated =
         child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
-    let downloaded = authenticated.download(&SUBMODULE_FETCH_REFS, Some(&mut fetch));
-    let closed = authenticated.disconnect();
+    let (downloaded, closed) =
+        download_and_disconnect(&mut authenticated, &SUBMODULE_FETCH_REFS, fetch);
     downloaded.map_err(|error| match session.error(SUBMODULE_UPDATE_OPERATION, error) {
         Error::Authentication { host, username } if !session.credential_attempted() => {
             Error::MissingCredential { host, username }
@@ -701,11 +701,11 @@ fn download_bound_source(
     callbacks.sideband_progress(move |_| fetch_checkpoint(deadline, checkpoint, &sideband_failure));
     let mut options = FetchOptions::new();
     options.remote_callbacks(callbacks);
-    let outcome = remote.download(&SUBMODULE_FETCH_REFS, Some(&mut options));
+    let (outcome, closed) = download_and_disconnect(remote, &SUBMODULE_FETCH_REFS, options);
     if let Some(error) = failure.take() {
         return Err(error);
     }
-    outcome.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    outcome.and(closed).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
     checkpoint()?;
     if Instant::now() >= deadline {
         return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });

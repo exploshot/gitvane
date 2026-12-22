@@ -1,5 +1,4 @@
 use crate::common;
-use gitvane_cli::commands::repo::settings_key_names;
 use serde_json::{Value, json};
 use shared_types::AppSettings;
 use std::collections::HashSet;
@@ -305,7 +304,7 @@ fn every_settings_key_round_trips_through_get() {
     let path = fixture.path.to_str().expect("repository path");
     let review_order =
         serde_json::to_string(&AppSettings::default().review_order).expect("review order JSON");
-    let keys: Vec<String> = settings_key_names().collect();
+    let keys: Vec<String> = common::cli_settings_keys().collect();
     let mut exercised = HashSet::new();
     for key in keys.iter().map(String::as_str) {
         assert!(exercised.insert(key), "duplicate production setting key: {key}");

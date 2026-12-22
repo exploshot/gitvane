@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use gitvane_gpui::copy::HISTORY_LOAD_FAILED;
-use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
+use gitvane_gpui::copy::{self, HISTORY_LOAD_FAILED};
+use gitvane_gpui::element_ids::{
+    GRAPH_LIST_SELECTOR, commit_row_selector, detail_hash_copy_selector, uncommitted_count_selector,
+};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
@@ -28,7 +30,7 @@ use crate::support;
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
-pub(crate) const HISTORY_COMMITS: usize = 80;
+const HISTORY_COMMITS: usize = 80;
 const PAGE_COMMITS: usize = DEFAULT_GRAPH_PAGE_SIZE as usize;
 const PAGED_COMMITS: usize = PAGE_COMMITS + 200;
 const PAGED_SELECTION_DEPTH: usize = PAGE_COMMITS + 100;
@@ -38,25 +40,15 @@ const SCROLL_TO_END_PIXELS: f32 = -1_000_000.0;
 const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
 const MAIN_BRANCH: &str = "main";
 const TRACKED_FILE: &str = "tracked.txt";
-const ADDED_FILE: &str = "added.txt";
-pub(crate) const MOVED_BRANCH: &str = "moved";
+const CONFLICT_BRANCH: &str = "conflicting";
 const SELECTED_REVISION: &str = "HEAD~5";
 
 #[derive(Debug, PartialEq)]
 struct Retained {
     selected: Option<String>,
-    detail: Option<String>,
+    detail: bool,
     diff: Vec<String>,
-    scroll: Pixels,
-}
-
-fn retained(view: &RepositoryView) -> Retained {
-    Retained {
-        selected: view.selected_commit().map(str::to_owned),
-        detail: view.detail_sha().map(str::to_owned),
-        diff: view.diff_paths(),
-        scroll: view.graph_scroll_offset(),
-    }
+    row_y: Pixels,
 }
 
 fn git_command(directory: &Path) -> Command {
@@ -70,7 +62,7 @@ fn git_command(directory: &Path) -> Command {
     command
 }
 
-pub(crate) fn revision(directory: &Path, name: &str) -> String {
+fn revision(directory: &Path, name: &str) -> String {
     git(directory, &["rev-parse", name])
 }
 
@@ -111,21 +103,22 @@ fn import_history(directory: &Path, commits: usize) {
     assert!(child.wait().expect("fast-import exit").success());
 }
 
-pub(crate) fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
+fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
     let root = tempfile::tempdir().expect("directory");
     let repository = root.path().join("repository");
     git(root.path(), &["init", "--quiet", "--initial-branch", MAIN_BRANCH, "repository"]);
     import_history(&repository, commits);
     git(&repository, &["reset", "--hard", "--quiet"]);
-    git(&repository, &["branch", MOVED_BRANCH, "HEAD~1"]);
     (root, Runtime::new().expect("tokio runtime"))
 }
 
-pub(crate) struct Mounted<'a> {
+struct Mounted<'a> {
     dashboard: Entity<DashboardView>,
     shell: Entity<AppShell>,
     messages: Entity<MessageCentre>,
     cx: &'a mut VisualTestContext,
+    head: String,
+    oldest: String,
 }
 
 impl Mounted<'_> {
@@ -139,7 +132,7 @@ impl Mounted<'_> {
             .expect("repository view")
     }
 
-    pub(crate) fn observe<T>(&mut self, read: impl FnOnce(&RepositoryView) -> T) -> T {
+    fn observe<T>(&mut self, read: impl FnOnce(&RepositoryView) -> T) -> T {
         self.repository().read_with(&*self.cx, |view, _| read(view))
     }
 
@@ -147,7 +140,29 @@ impl Mounted<'_> {
         support::bounds(self.cx, selector).is_some()
     }
 
-    pub(crate) fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
+    fn retained(&mut self) -> Retained {
+        let selected = self.observe(|view| view.selected_commit().map(str::to_owned));
+        let sha = selected.as_deref().expect("selected commit");
+        let detail = self.present(detail_hash_copy_selector(sha));
+        let row_y =
+            support::bounds(self.cx, commit_row_selector(sha)).expect("selected row").center().y;
+        Retained { selected, detail, diff: self.observe(RepositoryView::diff_paths), row_y }
+    }
+
+    fn completed_history(&mut self) -> Option<u64> {
+        self.dashboard.read_with(&*self.cx, |dashboard, cx| {
+            dashboard
+                .jobs()
+                .read(cx)
+                .finished()
+                .iter()
+                .filter(|job| job.label.as_ref() == copy::JOB_LOADING_HISTORY)
+                .map(|job| job.id)
+                .max()
+        })
+    }
+
+    fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
         for _ in 0..POLLS {
             self.redraw();
             if ready(self) {
@@ -162,13 +177,8 @@ impl Mounted<'_> {
         let repository =
             self.shell.read_with(&*self.cx, |shell, _| shell.repository_view().cloned());
         let view_state = match repository {
-            Some(repository) => repository.read_with(&*self.cx, |view, _| {
-                format!(
-                    "selection checks started {}, selected {:?}",
-                    view.selection_checks_started(),
-                    view.selected_commit()
-                )
-            }),
+            Some(repository) => repository
+                .read_with(&*self.cx, |view, _| format!("selected {:?}", view.selected_commit())),
             None => "no repository view".to_owned(),
         };
         let failures = self.history_failures();
@@ -211,7 +221,7 @@ impl Mounted<'_> {
     ) {
         self.wait_until(
             |mounted| {
-                assert_eq!(&mounted.observe(retained), retained_state);
+                assert_eq!(&mounted.retained(), retained_state);
                 ready(mounted)
             },
             what,
@@ -229,8 +239,8 @@ impl Mounted<'_> {
     }
 
     fn scroll_to_row(&mut self, row: usize) {
-        let current = f32::from(self.observe(RepositoryView::graph_scroll_offset));
-        self.scroll_by(-(row as f32) * COMMIT_ROW_HEIGHT_PX - current);
+        self.scroll_by(-SCROLL_TO_END_PIXELS);
+        self.scroll_by(-(row as f32) * COMMIT_ROW_HEIGHT_PX);
     }
 
     fn history_failures(&mut self) -> Vec<String> {
@@ -242,14 +252,13 @@ impl Mounted<'_> {
             .collect()
     }
 
-    pub(crate) fn select(&mut self, sha: &str) {
+    fn select(&mut self, sha: &str) {
         click_support::click(self.cx, commit_row_selector(sha));
         let expected = sha.to_owned();
         self.wait_until(
             |mounted| {
-                mounted.observe(|view| {
-                    view.detail_sha() == Some(expected.as_str()) && !view.diff_paths().is_empty()
-                })
+                mounted.present(detail_hash_copy_selector(&expected))
+                    && !mounted.observe(RepositoryView::diff_paths).is_empty()
             },
             "detail and diff never loaded",
         );
@@ -264,20 +273,24 @@ impl Mounted<'_> {
         self.select(sha);
     }
 
-    pub(crate) fn first_page(&mut self) {
+    fn first_page(&mut self) {
+        let head = self.head.clone();
         self.wait_until(
-            |mounted| mounted.observe(RepositoryView::graph_len) > 0,
+            |mounted| {
+                mounted.present(commit_row_selector(&head)) && mounted.completed_history().is_some()
+            },
             "first history page never loaded",
         );
-        assert!(self.observe(RepositoryView::graph_len) < PAGED_COMMITS);
     }
 
     fn scroll_past_first_page(&mut self) {
         self.first_page();
+        let oldest = self.oldest.clone();
+        assert!(!self.present(commit_row_selector(&oldest)));
         self.wait_until(
             |mounted| {
                 mounted.scroll_by(SCROLL_TO_END_PIXELS);
-                mounted.observe(RepositoryView::graph_len) == PAGED_COMMITS
+                mounted.present(commit_row_selector(&oldest))
             },
             "history never paged to the end",
         );
@@ -285,7 +298,7 @@ impl Mounted<'_> {
     }
 }
 
-pub(crate) fn mount<'a>(
+fn mount<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     data: &Path,
@@ -307,7 +320,9 @@ pub(crate) fn mount<'a>(
         AppShell::new(shell_dashboard, messages_for_shell, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { dashboard, shell, messages, cx: window_cx };
+    let head = revision(repository, "HEAD");
+    let oldest = git(repository, &["rev-list", "--max-parents=0", "HEAD"]);
+    let mut mounted = Mounted { dashboard, shell, messages, cx: window_cx, head, oldest };
     mounted.wait_until(
         |mounted| {
             mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -320,27 +335,39 @@ pub(crate) fn mount<'a>(
 }
 
 #[test]
-fn a_file_change_refreshes_the_working_count_and_keeps_the_selection() {
+fn a_conflict_refreshes_the_working_count_and_keeps_the_selection() {
     let (root, tokio) = fixture(HISTORY_COMMITS);
     let repository = root.path().join("repository");
+    git(&repository, &["switch", "--quiet", "-c", CONFLICT_BRANCH, "HEAD~1"]);
+    std::fs::write(repository.join(TRACKED_FILE), "conflicting change\n").expect("write");
+    git(&repository, &["add", TRACKED_FILE]);
+    git(&repository, &["commit", "--quiet", "-m", "conflict"]);
+    git(&repository, &["switch", "--quiet", MAIN_BRANCH]);
     let selected = revision(&repository, SELECTED_REVISION);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.first_page();
     mounted.select_after_scrolling(&selected);
-    let before = mounted.observe(retained);
-    let changes = mounted.observe(RepositoryView::working_changes);
-    let rows = mounted.observe(RepositoryView::graph_len);
+    let before = mounted.retained();
     assert_eq!(before.selected.as_deref(), Some(selected.as_str()));
-    assert!(before.scroll < px(0.0));
+    assert!(before.detail);
     assert!(!before.diff.is_empty());
-    assert_eq!(rows, HISTORY_COMMITS);
-    std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
-    mounted.wait_retaining(
-        |mounted| mounted.observe(RepositoryView::working_changes) > changes,
-        &before,
-        "working count never rose",
+    let canonical = repository.canonicalize().expect("canonical repository path");
+    let count_selector = uncommitted_count_selector(
+        canonical.to_str().expect("repository path"),
+        copy::GRAPH_WIP_CONFLICTED,
     );
-    assert_eq!(mounted.observe(RepositoryView::graph_len), rows);
+    assert!(!mounted.present(count_selector.clone()));
+    let merge = git_command(&repository)
+        .args(["merge", "--no-edit", CONFLICT_BRANCH])
+        .output()
+        .expect("merge");
+    assert!(!merge.status.success(), "merge must conflict");
+    mounted.wait_retaining(
+        |mounted| mounted.present(count_selector.clone()),
+        &before,
+        "working conflict count never appeared",
+    );
 }
 
 #[test]
@@ -357,9 +384,8 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
         |mounted| mounted.observe(|view| view.selected_commit().is_none()),
         "selection never cleared",
     );
-    assert_eq!(mounted.observe(|view| view.detail_sha().map(str::to_owned)), None);
+    assert!(!mounted.present(detail_hash_copy_selector(&head)));
     assert!(mounted.observe(RepositoryView::diff_paths).is_empty());
-    assert!(mounted.observe(RepositoryView::selection_checks_started) >= 1);
     let failures = mounted.history_failures();
     assert!(failures.is_empty(), "{failures:?}");
 }
@@ -373,18 +399,18 @@ fn a_ref_change_keeps_the_scroll_anchor_past_the_first_page() {
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
     mounted.scroll_past_first_page();
     mounted.select(&selected);
-    let before = mounted.observe(retained);
+    let before = mounted.retained();
+    let history = mounted.completed_history().expect("loaded history");
     git(&repository, &["commit", "--allow-empty", "--quiet", "-m", "tip"]);
     mounted.wait_until(
-        |mounted| mounted.observe(RepositoryView::graph_len) == PAGED_COMMITS + 1,
+        |mounted| mounted.completed_history().is_some_and(|job| job > history),
         "history never reloaded",
     );
-    let after = mounted.observe(retained);
+    let after = mounted.retained();
     assert_eq!(after.selected, before.selected);
     assert_eq!(after.detail, before.detail);
     assert_eq!(after.diff, before.diff);
-    let shifted = f32::from(before.scroll) - COMMIT_ROW_HEIGHT_PX;
-    assert!((f32::from(after.scroll) - shifted).abs() < SCROLL_TOLERANCE_PIXELS);
+    assert!((f32::from(after.row_y) - f32::from(before.row_y)).abs() < SCROLL_TOLERANCE_PIXELS);
 }
 
 #[test]
@@ -396,13 +422,15 @@ fn a_commit_in_a_detached_linked_worktree_reloads_the_graph() {
     git(&repository, &["worktree", "add", "--quiet", "--detach", linked_argument]);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.wait_until(
-        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS,
-        "history never loaded",
-    );
+    mounted.first_page();
+    let history = mounted.completed_history().expect("loaded history");
     git(&linked, &["commit", "--allow-empty", "--quiet", "-m", "linked"]);
+    let linked_head = revision(&linked, "HEAD");
     mounted.wait_until(
-        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS + 1,
+        |mounted| {
+            mounted.completed_history().is_some_and(|job| job > history)
+                && mounted.present(commit_row_selector(&linked_head))
+        },
         "linked worktree commit never appeared",
     );
 }

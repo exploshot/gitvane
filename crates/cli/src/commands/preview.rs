@@ -20,10 +20,7 @@ use shared_types::preview::{
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::preview::{
-    PreviewGuestLauncher, PreviewService, SystemPreviewClock, active_preview_session_count,
-    cleanup_pending,
-};
+use workspace_runtime::preview::{PreviewService, active_preview_session_count, cleanup_pending};
 use workspace_runtime::preview_adapter::PreviewAdapterState;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
 use workspace_runtime::repository_scope::{
@@ -103,17 +100,6 @@ struct LiveComparison {
     pull_request_id: String,
     comparison: PreviewComparison,
     sessions: Vec<OwnedComparisonSession>,
-}
-
-pub struct ForegroundCompareOptions<'a> {
-    pub capacity: usize,
-    pub data_directory: Option<&'a Path>,
-    pub guest: Option<InjectedPreviewGuest>,
-}
-
-pub struct InjectedPreviewGuest {
-    pub launcher: Arc<dyn PreviewGuestLauncher>,
-    pub layers: Arc<dyn PreviewGuestLayers>,
 }
 
 fn guest_layers(
@@ -1324,16 +1310,9 @@ pub async fn run_compare(
     pull_request_id: &str,
     side: ComparisonSide,
 ) -> Result<Output, Failure> {
-    let (output, _) = prepare_comparison(
-        global,
-        pull_request_id,
-        side,
-        false,
-        comparison_session_capacity()?,
-        None,
-        None,
-    )
-    .await?;
+    let (output, _) =
+        prepare_comparison(global, pull_request_id, side, false, comparison_session_capacity()?)
+            .await?;
     Ok(output)
 }
 
@@ -1341,44 +1320,17 @@ pub async fn run_foreground_compare(
     global: &GlobalArgs,
     pull_request_id: &str,
     side: ComparisonSide,
-    emit: impl FnMut(Output) -> Result<(), Failure>,
-) -> Result<u8, Failure> {
-    run_foreground_compare_with_capacity(
-        global,
-        pull_request_id,
-        side,
-        ForegroundCompareOptions {
-            capacity: comparison_session_capacity()?,
-            data_directory: None,
-            guest: None,
-        },
-        preview_signals,
-        emit,
-    )
-    .await
-}
-
-pub async fn run_foreground_compare_with_capacity(
-    global: &GlobalArgs,
-    pull_request_id: &str,
-    side: ComparisonSide,
-    options: ForegroundCompareOptions<'_>,
-    setup_signals: impl FnOnce() -> Result<
-        (tokio::signal::unix::Signal, tokio::signal::unix::Signal),
-        Error,
-    >,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
-    let ForegroundCompareOptions { capacity, data_directory, guest } = options;
     let (output, live) =
-        prepare_comparison(global, pull_request_id, side, true, capacity, data_directory, guest)
+        prepare_comparison(global, pull_request_id, side, true, comparison_session_capacity()?)
             .await?;
     let code = output.exit_code();
     emit(output)?;
     let Some(mut live) = live else {
         return Ok(code);
     };
-    let (mut interrupt, mut terminate) = setup_signals()?;
+    let (mut interrupt, mut terminate) = preview_signals()?;
     let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
     loop {
         let stop_requested = tokio::select! {
@@ -1473,8 +1425,6 @@ async fn prepare_comparison(
     side: ComparisonSide,
     launch: bool,
     capacity: usize,
-    data_directory: Option<&Path>,
-    guest: Option<InjectedPreviewGuest>,
 ) -> Result<(Output, Option<LiveComparison>), Failure> {
     let Some((repository_path, common)) = repository_location(global) else {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
@@ -1486,10 +1436,7 @@ async fn prepare_comparison(
     {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
     }
-    let directory = match data_directory {
-        Some(directory) => directory.to_path_buf(),
-        None => crate::data_dir::app_data_dir()?,
-    };
+    let directory = crate::data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let peer = PreviewService::peer(Arc::clone(&store));
     let identities = match peer.resolve_comparison(&common, pull_request_id).await {
@@ -1526,20 +1473,12 @@ async fn prepare_comparison(
     let mut live = if launch && available_slots > 0 {
         let resource_dir = resource_dir();
         let service = Arc::new(
-            match guest {
-                Some(injected) => PreviewService::with_launcher_and_clock(
-                    Arc::clone(&store),
-                    injected.launcher,
-                    Arc::new(SystemPreviewClock),
-                    injected.layers,
-                ),
-                None => PreviewService::from_resources(
-                    Arc::clone(&store),
-                    &directory,
-                    resource_dir.as_deref(),
-                    guest_layers(&store, &directory)?,
-                ),
-            }
+            PreviewService::from_resources(
+                Arc::clone(&store),
+                &directory,
+                resource_dir.as_deref(),
+                guest_layers(&store, &directory)?,
+            )
             .with_repository_scope(scoped_repository(&repository_path)?),
         );
         let guard_service = Arc::clone(&service);

@@ -392,10 +392,6 @@ impl MessageCentre {
         self.next_id
     }
 
-    pub fn toast_summaries(&self) -> Vec<SharedString> {
-        self.toasts.iter().map(|toast| toast.summary.clone()).collect()
-    }
-
     fn show(&mut self, mut toast: Toast, cx: &mut Context<Self>) {
         if let Some(position) = self.toasts.iter().position(|shown| shown.repeats(&toast)) {
             let repeated = self.toasts.remove(position);

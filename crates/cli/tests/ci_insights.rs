@@ -1,13 +1,10 @@
+#[path = "../../gitvane-core/tests/provider_service_support/mod.rs"]
+mod provider_service_support;
+
 use gitvane_cli::GlobalArgs;
 use gitvane_cli::commands::{Command, insights::InsightsCommand};
 use gitvane_cli::reply::EXIT_INVALID_INPUT;
-use gitvane_core::provider_adapter::Adapter;
-use gitvane_core::provider_service::{Connection, ProviderService};
-use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
-use providers::contract::identity::{AccountId, AccountScope, Deployment, ProviderInstance};
-use providers::github::GithubAdapter;
-use providers::transport::origin::InstanceOrigin;
-use providers::transport::{ApiClient, HttpTransport, ResponseFuture, SpendCaller};
+use providers::transport::{HttpTransport, ResponseFuture, SpendCaller};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use reqwest::Request;
 use shared_errors::{Error, Result};
@@ -241,33 +238,13 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
         trusted_root_pem: None,
         oauth: None,
     };
-    store::put_provider_profile(&sql, &profile).expect("profile stored");
-    let api = InstanceOrigin::parse(&profile.account.api_origin).expect("API origin");
-    let web = InstanceOrigin::parse(&profile.account.web_origin).expect("web origin");
-    let instance = ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api.clone(), web);
-    let scope =
-        AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("account name"));
-    let credential = BoundCredential::new(
-        scope,
-        api,
-        AuthScheme::default_for(ProviderKind::GitHub),
-        ApiToken::new("fixture-token").expect("token"),
+    let service = provider_service_support::restored(
+        Arc::clone(&sql),
+        &profile,
+        Arc::new(NoHttp),
+        SpendCaller::Cli,
     )
-    .expect("credential");
-    let adapter = Adapter::GitHub(Box::new(
-        GithubAdapter::new(
-            ApiClient::new(credential, Arc::new(NoHttp), SpendCaller::Cli).expect("API client"),
-        )
-        .expect("adapter"),
-    ));
-    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::Cli)
-        .expect("service");
-    service
-        .install_test_connection(
-            Arc::new(Connection::new(profile.account.clone(), adapter, true)),
-            account_id,
-        )
-        .await;
+    .await;
     let remotes =
         vec![RemoteEntry { name: "origin".to_owned(), sanitized_url: REMOTE_URL.to_owned() }];
     assert_eq!(remotes.len(), 1);

@@ -666,7 +666,7 @@ async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Out
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);
     }
-    run_with_services_mode(command, local, store, &services, json).await
+    run_with_services(command, local, store, &services, json).await
 }
 
 fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
@@ -958,15 +958,6 @@ pub async fn cancel_headless_queued(
 }
 
 pub async fn run_with_services(
-    command: RunCommand,
-    local: &Local,
-    store: Arc<SqlStore>,
-    services: &RunServices,
-) -> Result<Output, Failure> {
-    run_with_services_mode(command, local, store, services, false).await
-}
-
-async fn run_with_services_mode(
     command: RunCommand,
     local: &Local,
     store: Arc<SqlStore>,

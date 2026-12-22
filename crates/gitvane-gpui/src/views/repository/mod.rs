@@ -1304,10 +1304,6 @@ impl RepositoryView {
         self.loads.in_flight() || self.graph.in_flight()
     }
 
-    pub fn history_settled(&self) -> bool {
-        !self.history_settling() && !self.graph.reload_pending()
-    }
-
     fn verify_selection(&mut self, cx: &mut Context<Self>) {
         self.cancel_flight(LoadKind::SelectionCheck, cx);
         self.selection_checks.defer();
@@ -5334,32 +5330,8 @@ impl RepositoryView {
         self.subview
     }
 
-    pub fn stack_model(&self) -> &StackModel {
-        &self.stack
-    }
-
-    pub fn detail_sha(&self) -> Option<&str> {
-        self.detail.header().map(|header| header.sha.as_str())
-    }
-
     pub fn diff_paths(&self) -> Vec<String> {
         self.diff.new_paths()
-    }
-
-    pub fn graph_scroll_offset(&self) -> gpui::Pixels {
-        self.graph_scroll.offset().y
-    }
-
-    pub fn selection_checks_started(&self) -> u64 {
-        self.selection_checks.started()
-    }
-
-    pub fn graph_len(&self) -> usize {
-        self.graph.len()
-    }
-
-    pub fn working_changes(&self) -> Option<usize> {
-        self.working.change_counts().map(ChangeCounts::total)
     }
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {

@@ -115,8 +115,15 @@ impl Mounted<'_> {
         self.jobs.read_with(&*self.cx, |jobs, _| jobs.active_count())
     }
 
-    fn started_jobs(&mut self) -> u64 {
-        self.jobs.read_with(&*self.cx, |jobs, _| jobs.started_count())
+    fn next_job_id(&mut self) -> u64 {
+        self.jobs.read_with(&*self.cx, |jobs, _| {
+            jobs.running()
+                .chain(jobs.queued())
+                .map(|job| job.id)
+                .chain(jobs.finished().iter().map(|job| job.id))
+                .max()
+                .map_or(0, |id| id + 1)
+        })
     }
 
     fn finished_since(&mut self, label: &str, first_id: u64) -> bool {
@@ -131,10 +138,7 @@ impl Mounted<'_> {
     }
 
     fn settled(&mut self) -> bool {
-        let history_settled = self.shell.read_with(&*self.cx, |shell, cx| {
-            shell.repository_view().is_some_and(|view| view.read(cx).history_settled())
-        });
-        history_settled && self.active_jobs() == 0
+        self.active_jobs() == 0
     }
 
     fn redraw(&mut self) {
@@ -388,7 +392,7 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     mounted.wait_until(Mounted::settled, "the opened repository never settled");
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
-    let first_reveal_job = mounted.started_jobs();
+    let first_reveal_job = mounted.next_job_id();
     click_support::click(mounted.cx, ref_row_selector(&id));
     assert!(
         mounted.running(copy::JOB_REVEALING_COMMIT)

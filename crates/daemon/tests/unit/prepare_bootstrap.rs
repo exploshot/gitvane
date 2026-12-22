@@ -114,17 +114,56 @@ fn journal_partial_attempt_cleanup_preserves_unrecorded_sibling() {
 
 #[test]
 fn journal_removes_created_directory_when_open_fails() {
+    const CHILD_ROOT: &str = "GITVANE_BOOTSTRAP_OPEN_FAILURE_CHILD_ROOT";
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        let root = std::path::PathBuf::from(root);
+        let parent = base_directory(&root.join("runtime"), true).unwrap();
+        let path = root.join("runtime/attempt");
+        let mut journal = Journal::default();
+        let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+        const DESCRIPTOR_LIMIT: u64 = 128;
+        rustix::process::setrlimit(
+            rustix::process::Resource::Nofile,
+            rustix::process::Rlimit { current: Some(DESCRIPTOR_LIMIT), maximum: limit.maximum },
+        )
+        .unwrap();
+        let mut descriptors = Vec::new();
+        loop {
+            match File::open("/dev/null") {
+                Ok(file) => descriptors.push(file),
+                Err(error) => {
+                    assert_eq!(error.raw_os_error(), Some(libc::EMFILE));
+                    break;
+                }
+            }
+        }
+        assert!(!descriptors.is_empty());
+        drop(descriptors.pop().unwrap());
+        let error = journal.directory(&parent, "attempt").unwrap_err();
+        rustix::process::setrlimit(rustix::process::Resource::Nofile, limit).unwrap();
+        drop(descriptors);
+        assert!(matches!(
+            &error,
+            Error::Io { operation: "open_private_directory", source }
+                if source.raw_os_error() == Some(libc::EMFILE)
+        ));
+        assert!(path.is_dir());
+        assert!(matches!(
+            journal.failure(error),
+            Error::Io { operation: "open_private_directory", .. }
+        ));
+        assert!(!path.exists());
+        return;
+    }
     let fixture = Fixture::new();
-    let parent = base_directory(&fixture.root.join("runtime"), true).unwrap();
-    let path = fixture.root.join("runtime/attempt");
-    let mut journal = Journal::default();
-    let error = journal
-        .directory_with(&parent, "attempt", |_, _| {
-            Err(io_kind("injected_open", std::io::ErrorKind::Other))
-        })
-        .unwrap_err();
-    assert!(matches!(&error, Error::Io { operation: "injected_open", .. }));
-    assert!(path.is_dir());
-    assert!(matches!(journal.failure(error), Error::Io { operation: "injected_open", .. }));
-    assert!(!path.exists());
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "prepare_bootstrap::linux::tests::journal_removes_created_directory_when_open_fails",
+        ])
+        .env(CHILD_ROOT, &fixture.root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
 }

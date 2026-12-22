@@ -81,8 +81,6 @@ mod multiplan_scene;
 #[path = "../../../cli/tests/network_startup.rs"]
 mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
-#[path = "../open_dispatch_once.rs"]
-mod open_dispatch_once;
 #[path = "../operations.rs"]
 mod operations;
 #[path = "../provider_card.rs"]

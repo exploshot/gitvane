@@ -168,7 +168,7 @@ async fn run_fixture() -> RunFixture {
 }
 
 async fn run_command(fixture: &RunFixture, command: RunCommand) -> gitvane_cli::Output {
-    run_with_services(command, &fixture.local, Arc::clone(&fixture.store), &fixture.services)
+    run_with_services(command, &fixture.local, Arc::clone(&fixture.store), &fixture.services, false)
         .await
         .unwrap()
 }
@@ -504,6 +504,7 @@ async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {
         &fixture.local,
         Arc::clone(&fixture.store),
         &fixture.services,
+        false,
     )
     .await
     .unwrap_err();
@@ -513,6 +514,7 @@ async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {
         &fixture.local,
         Arc::clone(&fixture.store),
         &fixture.services,
+        false,
     )
     .await
     .unwrap_err();
@@ -612,6 +614,7 @@ async fn assert_injected_run_artifact(fixture: &RunFixture, run: &AgentRun) {
         &fixture.local,
         Arc::clone(&fixture.store),
         &fixture.services,
+        false,
     )
     .await
     .unwrap_err();
@@ -626,6 +629,7 @@ async fn assert_injected_run_artifact(fixture: &RunFixture, run: &AgentRun) {
         &fixture.local,
         Arc::clone(&fixture.store),
         &fixture.services,
+        false,
     )
     .await
     .unwrap_err();
@@ -645,6 +649,7 @@ async fn assert_injected_run_controls(fixture: &RunFixture, run: &AgentRun) {
         &fixture.local,
         Arc::clone(&fixture.store),
         &fixture.services,
+        false,
     )
     .await
     .unwrap_err();
@@ -725,6 +730,7 @@ async fn run_scoped_commands_refuse_another_repository_before_read_or_control() 
             &fixture.local,
             Arc::clone(&fixture.store),
             &fixture.services,
+            false,
         )
         .await
         .unwrap_err();

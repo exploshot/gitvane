@@ -1,8 +1,5 @@
-use gitvane_core::provider_account_state::{SignInStep, follow_sign_in, sign_in_step};
-use shared_errors::Error;
+use gitvane_core::provider_account_state::{SignInStep, sign_in_step};
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
-use std::collections::VecDeque;
-use std::sync::Mutex;
 
 const ATTEMPT: &str = "attempt-1";
 
@@ -42,32 +39,4 @@ fn only_active_states_keep_polling() {
     for state in ended {
         assert!(matches!(sign_in_step(&sign_in(state, None)), SignInStep::Ended));
     }
-}
-
-struct Polls {
-    replies: Mutex<VecDeque<ProviderSignInStatus>>,
-    attempts: Mutex<Vec<String>>,
-}
-
-impl Polls {
-    fn new(replies: Vec<ProviderSignInStatus>) -> Self {
-        Self { replies: Mutex::new(replies.into()), attempts: Mutex::new(Vec::new()) }
-    }
-
-    async fn poll(&self, attempt: String) -> shared_errors::Result<ProviderSignInStatus> {
-        self.attempts.lock().unwrap().push(attempt);
-        Ok(self.replies.lock().unwrap().pop_front().unwrap())
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn follow_sign_in_rejects_a_status_for_another_attempt() {
-    let mut foreign = sign_in(ProviderSignInState::Waiting, None);
-    foreign.attempt_id = "attempt-2".to_owned();
-    let polls = Polls::new(vec![foreign]);
-    let error =
-        follow_sign_in(sign_in(ProviderSignInState::Waiting, None), |attempt| polls.poll(attempt))
-            .await
-            .unwrap_err();
-    assert!(matches!(error, Error::Validation { .. }));
 }

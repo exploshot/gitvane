@@ -11,6 +11,7 @@ use gitvane_core::remote_reopen::{
     RemoteSession, RemoteSessionConnector, SessionFuture, SessionRemoteReopener,
 };
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::managed_row_selector;
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
@@ -41,7 +42,12 @@ const REJECTED_ACCOUNT: &str = "not a valid account id";
 const ORIGIN: &str = "origin";
 const MAIN: &str = "main";
 const REPOSITORY_INFO_ROWS: usize = 3;
-const PUSH_OUTCOME_ROWS: usize = 4;
+const PUSH_OUTCOME_IDS: [&str; 4] = [
+    "engine-update-pushed",
+    "engine-update-local",
+    "engine-update-advertised",
+    "engine-update-remote-oid",
+];
 const FETCH_AND_PUSH: usize = 2;
 const GIT_IDENTITY: [&str; 4] =
     ["-c", "user.name=settings-test", "-c", "user.email=settings-test@example.test"];
@@ -321,10 +327,6 @@ fn assert_push_unavailable(row: &ManagedRow) {
     assert_eq!(reasons, [None, Some(copy::COMMAND_NO_BRANCH_PUSH)]);
 }
 
-fn outcome_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<ManagedRow> {
-    fixture.view.read_with(cx, |view, _| view.engine_outcome().to_vec())
-}
-
 #[test]
 fn engine_rows_disable_push_on_a_detached_head() {
     let remotes = vec![RemoteEntry {
@@ -368,8 +370,13 @@ fn push_runs_through_the_runtime_and_reports_the_outcome(cx: &mut TestAppContext
     fixture.view.update(window_cx, |view, cx| {
         view.run_managed(ManagedCommand::Push(ORIGIN.to_owned()), cx)
     });
-    assert!(settle(window_cx, |cx| !outcome_rows(&fixture, cx).is_empty()));
-    assert_eq!(outcome_rows(&fixture, window_cx).len(), PUSH_OUTCOME_ROWS);
+    assert!(settle(window_cx, |cx| {
+        crate::support::draw(cx);
+        !summaries(&fixture, cx).is_empty()
+            && PUSH_OUTCOME_IDS
+                .iter()
+                .all(|id| crate::support::bounds(cx, managed_row_selector(id)).is_some())
+    }));
     assert_eq!(
         git(&repositories.bare, &["rev-parse", MAIN]),
         git(&repositories.work, &["rev-parse", MAIN])

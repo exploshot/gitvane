@@ -3,7 +3,6 @@
 use crate::common;
 use agents::{LeaseService, SystemLeaseClock};
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::commands::repo::settings_key_names;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
@@ -131,7 +130,7 @@ pub(crate) async fn call(fixture: &Fixture, daemon: bool, args: &[&str]) -> Valu
 async fn daemon_and_remote_settings_round_trip_every_repository_key() {
     let fixture = fixture().await;
     let keys: Vec<String> =
-        settings_key_names().filter(|key| key.starts_with("repository.")).collect();
+        common::cli_settings_keys().filter(|key| key.starts_with("repository.")).collect();
     assert!(keys.len() >= MIN_REPOSITORY_KEYS, "repository key population: {}", keys.len());
     let common =
         git_engine::repository_metadata(fixture.repository.path.to_str().expect("repository path"))

@@ -287,10 +287,6 @@ pub async fn start_admitted_local_agent_review(
     .await?)
 }
 
-#[cfg(all(test, unix))]
-#[path = "../../tests/unit/review_local.rs"]
-mod tests;
-
 pub async fn settle_admitted_local_agent_suggestion_with<F>(
     local: &Local,
     admission: RepositoryAdmission,

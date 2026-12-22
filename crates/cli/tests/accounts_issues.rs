@@ -109,6 +109,86 @@ impl HttpTransport for CodeExchangeFixture {
 }
 
 #[cfg(unix)]
+struct DeviceTransport {
+    endpoint: reqwest::Url,
+    client: reqwest::Client,
+}
+
+#[cfg(unix)]
+impl HttpTransport for DeviceTransport {
+    fn send(&self, mut request: Request) -> ResponseFuture<'_> {
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(request.url().as_str(), providers::oauth::config::GITHUB_DEVICE_CODE_URL);
+        *request.url_mut() = self.endpoint.clone();
+        Box::pin(async move {
+            let response = self.client.execute(request).await.unwrap();
+            Ok(HttpResponse {
+                status: response.status(),
+                headers: response.headers().clone(),
+                body: response.bytes().await.unwrap().to_vec(),
+            })
+        })
+    }
+}
+
+#[cfg(unix)]
+struct DeviceBrowser {
+    command: std::path::PathBuf,
+    path: std::ffi::OsString,
+    log: std::path::PathBuf,
+    release: std::path::PathBuf,
+    ack: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl BrowserOpener for DeviceBrowser {
+    fn open(&self, url: &str) -> shared_errors::Result<providers::oauth::attempt::BrowserExit> {
+        let failed = || shared_errors::Error::Ipc {
+            detail: providers::oauth::attempt::MESSAGE_BROWSER.to_owned(),
+        };
+        let mut child = tokio::process::Command::new(&self.command)
+            .arg(url)
+            .env("PATH", &self.path)
+            .env("GITVANE_BROWSER_LOG", &self.log)
+            .env("GITVANE_BROWSER_RELEASE", &self.release)
+            .env("GITVANE_BROWSER_ACK", &self.ack)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| failed())?;
+        Ok(Box::pin(async move {
+            let status = child.wait().await.map_err(|_| failed())?;
+            if status.success() { Ok(()) } else { Err(failed()) }
+        }))
+    }
+}
+
+#[cfg(unix)]
+fn device_session(
+    directory: &std::path::Path,
+    endpoint: &str,
+    browser: Arc<dyn BrowserOpener>,
+) -> tokio::task::JoinHandle<()> {
+    let listener =
+        tokio::net::UnixListener::bind(directory.join(gitvane_core::oauth::SESSION_SOCKET_NAME))
+            .unwrap();
+    let registry = gitvane_core::oauth::sign_in_registry_with_transport(
+        Arc::new(DeviceTransport {
+            endpoint: reqwest::Url::parse(endpoint).unwrap(),
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+        }),
+        browser,
+        Arc::new(ConnectedSink),
+    );
+    tokio::spawn(serve_code_fixture(listener, registry))
+}
+
+#[cfg(unix)]
 struct CodeBrowser {
     urls: Arc<Mutex<Vec<String>>>,
 }
@@ -544,8 +624,8 @@ async fn oauth_gitlab_authorized_callback_exchanges_code_and_connects() {
 }
 
 #[cfg(unix)]
-#[test]
-fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() {
     let temp = tempfile::tempdir().unwrap();
     let (path, browser_log) = oauth_browser(&temp);
     let release_path = temp.path().join("browser-release");
@@ -586,10 +666,20 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
             }
         }
     });
+    let service = device_session(
+        temp.path(),
+        &endpoint,
+        Arc::new(DeviceBrowser {
+            command: temp.path().join("bin").join("xdg-open"),
+            path: path.clone(),
+            log: browser_log.clone(),
+            release: release_path.clone(),
+            ack: ack_path.clone(),
+        }),
+    );
     let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
         .env("GITVANE_DATA_DIR", temp.path())
-        .env("GITVANE_OAUTH_DEVICE_ENDPOINT", endpoint)
         .env("GITVANE_BROWSER_LOG", &browser_log)
         .env("GITVANE_BROWSER_RELEASE", &release_path)
         .env("GITVANE_BROWSER_ACK", &ack_path)
@@ -702,10 +792,12 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
     assert_eq!(verify.status.code(), Some(2));
     let refusal: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
     common::assert_failure(&refusal, "validation", "invalid_input");
+    service.abort();
 }
 
-#[test]
-fn oauth_begin_refuses_an_untrusted_verification_origin() {
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_begin_refuses_an_untrusted_verification_origin() {
     let temp = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/device", listener.local_addr().unwrap());
@@ -738,10 +830,12 @@ fn oauth_begin_refuses_an_untrusted_verification_origin() {
         );
         stream.write_all(response.as_bytes()).unwrap();
     });
+    let urls = Arc::new(Mutex::new(Vec::new()));
+    let service =
+        device_session(temp.path(), &endpoint, Arc::new(CodeBrowser { urls: Arc::clone(&urls) }));
     let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
         .env("GITVANE_DATA_DIR", temp.path())
-        .env("GITVANE_OAUTH_DEVICE_ENDPOINT", endpoint)
         .output()
         .unwrap();
     server.join().unwrap();
@@ -752,6 +846,8 @@ fn oauth_begin_refuses_an_untrusted_verification_origin() {
     assert!(reply["result"]["userCode"].is_null());
     assert!(!String::from_utf8_lossy(&begin.stdout).contains("untrusted-device-secret"));
     assert!(!String::from_utf8_lossy(&begin.stdout).contains("attacker.invalid"));
+    assert!(urls.lock().unwrap().is_empty());
+    service.abort();
 }
 
 #[test]

@@ -7,13 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use providers_remote::SshStderrTail;
-pub use providers_remote::{TAIL_TEXT_BYTES, loss_tail};
 use serde::Serialize;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
-use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};
+use shared_types::remote_connect::RemoteLossCause;
 
-pub const SSH_FAILURE_EXIT_CODE: i32 = 255;
 pub const LOG_DIRECTORY_NAME: &str = "logs";
 pub const LOG_FILE_NAME: &str = "remote-connection-loss.log";
 pub const DEFAULT_ROTATION: RotationPolicy =
@@ -32,41 +29,6 @@ const ROTATE_FILE: &str = "rotate_remote_loss_log";
 const ENCODE_RECORD: &str = "encode_remote_loss_record";
 const READ_CLOCK: &str = "read_remote_loss_clock";
 const RECORD_EXCEEDS_FILE: &str = "remote loss record exceeds the log file limit";
-
-#[derive(Clone, Debug)]
-pub struct ProcessEvidence {
-    pub exited: bool,
-    pub exit_code: Option<i32>,
-    pub stderr: SshStderrTail,
-}
-
-#[derive(Clone, Debug)]
-pub struct RemoteLossEvidence {
-    pub tunnel: ProcessEvidence,
-    pub launcher: ProcessEvidence,
-    pub client_limit: Option<RemoteLossLimit>,
-}
-
-pub fn classify_loss(evidence: &RemoteLossEvidence) -> RemoteLossCause {
-    let (side, exit_code) = if evidence.tunnel.exited {
-        (RemoteLossSide::TunnelSsh, evidence.tunnel.exit_code)
-    } else if evidence.launcher.exited {
-        let side = match evidence.launcher.exit_code {
-            Some(SSH_FAILURE_EXIT_CODE) => RemoteLossSide::LauncherSsh,
-            _ => RemoteLossSide::Daemon,
-        };
-        (side, evidence.launcher.exit_code)
-    } else {
-        (RemoteLossSide::WebSocket, None)
-    };
-    RemoteLossCause {
-        side,
-        limit: evidence.client_limit,
-        exit_code,
-        tunnel_stderr: loss_tail(&evidence.tunnel.stderr),
-        launcher_stderr: loss_tail(&evidence.launcher.stderr),
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct RotationPolicy {

@@ -1712,27 +1712,6 @@ fn failure_to_error(failure: Failure) -> Error {
     }
 }
 
-pub async fn resolve_review_tab_repository(
-    sql: &Arc<store::SqlStore>,
-    identity: &gitvane_core::review_drafts::ConnectedAccountIdentity,
-    connection_id: &str,
-    remote_id: &str,
-    selected: Option<&Path>,
-) -> Result<Output, Failure> {
-    let selected = selected
-        .map(|path| -> Result<SelectedRepository, Failure> {
-            Ok(SelectedRepository {
-                path: path.to_path_buf(),
-                common: git_engine::repository_identity(path.to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
-                })?)?,
-            })
-        })
-        .transpose()?;
-    resolve_review_tab_repository_scoped(sql, identity, connection_id, remote_id, selected.as_ref())
-        .await
-}
-
 async fn resolve_review_tab_repository_scoped(
     sql: &Arc<store::SqlStore>,
     identity: &gitvane_core::review_drafts::ConnectedAccountIdentity,

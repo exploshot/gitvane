@@ -103,6 +103,28 @@ pub enum ProviderCapability {
     JobLogs,
     TeamMembership,
     NativeStacks,
+    #[serde(skip)]
+    ReviewCommentReply,
+    #[serde(skip)]
+    ReviewThreadResolve,
+    #[serde(skip)]
+    ReviewCommentReaction,
+    #[serde(skip)]
+    ReviewCommentEdit,
+    #[serde(skip)]
+    ReviewCommentDelete,
+    #[serde(skip)]
+    ReviewCommentMinimize,
+    #[serde(skip)]
+    ReviewThreadCreate,
+    #[serde(skip)]
+    IssueCommentCreate,
+    #[serde(skip)]
+    ReviewPendingCreate,
+    #[serde(skip)]
+    ReviewPendingSubmit,
+    #[serde(skip)]
+    ReviewDismiss,
 }
 
 impl ProviderCapability {
@@ -128,6 +150,34 @@ impl ProviderCapability {
             Self::TeamMembership => "viewer team membership",
             // see NGG-377: GitHub native Stacks REST API (public preview).
             Self::NativeStacks => "native stacked pull request API",
+            Self::ReviewCommentReply => "review comment reply",
+            Self::ReviewThreadResolve => "review thread resolution",
+            Self::ReviewCommentReaction => "review comment reaction",
+            Self::ReviewCommentEdit => "review comment edit",
+            Self::ReviewCommentDelete => "review comment deletion",
+            Self::ReviewCommentMinimize => "review comment minimization",
+            Self::ReviewThreadCreate => "review thread creation",
+            Self::IssueCommentCreate => "conversation comment creation",
+            Self::ReviewPendingCreate => "pending review creation",
+            Self::ReviewPendingSubmit => "pending review submission",
+            Self::ReviewDismiss => "review dismissal",
+        }
+    }
+
+    pub fn provider_capability(self) -> Option<Self> {
+        match self {
+            Self::ReviewCommentReply
+            | Self::ReviewThreadResolve
+            | Self::ReviewCommentReaction
+            | Self::ReviewCommentEdit
+            | Self::ReviewCommentDelete
+            | Self::ReviewCommentMinimize
+            | Self::ReviewThreadCreate
+            | Self::IssueCommentCreate
+            | Self::ReviewPendingCreate
+            | Self::ReviewPendingSubmit
+            | Self::ReviewDismiss => None,
+            capability => Some(capability),
         }
     }
 }

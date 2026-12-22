@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use shared_errors::{Error, FlowRejection};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
 use shared_types::flow::{
@@ -56,20 +56,50 @@ const REMOTE_FLOW_ARGUMENTS: &str =
     "remote flows require --remote and --grant without --repo or --daemon";
 const REMOTE_FLOW_COMMAND: &str = "flow command is unavailable for remote repositories";
 
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct FlowFileArgs {
+    #[arg(help = FLOW_YAML_PATH_HELP)]
+    path: PathBuf,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct FlowIdArgs {
+    #[arg(help = "Flow identifier")]
+    id: String,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct FlowExecutionArgs {
+    #[arg(help = "Flow execution identifier")]
+    id: String,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct FlowRevisionArgs {
+    #[arg(help = "Flow execution identifier")]
+    id: String,
+    #[arg(long, help = "Expected execution revision")]
+    revision: u64,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct FlowStartArgs {
+    #[arg(help = "Flow identifier")]
+    id: String,
+    #[arg(long, help = "Saved flow version")]
+    version: u32,
+    #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "Execution package JSON")]
+    package: String,
+}
+
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowCommand {
     #[command(about = "List saved flows")]
     List,
     #[command(about = "Show a saved flow")]
-    Show {
-        #[arg(help = "Flow identifier")]
-        id: String,
-    },
+    Show(FlowIdArgs),
     #[command(about = "Create a flow from YAML")]
-    Create {
-        #[arg(help = FLOW_YAML_PATH_HELP)]
-        path: PathBuf,
-    },
+    Create(FlowFileArgs),
     #[command(about = "Duplicate a saved flow")]
     Duplicate {
         #[arg(help = "Source flow identifier")]
@@ -80,25 +110,13 @@ pub enum FlowCommand {
         name: String,
     },
     #[command(about = "Archive a flow")]
-    Archive {
-        #[arg(help = "Flow identifier")]
-        id: String,
-    },
+    Archive(FlowIdArgs),
     #[command(about = "Restore an archived flow")]
-    Restore {
-        #[arg(help = "Flow identifier")]
-        id: String,
-    },
+    Restore(FlowIdArgs),
     #[command(about = "Save a flow draft from YAML")]
-    SaveDraft {
-        #[arg(help = FLOW_YAML_PATH_HELP)]
-        path: PathBuf,
-    },
+    SaveDraft(FlowFileArgs),
     #[command(about = "Save a version of a flow")]
-    SaveVersion {
-        #[arg(help = "Flow identifier")]
-        id: String,
-    },
+    SaveVersion(FlowIdArgs),
     #[command(about = "Edit a saved flow draft")]
     Edit {
         #[arg(help = "Flow identifier")]
@@ -107,20 +125,11 @@ pub enum FlowCommand {
         command: FlowEditCommand,
     },
     #[command(about = "Parse flow YAML")]
-    Parse {
-        #[arg(help = FLOW_YAML_PATH_HELP)]
-        path: PathBuf,
-    },
+    Parse(FlowFileArgs),
     #[command(about = "Render flow YAML")]
-    Render {
-        #[arg(help = FLOW_YAML_PATH_HELP)]
-        path: PathBuf,
-    },
+    Render(FlowFileArgs),
     #[command(about = "Validate flow YAML")]
-    Validate {
-        #[arg(help = FLOW_YAML_PATH_HELP)]
-        path: PathBuf,
-    },
+    Validate(FlowFileArgs),
     #[command(about = "Simulate a saved flow")]
     Simulate {
         #[arg(help = "Flow identifier")]
@@ -129,10 +138,7 @@ pub enum FlowCommand {
         choices: Vec<String>,
     },
     #[command(about = "Import flow YAML")]
-    Import {
-        #[arg(help = FLOW_YAML_PATH_HELP)]
-        path: PathBuf,
-    },
+    Import(FlowFileArgs),
     #[command(about = "Export a saved flow as YAML")]
     Export {
         #[arg(help = "Flow identifier")]
@@ -146,40 +152,15 @@ pub enum FlowCommand {
         command: FlowRunCommand,
     },
     #[command(about = "Start a flow execution")]
-    Start {
-        #[arg(help = "Flow identifier")]
-        id: String,
-        #[arg(long, help = "Saved flow version")]
-        version: u32,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "Execution package JSON")]
-        package: String,
-    },
+    Start(FlowStartArgs),
     #[command(about = "Show flow execution status")]
-    Status {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-    },
+    Status(FlowExecutionArgs),
     #[command(about = "Approve a flow execution")]
-    Approve {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-        #[arg(long, help = "Expected execution revision")]
-        revision: u64,
-    },
+    Approve(FlowRevisionArgs),
     #[command(about = "Reject a flow execution")]
-    Reject {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-        #[arg(long, help = "Expected execution revision")]
-        revision: u64,
-    },
+    Reject(FlowRevisionArgs),
     #[command(about = "Stop a flow execution")]
-    Stop {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-        #[arg(long, help = "Expected execution revision")]
-        revision: u64,
-    },
+    Stop(FlowRevisionArgs),
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -269,47 +250,17 @@ pub enum FlowRunCommand {
         run_id: String,
     },
     #[command(about = "Start a flow execution")]
-    Start {
-        #[arg(help = "Flow identifier")]
-        id: String,
-        #[arg(long, help = "Saved flow version")]
-        version: u32,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "Execution package JSON")]
-        package: String,
-    },
+    Start(FlowStartArgs),
     #[command(about = "Show flow execution status")]
-    Status {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-    },
+    Status(FlowExecutionArgs),
     #[command(about = "Approve a flow execution")]
-    Approve {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-        #[arg(long, help = "Expected execution revision")]
-        revision: u64,
-    },
+    Approve(FlowRevisionArgs),
     #[command(about = "Reject a flow execution")]
-    Reject {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-        #[arg(long, help = "Expected execution revision")]
-        revision: u64,
-    },
+    Reject(FlowRevisionArgs),
     #[command(about = "Resume a flow execution")]
-    Resume {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-        #[arg(long, help = "Expected execution revision")]
-        revision: u64,
-    },
+    Resume(FlowRevisionArgs),
     #[command(about = "Stop a flow execution")]
-    Stop {
-        #[arg(help = "Flow execution identifier")]
-        id: String,
-        #[arg(long, help = "Expected execution revision")]
-        revision: u64,
-    },
+    Stop(FlowRevisionArgs),
 }
 
 fn flow_error(reason: FlowRejection) -> Error {
@@ -531,7 +482,7 @@ async fn run_execution(
                 }
             }
         }
-        FlowRunCommand::Start { id, version, package } => {
+        FlowRunCommand::Start(FlowStartArgs { id, version, package }) => {
             let package = parse_package(&package)?;
             validate_agent_run_repository_path(&package.repository_path)?;
             let runner =
@@ -540,28 +491,28 @@ async fn run_execution(
                 gitvane_core::flow_start::start_flow(store, runner, id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
         }
-        FlowRunCommand::Status { id } => {
+        FlowRunCommand::Status(FlowExecutionArgs { id }) => {
             let service =
                 FlowService::new(store, Arc::new(UnavailableRunner { repository_missing: false }));
             let execution = service.get(id).await?;
             execution_output(FLOW_RUN_STATUS, &execution)
         }
-        FlowRunCommand::Approve { id, revision } => {
+        FlowRunCommand::Approve(FlowRevisionArgs { id, revision }) => {
             let service = service_for_execution(store, &id).await?;
             let execution = service.approve(id, revision).await?;
             execution_output(FLOW_RUN_APPROVE, &execution)
         }
-        FlowRunCommand::Reject { id, revision } => {
+        FlowRunCommand::Reject(FlowRevisionArgs { id, revision }) => {
             let service = service_for_execution(store, &id).await?;
             let execution = service.reject(id, revision).await?;
             execution_output(FLOW_RUN_REJECT, &execution)
         }
-        FlowRunCommand::Resume { id, revision } => {
+        FlowRunCommand::Resume(FlowRevisionArgs { id, revision }) => {
             let service = service_for_execution(store, &id).await?;
             let execution = service.resume(id, revision).await?;
             execution_output(FLOW_RUN_RESUME, &execution)
         }
-        FlowRunCommand::Stop { id, revision } => {
+        FlowRunCommand::Stop(FlowRevisionArgs { id, revision }) => {
             let service = service_for_execution(store, &id).await?;
             let execution = service.stop(id, revision).await?;
             execution_output(FLOW_RUN_STOP, &execution)
@@ -583,7 +534,7 @@ async fn run_remote_execution(
             FlowRunCommand::ForRun { run_id } => {
                 (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)
             }
-            FlowRunCommand::Start { id, version, package } => {
+            FlowRunCommand::Start(FlowStartArgs { id, version, package }) => {
                 let definition = remote_saved_definition(&id, version).await?;
                 (
                     FlowOperation::Start {
@@ -595,17 +546,19 @@ async fn run_remote_execution(
                     FLOW_RUN_START,
                 )
             }
-            FlowRunCommand::Status { id } => (FlowOperation::Get { id }, FLOW_RUN_STATUS),
-            FlowRunCommand::Approve { id, revision } => {
+            FlowRunCommand::Status(FlowExecutionArgs { id }) => {
+                (FlowOperation::Get { id }, FLOW_RUN_STATUS)
+            }
+            FlowRunCommand::Approve(FlowRevisionArgs { id, revision }) => {
                 (FlowOperation::Approve { id, expected_revision: revision }, FLOW_RUN_APPROVE)
             }
-            FlowRunCommand::Reject { id, revision } => {
+            FlowRunCommand::Reject(FlowRevisionArgs { id, revision }) => {
                 (FlowOperation::Reject { id, expected_revision: revision }, FLOW_RUN_REJECT)
             }
-            FlowRunCommand::Resume { id, revision } => {
+            FlowRunCommand::Resume(FlowRevisionArgs { id, revision }) => {
                 (FlowOperation::Resume { id, expected_revision: revision }, FLOW_RUN_RESUME)
             }
-            FlowRunCommand::Stop { id, revision } => {
+            FlowRunCommand::Stop(FlowRevisionArgs { id, revision }) => {
                 (FlowOperation::Stop { id, expected_revision: revision }, FLOW_RUN_STOP)
             }
         };
@@ -691,13 +644,11 @@ async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefin
 async fn run_remote(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     let execution = match command {
         FlowCommand::Run { command } => command,
-        FlowCommand::Start { id, version, package } => {
-            FlowRunCommand::Start { id, version, package }
-        }
-        FlowCommand::Status { id } => FlowRunCommand::Status { id },
-        FlowCommand::Approve { id, revision } => FlowRunCommand::Approve { id, revision },
-        FlowCommand::Reject { id, revision } => FlowRunCommand::Reject { id, revision },
-        FlowCommand::Stop { id, revision } => FlowRunCommand::Stop { id, revision },
+        FlowCommand::Start(args) => FlowRunCommand::Start(args),
+        FlowCommand::Status(args) => FlowRunCommand::Status(args),
+        FlowCommand::Approve(args) => FlowRunCommand::Approve(args),
+        FlowCommand::Reject(args) => FlowRunCommand::Reject(args),
+        FlowCommand::Stop(args) => FlowRunCommand::Stop(args),
         _ => return Err(Error::Validation { reason: REMOTE_FLOW_COMMAND.to_owned() }.into()),
     };
     run_remote_execution(execution, global).await
@@ -718,7 +669,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
         return Err(Error::Validation { reason: REMOTE_FLOW_ARGUMENTS.to_owned() }.into());
     }
     let command = match command {
-        FlowCommand::Validate { path } => {
+        FlowCommand::Validate(FlowFileArgs { path }) => {
             let yaml = flow_library::read_flow_file(&path)?;
             let definition = flows::import_yaml(&yaml)?;
             return Output::new(
@@ -727,13 +678,13 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
                 format!("Valid flow: {}\n", definition.name),
             );
         }
-        FlowCommand::Parse { path } => {
+        FlowCommand::Parse(FlowFileArgs { path }) => {
             let definition = flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let json = serde_json::to_string_pretty(&definition)
                 .map_err(|error| Error::Ipc { detail: error.to_string() })?;
             return Output::new(FLOW_PARSE, &definition, format!("{json}\n"));
         }
-        FlowCommand::Render { path } => {
+        FlowCommand::Render(FlowFileArgs { path }) => {
             let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
             let yaml = flows::render_draft_yaml(&definition)?;
             return Output::new(FLOW_RENDER, &yaml, yaml.clone());
@@ -758,12 +709,12 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
                 .collect::<String>();
             Output::new(FLOW_LIST, &rows, text)
         }
-        FlowCommand::Show { id } => {
+        FlowCommand::Show(FlowIdArgs { id }) => {
             let record = sql.get_flow(id).await?;
             let text = flows::render_draft_yaml(&record.draft)?;
             Output::new(FLOW_SHOW, &record, text)
         }
-        FlowCommand::Create { path } => {
+        FlowCommand::Create(FlowFileArgs { path }) => {
             let definition = flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
             Output::new(FLOW_CREATE, &record, format!("Created {}\n", record.summary.id))
@@ -772,20 +723,20 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             let record = flow_library::duplicate(&sql, id, new_id, name).await?;
             Output::new(FLOW_DUPLICATE, &record, format!("Duplicated {}\n", record.summary.id))
         }
-        FlowCommand::Archive { id } => {
+        FlowCommand::Archive(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, true).await?;
             Output::new(FLOW_ARCHIVE, &summary, format!("Archived {}\n", summary.id))
         }
-        FlowCommand::Restore { id } => {
+        FlowCommand::Restore(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, false).await?;
             Output::new(FLOW_RESTORE, &summary, format!("Restored {}\n", summary.id))
         }
-        FlowCommand::SaveDraft { path } => {
+        FlowCommand::SaveDraft(FlowFileArgs { path }) => {
             let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = flow_library::save_draft(&sql, definition).await?;
             Output::new(FLOW_SAVE_DRAFT, &record, format!("Saved draft {}\n", record.summary.id))
         }
-        FlowCommand::SaveVersion { id } => {
+        FlowCommand::SaveVersion(FlowIdArgs { id }) => {
             let version = flow_library::save_version(&sql, id).await?;
             Output::new(FLOW_SAVE_VERSION, &version, format!("Saved version {}\n", version.number))
         }
@@ -795,9 +746,9 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             let record = flow_library::save_draft(&sql, definition).await?;
             Output::new(FLOW_EDIT, &record, format!("Saved draft {}\n", record.summary.id))
         }
-        FlowCommand::Validate { .. } | FlowCommand::Parse { .. } | FlowCommand::Render { .. } => {
-            Err(flow_error(FlowRejection::Yaml).into())
-        }
+        FlowCommand::Validate(FlowFileArgs { .. })
+        | FlowCommand::Parse(FlowFileArgs { .. })
+        | FlowCommand::Render(FlowFileArgs { .. }) => Err(flow_error(FlowRejection::Yaml).into()),
         FlowCommand::Simulate { id, choices } => {
             let record = sql.get_flow(id.clone()).await?;
             let simulation = flows::simulate(&record.draft, parse_choices(&choices)?)?;
@@ -812,7 +763,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
                 .collect::<String>();
             Output::new(FLOW_SIMULATE, &simulation, text)
         }
-        FlowCommand::Import { path } => {
+        FlowCommand::Import(FlowFileArgs { path }) => {
             let definition: FlowDefinition =
                 flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
@@ -835,18 +786,10 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_EXPORT, &yaml, yaml.clone())
         }
         FlowCommand::Run { command } => run_execution(command, sql).await,
-        FlowCommand::Start { id, version, package } => {
-            run_execution(FlowRunCommand::Start { id, version, package }, sql).await
-        }
-        FlowCommand::Status { id } => run_execution(FlowRunCommand::Status { id }, sql).await,
-        FlowCommand::Approve { id, revision } => {
-            run_execution(FlowRunCommand::Approve { id, revision }, sql).await
-        }
-        FlowCommand::Reject { id, revision } => {
-            run_execution(FlowRunCommand::Reject { id, revision }, sql).await
-        }
-        FlowCommand::Stop { id, revision } => {
-            run_execution(FlowRunCommand::Stop { id, revision }, sql).await
-        }
+        FlowCommand::Start(args) => run_execution(FlowRunCommand::Start(args), sql).await,
+        FlowCommand::Status(args) => run_execution(FlowRunCommand::Status(args), sql).await,
+        FlowCommand::Approve(args) => run_execution(FlowRunCommand::Approve(args), sql).await,
+        FlowCommand::Reject(args) => run_execution(FlowRunCommand::Reject(args), sql).await,
+        FlowCommand::Stop(args) => run_execution(FlowRunCommand::Stop(args), sql).await,
     }
 }

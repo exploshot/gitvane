@@ -678,41 +678,32 @@ fn remove_snapshot_directory_bound_with_record(
                 }
             }
         }
+        let restore_protected = || {
+            restore_protected_snapshot_entry(
+                &quarantine_directory,
+                &root_directory,
+                retained_name.as_deref(),
+                protected_entry,
+                &quarantine_path,
+            )
+        };
         let current_root = match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(metadata) => metadata,
             Err(error) => {
-                restore_protected_snapshot_entry(
-                    &quarantine_directory,
-                    &root_directory,
-                    retained_name.as_deref(),
-                    protected_entry,
-                    &quarantine_path,
-                )?;
+                restore_protected()?;
                 return Err(error.into());
             }
         };
         if current_root.st_dev != root_identity.st_dev
             || current_root.st_ino != root_identity.st_ino
         {
-            restore_protected_snapshot_entry(
-                &quarantine_directory,
-                &root_directory,
-                retained_name.as_deref(),
-                protected_entry,
-                &quarantine_path,
-            )?;
+            restore_protected()?;
             return Err(io::ErrorKind::InvalidData.into());
         }
         if let Err(error) =
             renameat(&parent, name, &quarantine_directory, SNAPSHOT_ROOT_QUARANTINE_NAME)
         {
-            restore_protected_snapshot_entry(
-                &quarantine_directory,
-                &root_directory,
-                retained_name.as_deref(),
-                protected_entry,
-                &quarantine_path,
-            )?;
+            restore_protected()?;
             return Err(error.into());
         }
         after_phase(
@@ -723,24 +714,12 @@ fn remove_snapshot_directory_bound_with_record(
             match snapshot_stat(&quarantine_directory, OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME)) {
                 Ok(metadata) => metadata,
                 Err(error) => {
-                    restore_protected_snapshot_entry(
-                        &quarantine_directory,
-                        &root_directory,
-                        retained_name.as_deref(),
-                        protected_entry,
-                        &quarantine_path,
-                    )?;
+                    restore_protected()?;
                     return Err(error);
                 }
             };
         if moved.st_dev != root_identity.st_dev || moved.st_ino != root_identity.st_ino {
-            restore_protected_snapshot_entry(
-                &quarantine_directory,
-                &root_directory,
-                retained_name.as_deref(),
-                protected_entry,
-                &quarantine_path,
-            )?;
+            restore_protected()?;
             restore_snapshot_entry(
                 &quarantine_directory,
                 OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME),
@@ -753,13 +732,7 @@ fn remove_snapshot_directory_bound_with_record(
         if let Err(error) =
             unlinkat(&quarantine_directory, SNAPSHOT_ROOT_QUARANTINE_NAME, AtFlags::REMOVEDIR)
         {
-            restore_protected_snapshot_entry(
-                &quarantine_directory,
-                &root_directory,
-                retained_name.as_deref(),
-                protected_entry,
-                &quarantine_path,
-            )?;
+            restore_protected()?;
             restore_snapshot_entry(
                 &quarantine_directory,
                 OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME),

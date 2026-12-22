@@ -231,48 +231,7 @@ impl StoredPullRequest {
             None => None,
         };
         Ok(Self {
-            view: PullRequestFilterView {
-                id: record.id.clone(),
-                provider_repository_id: record.provider_repository_id.clone(),
-                remote_pull_request_id: record.remote_pull_request_id.clone(),
-                number: record.number,
-                title: record.title.clone(),
-                state: record.state,
-                head_oid: record.head_oid.clone(),
-                fetched_at: record.fetched_at,
-                base_oid: record.base_oid.clone(),
-                author: record.author.clone(),
-                labels_json,
-                review_decision: record.review_decision,
-                provider_updated_at: record.provider_updated_at,
-                assignees_json: record
-                    .facts
-                    .assignees
-                    .as_ref()
-                    .map(|names| serialize_labels(names))
-                    .transpose()?,
-                ci_status: record.facts.ci_status.clone(),
-                has_conflict: record.facts.has_conflict,
-                conflict_target_oid: record.facts.conflict_target_oid.clone(),
-                conflict_attempt_head_oid: record.facts.conflict_attempt_head_oid.clone(),
-                conflict_retry_after: record.facts.conflict_retry_after,
-                is_stacked: record.facts.is_stacked,
-                provider_is_stacked: record.facts.is_stacked,
-                additions: record.facts.additions,
-                deletions: record.facts.deletions,
-                change_size_head_oid: record.facts.change_size_head_oid.clone(),
-                change_size_base_oid: record.facts.change_size_base_oid.clone(),
-                change_size_status: record
-                    .facts
-                    .change_size_status
-                    .map(|status| status.as_str().to_owned()),
-                changes_count: record.facts.changes_count,
-                facts_refreshed_at: record
-                    .facts
-                    .refresh_marker_at(record.fetched_at, &record.head_oid),
-                head_ref_name: record.facts.head_ref_name.clone(),
-                base_ref_name: record.facts.base_ref_name.clone(),
-            },
+            view: PullRequestFilterView::from_record(record, labels_json)?,
             created_at: record.facts.created_at,
             closed_at: record.facts.closed_at,
             first_review_at: record.facts.first_review_at,
@@ -281,6 +240,54 @@ impl StoredPullRequest {
                 &record.display,
             )?),
             conflict_attempts: record.facts.conflict_attempts,
+        })
+    }
+}
+
+impl PullRequestFilterView {
+    pub(crate) fn from_record(
+        record: &PullRequestRecord,
+        labels_json: Option<String>,
+    ) -> Result<Self> {
+        Ok(Self {
+            id: record.id.clone(),
+            provider_repository_id: record.provider_repository_id.clone(),
+            remote_pull_request_id: record.remote_pull_request_id.clone(),
+            number: record.number,
+            title: record.title.clone(),
+            state: record.state,
+            head_oid: record.head_oid.clone(),
+            fetched_at: record.fetched_at,
+            base_oid: record.base_oid.clone(),
+            author: record.author.clone(),
+            labels_json,
+            review_decision: record.review_decision,
+            provider_updated_at: record.provider_updated_at,
+            assignees_json: record
+                .facts
+                .assignees
+                .as_ref()
+                .map(|names| serialize_labels(names))
+                .transpose()?,
+            ci_status: record.facts.ci_status.clone(),
+            has_conflict: record.facts.has_conflict,
+            conflict_target_oid: record.facts.conflict_target_oid.clone(),
+            conflict_attempt_head_oid: record.facts.conflict_attempt_head_oid.clone(),
+            conflict_retry_after: record.facts.conflict_retry_after,
+            is_stacked: record.facts.is_stacked,
+            provider_is_stacked: record.facts.is_stacked,
+            additions: record.facts.additions,
+            deletions: record.facts.deletions,
+            change_size_head_oid: record.facts.change_size_head_oid.clone(),
+            change_size_base_oid: record.facts.change_size_base_oid.clone(),
+            change_size_status: record
+                .facts
+                .change_size_status
+                .map(|status| status.as_str().to_owned()),
+            changes_count: record.facts.changes_count,
+            facts_refreshed_at: record.facts.refresh_marker_at(record.fetched_at, &record.head_oid),
+            head_ref_name: record.facts.head_ref_name.clone(),
+            base_ref_name: record.facts.base_ref_name.clone(),
         })
     }
 }

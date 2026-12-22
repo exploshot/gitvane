@@ -88,7 +88,7 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
             let first = format!("refs/heads/{first}");
             let next = format!("refs/heads/{next}");
             repo.reference(&first, oid, false, "old lifetime").unwrap();
-            assert!(repo.reflog(&first).unwrap().len() > 0);
+            assert!(!repo.reflog(&first).unwrap().is_empty());
             if packed {
                 repo.refdb().unwrap().compress().unwrap();
                 assert!(!repo.path().join(&first).exists());

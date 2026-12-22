@@ -38,7 +38,7 @@ fn build_multi_hunk_fixture(name: &str) -> Fixture {
 
     std::fs::write(path.join("sentinel.txt"), b"sentinel\xff").unwrap();
     stage(&repo, "sentinel.txt");
-    write_file(&path, "a.txt", &numbered_lines());
+    write_file(&path, "a.txt", numbered_lines());
     stage(&repo, "a.txt");
     commit_all(&repo, "initial commit", None);
 

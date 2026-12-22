@@ -9,11 +9,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FORGE_CONNECT_ID, FORGE_EMPTY_SELECTOR, FORGE_LIST_ID, FORGE_MORE_ID, FORGE_SEARCH_ID,
-    forge_account_id, forge_owner_id, forge_row_clone_id, forge_row_id,
+    FORGE_CONNECT_ID, FORGE_EMPTY_SELECTOR, FORGE_FAILED_SELECTOR, FORGE_LIST_ID,
+    FORGE_LOADING_SELECTOR, FORGE_MORE_ID, FORGE_RETRY_ID, FORGE_SEARCH_ID, forge_account_id,
+    forge_owner_id, forge_row_clone_id, forge_row_id,
 };
 use crate::model::{ForgeAction, ForgeBrowser};
 use crate::molecules::{empty_state, filter_tabs};
+use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
 
 pub type ForgeHandler = ActionHandler<ForgeAction>;
@@ -153,7 +155,19 @@ pub fn forge_repositories(
         }));
     }
     let owners = browser.owners();
-    let body = if browser.loaded() && browser.rows().is_empty() {
+    let unlisted = browser.rows().is_empty();
+    let body = if unlisted && browser.loading() {
+        skeleton_rows(theme::PR_SKELETON_ROWS).debug_selector(|| FORGE_LOADING_SELECTOR.to_owned())
+    } else if unlisted && browser.failed() {
+        v_flex().child(empty_state(copy::FORGE_LIST_FAILED, None, FORGE_FAILED_SELECTOR)).child(
+            button(
+                ButtonKind::Secondary,
+                FORGE_RETRY_ID,
+                copy::RETRY,
+                press(action_click(on_action, ForgeAction::Retry)),
+            ),
+        )
+    } else if unlisted && browser.loaded() {
         empty_state(copy::FORGE_EMPTY, None, FORGE_EMPTY_SELECTOR)
     } else {
         rows(browser, mode, scroll, on_action)

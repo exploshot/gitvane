@@ -556,13 +556,25 @@ fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
     let fixture = Fixture::new();
     let original = fixture.snapshot();
     let (pause, _, _) = fail_ref_publication(&fixture);
-    assert!(fixture.directory.path().join("edited.txt").exists());
+    let edited = fixture.directory.path().join("edited.txt");
+    let rebased = fs::read_to_string(&edited).unwrap();
+    let source = Repository::open(fixture.path()).unwrap();
+    stage(&source, "edited.txt", "staged only\n");
+    let staged = source.index().unwrap().write_tree().unwrap();
+    fs::write(&edited, &rebased).unwrap();
+
+    let refused = git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap_err();
+
+    assert!(matches!(refused, Error::Rebase { detail, .. } if detail.contains("local changes")));
+    let source = Repository::open(fixture.path()).unwrap();
+    assert_eq!(source.index().unwrap().write_tree().unwrap(), staged);
+    stage(&source, "edited.txt", &rebased);
 
     let recovery = git_engine::abort_rebase(fixture.path(), pause).unwrap();
 
     assert_eq!(recovery.phase, RebaseRecoveryPhase::Aborted);
     assert_eq!(fixture.snapshot(), original);
-    assert!(!fixture.directory.path().join("edited.txt").exists());
+    assert!(!edited.exists());
     assert!(Repository::open(fixture.path()).unwrap().statuses(None).unwrap().is_empty());
 }
 

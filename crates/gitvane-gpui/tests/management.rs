@@ -439,6 +439,7 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
 
 const PURGE_REPOSITORY: &str = "/work/secrets-repo";
 const PURGE_FINGERPRINT: &str = "plan-1";
+
 fn purge_model(paths: &str) -> HistoryPurgeModel {
     let mut model = HistoryPurgeModel::default();
     model.open();

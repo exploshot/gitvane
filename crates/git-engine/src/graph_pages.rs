@@ -262,11 +262,6 @@ struct StreamedPageFrame<'a> {
     response_bytes: usize,
 }
 
-enum GraphRenderInput<'a> {
-    Cursor(Option<&'a GraphCursor>),
-    State(Option<&'a GraphRenderState>),
-}
-
 struct StreamedPageBody {
     nodes: Vec<CommitNode>,
     layout: Vec<GraphLayoutRow>,
@@ -769,12 +764,6 @@ where
     Ok(text)
 }
 
-pub struct RenderedGraphPage {
-    pub text: String,
-    pub resolved_parents: Vec<Vec<String>>,
-    pub selection_steps: usize,
-}
-
 pub struct GraphRenderState {
     snapshot_id: String,
     position: StreamedLogPosition,
@@ -810,67 +799,7 @@ pub fn render_graph_page_with_input_state(
     filter: &LogFilter,
     walk: GraphParentWalkOptions,
 ) -> Result<String, Error> {
-    render_graph_page_with_details_from_state(
-        repo_path,
-        GraphRenderInput::State(input),
-        page,
-        oneline,
-        hidden_refs,
-        filter,
-        walk,
-    )
-    .map(|rendered| rendered.text)
-}
-
-pub fn render_graph_page_with_details(
-    repo_path: &str,
-    cursor: Option<&GraphCursor>,
-    page: &GraphPage,
-    oneline: bool,
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-) -> Result<RenderedGraphPage, Error> {
-    render_graph_page_with_details_from_state(
-        repo_path,
-        GraphRenderInput::Cursor(cursor),
-        page,
-        oneline,
-        hidden_refs,
-        filter,
-        walk,
-    )
-}
-
-fn render_graph_page_with_details_from_state(
-    repo_path: &str,
-    source: GraphRenderInput<'_>,
-    page: &GraphPage,
-    oneline: bool,
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-) -> Result<RenderedGraphPage, Error> {
-    let mut selection_steps = 0;
     let repo = caller_config::open(repo_path, walk.environment)?;
-    let (captured, input) = match source {
-        GraphRenderInput::Cursor(Some(cursor)) => {
-            if cursor.snapshot_id != page.snapshot_id {
-                return Err(rejected(cursor, "graph page snapshot changed"));
-            }
-            let key = streamed_cursor_key(&repo)?;
-            (
-                Some(GraphRenderState {
-                    snapshot_id: cursor.snapshot_id.clone(),
-                    position: decode_streamed_position(&repo, cursor, &page.snapshot_id, &key)?,
-                }),
-                None,
-            )
-        }
-        GraphRenderInput::Cursor(None) => (None, None),
-        GraphRenderInput::State(input) => (None, input),
-    };
-    let input = input.or(captured.as_ref());
     if input.is_some_and(|input| input.snapshot_id != page.snapshot_id) {
         return Err(invalid("graph page snapshot changed"));
     }
@@ -889,14 +818,8 @@ fn render_graph_page_with_details_from_state(
         None
     };
     let parent_rows = page.nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
-    let visible_parents = visible_graph_parents_batch(
-        &repo,
-        &parent_rows,
-        hidden_refs,
-        filter,
-        walk.time_budget,
-        &mut selection_steps,
-    )?;
+    let visible_parents =
+        visible_graph_parents_batch(&repo, &parent_rows, hidden_refs, filter, walk.time_budget)?;
     let log_text = LogText::new(&repo, oneline)?;
     for (index, (node, parents)) in page.nodes.iter().zip(&visible_parents).enumerate() {
         let parents = parents
@@ -927,7 +850,7 @@ fn render_graph_page_with_details_from_state(
         lookahead.update(&next.sha, &next.parents)?;
         push_graph_line(&mut text, &lookahead.separator_line()?, "")?;
     }
-    Ok(RenderedGraphPage { text, resolved_parents: visible_parents, selection_steps })
+    Ok(text)
 }
 
 fn push_lead_lines(text: &mut String, graph: &mut TextGraph) -> Result<String, Error> {
@@ -964,7 +887,6 @@ fn visible_graph_parents_batch(
     hidden_refs: &[String],
     filter: &LogFilter,
     time_budget: Option<Duration>,
-    selection_steps: &mut usize,
 ) -> Result<Vec<Vec<String>>, Error> {
     let deadline = graph_walk_deadline(time_budget)?;
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
@@ -1000,7 +922,6 @@ fn visible_graph_parents_batch(
         },
         &mut || check_graph_parent_deadline(deadline),
     )?;
-    *selection_steps += visible_parents.len();
     let mut visible_parents = visible_parents
         .into_iter()
         .map(|(oid, _, _)| (oid, oid.to_string()))
@@ -2599,14 +2520,12 @@ impl GraphPageStore {
             } else {
                 None
             };
-            let mut selection_steps = 0;
             let mut visible_parents = visible_graph_parents_batch(
                 walk.repo,
                 &parent_rows,
                 walk.hidden,
                 walk.filter,
                 self.limits.max_parent_walk_time,
-                &mut selection_steps,
             )?;
             let next_graph_commit = match next_oid {
                 Some(next_oid) => Some(TextGraphCommit {

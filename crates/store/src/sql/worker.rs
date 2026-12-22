@@ -2579,36 +2579,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn relocate_draft_comment(
-        &self,
-        comment_id: RecordId,
-        line_start: i32,
-        line_end: i32,
-        anchor_head_oid: CommitOid,
-        relocated_at: i64,
-    ) -> Result<bool> {
-        self.write_durable(
-            payload_bytes_of(&(
-                &anchor_head_oid,
-                &comment_id,
-                &line_end,
-                &line_start,
-                &relocated_at,
-            ))?,
-            move |durable| {
-                store::relocate_draft_comment(
-                    durable,
-                    &comment_id,
-                    line_start,
-                    line_end,
-                    &anchor_head_oid,
-                    relocated_at,
-                )
-            },
-        )
-        .await
-    }
-
     pub async fn relocate_draft_comment_if_current(
         &self,
         expected_draft: ReviewDraftRecord,

@@ -705,8 +705,4 @@ impl CloneProgressOrder {
         }
         self.retired.push_back(job_id);
     }
-
-    pub fn tracked_len(&self) -> usize {
-        self.tracked.len() + self.retired.len()
-    }
 }

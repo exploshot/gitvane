@@ -219,12 +219,6 @@ const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending i
 
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
-#[derive(Debug)]
-pub enum AgentRunCleanup {
-    Removed(AgentRun),
-    AlreadyAbsent(AgentRun),
-}
-
 struct LocalRunStartFence {
     permit: Arc<RepositoryLocalLeasePermit>,
     admission: Arc<RepositoryAdmission>,

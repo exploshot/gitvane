@@ -135,14 +135,14 @@ pub use agent_snapshot::{
     reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
-    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection, AgentWorktreeRemoval,
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection,
     GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE, GUEST_SETUP_MERGE_INSTALL,
     GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD, GUEST_SETUP_MERGE_READY,
     GUEST_SETUP_MERGE_SETTLED, GUEST_SETUP_MERGE_STAGE_PREFIX, agent_worktree_path,
     committed_agent_worktree_head, create_agent_worktree, create_private_builder_worktree,
     identify_agent_worktree, inspect_agent_worktree, inspect_agent_worktree_pinned,
     position_agent_worktree, recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
-    remove_clean_agent_worktree, remove_terminal_agent_worktree, validate_agent_worktree_directory,
+    remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
 pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree};
 pub use branch_containment::{list_branch_remote_containment, list_branches_containing};
@@ -208,9 +208,9 @@ pub use git_environment::{GitEnvironmentPolicy, remove_repository_location};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
-    LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, RenderedGraphPage, StockLogOptions,
-    capture_graph_render_state, capture_streamed_log_selection, render_graph_page_with_details,
-    render_graph_page_with_input_state, render_stock_log,
+    LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, StockLogOptions,
+    capture_graph_render_state, capture_streamed_log_selection, render_graph_page_with_input_state,
+    render_stock_log,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use history_reorder::history_reorder_preflight;

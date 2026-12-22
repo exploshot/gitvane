@@ -39,7 +39,6 @@ const MAX_REPOSITORY_ID_BYTES: usize = 4096;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_ROOT_PATH_BYTES: usize = 4096;
 const CLEAN_REMOVAL_FORCE: u8 = 0;
-const TERMINAL_RUN_REMOVAL_FORCE: u8 = 1;
 #[cfg(unix)]
 const MAX_ROLLBACK_DIRECTORY_DEPTH: usize = 128;
 const VALIDATE_OPERATION: &str = "validate_agent_worktree_root";
@@ -603,44 +602,11 @@ pub fn inspect_agent_worktree_pinned(
     ))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentWorktreeRemoval {
-    Removed,
-    AlreadyAbsent,
-}
-
 pub fn remove_clean_agent_worktree(
     repo_path: &str,
     identity: &AgentWorktreeIdentity,
 ) -> Result<(), Error> {
     remove_agent_worktree(repo_path, identity, CLEAN_REMOVAL_FORCE)
-}
-
-pub fn remove_terminal_agent_worktree(
-    repo_path: &str,
-    identity: &AgentWorktreeIdentity,
-) -> Result<AgentWorktreeRemoval, Error> {
-    validate_repo_path(repo_path)?;
-    let run_id = identity_run_id(identity)?;
-    let repo = open_repository(repo_path)?;
-    if identity.canonical_path != agent_checkout_path(&repo, run_id)?
-        || identity.admin_identity != worktree_name(run_id, identity.worktree_id)
-    {
-        return Err(changed(run_id));
-    }
-    match fs::symlink_metadata(&identity.canonical_path) {
-        Ok(_) => remove_agent_worktree(repo_path, identity, TERMINAL_RUN_REMOVAL_FORCE)
-            .map(|()| AgentWorktreeRemoval::Removed),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            prune_agent_worktree_registration(
-                &repo,
-                &identity.admin_identity,
-                &identity.canonical_path,
-            )?;
-            Ok(AgentWorktreeRemoval::AlreadyAbsent)
-        }
-        Err(_) => Err(changed(run_id)),
-    }
 }
 
 fn remove_agent_worktree(

@@ -263,19 +263,6 @@ impl RunServices {
         self
     }
 
-    pub fn with_account_pool(mut self, account_pool: Arc<agents::AccountPool>) -> Self {
-        self.account_pool = Some(account_pool);
-        self.durable_account_pool = false;
-        self.require_account_pool = false;
-        self
-    }
-
-    pub fn with_lane_dispatcher(mut self, dispatcher: Arc<LaneDispatcher>) -> Self {
-        self.lane_dispatcher = Some(dispatcher);
-        self.lane_profile_root = None;
-        self
-    }
-
     pub fn with_durable_account_lanes(mut self, profile_root: PathBuf) -> Self {
         self.account_pool = None;
         self.lane_dispatcher = None;

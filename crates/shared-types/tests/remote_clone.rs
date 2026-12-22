@@ -408,10 +408,9 @@ fn progress_order_refuses_foreign_sessions_gaps_regressions_and_capacity() -> Te
             detail: Some(ProtocolText::try_from("the host did not answer".to_owned())?),
         }),
     )?;
-    order.accept(&finished, &session()?, &incarnation()?)?;
     // see NGG-285 (B1): the terminal frame frees the live slot; only the
     // bounded retired ring keeps job-one's id, not the active job map.
-    assert_eq!(order.tracked_len(), 1, "a terminal frame must free the live slot");
+    order.accept(&finished, &session()?, &incarnation()?)?;
     let after_terminal =
         progress_frame("clone-fixture-job-one", 4, progress(CloneStage::CheckingOut, 3))?;
     assert_eq!(

@@ -44,7 +44,7 @@ pub async fn bounded<T>(budget: Duration, work: impl Future<Output = Result<T>>)
 pub enum QuitStage {
     Idle,
     Draining,
-    Failed,
+    Forced,
     Drained,
 }
 
@@ -52,7 +52,6 @@ pub enum QuitStage {
 pub enum QuitStep {
     Drain,
     Wait,
-    Force,
 }
 
 pub struct QuitGate {
@@ -72,17 +71,20 @@ impl QuitGate {
                 self.stage.set(QuitStage::Draining);
                 QuitStep::Drain
             }
-            QuitStage::Draining | QuitStage::Drained => QuitStep::Wait,
-            QuitStage::Failed => QuitStep::Force,
+            QuitStage::Draining | QuitStage::Forced | QuitStage::Drained => QuitStep::Wait,
         }
     }
 
     pub fn settle(&self, drained: bool) {
-        self.stage.set(if drained { QuitStage::Drained } else { QuitStage::Failed });
+        self.stage.set(if drained { QuitStage::Drained } else { QuitStage::Idle });
+    }
+
+    pub fn force(&self) {
+        self.stage.set(QuitStage::Forced);
     }
 
     pub fn settled(&self) -> bool {
-        matches!(self.stage.get(), QuitStage::Failed | QuitStage::Drained)
+        matches!(self.stage.get(), QuitStage::Forced | QuitStage::Drained)
     }
 
     pub fn drained(&self) -> bool {
@@ -153,22 +155,21 @@ pub fn exit_if_still_running() {
 }
 
 pub fn drain(
-    remote: &RemoteRuntime,
+    remote: &Arc<RemoteRuntime>,
     runtime: &DashboardRuntime,
     scheduler: GitScheduler,
     cache: CacheSettler,
     budget: Duration,
 ) -> RuntimeFuture<()> {
-    let shutdown = remote.shutdown();
-    let deactivated = runtime.deactivate();
+    let (remote, dashboard) = (Arc::clone(remote), runtime.clone());
     run_on(runtime.handle(), async move {
         let drained = bounded(budget, async move {
-            let mutations = scheduler.shutdown_and_drain().await;
-            let remote = shutdown.await;
-            let dashboard = deactivated.await.map_err(|error| Error::Ipc {
+            scheduler.mutations_finished().await;
+            remote.shutdown().await?;
+            dashboard.deactivate().await.map_err(|error| Error::Ipc {
                 detail: format!("{}: {error}", copy::QUIT_DEACTIVATE_FAILED),
-            });
-            mutations.and(remote).and(dashboard)
+            })?;
+            scheduler.shutdown_and_drain().await
         })
         .await;
         cache.seal().await;
@@ -210,10 +211,8 @@ where
 {
     cx.bind_keys([binding(keystroke, cx)?]);
     cx.on_action(move |_: &QuitApplication, cx: &mut App| {
-        match gate.request() {
-            QuitStep::Wait => return,
-            QuitStep::Force => return terminate(cx),
-            QuitStep::Drain => {}
+        if gate.request() == QuitStep::Wait {
+            return;
         }
         let work = drain();
         let (gate, jobs, messages) = (Rc::clone(&gate), jobs.clone(), messages.clone());
@@ -224,7 +223,10 @@ where
             match outcome {
                 Ok(()) => cx.update(|cx| terminate(cx)),
                 Err(error) => {
-                    let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| terminate(cx));
+                    let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| {
+                        gate.force();
+                        terminate(cx)
+                    });
                     messages.update(cx, |messages, cx| {
                         messages.push_severity(
                             MessageSeverity::Error,

@@ -108,10 +108,12 @@ fn a_failed_drain_keeps_a_force_quit_on_the_stored_message_until_used() {
     assert_eq!(detail, Some(timed_out().unwrap_err().to_string()));
     let force = entries[0].action.clone().expect("force quit action on the stored entry");
     assert_eq!(force.label(), copy::FORCE_QUIT);
-    window.update(|window, cx| force.run(window, cx));
-    assert_eq!(installed.quits.get(), 1);
+    assert!(!installed.gate.settled());
     request_quit(window);
-    assert_eq!((installed.drains.get(), installed.quits.get()), (1, 2));
+    assert_eq!((installed.drains.get(), installed.quits.get()), (2, 0));
+    window.update(|window, cx| force.run(window, cx));
+    assert_eq!((installed.drains.get(), installed.quits.get()), (2, 1));
+    assert!(installed.gate.settled());
 }
 
 #[test]
@@ -119,7 +121,8 @@ fn a_quit_waits_for_the_running_checkout_to_finish() {
     let tokio = Runtime::new().expect("runtime");
     let data = tempfile::tempdir().expect("data");
     let store = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
-    let remote = RemoteRuntime::build(tokio.handle().clone(), Arc::clone(&store)).expect("remote");
+    let remote = RemoteRuntime::build(tokio.handle().clone(), Arc::clone(&store));
+    let remote = Arc::new(remote.expect("remote"));
     let session = support::open_session(&tokio, store);
     let cache = Arc::new(store::open_gui_cache_store(data.path()).expect("cache"));
     let scheduler = session.scheduler();
@@ -143,9 +146,13 @@ fn a_quit_waits_for_the_running_checkout_to_finish() {
 
     let runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let settler = CacheSettler::new(data.path().to_path_buf(), cache);
-    let mut quitting = drain(&remote, &runtime, scheduler, settler, DEADLINE);
+    let mut quitting = drain(&remote, &runtime, scheduler.clone(), settler, DEADLINE);
     let early = tokio.block_on(async { tokio::time::timeout(STILL_RUNNING, &mut quitting).await });
     assert!(early.is_err(), "the quit cut a running checkout");
+    let read = named_job("read-while-quitting").expect("job");
+    tokio
+        .block_on(scheduler.run(GitOperationKind::Read, None, Some(read), |_| Ok(())))
+        .expect("a user who stays can go on");
 
     release.send(()).expect("release");
     tokio.block_on(quitting).expect("drained");

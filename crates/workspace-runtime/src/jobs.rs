@@ -705,12 +705,17 @@ impl GitScheduler {
 
     pub async fn shutdown_and_drain(&self) -> Result<(), Error> {
         self.shutdown()?;
+        self.mutations_finished().await;
+        Ok(())
+    }
+
+    pub async fn mutations_finished(&self) {
         loop {
             let notified = self.inner.mutations_drained.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
             if self.inner.active_mutations.load(Ordering::Acquire) == 0 {
-                return Ok(());
+                return;
             }
             notified.await;
         }
@@ -1158,6 +1163,11 @@ impl GitScheduler {
         let inner = Arc::clone(&self.inner);
         runtime
             .spawn_blocking(move || {
+                if kind.is_mutation() {
+                    inner.active_mutations.fetch_add(1, Ordering::AcqRel);
+                }
+                let _mutation =
+                    MutationCompletion { inner: Arc::clone(&inner), active: kind.is_mutation() };
                 {
                     let mut state = lock(&record.state)?;
                     if let Some(reason) = state.cancellation {
@@ -1171,11 +1181,6 @@ impl GitScheduler {
                 }
                 record.announce_start();
                 let queued = record.submitted_at.elapsed();
-                if kind.is_mutation() {
-                    inner.active_mutations.fetch_add(1, Ordering::AcqRel);
-                }
-                let _mutation =
-                    MutationCompletion { inner: Arc::clone(&inner), active: kind.is_mutation() };
                 let context = JobContext { record: Arc::clone(&record) };
                 git_engine::take_read_open_time();
                 let compute_started = Instant::now();

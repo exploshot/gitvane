@@ -97,7 +97,7 @@ fn seeded_store(directory: &std::path::Path) -> (SqlStore, BusFixture) {
     seed_released_bindings(&fixture);
     assert_eq!(binding_count(&fixture), SEEDED_BINDINGS);
     assert_eq!(run_count(&fixture), TERMINAL_RUN_SEEDS.len() as i64);
-    store.set_pool_history_retention(settings()).expect("retention settings");
+    store.begin_pool_history_retention_sweep(settings()).expect("retention settings");
     (store, fixture)
 }
 

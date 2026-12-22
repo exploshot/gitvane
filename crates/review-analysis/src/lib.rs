@@ -11,7 +11,7 @@ mod reconciliation;
 mod stacks;
 mod titles;
 mod tokens;
-pub use hunk_walk::{HunkWalk, WALK_EDGE_CAP, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk};
+pub use hunk_walk::{HunkWalk, WALK_EDGE_CAP, WalkEdge, WalkStack, WalkUnit};
 pub use patch_header::parse_hunk_header;
 pub use reconciliation::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
@@ -1250,90 +1250,6 @@ pub struct ReviewAnalysisPhaseDurations {
     pub test_subject_directory_lookups: usize,
     pub node_ordering: Duration,
     pub validation: Duration,
-}
-
-pub fn analyze_pull_request(
-    repo_path: &str,
-    inventory: &ReviewAnalysisInventory,
-) -> Result<ReviewAnalysis> {
-    analyze_pull_request_with_rules(
-        repo_path,
-        inventory,
-        &ReviewOrderRuleTable::default(),
-        &ReviewOrderRuleSource::Global,
-    )
-}
-
-pub fn analyze_pull_request_with_rules(
-    repo_path: &str,
-    inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-) -> Result<ReviewAnalysis> {
-    analyze_pull_request_with_rules_and_phase_durations(
-        repo_path,
-        inventory,
-        rule_table,
-        table_source,
-    )
-    .map(|(analysis, _durations)| analysis)
-}
-
-pub fn analyze_pull_request_with_rules_and_phase_durations(
-    repo_path: &str,
-    inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
-    analyze_pull_request_with_rules_and_phase_durations_and_progress(
-        repo_path,
-        inventory,
-        rule_table,
-        table_source,
-        &mut |_, _, _, _| Ok(()),
-    )
-}
-
-pub fn analyze_pull_request_with_rules_and_phase_durations_and_progress(
-    repo_path: &str,
-    inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
-) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
-    analyze_pull_request_with_rules_and_publication(
-        repo_path,
-        inventory,
-        rule_table,
-        table_source,
-        progress,
-        &mut |_| Ok(String::new()),
-        &mut |_| Ok(()),
-    )
-}
-
-pub fn analyze_pull_request_with_rules_and_publication(
-    repo_path: &str,
-    inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
-    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &mut dyn FnMut(Vec<ReviewAnalysisPage>) -> Result<()>,
-) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
-    let local_diff_started = Instant::now();
-    let local_evidence = local_review_evidence(repo_path, inventory)?;
-    let local_diff_duration = local_diff_started.elapsed();
-    let (analysis, mut durations) = analyze_pull_request_with_rules_and_hotspots(
-        repo_path,
-        inventory,
-        ReviewOrderRuleInput { table: rule_table, source: table_source },
-        &ReviewHotspotInput::Available(BTreeMap::new()),
-        local_evidence,
-        ReviewAnalysisCallbacks { progress, begin, publish },
-    )?;
-    durations.authoritative_diff += local_diff_duration;
-    Ok((analysis, durations))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -332,7 +332,12 @@ async fn interrupted_execution_cannot_resume_beside_a_replacement() {
     .expect("execution");
     let initial = fixture
         .store
-        .create_multiplan_flow_execution(initial, fixture.snapshot().multiplan.revision)
+        .admit_multiplan_flow_execution(
+            initial,
+            fixture.snapshot().multiplan.revision,
+            false,
+            |_| Ok(()),
+        )
         .await
         .expect("claim");
     let service = FlowService::new(
@@ -374,8 +379,18 @@ async fn insertion_failure_rolls_back_the_multiplan_claim() {
     .expect("execution");
     let mut unrelated = execution.clone();
     unrelated.package.multiplan_approval = None;
-    fixture.store.create_flow_execution(unrelated).await.expect("existing execution");
-    assert!(fixture.store.create_multiplan_flow_execution(execution, revision).await.is_err());
+    fixture
+        .store
+        .admit_flow_execution(unrelated, false, |_| Ok(()))
+        .await
+        .expect("existing execution");
+    assert!(
+        fixture
+            .store
+            .admit_multiplan_flow_execution(execution, revision, false, |_| Ok(()))
+            .await
+            .is_err()
+    );
     assert_eq!(fixture.status(), MultiplanPrStatus::NotStarted);
     assert_eq!(fixture.snapshot().multiplan.revision, revision);
     let all = fixture

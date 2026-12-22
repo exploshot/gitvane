@@ -146,11 +146,9 @@ impl AgentRunRepository {
         after_sequence: Option<u64>,
         limit: u32,
     ) -> shared_errors::Result<Vec<AgentRunStep>> {
-        conn.runtime.block_on(conn.store.list_agent_run_steps(
-            run_id,
-            after_sequence.unwrap_or_default(),
-            limit,
-        ))
+        conn.runtime
+            .block_on(conn.store.get_agent_run_detail(run_id, after_sequence, None, limit))
+            .map(|detail| detail.steps)
     }
 }
 

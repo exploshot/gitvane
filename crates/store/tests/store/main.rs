@@ -197,8 +197,6 @@ mod sql_types;
 mod sql_worker;
 #[path = "../stack_resolution.rs"]
 mod stack_resolution;
-#[path = "../store_busy_retry.rs"]
-mod store_busy_retry;
 #[path = "../team_spaces.rs"]
 mod team_spaces;
 #[path = "../team_trusted_devices_migration.rs"]

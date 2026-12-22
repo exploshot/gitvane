@@ -812,13 +812,6 @@ impl SqlStore {
         self.durable().put(&PREVIEW_SESSIONS, &identity_key(&identity), &stored)
     }
 
-    pub fn begin_preview_session_for_pull_request(
-        &self,
-        identity: PreviewIdentity,
-    ) -> Result<Option<PreviewSession>> {
-        self.begin_preview_session_for_pull_request_with_owner(identity, None)
-    }
-
     pub fn begin_preview_session_for_pull_request_with_owner(
         &self,
         identity: PreviewIdentity,

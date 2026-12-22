@@ -1389,11 +1389,6 @@ impl SqlStore {
         self.recent_repository_writes_refused.load(Ordering::SeqCst)
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_profile_change_attempts_for_test(&self, count: u32) {
-        self.profile_changes.fail_next_attempts_for_test(count);
-    }
-
     pub fn observe_run_states(
         &self,
         observer: impl Fn(AgentRunId, RunState) -> Result<()> + Send + Sync + 'static,

@@ -140,7 +140,7 @@ fn count_only_retention_prunes_released_active_bindings_but_preserves_live_bindi
         max_bindings: Some(1),
         ..configured_settings()
     };
-    store.set_pool_history_retention(settings).expect("count-only retention");
+    store.begin_pool_history_retention_sweep(settings).expect("count-only retention");
     let outcome = sweep(&runtime, &store, directory.path(), SWEEP_BATCH_ONE);
     assert_eq!(outcome.removed_runs, 0);
     assert!(!outcome.has_more);
@@ -164,9 +164,9 @@ fn run_retention_deletes_unreleased_bindings_in_batches_before_deleting_the_run(
         max_bindings: None,
         ..configured_settings()
     };
-    store.set_pool_history_retention(original).expect("original run limit");
+    store.begin_pool_history_retention_sweep(original).expect("original run limit");
     store
-        .set_pool_history_retention(PoolHistoryRetentionSettings {
+        .begin_pool_history_retention_sweep(PoolHistoryRetentionSettings {
             max_terminal_runs: RUN_LIMIT_AFTER_DECREASE,
             ..original
         })

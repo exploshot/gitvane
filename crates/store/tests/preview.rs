@@ -594,12 +594,17 @@ async fn revised_pull_request_head_refuses_old_preview_revision() {
     store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
     assert!(
         store
-            .begin_preview_session_for_pull_request(identity.clone())
+            .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
             .expect("head check")
             .is_some()
     );
     let mut advanced = pull_request(&seeded_oid("bb"));
     advanced.fetched_at += 1;
     store.upsert_pull_request(advanced).await.expect("new head");
-    assert!(store.begin_preview_session_for_pull_request(identity).expect("stale check").is_none());
+    assert!(
+        store
+            .begin_preview_session_for_pull_request_with_owner(identity, None)
+            .expect("stale check")
+            .is_none()
+    );
 }

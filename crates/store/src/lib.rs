@@ -174,7 +174,7 @@ mod store_busy;
 mod window_bounds;
 pub use window_bounds::{SavedWindowBounds, WindowMode, WindowRect};
 mod tracker_preview_version;
-pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
+pub use store_busy::{STORE_BUSY_RETRIES, store_busy_backoff};
 pub use tracker_preview_version::{
     TrackerCredentialUpdate, TrackerPreviewVersion, begin_tracker_credential_update,
     begin_tracker_removal_update, renew_jira_credentials, tracker_preview_version,
@@ -260,13 +260,11 @@ pub use cache_roles::{
     CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, open_cache_store,
     open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
 };
-pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
+pub use ci_insights::merge_ci_check_attempts;
 pub use commit_graph::{
     GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES, get_commit_graph, put_commit_graph,
 };
-pub use commit_nodes::{
-    get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
-};
+pub use commit_nodes::{get_repository_cached_commit_nodes, put_cached_commit_nodes};
 pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
 pub use durable::{
@@ -297,7 +295,7 @@ pub use schema::{
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,
     WorktreeViewStateRead, get_worktree_view_state, load_worktree_view_states,
-    patch_worktree_view_state, put_worktree_view_state,
+    patch_worktree_view_state,
 };
 
 pub use provider_profiles::{
@@ -335,12 +333,8 @@ pub use sql::multiplan::{
     multiplan_prs_for_repository, pr_content_hash, question_content_hash,
     record_multiplan_pr_heads, refresh_multiplan_content_hashes, save_multiplan_at_revision,
     save_multiplan_observing_heads, validate_multiplan_build_window, with_multiplan_merge_guard,
-    with_multiplan_revision_guard,
 };
-pub use sql::network_mount::{
-    is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
-    require_local_macos_filesystem,
-};
+pub use sql::network_mount::{is_local_linux_filesystem, is_local_macos_filesystem};
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
@@ -403,7 +397,7 @@ pub use sql::{
     find_worktree, latest_local_check_run, latest_local_check_verdict, list_draft_comments,
     list_local_check_definitions, list_open_pull_request_numbers, list_provider_accounts,
     list_provider_repositories, list_pull_request_cache_targets, list_pull_request_inbox,
-    list_pull_request_reviewers, list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests, list_pull_requests_matching_filter,
     list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_conditional_validators, load_saved_pr_views,

@@ -82,15 +82,6 @@ impl CargoDocumentCache {
     }
 }
 
-pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsight>> {
-    analyze_cargo_cached(
-        input,
-        &mut CargoDocumentCache::default(),
-        &mut StandardCargoDocumentParser,
-        None,
-    )
-}
-
 pub(crate) fn analyze_cargo_cached(
     input: CargoAnalysisInput<'_>,
     cache: &mut CargoDocumentCache,

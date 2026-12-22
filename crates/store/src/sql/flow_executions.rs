@@ -296,18 +296,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&execution)?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
-                stage_create_execution(snapshot, &mut writes, &execution)?;
-                Ok((writes, execution.clone()))
-            })
-        })
-        .await
-    }
-
     pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
         let durable = self.durable_handle();
         self.read(move || get_flow_execution(&durable.snapshot()?, &id)).await

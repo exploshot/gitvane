@@ -810,7 +810,7 @@ async fn stopping_flow_removes_its_completed_author_worktree_inner() {
         role: FlowNodeRunRole::Author,
         local_pull_request_id: Some(staged.id.as_str().to_owned()),
     });
-    store.create_flow_execution(execution).await.expect("store running flow");
+    store.admit_flow_execution(execution, false, |_| Ok(())).await.expect("store running flow");
     let services = Arc::new(services);
     let runner = Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), None));
     let service = FlowService::new(Arc::clone(&store), runner);

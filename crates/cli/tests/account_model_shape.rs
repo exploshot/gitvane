@@ -87,7 +87,7 @@ async fn model_browser_helper_delivers_once_without_startup_or_secret_output() {
     use tokio::process::Command;
     use tokio::time::{Duration, timeout};
     let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("root");
-    let browser = LoginBrowserHandoff::new(root.path()).expect("socket");
+    let browser = LoginBrowserHandoff::new(root.path()).await.expect("socket");
     assert_eq!(std::fs::read_dir(root.path()).expect("population").count(), 1);
     let url = "https://chatgpt.com/auth/login?secret=fixture";
     let mut helper = Command::new(env!("CARGO_BIN_EXE_gv"));
@@ -104,21 +104,44 @@ async fn model_browser_helper_delivers_once_without_startup_or_secret_output() {
     assert!(output.stdout.is_empty());
     assert!(output.stderr.is_empty());
     assert_eq!(std::fs::read_dir(root.path()).expect("entries").count(), 0);
-    for arguments in [vec![], vec![url.to_owned()], vec!["x".repeat(8193)]] {
-        let output = timeout(
-            Duration::from_secs(10),
-            Command::new(env!("CARGO_BIN_EXE_gv"))
-                .env_clear()
-                .env("GITVANE_BROWSER_SOCKET", root.path().join("absent.sock"))
-                .args(arguments)
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .expect("helper deadline")
-        .expect("helper");
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
-        assert!(output.stderr.is_empty());
+    let output = timeout(
+        Duration::from_secs(10),
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .env_clear()
+            .env("GITVANE_BROWSER_SOCKET", root.path().join("absent.sock"))
+            .arg(url)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("helper deadline")
+    .expect("helper");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn leaked_browser_socket_environment_preserves_normal_cli_dispatch() {
+    for arguments in [
+        vec!["--help"],
+        vec!["--version"],
+        vec!["--help", "https://chatgpt.com/auth/login"],
+        vec!["https://evil.example/login"],
+    ] {
+        let ordinary = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .env_remove("GITVANE_BROWSER_SOCKET")
+            .args(&arguments)
+            .output()
+            .expect("ordinary CLI");
+        assert!(!ordinary.stdout.is_empty() || !ordinary.stderr.is_empty());
+        let leaked = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .env("GITVANE_BROWSER_SOCKET", "/nonexistent-gitvane-browser-socket")
+            .args(&arguments)
+            .output()
+            .expect("leaked environment CLI");
+        assert_eq!(leaked.status.code(), ordinary.status.code());
+        assert_eq!(leaked.stdout, ordinary.stdout);
+        assert_eq!(leaked.stderr, ordinary.stderr);
     }
 }

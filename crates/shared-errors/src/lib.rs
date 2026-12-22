@@ -328,6 +328,8 @@ pub enum Error {
     ModelProviderLoginCancelled,
     #[error("the sign-in page could not be opened in a browser; open it manually or retry")]
     ModelProviderLoginBrowserUnavailable,
+    #[error("sign-in browser socket path exceeds the Unix socket path limit")]
+    ModelProviderLoginSocketPathTooLong,
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
     #[error("a GitVane account connection is already in progress")]

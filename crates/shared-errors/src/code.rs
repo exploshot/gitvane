@@ -228,6 +228,7 @@ define_error_codes! {
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
     Error::ModelProviderLoginCancelled => "model_provider_login_cancelled", Refused,
     Error::ModelProviderLoginBrowserUnavailable => "model_provider_login_browser_unavailable", Unavailable,
+    Error::ModelProviderLoginSocketPathTooLong => "model_provider_login_socket_path_too_long", InvalidInput,
     Error::ModelProviderLoginCredentialPending => "model_provider_login_credential_pending", Unavailable,
     Error::GitVaneAccountBusy => "gitvane_account_busy", Busy,
     Error::GitVaneAccountAlreadyConnected => "gitvane_account_already_connected", Conflict,

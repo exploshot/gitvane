@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::microvm::valid_egress_host_pattern;
 use crate::repository_configuration::{
     ConfigurationScope, MAX_CONFIGURATION_LAYERS, McpSecretReference, ResolutionContext,
     branch_pattern_matches,
@@ -19,6 +20,7 @@ pub const MAX_PREVIEW_COMMAND_BYTES: usize = 4096;
 pub const MAX_PREVIEW_CONFIG_BYTES: usize = 64 * 1024;
 pub const MAX_PREVIEW_ARGUMENTS: usize = 64;
 pub const MAX_PREVIEW_REQUIREMENTS: usize = 32;
+pub const MAX_PREVIEW_EGRESS_HOSTS: usize = 16;
 pub const MAX_PREVIEW_ROUTE_BYTES: usize = 512;
 pub const PREVIEW_DEFAULT_VCPUS: u8 = 2;
 pub const PREVIEW_DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
@@ -70,6 +72,7 @@ pub enum PreviewRejection {
     InvalidPort,
     InvalidRoute,
     InvalidRequirement,
+    InvalidEgressHost,
     Unauthorized,
     StaleRevision,
     InvalidTransition,
@@ -427,6 +430,8 @@ pub struct PreviewProposal {
     pub readiness: PreviewReadiness,
     pub capabilities: PreviewCapabilities,
     pub requirements: Vec<PreviewRequirement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub egress_hosts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -542,6 +547,12 @@ impl PreviewProposal {
         self.install.validate()?;
         self.start.validate()?;
         self.readiness.validate()?;
+        if self.egress_hosts.len() > MAX_PREVIEW_EGRESS_HOSTS
+            || !self.egress_hosts.iter().all(|host| valid_egress_host_pattern(host))
+            || !self.egress_hosts.is_sorted_by(|left, right| left < right)
+        {
+            return Err(PreviewRejection::InvalidEgressHost);
+        }
         if self.requirements.len() > MAX_PREVIEW_REQUIREMENTS {
             return Err(PreviewRejection::InvalidRequirement);
         }

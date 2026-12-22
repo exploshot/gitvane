@@ -6,8 +6,8 @@ use crate::atoms::{action_click, muted_text, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR, PR_PREVIEW_BASE_SUFFIX,
-    PR_PREVIEW_CLOSE_ID, PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID,
-    PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
+    PR_PREVIEW_CLOSE_ID, PR_PREVIEW_EXPORT_ID, PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR,
+    PR_PREVIEW_REFRESH_ID, PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
 };
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
@@ -51,6 +51,9 @@ pub fn pr_preview_panel(
                 }))
                 .children(view.can_approve.then(|| {
                     control(PR_PREVIEW_APPROVE_ID, copy::PREVIEW_APPROVE, PreviewAction::Approve)
+                }))
+                .children(view.can_export.then(|| {
+                    control(PR_PREVIEW_EXPORT_ID, copy::PREVIEW_EXPORT, PreviewAction::Export)
                 }))
                 .children(
                     view.can_start

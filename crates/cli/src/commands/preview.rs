@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Subcommand, ValueEnum};
+use gitvane_core::agent_run_egress::install_gateways;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
@@ -343,6 +344,7 @@ pub async fn run_foreground_start(
         &directory,
         Some(&resource_dir),
         guest_layers(&store, &directory)?,
+        install_gateways(Arc::clone(&store)),
     )
     .with_repository_scope(scoped_repository(&repository_path)?);
     let mut cancelled = false;
@@ -710,6 +712,7 @@ async fn run_pr_configuration(
         &directory,
         resource_dir().as_deref(),
         guest_layers(&sql, &directory)?,
+        install_gateways(Arc::clone(&sql)),
     )
     .with_repository_scope(scoped_repository(&path)?);
     let id =
@@ -726,12 +729,7 @@ async fn run_pr_configuration(
         return configuration_unavailable(name, export, reason);
     };
     if export && let Some(settings) = service.settings(identity.clone())? {
-        let outcome = with_scoped_repository(&path, || {
-            Ok(workspace_runtime::preview_configuration::write_preview_configuration(
-                &path,
-                &settings.proposal,
-            ))
-        })?;
+        let outcome = service.export_configuration(&path, settings.proposal).await?;
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
     if !export && let Some(expected_proposal_digest) = expected_proposal_digest {
@@ -748,12 +746,8 @@ async fn run_pr_configuration(
             PreviewConfigurationOutcome::Draft(draft) => {
                 let settings = service.settings(identity)?;
                 let proposal =
-                    settings.as_ref().map_or(&draft.proposal, |settings| &settings.proposal);
-                with_scoped_repository(&path, || {
-                    Ok(workspace_runtime::preview_configuration::write_preview_configuration(
-                        &path, proposal,
-                    ))
-                })?
+                    settings.map_or_else(|| draft.proposal.clone(), |settings| settings.proposal);
+                service.export_configuration(&path, proposal).await?
             }
             PreviewConfigurationOutcome::Rejected(reason) => {
                 PreviewExportOutcome::Rejected(*reason)
@@ -930,6 +924,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 &directory,
                 resource_dir.as_deref(),
                 guest_layers(&store, &directory)?,
+                install_gateways(Arc::clone(&store)),
             )
             .with_repository_scope(scoped_repository(&repository_path)?);
             let outcome = owner
@@ -1538,6 +1533,7 @@ async fn prepare_comparison(
                     &directory,
                     resource_dir.as_deref(),
                     guest_layers(&store, &directory)?,
+                    install_gateways(Arc::clone(&store)),
                 ),
             }
             .with_repository_scope(scoped_repository(&repository_path)?),

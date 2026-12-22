@@ -25,6 +25,11 @@ const DJANGO_PORT: u16 = 8000;
 const FLASK_PORT: u16 = 5000;
 const NODE_TOOLCHAIN: &str = "node";
 const PYTHON_TOOLCHAIN: &str = "python";
+const TOOLCHAIN_REGISTRIES: [(&str, &[&str]); 3] = [
+    (NODE_TOOLCHAIN, &["registry.npmjs.org", "registry.yarnpkg.com"]),
+    (PYTHON_TOOLCHAIN, &["files.pythonhosted.org", "pypi.org"]),
+    ("rust", &["index.crates.io", "static.crates.io"]),
+];
 const MARKERS: [&str; 14] = [
     "package.json",
     "package-lock.json",
@@ -100,6 +105,8 @@ struct FileProposal {
     readiness: PreviewReadiness,
     capabilities: PreviewCapabilities,
     requirements: Vec<FileRequirement>,
+    #[serde(default)]
+    egress_hosts: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -107,6 +114,17 @@ struct FileProposal {
 struct FileRequirement {
     name: String,
     seed_data: bool,
+}
+
+fn install_hosts(toolchain: &str, named: Vec<String>) -> Vec<String> {
+    TOOLCHAIN_REGISTRIES
+        .iter()
+        .filter(|(name, _)| *name == toolchain)
+        .flat_map(|(_, hosts)| hosts.iter().map(|host| (*host).to_owned()))
+        .chain(named)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn proposal_from_file(
@@ -121,6 +139,7 @@ fn proposal_from_file(
         schema_version: proposal.schema_version,
         project_root: proposal.project_root,
         image,
+        egress_hosts: install_hosts(&proposal.toolchain, proposal.egress_hosts),
         toolchain: proposal.toolchain,
         install: proposal.install,
         start: proposal.start,
@@ -216,6 +235,7 @@ pub fn export_preview_yaml(proposal: &PreviewProposal) -> Result<String, Preview
                         seed_data: requirement.seed_data,
                     })
                     .collect(),
+                egress_hosts: proposal.egress_hosts.clone(),
             },
         }],
     };
@@ -371,6 +391,7 @@ fn detect_project(
         readiness: PreviewReadiness { port, route: DEFAULT_ROUTE.to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: true },
         requirements: Vec::new(),
+        egress_hosts: install_hosts(toolchain, Vec::new()),
     };
     proposal.validate()?;
     Ok(Some(proposal))

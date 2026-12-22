@@ -196,6 +196,72 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(forwarded[0]['url'], 'https://cache.nixos.org/nar/abc.nar.xz')
                 self.assertIn(['accept', 'application/x-nix-nar'], forwarded[0]['headers'])
 
+    def test_registry_tunnel_forwards_only_bare_gets_for_its_host(self):
+        body = b'packument'
+        forwarded = []
+        contexts = []
+
+        def certificate(host):
+            contexts.append(host)
+            context = mock.Mock()
+            context.wrap_socket.side_effect = lambda connection, server_side: connection.dup()
+            return context
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, len(body)) + body)
+
+                def tunnel(authority, method):
+                    with socket.create_connection(server.server_address,
+                                                  HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
+                            client.makefile('rb') as reader:
+                        client.sendall(f'CONNECT {authority} HTTP/1.1\r\n\r\n'.encode())
+                        status = int(reader.readline().split()[1])
+                        if status != HTTP_OK:
+                            return status, b''
+                        self.assertEqual(reader.readline(), b'\r\n')
+                        client.sendall(f'{method} /@scope%2fname?write=true HTTP/1.1\r\n'
+                                       'Host: other.example\r\nAuthorization: Bearer secret\r\n'
+                                       'Content-Length: 0\r\n\r\n'.encode())
+                        response = http.client.HTTPResponse(client, method=method)
+                        response.begin()
+                        return response.status, response.read()
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module.REGISTRY_CERTIFICATES, 'context',
+                                              side_effect=certificate):
+                        self.assertEqual(tunnel('registry.npmjs.org:443', 'GET'), (HTTP_OK, body))
+                        self.assertEqual(tunnel('registry.npmjs.org:443', 'POST')[0],
+                                         module.HTTP_BAD_REQUEST)
+                        for authority in ('registry.npmjs.org:22', '127.0.0.1:443', 'localhost:443',
+                                          'a/b.example:443', 'registry.npmjs.org'):
+                            with self.subTest(authority=authority):
+                                self.assertEqual(tunnel(authority, 'GET')[0], module.HTTP_FORBIDDEN)
+                finally:
+                    server.shutdown()
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        self.assertEqual(contexts, ['registry.npmjs.org'] * 2)
+        self.assertEqual(len(forwarded), 1)
+        self.assertEqual(forwarded[0]['url'],
+                         'https://registry.npmjs.org/@scope%2fname?write=true')
+        self.assertEqual(forwarded[0]['headers'], [])
+        self.assertEqual(forwarded[0]['account_id'], '')
+
     def test_package_cache_route_rejects_invalid_paths_and_post(self):
         cases = (('GET', '/package/cache.nixos.org/../secrets'),
                  ('GET', '/package/cache.nixos.org/%2e%2e/secrets'),

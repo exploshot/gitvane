@@ -4,7 +4,10 @@ use shared_errors::Result;
 use super::{RepositoryEvent, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind};
-use crate::model::{ComparisonAction, PreviewAction, PreviewModel, PreviewSide, RepositorySubview};
+use crate::model::{
+    ComparisonAction, PreviewAction, PreviewModel, PreviewSide, RepositorySubview,
+    preview_export_result,
+};
 
 #[derive(Clone, Copy)]
 struct PreviewRun {
@@ -43,6 +46,19 @@ impl RepositoryView {
                         copy::PREVIEW_APPROVE_FAILED,
                         runtime.preview_approve(path, identity, digest),
                         PreviewModel::apply_open,
+                        cx,
+                    );
+                }
+            }
+            PreviewAction::Export => {
+                if let Some(proposal) = model.begin_export() {
+                    let exported = runtime.preview_export(path, proposal);
+                    self.finish_preview(
+                        run,
+                        copy::JOB_EXPORTING_PREVIEW,
+                        copy::PREVIEW_EXPORT_FAILED,
+                        async move { preview_export_result(exported.await?) },
+                        PreviewModel::apply_export,
                         cx,
                     );
                 }

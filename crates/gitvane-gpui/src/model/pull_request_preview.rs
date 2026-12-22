@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewCommand, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewSession,
-    PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
+    PreviewCommand, PreviewExportOutcome, PreviewFailure, PreviewIdentity, PreviewPhase,
+    PreviewProposal, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewUnavailable,
 };
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
@@ -30,6 +31,7 @@ pub enum PreviewSide {
 pub enum PreviewAction {
     Open(u64),
     Approve,
+    Export,
     Start,
     Stop,
     Refresh,
@@ -47,6 +49,7 @@ pub struct PreviewPanelView {
     pub dropped_log_bytes: u64,
     pub can_open: bool,
     pub can_approve: bool,
+    pub can_export: bool,
     pub can_start: bool,
     pub can_stop: bool,
     pub can_refresh: bool,
@@ -150,6 +153,18 @@ fn log_tail(session: &PreviewSession) -> Vec<String> {
         .collect();
     lines.reverse();
     lines
+}
+
+pub fn preview_export_result(outcome: PreviewExportOutcome) -> Result<()> {
+    let reason = match outcome {
+        PreviewExportOutcome::Exported => return Ok(()),
+        PreviewExportOutcome::Rejected(PreviewRejection::ExportExists) => {
+            copy::PREVIEW_EXPORT_EXISTS
+        }
+        PreviewExportOutcome::Rejected(_) => copy::PREVIEW_EXPORT_REJECTED,
+        PreviewExportOutcome::Unavailable(reason) => unavailable_line(reason),
+    };
+    Err(Error::Validation { reason: reason.to_owned() })
 }
 
 pub type PreviewInputs = (HashMap<u64, PreviewTarget>, HashMap<u64, String>);
@@ -286,6 +301,18 @@ impl PreviewModel {
         Some(request)
     }
 
+    pub fn begin_export(&mut self) -> Option<PreviewProposal> {
+        let proposal = self.idle_opened()?.settings.as_ref()?.proposal.clone();
+        self.busy = true;
+        Some(proposal)
+    }
+
+    pub fn apply_export(&mut self, sequence: u64, _exported: ()) {
+        if self.sequence == sequence {
+            self.busy = false;
+        }
+    }
+
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
         let opened = self.idle_opened()?;
         if !opened.settings.as_ref().is_some_and(launchable) || !startable(&opened.session) {
@@ -367,6 +394,13 @@ impl PreviewModel {
                     format!("{}{}", copy::PREVIEW_PORT_PREFIX, proposal.readiness.port),
                     format!("{}{}", copy::PREVIEW_READY_PREFIX, proposal.readiness.route),
                 ];
+                view.commands.extend(
+                    proposal
+                        .egress_hosts
+                        .iter()
+                        .map(|host| format!("{}{host}", copy::PREVIEW_EGRESS_PREFIX)),
+                );
+                view.can_export = !self.busy;
                 view.commands.extend(proposal.requirements.iter().map(|requirement| {
                     let seeded =
                         if requirement.seed_data { copy::PREVIEW_REQUIREMENT_SEEDED } else { "" };

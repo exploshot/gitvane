@@ -526,6 +526,7 @@ fn proposal() -> PreviewProposal {
         readiness: PreviewReadiness { port: 3000, route: "/health".to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
         requirements: Vec::new(),
+        egress_hosts: Vec::new(),
     }
 }
 

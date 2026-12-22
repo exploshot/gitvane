@@ -11,17 +11,19 @@ pub use agents::microvm::preview::{
     PreviewGuest, PreviewGuestLauncher, PreviewGuestStop, PreviewLaunchRequest,
     UnavailablePreviewLauncher,
 };
+pub use agents::microvm::session::InstallGatewayFactory;
 use serde::Serialize;
 use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
     GuestLiveness, PreviewAdapterSnapshot, PreviewComparisonIdentities,
-    PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity,
-    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
+    PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome, PreviewExportOutcome,
+    PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
+    PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome,
+    PreviewStopReason, PreviewUnavailable, StartPreviewRequest, preview_revision_is_current,
+    resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -341,6 +343,7 @@ impl PreviewService {
         app_data_dir: &Path,
         resource_dir: Option<&Path>,
         guest_layers: Arc<dyn PreviewGuestLayers>,
+        install_gateways: Arc<InstallGatewayFactory>,
     ) -> Self {
         let resource_dir = resource_dir.map(Path::to_path_buf);
         let launcher_data_dir = app_data_dir.to_path_buf();
@@ -351,7 +354,11 @@ impl PreviewService {
             })?;
             let bundle =
                 crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, &launcher_data_dir)?;
-            Ok(Arc::new(bundle.replaceable_preview_launcher()))
+            Ok(Arc::new(
+                bundle
+                    .replaceable_preview_launcher()
+                    .with_install_gateways(Arc::clone(&install_gateways)),
+            ))
         });
         let launcher: Arc<dyn PreviewGuestLauncher> =
             Arc::new(ReloadingPreviewLauncher { resolve });
@@ -796,6 +803,18 @@ impl PreviewService {
                 &|toolchain| images.get(toolchain).cloned(),
                 detection_only,
             ))
+        })
+        .await
+    }
+
+    pub async fn export_configuration(
+        &self,
+        repository_path: &str,
+        proposal: PreviewProposal,
+    ) -> Result<PreviewExportOutcome> {
+        let path = repository_path.to_owned();
+        self.scheduled_repository(repository_path, move || {
+            Ok(crate::preview_configuration::write_preview_configuration(&path, &proposal))
         })
         .await
     }
@@ -1671,6 +1690,7 @@ impl PreviewService {
                     install: &launch_proposal.install,
                     start: &launch_proposal.start,
                     readiness: &launch_proposal.readiness,
+                    egress_hosts: &launch_proposal.egress_hosts,
                     limits: PreviewGuestLimits::default(),
                 },
                 &|ownership| {

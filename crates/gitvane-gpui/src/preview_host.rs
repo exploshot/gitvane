@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::agent_run_egress::install_gateways;
 use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewIdentity, PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable,
-    StartPreviewRequest,
+    PreviewExportOutcome, PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
+    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -73,6 +74,7 @@ impl PreviewHost {
                     dashboard.scheduler(),
                     self.directory.clone(),
                 )),
+                install_gateways(Arc::clone(&self.store)),
             )
             .with_repository_scope(dashboard.repository_scope())
             .with_scheduler(dashboard.scheduler()),
@@ -124,6 +126,17 @@ pub async fn approve(
     let revision = identity.revision.clone();
     service.approve(identity, digest)?;
     open(service, dashboard, path, pull_request_id, revision).await
+}
+
+pub async fn export(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    proposal: PreviewProposal,
+) -> Result<PreviewExportOutcome> {
+    if let Some(reason) = admitted(&service, &path).await? {
+        return Ok(PreviewExportOutcome::Unavailable(reason));
+    }
+    service.export_configuration(repository_text(&path)?, proposal).await
 }
 
 pub async fn start(

@@ -538,7 +538,8 @@ impl OpenSpace {
                 continue;
             }
             if !merged.contains(&row.hash) {
-                if row.author == own && matches!(row.state, StoredSpaceEntryState::Rejected(_)) {
+                let refused = matches!(row.state, StoredSpaceEntryState::Rejected(_));
+                if row.author == own && refused && row.state != REUSED {
                     return Ok(Outgoing::Held);
                 }
                 continue;

@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1167,7 +1168,7 @@ fn rollback_prefix(
     checkout.remove_untracked(true);
     checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
     checkout.path(child_glob.clone()).map_err(|err| git_err(operation, err))?;
-    crate::checkout_filters::require_unfiltered_checkout(repo)?
+    require_unfiltered_checkout(repo, Some(head_tree.as_object()), None, &checkout)?
         .checkout_tree(head_tree.as_object(), Some(&mut checkout))
         .map_err(|err| git_err(operation, err))?;
     repo.reset_default(Some(head.as_object()), [literal_prefix, child_glob])
@@ -1266,7 +1267,7 @@ fn checkout_scoped(
     checkout
         .path(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))
         .map_err(|err| git_err(operation, err))?;
-    crate::checkout_filters::require_unfiltered_checkout(repo)?
+    require_unfiltered_checkout(repo, Some(tree.as_object()), None, &checkout)?
         .checkout_tree(tree.as_object(), Some(&mut checkout))
         .map_err(|err| git_err(operation, err))
 }

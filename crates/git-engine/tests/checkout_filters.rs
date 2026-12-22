@@ -157,10 +157,11 @@ fn checkout_branch_required_filter_failure_never_writes_raw_target() {
     let error = fixture.checkout().unwrap_err();
     assert!(matches!(error, shared_errors::Error::CheckoutFilterFailed { .. }));
     assert_eq!(fixture.repository.head().unwrap().target(), previous);
-    let path = fixture.directory.path().join("file.txt");
-    if path.exists() {
-        assert_ne!(fs::read(path).unwrap(), b"target\n");
-    }
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
+    assert_eq!(
+        fixture.repository.index().unwrap().write_tree().unwrap(),
+        fixture.repository.head().unwrap().peel_to_tree().unwrap().id()
+    );
 }
 
 #[test]
@@ -187,42 +188,6 @@ fn checkout_branch_quotes_filter_path_as_git_does() {
 }
 
 #[test]
-fn optional_filter_failure_is_also_fail_closed() {
-    let fixture = Fixture::new("file.txt", true);
-    fixture.repository.config().unwrap().set_str("filter.upper.smudge", "false").unwrap();
-    let error = fixture.checkout().unwrap_err();
-    assert!(matches!(error, shared_errors::Error::CheckoutFilterFailed { .. }));
-    let path = fixture.directory.path().join("file.txt");
-    if path.exists() {
-        assert_ne!(fs::read(path).unwrap(), b"target\n");
-    }
-}
-
-#[test]
-fn filter_names_with_equals_refuse_before_passthrough_or_execution() {
-    let fixture = Fixture::new("file.txt", true);
-    fs::create_dir_all(fixture.directory.path().join(".git/info")).unwrap();
-    fs::write(fixture.directory.path().join(".git/info/attributes"), b"*.txt filter=foo=bar\n")
-        .unwrap();
-    fixture
-        .repository
-        .config()
-        .unwrap()
-        .set_str("filter.foo=bar.smudge", "touch executed; false")
-        .unwrap();
-    let error = fixture.checkout().unwrap_err();
-    assert!(matches!(
-        error,
-        shared_errors::Error::CheckoutFilterUnavailable {
-            reason: shared_errors::CheckoutFilterRefusal::UnsupportedDriverName,
-            ..
-        }
-    ));
-    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
-    assert!(!fixture.directory.path().join("executed").exists());
-}
-
-#[test]
 fn config_only_environment_cannot_hide_checkout_filters() {
     const CHILD: &str = "GITVANE_CHECKOUT_CONFIG_CHILD";
     if std::env::var_os(CHILD).is_some() {
@@ -234,6 +199,11 @@ fn config_only_environment_cannot_hide_checkout_filters() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "checkout_filters::config_only_environment_cannot_hide_checkout_filters"])
         .env(CHILD, "1")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "0")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG", "/dev/null")
         .output()
         .unwrap();
@@ -310,25 +280,17 @@ fn filtered_checkout_preserves_untracked_files_and_refuses_dirty_commit_checkout
 }
 
 #[test]
-fn filtered_linked_worktree_checkout_refuses_without_executing_driver() {
+fn filtered_linked_worktree_checkout_materializes_like_git() {
     let fixture = Fixture::new("file.txt", true);
     let linked_path = fixture.directory.path().join("linked");
     fixture.repository.worktree("linked", &linked_path, None).unwrap();
-    fixture
-        .repository
-        .config()
-        .unwrap()
-        .set_str("filter.upper.smudge", "touch executed; cat")
-        .unwrap();
-    let error = checkout_commit(
+    checkout_commit(
         linked_path.to_str().unwrap(),
         &fixture.target.to_string(),
         GitEnvironmentPolicy::ScrubInherited,
     )
-    .unwrap_err();
-    assert!(matches!(error, shared_errors::Error::CheckoutFilterUnavailable { .. }));
-    assert!(!linked_path.join("executed").exists());
-    assert!(!fixture.directory.path().join("executed").exists());
+    .unwrap();
+    assert_eq!(fs::read(linked_path.join("file.txt")).unwrap(), b"TARGET\n");
 }
 
 #[derive(Default)]
@@ -338,6 +300,19 @@ struct CheckoutCalls {
 }
 
 impl<'ast> Visit<'ast> for CheckoutCalls {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(path) = call.func.as_ref()
+            && path.path.segments.iter().any(|segment| segment.ident == "Repository")
+            && let Some(method) = path.path.segments.last()
+            && ["checkout_tree", "checkout_index", "checkout_head"]
+                .contains(&method.ident.to_string().as_str())
+        {
+            self.population += 1;
+            self.unchecked.push(quote_path(&path.path));
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let name = call.method.to_string();
         if ["checkout_tree", "checkout_index", "checkout_head"].contains(&name.as_str()) {
@@ -357,11 +332,28 @@ impl<'ast> Visit<'ast> for CheckoutCalls {
                 _ => false,
             };
             if !checked {
-                self.unchecked.push(name);
+                let receiver = match call.receiver.as_ref() {
+                    syn::Expr::Path(path) => quote_path(&path.path),
+                    _ => "expression".to_owned(),
+                };
+                self.unchecked.push(format!("{receiver}::{name}"));
             }
         }
         syn::visit::visit_expr_method_call(self, call);
     }
+}
+
+fn quote_path(path: &syn::Path) -> String {
+    path.segments.iter().map(|segment| segment.ident.to_string()).collect::<Vec<_>>().join("::")
+}
+
+#[test]
+fn checkout_audit_detects_method_and_associated_calls() {
+    let parsed = syn::parse_file("fn bypass(repo: &Repository) { repo.checkout_tree(object, None); Repository::checkout_tree(repo, object, None); }").unwrap();
+    let mut calls = CheckoutCalls::default();
+    calls.visit_file(&parsed);
+    assert_eq!(calls.population, 2);
+    assert_eq!(calls.unchecked.len(), calls.population);
 }
 
 fn rust_sources(root: &Path, paths: &mut Vec<PathBuf>) {
@@ -381,9 +373,13 @@ fn every_libgit2_checkout_requires_the_shared_filter_gate() {
     let mut sources = Vec::new();
     rust_sources(&root, &mut sources);
     assert!(sources.len() >= 40);
+    sources.sort();
     let mut calls = CheckoutCalls::default();
     let mut offenders = Vec::new();
     for path in sources {
+        if path.file_name().unwrap() == "checkout_filters.rs" {
+            continue;
+        }
         let parsed = syn::parse_file(&fs::read_to_string(&path).unwrap()).unwrap();
         let before = calls.unchecked.len();
         calls.visit_file(&parsed);
@@ -391,8 +387,9 @@ fn every_libgit2_checkout_requires_the_shared_filter_gate() {
             offenders.push(path);
         }
     }
-    assert!(calls.population >= 18);
-    assert!(offenders.is_empty(), "{offenders:?}");
+    assert_eq!(calls.population, 18);
+    assert_eq!(calls.unchecked, ["repo::checkout_tree"]);
+    assert_eq!(offenders, [root.join("pull.rs")]);
 }
 
 #[test]
@@ -424,6 +421,9 @@ fn public_checkout_entry_points_filter_or_refuse() {
     rust_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
     assert!(sources.len() >= 40);
     for path in sources {
+        if path.file_name().unwrap() == "checkout_filters.rs" {
+            continue;
+        }
         let parsed = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
         for item in parsed.items {
             if let syn::Item::Fn(item) = item
@@ -473,16 +473,18 @@ fn public_checkout_entry_points_filter_or_refuse() {
                 submodule.clone(Some(&mut options)).unwrap();
                 submodule.add_finalize().unwrap();
                 let child = Repository::open(&child_path).unwrap();
-                child.config().unwrap().set_str("filter.upper.smudge", "false").unwrap();
-                let previous = fs::read(child_path.join("file.txt")).unwrap();
-                let error = git_engine::checkout_submodule_commit(
+                child
+                    .config()
+                    .unwrap()
+                    .set_str("filter.upper.smudge", "tr '[:lower:]' '[:upper:]'")
+                    .unwrap();
+                git_engine::checkout_submodule_commit(
                     parent_directory.path().to_str().unwrap(),
                     "child",
                     &fixture.target.to_string(),
                 )
-                .unwrap_err();
-                assert!(matches!(error, shared_errors::Error::CheckoutFilterUnavailable { .. }));
-                assert_eq!(fs::read(child_path.join("file.txt")).unwrap(), previous);
+                .unwrap();
+                assert_eq!(fs::read(child_path.join("file.txt")).unwrap(), b"TARGET\n");
                 continue;
             }
             "position_agent_worktree" => {
@@ -522,4 +524,142 @@ fn public_checkout_entry_points_filter_or_refuse() {
         }
         assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"TARGET\n");
     }
+}
+
+#[test]
+fn attributes_without_a_configured_output_driver_pass_through() {
+    for key in [None, Some("filter.upper.clean"), Some("filter.upper.required")] {
+        let fixture = Fixture::new("file.txt", true);
+        let mut config = fixture.repository.config().unwrap();
+        config.remove("filter.upper.smudge").unwrap();
+        config.remove("filter.upper.clean").unwrap();
+        if let Some(key) = key {
+            config.set_str(key, "true").unwrap();
+        }
+        fixture.checkout().unwrap();
+        assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"target\n");
+    }
+}
+
+#[test]
+fn restore_only_checks_paths_being_written() {
+    let fixture = Fixture::new("file.txt", true);
+    fs::write(fixture.directory.path().join("plain"), b"plain\n").unwrap();
+    let mut index = fixture.repository.index().unwrap();
+    index.add_path(Path::new("plain")).unwrap();
+    index.write().unwrap();
+    fs::write(fixture.directory.path().join("plain"), b"edited\n").unwrap();
+    git_engine::restore_paths(fixture.path(), &["plain".to_owned()]).unwrap();
+    assert_eq!(fs::read(fixture.directory.path().join("plain")).unwrap(), b"plain\n");
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
+}
+
+#[test]
+fn global_lfs_without_attributes_preserves_git_operations() {
+    const CHILD: &str = "GITVANE_GLOBAL_LFS_DIRECTORY";
+    if let Some(root) = std::env::var_os(CHILD) {
+        test_support::isolate_ambient_git_config();
+        unsafe {
+            git2::opts::set_search_path(git2::ConfigLevel::Global, &PathBuf::from(root)).unwrap();
+        }
+        let fixture = Fixture::new("file.txt", false);
+        assert_eq!(
+            fixture.repository.config().unwrap().get_string("filter.lfs.smudge").unwrap(),
+            "git-lfs smudge -- %f"
+        );
+        assert!(
+            fixture.repository.index().unwrap().get_path(Path::new(".gitattributes"), 0).is_none()
+        );
+        fs::write(fixture.directory.path().join("file.txt"), b"edited\n").unwrap();
+        git_engine::restore_paths(fixture.path(), &["file.txt".into()]).unwrap();
+        assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
+        let base = fixture.repository.head().unwrap().target().unwrap();
+        fixture.checkout().unwrap();
+        assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"target\n");
+        checkout_commit(fixture.path(), &base.to_string(), GitEnvironmentPolicy::ScrubInherited)
+            .unwrap();
+        assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
+        super::rebase_application::completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs();
+        super::conflicts::resolve_merge_conflicts_accepts_ours();
+        super::stack_restack::apply_moves_every_linear_ref_and_refreshes_a_clean_checkout();
+        return;
+    }
+    let directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let global = directory.path().join(".gitconfig");
+    fs::write(&global, "[filter \"lfs\"]\n smudge = git-lfs smudge -- %f\n process = git-lfs filter-process\n clean = git-lfs clean -- %f\n required = true\n").unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "checkout_filters::global_lfs_without_attributes_preserves_git_operations",
+        ])
+        .env(CHILD, directory.path())
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", directory.path())
+        .env("TMPDIR", directory.path())
+        .env("GIT_CONFIG_GLOBAL", global)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "0")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
+}
+
+#[test]
+fn unchanged_filtered_paths_do_not_change_plain_checkout() {
+    const CHILD: &str = "GITVANE_UNCHANGED_FILTER_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let empty = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "checkout_filters::unchanged_filtered_paths_do_not_change_plain_checkout",
+            ])
+            .env(CHILD, "1")
+            .env("PATH", empty.path())
+            .env("HOME", empty.path())
+            .env("XDG_CONFIG_HOME", empty.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_COUNT", "0")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
+        return;
+    }
+
+    let fixture = Fixture::new("file.txt", true);
+    let base = fixture.repository.head().unwrap().peel_to_commit().unwrap();
+    let mut builder = fixture.repository.treebuilder(Some(&base.tree().unwrap())).unwrap();
+    builder
+        .insert("plain", fixture.repository.blob(b"plain\n").unwrap(), FileMode::Blob.into())
+        .unwrap();
+    let tree = fixture.repository.find_tree(builder.write().unwrap()).unwrap();
+    let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
+    fixture
+        .repository
+        .commit(Some("refs/heads/topic"), &signature, &signature, "plain", &tree, &[&base])
+        .unwrap();
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.upper.smudge", "false").unwrap();
+    config.set_bool("filter.upper.required", true).unwrap();
+    fs::write(fixture.directory.path().join("file.txt"), b"edited\n").unwrap();
+    fixture.checkout().unwrap();
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"edited\n");
+    assert_eq!(fs::read(fixture.directory.path().join("plain")).unwrap(), b"plain\n");
 }

@@ -632,6 +632,7 @@ define_error_codes! {
     Error::CheckoutRefused { .. } => "checkout_refused", Refused,
     Error::CheckoutFilterUnavailable { .. } => "checkout_filter_unavailable", Refused,
     Error::CheckoutFilterFailed { .. } => "checkout_filter_failed", Refused,
+    Error::CheckoutFilterPartial { .. } => "checkout_filter_partial", Internal,
     Error::Commit { cause: CommitCause::HookRejected, .. } => "commit_hook_rejected", Refused,
     Error::Commit { cause: CommitCause::Other, .. } => "commit", Internal,
     Error::Signing { .. } => "signing", Refused,

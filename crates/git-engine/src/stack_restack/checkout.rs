@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -52,7 +53,7 @@ pub(super) fn checkout_head(
     builder.force().target_dir(staging.path());
     guard.verify()?;
     before_checkout();
-    let checked_out = crate::checkout_filters::require_unfiltered_checkout(repository)?
+    let checked_out = require_unfiltered_checkout(repository, None, None, &builder)?
         .checkout_head(Some(&mut builder));
     guard.verify()?;
     checked_out.map_err(|error| git_err(OPERATION, error))?;

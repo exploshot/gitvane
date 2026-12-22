@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -451,7 +452,7 @@ fn apply_cached_resolution(
     };
     let mut checkout = CheckoutBuilder::new();
     checkout.force().remove_untracked(true);
-    crate::checkout_filters::require_unfiltered_checkout(isolated)?
+    require_unfiltered_checkout(isolated, Some(tree.as_object()), None, &checkout)?
         .checkout_tree(tree.as_object(), Some(&mut checkout))
         .map_err(|err| git_err(OPERATION, err))?;
     let mut index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
@@ -634,7 +635,7 @@ fn repick<J: StackOperationJournal + ?Sized>(
     isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force().remove_untracked(true);
-    crate::checkout_filters::require_unfiltered_checkout(isolated)?
+    require_unfiltered_checkout(isolated, None, None, &checkout)?
         .checkout_head(Some(&mut checkout))
         .map_err(|err| git_err(OPERATION, err))?;
     let mut conflicted_paths =

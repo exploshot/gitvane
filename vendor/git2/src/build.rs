@@ -562,6 +562,31 @@ impl<'cb> CheckoutBuilder<'cb> {
         self
     }
 
+    /// see NGG-4309
+    pub fn checkout_probe(&self) -> Option<CheckoutBuilder<'_>> {
+        if self.checkout_opts & raw::GIT_CHECKOUT_DRY_RUN as u32 != 0 {
+            return None;
+        }
+        let paths = self.paths.clone();
+        let path_ptrs = paths.iter().map(|path| path.as_ptr()).collect();
+        Some(CheckoutBuilder {
+            their_label: self.their_label.clone(),
+            our_label: self.our_label.clone(),
+            ancestor_label: self.ancestor_label.clone(),
+            target_dir: self.target_dir.clone(),
+            baseline: self.baseline,
+            paths,
+            path_ptrs,
+            file_perm: self.file_perm,
+            dir_perm: self.dir_perm,
+            disable_filters: self.disable_filters,
+            checkout_opts: self.checkout_opts | raw::GIT_CHECKOUT_DRY_RUN as u32,
+            progress: None,
+            notify: None,
+            notify_flags: CheckoutNotificationType::empty(),
+        })
+    }
+
     /// Configure a raw checkout options based on this configuration.
     ///
     /// # Safety

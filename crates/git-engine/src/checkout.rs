@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use std::path::Path;
 
 use git2::{
@@ -57,11 +58,9 @@ pub fn checkout_commit(
     if repo.workdir().is_none() {
         return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
     }
-    let dirty = match crate::checkout_filters::tracked_changes(&repo, environment)? {
-        Some(dirty) => dirty,
-        None => worktree_has_tracked_changes(repo_path)?,
-    };
-    if dirty {
+    if worktree_has_tracked_changes(repo_path)?
+        && crate::checkout_filters::tracked_changes(&repo, environment)?
+    {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
     }
     let oid = validated_oid(commit_oid)?;
@@ -674,7 +673,7 @@ fn safe_checkout(
         }
         true
     });
-    let result = crate::checkout_filters::require_unfiltered_checkout(repo)?
+    let result = require_unfiltered_checkout(repo, Some(object), None, &checkout)?
         .checkout_tree(object, Some(&mut checkout));
     drop(checkout);
     result.map_err(|err| {

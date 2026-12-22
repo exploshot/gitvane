@@ -97,8 +97,6 @@ pub enum CheckoutFilterRefusal {
     Libgit2Checkout,
     #[error("isolated worktrees cannot execute external filters")]
     IsolatedWorktree,
-    #[error("the filter name cannot be safely overridden")]
-    UnsupportedDriverName,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -834,6 +832,9 @@ pub enum Error {
 
     #[error("filtered checkout failed: {detail}")]
     CheckoutFilterFailed { detail: String },
+
+    #[error("filtered checkout failed; working tree may be partially updated: {detail}")]
+    CheckoutFilterPartial { detail: String },
 
     #[error("commit failed: {detail}")]
     Commit { detail: String, cause: CommitCause },

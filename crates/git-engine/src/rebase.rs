@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 #[cfg(unix)]
 use std::os::fd::AsFd;
 #[cfg(unix)]
@@ -1906,7 +1907,7 @@ fn populate_sequencer(
             upstream_commit.tree().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.force();
-        crate::checkout_filters::require_unfiltered_checkout(&repository)?
+        require_unfiltered_checkout(&repository, Some(upstream_tree.as_object()), None, &checkout)?
             .checkout_tree(upstream_tree.as_object(), Some(&mut checkout))
             .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     }
@@ -2887,7 +2888,7 @@ pub(crate) fn checkout_rebase_tree(
         }
         true
     });
-    let result = crate::checkout_filters::require_unfiltered_checkout(source)?
+    let result = require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?
         .checkout_tree(tree.as_object(), Some(&mut checkout));
     drop(checkout);
     result.map_err(|error| {

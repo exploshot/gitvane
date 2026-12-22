@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use git2::{Index, IndexEntry, Oid, Repository, build::CheckoutBuilder};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
@@ -118,7 +119,7 @@ fn resolve_merge_conflicts_with_checkout(
         paths.push(path);
     }
     if checkout_resolutions && !paths.is_empty() {
-        crate::checkout_filters::require_unfiltered_checkout(repository)?
+        require_unfiltered_checkout(repository, None, Some(index), &checkout)?
             .checkout_index(Some(index), Some(&mut checkout))
             .map_err(|error| git_err(OPERATION, error))?;
         index.write().map_err(|error| git_err(OPERATION, error))?;

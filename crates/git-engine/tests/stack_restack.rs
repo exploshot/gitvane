@@ -2592,7 +2592,7 @@ fn tree_preview_rewrites_both_siblings_onto_the_restacked_parent() {
 }
 
 #[test]
-fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
+pub(super) fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
     let scenario = linear_scenario("restack-linear-apply");
     let linked = link_worktree(&scenario, BRANCH_C);
     let preview = scenario.preview();

@@ -1,3 +1,4 @@
+use crate::checkout_filters::require_unfiltered_checkout;
 use std::{
     fs,
     io::Read,
@@ -696,7 +697,7 @@ fn checkout_result(repo: &Repository, result: Oid) -> Result<(), Error> {
     let object = repo.find_object(result, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.safe();
-    crate::checkout_filters::require_unfiltered_checkout(repo)?
+    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
         .checkout_tree(&object, Some(&mut checkout))
         .map_err(|error| git_err(OPERATION, error))
 }
@@ -705,7 +706,7 @@ fn restore_checkout(repo: &Repository, previous: Oid) -> Result<(), Error> {
     let object = repo.find_object(previous, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force();
-    crate::checkout_filters::require_unfiltered_checkout(repo)?
+    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
         .checkout_tree(&object, Some(&mut checkout))
         .map_err(|error| git_err(OPERATION, error))
 }
@@ -743,7 +744,7 @@ fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<()
     for path in paths {
         checkout.path(path).map_err(|error| git_err(OPERATION, error))?;
     }
-    crate::checkout_filters::require_unfiltered_checkout(repo)?
+    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
         .checkout_tree(&object, Some(&mut checkout))
         .map_err(|error| git_err(OPERATION, error))
 }

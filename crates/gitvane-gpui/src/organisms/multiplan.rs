@@ -21,7 +21,7 @@ use crate::element_ids::{
     MULTIPLAN_CYCLE_FROM_PREFIX, MULTIPLAN_CYCLE_TO_PREFIX, MULTIPLAN_DELETE_CONFIRMATION,
     MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID,
     MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR,
-    MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_GUIDE_ID, MULTIPLAN_LENS_PREFIX, MULTIPLAN_LENS_ROW_ID,
+    MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX, MULTIPLAN_LENS_ROW_ID,
     MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
     MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX,
     MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID,
@@ -185,18 +185,6 @@ fn programme_page(
                 dismiss(on),
             )
         }))
-        .children((!empty).then(|| {
-            button(
-                ButtonKind::Ghost,
-                MULTIPLAN_GUIDE_ID,
-                if tab.guide_open {
-                    copy::MULTIPLAN_GUIDE_HIDE
-                } else {
-                    copy::MULTIPLAN_GUIDE_SHOW
-                },
-                press(tap(on, MultiplanAction::ToggleGuide)),
-            )
-        }))
         .children((editable && !tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
         .children((editable && tab.has_provider_prs()).then(|| {
             offline_actions(
@@ -262,13 +250,7 @@ fn programme_page(
             ));
         div().flex().flex_1().gap_3().child(page).child(work_queue(view, tab, on))
     };
-    v_flex()
-        .flex_1()
-        .gap_3()
-        .child(header)
-        .children(confirmation)
-        .children((tab.guide_open && !empty).then(guide))
-        .child(body)
+    v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
 }
 
 fn graph_node(

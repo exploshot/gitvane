@@ -68,7 +68,6 @@ impl PullRequestPanel {
             MultiplanAction::EditTitle(text) => self.multiplan.set_title(text),
             MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
             MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
-            MultiplanAction::ToggleGuide => self.multiplan.toggle_guide(),
             MultiplanAction::EditGoal(text) => self.multiplan.set_goal(text),
             MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
             MultiplanAction::DismissPopover => self.multiplan.set_popover(None),
@@ -220,6 +219,7 @@ impl PullRequestPanel {
                         panel.mark_multiplan_read(cx);
                     }
                     panel.load_multiplan_history(cx);
+                    panel.load_multiplan_target(cx);
                 }
                 Err(error) => panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
             },
@@ -521,8 +521,29 @@ impl PullRequestPanel {
             self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
         } else {
             self.mark_multiplan_read(cx);
+            self.load_multiplan_target(cx);
         }
         cx.notify();
+    }
+
+    fn load_multiplan_target(&mut self, cx: &mut Context<Self>) {
+        let Some((id, key)) = self.multiplan.provider_target_query() else {
+            return;
+        };
+        let loading = self.runtime.multiplan_target_branch(id, key.clone());
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN,
+            copy::MULTIPLAN_TARGET_FAILED,
+            self.multiplan_generation,
+            loading,
+            cx,
+            move |panel, branch, cx| {
+                if let Err(error) = panel.multiplan.apply_target(key, branch) {
+                    panel.report_error(copy::MULTIPLAN_TARGET_FAILED, &error, cx);
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn open_multiplan_review(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -893,6 +914,7 @@ impl PullRequestPanel {
                     panel.report_new_cycle(cx);
                     panel.mark_multiplan_read(cx);
                     panel.load_multiplan_history(cx);
+                    panel.load_multiplan_target(cx);
                 }
                 Err(error) => {
                     panel.report_error(failure, &error, cx);

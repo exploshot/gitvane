@@ -555,6 +555,14 @@ impl PullRequestRuntime {
         })
     }
 
+    pub fn multiplan_target_branch(&self, id: String, pr_key: String) -> RuntimeFuture<String> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            workspace_runtime::multiplan::build_target_branch(environment.store(), &id, &pr_key)
+                .await
+        })
+    }
+
     pub fn approve_multiplan(
         &self,
         id: String,

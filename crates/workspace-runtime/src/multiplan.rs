@@ -772,14 +772,22 @@ struct ApprovedBuildBrief<'a> {
     decisions: Vec<ApprovedDecision<'a>>,
 }
 
-async fn build_target(
+pub async fn build_target_branch(
+    store: &store::SqlStore,
+    multiplan_id: &str,
+    pr_key: &str,
+) -> Result<String> {
+    let snapshot = snapshot(store, multiplan_id)?;
+    let pr = pr_by_key(&snapshot, pr_key)?;
+    Ok(declared_target(store, pr).await?.0)
+}
+
+async fn declared_target(
     store: &store::SqlStore,
     pr: &MultiplanPr,
-    repository_path: &str,
-    stage: ApprovedPackageStage,
-) -> Result<String> {
+) -> Result<(String, Option<store::PullRequestRecord>)> {
     match &pr.source {
-        MultiplanPrSource::Local { branch_ref } => Ok(branch_ref.clone()),
+        MultiplanPrSource::Local { branch_ref } => Ok((branch_ref.clone(), None)),
         MultiplanPrSource::Provider { identity } => {
             let account = store::RecordId::parse(&identity.provider_account_id)
                 .map_err(|_| rejected(MultiplanRejection::BuildUnavailable))?;
@@ -804,27 +812,34 @@ async fn build_target(
                 )
                 .await?
                 .ok_or_else(|| rejected(MultiplanRejection::BuildUnavailable))?;
-            if stage == ApprovedPackageStage::Build
-                && pull_request.state != store::PullRequestState::Open
-            {
-                return Err(rejected(MultiplanRejection::BuildUnavailable));
-            }
             let branch = pull_request
                 .facts
                 .head_ref_name
                 .as_ref()
                 .ok_or_else(|| rejected(MultiplanRejection::BuildUnavailable))?;
-            let branch = format!("{LOCAL_BRANCH_PREFIX}{branch}");
-            if stage == ApprovedPackageStage::Build {
-                let head = git_engine::resolve_revision(repository_path, &branch)
-                    .map_err(|_| rejected(MultiplanRejection::BuildUnavailable))?;
-                if head != pull_request.head_oid.as_str() {
-                    return Err(rejected(MultiplanRejection::BuildUnavailable));
-                }
-            }
-            Ok(branch)
+            Ok((format!("{LOCAL_BRANCH_PREFIX}{branch}"), Some(pull_request)))
         }
     }
+}
+
+async fn build_target(
+    store: &store::SqlStore,
+    pr: &MultiplanPr,
+    repository_path: &str,
+    stage: ApprovedPackageStage,
+) -> Result<String> {
+    let (branch, pull_request) = declared_target(store, pr).await?;
+    if let Some(pull_request) = pull_request.filter(|_| stage == ApprovedPackageStage::Build) {
+        if pull_request.state != store::PullRequestState::Open {
+            return Err(rejected(MultiplanRejection::BuildUnavailable));
+        }
+        let head = git_engine::resolve_revision(repository_path, &branch)
+            .map_err(|_| rejected(MultiplanRejection::BuildUnavailable))?;
+        if head != pull_request.head_oid.as_str() {
+            return Err(rejected(MultiplanRejection::BuildUnavailable));
+        }
+    }
+    Ok(branch)
 }
 
 async fn approved_flow_package(

@@ -363,7 +363,6 @@ pub const MULTIPLAN_APPROVE_ID: &str = "multiplan-approve";
 pub const MULTIPLAN_START_ID: &str = "multiplan-start";
 pub const MULTIPLAN_OPEN_PR_ID: &str = "multiplan-open-pr";
 pub const MULTIPLAN_REFRESH_ID: &str = "multiplan-refresh";
-pub const MULTIPLAN_GUIDE_ID: &str = "multiplan-guide";
 pub const MULTIPLAN_CYCLE_FROM_PREFIX: &str = "multiplan-cycle-from-";
 pub const MULTIPLAN_CYCLE_TO_PREFIX: &str = "multiplan-cycle-to-";
 pub const MULTIPLAN_DELETE_ID: &str = "multiplan-delete";

@@ -141,7 +141,6 @@ pub enum MultiplanAction {
     TakeOffline,
     ReleaseOffline,
     ToggleGoal,
-    ToggleGuide,
     EditGoal(String),
     ApplyGoal,
     Popover(MultiplanPopover),
@@ -753,6 +752,7 @@ pub struct MultiplanTab {
     analysis: Option<MultiplanAnalysisView>,
     pub(super) snapshot: Option<MultiplanSnapshot>,
     pub(super) approval_pr: Option<String>,
+    derived_target: Option<(String, String)>,
     confirmed: bool,
     open_pr_armed: bool,
     pub(super) busy: bool,
@@ -766,7 +766,6 @@ pub struct MultiplanTab {
     nearby_query: String,
     pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
-    pub(crate) guide_open: bool,
     reported_cycle: Option<String>,
     window: WindowDraft,
     goal: String,
@@ -798,6 +797,7 @@ impl Default for MultiplanTab {
             analysis: None,
             snapshot: None,
             approval_pr: None,
+            derived_target: None,
             confirmed: false,
             open_pr_armed: false,
             busy: false,
@@ -811,7 +811,6 @@ impl Default for MultiplanTab {
             nearby_query: String::new(),
             popover: None,
             goal_editing: false,
-            guide_open: false,
             reported_cycle: None,
             window: WindowDraft::of(None),
             goal: String::new(),
@@ -1137,10 +1136,6 @@ impl MultiplanTab {
         self.goal = self.saved_goal().map_or_else(String::new, str::to_owned);
     }
 
-    pub fn toggle_guide(&mut self) {
-        self.guide_open = !self.guide_open;
-    }
-
     pub fn toggle_goal_editor(&mut self) {
         self.set_goal_editing(!self.goal_editing);
     }
@@ -1425,9 +1420,22 @@ impl MultiplanTab {
 
     fn show_approval_pr(&mut self, id: Option<String>) -> Result<()> {
         self.approval_pr = id;
+        self.derived_target = None;
         self.confirmed = false;
         self.open_pr_armed = false;
         self.reset_panel();
+        self.rebuild_approval()
+    }
+
+    pub fn provider_target_query(&self) -> Option<(String, String)> {
+        let snapshot = self.snapshot.as_ref()?;
+        let pr = snapshot.prs.iter().find(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
+        matches!(pr.source, MultiplanPrSource::Provider { .. })
+            .then(|| (snapshot.multiplan.id.clone(), pr.key.clone()))
+    }
+
+    pub fn apply_target(&mut self, pr_key: String, branch: String) -> Result<()> {
+        self.derived_target = Some((pr_key, branch));
         self.rebuild_approval()
     }
 
@@ -1476,6 +1484,7 @@ impl MultiplanTab {
                     self.confirmed,
                     self.open_pr_armed,
                     self.busy,
+                    self.derived_target.as_ref(),
                 )
             })
             .transpose()?;

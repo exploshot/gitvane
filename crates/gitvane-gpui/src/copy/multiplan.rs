@@ -32,8 +32,6 @@ pub const MULTIPLAN_EMPTY_DETAIL: &str =
 pub const MULTIPLAN_PROGRAMME_EMPTY: &str = "No pull requests in this programme yet";
 pub const MULTIPLAN_PROGRAMME_EMPTY_DETAIL: &str = "Add pull requests or start from a stack. GitVane orders them by dependency and builds them inside your build window.";
 
-pub const MULTIPLAN_GUIDE_SHOW: &str = "Help";
-pub const MULTIPLAN_GUIDE_HIDE: &str = "Hide help";
 pub const MULTIPLAN_CYCLE: &str = "Blocking cycle";
 pub const MULTIPLAN_STEP_DONE: &str = "Done";
 pub const MULTIPLAN_GUIDE: [(&str, &str); 4] = [
@@ -100,6 +98,7 @@ pub const MULTIPLAN_CONTENT_HASH_COPY: &str = "Copy content hash";
 pub const MULTIPLAN_DECISION_SUMMARY: &str = "Decision summary";
 pub const MULTIPLAN_NO_DECISIONS: &str = "No decisions recorded";
 pub const MULTIPLAN_UNANSWERED: &str = "No current answer";
+pub const MULTIPLAN_TARGET_FAILED: &str = "The target branch could not be resolved";
 pub const MULTIPLAN_STEPS: &str = "Implementation steps";
 pub const MULTIPLAN_VERIFICATION: &str = "Verify checks";
 pub const MULTIPLAN_APPROVAL_PENDING: &str = "Pending approval";

@@ -1142,11 +1142,12 @@ async fn an_edit_changes_only_its_layer_of_the_checked_out_file_and_needs_approv
     std::fs::create_dir_all(file.parent().expect("directory")).expect("directory");
     let branch = "      kind: branch_pattern\n      pattern: release/*\n";
     let text = format!(
-        "schema_version: 1\nlayers:\n{}{}",
+        "# our ports\nschema_version: 1\nlayers:\n{}{}",
         layer("      kind: repository\n"),
         layer(branch)
     );
     std::fs::write(&file, &text).expect("configuration");
+    assert_eq!(fixture.service.configuration_has_comments(path).await.expect("read"), Ok(true));
     let edit = PreviewConfigurationEdit {
         start: Some(PreviewCommand::parse_line(r#"npm run "dev server" -- --host"#).expect("line")),
         port: Some(4000),
@@ -1186,6 +1187,7 @@ async fn an_edit_changes_only_its_layer_of_the_checked_out_file_and_needs_approv
         .collect();
     assert_eq!(names, [("SEED", true), ("API_URL", false)]);
     assert!(std::fs::read_to_string(&file).expect("saved file").contains("release/*"));
+    assert_eq!(fixture.service.configuration_has_comments(path).await.expect("read"), Ok(false));
 }
 
 #[tokio::test]

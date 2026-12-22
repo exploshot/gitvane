@@ -42,7 +42,11 @@ pub fn preview_configuration_dialog(
             title: copy::PREVIEW_CONFIGURE,
             body: layout::column(layout::NORMAL)
                 .children(PreviewField::ALL.map(row))
-                .child(muted_text(copy::PREVIEW_CONFIGURE_HELP)),
+                .child(muted_text(copy::PREVIEW_CONFIGURE_HELP))
+                .children(
+                    form.removes_comments()
+                        .then(|| muted_text(copy::PREVIEW_CONFIGURE_REMOVES_COMMENTS)),
+                ),
             cancel: button(
                 ButtonKind::Secondary,
                 PR_PREVIEW_FORM_CANCEL_ID,

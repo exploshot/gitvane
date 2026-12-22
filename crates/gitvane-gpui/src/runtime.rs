@@ -2356,6 +2356,12 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn preview_configuration_has_comments(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        self.preview_operation(move |service, _| {
+            preview_host::configuration_has_comments(service, path)
+        })
+    }
+
     pub fn preview_edit(
         &self,
         path: PathBuf,

@@ -171,7 +171,18 @@ impl RepositoryView {
                     );
                 }
             }
-            PreviewAction::Configure => model.configure(),
+            PreviewAction::Configure => {
+                if model.begin_configure() {
+                    self.finish_preview(
+                        run,
+                        copy::JOB_READING_PREVIEW_CONFIGURATION,
+                        copy::PREVIEW_CONFIGURE_READ_FAILED,
+                        runtime.preview_configuration_has_comments(path),
+                        PreviewModel::apply_form,
+                        cx,
+                    );
+                }
+            }
             PreviewAction::Edit(field, text) => model.edit_form(field, text),
             PreviewAction::CancelEdit => model.cancel_form(),
             PreviewAction::Save => match model.begin_save() {

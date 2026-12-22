@@ -212,15 +212,13 @@ fn main() {
         let fallback_previews = repository_runtime.clone();
         let account_watch = managed_backend.clone();
         cx.on_app_quit(move |_| {
-            if !fallback_gate.settled() {
-                let previews = quit::stop_previews(&fallback_previews);
+            let previews =
+                (!fallback_gate.settled()).then(|| quit::stop_previews(&fallback_previews));
+            if previews.is_some() {
                 let mutations = fallback_scheduler.shutdown_and_drain();
                 let bounded = quit::bounded(quit::QUIT_DRAIN_BUDGET, mutations);
                 if let Err(error) = fallback_handle.block_on(bounded) {
                     tracing::warn!(%error, "running changes did not finish before the quit");
-                }
-                if let Err(error) = fallback_handle.block_on(previews) {
-                    tracing::warn!(%error, "running previews were not stopped before the quit");
                 }
             }
             std::thread::spawn(quit::exit_if_still_running);
@@ -239,6 +237,11 @@ fn main() {
                     if let Err(error) = settled.await {
                         tracing::warn!(%error);
                     }
+                }
+                if let Some(previews) = previews
+                    && let Err(error) = previews.await
+                {
+                    tracing::warn!(%error);
                 }
             }
         })

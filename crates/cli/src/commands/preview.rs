@@ -76,6 +76,7 @@ const INVALID_LAYERS: &str = "layers must be a PreviewProposalLayer JSON array";
 const INVALID_CONTEXT: &str = "context must be a ResolutionContext JSON object";
 const INVALID_AUTHORIZATION: &str = "authorization must be a PreviewLocalAuthorization JSON object";
 const CONFIG_EDITED: &str = "preview.yaml saved; approve the configuration before starting\n";
+const CONFIG_REMOVES_COMMENTS: &str = "Saving removes the comments from .gitvane/preview.yaml.";
 const CONFIG_REJECTED: &str = "preview.yaml not changed: ";
 const SAVED: &str = "preview proposal saved\n";
 const AUTHORIZED: &str = "preview configuration authorized\n";
@@ -431,7 +432,9 @@ pub enum PreviewConfigCommand {
         )]
         hosts: bool,
     },
-    #[command(about = "Change .gitvane/preview.yaml and use it for a pull request preview")]
+    #[command(
+        about = "Change .gitvane/preview.yaml and use it for a pull request preview; saving removes comments from the file"
+    )]
     Edit {
         #[arg(help = "Pull request identifier")]
         pr: String,
@@ -650,7 +653,15 @@ async fn run_configuration_edit(
         Ok(opened) => opened,
         Err(reason) => return unavailable_for(CONFIG_EDIT, reason),
     };
-    let outcome = service.edit_configuration(&path, identity, edit).await?;
+    let outcome = match service.configuration_has_comments(&path).await? {
+        Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
+        Ok(comments) => {
+            if comments {
+                eprintln!("{CONFIG_REMOVES_COMMENTS}");
+            }
+            service.edit_configuration(&path, identity, edit).await?
+        }
+    };
     match &outcome {
         PreviewConfigurationOutcome::Draft(_) => {
             Output::new(CONFIG_EDIT, &outcome, CONFIG_EDITED.to_owned())

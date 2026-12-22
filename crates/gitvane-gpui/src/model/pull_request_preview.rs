@@ -81,10 +81,11 @@ pub struct PreviewForm {
     install: String,
     port: String,
     environment: String,
+    removes_comments: bool,
 }
 
 impl PreviewForm {
-    fn new(proposal: &PreviewProposal) -> Self {
+    fn new(proposal: &PreviewProposal, removes_comments: bool) -> Self {
         let names: Vec<&str> =
             proposal.requirements.iter().map(|requirement| requirement.name.as_str()).collect();
         Self {
@@ -92,7 +93,12 @@ impl PreviewForm {
             install: proposal.install.line(),
             port: proposal.readiness.port.to_string(),
             environment: names.join(", "),
+            removes_comments,
         }
+    }
+
+    pub fn removes_comments(&self) -> bool {
+        self.removes_comments
     }
 
     pub fn text(&self, field: PreviewField) -> &str {
@@ -492,8 +498,20 @@ impl PreviewModel {
         self.form.as_ref()
     }
 
-    pub fn configure(&mut self) {
-        self.form = self.configurable().map(|settings| PreviewForm::new(&settings.proposal));
+    pub fn begin_configure(&mut self) -> bool {
+        let configurable = self.configurable().is_some();
+        self.busy |= configurable;
+        configurable
+    }
+
+    pub fn apply_form(&mut self, sequence: u64, removes_comments: bool) {
+        if self.sequence != sequence {
+            return;
+        }
+        self.busy = false;
+        self.form = self
+            .configurable()
+            .map(|settings| PreviewForm::new(&settings.proposal, removes_comments));
     }
 
     pub fn edit_form(&mut self, field: PreviewField, text: String) {

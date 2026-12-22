@@ -756,7 +756,7 @@ impl Target {
             if progress.is_complete {
                 return Ok(progress);
             }
-            changes.changed().await?;
+            changes.changed_within(HISTORY_RETRY_INTERVAL).await?;
         }
     }
 

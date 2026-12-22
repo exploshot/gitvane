@@ -88,6 +88,9 @@ pub const PREVIEW_EXPORT_EXISTS: &str =
 pub const PREVIEW_EXPORT_REJECTED: &str = "The preview configuration is not valid.";
 pub const PREVIEW_CONFIGURE: &str = "Edit configuration";
 pub const PREVIEW_CONFIGURE_HELP: &str = "Saved in .gitvane/preview.yaml in this checkout. Approve the changes before you start the preview.";
+pub const PREVIEW_CONFIGURE_REMOVES_COMMENTS: &str =
+    "Saving removes the comments from .gitvane/preview.yaml.";
+pub const PREVIEW_CONFIGURE_READ_FAILED: &str = "Could not open the preview configuration";
 pub const PREVIEW_CONFIGURE_SAVE: &str = "Save";
 pub const PREVIEW_FIELD_START: &str = "Start command";
 pub const PREVIEW_FIELD_INSTALL: &str = "Install command";
@@ -150,6 +153,7 @@ pub const JOB_OPENING_PREVIEW: &str = "Preparing pull request preview";
 pub const JOB_APPROVING_PREVIEW: &str = "Approving preview configuration";
 pub const JOB_ALLOWING_PREVIEW_HOSTS: &str = "Allowing preview hosts";
 pub const JOB_EXPORTING_PREVIEW: &str = "Writing preview configuration";
+pub const JOB_READING_PREVIEW_CONFIGURATION: &str = "Reading preview configuration";
 pub const JOB_CONFIGURING_PREVIEW: &str = "Saving preview configuration";
 pub const JOB_STARTING_PREVIEW: &str = "Starting pull request preview";
 pub const JOB_STOPPING_PREVIEW: &str = "Stopping pull request preview";

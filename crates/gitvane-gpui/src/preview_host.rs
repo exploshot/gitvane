@@ -17,7 +17,7 @@ use workspace_runtime::preview::{
 };
 use workspace_runtime::preview_adapter::read_report;
 
-use crate::model::preview_edit_result;
+use crate::model::{preview_edit_result, preview_rejection_line};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -146,6 +146,15 @@ pub async fn approve(
     let revision = identity.revision.clone();
     service.approve(identity, digest, approval)?;
     open(service, dashboard, path, pull_request_id, revision).await
+}
+
+pub async fn configuration_has_comments(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+) -> Result<bool> {
+    service.configuration_has_comments(repository_text(&path)?).await?.map_err(|rejection| {
+        Error::Validation { reason: preview_rejection_line(rejection).to_owned() }
+    })
 }
 
 pub async fn edit(

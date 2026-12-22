@@ -168,6 +168,9 @@ fn the_launcher_link_starts_a_release_that_reads_the_database_and_resolves_its_h
     let output = retry_executable_file_busy(|| command.output()).unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
+    let notice = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(notice.lines().count(), 1, "{notice}");
+    assert!(notice.contains("newer") && notice.contains("cannot read"), "{notice}");
 }
 #[test]
 fn a_release_without_current_fails_closed() {

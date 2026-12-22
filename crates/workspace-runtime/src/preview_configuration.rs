@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
 use serde::{Deserialize, Serialize};
+use serde_saphyr::budget::{Budget, EnforcingPolicy, check_yaml_budget};
 use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use shared_types::preview::{
     MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PREVIEW_TOOLCHAIN_REGISTRIES,
@@ -569,6 +570,16 @@ pub fn preview_configuration(
         detect(&reader, managed_image, context)
     })();
     configuration_outcome(parsed)
+}
+
+pub(crate) fn configuration_has_comments(repository_path: &str) -> Result<bool, PreviewRejection> {
+    let Some(yaml) = git_engine::read_preview_configuration_file(repository_path)? else {
+        return Ok(false);
+    };
+    read_preview_yaml(&yaml)?;
+    let report = check_yaml_budget(&yaml, Budget::default(), EnforcingPolicy::AllContent)
+        .map_err(|_| PreviewRejection::InvalidConfiguration)?;
+    Ok(report.total_comment_bytes > 0)
 }
 
 pub(crate) fn edit_preview_configuration(

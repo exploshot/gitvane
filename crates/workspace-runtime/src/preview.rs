@@ -20,7 +20,7 @@ use shared_types::preview::{
     PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewConfigurationEdit,
     PreviewConfigurationOutcome, PreviewExportOutcome, PreviewFailure, PreviewIdentity,
     PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings,
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
@@ -884,6 +884,17 @@ impl PreviewService {
             })),
             Err(error) => Err(error),
         }
+    }
+
+    pub async fn configuration_has_comments(
+        &self,
+        repository_path: &str,
+    ) -> Result<std::result::Result<bool, PreviewRejection>> {
+        let path = repository_path.to_owned();
+        self.scheduled_repository(repository_path, move || {
+            Ok(crate::preview_configuration::configuration_has_comments(&path))
+        })
+        .await
     }
 
     pub async fn edit_configuration(

@@ -301,6 +301,10 @@ fn compatible_release(executable: &Path, releases: &Path, current: PathBuf) -> R
     }
     let installed = installed_releases(releases, executable)?;
     if let Some(release) = installed.iter().find(|release| serves(release.schema)) {
+        eprintln!(
+            "gv: starting {} because the current release cannot read database schema {database}",
+            release.describe()
+        );
         return Ok(release.path.clone());
     }
     let newest = match installed.first() {

@@ -45,7 +45,7 @@ pub use account_email_logins_cache::{
 };
 mod registry_release_cache;
 pub use branch_health_cache::{
-    BranchHealthSnapshot, get_branch_health_cache, put_branch_health_cache,
+    CachedBranch, get_branch_classification_cache, put_branch_classification_cache,
 };
 pub use registry_release_cache::{get_registry_release_cache, put_registry_release_cache};
 mod bounded_record_codec;

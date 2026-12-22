@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -34,6 +34,7 @@ pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
 pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
+const CLASSIFIER_REVISION: u32 = 1;
 const WORKTREE_ADMIN_TIME_OPERATION: &str = "worktree_admin_time";
 const BRANCH_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_BRANCHES;
 const WORKTREE_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WORKTREES;
@@ -232,15 +233,6 @@ enum DetectionOutcome {
     Exceeded(BranchScanLimitEvidence),
 }
 
-pub fn classify_local_branches(
-    repo_path: &str,
-    base_ref: &str,
-    limits: BranchHygieneLimits,
-) -> Result<BranchHygieneReport, Error> {
-    let (report, _) = scan_local_branches(repo_path, base_ref, limits)?.classify(Vec::new())?;
-    Ok(report)
-}
-
 struct ScannedBranch {
     branch: ListedBranch,
     upstream: Result<Option<UpstreamBinding>, Error>,
@@ -299,56 +291,60 @@ pub fn scan_local_branches(
 }
 
 impl LocalBranchScan {
-    pub fn signature_material(&self) -> Result<Option<Vec<u8>>, Error> {
+    pub fn cache_material(&self) -> Result<Option<BTreeMap<String, Vec<u8>>>, Error> {
         if self.repository.is_shallow() {
             return Ok(None);
         }
-        let mut refs = Vec::new();
+        let mut all_refs = None;
+        let mut material = BTreeMap::new();
+        for ScannedBranch { branch, upstream, linked_at_base } in &self.branches {
+            let gone = matches!(upstream, Ok(Some(binding)) if !binding.present);
+            if gone && all_refs.is_none() {
+                all_refs = Some(self.reference_targets()?);
+            }
+            let upstream = upstream
+                .as_ref()
+                .map(|binding| binding.as_ref().map(|binding| (&binding.ref_name, binding.present)))
+                .map_err(ToString::to_string);
+            let creation = branch_creation(&self.repository, &branch.full_ref)
+                .map(|creation| creation.map(|oid| oid.to_string()))
+                .map_err(|error| error.to_string());
+            let bytes = serde_json::to_vec(&(
+                CLASSIFIER_REVISION,
+                &branch.branch_name,
+                branch.tip.to_string(),
+                self.base_tip.to_string(),
+                self.limits.max_walk_commits,
+                upstream,
+                linked_at_base,
+                creation,
+                all_refs.as_ref().filter(|_| gone),
+            ))
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            material.insert(branch.branch_name.clone(), bytes);
+        }
+        Ok(Some(material))
+    }
+
+    fn reference_targets(&self) -> Result<Vec<(Vec<u8>, Option<String>)>, Error> {
+        let mut targets = Vec::new();
         for reference in self.repository.references().map_err(|err| git_err(OPERATION, err))? {
             let reference = reference.map_err(|err| git_err(OPERATION, err))?;
-            refs.push((
+            targets.push((
                 reference.name_bytes().to_vec(),
                 reference.target().map(|target| target.to_string()),
-                reference.symbolic_target_bytes().map(<[u8]>::to_vec),
             ));
         }
-        refs.sort();
-        let mut branches: Vec<_> = self
-            .branches
-            .iter()
-            .map(|scanned| {
-                let upstream = scanned
-                    .upstream
-                    .as_ref()
-                    .map(|binding| {
-                        binding.as_ref().map(|binding| (&binding.ref_name, binding.present))
-                    })
-                    .map_err(ToString::to_string);
-                (&scanned.branch.branch_name, upstream, scanned.linked_at_base)
-            })
-            .collect();
-        branches.sort_by(|left, right| left.0.cmp(right.0));
-        serde_json::to_vec(&(
-            env!("CARGO_PKG_VERSION"),
-            &self.base_ref,
-            &self.base_ref_name,
-            self.base_tip.to_string(),
-            self.limits.max_walk_commits,
-            refs,
-            branches,
-        ))
-        .map(Some)
-        .map_err(|error| Error::Validation { reason: error.to_string() })
+        targets.sort();
+        Ok(targets)
     }
 
     pub fn classify(
         self,
-        known: Vec<BranchClassification>,
+        mut known: BTreeMap<String, BranchClassification>,
     ) -> Result<(BranchHygieneReport, Vec<BranchClassification>), Error> {
-        let mut known: HashMap<String, BranchClassification> =
-            known.into_iter().map(|item| (item.branch_name.clone(), item)).collect();
         let mut detector = None;
-        let mut reusable = Vec::with_capacity(self.branches.len());
+        let mut computed = Vec::new();
         let mut entries = Vec::with_capacity(self.branches.len() + self.unresolved.len());
         for branch in self.unresolved {
             entries.push(unresolved_hygiene_entry(branch, &self.bindings));
@@ -387,16 +383,17 @@ impl LocalBranchScan {
                         &verdict,
                         self.limits.max_walk_commits,
                     )?;
-                    BranchClassification {
+                    let classification = BranchClassification {
                         branch_name: branch.branch_name.clone(),
                         verdict,
                         commits_since_fork,
+                    };
+                    if !is_refused(&classification.verdict) {
+                        computed.push(classification.clone());
                     }
+                    classification
                 }
             };
-            if !is_refused(&classification.verdict) {
-                reusable.push(classification.clone());
-            }
             entries.push(hygiene_entry(branch, upstream_ref, classification, &self.bindings));
         }
         entries.sort_by(|left, right| left.branch_name.cmp(&right.branch_name));
@@ -408,7 +405,7 @@ impl LocalBranchScan {
             entries,
             health: None,
         };
-        Ok((report, reusable))
+        Ok((report, computed))
     }
 }
 
@@ -916,11 +913,7 @@ fn descendants_of_tip(
     Ok(DescendantScan::Complete(descendants))
 }
 
-fn since_branch_creation_count(
-    repository: &Repository,
-    branch_ref: &str,
-    branch_tip: Oid,
-) -> Result<Option<usize>, Error> {
+fn branch_creation(repository: &Repository, branch_ref: &str) -> Result<Option<Oid>, Error> {
     let reflog = match repository.reflog(branch_ref) {
         Ok(reflog) => reflog,
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
@@ -929,10 +922,20 @@ fn since_branch_creation_count(
     let Some(created) = reflog.len().checked_sub(1).and_then(|index| reflog.get(index)) else {
         return Ok(None);
     };
-    if !created.id_old().is_zero() || created.id_new() == branch_tip {
+    Ok(created.id_old().is_zero().then(|| created.id_new()))
+}
+
+fn since_branch_creation_count(
+    repository: &Repository,
+    branch_ref: &str,
+    branch_tip: Oid,
+) -> Result<Option<usize>, Error> {
+    let Some(creation) = branch_creation(repository, branch_ref)? else {
+        return Ok(None);
+    };
+    if creation == branch_tip {
         return Ok(None);
     }
-    let creation = created.id_new();
     let descended = match repository.graph_descendant_of(branch_tip, creation) {
         Ok(descended) => descended,
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),

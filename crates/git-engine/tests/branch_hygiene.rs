@@ -3,9 +3,7 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use common::{scratch_repo_path, test_signature};
-use git_engine::{
-    BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branches,
-};
+use git_engine::{BranchHygieneLimits, branch_divergences, branch_tip_activity};
 use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
@@ -209,6 +207,15 @@ fn check_out(scratch: &ScratchRepo, branch_name: &str) {
 
 fn limits() -> BranchHygieneLimits {
     BranchHygieneLimits::bounded(MAX_BRANCHES, MAX_WORKTREES, MAX_WALK_COMMITS).unwrap()
+}
+
+pub(crate) fn classify_local_branches(
+    repo_path: &str,
+    base_ref: &str,
+    limits: BranchHygieneLimits,
+) -> Result<BranchHygieneReport, Error> {
+    let scan = git_engine::scan_local_branches(repo_path, base_ref, limits)?;
+    Ok(scan.classify(Default::default())?.0)
 }
 
 fn classify(scratch: &ScratchRepo) -> BranchHygieneReport {

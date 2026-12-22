@@ -35,7 +35,6 @@ const REVEAL_LATENCY_BUDGETS: [(usize, Duration); 2] = [
 ];
 const INDEX_SETTLE: Duration = Duration::from_secs(300);
 const REVEAL_LATENCY_SAMPLES: usize = 9;
-const REVEAL_BOUNDED_READ_COMMITS: usize = 1_000;
 const LARGE_BASE_TIMESTAMP: u64 = 1_500_000_000;
 const SETTLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
@@ -1391,56 +1390,44 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
     assert!(progress.is_ok(), "the prefix-colliding owner keeps its snapshot");
 }
 
-async fn warm_reveal_samples(commits: usize) -> Vec<Duration> {
-    let fixture = Fixture::build_large(commits);
-    let read = |operation| fixture.read(operation);
-    let snapshot = open_index(&read, None).await.unwrap();
-    let completed = local_completed(&fixture, &snapshot).await;
-    assert_eq!(completed.indexed_count, commits as u64);
-    let middle = revision_at(&fixture.path, &format!("HEAD~{}", commits / 2));
-    let (warm_sha, warm) =
-        reveal_window(&read, Some(&snapshot), &middle, None, None).await.unwrap();
-    assert_eq!(warm_sha, middle);
-    assert!(matches!(warm, RevealOutcome::Window(_)));
-    let reads = AtomicUsize::new(0);
-    let (fixture_ref, reads_ref) = (&fixture, &reads);
-    let counted = move |operation: ReadOperation| async move {
-        reads_ref.fetch_add(1, Ordering::SeqCst);
-        fixture_ref.read(operation).await
-    };
-    let mut samples = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
-    let mut outcome = warm;
-    for _ in 0..REVEAL_LATENCY_SAMPLES {
-        let started = Instant::now();
-        (_, outcome) = reveal_window(&counted, Some(&snapshot), &middle, None, None).await.unwrap();
-        samples.push(started.elapsed());
-    }
-    assert_eq!(
-        reads.load(Ordering::SeqCst),
-        REVEAL_LATENCY_SAMPLES,
-        "a warm reveal is one read at {commits} commits"
-    );
-    let RevealOutcome::Window(range) = outcome else {
-        panic!("an indexed commit must resolve to a window");
-    };
-    assert_eq!(range.nodes.len(), REVEAL_WINDOW_ROWS as usize, "the window must be full");
-    assert!(range.nodes.iter().any(|node| node.sha == middle));
-    samples
-}
-
 #[tokio::test]
-async fn revealing_a_commit_over_a_warm_index_is_one_bounded_read() {
-    let samples = warm_reveal_samples(REVEAL_BOUNDED_READ_COMMITS).await;
-    assert_eq!(samples.len(), REVEAL_LATENCY_SAMPLES);
-}
-
-// see NGG-2650
-#[tokio::test]
-#[ignore = "wall-clock budget, run by make bench-history-index-range"]
-async fn measure_warm_reveal_latency() {
+async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() {
     let mut measured = Vec::new();
     for (commits, budget) in REVEAL_LATENCY_BUDGETS {
-        let mut samples = warm_reveal_samples(commits).await;
+        let fixture = Fixture::build_large(commits);
+        let read = |operation| fixture.read(operation);
+        let snapshot = open_index(&read, None).await.unwrap();
+        let completed = local_completed(&fixture, &snapshot).await;
+        assert_eq!(completed.indexed_count, commits as u64);
+        let middle = revision_at(&fixture.path, &format!("HEAD~{}", commits / 2));
+        let (warm_sha, warm) =
+            reveal_window(&read, Some(&snapshot), &middle, None, None).await.unwrap();
+        assert_eq!(warm_sha, middle);
+        assert!(matches!(warm, RevealOutcome::Window(_)));
+        let reads = AtomicUsize::new(0);
+        let (fixture_ref, reads_ref) = (&fixture, &reads);
+        let counted = move |operation: ReadOperation| async move {
+            reads_ref.fetch_add(1, Ordering::SeqCst);
+            fixture_ref.read(operation).await
+        };
+        let mut samples = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
+        let mut outcome = warm;
+        for _ in 0..REVEAL_LATENCY_SAMPLES {
+            let started = Instant::now();
+            (_, outcome) =
+                reveal_window(&counted, Some(&snapshot), &middle, None, None).await.unwrap();
+            samples.push(started.elapsed());
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            REVEAL_LATENCY_SAMPLES,
+            "a warm reveal is one read at {commits} commits"
+        );
+        let RevealOutcome::Window(range) = outcome else {
+            panic!("an indexed commit must resolve to a window");
+        };
+        assert_eq!(range.nodes.len(), REVEAL_WINDOW_ROWS as usize, "the window must be full");
+        assert!(range.nodes.iter().any(|node| node.sha == middle));
         samples.sort();
         let median = samples[samples.len() / 2];
         let slowest = samples[samples.len() - 1];

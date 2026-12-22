@@ -297,7 +297,7 @@ fn worktree_lifecycle_invalidates_the_token_while_linked_content_edits_do_not() 
         git_engine::BranchHygieneLimits::standard(),
     )
     .unwrap();
-    let report = git_engine::classify_local_branches(
+    let report = crate::branch_hygiene::classify_local_branches(
         fixture.path(),
         &base_ref,
         git_engine::BranchHygieneLimits::standard(),
@@ -377,7 +377,7 @@ fn locked_permission_denied_worktree_retains_admin_lock_and_allows_registration_
         git_engine::BranchHygieneLimits::standard(),
     )
     .unwrap();
-    let report = git_engine::classify_local_branches(
+    let report = crate::branch_hygiene::classify_local_branches(
         fixture.path(),
         &base_ref,
         git_engine::BranchHygieneLimits::standard(),

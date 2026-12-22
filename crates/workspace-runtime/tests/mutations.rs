@@ -558,12 +558,7 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
     )
     .unwrap();
 
-    let report = git_engine::classify_local_branches(
-        path_text,
-        "main",
-        git_engine::BranchHygieneLimits::standard(),
-    )
-    .unwrap();
+    let report = workspace_runtime::branch_hygiene::classify(path_text, "main").unwrap();
     assert!(!report.entries.is_empty());
     let finished = report.entries.iter().find(|entry| entry.branch_name == "finished").unwrap();
     assert!(matches!(finished.verdict, shared_types::BranchHygieneVerdict::Landed { .. }));

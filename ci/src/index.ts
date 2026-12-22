@@ -1260,7 +1260,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source))
       .withEnvVariable('HISTORY_BENCH_RUN_ID', runId)
       .withEnvVariable('HISTORY_BENCH_REVISION', revisionLabel)
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'indexed_history_reads::measure_warm_reveal_latency', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
       .withExec([...CARGO_SNAPSHOT, 'bench', '--locked', '-p', 'store', '--bench', 'commit_index_range'])
       .stdout()
   }

@@ -16,7 +16,7 @@ const NIX_CONFIG = [
 ].join('\n')
 const CLOSURE_TOP_COUNT = 20
 const EXPECTED_BASE_PACKAGES = 11
-const EXPECTED_LAYERS = 4
+const EXPECTED_LAYERS = 5
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()

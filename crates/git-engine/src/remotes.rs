@@ -1034,6 +1034,14 @@ pub fn capture_remote_tracking_snapshot(
     }))
 }
 
+pub fn checkout_of_git_directory(git_dir: &str) -> Result<PathBuf, Error> {
+    let repository = open_repository_identity(git_dir)?;
+    Ok(match repository.workdir() {
+        Some(workdir) => workdir.to_path_buf(),
+        None => repository.path().to_path_buf(),
+    })
+}
+
 fn open_repository_identity(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
     let repository =

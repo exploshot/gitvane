@@ -53,6 +53,7 @@ const TASK_REF: &str = "run-host-fixture";
 const REPLIES: usize = 4;
 const REQUEST_MARK: &[u8] = b"agentRun";
 const WATCHES: usize = 40;
+const RELAY_AUTHORITY: &str = "localhost";
 const RUN_OUTPUT: &str = "seen-on-the-phone";
 const LAUNCHER_MODE: u32 = 0o755;
 const PRIVATE_MODE: u32 = 0o700;
@@ -231,7 +232,16 @@ async fn relay_until_asked(listener: UnixListener, host: PathBuf) {
         };
         let Some(upgrade) = upgrade else { continue };
         let upstream = UnixStream::connect(&host).await.unwrap();
-        let (mut served, _) = tokio_tungstenite::client_async(upgrade, upstream).await.unwrap();
+        let (mut parts, body) = upgrade.into_parts();
+        let mut uri_parts = parts.uri.into_parts();
+        uri_parts.scheme =
+            Some(tokio_tungstenite::tungstenite::http::uri::Scheme::try_from("ws").unwrap());
+        uri_parts.authority = Some(
+            tokio_tungstenite::tungstenite::http::uri::Authority::from_static(RELAY_AUTHORITY),
+        );
+        parts.uri = tokio_tungstenite::tungstenite::http::Uri::from_parts(uri_parts).unwrap();
+        let outgoing = tokio_tungstenite::tungstenite::http::Request::from_parts(parts, body);
+        let (mut served, _) = tokio_tungstenite::client_async(outgoing, upstream).await.unwrap();
         loop {
             tokio::select! {
                 sent = caller.next() => {

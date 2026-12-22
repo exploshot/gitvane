@@ -1,11 +1,16 @@
 use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
 
 use shared_errors::{Error, Result};
-use shared_types::repository_insights::RepositoryActivity;
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, watch};
 
-use super::{RuntimeFuture, run_read_on};
+use super::{RuntimeFuture, is_remote_path, run_read_on};
+
+pub const INDEX_READ_INTERVAL: Duration = Duration::from_millis(300);
+pub const INDEX_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+pub const INDEX_WAIT_LIMIT: Duration = Duration::from_secs(60);
 
 pub type IndexSubscription = oneshot::Sender<()>;
 pub type IndexRead<T> = (IndexSubscription, RuntimeFuture<T>);
@@ -24,28 +29,51 @@ pub fn subscribed<T: Send + 'static>(
     (cancel, work)
 }
 
-pub fn activity_pending(activity: &RepositoryActivity) -> bool {
-    matches!(
-        activity,
-        RepositoryActivity::Building | RepositoryActivity::Ready { is_complete: false, .. }
-    )
-}
-
 pub async fn read_indexed<T, F: Future<Output = Result<T>>>(
-    mut progress: Option<watch::Receiver<u64>>,
+    mut progress: Option<watch::Receiver<Option<String>>>,
+    path: &Path,
     mut read: impl FnMut() -> F,
     waiting: impl Fn(&T) -> bool,
+    mut publish: impl FnMut(&T) -> Result<()>,
 ) -> Result<T> {
-    loop {
-        let value = read().await?;
-        if !waiting(&value) {
-            return Ok(value);
+    tokio::time::timeout(INDEX_WAIT_LIMIT, async {
+        loop {
+            let next_read = tokio::time::Instant::now() + INDEX_READ_INTERVAL;
+            match read().await {
+                Err(Error::HistoryIndexRetry { .. }) => {}
+                outcome => {
+                    let value = outcome?;
+                    if !waiting(&value) {
+                        return Ok(value);
+                    }
+                    publish(&value)?;
+                }
+            }
+            if !is_remote_path(path) && progress.is_none() {
+                return Err(Error::HistoryIndexServiceStopped);
+            }
+            let changed = async {
+                let receiver = match progress.as_mut() {
+                    Some(receiver) if !is_remote_path(path) => receiver,
+                    _ => return std::future::pending().await,
+                };
+                loop {
+                    receiver.changed().await.map_err(|_| Error::HistoryIndexServiceStopped)?;
+                    if receiver.borrow_and_update().as_deref().map(Path::new) == Some(path) {
+                        return Ok(());
+                    }
+                }
+            };
+            tokio::select! {
+                result = changed => result?,
+                _ = tokio::time::sleep(INDEX_RETRY_INTERVAL) => {},
+            }
+            tokio::time::sleep_until(next_read).await;
+            if let Some(receiver) = progress.as_mut() {
+                receiver.borrow_and_update();
+            }
         }
-        progress
-            .as_mut()
-            .ok_or(Error::HistoryIndexCancelled)?
-            .changed()
-            .await
-            .map_err(|_| Error::HistoryIndexCancelled)?;
-    }
+    })
+    .await
+    .map_err(|_| Error::HistoryIndexTimeout)?
 }

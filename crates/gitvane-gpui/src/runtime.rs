@@ -3748,6 +3748,7 @@ impl RepositoryRuntime {
             };
             index_ready::read_indexed(
                 session.index_progress(),
+                &path,
                 || async {
                     session
                         .load(
@@ -3760,6 +3761,7 @@ impl RepositoryRuntime {
                 |gaps| {
                     matches!(gaps, OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced)
                 },
+                |_| Ok(()),
             )
             .await
         })
@@ -4255,34 +4257,34 @@ impl RepositoryRuntime {
         path: PathBuf,
         query: shared_types::repository_insights::ActivityQuery,
         seed_filter: Option<GraphSeedFilter>,
+        updates: tokio::sync::mpsc::UnboundedSender<RepositoryActivity>,
     ) -> index_ready::IndexRead<RepositoryActivity> {
         let session = Arc::clone(&self.session);
         index_ready::subscribed(&self.handle, async move {
             index_ready::read_indexed(
                 session.index_progress(),
+                &path,
                 || async {
-                    let status = session
-                        .load(
-                            path.clone(),
-                            ReadOperation::CommitIndexStatus {
-                                seed_filter: seed_filter.clone(),
-                                retry_failed: false,
-                            },
-                        )
-                        .await?
-                        .into_commit_index_status()?;
-                    session
-                        .load(
-                            path.clone(),
-                            ReadOperation::RepositoryActivity {
-                                snapshot: status.snapshot,
-                                query: query.clone(),
-                            },
-                        )
-                        .await?
-                        .into_repository_activity()
+                    let operation = ReadOperation::CommitIndexStatus {
+                        seed_filter: seed_filter.clone(),
+                        retry_failed: false,
+                    };
+                    let status =
+                        session.load(path.clone(), operation).await?.into_commit_index_status()?;
+                    let operation = ReadOperation::RepositoryActivity {
+                        snapshot: status.snapshot,
+                        query: query.clone(),
+                    };
+                    session.load(path.clone(), operation).await?.into_repository_activity()
                 },
-                index_ready::activity_pending,
+                |activity| {
+                    matches!(
+                        activity,
+                        RepositoryActivity::Building
+                            | RepositoryActivity::Ready { is_complete: false, .. }
+                    )
+                },
+                |activity| updates.send(activity.clone()).map_err(|_| Error::HistoryIndexCancelled),
             )
             .await
         })

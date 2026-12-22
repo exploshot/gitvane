@@ -160,7 +160,6 @@ pub struct InsightsModel {
     largest_limit: usize,
     loaded: Option<Loaded>,
     pending: Option<LoadedWindow>,
-    failed: bool,
     generation: u64,
     reported_unavailable: Option<&'static str>,
     updated_millis: Option<i64>,
@@ -179,7 +178,6 @@ impl Default for InsightsModel {
             largest_limit: LARGEST_INITIAL_LIMIT,
             loaded: None,
             pending: None,
-            failed: false,
             generation: 0,
             reported_unavailable: None,
             updated_millis: None,
@@ -539,17 +537,14 @@ impl InsightsModel {
         }
         self.loaded = self.pending.map(|window| Loaded { window, activity });
         self.updated_millis = Some(DateTime::<Utc>::from(SystemTime::now()).timestamp_millis());
-        self.failed = false;
         true
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {
-        if !self.is_current(generation) {
-            return false;
-        }
-        self.loaded = None;
-        self.failed = true;
-        true
+        self.apply(
+            generation,
+            RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::HistoryIndex },
+        )
     }
 
     pub fn updated_label(&self) -> Option<String> {
@@ -583,7 +578,6 @@ impl InsightsModel {
 
     pub fn body(&self, today: i64) -> InsightsBody {
         match self.loaded.as_ref() {
-            None if self.failed => InsightsBody::Unavailable,
             None => InsightsBody::Loading,
             Some(Loaded { activity: RepositoryActivity::Building, .. }) => InsightsBody::Loading,
             Some(Loaded { activity: RepositoryActivity::Unavailable { .. }, .. }) => {

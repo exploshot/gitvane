@@ -164,11 +164,13 @@ fn punch_pick_carries_weekday_and_hour_over_the_range() {
 }
 
 #[test]
-fn index_wait_runs_while_building_or_incomplete_only() {
-    use gitvane_gpui::runtime::index_ready::activity_pending;
-    assert!(activity_pending(&RepositoryActivity::Building));
-    assert!(activity_pending(&ready(false, true)));
-    assert!(!activity_pending(&ready(true, true)));
+fn partial_activity_remains_visible_until_completion() {
+    let mut model = open_with(ready(false, true));
+    assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
+    let generation = model.begin_load(TODAY);
+    assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
+    assert!(model.apply(generation, ready(true, true)));
+    assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
 }
 
 #[test]

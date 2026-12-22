@@ -15,8 +15,7 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    InsightsModel, InsightsPreset, POLL_INTERVAL as INSIGHTS_POLL_INTERVAL, RepositorySubview,
-    day_label, epoch_day, period_start,
+    InsightsModel, InsightsPreset, RepositorySubview, day_label, epoch_day, period_start,
 };
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
@@ -87,7 +86,7 @@ fn wait_until(
 ) {
     let mut reached = false;
     for _ in 0..POLLS {
-        executor.advance_clock(INSIGHTS_POLL_INTERVAL);
+        executor.advance_clock(POLL_INTERVAL);
         support::redraw(window);
         reached = done(window);
         if reached {
@@ -185,7 +184,7 @@ fn bars_stay_on_the_loaded_grouping_while_a_regrouped_load_is_pending() {
     let release = hold_runtime(&tokio);
     pick_pill(window, insights_group_selector(INSIGHTS_GROUP_MONTH_SLUG));
     for _ in 0..POLLS / 10 {
-        executor.advance_clock(INSIGHTS_POLL_INTERVAL);
+        executor.advance_clock(POLL_INTERVAL);
         support::redraw(window);
         assert_eq!(volume_bars(window).len(), weekly, "volume bars left the loaded grouping");
         assert_eq!(churn_bars(window).len(), weekly, "churn bars left the loaded grouping");

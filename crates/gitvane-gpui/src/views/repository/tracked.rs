@@ -25,7 +25,6 @@ pub(super) enum LoadKind {
     WorktreeStatus,
     CommandOptions,
     MessageInsights,
-    Insights,
     Stacks,
     Leases,
     SelectionCheck,
@@ -107,7 +106,6 @@ impl RepositoryView {
             | LoadKind::Inspection
             | LoadKind::Blame
             | LoadKind::CommandOptions
-            | LoadKind::Insights
             | LoadKind::MessageInsights
             | LoadKind::BranchContains
             | LoadKind::Stacks

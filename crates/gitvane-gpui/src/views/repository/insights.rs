@@ -5,7 +5,6 @@ use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
 use super::operations::push_note;
-use super::tracked::LoadKind;
 use super::{DiffSlot, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
@@ -51,18 +50,27 @@ impl RepositoryView {
         let today = epoch_day(SystemTime::now());
         let generation = self.insights.begin_load(today);
         let query = self.insights.query(today);
-        let runtime = self.runtime.clone();
-        let path = self.path.clone();
         let filter = self.graph.seed_filter();
-        let (subscription, reading) = runtime.activity(path, query, filter);
+        let (updates, mut partial) = tokio::sync::mpsc::unbounded_channel();
+        let (subscription, mut reading) =
+            self.runtime.activity(self.path.clone(), query, filter, updates);
+        let reading = cx.spawn(async move |view, cx| {
+            loop {
+                tokio::select! {
+                    biased;
+                    Some(activity) = partial.recv() => {
+                        view.update(cx, |view, cx| {
+                            view.apply_insights(generation, Ok(activity), cx);
+                        }).map_err(|_| shared_errors::Error::HistoryIndexCancelled)?;
+                    }
+                    outcome = &mut reading => return outcome,
+                }
+            }
+        });
         self.insights_subscription = Some(subscription);
-        self.spawn_single_flight(
-            LoadKind::Insights,
-            copy::JOB_LOADING_INSIGHTS,
-            reading,
-            cx,
-            move |view, outcome, cx| view.apply_insights(generation, outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_LOADING_INSIGHTS, reading, cx, move |view, outcome, cx| {
+            view.apply_insights(generation, outcome, cx)
+        });
     }
 
     fn apply_insights(

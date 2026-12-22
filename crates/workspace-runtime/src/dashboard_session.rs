@@ -557,7 +557,7 @@ impl DashboardSession {
         self.read_as(path, operation, None).await
     }
 
-    pub fn index_progress(&self) -> Option<watch::Receiver<u64>> {
+    pub fn index_progress(&self) -> Option<watch::Receiver<Option<String>>> {
         self.services.history_index.as_ref().map(|index| index.subscribe_progress())
     }
 

@@ -380,6 +380,9 @@ pub enum Error {
     #[error("history indexing was cancelled")]
     HistoryIndexCancelled,
 
+    #[error("history index did not become ready before the deadline; retry the read")]
+    HistoryIndexTimeout,
+
     #[error("history index service stopped")]
     HistoryIndexServiceStopped,
     #[error("microVM refused at {stage}: {reason}")]

@@ -211,18 +211,16 @@ fn merge_local_updates(
     skipped.extend(reads.skipped);
     let mut merged = 0;
     for update in reads.updates {
+        let mut own_signed = false;
         let merge = SignedUpdate::open(&update.bytes, document_name, trusted).and_then(
             |(signer, payload)| {
-                if signer == own_device {
-                    document.merge_stored(&payload)
-                } else {
-                    document.merge(&payload)
-                }
+                own_signed = signer == own_device;
+                if own_signed { document.merge_stored(&payload) } else { document.merge(&payload) }
             },
         );
         match merge {
             Ok(()) => merged += 1,
-            Err(Error::TeamDocument { reason }) if update.peer != own_peer => {
+            Err(Error::TeamDocument { reason }) if !own_signed => {
                 skipped.push(git_engine::SkippedTeamDocumentRef {
                     ref_name: update.ref_name,
                     peer: Some(update.peer),

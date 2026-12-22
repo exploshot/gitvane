@@ -320,3 +320,22 @@ fn update_with_missing_dependencies_is_refused_and_document_unchanged() -> Resul
     assert_eq!(local.snapshot()?, before);
     Ok(())
 }
+
+#[test]
+fn oversize_provider_thread_is_skipped_and_the_rest_is_mirrored() -> Result<()> {
+    let thread = |thread_id: &str, body: String| ProviderThread {
+        origin: ThreadOrigin { provider: "github".to_owned(), thread_id: thread_id.to_owned() },
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![ThreadComment { external_id: None, author: "ann".to_owned(), body }],
+    };
+    let large = thread("large", "b".repeat(MAX_PROVIDER_THREAD_BYTES));
+    let document = ThreadDocument::new(LOCAL_PEER)?;
+    let mirror = document.mirror_provider(&[large.clone(), thread("small", "ok".to_owned())])?;
+    assert_eq!(mirror.skipped, vec![large.origin]);
+    let kept = document.provider_threads()?;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].comments[0].body, "ok");
+    Ok(())
+}

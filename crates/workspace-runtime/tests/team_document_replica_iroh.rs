@@ -247,7 +247,7 @@ fn over_cap_provider_threads() -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn own_peer_ref_signed_by_another_trusted_device_is_capped() {
+async fn own_peer_ref_signed_by_another_trusted_device_is_capped_and_skipped() {
     let own_vault = MemoryVault::default();
     let other_vault = MemoryVault::default();
     let own = DeviceKey::load_or_create_marked(&own_vault).unwrap().0;
@@ -270,10 +270,10 @@ async fn own_peer_ref_signed_by_another_trusted_device_is_capped() {
     };
 
     publish(&other);
-    assert!(matches!(
-        converge().await,
-        Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge })
-    ));
+    let skipped = converge().await.unwrap().skipped;
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].reason, TeamDocumentRejection::ThreadTooLarge);
+    assert_eq!(skipped[0].peer.as_deref(), Some(updates[0].peer.as_str()));
 
     publish(&own);
     converge().await.unwrap();

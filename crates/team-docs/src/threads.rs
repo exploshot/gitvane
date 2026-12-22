@@ -1,6 +1,6 @@
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
-use shared_errors::{Result, TeamDocumentRejection};
+use shared_errors::{Error, Result, TeamDocumentRejection};
 
 use crate::document::{
     ReplicaDocument, export_snapshot, export_updates, merge_verified, mutation_failed, new_doc,
@@ -50,6 +50,12 @@ pub struct ProviderThread {
     pub line: Option<u64>,
     pub resolved: bool,
     pub comments: Vec<ThreadComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderMirror {
+    pub mirrored_bytes: usize,
+    pub skipped: Vec<ThreadOrigin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,30 +190,42 @@ impl ThreadDocument {
         Ok(())
     }
 
-    pub fn mirror_provider(&self, threads: &[ProviderThread]) -> Result<()> {
-        let map = self.doc.get_map(PROVIDER_THREADS);
-        let kept: Vec<String> =
-            threads.iter().map(|thread| Self::provider_key(&thread.origin)).collect();
-        for key in sorted_keys(&self.doc, PROVIDER_THREADS).iter().filter(|key| !kept.contains(key))
-        {
-            map.delete(key).map_err(mutation_failed)?;
-        }
+    pub fn mirror_provider(&self, threads: &[ProviderThread]) -> Result<ProviderMirror> {
+        let mut mirror = ProviderMirror { mirrored_bytes: 0, skipped: Vec::new() };
+        let mut records = Vec::with_capacity(threads.len());
         for thread in threads {
             Self::require_identifier(&thread.origin.provider)?;
             Self::require_identifier(&thread.origin.thread_id)?;
-            let record = ThreadRecord {
+            let encoded = Self::encode(&ThreadRecord {
                 origin: Some(thread.origin.clone()),
                 path: thread.path.clone(),
                 line: thread.line,
                 resolved: thread.resolved,
                 comments: thread.comments.clone(),
-            };
-            let encoded = Self::encode(&record)?;
-            Self::require_provider_bounds(&encoded)?;
-            map.insert(&Self::provider_key(&thread.origin), encoded).map_err(mutation_failed)?;
+            })?;
+            match Self::require_provider_bounds(&encoded) {
+                Ok(()) => {
+                    mirror.mirrored_bytes = mirror.mirrored_bytes.saturating_add(encoded.len());
+                    records.push((Self::provider_key(&thread.origin), encoded));
+                }
+                Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge }) => {
+                    mirror.skipped.push(thread.origin.clone());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let map = self.doc.get_map(PROVIDER_THREADS);
+        for key in sorted_keys(&self.doc, PROVIDER_THREADS)
+            .iter()
+            .filter(|key| !records.iter().any(|(kept, _)| kept == *key))
+        {
+            map.delete(key).map_err(mutation_failed)?;
+        }
+        for (key, encoded) in records {
+            map.insert(&key, encoded).map_err(mutation_failed)?;
         }
         self.doc.commit();
-        Ok(())
+        Ok(mirror)
     }
 
     pub fn open_local(&self, local_id: &str, record: ThreadRecord) -> Result<()> {

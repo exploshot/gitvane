@@ -429,7 +429,7 @@ fn filtered_checkout_preserves_untracked_files_and_refuses_dirty_commit_checkout
         GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
-    assert!(matches!(error, shared_errors::Error::CheckoutFilterFailed { .. }));
+    assert!(matches!(error, shared_errors::Error::Git { operation: "checkout_refused", .. }));
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"edited\n");
 }
 

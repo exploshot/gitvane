@@ -24,12 +24,25 @@ const GITLAB_RELATES_TO: &str = "relates_to";
 const GITLAB_RELATED_MERGE_REQUEST: &str = "related_merge_request";
 const MAX_ISSUE_DETAIL_PAGES: usize = 20;
 
+type CommentParser = fn(&Value) -> Result<Option<IssueComment>>;
+
 pub struct IssueRows {
     pub items: Vec<Value>,
     pub complete: bool,
 }
 
+pub type IssueReport = dyn Fn(ProviderIssue) -> Result<()> + Send + Sync;
+pub(crate) type RowsReport<'a> = dyn Fn(&[Value]) -> Result<()> + Send + Sync + 'a;
+
 pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> {
+    issue_rows_reporting(client, path, &|_| Ok(())).await
+}
+
+pub(crate) async fn issue_rows_reporting(
+    client: &ApiClient,
+    path: &[&str],
+    report: &RowsReport<'_>,
+) -> Result<IssueRows> {
     let query = client.page_query();
     let mut cursor = PageCursor::First;
     let mut items = Vec::new();
@@ -38,20 +51,29 @@ pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> 
         let next = page.cursor();
         items.extend(page.items);
         match next {
-            Some(next) => cursor = next,
+            Some(next) => {
+                report(&items)?;
+                cursor = next;
+            }
             None => return Ok(IssueRows { items, complete: true }),
         }
     }
     Ok(IssueRows { items, complete: false })
 }
 
-pub(crate) async fn comment_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> {
+pub(crate) async fn comment_rows(
+    client: &ApiClient,
+    path: &[&str],
+    report: &RowsReport<'_>,
+) -> Result<IssueRows> {
     match client.scope().instance().kind() {
         ProviderKind::Forgejo => {
             let items = wire::root_list(&client.get(path).await?, "comments")?.clone();
             Ok(IssueRows { items, complete: true })
         }
-        ProviderKind::GitHub | ProviderKind::GitLab => issue_rows(client, path).await,
+        ProviderKind::GitHub | ProviderKind::GitLab => {
+            issue_rows_reporting(client, path, report).await
+        }
     }
 }
 
@@ -62,31 +84,44 @@ pub fn attach_details(
     linked_pull_requests: Vec<IssueRelation>,
     complete: bool,
 ) {
-    let comments =
-        if complete { complete_comments(issue.comment_count, comments) } else { Some(comments) };
     issue.details = Some(IssueDetails {
         jira: None,
         description: issue.description.clone(),
-        partial: !complete || comments.is_none(),
-        comments,
+        partial: !complete
+            || issue.comment_count.is_some_and(|count| count != comments.len() as u64),
+        comments: Some(comments),
         linked_issues: Some(linked_issues),
         linked_pull_requests: Some(linked_pull_requests),
     });
 }
 
-pub fn complete_comments(
-    reported_count: Option<u64>,
-    comments: Vec<IssueComment>,
-) -> Option<Vec<IssueComment>> {
-    if reported_count.is_some_and(|count| count != comments.len() as u64) {
-        None
-    } else {
-        Some(comments)
-    }
+pub(crate) fn report_comments(
+    issue: &ProviderIssue,
+    rows: &[Value],
+    parse: CommentParser,
+    report: &IssueReport,
+) -> Result<()> {
+    let mut shown = issue.clone();
+    shown.details = Some(IssueDetails {
+        jira: None,
+        description: issue.description.clone(),
+        partial: true,
+        comments: Some(comments_of(rows, parse)?),
+        linked_issues: None,
+        linked_pull_requests: None,
+    });
+    report(shown)
 }
 
-pub fn github_comment(value: &Value) -> Result<IssueComment> {
-    comment(value, "user", "login", "body", "created_at")
+pub(crate) fn comments_of(rows: &[Value], parse: CommentParser) -> Result<Vec<IssueComment>> {
+    let mut comments =
+        rows.iter().filter_map(|row| parse(row).transpose()).collect::<Result<Vec<_>>>()?;
+    comments.sort_by_key(|comment| comment.created_at_millis);
+    Ok(comments)
+}
+
+pub fn github_comment(value: &Value) -> Result<Option<IssueComment>> {
+    comment(value, "user", "login", "body", "created_at").map(Some)
 }
 
 pub fn gitlab_comment(value: &Value) -> Result<Option<IssueComment>> {

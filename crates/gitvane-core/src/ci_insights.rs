@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use futures_util::future::join_all;
 use providers::contract::{dto as domain, identity};
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS};
@@ -203,19 +204,32 @@ pub async fn collect(
         })) => return classify_missing_read(service, &repository, None).await,
         Err(CiInsightReadFailure::Error(error)) => return Err(error),
     };
-    let mut attempts = Vec::new();
+    let repository_id = format!(
+        "{}:{}{}",
+        repository.connection_id.len(),
+        repository.connection_id,
+        repository.remote_id
+    );
+    let mut attempts = store::get_ci_check_attempts(cache, &repository_id, &branch, number)?;
+    let unread = unread_heads(service, &repository_id, &request.head_oid, &heads, &attempts).await;
+    attempts.retain(|known| heads.contains(&known.head_oid) && !unread.contains(&known.head_oid));
     let mut diagnostics = Vec::new();
-    for head_oid in &heads {
+    let reads = join_all(unread.iter().map(|head_oid| {
         let mut selected = request.clone();
         selected.head_oid = head_oid.clone();
-        let mut collected = match head_attempts(&concrete.adapter, &identity, &selected).await {
+        let (adapter, identity) = (&concrete.adapter, &identity);
+        async move { head_attempts(adapter, identity, &selected).await }
+    }))
+    .await;
+    for (head_oid, read) in unread.iter().zip(reads) {
+        let mut collected = match read {
             Ok(collected) => collected,
             Err(CiInsightReadFailure::Unavailable(reason)) => return Ok(unavailable(reason)),
             Err(CiInsightReadFailure::Error(Error::ProviderResponse {
                 status_code: PROVIDER_NOT_FOUND_STATUS,
                 ..
             })) => {
-                let target = source_target(&concrete.adapter, &identity, &selected, &repository)?;
+                let target = source_target(&concrete.adapter, &identity, &request, &repository)?;
                 return classify_missing_read(service, &repository, Some(&target)).await;
             }
             Err(CiInsightReadFailure::Error(error)) => return Err(error),
@@ -223,15 +237,12 @@ pub async fn collect(
         if attempts.len() + collected.attempts.len() > CI_INSIGHT_MAX_ATTEMPTS {
             return Ok(unavailable(CiInsightsUnavailableReason::HistoryIncomplete));
         }
+        if collected.attempts.is_empty() && *head_oid != request.head_oid {
+            service.note_head_without_checks(&repository_id, head_oid).await;
+        }
         attempts.append(&mut collected.attempts);
         diagnostics.append(&mut collected.diagnostics);
     }
-    let repository_id = format!(
-        "{}:{}{}",
-        repository.connection_id.len(),
-        repository.connection_id,
-        repository.remote_id
-    );
     let insights = workspace_runtime::ci_insights::observe(
         cache,
         &repository_id,
@@ -244,6 +255,28 @@ pub async fn collect(
         CiInsights::Ready(report) => CiInsights::Ready(CiInsightsReport { diagnostics, ..report }),
         unavailable => unavailable,
     })
+}
+
+async fn unread_heads(
+    service: &ProviderService,
+    repository_id: &str,
+    current_head: &str,
+    heads: &[String],
+    known: &[CiCheckAttempt],
+) -> Vec<String> {
+    let mut unread = Vec::new();
+    for head in heads {
+        let mut checks = known.iter().filter(|attempt| attempt.head_oid == *head).peekable();
+        let settled = if checks.peek().is_some() {
+            checks.all(|attempt| attempt.conclusion.is_some())
+        } else {
+            service.head_without_checks(repository_id, head).await
+        };
+        if head == current_head || !settled {
+            unread.push(head.clone());
+        }
+    }
+    unread
 }
 
 async fn commit_heads(

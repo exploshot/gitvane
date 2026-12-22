@@ -34,6 +34,7 @@ use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{
     OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
 };
+use providers::provider_issues::IssueReport;
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
 use providers::token_scope::TokenWriteAccess;
@@ -231,11 +232,12 @@ impl Adapter {
         &self,
         repository: &identity::RepositoryIdentity,
         number: u64,
+        report: &IssueReport,
     ) -> Result<ProviderIssue, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.issue(repository, number).await,
-            Self::GitLab(adapter) => adapter.issue(repository, number).await,
-            Self::Forgejo(adapter) => adapter.rest().issue(repository, number).await,
+            Self::GitHub(adapter) => adapter.issue(repository, number, report).await,
+            Self::GitLab(adapter) => adapter.issue(repository, number, report).await,
+            Self::Forgejo(adapter) => adapter.rest().issue(repository, number, report).await,
         }
     }
 

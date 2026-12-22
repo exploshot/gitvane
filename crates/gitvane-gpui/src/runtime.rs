@@ -1627,11 +1627,17 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
+        pages: mpsc::UnboundedSender<ProviderIssue>,
     ) -> RuntimeFuture<ProviderIssue> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            get_provider_issue_impl(providers?.environment.provider().as_ref(), repository, number)
-                .await
+            get_provider_issue_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+                &move |issue| pages.send(issue).map_err(|_| comment_pages_closed()),
+            )
+            .await
         })
     }
 

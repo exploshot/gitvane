@@ -853,6 +853,7 @@ pub const CODE_INDEX_QUIET_WAIT: std::time::Duration = std::time::Duration::from
 pub const CODE_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
 pub const JOB_STARTED_COMPLETED_UNITS: u32 = 0;
 pub const REPO_PR_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
+pub const PR_SELECTION_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const REPO_PR_AUTO_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 pub const REVIEWER_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);

@@ -9,10 +9,11 @@ use providers::contract::{
 use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
+use providers::provider_issues::IssueReport;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
-    HttpTransport, ReqwestTransport, SpendCaller, TransportConfig, conditional::ValidatorCapture,
-    pagination::PageCursor,
+    HttpTransport, ReqwestTransport, SpendCaller, TransportConfig, bounded::BoundedFifoMap,
+    conditional::ValidatorCapture, pagination::PageCursor,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::provider::*;
@@ -40,6 +41,7 @@ use crate::review_drafts::{ConnectedAccountIdentity, ReviewDraftProvider, Review
 use crate::stack_submission::SubmissionConnection;
 
 const MAX_CONNECTIONS: usize = 16;
+const MAX_HEADS_WITHOUT_CHECKS: usize = 4_096;
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 const PROVIDER_PROFILE_LIST_TASK_FAILED: &str = "Provider profile listing task failed";
 const PROVIDER_RESTORE_TASK_FAILED: &str = "Provider restoration task failed";
@@ -140,7 +142,16 @@ impl ProviderCommandConnection for Connection {
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, ProviderIssue> {
-        Box::pin(self.adapter.issue(repository, number))
+        self.issue_reporting(repository, number, &|_| Ok(()))
+    }
+
+    fn issue_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        report: &'a IssueReport,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        Box::pin(self.adapter.issue(repository, number, report))
     }
 
     fn reference_issue<'a>(
@@ -438,6 +449,7 @@ pub struct ProviderService {
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     restore_gate: ProviderRestoreGate,
     caller: SpendCaller,
+    heads_without_checks: tokio::sync::Mutex<BoundedFifoMap<()>>,
 }
 
 impl ProviderService {
@@ -487,7 +499,20 @@ impl ProviderService {
             fact_refresh,
             restore_gate: ProviderRestoreGate::default(),
             caller,
+            heads_without_checks: tokio::sync::Mutex::new(BoundedFifoMap::new(
+                MAX_HEADS_WITHOUT_CHECKS,
+            )?),
         })
+    }
+
+    pub(crate) async fn head_without_checks(&self, repository_id: &str, head_oid: &str) -> bool {
+        let key = format!("{repository_id}@{head_oid}");
+        self.heads_without_checks.lock().await.get(&key).is_some()
+    }
+
+    pub(crate) async fn note_head_without_checks(&self, repository_id: &str, head_oid: &str) {
+        let key = format!("{repository_id}@{head_oid}");
+        self.heads_without_checks.lock().await.insert(&key, ());
     }
 
     pub fn with_dependencies(

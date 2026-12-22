@@ -19,6 +19,7 @@ pub enum ForgeAction {
     Search(String),
     SelectOwner(Option<String>),
     LoadMore,
+    Retry,
     Toggle(usize),
     CloneRow(usize),
     Connect,
@@ -78,6 +79,7 @@ pub struct ForgeBrowser {
     generation: u64,
     loaded: bool,
     loading: bool,
+    failed: bool,
     selected: BTreeSet<String>,
 }
 
@@ -112,6 +114,14 @@ impl ForgeBrowser {
 
     pub fn loaded(&self) -> bool {
         self.loaded
+    }
+
+    pub fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -161,14 +171,17 @@ impl ForgeBrowser {
         let query = ForgeRepositoryQuery::new(search, self.owner.clone(), page)?;
         if !more {
             self.generation += 1;
+            self.rows.clear();
         }
         self.loading = true;
+        self.failed = false;
         Ok(Some((self.generation, query)))
     }
 
     pub fn fail(&mut self, generation: u64) {
         if generation == self.generation {
             self.loading = false;
+            self.failed = true;
         }
     }
 
@@ -177,9 +190,7 @@ impl ForgeBrowser {
             return;
         }
         self.loading = false;
-        if page.page == FIRST_FORGE_PAGE {
-            self.rows.clear();
-        }
+        self.failed = false;
         self.owners.extend(
             page.items
                 .iter()
@@ -218,6 +229,7 @@ impl ForgeBrowser {
         self.has_more = false;
         self.loaded = false;
         self.loading = false;
+        self.failed = false;
         self.generation += 1;
     }
 }

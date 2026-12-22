@@ -2463,7 +2463,10 @@ fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&st
     if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
         return Err(invalid("pagination cursor changed the provider endpoint"));
     }
-    let mut fixed: Vec<_> = endpoint.query_pairs().collect();
+    let mut fixed: Vec<_> = endpoint
+        .query_pairs()
+        .filter(|(key, _)| key != "page" && key != PROVIDER_CURSOR_PARAMETER)
+        .collect();
     fixed.sort();
     let mut actual = Vec::new();
     page_number(candidate)?;

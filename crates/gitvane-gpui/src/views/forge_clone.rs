@@ -76,7 +76,7 @@ impl ForgeCloneView {
                     view.browser.set_accounts(accounts);
                     view.query(false, cx);
                 }
-                Err(error) => view.report(copy::FORGE_CLONE_INVALID, &error, cx),
+                Err(error) => view.report(copy::FORGE_LIST_FAILED, &error, cx),
             }
         });
     }
@@ -96,13 +96,13 @@ impl ForgeCloneView {
                         Ok(page) => view.browser.apply(generation, page),
                         Err(error) => {
                             view.browser.fail(generation);
-                            view.report(copy::FORGE_CLONE_INVALID, &error, cx);
+                            view.report(copy::FORGE_LIST_FAILED, &error, cx);
                         }
                     },
                 );
             }
             Ok(None) => {}
-            Err(error) => self.report(copy::FORGE_CLONE_INVALID, &error, cx),
+            Err(error) => self.report(copy::FORGE_LIST_FAILED, &error, cx),
         }
     }
 
@@ -176,6 +176,7 @@ impl ForgeCloneView {
                 self.query(false, cx);
             }
             ForgeAction::LoadMore => self.query(true, cx),
+            ForgeAction::Retry => self.query(false, cx),
             ForgeAction::Toggle(index) => self.browser.toggle(index),
             ForgeAction::CloneRow(index) => self.clone_one(index, cx),
             ForgeAction::Connect => cx.emit(ForgeCloneEvent::ConnectAccount),

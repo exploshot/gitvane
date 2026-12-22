@@ -3177,6 +3177,136 @@ async fn github_bodyless_approval_is_submitted_with_the_inspected_head() {
 }
 
 #[tokio::test]
+async fn forge_listings_return_rows_and_load_the_second_page() {
+    use shared_types::forge_repository::ForgeRepositoryQuery;
+
+    let mut checked = 0;
+    for (kind, search, owner, path, filters) in [
+        (ProviderKind::GitHub, None, None, "user/repos", "sort=pushed"),
+        (ProviderKind::GitHub, Some("tool"), None, "search/repositories", "q=tool+user%3Amine"),
+        (ProviderKind::GitHub, None, Some("mine"), "search/repositories", "q=user%3Amine"),
+        (ProviderKind::GitLab, None, None, "projects", "order_by=last_activity_at&membership=true"),
+        (
+            ProviderKind::GitLab,
+            Some("tool"),
+            None,
+            "projects",
+            "order_by=last_activity_at&search=tool&membership=true",
+        ),
+        (
+            ProviderKind::GitLab,
+            Some("tool"),
+            Some("mine"),
+            "groups/mine/projects",
+            "order_by=last_activity_at&search=tool&include_subgroups=true",
+        ),
+    ] {
+        let scope = account_scope(kind, Deployment::Cloud, "1");
+        let row = match kind {
+            ProviderKind::GitHub => json!({"id":42,"full_name":"mine/tool","fork":false,
+                "private":false,"stargazers_count":0,"html_url":"https://github.com/mine/tool"}),
+            ProviderKind::GitLab => json!({"id":42,"path_with_namespace":"mine/tool",
+                "visibility":"public","star_count":0,"web_url":"https://gitlab.com/mine/tool"}),
+        };
+        let mut next_row = row.clone();
+        next_row["id"] = json!(43);
+        let body = |row| {
+            if kind == ProviderKind::GitHub && path == "search/repositories" {
+                json!({"items":[row]})
+            } else {
+                json!([row])
+            }
+        };
+        let mut first = response(body(row)).unwrap();
+        let next = format!(
+            "{}/{path}?per_page=100&{filters}&page=2",
+            scope.instance().origin().canonical()
+        );
+        first
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let needs_login = kind == ProviderKind::GitHub && search.is_some() && owner.is_none();
+        let mut replies = Vec::new();
+        if needs_login {
+            replies.push(response(json!({"login":"mine"})));
+        }
+        replies.push(Ok(first));
+        if needs_login {
+            replies.push(response(json!({"login":"mine"})));
+        }
+        replies.push(response(body(next_row)));
+        let transport = ScriptedTransport::new(replies);
+        for page in 1..=2 {
+            let query = ForgeRepositoryQuery::new(
+                search.map(str::to_owned),
+                owner.map(str::to_owned),
+                page,
+            )
+            .unwrap();
+            let api = client(scope.clone(), transport.clone());
+            let listing = match kind {
+                ProviderKind::GitHub => {
+                    GithubAdapter::new(api).unwrap().forge_repositories(&query).await
+                }
+                ProviderKind::GitLab => {
+                    GitlabAdapter::new(api).unwrap().forge_repositories(&query).await
+                }
+            }
+            .unwrap();
+            assert_eq!(listing.items.len(), 1, "{kind:?} {path} page {page}");
+            assert_eq!(
+                listing.items[0].summary.remote_id,
+                RemoteRepositoryId::from_number(41 + u64::from(page))
+            );
+            assert_eq!(listing.has_more, page == 1);
+        }
+        transport.assert_exhausted(if needs_login { 4 } else { 2 });
+        let requests = transport.requests.lock().unwrap();
+        let listing_requests: Vec<_> =
+            requests.iter().filter(|request| request.url().path().ends_with(path)).collect();
+        assert_eq!(listing_requests.len(), 2);
+        for (request, page) in listing_requests.iter().zip(1..=2) {
+            let expected = Url::parse(&next.replace("page=2", &format!("page={page}"))).unwrap();
+            let mut expected: Vec<_> = expected.query_pairs().collect();
+            let mut actual: Vec<_> = request.url().query_pairs().collect();
+            expected.sort();
+            actual.sort();
+            assert_eq!(actual, expected);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 6);
+    let mut refused = 0;
+    for next in [
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=false&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&membership=true&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=50&membership=true&page=2",
+        "https://other.test/api/v4/projects?per_page=100&membership=true&page=2",
+        "https://gitlab.com/api/v4/other?per_page=100&membership=true&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&after=a&after=b",
+    ] {
+        let mut reply = response(json!([{"id":1}])).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let transport = ScriptedTransport::new(vec![Ok(reply)]);
+        let api =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+        let query = [
+            ("per_page", "100".to_owned()),
+            ("membership", "true".to_owned()),
+            ("page", "1".to_owned()),
+        ];
+        assert!(api.page(&["projects"], &query, PageCursor::First).await.is_err(), "{next}");
+        transport.assert_exhausted(1);
+        refused += 1;
+    }
+    assert_eq!(refused, 8);
+}
+
+#[tokio::test]
 async fn pagination_rejects_changed_or_missing_fixed_filters_in_cursors_and_links() {
     let mut checked = 0;
     for (key, value) in [("membership", "true"), ("state", "opened"), ("sha", HEAD)] {

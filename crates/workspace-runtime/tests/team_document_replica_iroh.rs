@@ -13,8 +13,9 @@ use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
 use store::{
-    CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment, StoredProviderKind,
+    CredentialReference, DocumentHolding, ForeignOwner, LocalDirectoryPath, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment,
+    StoredProviderKind,
 };
 use team_docs::{
     DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, SignedUpdate,
@@ -501,4 +502,70 @@ async fn a_peer_of_one_fork_cannot_reach_the_branch_review_of_the_other() {
         local,
         Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere })
     ));
+}
+
+struct StoredReview {
+    _root: tempfile::TempDir,
+    data_dir: PathBuf,
+    repository: PathBuf,
+    vault: MemoryVault,
+    device: DeviceId,
+    scope: String,
+    document: String,
+}
+
+fn unowned_stored_review() -> StoredReview {
+    let vault = MemoryVault::default();
+    let device = DeviceKey::load_or_create_marked(&vault).unwrap().0.device_id();
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).unwrap();
+    let scope = trust_for(&data_dir, &repository, &[&device]);
+    let document = scoped_name("branch-review-threads", "root", BRANCH);
+    let store = store::open_peer_sql_store(&data_dir).unwrap();
+    store::merge_team_snapshot(&store, &document, |_| {
+        ThreadDocument::new(MERGE_PEER).unwrap().snapshot()
+    })
+    .unwrap();
+    StoredReview { _root: root, data_dir, repository, vault, device, scope, document }
+}
+
+fn refused_as_owned_elsewhere(answer: Result<Converged>) -> bool {
+    matches!(answer, Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere }))
+}
+
+#[tokio::test]
+async fn a_plain_sync_of_an_unowned_stored_review_is_refused() {
+    let review = unowned_stored_review();
+    let replica = open_replica(review.data_dir.clone(), &review.repository, &review.vault);
+
+    let answer = replica.converge(review.document.clone(), review.device, None).await;
+
+    assert!(refused_as_owned_elsewhere(answer));
+    let store = store::open_peer_sql_store(&review.data_dir).unwrap();
+    assert_eq!(store::team_document_repository(&store, &review.document).unwrap(), None);
+}
+
+#[tokio::test]
+async fn taking_over_a_contested_document_clears_the_mark_and_syncs_again() {
+    let review = unowned_stored_review();
+    let store = store::open_peer_sql_store(&review.data_dir).unwrap();
+    let held =
+        store::claim_team_document(&store, &review.document, &review.scope, ForeignOwner::Contest)
+            .unwrap();
+    assert!(!held);
+    let replica = open_replica(review.data_dir.clone(), &review.repository, &review.vault);
+    let refused = replica.converge(review.document.clone(), review.device, None).await;
+    assert!(refused_as_owned_elsewhere(refused));
+
+    let taking = open_replica(review.data_dir.clone(), &review.repository, &review.vault);
+    let taking = Arc::into_inner(taking).unwrap().taking_ownership();
+    taking.converge(review.document.clone(), review.device, None).await.unwrap();
+
+    replica.converge(review.document.clone(), review.device, None).await.unwrap();
+    assert_eq!(
+        store::team_document_holding(&store, &review.document, &review.scope).unwrap(),
+        DocumentHolding::Held
+    );
 }

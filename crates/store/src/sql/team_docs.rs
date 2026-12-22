@@ -199,7 +199,12 @@ pub fn claim_team_document(
         let Some(owner) = owner else {
             let absent = RecordVersion::ABSENT;
             writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, absent, &repository.to_owned())?;
-            return Ok((writes, true));
+            let contested =
+                foreign == ForeignOwner::Contest && !changes_in(snapshot, document)?.is_empty();
+            if contested {
+                writes.put(&TEAM_DOCUMENT_CONTESTS, &binding, &())?;
+            }
+            return Ok((writes, !contested));
         };
         if owner.value == repository && contest.is_none() {
             return Ok((writes, true));

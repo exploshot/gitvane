@@ -48,13 +48,8 @@ fn read(path: &Path) -> io::Result<Option<String>> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     }
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Ok(None),
-        Err(error) => return Err(error),
-    };
     let mut id = String::new();
-    file.take(REPOSITORY_ID_LENGTH as u64).read_to_string(&mut id)?;
+    File::open(path)?.take(REPOSITORY_ID_LENGTH as u64).read_to_string(&mut id)?;
     if id.len() == REPOSITORY_ID_LENGTH && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(Some(id))
     } else {

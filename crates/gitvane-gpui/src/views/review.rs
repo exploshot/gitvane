@@ -3285,7 +3285,6 @@ impl ReviewView {
             let side = drag.side();
             let width = drag.size_at(side.pointer(event.position));
             self.panes.update(cx, |panes, _| panes.layout_mut(side).set_width(width));
-            self.save_panes(cx);
         } else {
             self.end_drag(cx);
         }

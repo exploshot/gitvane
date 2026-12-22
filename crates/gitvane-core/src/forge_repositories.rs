@@ -51,18 +51,7 @@ async fn cloned_identities(local_repositories: Vec<String>) -> Result<BTreeMap<S
     run_blocking(LOCAL_IDENTITY_OPERATION, move || {
         let mut identities = BTreeMap::new();
         for path in local_repositories {
-            let remotes = match available_remotes(&path) {
-                Ok(remotes) => remotes,
-                Err(error) => {
-                    tracing::warn!(
-                        path = %path,
-                        code = error.code(),
-                        "cloned repository config unreadable; excluded from clone-status matching"
-                    );
-                    continue;
-                }
-            };
-            for remote in remotes {
+            for remote in available_remotes(&path)? {
                 if let Some(identity) = normalized_remote_identity(&remote.sanitized_url) {
                     identities.entry(identity).or_insert_with(|| path.clone());
                 }

@@ -271,14 +271,14 @@ impl AccountRelay for GitVaneAccountRelay {
                 StoredAccount::Malformed => return relay.store.delete(),
                 StoredAccount::Present(credential) => credential,
             };
-            let revoked = relay.client.revoke(&credential.token, &credential.device_id).await;
+            match relay.client.revoke(&credential.token, &credential.device_id).await {
+                Ok(()) => {}
+                Err(error) if is_unauthorized(&error) => {}
+                Err(error) => return Err(error),
+            }
             relay.store.delete()?;
             *relay.bound.lock().await = None;
-            match revoked {
-                Ok(()) => Ok(()),
-                Err(error) if is_unauthorized(&error) => Ok(()),
-                Err(error) => Err(error),
-            }
+            Ok(())
         })
     }
 }

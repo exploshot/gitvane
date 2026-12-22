@@ -241,6 +241,8 @@ pub enum GuestFetchFailure {
     Truncated,
 }
 
+const HIDDEN_PACKAGE_STATUS: u16 = 404;
+
 impl fmt::Display for GuestFetchFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -254,6 +256,12 @@ impl fmt::Display for GuestFetchFailure {
             Self::TokenRefused { status } => {
                 write!(formatter, "registry refused the access token request with HTTP {status}")
             }
+            Self::ManifestRefused { status: HIDDEN_PACKAGE_STATUS } => write!(
+                formatter,
+                "registry refused the image manifest with HTTP {HIDDEN_PACKAGE_STATUS}: \
+                 the image is missing or this account cannot see the package, \
+                 reconnect GitHub to grant read:packages"
+            ),
             Self::ManifestRefused { status } => {
                 write!(formatter, "registry refused the image manifest with HTTP {status}")
             }

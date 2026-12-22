@@ -188,6 +188,13 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.outbox-resolve",
     "pr.defer",
     "pr.undefer",
+    "push",
+    "subtree.push",
+    "stack.submit",
+    "stack.submit-recover",
+    "stack.land",
+    "stack.land-recover",
+    "stack.bind-provider",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];

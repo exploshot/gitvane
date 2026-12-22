@@ -8,6 +8,7 @@ use providers::contract::{
     time::{Clock, SystemClock},
 };
 use providers::oauth::secret::OsOAuthCredentialStore;
+use providers::oauth::session::OAuthSession;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
@@ -542,6 +543,7 @@ pub async fn save_draft_for_checkout_impl(
 
 pub struct HeadlessConnection {
     adapter: Adapter,
+    session: Option<Arc<OAuthSession>>,
     can_review: bool,
 }
 
@@ -571,7 +573,14 @@ impl HeadlessConnection {
             restored.adapter.scope().instance().kind(),
             profile.oauth.as_ref().map(|grant| grant.scopes.as_slice()),
         );
-        Ok(Self { adapter: restored.adapter, can_review })
+        Ok(Self { adapter: restored.adapter, session: restored.session, can_review })
+    }
+
+    pub async fn refresh_sign_in(&self) -> Result<()> {
+        if let Some(session) = &self.session {
+            session.access_token().await?;
+        }
+        Ok(())
     }
 }
 

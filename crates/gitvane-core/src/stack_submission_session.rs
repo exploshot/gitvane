@@ -6,7 +6,7 @@ use providers::contract::identity::AccountScope;
 use providers::token_credentials::StoredProviderCredentialSource;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderAccountListing, ProviderAccountView};
+use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderProfile};
 use shared_types::{
     ProviderRepositoryKey, StackOperation, StackOperationKind, StackStepAction, StackStepState,
 };
@@ -75,6 +75,7 @@ impl LinkedSubmissionProvider {
         warnings: CredentialWarningSink,
     ) -> Result<Arc<dyn SubmissionProvider>> {
         let connection = Arc::new(linked.connect(store, token, SpendCaller::Cli)?);
+        connection.refresh_sign_in().await?;
         let repository = linked.cached_repository(store).await?;
         let key = ProviderRepositoryKey {
             provider: linked.profile.account.kind,
@@ -159,7 +160,9 @@ impl ProviderFirstSource {
         let mut source = Arc::clone(&self.helper);
         let store = (self.open_store)()?;
         for profile in store::list_provider_profiles(&store)?.profiles {
-            if git_engine::RemoteIdentity::parse(&profile.account.web_origin)? != *remote {
+            if !git_engine::RemoteIdentity::parse(&profile.account.web_origin)
+                .is_ok_and(|origin| origin == *remote)
+            {
                 continue;
             }
             let scope = crate::provider_commands::profile_scope(&profile)?;
@@ -214,8 +217,26 @@ impl git_engine::CredentialSource for ProviderFirstSource {
 pub fn provider_first_credentials(
     store: &Arc<store::SqlStore>,
     repository: &Path,
-) -> Arc<dyn git_engine::RepositoryCredentials> {
-    provider_first_credentials_for_account(store, repository, None)
+    profile: &ProviderProfile,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
+    let scope = crate::provider_commands::profile_scope(profile)?;
+    Ok(provider_first_credentials_for_account(store, repository, Some(scope)))
+}
+
+pub async fn recovery_credentials(
+    lookup: LinkedAccountLookup,
+    store: &Arc<store::SqlStore>,
+    repository: &Path,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
+    match lookup {
+        LinkedAccountLookup::Linked(linked) => {
+            linked.connect(store, None, SpendCaller::Cli)?.refresh_sign_in().await?;
+            provider_first_credentials(store, repository, &linked.profile)
+        }
+        LinkedAccountLookup::NoProviderAccount | LinkedAccountLookup::NoRepositoryBinding => {
+            Ok(Arc::new(SingleSourceCredentials(git_config_source(repository))))
+        }
+    }
 }
 
 pub(crate) fn provider_first_credentials_for_account(

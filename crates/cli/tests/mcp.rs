@@ -1157,6 +1157,13 @@ fn initialize_and_list_match_the_clap_tree() {
         "preview.config.approve",
         "preview.config.authorize",
         "multiplan.open-pr",
+        "push",
+        "subtree.push",
+        "stack.submit",
+        "stack.submit-recover",
+        "stack.land",
+        "stack.land-recover",
+        "stack.bind-provider",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

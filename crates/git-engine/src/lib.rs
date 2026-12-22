@@ -47,6 +47,7 @@ mod history_search;
 mod image_blob;
 mod incremental_graph_layout;
 mod init;
+mod lfs_pointer;
 mod local_check_git_cache;
 mod local_check_worktree;
 mod local_pull_request;
@@ -113,6 +114,7 @@ pub use suggestion_apply::apply_suggestion;
 mod subtrees;
 mod tag_sort;
 mod tags;
+mod uasset;
 mod validation;
 mod watch_paths;
 mod workdir_paths;
@@ -383,6 +385,7 @@ pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, TreeScan, grep_tree,
     list_tree, scan_tree,
 };
+pub use uasset::{MAX_UASSET_BLOB_BYTES, read_uasset_summary};
 pub use validation::{
     MAX_OID_HEX_LEN, PATHSPEC_MAGIC_MARKER, SHA1_OID_HEX_LEN, SHA256_OID_HEX_LEN,
     STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid, is_full_oid_hex, is_oid_hex_len,

@@ -135,6 +135,7 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::BlameHost;
 use crate::views::diff_images::load_diff_images;
+use crate::views::diff_uassets::load_diff_uassets;
 use crate::views::scoped_view::ScopedView;
 use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
@@ -2812,6 +2813,7 @@ impl RepositoryView {
         }
         let generation = self.slot_diff(slot).generation();
         self.load_images(generation, slot, cx);
+        self.load_uassets(generation, slot, cx);
         self.load_sources(slot, cx);
         if slot != DiffSlot::History {
             self.refresh_review_coupling(cx);
@@ -2897,6 +2899,26 @@ impl RepositoryView {
             })
             .collect();
         load_diff_images(
+            &self.jobs,
+            &self.messages,
+            generation,
+            loads,
+            move |view: &mut Self| view.slot_diff_mut(slot),
+            cx,
+        );
+    }
+
+    fn load_uassets(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
+        let loads = self
+            .slot_diff(slot)
+            .pending_uassets()
+            .into_iter()
+            .map(|oid| {
+                let loading = self.runtime.uasset_summary(self.path.clone(), oid.clone());
+                (oid, loading)
+            })
+            .collect();
+        load_diff_uassets(
             &self.jobs,
             &self.messages,
             generation,

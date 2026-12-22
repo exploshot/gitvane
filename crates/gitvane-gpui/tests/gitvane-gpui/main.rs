@@ -171,6 +171,8 @@ mod support;
 mod tab_model;
 #[path = "../triage_l3715.rs"]
 mod triage_l3715;
+#[path = "../uasset_preview.rs"]
+mod uasset_preview;
 #[path = "../wait_support/mod.rs"]
 mod wait_support;
 #[path = "../watch_refresh.rs"]

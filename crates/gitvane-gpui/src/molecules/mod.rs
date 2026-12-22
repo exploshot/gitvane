@@ -116,6 +116,7 @@ mod thread_comment;
 mod timeline_row;
 mod titled_section;
 mod toast_card;
+mod uasset_compare;
 mod uncommitted_row;
 mod window_controls;
 mod window_frame;
@@ -296,6 +297,7 @@ pub use thread_comment::{ThreadFace, thread_header};
 pub use timeline_row::{pickable_timeline_rows, timeline_rows};
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
+pub use uasset_compare::uasset_compare;
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{
     ControlSpec, WindowControlHandler, control_specs, perform_window_control, window_controls,

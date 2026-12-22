@@ -80,6 +80,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
+use crate::views::diff_uassets::load_diff_uassets;
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
     drive_hover_card, open_external, pull_request_command_work, spawn_ci_insights,
@@ -2138,6 +2139,21 @@ impl ReviewView {
                         &view.messages,
                         generation,
                         loads,
+                        |view: &mut Self| view.model.diff_mut(),
+                        cx,
+                    );
+                    let uasset_loads = view
+                        .model
+                        .diff()
+                        .pending_uassets()
+                        .into_iter()
+                        .map(|oid| (oid.clone(), view.runtime.uasset_summary(path.clone(), oid)))
+                        .collect();
+                    load_diff_uassets(
+                        &view.jobs,
+                        &view.messages,
+                        generation,
+                        uasset_loads,
                         |view: &mut Self| view.model.diff_mut(),
                         cx,
                     );

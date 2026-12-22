@@ -711,6 +711,37 @@ pub enum ImageBlobRead {
     Unavailable,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum UassetSummaryRead {
+    Ready { summary: UassetPackageSummary },
+    LfsPointer,
+    TooLarge { size: u64 },
+    NotAPackage,
+    UnsupportedVersion,
+    Unversioned,
+    Cooked,
+    Malformed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UassetPackageSummary {
+    pub asset_class: Option<String>,
+    pub engine_version: String,
+    pub imported_packages: Vec<String>,
+    pub thumbnail: Option<UassetThumbnail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UassetThumbnail {
+    #[serde(rename = "mimeType")]
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiffContext {

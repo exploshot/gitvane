@@ -30,12 +30,13 @@ use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
     DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
     FileStats, ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
-    RangeGesture, RowHeights, ThreadColumn,
+    RangeGesture, RowHeights, ThreadColumn, UassetPreview,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, TicketLinks,
     blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
     image_compare, inline_thread, inspection_row, review_mark_toggle, segmented_control,
+    uasset_compare,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -227,6 +228,16 @@ fn image_slice(
     after: Option<&ImagePreview>,
 ) -> Div {
     row_slice(slice, image_compare(before, after, layout, key))
+}
+
+fn uasset_slice(
+    slice: usize,
+    layout: DiffLayout,
+    key: String,
+    before: Option<&UassetPreview>,
+    after: Option<&UassetPreview>,
+) -> Div {
+    row_slice(slice, uasset_compare(before, after, layout, key))
 }
 
 fn row_slice(slice: usize, content: impl IntoElement) -> Div {
@@ -493,6 +504,22 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
                 key,
                 model.preview(before.as_deref()),
                 model.preview(after.as_deref()),
+            )
+            .into_any_element()
+        }
+        DiffRow::UassetSlice { slice, before, after } => {
+            let key = [before, after]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(copy::IMAGE_KEY_SEPARATOR);
+            uasset_slice(
+                *slice,
+                model.layout(),
+                key,
+                model.uasset_preview(before.as_deref()),
+                model.uasset_preview(after.as_deref()),
             )
             .into_any_element()
         }

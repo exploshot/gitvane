@@ -32,7 +32,7 @@ use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphRefsPage,
     GraphRefsPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest,
-    ImageBlobRead, JobId, RepositoryStatus, WorkingFileRead,
+    ImageBlobRead, JobId, RepositoryStatus, UassetSummaryRead, WorkingFileRead,
 };
 
 use crate::dependency_reads::DependencyIndex;
@@ -371,6 +371,9 @@ pub enum ReadOperation {
     ImageBlob {
         oid: String,
     },
+    UassetSummary {
+        oid: String,
+    },
     ReviewFileDiff {
         base_oid: String,
         head_oid: String,
@@ -553,6 +556,7 @@ pub enum ReadResult {
     DiffStats(Vec<DiffFileStats>),
     DiffFile(DiffFile),
     ImageBlob(ImageBlobRead),
+    UassetSummary(UassetSummaryRead),
     ReviewFileDiff(Option<DiffFile>),
     ReviewFiles(Vec<crate::review_inventory::LocalReviewFile>),
     DiffPath(Vec<DiffFile>),
@@ -666,6 +670,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
             Self::ImageBlob { .. } => "read_image_blob",
+            Self::UassetSummary { .. } => "read_uasset_summary",
             Self::ReviewFileDiff { .. } => "get_review_file_diff",
             Self::ReviewFiles { .. } => "get_review_files",
             Self::DiffPath { .. } => "get_diff_path",
@@ -783,6 +788,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
+            Self::UassetSummary { .. } => GitOperationKind::Read,
             Self::ReviewFileDiff { .. } => GitOperationKind::Read,
             Self::ReviewFiles { .. } => GitOperationKind::HeavyRead,
             Self::DiffPath { .. } => GitOperationKind::Read,
@@ -886,6 +892,7 @@ impl ReadResult {
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
         into_image_blob => ImageBlob: ImageBlobRead,
+        into_uasset_summary => UassetSummary: UassetSummaryRead,
         into_review_file_diff => ReviewFileDiff: Option<DiffFile>,
         into_review_files => ReviewFiles: Vec<crate::review_inventory::LocalReviewFile>,
         into_diff_path => DiffPath: Vec<DiffFile>,
@@ -1032,6 +1039,7 @@ impl ReadResult {
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
+                | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
                 | (Self::ReviewFileDiff(_), ReadOperation::ReviewFileDiff { .. })
                 | (Self::ReviewFiles(_), ReadOperation::ReviewFiles { .. })
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
@@ -2100,6 +2108,9 @@ fn dispatch_read(
         )),
         ReadOperation::ImageBlob { oid } => {
             Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
+        }
+        ReadOperation::UassetSummary { oid } => {
+            Ok(ReadResult::UassetSummary(git_engine::read_uasset_summary(path, &oid)?))
         }
         ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path } => {
             let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;

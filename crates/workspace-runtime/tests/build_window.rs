@@ -7,7 +7,9 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
-use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode, FlowNodeRunRole};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole,
+};
 use shared_types::multiplan::{
     Multiplan, MultiplanBuildWindow, MultiplanCiStatus, MultiplanGroup, MultiplanPr,
     MultiplanPrSource, MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState,
@@ -15,6 +17,7 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::build_window::{run_all_due_builds, window_open};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -204,7 +207,7 @@ impl Fixture {
         )
         .await
         .expect("tick");
-        assert!(report.failures.is_empty());
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
         report.started.len()
     }
 
@@ -354,13 +357,12 @@ async fn build_window_does_not_restart_approved_content() {
             .await
             .unwrap()
     );
-    let mut snapshot = store::load_multiplan(&fixture.store, MULTIPLAN).unwrap().unwrap();
-    let revision = snapshot.multiplan.revision;
-    snapshot.multiplan.revision += 1;
-    snapshot.prs.iter_mut().find(|pr| pr.id == FIRST).unwrap().status =
-        MultiplanPrStatus::NotStarted;
-    store::save_multiplan_at_revision(&fixture.store, snapshot, Some(revision)).unwrap();
     let runner: Arc<dyn FlowNodeRunner> = Runner::succeeding();
+    let stopped = FlowService::new(Arc::clone(&fixture.store), Arc::clone(&runner))
+        .stop(executions[0].id.clone(), executions[0].revision)
+        .await
+        .unwrap();
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
     let report = run_all_due_builds(
         Arc::clone(&fixture.store),
         &|_| Ok(Arc::clone(&runner)),
@@ -369,7 +371,9 @@ async fn build_window_does_not_restart_approved_content() {
     )
     .await
     .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
     assert_eq!(fixture.attempts(FIRST).await, 1);
+    assert_eq!(fixture.attempts(SECOND).await, 1);
     assert_eq!(report.started.len(), 1);
 }
 

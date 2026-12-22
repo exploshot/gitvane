@@ -29,6 +29,7 @@ use shared_types::{
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
 use std::io::{ErrorKind, IsTerminal};
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -285,7 +286,7 @@ impl Target {
                 Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into())
             }
             (Some(runtime), Some(label), None) => Ok(Self::Remote(Box::new(
-                Remote::open(runtime, label, global.ssh_host.as_deref()).await?,
+                Box::pin(Remote::open(runtime, label, global.ssh_host.as_deref())).await?,
             ))),
             (_, _, lease) => {
                 let (repository, invocation_directory, display_directory) =
@@ -2128,22 +2129,27 @@ impl Remote {
         let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
         let consent =
             DeploymentConsentService::new(database, Vec::new(), None, store::DurableGrantee::Cli);
-        consent
-            .standing_consent(
-                ssh_target(ssh_host)?,
-                self.client.welcome().daemon_version.as_str(),
-                &ConsentEnvironment::discover()?,
-            )
-            .await
-            .map_err(|refusal| forwarded_start_refusal(&refusal))
+        let environment = ConsentEnvironment::discover()?;
+        Box::pin(consent.standing_consent(
+            ssh_target(ssh_host)?,
+            self.client.welcome().daemon_version.as_str(),
+            &environment,
+        ))
+        .await
+        .map_err(|refusal| forwarded_start_refusal(&refusal))
     }
 
-    async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
-        self.authorize_start(&operation).await?;
-        let result =
-            Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
-        self.recover_after_response().await;
-        Ok(result)
+    fn request(
+        &self,
+        operation: RepositoryOperation,
+    ) -> Pin<Box<impl Future<Output = Result<RepositoryResult, Failure>>>> {
+        Box::pin(async move {
+            self.authorize_start(&operation).await?;
+            let result =
+                Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
+            self.recover_after_response().await;
+            Ok(result)
+        })
     }
 
     async fn request_with_id(

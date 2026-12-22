@@ -90,6 +90,8 @@ mod providers_viewer_teams;
 mod pull_request_start;
 #[path = "../rate_limit_reset.rs"]
 mod rate_limit_reset;
+#[path = "../relay_watch.rs"]
+mod relay_watch;
 #[path = "../release_backoff.rs"]
 mod release_backoff;
 #[path = "../release_metadata.rs"]

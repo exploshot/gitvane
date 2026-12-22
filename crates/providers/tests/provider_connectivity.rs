@@ -411,3 +411,34 @@ fn configured_origins_bind_credentials_and_pagination_to_port_and_base_path() {
     );
     assert!(next_page(&headers, &api).is_err());
 }
+
+#[tokio::test]
+async fn relay_watch_tls_rejects_untrusted_certificate_before_sending_token() {
+    use git_engine::network_timeouts::NetworkTimeouts;
+    use providers::gitvane_account::RelayOrigin;
+    use providers::oauth::secret::OAuthSecret;
+    use providers::relay_watch::RelayWatch;
+    use shared_errors::{Error, RelayWatchError};
+
+    let (acceptor, _) = certificate(false);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = RelayOrigin::parse(&format!(
+        "https://localhost:{}/",
+        listener.local_addr().unwrap().port()
+    ))
+    .unwrap();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(SOCKET_TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(SOCKET_TIMEOUT)).unwrap();
+        assert!(acceptor.accept(stream).is_err());
+    });
+    let limits = NetworkTimeouts::from_overrides(Some("1000"), Some("1000")).unwrap();
+    let error = RelayWatch::connect(&origin, &OAuthSecret::new(SECRET).unwrap(), &limits)
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, Error::RelayWatch { reason: RelayWatchError::Transport }));
+    assert!(!format!("{error:?} {error}").contains(SECRET));
+    server.join().unwrap();
+}

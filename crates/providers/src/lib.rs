@@ -46,6 +46,7 @@ mod provider_link;
 mod pull_request_events;
 pub mod pull_request_start;
 pub mod release;
+pub mod relay_watch;
 mod retry_after;
 pub mod review_capture;
 pub mod review_repository;

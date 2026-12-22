@@ -50,3 +50,16 @@ pub enum GitVaneEnrollmentPoll {
     Expired,
     Approved { device_id: String },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryHint {
+    pub kind: crate::provider::ProviderKind,
+    pub remote_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayWatchEvent {
+    Watching,
+    Hint(RepositoryHint),
+    Lagged,
+}

@@ -1,7 +1,8 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
     Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
-    RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection, TransportCause,
+    RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
+    TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -203,6 +204,9 @@ define_error_codes! {
     Error::ProviderNativeStackMissing { .. } => "provider_native_stack_missing", NotFound,
     Error::DiffRangeMalformed => "diff_range_malformed", InvalidInput,
     Error::StackCandidateStale => "stack_candidate_stale", InvalidInput,
+    Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
+    Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,
+    Error::RelayWatch { .. } => "relay_watch", Transport,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,

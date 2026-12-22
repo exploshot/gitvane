@@ -7607,6 +7607,7 @@ dependencies = [
  "team-docs",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "uuid",
  "zip",

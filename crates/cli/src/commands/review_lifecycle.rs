@@ -23,7 +23,7 @@ use crate::commands::pr::linked_account;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 
 use super::review::parse_payload;

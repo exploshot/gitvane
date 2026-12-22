@@ -199,7 +199,6 @@ struct CancellationTombstone {
 struct Inner {
     state: Mutex<State>,
     active_mutations: AtomicUsize,
-
     read_epoch: AtomicUsize,
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
@@ -459,7 +458,6 @@ impl GitScheduler {
         Ok(Self {
             inner: Arc::new(Inner {
                 active_mutations: AtomicUsize::new(0),
-
                 read_epoch: AtomicUsize::new(0),
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
@@ -518,6 +516,16 @@ impl GitScheduler {
 
     pub fn invalidate_reads(&self) {
         self.inner.read_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn admitted_count(&self) -> usize {
+        self.inner.limits.admitted - self.inner.admission.available_permits()
+            + background_admission_capacity(self.inner.limits.admitted)
+            - self.inner.background_admission.available_permits()
+            + DIFF_FILES_SLOT_CAPACITY
+            - self.inner.diff_files_admission.available_permits()
+            + INDEXED_READ_SLOT_CAPACITY
+            - self.inner.indexed_read_admission.available_permits()
     }
 
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {

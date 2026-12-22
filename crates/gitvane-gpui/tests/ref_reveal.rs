@@ -408,7 +408,7 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
         }
     }
     assert!(
-        mounted.started_jobs() > first_reveal_job,
+        mounted.next_job_id() > first_reveal_job,
         "the ref click started no reveal\n{}",
         mounted.diagnostic()
     );
@@ -444,7 +444,7 @@ fn clearing_selection_for_the_composer_supersedes_a_pending_reveal() {
         gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_COMMIT)
             .to_string(),
     );
-    assert!(mounted.started_jobs() > first_job, "{}", mounted.diagnostic());
+    assert!(mounted.next_job_id() > first_job, "{}", mounted.diagnostic());
     mounted.wait_until(
         |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
         "reveal never finished",

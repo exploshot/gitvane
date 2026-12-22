@@ -1,6 +1,9 @@
 use providers::transport::SpendCaller;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -410,7 +413,7 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert_eq!(form.request().err(), Some(AccountField::WebOrigin));
     form.clear_token();
     assert!(form.text(AccountField::Token).is_empty());
-    let placeholders: std::collections::BTreeSet<&str> =
+    let placeholders: BTreeSet<&str> =
         AccountField::ALL.iter().map(|field| field.placeholder()).collect();
     assert_eq!(placeholders.len(), AccountField::ALL.len());
     assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
@@ -422,15 +425,24 @@ fn showing_the_same_repository_again_reads_its_commit_signing_once(cx: &mut Test
     let idle =
         |cx: &mut VisualTestContext| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0;
     assert!(settle(window_cx, idle));
-    let before = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count());
+    let seen = Rc::new(RefCell::new(BTreeSet::new()));
+    let observed = Rc::clone(&seen);
+    window_cx.update(|_, cx| {
+        cx.observe(&fixture.jobs, move |jobs, cx| {
+            let jobs = jobs.read(cx);
+            let reads = jobs.running().chain(jobs.queued());
+            let reads = reads.filter(|job| &*job.label == copy::JOB_LOADING_SIGNING);
+            observed.borrow_mut().extend(reads.map(|job| job.id));
+        })
+        .detach();
+    });
     let repository = fixture.directory.path().to_path_buf();
     fixture.view.update(window_cx, |view, cx| {
         view.set_repository(Some(repository.clone()), cx);
         view.set_repository(Some(repository), cx);
     });
     assert!(settle(window_cx, idle));
-    let started = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count()) - before;
-    assert_eq!(started, 1);
+    assert_eq!(seen.borrow().len(), 1);
 }
 
 fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome> {

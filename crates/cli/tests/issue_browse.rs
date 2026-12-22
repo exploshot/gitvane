@@ -45,13 +45,13 @@ const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
 const GRAPHQL_PATH: &str = "/api/graphql";
 const CERTIFICATE_SERIAL: u32 = 1621;
 
-fn provider_test_certificate() -> (SslAcceptor, String) {
+pub(crate) fn provider_test_certificate(host: &str) -> (SslAcceptor, String) {
     let key = PKey::from_ec_key(
         EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
     )
     .unwrap();
     let mut name = X509NameBuilder::new().unwrap();
-    name.append_entry_by_text("CN", "localhost").unwrap();
+    name.append_entry_by_text("CN", host).unwrap();
     let name = name.build();
     let mut certificate = X509::builder().unwrap();
     certificate.set_version(2).unwrap();
@@ -67,7 +67,7 @@ fn provider_test_certificate() -> (SslAcceptor, String) {
     certificate.set_not_after(&Asn1Time::days_from_now(1).unwrap()).unwrap();
     certificate.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
     let names = SubjectAlternativeName::new()
-        .dns("localhost")
+        .dns(host)
         .build(&certificate.x509v3_context(None, None))
         .unwrap();
     certificate.append_extension(names).unwrap();
@@ -107,7 +107,7 @@ struct ProviderTestServer {
 
 impl ProviderTestServer {
     fn start() -> Self {
-        let (acceptor, root) = provider_test_certificate();
+        let (acceptor, root) = provider_test_certificate("localhost");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("https://localhost:{}", listener.local_addr().unwrap().port());

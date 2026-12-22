@@ -2,6 +2,8 @@
 use futures_util::SinkExt;
 use std::os::unix::fs::PermissionsExt;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+#[path = "process/agent_runs.rs"]
+mod agent_runs;
 #[path = "process/bus_receipts.rs"]
 mod bus_receipts;
 #[path = "process/busy_store.rs"]

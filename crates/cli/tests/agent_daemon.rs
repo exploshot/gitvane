@@ -9,13 +9,17 @@ use clap::Parser;
 use daemon_binding::DaemonReadBinding;
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
-use shared_errors::{Error, MicroVmSessionId};
+use shared_errors::{Error, MicroVmSessionId, RemoteConnectError};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
     RunState,
 };
+use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
-use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
+use shared_types::remote_consent::{
+    RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+};
+use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
@@ -45,6 +49,13 @@ const DETAIL_ARTIFACT_KIND: &str = "remote-detail-test";
 const DETAIL_ARTIFACT_BYTES: &[u8] = b"remote detail";
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 const REMOTE_FOREIGN_RUN_SEED: u8 = 87;
+const FORWARDED_RUN_SEED: u8 = 88;
+const DAEMON_VERSION: &str = "fixture";
+const SSH_HOST: &str = "forwarded.example.test";
+const SSH_USER: &str = "operator";
+const SSH_PORT: u16 = 22;
+const HOST_KEY: &str = "SHA256:+Oh9yVB9ixpLLRKWGnX8zluLofSMTdiPB4tjU+olebk";
+const SHA256_HEX_LENGTH: usize = 64;
 const GUEST_PROGRAM: &str = "codex";
 const AUTHOR_TITLE: &str = "Remote author";
 const AUTHOR_FILE: &str = "remote-author.txt";
@@ -60,6 +71,7 @@ struct Fixture {
     scope: Arc<RepositoryScope>,
     services: Arc<RunServices>,
     server: JoinHandle<()>,
+    local_daemon_lock: Option<std::fs::File>,
 }
 
 struct FakeMicroVmRunner;
@@ -275,7 +287,7 @@ async fn fixture_with_options(
             binding,
             AuthSecret::from_bytes(SECRET),
             RemoteIncarnationId::try_from("agent-daemon-fixture".to_owned()).unwrap(),
-            ProtocolText::try_from("fixture".to_owned()).unwrap(),
+            ProtocolText::try_from(DAEMON_VERSION.to_owned()).unwrap(),
             TransportLimits::default(),
         )
         .unwrap(),
@@ -289,7 +301,17 @@ async fn fixture_with_options(
             });
         }
     });
-    Fixture { repository, runtime, store, scope, services, server: serving }
+    let token = std::fs::File::open(runtime.path().join("token")).unwrap();
+    rustix::fs::flock(&token, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    Fixture {
+        repository,
+        runtime,
+        store,
+        scope,
+        services,
+        server: serving,
+        local_daemon_lock: Some(token),
+    }
 }
 
 async fn call_remote(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
@@ -638,8 +660,6 @@ async fn daemon_refuses_to_control_gui_owned_run() {
 #[tokio::test]
 async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
     let fixture = fixture().await;
-    let token = std::fs::File::open(fixture.runtime.path().join("token")).unwrap();
-    rustix::fs::flock(&token, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     let foreign = common::repository();
     let request = AgentRunRequest::new(
         AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]),
@@ -672,4 +692,94 @@ async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
         })
     ));
     fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forwarded_socket_starts_an_agent_only_with_a_consent_for_that_computer() {
+    let mut fixture = fixture().await;
+    drop(fixture.local_daemon_lock.take());
+    let computer = tempfile::tempdir().unwrap();
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([FORWARDED_RUN_SEED; 16]),
+        fixture.repository.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let ssh = computer.path().join("ssh");
+    std::fs::write(&ssh, fake_ssh_script()).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE)).unwrap();
+    let ssh_directory = computer.path().join(".ssh");
+    std::fs::create_dir(&ssh_directory).unwrap();
+    let private = std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE);
+    std::fs::set_permissions(&ssh_directory, private).unwrap();
+    std::fs::write(ssh_directory.join("known_hosts"), "fixture host key\n").unwrap();
+
+    let refused = start_forwarded(&fixture, computer.path(), &request).await;
+    let reply: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(reply["code"], RemoteConnectError::ConsentMissing.typed_code_class().0);
+    assert!(fixture.store.get_agent_run(request.run_id).await.is_err());
+
+    grant_forwarded_consent(&computer.path().join("data")).await;
+    let started = start_forwarded(&fixture, computer.path(), &request).await;
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stdout));
+    let running = wait_for_running(&fixture, request.run_id).await;
+    fixture.services.cancel(request.run_id, running.revision).await.unwrap();
+    fixture.server.abort();
+}
+
+fn fake_ssh_script() -> String {
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {SSH_HOST}\\nuser {SSH_USER}\\nport 22\\n'; exit 0; fi\nfor argument in \"$@\"; do [ \"$previous\" = -E ] && log=$argument; previous=$argument; done\nprintf 'Host key fingerprint is: {HOST_KEY}\\r\\n' >>\"$log\"\nprintf 'GITVANE_HOST_V2\\nlinux\\nx86_64\\n1000\\n/home/operator\\n/tmp/gv-1000\\n'\n"
+    )
+}
+
+async fn grant_forwarded_consent(data_directory: &std::path::Path) {
+    let target =
+        RemoteDeploymentTarget::new(SSH_HOST.to_owned(), Some(SSH_USER.to_owned()), SSH_PORT)
+            .unwrap();
+    let artifact = RemoteConsentArtifact {
+        target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        binary_version: DAEMON_VERSION.to_owned(),
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        sha256: "a".repeat(SHA256_HEX_LENGTH),
+        byte_length: 1,
+    };
+    let request = RemoteDeploymentConsentRequest::new(target, vec![artifact])
+        .unwrap()
+        .with_host_keys(vec![HOST_KEY.to_owned()])
+        .unwrap();
+    let database = store::open_peer_sql_store(data_directory).unwrap();
+    store::record_remote_deployment_consent(&database, store::DurableGrantee::Cli, &request)
+        .unwrap();
+    database.close().await.unwrap();
+}
+
+async fn start_forwarded(
+    fixture: &Fixture,
+    computer: &std::path::Path,
+    request: &AgentRunRequest,
+) -> std::process::Output {
+    let runtime = fixture.runtime.path().to_path_buf();
+    let computer = computer.to_path_buf();
+    let request = serde_json::to_string(request).unwrap();
+    tokio::task::spawn_blocking(move || {
+        let inherited = std::env::var_os("PATH").unwrap();
+        let search = std::iter::once(computer.clone()).chain(std::env::split_paths(&inherited));
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", LABEL, "--json", "--ssh-host"])
+            .arg(format!("{SSH_USER}@{SSH_HOST}"))
+            .args(["agent", "run", "start", "--request", &request])
+            .env("PATH", std::env::join_paths(search).unwrap())
+            .env("HOME", &computer)
+            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, computer.join("data"))
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap()
 }

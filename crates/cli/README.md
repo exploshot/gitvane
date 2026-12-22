@@ -103,7 +103,7 @@ tooling decisions, and conflict proposals through the same shared services as
 the GUI. Standalone conflict dispatch discovers a running daemon for the selected
 repository and returns the daemon-hosted run's typed state. `--remote` and
 `--grant` select a daemon explicitly. Issue tracker bindings of a `--remote`
-repository also need `--ssh-host HOST[:PORT]`, the host as the app names it. An
+repository also need `--ssh-host [USER@]HOST[:PORT]`, the host as the app names it. An
 authorized `gv mcp` session keeps a shared run host alive for conflict
 availability and dispatch.
 Automatic VM resource discovery uses only the bundle adjacent to `gv`. Local

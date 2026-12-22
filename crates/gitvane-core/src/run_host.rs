@@ -38,7 +38,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::daemon_runtime::{
     CONFIG_NAME, CONFIG_VERSION, DISCOVERY_TIMEOUT, FINISH_SIGNAL, FINISH_SIGNAL_PROTOCOL,
     RUN_HOST_LOCK_EXTENSION, RUNTIME_DIRECTORY_ENV, RuntimeBase, RuntimeFault,
-    SERVE_LOCAL_ARGUMENT, SOCKET_NAME, SocketProbe, TOKEN_BYTES, TOKEN_NAME,
+    SERVE_LOCAL_ARGUMENT, SOCKET_NAME, SocketProbe, TOKEN_BYTES, TOKEN_NAME, held_by_local_daemon,
     private_runtime_directory, probe_socket, run_host_companion, run_host_directory, runtime_base,
     runtime_candidates,
 };
@@ -594,6 +594,9 @@ async fn configured_host(common: &Path) -> Result<Option<RunHost>> {
                         .is_ok_and(|metadata| metadata.common() == common)
                 });
                 if let Some(repository) = served {
+                    if !held_by_local_daemon(&runtime).map_err(RuntimeFault::into_error)? {
+                        continue;
+                    }
                     let grant = repository.grant_id.clone();
                     let repository_path = repository.repository_path.clone();
                     return Ok(Some(RunHost { client, grant, repository_path }));

@@ -88,6 +88,43 @@ impl Fixture {
         assert!(index.iter().count() >= 5);
     }
 
+    fn commit_entries(&self, reference: &str, entries: &[(&str, Option<(Oid, FileMode)>)]) -> Oid {
+        let parent = self.repository.revparse_single(reference).unwrap().peel_to_commit().unwrap();
+        let mut builder = self.repository.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+        for (path, entry) in entries {
+            match entry {
+                Some((id, mode)) => {
+                    builder.insert(*path, *id, (*mode).into()).unwrap();
+                }
+                None => {
+                    builder.remove(*path).unwrap();
+                }
+            }
+        }
+        let tree = self.repository.find_tree(builder.write().unwrap()).unwrap();
+        let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
+        let id = self
+            .repository
+            .commit(Some(reference), &signature, &signature, "entries", &tree, &[&parent])
+            .unwrap();
+        if reference == "HEAD" {
+            let mut index = self.repository.index().unwrap();
+            index.read_tree(&tree).unwrap();
+            index.write().unwrap();
+        }
+        id
+    }
+
+    fn symlink(&self, target: Option<&str>) {
+        let original = self.repository.blob(b"original").unwrap();
+        self.commit_entries("HEAD", &[("link", Some((original, FileMode::Link)))]);
+        std::os::unix::fs::symlink("original", self.directory.path().join("link")).unwrap();
+        let entry =
+            target.map(|target| (self.repository.blob(target.as_bytes()).unwrap(), FileMode::Link));
+        self.commit_entries("refs/heads/topic", &[("link", Some((original, FileMode::Link)))]);
+        self.commit_entries("refs/heads/topic", &[("link", entry)]);
+    }
+
     fn path(&self) -> &str {
         self.directory.path().to_str().unwrap()
     }
@@ -99,6 +136,164 @@ impl Fixture {
             GitEnvironmentPolicy::ScrubInherited,
         )
     }
+}
+
+#[test]
+fn checkout_branch_changes_lfs_pointer_and_submodule_commit() {
+    let fixture = Fixture::new("file.txt", true);
+    let child_path = fixture.directory.path().join("child");
+    let child = Repository::init(&child_path).unwrap();
+    let signature = Signature::now("Submodule", "submodule@example.test").unwrap();
+    let tree = child.find_tree(child.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let first = child.commit(Some("HEAD"), &signature, &signature, "first", &tree, &[]).unwrap();
+    let second = child
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "second",
+            &tree,
+            &[&child.find_commit(first).unwrap()],
+        )
+        .unwrap();
+    let attributes = fixture.repository.blob(b"*.txt filter=lfs\n").unwrap();
+    let pointer = |oid: &str, size| {
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n")
+    };
+    let base = pointer(&"a".repeat(64), 5);
+    let target = pointer(&"b".repeat(64), 7);
+    fixture.commit_entries(
+        "HEAD",
+        &[
+            (".gitattributes", Some((attributes, FileMode::Blob))),
+            ("file.txt", Some((fixture.repository.blob(base.as_bytes()).unwrap(), FileMode::Blob))),
+            ("child", Some((first, FileMode::Commit))),
+        ],
+    );
+    fixture.commit_entries(
+        "refs/heads/topic",
+        &[
+            (".gitattributes", Some((attributes, FileMode::Blob))),
+            (
+                "file.txt",
+                Some((fixture.repository.blob(target.as_bytes()).unwrap(), FileMode::Blob)),
+            ),
+            ("child", Some((second, FileMode::Commit))),
+        ],
+    );
+    fs::write(fixture.directory.path().join(".gitattributes"), b"*.txt filter=lfs\n").unwrap();
+    fs::write(fixture.directory.path().join("file.txt"), base).unwrap();
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.lfs.clean", "cat").unwrap();
+    config.set_str("filter.lfs.smudge", "cat >/dev/null; printf 'target\\n'").unwrap();
+    config.set_bool("filter.lfs.required", true).unwrap();
+    fs::write(child_path.join("keep"), b"submodule data\n").unwrap();
+    fixture.checkout().unwrap();
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"target\n");
+    assert_eq!(
+        fixture.repository.index().unwrap().get_path(Path::new("child"), 0).unwrap().id,
+        second
+    );
+    assert_eq!(child.head().unwrap().target(), Some(first));
+    assert_eq!(fs::read(child_path.join("keep")).unwrap(), b"submodule data\n");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn filtered_checkout_copies_backups_across_worktree_filesystems() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = Fixture::new("file.txt", true);
+    let directory = tempfile::tempdir_in("/dev/shm").unwrap();
+    assert_ne!(
+        fs::metadata(fixture.repository.path()).unwrap().dev(),
+        fs::metadata(directory.path()).unwrap().dev()
+    );
+    let worktree = directory.path().join("checkout");
+    fixture.repository.worktree("cross-device", &worktree, None).unwrap();
+    checkout_commit(
+        worktree.to_str().unwrap(),
+        &fixture.target.to_string(),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fs::read(worktree.join("file.txt")).unwrap(), b"TARGET\n");
+}
+
+#[test]
+fn checkout_branch_changes_a_tracked_symlink_next_to_a_filtered_file() {
+    let fixture = Fixture::new("file.txt", true);
+    fixture.symlink(Some("replacement"));
+    fixture.checkout().unwrap();
+    assert_eq!(
+        fs::read_link(fixture.directory.path().join("link")).unwrap(),
+        Path::new("replacement")
+    );
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"TARGET\n");
+}
+
+#[test]
+fn checkout_branch_removes_a_tracked_symlink_next_to_a_filtered_file() {
+    let fixture = Fixture::new("file.txt", true);
+    fixture.symlink(None);
+    fixture.checkout().unwrap();
+    assert_eq!(
+        fs::symlink_metadata(fixture.directory.path().join("link")).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"TARGET\n");
+}
+
+#[test]
+fn rollback_restores_symlinks_and_independent_file_copies() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("file.txt", true);
+    fixture.symlink(Some("replacement"));
+    fs::set_permissions(
+        fixture.directory.path().join("file.txt"),
+        fs::Permissions::from_mode(0o640),
+    )
+    .unwrap();
+    let mut config = fixture.repository.config().unwrap();
+    config
+        .set_str(
+            "filter.upper.smudge",
+            "printf corrupted > file.txt; rm -f link; ln -s hostile link; false",
+        )
+        .unwrap();
+    config.set_bool("filter.upper.required", true).unwrap();
+    assert!(matches!(fixture.checkout(), Err(shared_errors::Error::CheckoutFilterFailed { .. })));
+    assert_eq!(
+        fs::read_link(fixture.directory.path().join("link")).unwrap(),
+        Path::new("original")
+    );
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
+    assert_eq!(
+        fs::metadata(fixture.directory.path().join("file.txt")).unwrap().permissions().mode()
+            & 0o777,
+        0o640
+    );
+}
+
+#[test]
+fn dirty_worktree_with_many_changed_paths_gives_checkout_refused() {
+    let fixture = Fixture::new("file.txt", true);
+    let names = (0..1600).map(|id| format!("dirty-{id:04}-{}", "x".repeat(64))).collect::<Vec<_>>();
+    let blob = fixture.repository.blob(b"clean\n").unwrap();
+    let entries =
+        names.iter().map(|name| (name.as_str(), Some((blob, FileMode::Blob)))).collect::<Vec<_>>();
+    fixture.commit_entries("HEAD", &entries);
+    let index = fixture.repository.index().unwrap();
+    assert!(index.iter().map(|entry| entry.path.len() + 4).sum::<usize>() > 64 * 1024);
+    for name in &names {
+        fs::write(fixture.directory.path().join(name), b"dirty\n").unwrap();
+    }
+    let error = checkout_commit(
+        fixture.path(),
+        &fixture.target.to_string(),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Git { operation: "checkout_refused", .. }));
 }
 
 #[test]

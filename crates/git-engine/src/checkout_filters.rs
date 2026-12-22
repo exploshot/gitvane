@@ -1,4 +1,9 @@
-use std::{collections::BTreeSet, fs, path::PathBuf, process::Command};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use git2::{
     AttrCheckFlags, CheckoutNotificationType, Index, Object, Repository, build::CheckoutBuilder,
@@ -123,31 +128,35 @@ pub(crate) fn materialize(
         .map_err(|error| git_err(OPERATION, error))?;
     let directory = tempfile::tempdir_in(repo.path()).map_err(io_error)?;
     let mut backup = std::collections::BTreeMap::new();
-    let result = (|| {
-        for delta in diff.deltas() {
-            for file in [delta.old_file(), delta.new_file()] {
-                if let Some(path) = file.path() {
-                    let relative = path
-                        .to_str()
-                        .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })?;
-                    if backup.contains_key(relative) {
-                        continue;
+    for delta in diff.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            if !file.exists() || file.mode() == git2::FileMode::Commit {
+                continue;
+            }
+            if let Some(path) = file.path() {
+                let relative = path
+                    .to_str()
+                    .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })?;
+                if backup.contains_key(relative) {
+                    continue;
+                }
+                let path = crate::validation::validated_diff_index_entry_path(repo, relative)?;
+                let saved = directory.path().join(backup.len().to_string());
+                match fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
+                        copy_entry(&path, &saved).map_err(io_error)?;
+                        backup.insert(relative.to_owned(), Some(saved));
                     }
-                    let path = recovery_path(repo, relative)?;
-                    let saved = directory.path().join(backup.len().to_string());
-                    match fs::rename(&path, &saved) {
-                        Ok(()) => {
-                            backup.insert(relative.to_owned(), Some(saved.clone()));
-                            fs::hard_link(saved, path).map_err(io_error)?;
-                        }
-                        Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {
-                            backup.insert(relative.to_owned(), None);
-                        }
-                        Err(error) => return Err(io_error(error)),
+                    Ok(_) => {}
+                    Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {
+                        backup.insert(relative.to_owned(), None);
                     }
+                    Err(error) => return Err(io_error(error)),
                 }
             }
         }
+    }
+    let result = (|| {
         let mut command = command(repo, environment)?;
         command.args(["read-tree", "-m", "-u"]);
         if let Some(previous) = &previous {
@@ -171,18 +180,19 @@ pub(crate) fn materialize(
         for (relative, saved) in backup {
             let restored = (|| {
                 let path = recovery_path(repo, &relative)?;
+                match fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {}
+                    Err(error) => return Err(io_error(error)),
+                }
                 if let Some(saved) = saved {
                     if let Some(parent) = path.parent() {
                         fs::create_dir_all(parent).map_err(io_error)?;
                     }
-                    fs::rename(saved, path).map_err(io_error)
-                } else {
-                    match fs::remove_file(path) {
-                        Ok(()) => Ok(()),
-                        Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => Ok(()),
-                        Err(error) => Err(io_error(error)),
-                    }
+                    copy_entry(&saved, &path).map_err(io_error)?;
+                    fs::remove_file(saved).map_err(io_error)?;
                 }
+                Ok(())
             })();
             if let Err(error) = restored {
                 failures.push(format!("{relative}: {error}"));
@@ -204,7 +214,7 @@ pub(crate) fn materialize(
 
 fn recovery_path(repo: &Repository, relative: &str) -> Result<PathBuf, Error> {
     let path = crate::validation::validated_diff_index_entry_path(repo, relative)?;
-    for ancestor in path.ancestors() {
+    for ancestor in path.ancestors().skip(1) {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) if metadata.is_symlink() => {
                 return Err(Error::Validation {
@@ -223,18 +233,40 @@ pub(crate) fn tracked_changes(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
-    let output = capture_capped_output(
-        command(repo, environment)?.args(["status", "--porcelain=v1", "--untracked-files=no"]),
-        OPERATION,
-        Some(DIAGNOSTIC_BYTES),
-        DIAGNOSTIC_BYTES,
-    )?;
-    if !output.status.success() {
-        return Err(Error::CheckoutFilterFailed {
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
+    match repo.head() {
+        Ok(_) => {}
+        Err(error) if NO_HEAD_ERRORS.contains(&error.code()) => return Ok(true),
+        Err(error) => return Err(git_err(OPERATION, error)),
     }
-    Ok(!output.stdout.is_empty())
+    for args in [
+        ["diff-index", "--quiet", "HEAD", "--"].as_slice(),
+        ["diff-files", "--quiet", "--"].as_slice(),
+    ] {
+        let output = capture_capped_output(
+            command(repo, environment)?.args(args),
+            OPERATION,
+            None,
+            DIAGNOSTIC_BYTES,
+        )?;
+        match output.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(true),
+            _ => {
+                return Err(Error::CheckoutFilterFailed {
+                    detail: String::from_utf8_lossy(&output.stderr).into_owned(),
+                });
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn copy_entry(source: &Path, target: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(source)?.is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(source)?, target)
+    } else {
+        fs::copy(source, target).map(|_| ())
+    }
 }
 
 fn io_error(error: std::io::Error) -> Error {

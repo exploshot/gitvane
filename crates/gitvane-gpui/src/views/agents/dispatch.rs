@@ -94,7 +94,7 @@ impl AgentsView {
             if !cancel_requested.load(Ordering::SeqCst) {
                 return Ok(StartedRun { run, cancelled: false, cancel_error: None });
             }
-            let cancelled = match backend.detail(run.run_id).await {
+            let cancelled = match backend.detail(run.run_id, None, None).await {
                 Ok(current) => backend.cancel(run.run_id, current.run.revision).await,
                 Err(error) => Err(error),
             };

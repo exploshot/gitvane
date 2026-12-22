@@ -2,8 +2,7 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, ListState, ScrollHandle, Stateful, Window, div, list, point,
-    px,
+    AnyElement, App, Div, ElementId, ListState, ScrollHandle, Stateful, Window, list, point, px,
 };
 
 use crate::atoms::flow_list::{flow_list, flow_window};

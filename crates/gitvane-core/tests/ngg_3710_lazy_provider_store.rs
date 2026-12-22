@@ -2,8 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git_engine::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, MissingCredentialSource,
-    RemoteIntent,
+    AllowedCredentialKinds, CredentialRequest, MissingCredentialSource, RemoteIntent,
 };
 use gitvane_core::stack_submission_session::provider_first_source;
 use shared_errors::Error;

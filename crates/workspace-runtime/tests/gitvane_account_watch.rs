@@ -481,19 +481,24 @@ async fn hints_do_not_reset_backoff_but_stable_sessions_do() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn task_join_failures_keep_their_reason_on_stop_and_subsequent_start() {
+async fn task_join_failures_are_reported_on_stop_and_restart_does_not_replay_them() {
     let _serial = SERIAL.lock().await;
     for check_start in [false, true] {
         let mut fixture = Fixture::new();
-        fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
+        let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
+        assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
         let (events, closed) = accept(fixture.attempt().await);
         drop(events);
         wait_closed(closed).await;
-        let error = if check_start {
-            fixture.service.start_watch(fixture.coordinator.clone()).await.err().unwrap()
+        if check_start {
+            let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
+            assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
+            let (_events, closed) = accept(fixture.attempt().await);
+            stop(&fixture.service).await;
+            wait_closed(closed).await;
         } else {
-            fixture.service.stop_watch().await.unwrap_err()
-        };
-        assert!(matches!(error, Error::Validation { reason } if reason.contains("panicked")));
+            let error = fixture.service.stop_watch().await.unwrap_err();
+            assert!(matches!(error, Error::Validation { reason } if reason.contains("panicked")));
+        }
     }
 }

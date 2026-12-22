@@ -1,0 +1,77 @@
+use std::{future::pending, time::Instant};
+
+use gpui::Context;
+
+use crate::model::account_watch::{RefreshDispatch, dispatch, next_deadline};
+use crate::{copy, managed::ManagedBackend};
+
+use super::AppShell;
+
+impl AppShell {
+    pub(super) fn watch_account_hints(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
+        if self.account_watch.is_some() {
+            return;
+        }
+        let starting = backend.gitvane_watch();
+        let task = cx.spawn(async move |this, cx| {
+            let outcome: shared_errors::Result<()> = async {
+                let (runtime, mut hints) = starting.await?;
+                let started = Instant::now();
+                let mut window = RefreshDispatch::default();
+                loop {
+                    let bg = cx.background_executor().clone();
+                    let timer = async {
+                        match next_deadline(&window) {
+                            Some(until) => bg.timer(until.saturating_sub(started.elapsed())).await,
+                            None => pending().await,
+                        }
+                    };
+                    let hint = tokio::select! {
+                        hint = hints.recv() => Some(hint?),
+                        () = timer => None,
+                    };
+                    let Some(shell) = this.upgrade() else { return Ok(()) };
+                    let open = shell.update(cx, |shell, cx| {
+                        let views = shell.open_repository_views();
+                        views
+                            .into_iter()
+                            .filter_map(|view| {
+                                let repository = view.read(cx).watch_repository()?.clone();
+                                Some((view, repository))
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let repos = open.iter().map(|(_, repository)| repository.clone()).collect();
+                    let (targets, ids) = runtime.watch_repositories(hint, repos).await?;
+                    shell.update(cx, |_, cx| {
+                        let states = ids
+                            .iter()
+                            .map(|(index, id)| {
+                                let (view, repo) = &open[*index];
+                                (id.clone(), view.read(cx).watch_sync_busy(repo))
+                            })
+                            .collect::<Vec<_>>();
+                        for index in
+                            dispatch(&mut window, targets.as_deref(), &states, started.elapsed())
+                        {
+                            open[ids[index].0]
+                                .0
+                                .update(cx, |view, cx| view.start_quiet_pull_request_sync(cx));
+                        }
+                    });
+                }
+            }
+            .await;
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| {
+                    shell.account_watch = None;
+                    if let Err(error) = outcome {
+                        tracing::warn!(%error);
+                        shell.report(copy::ACCOUNT_GITVANE_WATCH_FAILED, error, cx);
+                    }
+                });
+            }
+        });
+        self.account_watch = Some(task);
+    }
+}

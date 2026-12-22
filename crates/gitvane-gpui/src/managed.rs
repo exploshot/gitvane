@@ -318,6 +318,23 @@ impl ManagedBackend {
         self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
     }
 
+    pub fn gitvane_watch(
+        &self,
+    ) -> RuntimeFuture<(RepositoryRuntime, workspace_runtime::gitvane_account::WatchHints)> {
+        let service = self.gitvane_service();
+        let engine = self.engine.clone();
+        run_on(&self.handle, async move {
+            let runtime = engine_runtime(engine)?;
+            let hints = runtime.start_watch(service?).await?;
+            Ok((runtime, hints))
+        })
+    }
+
+    pub fn gitvane_stop_watch(&self) -> RuntimeFuture<()> {
+        let service = self.gitvane_service();
+        run_on(&self.handle, async move { service?.stop_watch().await })
+    }
+
     pub fn gitvane_begin(&self) -> RuntimeFuture<GitVaneAccountStatus> {
         let service = self.gitvane_service();
         run_on(&self.handle, async move {

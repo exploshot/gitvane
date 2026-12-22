@@ -242,10 +242,14 @@ impl GitVaneAccountService {
         if session.as_ref().is_some_and(|session| session.task.is_finished())
             && let Some(finished) = session.take()
         {
-            finished
+            if let Err(error) = finished
                 .task
                 .await
-                .map_err(|error| Error::Validation { reason: error.to_string() })??;
+                .map_err(|error| Error::Validation { reason: error.to_string() })
+                .and_then(|outcome| outcome)
+            {
+                tracing::warn!(%error);
+            }
         }
         if let Some(session) = session.as_ref() {
             return Ok(WatchHints(session.events.subscribe(), true));
@@ -437,6 +441,7 @@ async fn run_watch(
     events: broadcast::Sender<WatchHint>,
     _permit: EnrollingGuard<'static>,
 ) -> Result<()> {
+    let relay = relay.as_ref();
     let mut authorized = true;
     loop {
         let connected = account.borrow().state == GitVaneConnectionState::Connected;
@@ -450,7 +455,7 @@ async fn run_watch(
                 if changed.is_err() { return Ok(()); }
                 authorized = true;
             }
-            outcome = watch_connected(relay.as_ref(), &coordinator, &events), if connected && authorized => {
+            outcome = watch_connected(relay, &coordinator, &events), if connected && authorized => {
                 outcome?;
                 authorized = false;
             }

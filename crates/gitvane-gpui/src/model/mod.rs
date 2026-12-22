@@ -1,4 +1,5 @@
 mod account_form;
+pub mod account_watch;
 mod agent_channels;
 mod agent_environment;
 mod agent_map;

@@ -1,3 +1,4 @@
+pub mod account_watch;
 pub mod dashboard_startup;
 pub mod index_ready;
 
@@ -1280,9 +1281,18 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let providers = providers?;
             let source = repository_source(&session, path).await?;
-            let loaded =
+            let mut loaded =
                 load_repository_pull_requests(&providers.environment, source, state).await?;
-            if let RepositoryPullRequests::Linked(linked) = &loaded {
+            if let RepositoryPullRequests::Linked(linked) = &mut loaded {
+                use shared_types::pull_request_ipc::{PrCacheFreshness, PrStaleReason};
+                if let PrCacheFreshness::Fresh { fetched_at } = linked.page.freshness
+                    && providers.sync.list_refresh_due(fetched_at)?
+                {
+                    linked.page.freshness = PrCacheFreshness::Stale {
+                        fetched_at: Some(fetched_at),
+                        reason: PrStaleReason::Expired,
+                    };
+                }
                 sync_listed_pull_requests(&providers.sync, &linked.page.items).await?;
             }
             Ok(loaded)

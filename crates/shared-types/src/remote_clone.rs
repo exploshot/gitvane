@@ -25,8 +25,6 @@ pub const MAX_CLONE_PROGRESS_BYTES: usize = MAX_CLONE_DESTINATION_BYTES
 pub const MAX_ACTIVE_CLONE_JOBS_PER_SESSION: usize = 2;
 // Bounds replay-protection state for retired jobs; see NGG-285 (B1).
 pub const MAX_RETIRED_CLONE_JOB_IDS: usize = 64;
-pub const REMOTE_CLONE_PROGRESS_EVENT: &str = "remote-clone-progress-event";
-pub const LOCAL_CLONE_PROGRESS_EVENT: &str = "local-clone-progress-event";
 
 const SSH_SCHEME: &str = "ssh://";
 const HTTPS_SCHEME: &str = "https://";

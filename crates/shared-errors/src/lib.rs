@@ -1049,8 +1049,8 @@ pub enum Error {
 
     #[error(
         "guest layer fetch failed: the guest image is missing or no connected GitHub account may \
-         read it (tried {accounts}); connect an account with package access (read:packages) or \
-         ask the package owner for access, then retry"
+         read it (tried {accounts}); connect or reconnect an account with package access \
+         (read:packages) or ask the package owner for access, then retry"
     )]
     GuestImageAccessDenied { accounts: String },
 

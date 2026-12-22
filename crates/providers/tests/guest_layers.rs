@@ -282,6 +282,7 @@ async fn environment_proxy_carries_the_request_without_no_proxy() {
     assert_eq!(proxy_server.join().expect("proxy server"), None);
 }
 
+const REFUSED_ACCOUNT: (&str, &str) = ("refused-user", "refused-token");
 const BLIND_ACCOUNT: (&str, &str) = ("blind-user", "blind-github-token");
 const READING_ACCOUNT: (&str, &str) = ("fixture-user", "fixture-github-token");
 
@@ -317,7 +318,7 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
         "authorization: Basic YmxpbmQtdXNlcjpibGluZC1naXRodWItdG9rZW4=";
     const AUTHORIZATION: &str = "authorization: Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtZ2l0aHViLXRva2Vu";
     const MAX_REQUEST_BYTES: usize = 16 * 1024;
-    const REQUEST_COUNT: usize = 12;
+    const REQUEST_COUNT: usize = 13;
     let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
     let files = [
         ("layer.squashfs", "application/vnd.gitvane.agent-guest.layer-squashfs.v1"),
@@ -447,9 +448,10 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
     let root = tempfile::tempdir().expect("root");
     let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
     let staging = cache.staging(&digest).expect("staging");
-    let authenticated = GuestLayerFetcher::with_client_builder(builder())
-        .expect("client")
-        .with_credentials(Arc::new(RegistryCredentials(&[BLIND_ACCOUNT, READING_ACCOUNT])));
+    let authenticated =
+        GuestLayerFetcher::with_client_builder(builder()).expect("client").with_credentials(
+            Arc::new(RegistryCredentials(&[REFUSED_ACCOUNT, BLIND_ACCOUNT, READING_ACCOUNT])),
+        );
     assert_eq!(
         authenticated.fetch(&pin, "codex", &staging).await.expect("authenticated fetch"),
         TEST_BYTES.len() as u64

@@ -56,7 +56,6 @@ impl Error {
                 )
             }
             Self::MicroVmRefused { .. }
-            | Self::GuestImageAccessDenied { .. }
             | Self::SubtreeUpstreamShared { .. }
             | Self::PeerDatabaseNewer { .. }
             | Self::DaemonDatabaseNewer { .. } => self.to_string(),

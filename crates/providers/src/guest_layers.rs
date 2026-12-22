@@ -138,31 +138,38 @@ impl GuestLayerFetcher {
     }
 
     async fn readable_manifest(&self, manifest_url: &str) -> Result<(String, reqwest::Response)> {
-        if let Some(access) = self.manifest_as(manifest_url, None).await? {
-            return Ok(access);
-        }
-        let mut credentials =
-            self.credentials.as_ref().ok_or_else(package_access_required)?.credentials()?;
+        let limited = match self.manifest_as(manifest_url, None).await {
+            Ok(Some(access)) => return Ok(access),
+            Ok(None) => None,
+            Err(error) if is_limited(&error) => Some(error),
+            Err(error) => return Err(error),
+        };
         let mut unusable = None;
         let mut tried = Vec::new();
-        while let Some(credential) = credentials.next().await {
-            let (login, token) = match credential {
-                Ok(credential) => credential,
-                Err(error) => {
-                    unusable.get_or_insert(error);
-                    continue;
+        if let Some(provider) = &self.credentials {
+            let mut credentials = provider.credentials()?;
+            while let Some(credential) = credentials.next().await {
+                let (login, token) = match credential {
+                    Ok(credential) => credential,
+                    Err(error) => {
+                        unusable.get_or_insert(error);
+                        continue;
+                    }
+                };
+                let secret = std::str::from_utf8(token.expose_bytes()).map_err(|_| malformed())?;
+                let account = Some((login.as_str(), secret));
+                if let Some(access) = self.manifest_as(manifest_url, account).await? {
+                    return Ok(access);
                 }
-            };
-            let secret = std::str::from_utf8(token.expose_bytes()).map_err(|_| malformed())?;
-            if let Some(access) = self.manifest_as(manifest_url, Some((&login, secret))).await? {
-                return Ok(access);
+                tried.push(login);
             }
-            tried.push(login);
         }
-        match unusable {
+        if !tried.is_empty() {
+            return Err(Error::GuestImageAccessDenied { accounts: tried.join(", ") });
+        }
+        match unusable.or(limited) {
             Some(error) => Err(error),
-            None if tried.is_empty() => Err(package_access_required()),
-            None => Err(Error::GuestImageAccessDenied { accounts: tried.join(", ") }),
+            None => Err(package_access_required()),
         }
     }
 
@@ -192,6 +199,11 @@ impl GuestLayerFetcher {
         let manifest = self.request_manifest(manifest_url, &token.token).await?;
         if access_denied(manifest.status()) || manifest.status() == StatusCode::NOT_FOUND {
             return Ok(None);
+        }
+        if limited_status(manifest.status()) {
+            return Err(fetch_failed(GuestFetchFailure::ManifestRefused {
+                status: manifest.status().as_u16(),
+            }));
         }
         Ok(Some((token.token, manifest)))
     }
@@ -635,6 +647,23 @@ fn staging_write() -> Error {
 
 fn access_denied(status: StatusCode) -> bool {
     matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+}
+
+fn limited_status(status: StatusCode) -> bool {
+    status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
+
+fn is_limited(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(
+                GuestFetchFailure::TokenRefused { status }
+                    | GuestFetchFailure::ManifestRefused { status }
+            ),
+            ..
+        } if StatusCode::from_u16(*status).is_ok_and(limited_status)
+    )
 }
 
 fn require_package_access(status: StatusCode, token: &str) -> Result<()> {

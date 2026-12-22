@@ -177,6 +177,7 @@ jobs:
       COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
       SHORT_SHA_LENGTH: 12
       OIDC_ISSUER: https://token.actions.githubusercontent.com
+      CERTIFICATE_IDENTITY: https://github.com/exploshot/next-git-gui/.github/workflows/guest-image.yml@refs/heads/main
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -275,11 +276,10 @@ jobs:
           esac
           "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:$short_sha" "$repository"
           references+=("$repository@$release_digest")
-          identity="https://github.com/$GITHUB_WORKFLOW_REF"
           for reference in "${references[@]}"; do
             "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
             "$RUNNER_TEMP/cosign" sign --yes "$reference"
-            "$RUNNER_TEMP/cosign" verify --certificate-identity "$identity" \
+            "$RUNNER_TEMP/cosign" verify --certificate-identity "$CERTIFICATE_IDENTITY" \
               --certificate-oidc-issuer "$OIDC_ISSUER" "$reference" > /dev/null
           done
           python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"

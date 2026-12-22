@@ -180,3 +180,21 @@ fn colors_accept_only_rgb_bytes_and_assets_do_not_carry_provider_urls() {
         .is_err()
     );
 }
+
+#[test]
+fn issue_details_omit_false_partial_and_retain_true() {
+    use shared_types::IssueDetails;
+    for partial in [false, true] {
+        let details = IssueDetails {
+            jira: None,
+            description: None,
+            comments: None,
+            linked_issues: None,
+            linked_pull_requests: None,
+            partial,
+        };
+        let wire = serde_json::to_value(&details).unwrap();
+        assert_eq!(wire.get("partial"), partial.then_some(&Value::Bool(true)));
+        assert_eq!(serde_json::from_value::<IssueDetails>(wire).unwrap(), details);
+    }
+}

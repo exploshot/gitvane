@@ -314,3 +314,28 @@ fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert_eq!(mounted.focused(), before);
 }
+
+#[test]
+fn deleted_file_view_is_unavailable_without_a_load_failure() {
+    use gitvane_gpui::element_ids::{DIFF_EMPTY_SELECTOR, DIFF_MODE_FILE_ID};
+    let root = fixture();
+    let repository = root.path().join("repository");
+    std::fs::remove_file(repository.join(TRACKED_FILE)).expect("remove tracked file");
+    git(&repository, &["add", "--all"]);
+    git(&repository, &["commit", "--quiet", "-m", "delete tracked file"]);
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
+    let database = open_store(&root.path().join("state"));
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
+    settle_pane(&mut mounted, &sha);
+    let messages_before =
+        mounted.messages.read_with(&*mounted.cx, |messages, _| messages.entries().len());
+    mounted.click(DIFF_MODE_FILE_ID.into());
+    mounted.wait_until("deleted file never settled as unavailable", |mounted| {
+        mounted.present(DIFF_EMPTY_SELECTOR)
+    });
+    mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        assert_eq!(messages.entries().len(), messages_before);
+    });
+}

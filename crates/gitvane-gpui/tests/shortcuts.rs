@@ -436,3 +436,40 @@ fn every_registry_id_is_accepted_by_durable_validation() {
         assert!(checked.is_ok(), "{} {checked:?}", entry.id);
     }
 }
+
+#[test]
+fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
+    use gitvane_gpui::{element_ids::DISCARD_CONFIRMATION, organisms::discard_confirmation};
+    use gpui::{Context, IntoElement, KeyUpEvent, Render, Window};
+    use std::{cell::Cell, rc::Rc};
+
+    struct Dialog(Rc<Cell<usize>>);
+    impl Render for Dialog {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let cancelled = Rc::clone(&self.0);
+            discard_confirmation(
+                DISCARD_CONFIRMATION,
+                "Discard changes",
+                "tracked.txt",
+                "Changes will be lost",
+                "Discard",
+                Box::new(|_, _, _| panic!("confirm must not receive initial focus")),
+                Box::new(move |_, _, _| cancelled.set(cancelled.get() + 1)),
+            )
+        }
+    }
+
+    let cancelled = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&cancelled);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    crate::support::install_shortcuts(&mut cx);
+    let (_, window) = cx.add_window_view(move |_, _| Dialog(cancelled));
+    crate::support::redraw(window);
+    assert!(crate::support::bounds(window, DISCARD_CONFIRMATION.cancel_id.into()).is_some());
+    window.simulate_keystrokes("space");
+    window.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("space").expect("space") });
+    assert_eq!(observed.get(), 1);
+    window.simulate_keystrokes("escape");
+    assert_eq!(observed.get(), 2);
+}

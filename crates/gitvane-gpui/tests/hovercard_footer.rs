@@ -223,6 +223,7 @@ fn dependency_footer_dispatches_details_in_app() {
     exercise(
         Box::new(move |_, _| {
             let card = DependencyCardView {
+                manifest: "Cargo.toml".into(),
                 ecosystem: "Cargo".into(),
                 status: DependencyStatus {
                     text: "Current",

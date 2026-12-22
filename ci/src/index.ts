@@ -341,12 +341,17 @@ export class Ci {
   @func()
   engineMemoryBytes: number
 
-  constructor(cacheSlot: string = '', engineSlots: number = AUTO_SIZING, engineMemoryBytes: number = AUTO_SIZING) {
+  @func()
+  engineLeased: boolean
+
+  constructor(cacheSlot: string = '', engineSlots: number = AUTO_SIZING, engineMemoryBytes: number = AUTO_SIZING, engineLeased: boolean = false) {
     if (!Number.isSafeInteger(engineSlots) || engineSlots <= 0) throw new Error('Engine slots must be supplied explicitly')
     if (!Number.isSafeInteger(engineMemoryBytes) || engineMemoryBytes < AUTO_SIZING) throw new Error('Engine memory bytes must be a non-negative integer')
+    if (engineLeased && engineMemoryBytes === AUTO_SIZING) throw new Error('DAGGER_ENGINE_MEMORY_BYTES is required on a leased engine: the broker has to send memory_bytes')
     this.cacheSlot = cacheSlot
     this.engineSlots = engineSlots
     this.engineMemoryBytes = engineMemoryBytes
+    this.engineLeased = engineLeased
   }
 
   private cargoTargetVolume(name: string): string {

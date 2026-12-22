@@ -105,6 +105,7 @@ CACHE_SLOT_OPTION = '--cache-slot='
 ENGINE_SLOTS_OPTION = '--engine-slots='
 ENGINE_SLOTS_VARIABLE = 'DAGGER_ENGINE_SLOTS'
 ENGINE_MEMORY_OPTION = '--engine-memory-bytes='
+ENGINE_LEASED_OPTION = '--engine-leased=true'
 ENGINE_MEMORY_VARIABLE = 'DAGGER_ENGINE_MEMORY_BYTES'
 ENGINE_SLOTS_PATTERN = re.compile(r'[1-9][0-9]*')
 LOCAL_DOCKER_PREFIXES = ('docker-image://', 'docker-container://')
@@ -1633,8 +1634,14 @@ def module_command_slots(command, environment):
         raise ValueError('DAGGER_ENGINE_MEMORY_BYTES must be a positive integer')
     if any(value.startswith(ENGINE_MEMORY_OPTION) for value in command):
         raise ValueError('Engine memory is derived from DAGGER_ENGINE_MEMORY_BYTES')
+    leased = bool(environment.get(LEASE_ENGINE_ID_VARIABLE))
+    if leased and not memory:
+        raise ValueError('DAGGER_ENGINE_MEMORY_BYTES is missing on a leased engine: the capacity probe would see the host memory instead of the engine container cap and the gate would start too many cargo jobs; the broker has to send memory_bytes in the lease reply, and its per-engine memory setting is missing')
+    if any(value.startswith('--engine-leased') for value in command):
+        raise ValueError('Engine lease state is derived from DAGGER_ENGINE_ID')
     memory_options = [ENGINE_MEMORY_OPTION + memory] if memory else []
-    return [*command[:index], ENGINE_SLOTS_OPTION + slots, *memory_options, *command[index:]]
+    leased_options = [ENGINE_LEASED_OPTION] if leased else []
+    return [*command[:index], ENGINE_SLOTS_OPTION + slots, *memory_options, *leased_options, *command[index:]]
 
 
 def dagger_call(args):
@@ -1658,6 +1665,8 @@ def module_resource_options(options):
     if options and options[0].startswith(ENGINE_MEMORY_OPTION):
         if not ENGINE_SLOTS_PATTERN.fullmatch(options[0][len(ENGINE_MEMORY_OPTION):]):
             raise ValueError('Engine memory bytes must be a positive integer')
+        options = options[1:]
+    if options and options[0] == ENGINE_LEASED_OPTION:
         options = options[1:]
     return options
 

@@ -277,6 +277,11 @@ pub const JOB_RESOLVING_MULTIPLAN: &str = "Resolving multiplan suggestion";
 pub const MULTIPLAN_ANSWER_FAILED: &str = "Could not answer the question";
 pub const MULTIPLAN_REOPEN_FAILED: &str = "Could not reopen the question";
 pub const MULTIPLAN_SUGGESTION_FAILED: &str = "Could not resolve the suggestion";
+pub const MULTIPLAN_AGENT_QUESTIONS_TOGGLE: &str = "Let agents ask questions";
+pub const MULTIPLAN_AGENT_QUESTIONS_HINT: &str =
+    "Agents may suggest questions here for you to accept or dismiss.";
+pub const JOB_TOGGLING_MULTIPLAN_AGENT_QUESTIONS: &str = "Updating agent questions setting";
+pub const MULTIPLAN_AGENT_QUESTIONS_FAILED: &str = "Could not update the agent questions setting";
 
 pub fn multiplan_recommended_option(label: &str) -> String {
     format!("{label} (recommended)")

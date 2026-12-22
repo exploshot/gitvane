@@ -39,9 +39,9 @@ use providers::transport::{SpendCaller, run_background_pass};
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanAskRequest,
-    MultiplanBuildWindow, MultiplanEdit, MultiplanPr, MultiplanQuestionTransitionRequest,
-    MultiplanQueuedBuild, ProviderPrIdentity,
+    Multiplan, MultiplanAgentQuestionsRequest, MultiplanAnalysis, MultiplanApprovalReceipt,
+    MultiplanAskRequest, MultiplanBuildWindow, MultiplanEdit, MultiplanPr,
+    MultiplanQuestionTransitionRequest, MultiplanQueuedBuild, ProviderPrIdentity,
 };
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
@@ -68,7 +68,7 @@ use workspace_runtime::multiplan_edit::{edit, registered_repository, undo};
 use workspace_runtime::multiplan_imports::{
     add_providers, create_from_stack, current_analysis, nearby,
 };
-use workspace_runtime::multiplan_questions::ask_question;
+use workspace_runtime::multiplan_questions::{ask_question, set_agent_questions_enabled};
 use workspace_runtime::open_reviews::OpenReviews;
 use workspace_runtime::pull_request_offline::{
     OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection,
@@ -726,6 +726,24 @@ impl PullRequestRuntime {
             let multiplan_id = request.multiplan_id.clone();
             ask_question(environment.store(), request, now_ms()?)?;
             current_analysis(environment.store(), &multiplan_id, None).await
+        })
+    }
+
+    pub fn set_multiplan_agent_questions_enabled(
+        &self,
+        id: String,
+        enabled: bool,
+        revision: i64,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let request = MultiplanAgentQuestionsRequest {
+                multiplan_id: id.clone(),
+                enabled,
+                expected_revision: revision,
+            };
+            set_agent_questions_enabled(environment.store(), request, now_ms()?)?;
+            current_analysis(environment.store(), &id, None).await
         })
     }
 

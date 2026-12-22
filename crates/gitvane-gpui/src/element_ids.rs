@@ -371,6 +371,7 @@ pub const MULTIPLAN_APPROVAL_SELECTOR: &str = "multiplan-approval";
 pub const MULTIPLAN_SUMMARY_SELECTOR: &str = "multiplan-summary";
 pub const MULTIPLAN_HINT_SELECTOR: &str = "multiplan-approve-hint";
 pub const MULTIPLAN_CONFIRM_ID: &str = "multiplan-confirm";
+pub const MULTIPLAN_AGENT_QUESTIONS_TOGGLE_ID: &str = "multiplan-agent-questions-toggle";
 pub const MULTIPLAN_APPROVE_ID: &str = "multiplan-approve";
 pub const MULTIPLAN_START_ID: &str = "multiplan-start";
 pub const MULTIPLAN_OPEN_PR_ID: &str = "multiplan-open-pr";

@@ -3759,8 +3759,13 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
             let mut progress = session.index_progress();
+            let repository = path.to_str().map(str::to_owned);
             let mut idle_waits = 0;
             loop {
+                let seen = progress
+                    .as_ref()
+                    .zip(repository.as_ref())
+                    .and_then(|(receiver, key)| receiver.borrow().get(key).copied());
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
@@ -3771,12 +3776,21 @@ impl RepositoryRuntime {
                     return Ok(insights);
                 }
                 let woken = match progress.as_mut() {
-                    Some(receiver) => tokio::time::timeout(
-                        crate::theme::MESSAGE_INSIGHTS_RETRY,
-                        receiver.changed(),
-                    )
-                    .await
-                    .is_ok(),
+                    Some(receiver) => {
+                        tokio::time::timeout(crate::theme::MESSAGE_INSIGHTS_RETRY, async {
+                            receiver
+                                .wait_for(|generations| {
+                                    repository
+                                        .as_ref()
+                                        .and_then(|key| generations.get(key).copied())
+                                        != seen
+                                })
+                                .await
+                                .map(drop)
+                        })
+                        .await
+                        .is_ok()
+                    }
                     None => {
                         tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
                         false

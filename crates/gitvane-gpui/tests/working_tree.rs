@@ -634,6 +634,15 @@ fn card_moves_step_the_working_file_selection() {
         model.select(target).expect("row");
         assert!(model.is_selected(visible[expected]));
     }
-    let (slot, position) = model.section_position(visible[2]).expect("position");
-    assert_eq!(model.sections()[slot].files[position].0, visible[2]);
+}
+
+#[test]
+fn section_position_counts_rows_within_their_own_section() {
+    let model = loaded(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
+        entry("d.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+    ]);
+    let second_unstaged = index_of(&model, WorkingGroup::Unstaged, "d.rs");
+    assert_eq!(model.section_position(second_unstaged), Some((1, 1)));
 }

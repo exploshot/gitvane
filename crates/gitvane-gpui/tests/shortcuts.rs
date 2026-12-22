@@ -1,3 +1,5 @@
+use gitvane_gpui::copy;
+use gitvane_gpui::model::ReviewTarget;
 use gitvane_gpui::shortcuts::{
     CANCEL_DIALOG_ID, CLOSE_TAB_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord, DIFF_NEXT_HUNK_ID,
     DIFF_PREVIOUS_HUNK_ID, FETCH_REPOSITORY_ID, FOCUS_SEARCH_ID, ISSUE_OPEN_IN_PROVIDER_ID,
@@ -14,7 +16,10 @@ use gitvane_gpui::shortcuts::{
     ZOOM_OUT_ID, ZOOM_RESET_ID, capture_component_bindings, rebind_keys,
 };
 use gpui::{App, KeyContext, Keystroke, TestAppContext};
+use pull_request_support::pull_request;
 use shared_types::durable::KeyboardSettings;
+
+use crate::pull_request_support;
 
 fn settings(bindings: &[(&str, &str)]) -> KeyboardSettings {
     KeyboardSettings {
@@ -144,6 +149,30 @@ fn sections_group_filter_and_drop_empty_groups() {
     let by_group = registry.sections("workspace");
     assert!(by_group.iter().any(|(_, rows)| rows.iter().any(|row| row.id == OPEN_SHORTCUTS_ID)));
     assert!(registry.sections("no such shortcut").is_empty());
+}
+
+#[test]
+fn pull_request_list_neighbours_stop_at_the_ends_and_are_advertised() {
+    let rows =
+        pull_request_support::listed_rows(vec![pull_request(7, false), pull_request(8, false)]);
+    let first = ReviewTarget::from_row(&rows[0]).in_list(&rows);
+    let last = first.list_neighbour(1).expect("second pull request");
+    assert!(last.list_neighbour(1).is_none());
+    assert!(first.list_neighbour(-1).is_none());
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let listed = registry
+        .sections("pull request in the list")
+        .into_iter()
+        .flat_map(|(_, rows)| rows.into_iter().map(|row| row.id))
+        .collect::<Vec<_>>();
+    assert_eq!(listed, [REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID]);
+    for (label, id) in [
+        (copy::REVIEW_LIST_NEXT_HINT, REVIEW_NEXT_PULL_REQUEST_ID),
+        (copy::REVIEW_LIST_PREVIOUS_HINT, REVIEW_PREVIOUS_PULL_REQUEST_ID),
+    ] {
+        let chord = registry.chord_label(id).expect("chord");
+        assert!(registry.hint(label, id).contains(&*chord));
+    }
 }
 
 #[test]

@@ -213,6 +213,7 @@ pub struct ReviewView {
     blame_card: CommitCard,
     files_settled: bool,
     snapshot_key: Option<PullRequestSnapshotKey>,
+    checks_opening: Option<u64>,
 }
 
 impl BlameHost for ReviewView {
@@ -337,6 +338,7 @@ impl ReviewView {
             blame_card: CommitCard::default(),
             files_settled: false,
             snapshot_key: None,
+            checks_opening: None,
         };
         cx.on_release(|view, cx| {
             if let Some(key) = view.snapshot_key.take() {
@@ -937,6 +939,9 @@ impl ReviewView {
     }
 
     fn stream_snapshot_checks(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.checks_opening == Some(generation) {
+            return;
+        }
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
         };
@@ -947,17 +952,26 @@ impl ReviewView {
         );
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
+        self.checks_opening = Some(generation);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let followed = match opening.await {
+            let opened = opening.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.checks_opening == Some(generation) {
+                        view.checks_opening = None;
+                    }
+                    if let Ok(stream) = &opened
+                        && let Some(previous) = view.snapshot_key.replace(stream.key.clone())
+                    {
+                        view.close_snapshot_stream(&previous, cx);
+                    }
+                });
+            }
+            let followed = match opened {
                 Ok(mut stream) => {
-                    let Some(view) = this.upgrade() else {
+                    if this.upgrade().is_none() {
                         return;
-                    };
-                    view.update(cx, |view, cx| {
-                        if let Some(previous) = view.snapshot_key.replace(stream.key.clone()) {
-                            view.close_snapshot_stream(&previous, cx);
-                        }
-                    });
+                    }
                     Self::follow_checks(&this, &runtime, &mut stream, generation, cx).await
                 }
                 Err(error) => Err(error),

@@ -12,6 +12,7 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::shortcuts::StageSelected;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
@@ -188,4 +189,31 @@ fn switching_from_the_active_checkout_diff_to_a_linked_worktree_shows_only_its_s
     assert_eq!(mounted.file_rows(), TRACKED_FILES.len());
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert!(!mounted.present(DIFF_HUNK_SELECTOR));
+}
+
+#[test]
+fn the_down_arrow_moves_the_selection_that_staging_acts_on() {
+    let fixture = fixture();
+    for file in TRACKED_FILES {
+        fs::write(fixture.main.join(file), "one\nmain\n").expect("dirty main");
+    }
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&main_row(&fixture));
+    mounted.click(&main_row(&fixture));
+    mounted.wait_for(&working_row_selector(1));
+    mounted.click(&working_row_selector(0));
+    mounted.wait_for(DIFF_HUNK_SELECTOR);
+    mounted.cx.simulate_keystrokes("down");
+    mounted.redraw();
+    mounted.cx.dispatch_action(StageSelected);
+    let staged = || git(&fixture.main, &["diff", "--cached", "--name-only"]);
+    for _ in 0..POLLS {
+        mounted.redraw();
+        if !staged().is_empty() {
+            break;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    assert_eq!(staged(), TRACKED_FILES[1]);
 }

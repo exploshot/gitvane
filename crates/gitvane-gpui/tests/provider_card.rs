@@ -1,6 +1,6 @@
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{CardView, ProviderReference};
+use gitvane_gpui::model::{CardView, IssuePill, PillCardBody, ProviderReference};
 use shared_types::PrReviewDecision;
 use shared_types::provider::{
     ProviderChangeRequest, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
@@ -90,6 +90,26 @@ fn unsafe_addresses_yield_no_card() {
     for reference in refused {
         assert!(CardView::of(&reference, KEY).is_none());
     }
+}
+
+#[test]
+fn a_link_reference_settles_the_pending_lookup_with_a_card() {
+    let card = CardView::of(&ProviderReference::Link(SAFE_URL.to_owned()), KEY).expect("card");
+    let mut pill = IssuePill::default();
+    let generation = pill.begin(KEY).expect("lookup");
+    assert!(pill.resolve(generation, KEY.to_owned(), vec![PillCardBody::Provider(card)]));
+    assert!(pill.ready(KEY).is_some());
+}
+
+#[test]
+fn a_failed_lookup_leaves_no_card_and_can_be_retried() {
+    let mut pill = IssuePill::default();
+    let generation = pill.begin(KEY).expect("lookup");
+    pill.mark_clicked(KEY);
+    assert!(pill.fail(generation, KEY));
+    assert!(pill.ready(KEY).is_none());
+    assert!(!pill.take_clicked(generation, KEY));
+    assert!(pill.begin(KEY).is_some());
 }
 
 const MERGE_QUEUE_NUMBER: i32 = 572;

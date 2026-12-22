@@ -228,8 +228,12 @@ async fn granted_waiting_calls(
 ) -> Result<Vec<WaitingToolCall>> {
     let mut granted = Vec::new();
     for call in services.waiting_tool_calls().list()? {
-        if Path::new(&services.get(call.run_id).await?.repository_id) == admission.common() {
-            granted.push(call);
+        match services.get(call.run_id).await {
+            Ok(run) if Path::new(&run.repository_id) == admission.common() => granted.push(call),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(code = error.code(), "a waiting tool call is not listed");
+            }
         }
     }
     Ok(granted)

@@ -96,7 +96,10 @@ fn waiting_call(call: &WaitingToolCall, now_seconds: i64, on_action: &Handler) -
     layout::column(layout::NORMAL)
         .child(section_title(copy::agent_tool_call_title(call.tool.wire_name())))
         .child(div().radius_md().p_2().bg(rgb(palette.surface)).children(lines))
-        .children(call.arguments_shortened.then(|| muted_text(copy::AGENT_TOOL_CALL_SHORTENED)))
+        .children(
+            (call.hidden_characters > 0)
+                .then(|| muted_text(copy::agent_tool_call_hidden(call.hidden_characters))),
+        )
         .child(muted_text(tool_call_deadline(call, now_seconds)))
         .child(
             layout::row(layout::COMPACT)

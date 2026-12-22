@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{CompanionRejection, Error, Result, RunHostUnavailableReason};
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
-use shared_types::agent_tooling::WaitingToolCall;
+use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
     CompanionDevice, CompanionFile, CompanionOutcome, CompanionReply, CompanionRepository,
@@ -734,12 +734,12 @@ impl CompanionHost {
 
     async fn pending_tool_calls(&self, device: &DeviceId) -> Result<CompanionReply> {
         let phone = self.require(device)?;
-        let decides = phone.capabilities.contains(&CompanionCapability::DecideToolCalls);
+        if !phone.capabilities.contains(&CompanionCapability::DecideToolCalls) {
+            return Err(rejected(CompanionRejection::CapabilityMissing));
+        }
         let mut calls = Vec::new();
         for (held, run) in self.waiting_tool_calls().await? {
-            let arguments = decides
-                .then(|| self.without_private_data(&run, &held.call.arguments))
-                .transpose()?;
+            let arguments = self.without_private_data(&run, &held.call.arguments)?;
             calls.push(tool_call_summary(held.call, &run, arguments));
         }
         Ok(CompanionReply::PendingToolCalls { calls })
@@ -751,12 +751,18 @@ impl CompanionHost {
         argument_sha256: &str,
         approve: bool,
         right: Right,
+        target: &mut String,
     ) -> Result<Work> {
-        let waiting = self.waiting_tool_calls().await?.into_iter().map(|(held, _)| held).collect();
+        let waiting = self.waiting_tool_calls().await?;
+        if let Some((held, run)) = waiting.iter().find(|(held, _)| held.call.call_id == call_id) {
+            let tool = held.call.tool.wire_name();
+            *target = format!("{}: {tool} {call_id}", run.run_id.to_hex());
+        }
+        let waiting = waiting.into_iter().map(|(held, _)| held).collect();
         let shown = shown_call(waiting, call_id, argument_sha256)?;
         Ok(Box::pin(async move {
             right.require()?;
-            shown.answer(approve).await
+            shown.answer(approve, ToolCallAnswerer::Phone).await
         }))
     }
 
@@ -982,7 +988,7 @@ impl CompanionHost {
         }))
     }
 
-    async fn target_of(&self, action: &CompanionAction) -> Result<String> {
+    fn target_of(&self, action: &CompanionAction) -> Result<String> {
         Ok(match action {
             CompanionAction::Decide { execution, .. } => text(execution),
             CompanionAction::CancelRun { run_id, .. } => run_id.to_hex(),
@@ -997,16 +1003,7 @@ impl CompanionHost {
                     known.map_or_else(|| text(&decision.repository), |held| file_name(&held.path));
                 text(&format!("{repository} #{} {}", decision.number, decision.head))
             }
-            CompanionAction::DecideToolCall { call_id, .. } => {
-                let waiting = self.waiting_tool_calls().await?;
-                let known = waiting.iter().find(|(held, _)| held.call.call_id == *call_id);
-                known.map_or_else(
-                    || text(call_id),
-                    |(held, run)| {
-                        format!("{}: {} {call_id}", run.run_id.to_hex(), held.call.tool.wire_name())
-                    },
-                )
-            }
+            CompanionAction::DecideToolCall { call_id, .. } => text(call_id),
         })
     }
 
@@ -1015,6 +1012,7 @@ impl CompanionHost {
         action: CompanionAction,
         right: Right,
         idempotency_key: String,
+        target: &mut String,
     ) -> Result<Work> {
         match action {
             CompanionAction::Decide { execution, revision, approve } => {
@@ -1030,7 +1028,7 @@ impl CompanionHost {
                 self.submit_review(decision, right).await
             }
             CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
-                self.decide_tool_call(&call_id, &argument_sha256, approve, right).await
+                self.decide_tool_call(&call_id, &argument_sha256, approve, right, target).await
             }
         }
     }
@@ -1044,7 +1042,7 @@ impl CompanionHost {
             sequence,
             capability: action.capability(),
             approve: action.approves(),
-            target: self.target_of(&action).await?,
+            target: self.target_of(&action)?,
             at_ms: now_ms()?,
             outcome: CompanionOutcome::Started,
         };
@@ -1064,7 +1062,7 @@ impl CompanionHost {
             capability: record.capability,
         };
         let key = format!("{COMPANION_OPERATION}-{}-{sequence}", record.device);
-        let work = self.prepare(action, right, key).await;
+        let work = self.prepare(action, right, key, &mut record.target).await;
         let (log, acted) = (self.session.store(), self.acted.clone());
         settle(async move {
             let outcome = match work {
@@ -1396,8 +1394,10 @@ fn step_summary(step: &AgentRunStep) -> CompanionRunStep {
 fn tool_call_summary(
     call: WaitingToolCall,
     run: &AgentRun,
-    arguments: Option<String>,
+    arguments: String,
 ) -> CompanionToolCall {
+    let replaced = usize::from(arguments != call.arguments);
+    let removed = call.arguments.chars().count().saturating_sub(arguments.chars().count());
     CompanionToolCall {
         call_id: call.call_id,
         repository: repository_id(Path::new(&run.repository_id)),
@@ -1408,7 +1408,7 @@ fn tool_call_summary(
         tool: call.tool,
         argument_sha256: call.argument_sha256,
         arguments,
-        arguments_shortened: call.arguments_shortened,
+        hidden_characters: call.hidden_characters + removed.max(replaced),
         asked_at_ms: call.asked_at_ms,
         deadline_ms: call.deadline_ms,
     }

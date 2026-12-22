@@ -38,6 +38,10 @@ pub fn agent_tool_call_notice(run: &str, tool: &str) -> String {
     format!("{run} waits to use {tool}. Allow or deny the call in the run.")
 }
 
+pub fn agent_tool_call_hidden(characters: usize) -> String {
+    format!("Not everything is shown. Hidden or cut characters: {characters}.")
+}
+
 pub fn agent_tool_call_deadline(left: &str) -> String {
     format!("Counts for this call only. Denied without an answer in {left}.")
 }
@@ -326,5 +330,4 @@ pub const AGENT_TOOL_CALL_ANSWER_GROUP: &str = "agent-tool-call-answer";
 pub const AGENT_TOOL_CALL_ANSWER_FAILED: &str = "The tool call was not answered";
 pub const AGENT_TOOL_CALL_ALLOW: &str = "Allow once";
 pub const AGENT_TOOL_CALL_DENY: &str = "Deny";
-pub const AGENT_TOOL_CALL_SHORTENED: &str = "The arguments are longer than shown.";
 pub const JOB_ANSWERING_TOOL_CALL: &str = "Answering tool call";

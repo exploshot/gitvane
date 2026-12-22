@@ -18,7 +18,8 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, WaitingToolCall,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallAnswerer,
+    WaitingToolCall,
 };
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -56,7 +57,6 @@ pub struct AgentRunBackend {
     handle: Handle,
     store: Arc<store::SqlStore>,
     engine: Option<RepositoryRuntime>,
-    owners: Arc<RunOwners>,
 }
 
 const ENVIRONMENT_OPERATION: &str = "agent environment";
@@ -71,7 +71,7 @@ impl AgentRunBackend {
         store: Arc<store::SqlStore>,
         engine: Option<RepositoryRuntime>,
     ) -> Self {
-        Self { handle, store, engine, owners: Arc::default() }
+        Self { handle, store, engine }
     }
 
     pub fn changes(&self) -> ProfileChangeFeed {
@@ -353,10 +353,14 @@ impl AgentRunBackend {
     pub fn waiting_tool_calls(
         &self,
         path: PathBuf,
+        owner: Option<Arc<RunOwner>>,
     ) -> RuntimeFuture<(Arc<RunOwner>, Vec<HostedToolCall>)> {
-        let owners = Arc::clone(&self.owners);
         self.with_engine(move |engine| async move {
-            let owner = owners.shared(&engine.session.granted_common(&path)?).await;
+            let common = engine.session.granted_common(&path)?;
+            let owner = match owner {
+                Some(owner) => owner,
+                None => RunOwners::default().shared(&common).await,
+            };
             let mut waiting = calls_waiting_here(&engine.agent_run_services()?)?;
             waiting.extend(calls_waiting_elsewhere(std::slice::from_ref(&owner)).await);
             Ok((owner, waiting))
@@ -366,13 +370,15 @@ impl AgentRunBackend {
     pub fn answer_tool_call(
         &self,
         path: PathBuf,
+        owner: Option<Arc<RunOwner>>,
         call: WaitingToolCall,
         approve: bool,
     ) -> RuntimeFuture<()> {
         let backend = self.clone();
         run_on(&self.handle, async move {
-            let (_, waiting) = backend.waiting_tool_calls(path).await?;
-            shown_call(waiting, &call.call_id, &call.argument_sha256)?.answer(approve).await
+            let (_, waiting) = backend.waiting_tool_calls(path, owner).await?;
+            let shown = shown_call(waiting, &call.call_id, &call.argument_sha256)?;
+            shown.answer(approve, ToolCallAnswerer::App).await
         })
     }
 

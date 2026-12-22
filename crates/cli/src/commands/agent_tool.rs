@@ -15,7 +15,7 @@ use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
     GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
-    ToolCallRecord, ToolingConfigurationStatus, WaitingToolCall,
+    ToolCallAnswerer, ToolCallRecord, ToolingConfigurationStatus, WaitingToolCall,
 };
 use shared_types::text_safety::bounded_passage;
 use std::sync::Arc;
@@ -54,7 +54,7 @@ const NOTHING_WAITS: &str =
 const ANSWER_NEEDS_TERMINAL: &str =
     "agents cannot answer their own calls; answering a tool call needs a terminal";
 const ANSWER_PROMPT: &str = "Allow this one call? Anything but y denies it [y/N] ";
-const ARGUMENTS_SHORTENED: &str = "(the arguments are longer than shown)";
+const ARGUMENTS_HIDDEN: &str = "not everything is shown, hidden or cut characters: ";
 const CALL_APPROVED: &str = "approved once";
 const CALL_DENIED: &str = "denied";
 const MAX_HUMAN_ARGUMENT_CHARS: usize = 2000;
@@ -242,7 +242,7 @@ pub async fn run_with_service(
                 .find(|held| held.call.call_id == call_id)
                 .ok_or(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting })?;
             let approved = decision == CallDecision::Approve && allowed_once(&held.call).await?;
-            held.answer(approved).await?;
+            held.answer(approved, ToolCallAnswerer::Cli).await?;
             let text = if approved { CALL_APPROVED } else { CALL_DENIED };
             output(ANSWER_COMMAND, &AnsweredCall { call_id, approved }, text.to_owned())
         }
@@ -335,8 +335,8 @@ fn waiting_text(call: &WaitingToolCall) -> String {
         ),
         bounded_passage(&call.arguments, MAX_HUMAN_ARGUMENT_CHARS),
     ];
-    if call.arguments_shortened {
-        lines.push(ARGUMENTS_SHORTENED.to_owned());
+    if call.hidden_characters > 0 {
+        lines.push(format!("{ARGUMENTS_HIDDEN}{}", call.hidden_characters));
     }
     lines.join("\n")
 }

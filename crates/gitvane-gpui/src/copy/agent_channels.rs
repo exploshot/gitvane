@@ -1,6 +1,8 @@
 use super::{AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER};
 use shared_types::agent_bus::{BusMessageKind, DeliveryState, MailboxMode};
-use shared_types::agent_tooling::{AgentRole, GitVaneTool, ToolApprovalScope, ToolDecision};
+use shared_types::agent_tooling::{
+    AgentRole, GitVaneTool, ToolApprovalScope, ToolCallAnswerer, ToolDecision,
+};
 
 pub const AGENT_CHANNEL_TAB_BUS: &str = "Bus";
 pub const AGENT_CHANNEL_TAB_TOOLING: &str = "Tooling";
@@ -149,6 +151,22 @@ pub fn tooling_decision(decision: ToolDecision) -> &'static str {
     match decision {
         ToolDecision::Allowed => "Allowed",
         ToolDecision::Denied { .. } => "Denied",
+        ToolDecision::Answered { by: ToolCallAnswerer::App, approved: true } => {
+            "Allowed once in the app"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::Cli, approved: true } => {
+            "Allowed once in gv"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::Phone, approved: true } => {
+            "Allowed once on a phone"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::App, approved: false } => {
+            "Denied in the app"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::Cli, approved: false } => "Denied in gv",
+        ToolDecision::Answered { by: ToolCallAnswerer::Phone, approved: false } => {
+            "Denied on a phone"
+        }
         ToolDecision::Attempted => "Attempted",
         ToolDecision::AuthorizationFailed => "Authorization failed",
     }

@@ -235,8 +235,8 @@ pub struct CompanionToolCall {
     pub sequence: u64,
     pub tool: GitVaneTool,
     pub argument_sha256: String,
-    pub arguments: Option<String>,
-    pub arguments_shortened: bool,
+    pub arguments: String,
+    pub hidden_characters: usize,
     pub asked_at_ms: i64,
     pub deadline_ms: i64,
 }

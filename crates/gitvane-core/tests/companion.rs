@@ -27,7 +27,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
-use shared_types::agent_tooling::{RunToolGrant, ToolCallInput};
+use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
     CompanionReply, CompanionRequest, CompanionReviewDecision, CompanionToolCall, PairingLink,
@@ -391,25 +391,26 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
             .unwrap();
     let waiting = services.waiting_tool_calls();
     let mut wait = waiting.register(&grant, 1, &input).unwrap();
-    let answer = |call: &CompanionToolCall| CompanionAction::DecideToolCall {
-        call_id: call.call_id.clone(),
-        argument_sha256: call.argument_sha256.clone(),
+    let answer = |call_id: &str, argument_sha256: &str| CompanionAction::DecideToolCall {
+        call_id: call_id.to_owned(),
+        argument_sha256: argument_sha256.to_owned(),
         approve: true,
     };
 
-    let hidden = shown_calls(&host, phone).await.remove(0);
-    assert_eq!((hidden.run_id, &hidden.arguments), (run_id, &None));
-    let unasked = ask(&host, phone, act(1, answer(&hidden))).await;
+    let held = waiting.list().unwrap().remove(0);
+    let unseen = ask(&host, phone, CompanionRequest::PendingToolCalls).await;
+    refused(unseen, CompanionRejection::CapabilityMissing);
+    let unasked = ask(&host, phone, act(1, answer(&held.call_id, &held.argument_sha256))).await;
     refused(unasked, CompanionRejection::CapabilityMissing);
     allow_companion(store, &device, CompanionCapability::DecideToolCalls, true).unwrap();
     let call = shown_calls(&host, phone).await.remove(0);
-    assert!(call.arguments.as_ref().unwrap().contains(ONLY_SHOWN));
-    let other = CompanionToolCall { argument_sha256: "d".repeat(64), ..call.clone() };
-    let mismatched = ask(&host, phone, act(2, answer(&other))).await;
+    assert_eq!((call.run_id, call.hidden_characters), (run_id, 0));
+    assert!(call.arguments.contains(ONLY_SHOWN));
+    let mismatched = ask(&host, phone, act(2, answer(&call.call_id, &"d".repeat(64)))).await;
     assert_eq!(mismatched.unwrap_err().code(), "agent_tooling_call_not_waiting");
-    ask(&host, phone, act(3, answer(&call))).await.unwrap();
+    ask(&host, phone, act(3, answer(&call.call_id, &call.argument_sha256))).await.unwrap();
     let answered = wait.answer_within(Duration::ZERO).await.unwrap();
-    assert!(matches!(answered, CallAnswer::Approved(_)));
+    assert!(matches!(answered, CallAnswer::Approved(_, ToolCallAnswerer::Phone)));
 
     let logged = store::list_companion_actions(store, Some(&device)).unwrap();
     let done = logged.iter().find(|action| action.outcome == CompanionOutcome::Done).unwrap();
@@ -421,10 +422,14 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
         assert_eq!(files_naming(directory.path(), secret).1, 0);
     }
 
-    let mut next = waiting.register(&grant, 2, &input).unwrap();
+    let hiding = json!({"name": "commit_diff", "arguments": {"path": "token=hidden"}});
+    let hiding: ToolCallInput = serde_json::from_value(hiding).unwrap();
+    let mut next = waiting.register(&grant, 2, &hiding).unwrap();
     let call = shown_calls(&host, phone).await.remove(0);
+    assert!(call.hidden_characters > 0 && !call.arguments.contains("hidden"));
     revoke_companion(store, &device).unwrap();
-    refused(ask(&host, phone, act(4, answer(&call))).await, CompanionRejection::NotPaired);
+    let revoked = ask(&host, phone, act(4, answer(&call.call_id, &call.argument_sha256))).await;
+    refused(revoked, CompanionRejection::NotPaired);
     let unanswered = next.answer_within(Duration::ZERO).await.unwrap();
     assert!(matches!(unanswered, CallAnswer::Pending));
 }

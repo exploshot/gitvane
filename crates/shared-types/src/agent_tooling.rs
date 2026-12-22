@@ -1086,7 +1086,7 @@ pub struct WaitingToolCall {
     pub tool: GitVaneTool,
     pub argument_sha256: String,
     pub arguments: String,
-    pub arguments_shortened: bool,
+    pub hidden_characters: usize,
     pub asked_at_ms: i64,
     pub deadline_ms: i64,
 }
@@ -1097,6 +1097,15 @@ pub struct ToolCallAnswer {
     pub call_id: String,
     pub argument_sha256: String,
     pub approve: bool,
+    pub by: ToolCallAnswerer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolCallAnswerer {
+    App,
+    Cli,
+    Phone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1115,8 +1124,15 @@ pub enum ToolDecisionSource {
 pub enum ToolDecision {
     Allowed,
     Denied { source: ToolDecisionSource },
+    Answered { by: ToolCallAnswerer, approved: bool },
     Attempted,
     AuthorizationFailed,
+}
+
+impl ToolDecision {
+    pub const fn approved_once(self) -> bool {
+        matches!(self, Self::Answered { approved: true, .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

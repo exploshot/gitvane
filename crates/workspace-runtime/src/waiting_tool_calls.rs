@@ -3,8 +3,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, TOOL_CALL_WAIT, ToolCallAnswer, ToolCallInput, WaitingToolCall,
-    redact_tool_text_credentials,
+    GitVaneTool, RunToolGrant, TOOL_CALL_WAIT, ToolCallAnswer, ToolCallAnswerer, ToolCallInput,
+    WaitingToolCall, redact_tool_text_credentials, tool_text_credential_cut,
 };
 use shared_types::text_safety::sanitize;
 use std::collections::BTreeMap;
@@ -37,18 +37,22 @@ fn argument_digest(input: &ToolCallInput) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn shown_arguments(input: &ToolCallInput) -> Result<(String, bool)> {
+fn shown_arguments(input: &ToolCallInput) -> Result<(String, usize)> {
     let written = serde_json::to_value(input)
         .and_then(|call: Value| serde_json::to_string_pretty(&call[ARGUMENTS_FIELD]))
         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-    let safe = written
-        .lines()
-        .map(|line| sanitize(&redact_tool_text_credentials(line)))
-        .collect::<Vec<_>>()
-        .join(LINE_BREAK);
+    let mut hidden = 0;
+    let mut lines = Vec::new();
+    for line in written.lines() {
+        if let Some(cut) = tool_text_credential_cut(line) {
+            hidden += line[cut..].chars().count();
+        }
+        lines.push(sanitize(&redact_tool_text_credentials(line)));
+    }
+    let safe = lines.join(LINE_BREAK);
     let shown = safe.chars().take(MAX_SHOWN_ARGUMENT_CHARACTERS).collect::<String>();
-    let shortened = shown.len() < safe.len();
-    Ok((shown, shortened))
+    hidden += safe.chars().count() - shown.chars().count();
+    Ok((shown, hidden))
 }
 
 pub struct ToolCallPermit {
@@ -68,15 +72,17 @@ impl ToolCallPermit {
 }
 
 pub enum CallAnswer {
-    Approved(ToolCallPermit),
-    Denied,
+    Approved(ToolCallPermit, ToolCallAnswerer),
+    Denied(ToolCallAnswerer),
     Unanswered,
     Pending,
 }
 
+type UserAnswer = (Option<ToolCallPermit>, ToolCallAnswerer);
+
 struct HeldCall {
     call: WaitingToolCall,
-    reply: oneshot::Sender<Option<ToolCallPermit>>,
+    reply: oneshot::Sender<UserAnswer>,
 }
 
 #[derive(Default)]
@@ -108,7 +114,7 @@ impl WaitingToolCalls {
         let deadline_ms = grant.expires_at_ms().min(asked_at_ms.saturating_add(wait_ms));
         let call_id = crate::random_hex::random_hex::<CALL_ID_BYTES>()
             .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-        let (arguments, arguments_shortened) = shown_arguments(input)?;
+        let (arguments, hidden_characters) = shown_arguments(input)?;
         let call = WaitingToolCall {
             call_id: call_id.clone(),
             run_id: grant.run_id(),
@@ -117,7 +123,7 @@ impl WaitingToolCalls {
             tool: input.tool(),
             argument_sha256: argument_digest(input)?,
             arguments,
-            arguments_shortened,
+            hidden_characters,
             asked_at_ms,
             deadline_ms,
         };
@@ -161,14 +167,14 @@ impl WaitingToolCalls {
             tool: call.tool,
             argument_sha256: call.argument_sha256,
         });
-        reply.send(permit).map_err(|_| not_waiting())
+        reply.send((permit, answer.by)).map_err(|_| not_waiting())
     }
 }
 
 pub struct CallWait {
     calls: Arc<WaitingToolCalls>,
     call_id: String,
-    answer: oneshot::Receiver<Option<ToolCallPermit>>,
+    answer: oneshot::Receiver<UserAnswer>,
     ends: Instant,
     deadline_ms: i64,
 }
@@ -187,8 +193,8 @@ impl CallWait {
             }
         };
         Ok(match answered {
-            Some(Some(permit)) => CallAnswer::Approved(permit),
-            Some(None) => CallAnswer::Denied,
+            Some((Some(permit), by)) => CallAnswer::Approved(permit, by),
+            Some((None, by)) => CallAnswer::Denied(by),
             None => CallAnswer::Unanswered,
         })
     }

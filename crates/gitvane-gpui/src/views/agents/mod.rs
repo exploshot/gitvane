@@ -458,7 +458,7 @@ impl AgentsView {
             return;
         }
         self.calls_in_flight = true;
-        let work = self.runs_backend.waiting_tool_calls(PathBuf::from(key));
+        let work = self.runs_backend.waiting_tool_calls(PathBuf::from(key), self.run_owner.clone());
         self.runs_job(
             RunsJob::new(
                 None,
@@ -512,7 +512,12 @@ impl AgentsView {
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_group_except(copy::AGENT_TOOL_CALLS_GROUP, &codes, cx);
         });
-        let work = self.runs_backend.answer_tool_call(PathBuf::from(key), call, approve);
+        let work = self.runs_backend.answer_tool_call(
+            PathBuf::from(key),
+            self.run_owner.clone(),
+            call,
+            approve,
+        );
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_ANSWERING_TOOL_CALL),

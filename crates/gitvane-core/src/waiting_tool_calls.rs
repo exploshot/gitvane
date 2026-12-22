@@ -1,7 +1,7 @@
 use crate::run_host::{RunHost, RunOwner};
 use futures_util::future::join_all;
 use shared_errors::{AgentToolingRejection, Error, Result};
-use shared_types::agent_tooling::{ToolCallAnswer, WaitingToolCall};
+use shared_types::agent_tooling::{ToolCallAnswer, ToolCallAnswerer, WaitingToolCall};
 use std::sync::Arc;
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::agent_runs::RunServices;
@@ -21,9 +21,9 @@ impl HostedToolCall {
         Self { call, host: ToolCallHost::Elsewhere(host) }
     }
 
-    pub async fn answer(self, approve: bool) -> Result<()> {
+    pub async fn answer(self, approve: bool, by: ToolCallAnswerer) -> Result<()> {
         let WaitingToolCall { call_id, argument_sha256, .. } = self.call;
-        let answer = ToolCallAnswer { call_id, argument_sha256, approve };
+        let answer = ToolCallAnswer { call_id, argument_sha256, approve, by };
         match self.host {
             ToolCallHost::Here(services) => services.waiting_tool_calls().answer(&answer),
             ToolCallHost::Elsewhere(host) => {

@@ -13,7 +13,7 @@ use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_runtime::RelayEndReason;
 use shared_types::agent_tooling::{
     AGENT_CLI_TOOL_TIMEOUT, GitVaneTool, MAX_TOOL_PATCH_BYTES, RunToolGrant, TOOL_CALL_WAIT,
-    ToolCallAnswer, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
+    ToolCallAnswer, ToolCallAnswerer, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
     ToolDecisionSource, ToolPatch, ToolResult, WaitingToolCall,
 };
 use std::collections::VecDeque;
@@ -218,11 +218,14 @@ struct AskingAuthority(Arc<Mutex<ToolDecision>>);
 impl ToolAuthority for AskingAuthority {
     async fn authorize(
         &self,
-        _grant: &RunToolGrant,
+        grant: &RunToolGrant,
         _fence: RepositoryLeaseFence,
-        _tool: GitVaneTool,
+        tool: GitVaneTool,
         _now_ms: i64,
     ) -> Result<ToolDecision> {
+        if grant.approved_tools().contains(&tool) {
+            return Ok(ToolDecision::Allowed);
+        }
         Ok(*self.0.lock().await)
     }
 }
@@ -238,12 +241,16 @@ struct AskingRun {
 
 impl AskingRun {
     async fn start() -> Self {
+        Self::resume(FakeAudit::default()).await
+    }
+
+    async fn resume(audit: FakeAudit) -> Self {
         let asks = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
         let (guest, incoming) = mpsc::channel(1);
         let run = Self {
             authority: AskingAuthority(Arc::new(Mutex::new(asks))),
             executor: FakeExecutor::default(),
-            audit: FakeAudit::default(),
+            audit,
             waiting: Arc::default(),
             channel: FakeChannel::new(run(), vm(), Vec::new()),
             guest,
@@ -256,7 +263,8 @@ impl AskingRun {
         );
         let channel =
             WaitingChannel { base: run.channel.clone(), incoming: Arc::new(Mutex::new(incoming)) };
-        tokio::spawn(async move { server.serve_channel(channel, grant(Vec::new())).await });
+        let tools = vec![GitVaneTool::RepositoryStatus];
+        tokio::spawn(async move { server.serve_channel(channel, grant(tools)).await });
         run.send(&[hello(self::run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]).await;
         run
     }
@@ -265,20 +273,24 @@ impl AskingRun {
         self.guest.send(wire(messages)).await.unwrap();
     }
 
-    async fn request(&self, id: u64, path: &str) {
+    async fn request(&self, id: u64, tool: &str, arguments: Value) {
         self.send(&[json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
-            "params":{"name":"commit_diff","arguments":{"path":path}}})])
+            "params":{"name":tool,"arguments":arguments}})])
             .await;
     }
 
-    async fn refused_at_once(&self, id: u64, path: &str) -> bool {
+    async fn refused_at_once(&self, id: u64, tool: &str, arguments: Value) -> bool {
         let started = tokio::time::Instant::now();
-        self.request(id, path).await;
+        self.request(id, tool, arguments).await;
         self.is_error(id).await && started.elapsed() < Duration::from_secs(1)
     }
 
     async fn call(&self, id: u64, path: &str) -> WaitingToolCall {
-        self.request(id, path).await;
+        self.request(id, "commit_diff", json!({"path": path})).await;
+        self.waiting_call().await
+    }
+
+    async fn waiting_call(&self) -> WaitingToolCall {
         for _ in 0..CHECKS {
             if let Some(call) = self.waiting.list().unwrap().pop() {
                 return call;
@@ -310,6 +322,7 @@ fn approval(call: &WaitingToolCall) -> ToolCallAnswer {
         call_id: call.call_id.clone(),
         argument_sha256: call.argument_sha256.clone(),
         approve: true,
+        by: ToolCallAnswerer::App,
     }
 }
 
@@ -328,14 +341,15 @@ async fn an_approved_call_runs_once_and_other_arguments_wait_again() {
     no_longer_waits(run.waiting.answer(&other_arguments));
     run.waiting.answer(&approval(&first)).unwrap();
     assert!(!run.is_error(2).await);
-    assert_eq!(run.last_decision().await, ToolDecision::Allowed);
+    let approved = ToolDecision::Answered { by: ToolCallAnswerer::App, approved: true };
+    assert_eq!(run.last_decision().await, approved);
     no_longer_waits(run.waiting.answer(&approval(&first)));
 
     let second = run.call(3, "second.txt").await;
     assert_ne!(second.argument_sha256, first.argument_sha256);
     run.waiting.answer(&ToolCallAnswer { approve: false, ..approval(&second) }).unwrap();
     assert!(run.is_error(3).await);
-    assert!(run.refused_at_once(5, "second.txt").await);
+    assert!(run.refused_at_once(5, "commit_diff", json!({"path": "second.txt"})).await);
     let same = run.call(4, "first.txt").await;
     assert_eq!(same.argument_sha256, first.argument_sha256);
     assert_ne!(same.call_id, first.call_id);
@@ -352,7 +366,7 @@ async fn a_call_without_an_answer_is_denied_when_its_time_runs_out() {
     assert!(waited >= TOOL_CALL_WAIT && waited < AGENT_CLI_TOOL_TIMEOUT, "{waited:?}");
     let denied = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
     assert_eq!(run.last_decision().await, denied);
-    assert!(run.refused_at_once(3, "second.txt").await);
+    assert!(run.refused_at_once(3, "commit_diff", json!({"path": "second.txt"})).await);
     no_longer_waits(run.waiting.answer(&approval(&call)));
     assert!(run.executor.0.lock().await.is_empty());
 }
@@ -367,6 +381,44 @@ async fn a_changed_fence_denies_a_waiting_call() {
     assert!(started.elapsed() < TOOL_CALL_WAIT);
     no_longer_waits(run.waiting.answer(&approval(&call)));
     assert!(run.executor.0.lock().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_allowed_call_runs_while_another_waits_and_a_cancelled_call_cannot_be_approved() {
+    let run = AskingRun::start().await;
+    let started = tokio::time::Instant::now();
+    let call = run.call(2, "first.txt").await;
+    run.request(3, "repository_status", json!({})).await;
+    assert!(!run.is_error(3).await);
+    assert_eq!(run.waiting.list().unwrap(), std::slice::from_ref(&call));
+    run.send(&[json!({"jsonrpc":"2.0","method":"notifications/cancelled",
+        "params":{"requestId":2}})])
+        .await;
+    for _ in 0..CHECKS {
+        if run.waiting.list().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(CHECK_INTERVAL).await;
+    }
+    assert!(started.elapsed() < TOOL_CALL_WAIT);
+    no_longer_waits(run.waiting.answer(&approval(&call)));
+    assert_eq!(run.executor.0.lock().await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resumed_run_keeps_its_once_approved_retrieval_apart_from_document_edges() {
+    let first = AskingRun::start().await;
+    first.request(2, "code_tree", json!({})).await;
+    let call = first.waiting_call().await;
+    first.waiting.answer(&approval(&call)).unwrap();
+    assert!(!first.is_error(2).await);
+
+    let resumed = AskingRun::resume(first.audit.clone()).await;
+    let edge = json!({"document": "plan", "from": "first", "to": "second", "edit": "link"});
+    assert!(resumed.refused_at_once(2, "team_document_edge", edge).await);
+    let records = resumed.audit.0.lock().await;
+    assert_eq!(records.len(), 4);
+    assert!(records.windows(2).all(|pair| pair[0].sequence() < pair[1].sequence()));
 }
 
 #[derive(Clone, Default)]
@@ -403,6 +455,11 @@ impl ToolAudit for FakeAudit {
     async fn append(&self, record: &ToolCallRecord) -> Result<()> {
         self.0.lock().await.push(record.clone());
         Ok(())
+    }
+
+    async fn recorded(&self, run_id: AgentRunId) -> Result<Vec<ToolCallRecord>> {
+        let records = self.0.lock().await;
+        Ok(records.iter().filter(|record| record.run_id() == run_id).cloned().collect())
     }
 }
 

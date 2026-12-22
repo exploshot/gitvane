@@ -6,8 +6,8 @@ use serde_json::json;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, ToolCallAnswer, ToolCallInput, ToolDecision, ToolDecisionSource,
-    ToolResult,
+    GitVaneTool, RunToolGrant, ToolCallAnswer, ToolCallAnswerer, ToolCallInput, ToolDecision,
+    ToolDecisionSource, ToolResult,
 };
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, MergeConflict, RepositoryStatus,
@@ -166,10 +166,11 @@ async fn permit(grant: &RunToolGrant, input: &ToolCallInput) -> ToolCallPermit {
     let mut wait = waiting.register(grant, 1, input).unwrap();
     let call = waiting.list().unwrap().remove(0);
     let (call_id, argument_sha256) = (call.call_id, call.argument_sha256);
-    waiting.answer(&ToolCallAnswer { call_id, argument_sha256, approve: true }).unwrap();
+    let by = ToolCallAnswerer::App;
+    waiting.answer(&ToolCallAnswer { call_id, argument_sha256, approve: true, by }).unwrap();
     match wait.answer_within(NORMAL_DEADLINE).await.unwrap() {
-        CallAnswer::Approved(permit) => permit,
-        CallAnswer::Denied | CallAnswer::Unanswered | CallAnswer::Pending => {
+        CallAnswer::Approved(permit, _) => permit,
+        CallAnswer::Denied(_) | CallAnswer::Unanswered | CallAnswer::Pending => {
             panic!("the call was not approved")
         }
     }

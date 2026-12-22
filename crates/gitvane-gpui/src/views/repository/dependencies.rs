@@ -210,7 +210,7 @@ impl RepositoryView {
 
     pub(super) fn dismiss_dependency_card(&mut self) {
         self.dependency_card.dismiss();
-        self.dependencies.iter_mut().for_each(DependencyInsightsModel::clear_token_hover);
+        self.dependencies.iter_mut().for_each(|model| model.clear_token_hover());
     }
 
     pub(super) fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {

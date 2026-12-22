@@ -343,6 +343,7 @@ impl ReadOperation {
             | Self::CommitPatch { .. }
             | Self::DestructivePreview { .. }
             | Self::ContextTarget { .. }
+            | Self::SubmoduleRefs { .. }
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::BranchRefs { .. }
@@ -406,6 +407,11 @@ impl ReadOperation {
                     && (DependencyInsightSelector { identity: identity.clone(), version: None })
                         .validated()
                         .is_ok()
+            }
+            Self::UnmergedBranches { names } => {
+                !names.is_empty()
+                    && names.len() <= FILTER_REFS
+                    && names.iter().all(|name| !name.is_empty() && name.len() <= REF_BYTES)
             }
             Self::ResolveRevision { revision, .. }
             | Self::BranchesContaining { revision }
@@ -871,6 +877,8 @@ impl ReadResult {
                 | Self::CommitPatch(_)
                 | Self::DestructivePreview(_)
                 | Self::ContextTarget(_)
+                | Self::UnmergedBranches(_)
+                | Self::SubmoduleRefs(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
                 | Self::IssuePrefixSources(_)

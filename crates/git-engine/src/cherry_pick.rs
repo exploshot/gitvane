@@ -8,7 +8,7 @@ use crate::{
     git_environment::{GitEnvironmentPolicy, capture_capped_output, select_repository_location},
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
-    validation::repository_operation_in_progress,
+    validation::{repository_operation_in_progress, sequence_pending},
 };
 
 pub const OPERATION: &str = "cherry_pick";
@@ -25,6 +25,7 @@ const GIT_FAILURE: &str = "git cherry-pick failed without diagnostic output";
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_CHERRY_PICK: &str = "cherry-pick";
+const SEQUENCE_PICK: &str = "pick";
 const GIT_NO_EDIT: &str = "--no-edit";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
@@ -85,7 +86,7 @@ pub fn skip_cherry_pick(
 
 pub fn cherry_pick_in_progress(repo_path: &str) -> Result<bool, Error> {
     let repo = open_repository(repo_path)?;
-    Ok(is_cherry_pick(&repo))
+    is_cherry_pick(&repo)
 }
 
 fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<String>, Error> {
@@ -113,7 +114,7 @@ fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<String
 
 fn open_active(repo_path: &str) -> Result<Repository, Error> {
     let repo = open_repository(repo_path)?;
-    if !is_cherry_pick(&repo) {
+    if !is_cherry_pick(&repo)? {
         return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
     }
     Ok(repo)
@@ -150,7 +151,7 @@ fn run_resumable(repo: &Repository, command: &mut Command) -> Result<CherryPickO
 }
 
 fn stopped_on_conflict(repo: &Repository) -> Result<bool, Error> {
-    if !is_cherry_pick(repo) {
+    if !is_cherry_pick(repo)? {
         return Ok(false);
     }
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
@@ -158,8 +159,9 @@ fn stopped_on_conflict(repo: &Repository) -> Result<bool, Error> {
     Ok(index.has_conflicts())
 }
 
-pub(crate) fn is_cherry_pick(repo: &Repository) -> bool {
-    matches!(repo.state(), RepositoryState::CherryPick | RepositoryState::CherryPickSequence)
+pub(crate) fn is_cherry_pick(repo: &Repository) -> Result<bool, Error> {
+    Ok(matches!(repo.state(), RepositoryState::CherryPick | RepositoryState::CherryPickSequence)
+        || sequence_pending(repo, SEQUENCE_PICK)?)
 }
 
 fn head_outcome(repo: &Repository) -> Result<CommitOutcome, Error> {

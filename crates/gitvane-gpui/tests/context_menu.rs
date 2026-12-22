@@ -465,10 +465,7 @@ fn a_folder_delete_waits_for_the_merge_check_and_leaves_unmerged_branches_out() 
     };
     assert_eq!(delete_enabled(&menu), Some(false));
 
-    menu.resolve_unmerged(
-        menu.generation(),
-        Inspection::Ready(vec!["refs/heads/topic/open".to_owned()]),
-    );
+    menu.resolve_unmerged(menu.generation(), Inspection::Ready(vec!["topic/open".to_owned()]));
 
     assert_eq!(delete_enabled(&menu), Some(true));
     match effect(menu.target().expect("folder"), ContextCommand::DeleteFolderBranches, None) {

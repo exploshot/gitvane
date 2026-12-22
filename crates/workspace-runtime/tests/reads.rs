@@ -259,6 +259,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::ImageBlob(_)
             | ReadResult::ReviewFileDiff(_)
             | ReadResult::ReviewFiles(_)
+            | ReadResult::UnmergedBranches(_)
+            | ReadResult::SubmoduleRefs(_)
             | ReadResult::HistorySearch(_)
             | ReadResult::LocalReviewSnapshot(_)
             | ReadResult::LocalReviewDiff(_)

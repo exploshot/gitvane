@@ -6,8 +6,8 @@ use shared_errors::Error;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
-    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, CommitNode, DestructiveOperation,
-    RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, RefKind,
+    RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
     StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
     SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
     SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme,
@@ -22,7 +22,7 @@ use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::context_menu::ContextTarget;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
-use super::submodule_history::SubmoduleHistory;
+use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
 use crate::element_ids;
 
@@ -697,9 +697,9 @@ impl ManagementModel {
         }
     }
 
-    pub fn apply_history(&mut self, path: &str, nodes: Vec<CommitNode>, more: bool) {
+    pub fn apply_history(&mut self, path: &str, page: SubmodulePage) {
         if self.inspected_path() == Some(path) {
-            self.history.set(nodes, more);
+            self.history.set(page);
         }
     }
 
@@ -1035,13 +1035,6 @@ impl ManagementModel {
         self.pending = None;
         self.pending_path = None;
         self.consequence = None;
-    }
-
-    pub fn submodule_confirming(&self) -> bool {
-        matches!(
-            self.pending,
-            Some(Pending::RemoveSubmodule(_) | Pending::CheckoutSubmoduleCommit(_))
-        )
     }
 
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {

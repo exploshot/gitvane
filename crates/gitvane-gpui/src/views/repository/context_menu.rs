@@ -188,9 +188,9 @@ impl RepositoryView {
             .context
             .target()
             .map(ContextTarget::unmerged_candidates)
-            .filter(|branches| !branches.is_empty());
-        if let Some(branches) = candidates {
-            let reading = self.runtime.unmerged_branches(self.path.clone(), branches);
+            .filter(|names| !names.is_empty());
+        if let Some(names) = candidates {
+            let reading = self.runtime.unmerged_branches(self.path.clone(), names);
             self.await_inspection(
                 reading,
                 copy::CONTEXT_INSPECT_FAILED,

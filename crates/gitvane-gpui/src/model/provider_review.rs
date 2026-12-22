@@ -43,6 +43,7 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
+use crate::model::diff_sources::ReviewRevisions;
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
@@ -1428,6 +1429,10 @@ impl ProviderReviewModel {
         self.files = detail.files.items;
         self.offered = None;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
+        self.diff.set_review(ReviewRevisions {
+            base: detail.request.base_oid.clone(),
+            head: detail.request.head_oid.clone(),
+        });
         self.request = Some(detail.request);
         self.row = self.build_pull_request_row();
         self.collapsed = collapsed;

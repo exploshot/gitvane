@@ -127,17 +127,16 @@ use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
-    CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
-    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, IssueTransition, JobId, JobProgress,
-    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
-    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
-    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceReview,
+    CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
+    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphPageRequest,
+    GraphSeedFilter, HistorySearchHit, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead,
+    IssueTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
+    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
+    ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
+    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -202,7 +201,8 @@ use crate::model::{
     InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
     PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
     RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin,
-    SourceRequest, SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments,
+    SourceRequest, SourceSyntax, StackOutcome, StackPlan, SubmodulePage, commit_range,
+    conversation_comments,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -617,7 +617,36 @@ async fn source_text(
                 WorkingFileRead::Unavailable { .. } => None,
             }
         }
+        SourceOrigin::Revision { revision, path: file } => {
+            revision_text(session, path, revision, file).await?
+        }
+        SourceOrigin::ForkPoint { base, head, path: file } => {
+            let read = ReadOperation::ResolveMergeBase { base_sha: base, head_sha: head };
+            match session.load(path.clone(), read).await {
+                Err(Error::RevisionNotFound { .. }) => None,
+                read => {
+                    revision_text(session, path, read?.into_resolve_merge_base()?, file).await?
+                }
+            }
+        }
     })
+}
+
+async fn revision_text(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    revision: String,
+    file: String,
+) -> Result<Option<String>> {
+    let read = ReadOperation::FileAtRevision { path: file, revision };
+    match session.load(path, read).await {
+        Err(
+            Error::RevisionNotFound { .. }
+            | Error::RevisionFileNotFound { .. }
+            | Error::FileInspectionRefused { .. },
+        ) => Ok(None),
+        read => Ok(String::from_utf8(read?.into_file_at_revision()?).ok()),
+    }
 }
 
 async fn read_superseding(
@@ -2426,22 +2455,14 @@ impl RepositoryRuntime {
     pub fn unmerged_branches(
         &self,
         path: PathBuf,
-        branches: Vec<BranchRef>,
+        names: Vec<String>,
     ) -> RuntimeFuture<Vec<String>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let mut unmerged = Vec::new();
-            for branch in branches {
-                let operation = ReadOperation::ContextTarget {
-                    commit_oid: branch.target_sha,
-                    branch_name: Some(branch.name),
-                };
-                let state = session.load(path.clone(), operation).await?.into_context_target()?;
-                if state.branch_merged == Some(false) {
-                    unmerged.push(branch.full_name);
-                }
-            }
-            Ok(unmerged)
+            session
+                .load(path, ReadOperation::UnmergedBranches { names })
+                .await?
+                .into_unmerged_branches()
         })
     }
 
@@ -2500,12 +2521,14 @@ impl RepositoryRuntime {
         submodule_path: String,
         head: String,
         limit: u32,
-    ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
+    ) -> RuntimeFuture<SubmodulePage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let refs = ReadOperation::SubmoduleRefs { submodule_path: submodule_path.clone() };
+            let refs = session.load(path.clone(), refs).await?.into_submodule_refs()?;
             let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
             let page = session.load(path, operation).await?.into_log_page()?;
-            Ok((page.nodes, page.has_more))
+            Ok(SubmodulePage { nodes: page.nodes, more: page.has_more, refs })
         })
     }
 

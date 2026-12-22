@@ -190,6 +190,25 @@ fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
 }
 
 #[test]
+fn a_hand_committed_resolution_leaves_the_sequence_resumable() {
+    let fixture = fixture("cherry-pick-hand-commit");
+    let (_, first, conflict, last) = conflicting_sequence(&fixture);
+    let picks = [first.to_string(), conflict.to_string(), last.to_string()];
+    assert_conflicted(cherry_pick_commits(path(&fixture), &picks, ENVIRONMENT));
+    let resolved = Repository::open(path(&fixture)).unwrap();
+    advance(&resolved, TRACKED_FILE, THEIRS, MESSAGE_CONFLICT);
+    std::fs::remove_file(resolved.path().join("CHERRY_PICK_HEAD")).unwrap();
+    assert_eq!(resolved.state(), RepositoryState::Clean);
+    assert!(cherry_pick_in_progress(path(&fixture)).unwrap());
+
+    let outcome = continue_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
+
+    assert!(outcome.conflict.is_none());
+    assert!(fixture.local.workdir().unwrap().join(FILE_B).exists());
+    assert_no_operation(&fixture);
+}
+
+#[test]
 fn abort_sequence_restores_head_before_successful_earlier_picks() {
     let fixture = fixture("cherry-pick-abort-sequence");
     let (original, first, conflict, last) = conflicting_sequence(&fixture);

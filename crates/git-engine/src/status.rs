@@ -396,8 +396,8 @@ pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, E
     Ok(InProgressOperations {
         merging: repo.state() == RepositoryState::Merge,
         rebasing: crate::native_rebase::native_rebase_state(&repo),
-        cherry_picking: crate::cherry_pick::is_cherry_pick(&repo),
-        reverting: crate::revert::is_revert(&repo),
+        cherry_picking: crate::cherry_pick::is_cherry_pick(&repo)?,
+        reverting: crate::revert::is_revert(&repo)?,
     })
 }
 

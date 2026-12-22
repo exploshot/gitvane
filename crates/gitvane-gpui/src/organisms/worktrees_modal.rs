@@ -140,12 +140,17 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         .child(
             modal_bar()
                 .flex_wrap()
-                .child(div().flex_1().min_w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).child(text_input(
-                    WORKTREES_FIND_ID,
-                    props.model.query(),
-                    copy::WORKTREES_FIND_PLACEHOLDER,
-                    edit_action(on_action, WorktreeModalAction::Query),
-                )))
+                .child(
+                    div().flex_1().min_w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).child(
+                        text_input(
+                            WORKTREES_FIND_ID,
+                            props.model.query(),
+                            copy::WORKTREES_FIND_PLACEHOLDER,
+                            edit_action(on_action, WorktreeModalAction::Query),
+                        )
+                        .on_enter_action(on_action, WorktreeModalAction::OpenSelected),
+                    ),
+                )
                 .child(button(
                     ButtonKind::Secondary,
                     WORKTREES_PRUNE_ID,
@@ -309,7 +314,7 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
                 WorktreeListRow::Header(group, count) => group_header(*group, *count),
                 WorktreeListRow::Entry(index) => {
                     let entry = props.entries.iter().find(|entry| entry.index == *index)?;
-                    entry_row(entry, on_action)
+                    entry_row(entry, props.model.selected() == Some(*index), on_action)
                 }
             })
         })
@@ -347,7 +352,7 @@ fn stopping(
     }
 }
 
-fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
+fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler) -> Div {
     let index = entry.index;
     let removable = entry.remove_refusal.is_none();
     div()
@@ -357,8 +362,9 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
         .items_center()
         .gap(px(theme::SPACE_4_PX))
         .bg(rgb(theme::palette().wash_hover))
-        .invisible()
-        .group_hover(ROW_GROUP, |hover| hover.visible())
+        .when(!selected, |actions| {
+            actions.invisible().group_hover(ROW_GROUP, |hover| hover.visible())
+        })
         .child(button(
             ButtonKind::Ghost,
             worktrees_action_id(index, WORKTREE_ACTION_OPEN),
@@ -430,7 +436,7 @@ fn changes_cell(entry: &WorktreeEntry) -> Div {
     fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX).truncate().text_color(rgb(color)).child(text)
 }
 
-fn entry_row(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> AnyElement {
+fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler) -> AnyElement {
     let palette = theme::palette();
     grid_row()
         .relative()
@@ -455,7 +461,7 @@ fn entry_row(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> AnyElement 
                 .child(entry.branch.clone()),
         )
         .child(changes_cell(entry))
-        .child(entry_actions(entry, on_action))
+        .child(entry_actions(entry, selected, on_action))
         .id(worktrees_row_id(entry.index))
         .on_mouse_down(MouseButton::Right, {
             let menu = Rc::clone(on_action);
@@ -474,6 +480,7 @@ fn entry_row(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> AnyElement 
             }
         })
         .group(ROW_GROUP)
+        .when(selected, |row| row.bg(rgb(palette.wash_hover)))
         .hover(|row| row.bg(rgb(palette.wash_hover)))
         .into_any_element()
 }

@@ -5,8 +5,8 @@ use gpui::{AnyElement, Context};
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::model::SubmoduleModalAction;
 use crate::model::times::epoch_seconds;
+use crate::model::{SubmoduleModalAction, SubmodulePage};
 use crate::organisms::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
 
 impl RepositoryView {
@@ -43,7 +43,7 @@ impl RepositoryView {
             return;
         };
         let Some(head) = self.management.submodule_history_head() else {
-            self.management.apply_history(&path, Vec::new(), false);
+            self.management.apply_history(&path, SubmodulePage::default());
             return;
         };
         let limit = self.management.history().limit();
@@ -54,7 +54,7 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| {
                 match outcome {
-                    Ok((nodes, more)) => view.management.apply_history(&path, nodes, more),
+                    Ok(page) => view.management.apply_history(&path, page),
                     Err(error) => {
                         view.management.fail_history(&path, error.clone());
                         view.report_operation_error(copy::SUBMODULE_HISTORY_FAILED, &error, cx);
@@ -83,10 +83,8 @@ impl RepositoryView {
                 can_checkout: self.management.can_checkout(view.checkout_index),
                 view: &view,
                 history: self.management.history(),
-                confirmation: self
-                    .management
-                    .confirmation(stashes)
-                    .filter(|_| self.management.submodule_confirming()),
+                picture: &|email| self.graph.picture_of(email),
+                confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),
                 now: epoch_seconds(SystemTime::now()),
                 focus: &self.submodule_modal.focus,

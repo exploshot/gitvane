@@ -292,7 +292,7 @@ pub use diff::{
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
-pub use diff_sources::{ParsedSources, SourceOrigin, SourceRequest};
+pub use diff_sources::{ParsedSources, ReviewRevisions, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
     CAPTURE_KINDS, EMBEDDED_CAPTURE, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind,
     SyntaxLanguage, TextRun, changed_word_ranges, record_syntax_failure, syntax_emphases,
@@ -588,7 +588,7 @@ pub use stack_plan::{
     PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
 };
 pub use stash_preview::{StashCommand, StashPart, StashPreview};
-pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction};
+pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction, SubmodulePage};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};

@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::{ErrorKind, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -10,6 +12,9 @@ use crate::git_directory_case::{
 };
 
 const REF_NAME_PREFIX: &str = "refs/";
+const READ_SEQUENCE_OPERATION: &str = "read_sequence";
+const SEQUENCE_TODO_PATH: &str = "sequencer/todo";
+const MAX_SEQUENCE_COMMAND_BYTES: u64 = 16;
 pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub const SHA1_OID_HEX_LEN: usize = 40;
 pub const SHA256_OID_HEX_LEN: usize = 64;
@@ -95,6 +100,21 @@ pub(crate) fn local_branch_name_is_valid(name: &str) -> Result<bool, git2::Error
 
 pub(crate) fn repository_operation_in_progress(repo: &Repository) -> bool {
     repo.state() != RepositoryState::Clean
+}
+
+pub(crate) fn sequence_pending(repo: &Repository, command: &str) -> Result<bool, Error> {
+    let failed = |error: std::io::Error| Error::Git {
+        operation: READ_SEQUENCE_OPERATION,
+        detail: error.to_string(),
+    };
+    let todo = match File::open(repo.path().join(SEQUENCE_TODO_PATH)) {
+        Ok(todo) => todo,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(failed(error)),
+    };
+    let mut start = Vec::new();
+    todo.take(MAX_SEQUENCE_COMMAND_BYTES).read_to_end(&mut start).map_err(failed)?;
+    Ok(start.split(u8::is_ascii_whitespace).next() == Some(command.as_bytes()))
 }
 
 pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {

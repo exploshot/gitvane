@@ -1,5 +1,6 @@
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::ref_transaction::transaction;
+use std::collections::HashSet;
 use std::path::Path;
 
 use git2::{
@@ -25,6 +26,8 @@ pub(crate) const CHECKOUT_REFUSED: &str = "checkout_refused";
 const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
+const UNMERGED_BRANCHES: &str = "unmerged_branches";
+const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
 const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
@@ -300,16 +303,7 @@ fn delete_branch_internal(
     #[cfg(unix)] removal: Option<WorktreeRemovalContext<'_>>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
-        if err.code() == ErrorCode::NotFound {
-            Error::GitRefNotFound {
-                operation: DELETE,
-                git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name),
-            }
-        } else {
-            git_err(DELETE, err)
-        }
-    })?;
+    let branch = local_branch(repo, &request.branch_name, DELETE)?;
     if let Some(expected_tip_oid) = &request.expected_tip_oid {
         let expected_tip = validated_oid(expected_tip_oid)?;
         if branch.get().target() != Some(expected_tip) {
@@ -456,16 +450,7 @@ pub fn inspect_context_target(
     let commit = repo.find_commit(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
     let (branch_merged, branch_merge_target, branch_checked_out) = if let Some(name) = branch_name {
         validate_branch_name(name)?;
-        let branch = repo.find_branch(name, BranchType::Local).map_err(|err| {
-            if err.code() == ErrorCode::NotFound {
-                Error::GitRefNotFound {
-                    operation: INSPECT_CONTEXT_TARGET,
-                    git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{name}"),
-                }
-            } else {
-                git_err(INSPECT_CONTEXT_TARGET, err)
-            }
-        })?;
+        let branch = local_branch(&repo, name, INSPECT_CONTEXT_TARGET)?;
         if branch.get().target() != Some(oid) {
             return Err(Error::BranchMutationRefused {
                 branch_name: name.to_owned(),
@@ -541,29 +526,43 @@ pub fn inspect_context_target(
     })
 }
 
-pub(crate) fn branch_merge_status(
-    repo: &Repository,
+fn local_branch<'repo>(
+    repo: &'repo Repository,
+    name: &str,
+    operation: &'static str,
+) -> Result<Branch<'repo>, Error> {
+    repo.find_branch(name, BranchType::Local).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            Error::GitRefNotFound { operation, git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{name}") }
+        } else {
+            git_err(operation, err)
+        }
+    })
+}
+
+fn upstream_target(
     branch: &Branch<'_>,
     operation: &'static str,
-) -> Result<(bool, String), Error> {
+) -> Result<Option<(Oid, String)>, Error> {
     let upstream = match branch.upstream() {
-        Ok(upstream) => Some(upstream),
-        Err(err) if err.code() == ErrorCode::NotFound => None,
+        Ok(upstream) => upstream,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
         Err(err) => return Err(git_err(operation, err)),
     };
-    let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
-    let mut candidates: Vec<(Oid, String)> = Vec::new();
-    let mut fallback_name = HEAD_REVISION.to_owned();
-    if let Some(upstream) = &upstream {
-        let name = upstream.get().name().map_err(|err| git_err(operation, err))?.to_owned();
-        let target = upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
-        fallback_name.clone_from(&name);
-        candidates.push((target.id(), name));
-    }
+    let name = upstream.get().name().map_err(|err| git_err(operation, err))?.to_owned();
+    let target = upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+    Ok(Some((target.id(), name)))
+}
+
+fn shared_merge_targets(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<Vec<(Oid, String)>, Error> {
+    let mut targets = Vec::new();
     match repo.head() {
         Ok(head) => {
             let target = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
-            candidates.push((target.id(), HEAD_REVISION.to_owned()));
+            targets.push((target.id(), HEAD_REVISION.to_owned()));
         }
         Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
         Err(err) => return Err(git_err(operation, err)),
@@ -575,8 +574,73 @@ pub(crate) fn branch_merge_status(
         }
         let target = remote.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
         let name = remote.get().name().map_err(|err| git_err(operation, err))?.to_owned();
-        candidates.push((target.id(), name));
+        targets.push((target.id(), name));
     }
+    Ok(targets)
+}
+
+pub fn unmerged_branches(
+    repo_path: &str,
+    names: &[String],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let failed = |err| git_err(UNMERGED_BRANCHES, err);
+    let repo = open_repository(repo_path)?;
+    let mut walk = repo.revwalk().map_err(failed)?;
+    for (target, _) in shared_merge_targets(&repo, UNMERGED_BRANCHES)? {
+        walk.hide(target).map_err(failed)?;
+    }
+    let mut tips = Vec::with_capacity(names.len());
+    for name in names {
+        validate_branch_name(name)?;
+        let branch = local_branch(&repo, name, UNMERGED_BRANCHES)?;
+        let tip = branch.get().peel_to_commit().map_err(failed)?.id();
+        walk.push(tip).map_err(failed)?;
+        tips.push((name, branch, tip));
+    }
+    let wanted: HashSet<Oid> = tips.iter().map(|(_, _, tip)| *tip).collect();
+    let mut unreached = HashSet::new();
+    for (visited, id) in walk.enumerate() {
+        if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
+            checkpoint()?;
+        }
+        let id = id.map_err(failed)?;
+        if wanted.contains(&id) {
+            unreached.insert(id);
+            if unreached.len() == wanted.len() {
+                break;
+            }
+        }
+    }
+    let mut unmerged = Vec::new();
+    for (name, branch, tip) in tips {
+        if !unreached.contains(&tip) {
+            continue;
+        }
+        let in_upstream = match upstream_target(&branch, UNMERGED_BRANCHES)? {
+            Some((target, _)) => {
+                target == tip || repo.graph_descendant_of(target, tip).map_err(failed)?
+            }
+            None => false,
+        };
+        if !in_upstream {
+            unmerged.push(name.clone());
+        }
+    }
+    Ok(unmerged)
+}
+
+pub(crate) fn branch_merge_status(
+    repo: &Repository,
+    branch: &Branch<'_>,
+    operation: &'static str,
+) -> Result<(bool, String), Error> {
+    let upstream = upstream_target(branch, operation)?;
+    let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+    let fallback_name =
+        upstream.as_ref().map_or_else(|| HEAD_REVISION.to_owned(), |(_, name)| name.clone());
+    let mut candidates: Vec<(Oid, String)> = upstream.into_iter().collect();
+    candidates.extend(shared_merge_targets(repo, operation)?);
     if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip.id()) {
         return Ok((true, name.clone()));
     }

@@ -7,8 +7,8 @@ use super::management::{
     live_lease_for, registration_only, single_word, valid_name, worktree_remove_refusal,
 };
 use super::{
-    ContextTarget, Listing, ManagementAction, ManagementPlan, ManagementRefusal, WorktreeReadout,
-    WorktreeRowView, describe_worktree,
+    ContextTarget, Listing, ManagementAction, ManagementPlan, ManagementRefusal, PaletteStep,
+    WorktreeReadout, WorktreeRowView, describe_worktree,
 };
 use crate::copy;
 use crate::element_ids;
@@ -176,6 +176,7 @@ pub enum WorktreeModalAction {
     CreateBranch(String),
     CreateFrom(String),
     SubmitCreate,
+    OpenSelected,
     Reveal(usize),
     Manage(ManagementAction),
 }
@@ -185,6 +186,7 @@ pub struct WorktreeModalModel {
     query: String,
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
+    selected: Option<usize>,
 }
 
 impl WorktreeModalModel {
@@ -198,6 +200,33 @@ impl WorktreeModalModel {
 
     pub fn set_query(&mut self, query: String) {
         self.query = query;
+        self.selected = None;
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn step(&mut self, step: PaletteStep, rows: &[WorktreeListRow]) -> Option<usize> {
+        let entries: Vec<(usize, usize)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(position, row)| match row {
+                WorktreeListRow::Entry(index) => Some((position, *index)),
+                WorktreeListRow::Header(..) => None,
+            })
+            .collect();
+        let last = entries.len().checked_sub(1)?;
+        let current = entries.iter().position(|(_, index)| Some(*index) == self.selected);
+        let next = match (step, current) {
+            (PaletteStep::Next, None) => 0,
+            (PaletteStep::Next, Some(at)) => last.min(at + 1),
+            (PaletteStep::Previous, None) => last,
+            (PaletteStep::Previous, Some(at)) => at.saturating_sub(1),
+        };
+        let (position, index) = *entries.get(next)?;
+        self.selected = Some(index);
+        Some(position)
     }
 
     pub fn filter(&self) -> Option<WorktreeGroup> {
@@ -206,6 +235,7 @@ impl WorktreeModalModel {
 
     pub fn set_filter(&mut self, filter: Option<WorktreeGroup>) {
         self.filter = filter;
+        self.selected = None;
     }
 
     pub fn create(&self) -> Option<&WorktreeCreateDraft> {

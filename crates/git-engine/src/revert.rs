@@ -14,7 +14,7 @@ use crate::{
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
-    validation::repository_operation_in_progress,
+    validation::{repository_operation_in_progress, sequence_pending},
 };
 
 const REVERT: &str = "revert_commit";
@@ -179,12 +179,13 @@ fn require_identity(
     Ok(())
 }
 
-pub(crate) fn is_revert(repo: &Repository) -> bool {
-    matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence)
+pub(crate) fn is_revert(repo: &Repository) -> Result<bool, Error> {
+    Ok(matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence)
+        || sequence_pending(repo, GIT_REVERT)?)
 }
 
 fn require_revert(repo: &Repository) -> Result<(), Error> {
-    if !is_revert(repo) {
+    if !is_revert(repo)? {
         return Err(Error::Validation { reason: NO_ACTIVE_REVERT.to_string() });
     }
     Ok(())

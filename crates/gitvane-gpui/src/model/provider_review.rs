@@ -1296,15 +1296,34 @@ impl ProviderReviewModel {
         Ok(refusals)
     }
 
+    pub fn apply_comment_page(
+        &mut self,
+        generation: u64,
+        comments: &[ProviderReviewComment],
+    ) -> Result<()> {
+        if self.threads_status == ReviewThreadsStatus::Loaded {
+            return Ok(());
+        }
+        let Some((arrived, _)) = self.threads_of(generation, comments) else {
+            return Ok(());
+        };
+        let mut threads = self.threads.clone();
+        for thread in arrived {
+            match threads.iter_mut().find(|known| known.id.is_some() && known.id == thread.id) {
+                Some(known) => *known = thread,
+                None => threads.push(thread),
+            }
+        }
+        self.set_threads(threads, self.threads_status)
+    }
+
     pub fn apply_stored_comments(
         &mut self,
         generation: u64,
         comments: &[ProviderReviewComment],
     ) -> Result<()> {
         let status = self.threads_status;
-        let awaited = status == ReviewThreadsStatus::Loading
-            || (status == ReviewThreadsStatus::Failed && self.threads.is_empty());
-        if !awaited {
+        if status == ReviewThreadsStatus::Loaded || !self.threads.is_empty() {
             return Ok(());
         }
         match self.threads_of(generation, comments) {

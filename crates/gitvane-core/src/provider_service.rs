@@ -32,7 +32,8 @@ use crate::provider_adapter::{
     review_permitted, scope_identity, server_clock_seconds, submit_review, write_review_comment,
 };
 use crate::provider_commands::{
-    self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
+    self as core, CommentPageReport, ProviderCommandConnection, ProviderCommandSource,
+    ProviderFuture, profile_scope, report_partial_page,
 };
 use crate::provider_restore::{ProviderRestoreGate, ProviderRestoreOutcome};
 use crate::review_drafts::{ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture};
@@ -200,6 +201,20 @@ impl ProviderCommandConnection for Connection {
         cursor: PageCursor,
     ) -> ProviderFuture<'a, ProviderCommentPage> {
         Box::pin(self.adapter.comments(repository, number, cursor))
+    }
+
+    fn comments_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        pages: &'a CommentPageReport,
+    ) -> ProviderFuture<'a, ProviderCommentPage> {
+        Box::pin(async move {
+            let page = self.adapter.comments_reporting(repository, number, cursor, pages).await?;
+            report_partial_page(&page, pages)?;
+            Ok(page)
+        })
     }
 
     fn checks<'a>(

@@ -50,6 +50,18 @@ pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope
     Ok(scope)
 }
 
+pub type CommentPageReport = dyn Fn(Vec<ProviderReviewComment>) -> Result<(), Error> + Send + Sync;
+
+pub(crate) fn report_partial_page(
+    page: &ProviderCommentPage,
+    pages: &CommentPageReport,
+) -> Result<(), Error> {
+    match page.next_cursor {
+        Some(_) => pages(page.items.clone()),
+        None => Ok(()),
+    }
+}
+
 pub trait ProviderCommandConnection: Send + Sync {
     fn scope(&self) -> &identity::AccountScope;
     fn can_review(&self) -> bool;
@@ -125,6 +137,19 @@ pub trait ProviderCommandConnection: Send + Sync {
         number: u64,
         cursor: PageCursor,
     ) -> ProviderFuture<'a, ProviderCommentPage>;
+    fn comments_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        pages: &'a CommentPageReport,
+    ) -> ProviderFuture<'a, ProviderCommentPage> {
+        Box::pin(async move {
+            let page = self.comments(repository, number, cursor).await?;
+            report_partial_page(&page, pages)?;
+            Ok(page)
+        })
+    }
     fn checks<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -1055,7 +1080,7 @@ pub async fn get_provider_review_impl(
 ) -> Result<ProviderReviewDetail, Error> {
     let (overview, comments) = tokio::join!(
         get_provider_review_overview_impl(source, repository.clone(), number),
-        load_provider_review_comments_impl(source, repository, number),
+        load_provider_review_comments_impl(source, repository, number, &|_| Ok(())),
     );
     let mut detail = overview?;
     match comments {
@@ -1072,10 +1097,11 @@ pub async fn load_provider_review_comments_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
     number: u64,
+    report: &CommentPageReport,
 ) -> Result<ProviderCommentPage, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     let pages = collect_cursor_pages(
-        |cursor| connection.comments(&repository, number, cursor),
+        |cursor| connection.comments_reporting(&repository, number, cursor, report),
         |page| page.next_cursor.clone(),
         MAX_PROVIDER_PAGES,
         (COMMENT_CURSOR_REPEATED, COMMENT_PAGE_LIMIT),

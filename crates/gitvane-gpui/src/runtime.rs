@@ -251,6 +251,7 @@ const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
+const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -1771,6 +1772,7 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
+        pages: mpsc::UnboundedSender<Vec<ProviderReviewComment>>,
     ) -> RuntimeFuture<ProviderCommentPage> {
         let providers = self.providers();
         run_on(&self.handle, async move {
@@ -1778,6 +1780,11 @@ impl RepositoryRuntime {
                 providers?.environment.provider().as_ref(),
                 repository,
                 number,
+                &move |items| {
+                    pages
+                        .send(items)
+                        .map_err(|_| Error::Validation { reason: COMMENT_PAGES_CLOSED.to_owned() })
+                },
             )
             .await
         })

@@ -1471,7 +1471,20 @@ impl ReviewView {
                 }
             });
         }
-        let loading = self.runtime.provider_review_comments(repository, number);
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
+        let loading = self.runtime.provider_review_comments(repository, number, pages);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(comments) = arrivals.recv().await {
+                let Some(view) = this.upgrade() else { break };
+                view.update(cx, |view, cx| {
+                    if let Err(error) = view.model.apply_comment_page(generation, &comments) {
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_COMMENTS,
             loading,

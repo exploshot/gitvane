@@ -11,6 +11,14 @@ pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
+pub fn review_count_loading_more(count: usize) -> String {
+    format!("{count}+")
+}
+
+pub fn review_tab_hint(label: &str, count: &str) -> String {
+    format!("{label} ({count})")
+}
+
 pub fn review_threads_step_hint(next: &[SharedString], previous: &[SharedString]) -> String {
     let join = |tokens: &[SharedString]| {
         tokens.iter().map(SharedString::as_str).collect::<Vec<_>>().join(" ")

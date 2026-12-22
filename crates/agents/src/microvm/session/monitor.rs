@@ -1,15 +1,61 @@
 use super::*;
 
-impl SessionInner {
-    pub(super) fn next_sequence(&self) -> Result<u64> {
-        self.sequence
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
-                value.checked_add(OUTPUT_SEQUENCE_STEP)
-            })
-            .map(|value| value + OUTPUT_SEQUENCE_STEP)
-            .map_err(|_| failed(MicroVmStage::Stream, &self.description.session_id))
+pub(super) fn advance_sequence(sequence: &AtomicU64, id: &MicroVmSessionId) -> Result<u64> {
+    sequence
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            value.checked_add(OUTPUT_SEQUENCE_STEP)
+        })
+        .map(|value| value + OUTPUT_SEQUENCE_STEP)
+        .map_err(|_| failed(MicroVmStage::Stream, id))
+}
+
+impl EgressPeer for SessionInner {
+    fn session_id(&self) -> &MicroVmSessionId {
+        &self.description.session_id
     }
 
+    fn nonce(&self) -> &[u8; HOST_NONCE_BYTES] {
+        &self.nonce
+    }
+
+    fn egress_revision(&self) -> u64 {
+        self.egress_revision
+    }
+
+    fn gateway(&self) -> &dyn SessionGateway {
+        self.services.gateway.as_ref()
+    }
+
+    fn transport(&self) -> Arc<dyn GuestTransport> {
+        Arc::clone(&self.services.transport)
+    }
+
+    fn egress_send_lock(&self) -> &Mutex<()> {
+        &self.egress_send_lock
+    }
+
+    fn next_sequence(&self) -> Result<u64> {
+        advance_sequence(&self.sequence, &self.description.session_id)
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    fn stopped(&self) -> watch::Receiver<bool> {
+        self.stopped_tx.subscribe()
+    }
+
+    fn emit_egress<'a>(
+        &'a self,
+        decision: GatewayEgressDecision,
+        flow: &'a EgressFlow,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+        Box::pin(self.record_egress(decision, flow))
+    }
+}
+
+impl SessionInner {
     pub(super) fn absorb_egress_after_exit(&self, denied: bool) -> Result<bool> {
         if !self.terminal_event.load(Ordering::Acquire) {
             return Ok(false);
@@ -24,7 +70,7 @@ impl SessionInner {
         Ok(true)
     }
 
-    pub(super) async fn emit_egress(
+    async fn record_egress(
         &self,
         decision: GatewayEgressDecision,
         flow: &EgressFlow,

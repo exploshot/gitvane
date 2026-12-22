@@ -195,6 +195,7 @@ pub(super) fn environment_setup_task(
         None => Vec::new(),
     };
     environment.push((OsString::from(ENVIRONMENT_STAGE_KEY), OsString::from(stage)));
+    environment.extend(registry_environment());
     let profile = WorkerProcessProfile::new(
         executable,
         command.args.iter().map(OsString::from).collect(),

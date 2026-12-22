@@ -15,7 +15,7 @@ use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
     checkout::CHECKOUT_REFUSED,
-    git_environment::{capture_capped_output, select_repository_location},
+    git_environment::{capture_capped_output, select_repository_location, worktree_git_command},
     repository::{git_err, open_repository_path},
 };
 
@@ -34,7 +34,6 @@ const ABSENT_PATH_KINDS: [std::io::ErrorKind; 2] =
 const PATHSPEC_BATCH: usize = 256;
 const REFRESH_INDEX: [&str; 3] = ["update-index", "-q", "--refresh"];
 const DISABLE_HOOKS: &str = "core.hooksPath=/dev/null";
-const DISABLE_FSMONITOR: &str = "core.fsmonitor=false";
 
 pub fn require_unfiltered_checkout<'repo>(
     repo: &'repo Repository,
@@ -336,9 +335,9 @@ fn io_error(error: std::io::Error) -> Error {
 }
 
 fn command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = Command::new("git");
+    let mut command = worktree_git_command();
     select_repository_location(&mut command, repo, environment)?;
-    command.args(["--no-optional-locks", "-c", DISABLE_HOOKS, "-c", DISABLE_FSMONITOR]);
+    command.args(["--no-optional-locks", "-c", DISABLE_HOOKS]);
     command.current_dir(
         repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.to_owned() })?,
     );

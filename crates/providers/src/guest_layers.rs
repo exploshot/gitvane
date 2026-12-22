@@ -461,8 +461,8 @@ fn import_local(
         let (mut partial, _) = staging.open_partial(&blob.title, blob.size)?;
         staging.restart_partial(&blob.title, &mut partial)?;
         std::io::copy(&mut Read::by_ref(&mut source).take(blob.size), &mut partial)
-            .map_err(|_| unavailable())?;
-        partial.sync_all().map_err(|_| unavailable())?;
+            .map_err(|_| staging_write())?;
+        partial.sync_all().map_err(|_| staging_write())?;
         if !staging.complete_partial(&blob.title, &blob.digest, blob.size)? {
             return Err(invalid());
         }

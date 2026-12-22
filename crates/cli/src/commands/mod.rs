@@ -14,6 +14,7 @@ pub mod checkout;
 pub mod checks;
 pub mod cherry_pick;
 pub mod clone;
+pub mod code;
 pub mod commit;
 pub mod conflicts;
 pub mod dependency;
@@ -141,6 +142,7 @@ const GREP_ABOUT: &str = "Search tracked file contents for a regular expression"
 const GREP_PATTERN_HELP: &str = "Regular expression to search for";
 const GREP_REVISION_HELP: &str = "Revision to search instead of the working tree";
 const GREP_PATHSPEC_HELP: &str = "Limit the search to these pathspecs";
+const CODE_ABOUT: &str = "Search the code index of this repository";
 const REV_PARSE_ABOUT: &str = "Print the commit ID a revision resolves to";
 const MERGE_BASE_ABOUT: &str = "Test ancestry between two revisions";
 const MERGE_BASE_IS_ANCESTOR_HELP: &str =
@@ -465,6 +467,11 @@ pub enum Command {
         rev: Option<String>,
         #[arg(last = true, value_name = "PATHSPEC", help = GREP_PATHSPEC_HELP, value_parser = crate::parse_text)]
         pathspecs: Vec<String>,
+    },
+    #[command(about = CODE_ABOUT)]
+    Code {
+        #[command(subcommand)]
+        command: code::CodeCommand,
     },
     #[command(about = REV_PARSE_ABOUT)]
     RevParse {
@@ -1136,6 +1143,7 @@ async fn dispatch(
         Command::Grep { pattern, rev, pathspecs } => {
             Box::pin(grep::run(target, pattern, rev, pathspecs)).await
         }
+        Command::Code { command } => Box::pin(code::run(command, target)).await,
         Command::RevParse { revision } => Box::pin(revision::rev_parse(target, &revision)).await,
         Command::MergeBase { ancestor, descendant, .. } => {
             Box::pin(revision::is_ancestor(target, &ancestor, &descendant)).await

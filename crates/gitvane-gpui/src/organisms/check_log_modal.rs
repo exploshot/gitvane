@@ -10,7 +10,7 @@ use gpui_base::v_flex;
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
+    BadgeTone, ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
     counted_input_field, flow_list, flow_width_px, flow_window, hscrollbar, icon_button, mono_text,
     press, press_if, pressable, secondary_button, section_title, status_dot, wrapped_styled,
 };
@@ -95,6 +95,7 @@ fn state_color(state: ReviewCheckState) -> u32 {
     let palette = theme::palette();
     match state {
         ReviewCheckState::Failed => palette.danger,
+        ReviewCheckState::Cancelled => BadgeTone::Warning.color(),
         ReviewCheckState::Running => palette.blue,
         ReviewCheckState::Passed => palette.success,
         ReviewCheckState::Skipped => palette.text_muted,
@@ -110,9 +111,10 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         duration.as_deref(),
         props.log.and_then(CheckLog::runner).map(|runner| &**runner),
     );
-    let rerunnable = matches!(check.state, ReviewCheckState::Failed | ReviewCheckState::Running)
-        && !check.outdated;
-    let rerun_ready = check.state == ReviewCheckState::Failed && !props.rerun.in_flight;
+    let unsuccessful =
+        matches!(check.state, ReviewCheckState::Failed | ReviewCheckState::Cancelled);
+    let rerunnable = (unsuccessful || check.state == ReviewCheckState::Running) && !check.outdated;
+    let rerun_ready = unsuccessful && !props.rerun.in_flight;
     let confirming = check.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
     let bar = modal_bar()
         .child(div().flex_none().child(status_dot(state_color(check.state))))

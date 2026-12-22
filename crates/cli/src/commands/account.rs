@@ -462,6 +462,7 @@ crate::value_enum! {
         GitHub,
         #[value(name = "gitlab", alias = "git-lab")]
         GitLab,
+        Forgejo,
     }
 }
 

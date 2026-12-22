@@ -109,6 +109,29 @@ fn soft_reset_moves_the_branch_and_leaves_the_index_and_worktree() {
 }
 
 #[test]
+fn reset_never_runs_the_fsmonitor_command() {
+    let fixture = BareRemoteFixture::new("reset-fsmonitor");
+    let (base, _, _) = three_commit_history(&fixture);
+    let marker = fixture.local.path().join("fsmonitor-ran");
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str("core.fsmonitor", &format!("touch {}", marker.display()))
+        .unwrap();
+
+    reset_branch(
+        &repo_path(&fixture),
+        &request(base, ResetMode::Hard),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(reopen(&fixture).head().unwrap().target(), Some(base));
+    assert!(!marker.exists());
+}
+
+#[test]
 fn reset_refuses_expression_that_resolves_to_a_different_commit() {
     let fixture = BareRemoteFixture::new("reset-expression-mismatch");
     let (base, _, tip) = three_commit_history(&fixture);

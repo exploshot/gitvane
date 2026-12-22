@@ -96,6 +96,7 @@ pub enum FlowAction {
     Disconnect { from: String, outcome: String },
     Undo,
     Redo,
+    AutoLayout,
     CopyStep,
     PasteStep,
     DuplicateStep,
@@ -119,6 +120,7 @@ impl FlowAction {
             self,
             Self::Undo
                 | Self::Redo
+                | Self::AutoLayout
                 | Self::AddNode(_)
                 | Self::PasteStep
                 | Self::DuplicateStep
@@ -665,6 +667,10 @@ impl FlowLibraryModel {
         position: shared_types::flow::FlowPosition,
     ) -> Result<()> {
         self.edit(|definition| flow_edits::move_slot(definition, slot, position))
+    }
+
+    pub fn auto_layout(&mut self) -> Result<()> {
+        self.edit(flow_edit::auto_layout)
     }
 
     pub fn connect(&mut self, from: usize, outcome: &str, to: usize) -> Result<()> {

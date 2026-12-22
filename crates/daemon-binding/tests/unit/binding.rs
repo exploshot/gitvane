@@ -148,6 +148,35 @@ fn enroll(scope: &RepositoryScope, path: &Path) {
         .unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn index_progress_answers_when_an_index_moves() {
+    let (root, scope, scheduler, mut binding) = fixture();
+    let repository = git2::Repository::open(root.path()).unwrap();
+    commit_subtree_fixture(&repository, root.path(), "content");
+    let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        scope,
+        scheduler,
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
+    binding.services.history_index = Some(Arc::clone(&history));
+    let session = welcome("session-index-progress");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let mut wait = request(&session, grant.clone(), 1);
+    wait.params = RepositoryOperation::IndexProgress { seen: Some(0) };
+    let mut read = request(&session, grant, 2);
+    read.params = ReadOperation::MessageInsights { message: None }.into();
+    let (progress, insights) = tokio::join!(
+        binding.execute(wait, Cancellation::default()),
+        binding.execute(read, Cancellation::default()),
+    );
+    insights.unwrap();
+    assert!(matches!(progress.unwrap(), RepositoryResult::IndexProgress { generation: Some(1..) }));
+    tokio::task::spawn_blocking(move || history.shutdown()).await.unwrap().unwrap();
+}
+
 struct PendingFlowCancellation {
     entered: Notify,
     cancellation_started: Notify,
@@ -248,6 +277,7 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
         inner: blocked.clone(),
         lifecycle: Arc::clone(&binding.lifecycle),
         operation,
+        _running: Arc::clone(&binding.lifecycle.flow_runners),
     });
     let service = FlowService::new(Arc::clone(&store), runner);
     let execution = service
@@ -307,6 +337,7 @@ async fn closing_the_client_session_keeps_an_admitted_flow_running() {
         inner: blocked.clone(),
         lifecycle: Arc::clone(&binding.lifecycle),
         operation,
+        _running: Arc::clone(&binding.lifecycle.flow_runners),
     });
     let service = FlowService::new(Arc::clone(&store), runner);
     let execution = service

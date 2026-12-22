@@ -7,7 +7,7 @@ use shared_errors::{Error, Result};
 use shared_types::jira_outbox::JiraQueue;
 use shared_types::{JiraDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
 
-use crate::engine::{JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
+use crate::engine::{JIRA_PROGRESS, JIRA_QUEUE, RecordKey, WriteSet};
 use crate::error::{store_err, store_failure};
 use crate::issue_cache_store::{self, Fence, JIRA_SCOPE, cache_key, scope};
 use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
@@ -122,14 +122,8 @@ fn invalid() -> Error {
     store_failure(OPERATION, JIRA_PROGRESS.name(), INVALID_VIEW)
 }
 
-fn read_queue(
-    snapshot: &crate::engine::Snapshot,
-    key: &RecordKey,
-) -> Result<(RecordVersion, JiraQueue)> {
-    Ok(match snapshot.get(&JIRA_QUEUE, key)? {
-        Some(record) => (record.version, record.value),
-        None => (RecordVersion::ABSENT, JiraQueue::default()),
-    })
+fn read_queue(snapshot: &crate::engine::Snapshot, key: &RecordKey) -> Result<JiraQueue> {
+    Ok(snapshot.get(&JIRA_QUEUE, key)?.map_or_else(JiraQueue::default, |record| record.value))
 }
 
 fn next_revision(revision: u64) -> Result<u64> {
@@ -138,20 +132,17 @@ fn next_revision(revision: u64) -> Result<u64> {
         .ok_or_else(|| store_failure(OPERATION, JIRA_QUEUE.name(), "Jira queue revision exhausted"))
 }
 
-fn jira_queue(
-    snapshot: &crate::engine::Snapshot,
-    id: &str,
-) -> Result<Option<(RecordVersion, JiraQueue)>> {
+fn jira_queue(snapshot: &crate::engine::Snapshot, id: &str) -> Result<Option<JiraQueue>> {
     if !crate::issue_tracker::stored_connection(snapshot, id)?
         .is_some_and(|connection| connection.source == TrackerSource::Jira)
     {
         return Ok(None);
     }
-    let (version, queue) = read_queue(snapshot, &RecordKey::new().text(id))?;
+    let queue = read_queue(snapshot, &RecordKey::new().text(id))?;
     if queue.entries.iter().any(|entry| !entry.state.is_finished()) {
         return Err(Error::JiraQueuePending);
     }
-    Ok(Some((version, queue)))
+    Ok(Some(queue))
 }
 
 pub(crate) fn refuse_pending_queue(snapshot: &crate::engine::Snapshot, id: &str) -> Result<()> {
@@ -163,10 +154,10 @@ pub(crate) fn clear(
     writes: &mut WriteSet,
     id: &str,
 ) -> Result<()> {
-    if let Some((version, previous)) = jira_queue(snapshot, id)? {
+    if let Some(previous) = jira_queue(snapshot, id)? {
         let empty =
             JiraQueue { revision: next_revision(previous.revision)?, ..JiraQueue::default() };
-        writes.put_if(&JIRA_QUEUE, &RecordKey::new().text(id), version, &empty)?;
+        writes.put(&JIRA_QUEUE, &RecordKey::new().text(id), &empty)?;
     }
     crate::issue_cache::clear_marks(writes, id)?;
     clear_views(writes, id)
@@ -208,7 +199,7 @@ async fn access<T: Send + 'static>(
 pub async fn queue(store: Arc<SqlStore>, connection: TrackerConnection) -> Result<JiraQueue> {
     let key = RecordKey::new().text(&connection.connection_id);
     access(store, connection, None, move |store, _, _| {
-        Ok(read_queue(&store.durable().snapshot()?, &key)?.1)
+        read_queue(&store.durable().snapshot()?, &key)
     })
     .await
 }
@@ -216,23 +207,25 @@ pub async fn queue(store: Arc<SqlStore>, connection: TrackerConnection) -> Resul
 pub async fn save_queue(
     store: Arc<SqlStore>,
     connection: TrackerConnection,
-    mut queue: JiraQueue,
+    queue: JiraQueue,
 ) -> Result<JiraQueue> {
     let key = RecordKey::new().text(&connection.connection_id);
     access(store, connection, None, move |store, _, _| {
-        let (version, previous) = read_queue(&store.durable().snapshot()?, &key)?;
-        if previous.revision != queue.revision {
-            return Err(Error::StoreWriteConflict {
-                keyspace: JIRA_QUEUE.name(),
-                expected: queue.revision,
-                found: previous.revision,
-            });
-        }
-        queue.revision = next_revision(queue.revision)?;
-        let mut writes = WriteSet::new();
-        writes.put_if(&JIRA_QUEUE, &key, version, &queue)?;
-        store.durable().commit(writes)?;
-        Ok(queue)
+        let saved = JiraQueue { revision: next_revision(queue.revision)?, ..queue };
+        store.durable().commit_optimistic(|snapshot| {
+            let previous = read_queue(snapshot, &key)?;
+            if previous.revision != queue.revision {
+                return Err(Error::StoreWriteConflict {
+                    keyspace: JIRA_QUEUE.name(),
+                    expected: queue.revision,
+                    found: previous.revision,
+                });
+            }
+            let mut writes = WriteSet::new();
+            writes.put(&JIRA_QUEUE, &key, &saved)?;
+            Ok((writes, ()))
+        })?;
+        Ok(saved)
     })
     .await
 }
@@ -320,8 +313,7 @@ pub async fn sync_window(
             progress.selected = progress.selected.filter(|id| keyset.contains(id));
             progress.keys.clone_from(&keyset);
             let mut writes = WriteSet::new();
-            let revision = snapshot.version(&JIRA_PROGRESS, &key)?;
-            writes.put_if(&JIRA_PROGRESS, &key, revision, &progress)?;
+            writes.put(&JIRA_PROGRESS, &key, &progress)?;
             Ok((writes, progress))
         })?;
         Ok(progress.snapshot(issues, Freshness::Fresh))
@@ -340,8 +332,7 @@ pub async fn mark(
     access(store, connection, None, move |store, prefix, _| {
         let view = prefix.text(&jql);
         store.durable().commit_optimistic(|snapshot| {
-            let record = snapshot.get(&JIRA_PROGRESS, &view)?.ok_or_else(invalid)?;
-            let mut progress = record.value;
+            let mut progress = snapshot.get(&JIRA_PROGRESS, &view)?.ok_or_else(invalid)?.value;
             if !progress.keys.contains(&key)
                 || selected.as_ref().is_some_and(|id| !progress.keys.contains(id))
             {
@@ -354,7 +345,7 @@ pub async fn mark(
             }
             progress.selected.clone_from(&selected);
             let mut writes = WriteSet::new();
-            writes.put_if(&JIRA_PROGRESS, &view, record.version, &progress)?;
+            writes.put(&JIRA_PROGRESS, &view, &progress)?;
             Ok((writes, ()))
         })
     })

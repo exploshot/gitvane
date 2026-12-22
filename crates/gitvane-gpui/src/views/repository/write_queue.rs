@@ -7,7 +7,7 @@ use super::operations::push_failure;
 use crate::messages::MessageCentre;
 use crate::runtime::RuntimeFuture;
 
-pub(super) struct WriteQueue<T> {
+pub(in crate::views) struct WriteQueue<T> {
     running: bool,
     pending: Option<T>,
 }
@@ -19,7 +19,7 @@ impl<T> Default for WriteQueue<T> {
 }
 
 impl<T: 'static> WriteQueue<T> {
-    pub(super) fn spawn<V: 'static>(
+    pub(in crate::views) fn spawn<V: 'static>(
         queue: &Rc<RefCell<Self>>,
         mut write: T,
         failure: &'static str,

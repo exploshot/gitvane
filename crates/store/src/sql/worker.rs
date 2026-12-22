@@ -47,7 +47,7 @@ use crate::sql::open::{
     durable_engine_path, sidecar_path,
 };
 use crate::sql::presets::PresetSeedOutcome;
-use crate::sql::profile_changes::ProfileChangeWatcher;
+use crate::sql::profile_changes::{ProfileChangeFeed, ProfileChangeWatcher};
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
 use crate::sql::pull_request_cache::{
     self, ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
@@ -208,7 +208,7 @@ pub struct SqlStore {
     bus_enabled: bool,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
     bus_receipt_changes: watch::Sender<u64>,
-    profile_changes: ProfileChangeWatcher,
+    pub(crate) profile_changes: ProfileChangeWatcher,
     multiplan_changes: Arc<tokio::sync::Notify>,
     run_state_observers: Mutex<Vec<RunStateObserver>>,
     issue_cache: OnceLock<Arc<StoreHandle>>,
@@ -1224,12 +1224,20 @@ impl GuiBusStore {
         human_id: String,
         thread_id: String,
         sender_ids: Vec<String>,
+        before_seq: Option<i64>,
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
         let durable = self.store.durable_handle();
         self.store
             .with_writer_state(move |_| {
-                bus::gui_run_conversation_page(&durable, &human_id, &thread_id, &sender_ids, limit)
+                bus::gui_run_conversation_page(
+                    &durable,
+                    &human_id,
+                    &thread_id,
+                    &sender_ids,
+                    before_seq,
+                    limit,
+                )
             })
             .await
     }
@@ -1392,6 +1400,10 @@ impl SqlStore {
 
     pub fn pull_request_inbox_lock(&self) -> crate::PullRequestInboxLock {
         crate::PullRequestInboxLock::new(self.path.clone())
+    }
+
+    pub fn profile_change_feed(self: &Arc<Self>) -> ProfileChangeFeed {
+        ProfileChangeFeed::open(Arc::clone(self))
     }
 
     pub fn profile_changes(&self) -> watch::Receiver<u64> {
@@ -3062,20 +3074,14 @@ impl SqlStore {
         .await
     }
 
-    pub async fn pull_request_inbox_scope_state(
+    pub async fn pull_request_inbox_scope_states(
         &self,
-        provider_account_id: RecordId,
-        bucket: PullRequestInboxBucket,
+        provider_account_ids: Vec<RecordId>,
         scope: PrInboxStateScope,
-    ) -> Result<Option<PullRequestInboxState>> {
+    ) -> Result<Vec<PullRequestInboxState>> {
         let durable = self.durable_handle();
         self.read(move || {
-            pull_request_inbox::find_state(
-                &durable.snapshot()?,
-                &provider_account_id,
-                bucket,
-                scope,
-            )
+            pull_request_inbox::scope_states(&durable.snapshot()?, &provider_account_ids, scope)
         })
         .await
     }

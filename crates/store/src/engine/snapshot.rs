@@ -1,21 +1,47 @@
+use std::sync::Mutex;
+
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableDatabase};
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 
 use super::{
     keyspace::{Keyspace, Record, RecordKey, RecordVersion},
-    table::{ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, stored_version, typed_record},
+    read_set::{RangeRead, ReadExtent, ReadSet},
+    table::{ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, stored_version},
 };
 use crate::error::store_err;
 
 pub struct Snapshot {
     transaction: ReadTransaction,
+    reads: Mutex<Vec<RangeRead>>,
 }
 
 impl Snapshot {
     pub(super) fn begin(database: &Database) -> Result<Self, Error> {
         let transaction = database.begin_read().map_err(store_err("begin_read", ENGINE_SUBJECT))?;
-        Ok(Self { transaction })
+        Ok(Self { transaction, reads: Mutex::default() })
+    }
+
+    fn observe<V>(
+        &self,
+        keyspace: &Keyspace<V>,
+        start: Vec<u8>,
+        extent: ReadExtent,
+        records: usize,
+    ) -> Result<(), Error> {
+        self.reads.lock().map_err(store_err("observe", keyspace.name()))?.push(RangeRead {
+            keyspace: keyspace.name(),
+            start,
+            extent,
+            records,
+        });
+        Ok(())
+    }
+
+    pub(super) fn into_reads(self) -> Result<ReadSet, Error> {
+        let baseline = self.commit_counter()?;
+        let reads = self.reads.into_inner().map_err(store_err("observe", ENGINE_SUBJECT))?;
+        Ok(ReadSet { baseline, reads })
     }
 
     pub(super) fn records(&self) -> Result<ReadOnlyTable<&'static [u8], &'static [u8]>, Error> {
@@ -27,7 +53,7 @@ impl Snapshot {
         keyspace: &Keyspace<V>,
         key: &RecordKey,
     ) -> Result<Option<Record<V>>, Error> {
-        typed_record(&self.records()?, keyspace, key)
+        self.get_projected(keyspace, key)
     }
 
     pub fn get_projected<V, P: DeserializeOwned>(
@@ -35,11 +61,12 @@ impl Snapshot {
         keyspace: &Keyspace<V>,
         key: &RecordKey,
     ) -> Result<Option<Record<P>>, Error> {
-        self.records()?
-            .get(keyspace.physical_key(key).as_slice())
-            .map_err(store_err("get", keyspace.name()))?
-            .map(|stored| keyspace.decode_projection(stored.value()))
-            .transpose()
+        let physical_key = keyspace.physical_key(key);
+        let records = self.records()?;
+        let stored =
+            records.get(physical_key.as_slice()).map_err(store_err("get", keyspace.name()))?;
+        self.observe(keyspace, physical_key, ReadExtent::Record, usize::from(stored.is_some()))?;
+        stored.map(|stored| keyspace.decode_projection(stored.value())).transpose()
     }
 
     pub fn version<V>(
@@ -47,7 +74,11 @@ impl Snapshot {
         keyspace: &Keyspace<V>,
         key: &RecordKey,
     ) -> Result<RecordVersion, Error> {
-        stored_version(&self.records()?, &keyspace.physical_key(key))
+        let physical_key = keyspace.physical_key(key);
+        let version = stored_version(&self.records()?, &physical_key)?;
+        let present = version != RecordVersion::ABSENT;
+        self.observe(keyspace, physical_key, ReadExtent::Record, usize::from(present))?;
+        Ok(version)
     }
 
     fn walk_prefix<V>(
@@ -58,6 +89,7 @@ impl Snapshot {
         mut visit: impl FnMut(&[u8], &[u8]) -> Result<bool, Error>,
     ) -> Result<(), Error> {
         let start = keyspace.physical_key(from);
+        let mut records = 0;
         for entry in self
             .records()?
             .range(start.as_slice()..)
@@ -66,14 +98,19 @@ impl Snapshot {
             let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
             match key.value().strip_prefix(keyspace.prefix().bytes) {
                 Some(record_key) if record_key.starts_with(prefix.as_bytes()) => {
-                    if !visit(record_key, value.value())? {
-                        break;
+                    records += 1;
+                    let visited = visit(record_key, value.value());
+                    if !matches!(visited, Ok(true)) {
+                        let last = ReadExtent::Through(key.value().to_vec());
+                        self.observe(keyspace, start.clone(), last, records)?;
+                        return visited.map(drop);
                     }
                 }
                 Some(_) | None => break,
             }
         }
-        Ok(())
+        let whole = ReadExtent::Prefix(keyspace.physical_key(prefix));
+        self.observe(keyspace, start, whole, records)
     }
 
     pub fn scan_prefix<V: DeserializeOwned>(

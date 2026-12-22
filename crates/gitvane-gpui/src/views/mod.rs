@@ -37,7 +37,7 @@ pub use pull_request_commands::{
     spawn_reviewer_search,
 };
 pub use pull_requests::{
-    AccountsRestored, AccountsSettingsRequested, LocalPullRequestRequested,
+    AccountsRestored, AccountsSettingsRequested, IssueRequested, LocalPullRequestRequested,
     MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, PullRequestPanel,
     RepositoryActionRequested, ReviewRequested,
 };

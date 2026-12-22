@@ -1,6 +1,7 @@
 use std::{
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SendError, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -28,19 +29,47 @@ pub(super) struct QueuedWrite {
     pub(super) set: WriteSet,
     pub(super) completion: Completion,
     pub(super) enqueued: Instant,
+    pub(super) claim: WriteClaim,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct WriteClaim(Arc<AtomicBool>);
+
+impl WriteClaim {
+    fn take(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
 }
 
 pub struct PendingCommit {
     completion: Receiver<Result<RecordVersion, Error>>,
+    claim: WriteClaim,
 }
 
 impl PendingCommit {
-    pub(super) fn new(completion: Receiver<Result<RecordVersion, Error>>) -> Self {
-        Self { completion }
+    pub(super) fn new(
+        completion: Receiver<Result<RecordVersion, Error>>,
+        claim: WriteClaim,
+    ) -> Self {
+        Self { completion, claim }
     }
 
     pub fn wait(self) -> Result<RecordVersion, Error> {
         self.completion.recv().map_err(store_err("await_commit", ENGINE_SUBJECT))?
+    }
+
+    pub fn wait_within(self, limit: Duration) -> Result<RecordVersion, Error> {
+        match self.completion.recv_timeout(limit) {
+            Ok(outcome) => outcome,
+            Err(RecvTimeoutError::Timeout) if self.claim.take() => Err(Error::StoreBusy {
+                operation: "await_commit",
+                table: ENGINE_SUBJECT.to_owned(),
+            }),
+            Err(RecvTimeoutError::Timeout) => self.wait(),
+            Err(error @ RecvTimeoutError::Disconnected) => {
+                Err(store_err("await_commit", ENGINE_SUBJECT)(error))
+            }
+        }
     }
 }
 
@@ -82,9 +111,9 @@ fn run(
     let mut peer_outcome = peers.map_or(Ok(()), |enrollment| enrollment.announced.clone());
     let mut publish_outcome = Ok(());
     while let Ok(first) = inbox.recv() {
-        let batch = collect_batch(first, inbox, limits);
+        let mut batch = collect_batch(first, inbox, limits);
         batch.iter().for_each(|_| metrics.dequeued());
-        let outcome = apply_batch(database, &batch, metrics);
+        let outcome = apply_batch(database, &mut batch, metrics);
         publish_outcome = publish_outcome.and(deliver(batch, outcome, published, metrics));
         if let Some(peers) = peers.filter(|_| metrics.publish_due()) {
             peer_outcome = peer_outcome.and(peers.directory.publish(&metrics.snapshot()));
@@ -130,20 +159,26 @@ pub(super) fn begin_immediate(database: &Database) -> Result<WriteTransaction, E
 
 fn apply_batch(
     database: &Database,
-    batch: &[QueuedWrite],
+    batch: &mut Vec<QueuedWrite>,
     metrics: &EngineMetrics,
 ) -> Result<BatchOutcome, Error> {
     let lock_requested = Instant::now();
     let transaction = begin_immediate(database)?;
     metrics.lock_waited(lock_requested.elapsed());
+    batch.retain(|write| write.claim.take());
     let outcome = {
         let mut table = transaction
             .open_table(ENGINE_RECORDS)
             .map_err(store_err("open_table", ENGINE_SUBJECT))?;
-        let sequence = commit_counter(&table)?.successor()?;
+        let mut latest = commit_counter(&table)?;
+        let sequence = latest.successor()?;
         let outcomes = batch
             .iter()
-            .map(|write| write.set.apply(&mut table, sequence))
+            .map(|write| {
+                let applied = write.set.apply(&mut table, latest, sequence);
+                latest = sequence;
+                applied
+            })
             .collect::<Result<Vec<_>, Error>>()?;
         write_commit_counter(&mut table, sequence)?;
         (sequence, outcomes)
@@ -186,3 +221,7 @@ fn complete(completion: &Completion, result: Result<RecordVersion, Error>) {
         Err(SendError(_abandoned_by_caller)) => {}
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/committer.rs"]
+mod tests;

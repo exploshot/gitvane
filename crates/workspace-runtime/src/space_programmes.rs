@@ -19,7 +19,7 @@ use store::{
 use team_docs::{
     DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PlanFacts, Programme,
     ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan, ProgrammeStatement,
-    ProgrammeStep, ReportedPlan, SpaceId, SpaceIdentity, StateOutcome,
+    ProgrammeStep, ReportedPlan, SpaceId, SpaceIdentity, SpaceKeys, StateOutcome,
 };
 use url::Url;
 
@@ -347,6 +347,7 @@ fn change_request_url(
     let kind = match account.provider_kind {
         StoredProviderKind::GitHub => ProviderKind::GitHub,
         StoredProviderKind::GitLab => ProviderKind::GitLab,
+        StoredProviderKind::Forgejo => ProviderKind::Forgejo,
     };
     let unreadable = || team_docs::rejected(TeamDocumentRejection::Encode);
     let mut url = Url::parse(&account.origin).map_err(|_| unreadable())?;
@@ -496,17 +497,7 @@ fn read_programmes(
         let space = SpaceId::from_bytes(space);
         let linked = linked_roots(store::list_space_links(store)?, space);
         let roots: BTreeSet<String> = linked.into_values().collect();
-        let mut documents = Vec::new();
-        for document in store::list_space_documents(store, space.as_bytes())? {
-            let identity = document_identity(&document)?;
-            let Some(id) = identity.programme_in(space) else {
-                continue;
-            };
-            let asked = wanted.is_none_or(|wanted| wanted == id || wanted == shared_id(&document));
-            if roots.contains(identity.root()) && asked {
-                documents.push((id.to_owned(), document));
-            }
-        }
+        let documents = programme_documents(store, space, &roots, wanted)?;
         if documents.is_empty() {
             continue;
         }
@@ -536,6 +527,116 @@ fn read_programmes(
         }
     }
     Ok(read)
+}
+
+fn programme_documents(
+    store: &SqlStore,
+    space: SpaceId,
+    roots: &BTreeSet<String>,
+    wanted: Option<&str>,
+) -> Result<Vec<(String, StoredSpaceDocument)>> {
+    let mut documents = Vec::new();
+    for document in store::list_space_documents(store, space.as_bytes())? {
+        let identity = document_identity(&document)?;
+        let Some(id) = identity.programme_in(space) else {
+            continue;
+        };
+        let asked = wanted.is_none_or(|wanted| wanted == id || wanted == shared_id(&document));
+        if roots.contains(identity.root()) && asked {
+            documents.push((id.to_owned(), document));
+        }
+    }
+    Ok(documents)
+}
+
+pub(crate) struct ProgrammeChannel {
+    pub(crate) keys: Arc<SpaceKeys>,
+    pub(crate) document: String,
+    pub(crate) plans: BTreeMap<String, String>,
+    roots: BTreeMap<String, String>,
+}
+
+pub(crate) async fn programme_channels(
+    store: &Arc<SqlStore>,
+    identity: Arc<SpaceIdentity>,
+    shown: String,
+) -> Result<Vec<ProgrammeChannel>> {
+    let reading = Arc::clone(store);
+    let (mut channels, held) = run_blocking(OPERATION, move || {
+        let shared = is_shared_programme(&shown);
+        let held = if shared { None } else { store::load_multiplan(&reading, &shown)? };
+        Ok((read_channels(&reading, &identity, &shown)?, held))
+    })
+    .await?;
+    let Some(held) = held else {
+        return Ok(channels);
+    };
+    for channel in &mut channels {
+        let linked = linked_repositories(store, &held, &channel.roots).await?.roots;
+        for pr in &held.prs {
+            if let Some(root) = linked.get(&pr.repository_id) {
+                let plan = plan_id(root, &pr.source);
+                channel.plans.remove(&plan);
+                channel.plans.insert(pr.id.clone(), plan);
+            }
+        }
+    }
+    Ok(channels)
+}
+
+fn shown_links(store: &SqlStore, shown: &str) -> Result<SpaceLinks> {
+    if is_shared_programme(shown) {
+        store::list_space_links(store)
+    } else {
+        store::list_programme_links(store)
+    }
+}
+
+pub(crate) fn is_in_a_space(store: &SqlStore, shown: &str) -> Result<bool> {
+    let links = shown_links(store, shown)?;
+    for (space, _) in store::list_spaces(store)? {
+        let space = SpaceId::from_bytes(space);
+        let roots = linked_roots(links.clone(), space).into_values().collect();
+        if !programme_documents(store, space, &roots, Some(shown))?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn read_channels(
+    store: &Arc<SqlStore>,
+    identity: &Arc<SpaceIdentity>,
+    shown: &str,
+) -> Result<Vec<ProgrammeChannel>> {
+    let links = shown_links(store, shown)?;
+    let mut channels = Vec::new();
+    for (space, _) in store::list_spaces(store)? {
+        let space = SpaceId::from_bytes(space);
+        let roots = linked_roots(links.clone(), space);
+        let shared_roots = roots.values().cloned().collect();
+        let documents = programme_documents(store, space, &shared_roots, Some(shown))?;
+        if documents.is_empty() {
+            continue;
+        }
+        let Some(keys) = admitted_keys(store, Arc::clone(identity), space)? else {
+            continue;
+        };
+        let keys = Arc::new(keys);
+        let members: BTreeSet<String> =
+            keys.status().devices.into_iter().map(|device| device.device_id).collect();
+        for (_, document) in documents {
+            let programme = stored_programme(store, &document.name)?.programme(&members)?;
+            let plans = programme.into_iter().flat_map(|programme| programme.plans);
+            channels.push(ProgrammeChannel {
+                keys: Arc::clone(&keys),
+                document: document.name,
+                plans: plans.map(|held| (held.plan.id.clone(), held.plan.id)).collect(),
+                roots: roots.clone(),
+            });
+        }
+    }
+    Ok(channels)
 }
 
 fn shared_id(document: &StoredSpaceDocument) -> String {
@@ -627,15 +728,20 @@ fn device_labels(
     key: &DeviceKey,
     space: SpaceId,
 ) -> Result<BTreeMap<String, String>> {
-    let identity = Arc::new(SpaceIdentity::of_device(key)?);
-    let open = match OpenSpace::load(Arc::clone(store), identity, space) {
-        Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted }) => {
-            return Ok(BTreeMap::new());
-        }
-        open => open?,
-    };
-    let devices = open.keys.status().devices;
-    Ok(devices.into_iter().map(|device| (device.device_id, device.label)).collect())
+    let keys = admitted_keys(store, Arc::new(SpaceIdentity::of_device(key)?), space)?;
+    let devices = keys.into_iter().flat_map(|keys| keys.status().devices);
+    Ok(devices.map(|device| (device.device_id, device.label)).collect())
+}
+
+fn admitted_keys(
+    store: &Arc<SqlStore>,
+    identity: Arc<SpaceIdentity>,
+    space: SpaceId,
+) -> Result<Option<SpaceKeys>> {
+    match OpenSpace::load(Arc::clone(store), identity, space) {
+        Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted }) => Ok(None),
+        open => open.map(|open| Some(open.keys)),
+    }
 }
 
 fn shared_programme(read: ReadProgramme) -> SharedProgramme {

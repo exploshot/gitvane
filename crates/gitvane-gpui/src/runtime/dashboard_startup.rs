@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::dashboard_source::RemoteSessionsProvider;
@@ -20,6 +21,7 @@ pub fn open_dashboard_session(
         Err(error) => (None, Some(error)),
     };
     let session =
-        DashboardSession::open_with_cache(store, profile, reopener, sessions, cache, engine)?;
+        DashboardSession::open_with_cache(store, profile, reopener, sessions, cache, engine)?
+            .with_code_index(Arc::new(CodeIndexService::new(data_dir.to_path_buf())));
     Ok((session, failure))
 }

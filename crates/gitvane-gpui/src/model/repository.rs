@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use git_engine::OpenSequence;
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
@@ -17,8 +18,8 @@ use crate::jobs::{is_endpoint_unsupported, is_scheduler_shutdown, is_superseded}
 use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
-    ManagementAction, ManagementModel, OperationsModel, RefView, SavedRow, TooltipCard,
-    ViewChipView, WorktreeReadout, describe_worktree, worktree_tooltip,
+    ManagementAction, ManagementModel, OperationAction, OperationsModel, RefView, SavedRow,
+    TooltipCard, ViewChipView, WorktreeReadout, describe_worktree, worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -280,6 +281,7 @@ pub struct RepositoryData {
     pub rebasing: bool,
     pub cherry_picking: bool,
     pub reverting: bool,
+    pub open_sequence: Option<OpenSequence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -420,6 +422,20 @@ impl RepositoryData {
 
     pub fn operation(&self) -> Option<OperationKind> {
         OperationKind::from_flags(self.rebasing, self.cherry_picking, self.reverting, self.merging)
+    }
+
+    pub fn offers(&self, action: OperationAction) -> bool {
+        let sequence = self.open_sequence;
+        match action {
+            OperationAction::Forget => sequence.is_some(),
+            OperationAction::Skip => self.rebasing || (self.cherry_picking && sequence.is_none()),
+            OperationAction::Abort => sequence != Some(OpenSequence::StartMissing),
+            _ => true,
+        }
+    }
+
+    pub fn abort_discards(&self) -> bool {
+        self.open_sequence == Some(OpenSequence::AbortDiscards)
     }
 
     pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {

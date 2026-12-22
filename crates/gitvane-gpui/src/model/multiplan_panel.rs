@@ -156,7 +156,7 @@ fn links(snapshot: &MultiplanSnapshot, pr: &MultiplanPr, upstream: bool) -> Vec<
         .collect()
 }
 
-fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
+pub(super) fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
     let open = || RepositoryAction::Open(pr.repository.local_path.clone());
     let (label, action) = match &pr.repository_state {
         MultiplanRepositoryState::Available => return None,

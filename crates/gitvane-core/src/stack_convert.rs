@@ -25,6 +25,7 @@ pub fn provider_kind_to_stored(kind: ProviderKind) -> store::StoredProviderKind 
     match kind {
         ProviderKind::GitHub => store::StoredProviderKind::GitHub,
         ProviderKind::GitLab => store::StoredProviderKind::GitLab,
+        ProviderKind::Forgejo => store::StoredProviderKind::Forgejo,
     }
 }
 
@@ -32,6 +33,7 @@ pub fn stored_provider_kind_to_dto(kind: store::StoredProviderKind) -> ProviderK
     match kind {
         store::StoredProviderKind::GitHub => ProviderKind::GitHub,
         store::StoredProviderKind::GitLab => ProviderKind::GitLab,
+        store::StoredProviderKind::Forgejo => ProviderKind::Forgejo,
     }
 }
 

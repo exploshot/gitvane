@@ -111,6 +111,7 @@ impl AgentsView {
             )
             .failing(on_failed),
             JobTracking {
+                routine: false,
                 canceller: Some(canceller),
                 classify: StartedRun::outcome,
                 residual: StartedRun::cancel_notice,

@@ -12,7 +12,7 @@ pub const MAX_REPOSITORY_IDENTITY_BYTES: usize = 4096;
 pub const MAX_TOOL_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_TOOL_CALL_ELAPSED_MS: u64 = 86_400_000;
 pub const TOOL_DIGEST_HEX_BYTES: usize = 64;
-pub const MAX_ROLE_TOOLS: usize = 6;
+pub const MAX_ROLE_TOOLS: usize = 7;
 pub const MAX_TOOL_PATH_BYTES: usize = 4096;
 pub const MAX_TOOL_TEXT_BYTES: usize = 4096;
 pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_BYTES;
@@ -44,6 +44,13 @@ const JSON_ESCAPE_HEX_DIGITS: usize = 4;
 const HEX_ESCAPE_DIGITS: usize = 2;
 const JSON_UNICODE_ESCAPE_BYTES: usize = r"\u0000".len();
 const HEX_ESCAPE_BYTES: usize = r"\x00".len();
+const LONG_ESCAPE_DIGITS: usize = 8;
+const LONG_ESCAPE_BYTES: usize = r"\U00000000".len();
+const BRACED_ESCAPE_MAX_DIGITS: usize = 6;
+const BRACED_ESCAPE_PREFIX: &str = r"\u{";
+const OCTAL_ESCAPE_DIGITS: usize = 3;
+const OCTAL_ESCAPE_BYTES: usize = r"\000".len();
+const OCTAL_ESCAPE_RADIX: u32 = 8;
 const ESCAPE_PREFIX_BYTES: usize = 2;
 const JSON_ESCAPE_RADIX: u32 = 16;
 const UTF16_HIGH_SURROGATE_START: u32 = 0xd800;
@@ -245,14 +252,20 @@ fn de_elapsed<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result
 
 fn role_tools(role: AgentRole) -> &'static [GitVaneTool] {
     use GitVaneTool::{
-        BlobRead, CodeGrep, CodeTree, CommitDiff, CommitProposal, ConflictProposal,
+        BlobRead, CodeGrep, CodeSearch, CodeTree, CommitDiff, CommitProposal, ConflictProposal,
         RepositoryStatus, ReviewSuggestionDraft, TeamDocumentEdge,
     };
     match role {
         AgentRole::Author => &[RepositoryStatus, CommitDiff, CommitProposal, TeamDocumentEdge],
-        AgentRole::Reviewer => {
-            &[RepositoryStatus, CommitDiff, ReviewSuggestionDraft, CodeGrep, CodeTree, BlobRead]
-        }
+        AgentRole::Reviewer => &[
+            RepositoryStatus,
+            CommitDiff,
+            ReviewSuggestionDraft,
+            CodeGrep,
+            CodeTree,
+            BlobRead,
+            CodeSearch,
+        ],
         AgentRole::Conflict => &[RepositoryStatus, CommitDiff, ConflictProposal],
     }
 }
@@ -292,7 +305,7 @@ fn de_tools<'de, D: Deserializer<'de>>(
 
 impl GitVaneTool {
     pub const fn is_retrieval(self) -> bool {
-        matches!(self, Self::CodeGrep | Self::CodeTree | Self::BlobRead)
+        matches!(self, Self::CodeGrep | Self::CodeTree | Self::BlobRead | Self::CodeSearch)
     }
 }
 
@@ -479,10 +492,21 @@ fn credential_text_cut(line: &str) -> Option<usize> {
     }
 }
 
+fn escape_value(digits: &str, radix: u32) -> Option<u32> {
+    digits.chars().try_fold(0, |value, digit| Some(value * radix + digit.to_digit(radix)?))
+}
+
 fn hex_value(digits: &str) -> Option<u32> {
-    digits.chars().try_fold(0, |value, digit| {
-        Some(value * JSON_ESCAPE_RADIX + digit.to_digit(JSON_ESCAPE_RADIX)?)
-    })
+    escape_value(digits, JSON_ESCAPE_RADIX)
+}
+
+fn braced_escape(text: &str) -> Option<(char, usize)> {
+    let (digits, _) = text.strip_prefix(BRACED_ESCAPE_PREFIX)?.split_once('}')?;
+    if digits.is_empty() || digits.len() > BRACED_ESCAPE_MAX_DIGITS {
+        return None;
+    }
+    let consumed = BRACED_ESCAPE_PREFIX.len() + digits.len() + '}'.len_utf8();
+    char::from_u32(hex_value(digits)?).map(|character| (character, consumed))
 }
 
 fn json_text_code_unit(text: &str) -> Option<u32> {
@@ -502,6 +526,16 @@ fn json_text_escape(text: &str) -> Option<(char, usize)> {
             let value = hex_value(text.get(ESCAPE_PREFIX_BYTES..)?.get(..HEX_ESCAPE_DIGITS)?)?;
             return char::from_u32(value).map(|character| (character, HEX_ESCAPE_BYTES));
         }
+        'U' => {
+            let value = hex_value(text.get(ESCAPE_PREFIX_BYTES..)?.get(..LONG_ESCAPE_DIGITS)?)?;
+            return char::from_u32(value).map(|character| (character, LONG_ESCAPE_BYTES));
+        }
+        '0'..='7' => {
+            let digits = text.get('\\'.len_utf8()..)?.get(..OCTAL_ESCAPE_DIGITS)?;
+            let value = escape_value(digits, OCTAL_ESCAPE_RADIX)?;
+            return char::from_u32(value).map(|character| (character, OCTAL_ESCAPE_BYTES));
+        }
+        'u' if text.starts_with(BRACED_ESCAPE_PREFIX) => return braced_escape(text),
         'u' => {
             let first = json_text_code_unit(text)?;
             let (scalar, consumed) =
@@ -790,10 +824,11 @@ pub enum GitVaneTool {
     CodeGrep,
     CodeTree,
     BlobRead,
+    CodeSearch,
 }
 
 impl GitVaneTool {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::RepositoryStatus,
         Self::CommitDiff,
         Self::ReviewSuggestionDraft,
@@ -803,6 +838,7 @@ impl GitVaneTool {
         Self::CodeGrep,
         Self::CodeTree,
         Self::BlobRead,
+        Self::CodeSearch,
     ];
 
     pub const fn wire_name(self) -> &'static str {
@@ -816,6 +852,7 @@ impl GitVaneTool {
             Self::CodeGrep => "code_grep",
             Self::CodeTree => "code_tree",
             Self::BlobRead => "blob_read",
+            Self::CodeSearch => "code_search",
         }
     }
 
@@ -830,6 +867,7 @@ impl GitVaneTool {
             "code_grep" => Some(Self::CodeGrep),
             "code_tree" => Some(Self::CodeTree),
             "blob_read" => Some(Self::BlobRead),
+            "code_search" => Some(Self::CodeSearch),
             _ => None,
         }
     }
@@ -1525,6 +1563,12 @@ pub struct BlobReadRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeSearchRequest {
+    pub query: ToolText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolCallInput {
     RepositoryStatus(RepositoryStatusRequest),
@@ -1536,6 +1580,7 @@ pub enum ToolCallInput {
     CodeGrep(CodeGrepRequest),
     CodeTree(CodeTreeRequest),
     BlobRead(BlobReadRequest),
+    CodeSearch(CodeSearchRequest),
 }
 
 impl ToolCallInput {
@@ -1550,6 +1595,7 @@ impl ToolCallInput {
             Self::CodeGrep(_) => GitVaneTool::CodeGrep,
             Self::CodeTree(_) => GitVaneTool::CodeTree,
             Self::BlobRead(_) => GitVaneTool::BlobRead,
+            Self::CodeSearch(_) => GitVaneTool::CodeSearch,
         }
     }
 }
@@ -1599,6 +1645,11 @@ pub enum ToolResult {
     },
     BlobRead {
         excerpt: RetrievalExcerpt,
+    },
+    CodeSearch {
+        excerpts: Vec<RetrievalExcerpt>,
+        truncated: bool,
+        complete: bool,
     },
     Rejected {
         reason: ToolText,

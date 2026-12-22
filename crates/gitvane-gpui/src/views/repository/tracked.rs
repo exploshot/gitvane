@@ -4,7 +4,10 @@ use shared_errors::Result;
 use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
-use crate::jobs::{JobOutcome, discard, is_cancelled, run_started, settle, tracked_view};
+use crate::jobs::{
+    JobOutcome, JobTracking, discard, is_cancelled, run_started, settle, spawn_tracked_with,
+    tracked_view,
+};
 use crate::model::ExploreKind;
 use crate::runtime::ReadStart;
 
@@ -37,6 +40,17 @@ pub(super) enum LoadKind {
 tracked_view!(RepositoryView);
 
 impl RepositoryView {
+    pub(super) fn spawn_loading<T: 'static>(
+        &self,
+        label: &'static str,
+        work: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        spawn_tracked_with(jobs, messages, Some(label), JobTracking::routine(), work, cx, apply);
+    }
+
     pub(super) fn spawn_single_flight<T: 'static>(
         &mut self,
         kind: LoadKind,

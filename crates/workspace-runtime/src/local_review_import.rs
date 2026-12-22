@@ -1,5 +1,7 @@
 use shared_errors::{Error, LocalReviewRefusal, Result};
-use shared_types::{LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread};
+use shared_types::{
+    LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewProjectionFailure, LocalReviewThread,
+};
 use store::SqlStore;
 use team_docs::{
     CommentMeta, ReviewThread, ReviewThreadComment, ReviewThreadDocument, ThreadAnchor, Threads,
@@ -10,6 +12,7 @@ use crate::local_review_quality::thread;
 
 const IMPORTED_HUMAN_AUTHOR: &str = "human";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
+const MIGRATION_OPERATION: &str = "migrate_local_pull_request_manifest";
 const REVIEW_MISSING: &str = "local pull request was not found";
 
 pub(crate) struct ImportedThreads {
@@ -107,6 +110,14 @@ pub(crate) fn migrated_revision_oid(
                 reason: format!("local pull request migration refused: {refusal:?}"),
             })
         }
+    }
+}
+
+pub(crate) fn migration_failure(error: &Error) -> LocalReviewProjectionFailure {
+    LocalReviewProjectionFailure {
+        operation: MIGRATION_OPERATION.to_owned(),
+        table: REVIEW_REF_TABLE.to_owned(),
+        detail: error.to_string(),
     }
 }
 

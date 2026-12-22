@@ -6,6 +6,7 @@ use providers::team_document_iroh::{TEAM_RELAY_URL_ENV, TeamDocumentEndpoint};
 use shared_errors::{Error, Result};
 use team_docs::DeviceKey;
 use workspace_runtime::presence::PresenceHost;
+use workspace_runtime::space_presence::SpacePresence;
 use workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT;
 
 const RELAY_URL_NOT_UNICODE: &str = "team document relay url variable is not valid UTF-8";
@@ -24,6 +25,7 @@ pub fn skipped_entry_text(entry: &git_engine::SkippedTeamDocumentRef) -> String 
 pub async fn bind_team_endpoint(
     key: &DeviceKey,
     trusted: impl Fn() -> Result<Vec<String>> + Send + Sync + 'static,
+    room: Option<Arc<SpacePresence>>,
 ) -> Result<(TeamDocumentEndpoint, Arc<PresenceHost>)> {
     let relay = match std::env::var(TEAM_RELAY_URL_ENV) {
         Ok(url) => Some(url),
@@ -33,7 +35,7 @@ pub async fn bind_team_endpoint(
         }
     };
     let endpoint = TeamDocumentEndpoint::bind(key, relay.as_deref()).await?;
-    let presence = Arc::new(PresenceHost::new(key.device_id(), trusted));
+    let presence = Arc::new(PresenceHost::new(key.device_id(), trusted).with_room(room));
     Ok((endpoint, presence))
 }
 

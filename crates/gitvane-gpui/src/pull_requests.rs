@@ -87,9 +87,7 @@ use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
     ShownAnalysis,
 };
-use crate::runtime::{
-    PresenceTick, RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on,
-};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
@@ -298,8 +296,8 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { load_stored_viewer_teams(&environment).await })
     }
 
-    pub fn presence_tick(&self, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
-        self.team_documents.tick(programme)
+    pub fn team_documents(&self) -> &Arc<TeamDocumentRuntime> {
+        &self.team_documents
     }
 
     pub fn sync_wake(&self) -> Arc<Notify> {
@@ -382,6 +380,19 @@ impl PullRequestRuntime {
     pub fn undefer(&self, key: String) -> RuntimeFuture<()> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { undefer_pull_request(environment.store(), &key).await })
+    }
+
+    pub fn pane_widths(&self) -> RuntimeFuture<Option<store::SavedPaneWidths>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { store::get_pull_request_panes(environment.store()) })
+    }
+
+    pub fn save_pane_widths(&self, widths: store::SavedPaneWidths) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(
+            &self.handle,
+            async move { store::put_pull_request_panes(environment.store(), &widths) },
+        )
     }
 
     pub fn saved(&self) -> RuntimeFuture<SavedSnapshot> {

@@ -2178,7 +2178,7 @@ pub(crate) fn force_push_ref_under_lease(
             session.error(OP_PUSH, err).with_dispatch_phase(DispatchPhase::PostSend)
         })?;
     }
-    session.release().map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
+    session.authenticated().map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
     let rejected = bounded_push_rejections(rejections.take());
     if rejected.is_empty() {
         return Ok(AdvertisedPush::Applied);

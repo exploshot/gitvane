@@ -113,6 +113,7 @@ pub use presets::{
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
+pub use profile_changes::ProfileChangeFeed;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
     find_provider_account_team_refresh, team_organizations,
@@ -136,8 +137,8 @@ pub use pull_request_sync::{
 };
 pub use recent_repositories::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
-    list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
-    set_pinned_repository,
+    list_pinned_repositories, list_recent_repositories, record_recent_repository,
+    remove_recent_repository, replace_recent_repositories, set_pinned_repository,
 };
 pub use records::{
     DraftCommentRecord, LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES,

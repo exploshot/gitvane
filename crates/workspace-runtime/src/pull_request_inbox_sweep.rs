@@ -41,6 +41,7 @@ pub async fn acquire_account_inbox_lock(
 pub struct InboxPage<C> {
     pub observations: Vec<PullRequestInboxObservation>,
     pub next: Option<C>,
+    pub row_failure: Option<PullRequestSyncFailure>,
 }
 
 pub type InboxFetchFuture<'a, C> =
@@ -180,6 +181,7 @@ async fn walk_bucket<S: InboxPageSource>(
     changed_remote_ids: &mut Vec<String>,
 ) -> Result<PullRequestInboxSweepOutcome, Error> {
     let mut cursor = source.first_cursor(bucket, sweep.scope);
+    let mut row_failure = None;
     for _ in 0..page_bound(sweep.scope) {
         let fetched = match source.fetch_page(bucket, cursor).await {
             Ok(fetched) => fetched,
@@ -203,15 +205,28 @@ async fn walk_bucket<S: InboxPageSource>(
             store.apply_pull_request_inbox_page(sweep.clone(), page.observations, now()?).await?;
         *applied += outcome.applied;
         changed_remote_ids.extend(outcome.changed_remote_ids);
+        row_failure = row_failure.or(page.row_failure);
+        if let Some(
+            failure @ (PullRequestSyncFailure::Offline
+            | PullRequestSyncFailure::Authentication
+            | PullRequestSyncFailure::RateLimited { .. }),
+        ) = &row_failure
+        {
+            return Ok(PullRequestInboxSweepOutcome::Failed(failure.clone()));
+        }
         let Some(next) = page.next else {
-            return Ok(PullRequestInboxSweepOutcome::Complete);
+            return Ok(row_failure.map_or(
+                PullRequestInboxSweepOutcome::Complete,
+                PullRequestInboxSweepOutcome::Failed,
+            ));
         };
         if let Err(error) = source.verify_next(&next, bucket, sweep.scope) {
             return Ok(PullRequestInboxSweepOutcome::Failed(source.classify_failure(&error)));
         }
         cursor = next;
     }
-    Ok(PullRequestInboxSweepOutcome::Truncated)
+    Ok(row_failure
+        .map_or(PullRequestInboxSweepOutcome::Truncated, PullRequestInboxSweepOutcome::Failed))
 }
 
 fn page_bound(scope: PrInboxStateScope) -> u32 {
@@ -259,9 +274,10 @@ async fn scope_sweep_due(
     if scope == PrInboxStateScope::Open {
         return Ok(true);
     }
-    let state = store.pull_request_inbox_scope_state(account.clone(), bucket.into(), scope).await?;
+    let states = store.pull_request_inbox_scope_states(vec![account.clone()], scope).await?;
+    let bucket = store::PullRequestInboxBucket::from(bucket);
     let now = now()?;
-    Ok(state.is_none_or(|state| {
+    Ok(states.iter().find(|state| state.bucket == bucket).is_none_or(|state| {
         !(0..PR_INBOX_RECENT_SWEEP_SECONDS).contains(&now.saturating_sub(state.last_attempt_at))
     }))
 }

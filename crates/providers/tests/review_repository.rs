@@ -33,6 +33,7 @@ fn scope(kind: ProviderKind, account: &str) -> AccountScope {
     let (api, web) = match kind {
         ProviderKind::GitHub => ("https://api.github.com", "https://github.com"),
         ProviderKind::GitLab => ("https://gitlab.com", "https://gitlab.com"),
+        ProviderKind::Forgejo => ("https://codeberg.org/api/v1", "https://codeberg.org"),
     };
     AccountScope::new(
         ProviderInstance::new(

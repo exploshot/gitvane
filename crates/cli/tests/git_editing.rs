@@ -118,6 +118,30 @@ fn hunk_discard_uses_digest_and_refuses_stale_selection() {
 }
 
 #[test]
+fn hunk_revert_undoes_one_committed_hunk_and_refuses_unknown_ids() {
+    let (fixture, changed_count) = common::two_hunk_repository();
+    let committed = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
+    commit(&fixture, &committed, "two hunks");
+    let range = "HEAD~1..HEAD";
+    let (exit, listing) = json_in(&fixture.path, ["diff", "--range", range, "--hunks"]);
+    assert_eq!(exit, 0, "{listing}");
+    let hunks = listing["result"]["data"].as_array().unwrap();
+    assert_eq!(hunks.len(), changed_count);
+    let id = hunks[0]["id"].as_str().unwrap();
+    let (unconfirmed, _) = json_in(&fixture.path, ["git", "hunk", "revert", id, "--range", range]);
+    assert_eq!(unconfirmed, 2);
+    let (other_range, refused) =
+        json_in(&fixture.path, ["git", "hunk", "revert", id, "--range", "HEAD..HEAD", "--yes"]);
+    assert_ne!(other_range, 0, "{refused}");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), committed);
+    let (reverted, reply) =
+        json_in(&fixture.path, ["git", "hunk", "revert", id, "--range", range, "--yes"]);
+    assert_eq!(reverted, 0, "{reply}");
+    let expected = committed.replace("changed 2\n", "line 2\n");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), expected);
+}
+
+#[test]
 fn diff_history_preview_and_merge_base_return_ipc_shapes() {
     let fixture = common::repository();
     let second = commit(&fixture, CHANGED, "change");

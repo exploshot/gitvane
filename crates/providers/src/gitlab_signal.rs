@@ -6,7 +6,7 @@ use shared_errors::Result;
 use shared_types::{PrInboxBucket, pull_request_inbox::ConditionalValidatorRecord};
 
 use crate::contract::inbox::InboxSignal;
-use crate::gitlab::{GITLAB_QUERY_STATE_OPENED, GitlabAdapter};
+use crate::gitlab::{GITLAB_QUERY_STATE_ALL, GitlabAdapter};
 use crate::gitlab_inbox::{
     ACCOUNT_ID_FIELD, MERGE_REQUESTS_SEGMENT, ORDER_BY_KEY, ORDER_BY_UPDATED_AT, SORT_DESCENDING,
     SORT_KEY, merge_request_filter,
@@ -32,7 +32,7 @@ enum ProbeSignal {
 }
 
 impl GitlabAdapter {
-    // see NGG-336: fingerprint of the open-MR count and the latest update.
+    // see NGG-336: fingerprint of the MR count and the latest update.
     pub async fn poll_inbox_signal(&self) -> Result<InboxSignalPoll> {
         let account_id =
             wire::positive_number_field(self.scope().account().as_str(), ACCOUNT_ID_FIELD)?;
@@ -72,7 +72,7 @@ impl GitlabAdapter {
     }
 
     async fn probe(&self, bucket: PrInboxBucket, account_id: &str) -> Result<ProbeSignal> {
-        let mut query = merge_request_filter(bucket, account_id, GITLAB_QUERY_STATE_OPENED);
+        let mut query = merge_request_filter(bucket, account_id, GITLAB_QUERY_STATE_ALL);
         query.push((PER_PAGE_PARAMETER, SIGNAL_PAGE_SIZE.to_owned()));
         query.push((ORDER_BY_KEY, ORDER_BY_UPDATED_AT.to_owned()));
         query.push((SORT_KEY, SORT_DESCENDING.to_owned()));

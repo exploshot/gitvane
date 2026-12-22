@@ -3,9 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 use reqwest::Url;
 use shared_errors::Result;
 
-use crate::transport::{
-    bounded::BoundedFifoMap, conditional::RequestKey, pagination::DEFAULT_PAGE_SIZE,
-};
+use crate::transport::{bounded::BoundedFifoMap, conditional::RequestKey};
 use crate::wire::invalid;
 
 const MAX_CACHED_LIST_PAGE_SETS: usize = 256;
@@ -61,7 +59,7 @@ impl ListPageCache {
         url: &Url,
         etag: Option<String>,
         next: Option<&Url>,
-        items: usize,
+        full: bool,
     ) -> Result<()> {
         let mut sets = self.locked()?;
         let Some(key) = sets
@@ -76,7 +74,7 @@ impl ListPageCache {
             return Ok(());
         };
         if let Some(etag) = etag
-            && (next.is_some() || !is_full_page(items))
+            && (next.is_some() || !full)
         {
             set.pages.push((url.clone(), etag));
             set.next = next.cloned();
@@ -93,8 +91,4 @@ impl ListPageCache {
             .filter(|set| set.sweep == validator.trim_matches('"') && set.next.is_none())
             .cloned())
     }
-}
-
-pub fn is_full_page(items: usize) -> bool {
-    items >= DEFAULT_PAGE_SIZE as usize
 }

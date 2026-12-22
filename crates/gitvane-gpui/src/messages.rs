@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
@@ -783,7 +783,17 @@ impl MessageCentre {
             kind: MessageKind::WorktreeStatusFailed,
             code: Some(detail.clone()),
         };
-        self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
+        self.acknowledged.retain(|other| other == &key || !is_worktree_status(other, path));
+        if !self.acknowledged.contains(&key)
+            && self.revise(
+                |other| is_worktree_status(other, path),
+                key.clone(),
+                escape_control(&detail),
+                cx,
+            )
+        {
+            return;
+        }
         self.push_keyed_in(
             key,
             MessageSeverity::Error,
@@ -792,6 +802,33 @@ impl MessageCentre {
             Some(detail),
             cx,
         );
+    }
+
+    fn revise(
+        &mut self,
+        matches: impl Fn(&MessageKey) -> bool,
+        key: MessageKey,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(message) =
+            self.entries.iter_mut().find(|message| message.key.as_ref().is_some_and(&matches))
+        else {
+            return false;
+        };
+        if message.key.as_ref() != Some(&key) || message.detail.as_deref() != Some(detail.as_str())
+        {
+            let detail = SharedString::from(detail);
+            message.key = Some(key);
+            message.detail = Some(detail.clone());
+            message.at = SystemTime::now();
+            let id = message.id;
+            for toast in self.toasts.iter_mut().filter(|toast| toast.entries.contains(&id)) {
+                toast.details = Some(detail.clone());
+            }
+            cx.notify();
+        }
+        true
     }
 
     pub fn report_ownership_unavailable(
@@ -833,25 +870,15 @@ impl MessageCentre {
             if self.acknowledged.contains(&key) {
                 continue;
             }
-            match self.entries.iter_mut().find(|message| message.key.as_ref() == Some(&key)) {
-                Some(message) => {
-                    let detail = SharedString::from(detail);
-                    message.detail = Some(detail.clone());
-                    let id = message.id;
-                    for toast in self.toasts.iter_mut().filter(|toast| toast.entries.contains(&id))
-                    {
-                        toast.details = Some(detail.clone());
-                    }
-                    cx.notify();
-                }
-                None => self.publish(
+            if !self.revise(|other| other == &key, key.clone(), detail.clone(), cx) {
+                self.publish(
                     MessageOrigin::keyed(key, Some(repository.clone())),
                     MessageSeverity::Error,
                     SharedString::from((*line).to_owned()),
                     Some(detail),
                     None,
                     cx,
-                ),
+                );
             }
         }
     }
@@ -1066,6 +1093,7 @@ impl Render for MessageCentre {
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
+            .when(!toasts.is_empty(), InteractiveElement::occlude)
             .child(
                 gpui_base::v_flex()
                     .gap(px(theme::SPACE_8_PX))

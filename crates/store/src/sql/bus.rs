@@ -1331,6 +1331,7 @@ pub struct StoredBusConversationReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredBusConversationRow {
     pub message: shared_types::agent_bus::BusMessage,
+    pub review_ref: Option<String>,
     pub deliveries: Vec<StoredBusConversationReceipt>,
 }
 
@@ -1422,6 +1423,7 @@ pub(crate) fn gui_run_conversation_page(
     human_id: &str,
     thread_id: &str,
     sender_ids: &[String],
+    before_seq: Option<i64>,
     limit: u32,
 ) -> Result<Vec<StoredBusConversationRow>> {
     let snapshot = durable.snapshot()?;
@@ -1431,7 +1433,8 @@ pub(crate) fn gui_run_conversation_page(
     for sender_id in sender_ids {
         seqs.extend(prefix_seqs(&snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, sender_id)?);
     }
-    conversation_page(&snapshot, human_id, seqs.into_iter().rev(), limit, HiddenRow::Skip)
+    let older = seqs.into_iter().rev().filter(|seq| before_seq.is_none_or(|before| *seq < before));
+    conversation_page(&snapshot, human_id, older, limit, HiddenRow::Skip)
 }
 
 fn conversation_row(
@@ -1462,7 +1465,10 @@ fn conversation_row(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Some(StoredBusConversationRow { message: bus_message(message)?, deliveries }))
+    let review_ref = snapshot
+        .get(&BUS_THREADS, &principal_key(&message.thread_id))?
+        .and_then(|thread| thread.value.review_ref);
+    Ok(Some(StoredBusConversationRow { message: bus_message(message)?, review_ref, deliveries }))
 }
 
 pub(crate) fn bus_delivery_body_bytes(

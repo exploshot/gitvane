@@ -1,5 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::future::Future;
+use std::hash::Hash;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -253,7 +254,7 @@ const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number chan
 const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
 const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
-const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
+const PROVIDER_CHECK_ID_INVALID: &str = "Provider check id must be numeric";
 const MAX_PROVIDER_PAGES: usize = 20;
 const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
 const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
@@ -382,7 +383,7 @@ fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
         },
         draft: value.draft,
         author: value.author,
-        source_branch: value.source.ref_name,
+        source_branch: value.source.branch_name().map(str::to_owned),
         target_branch: value.target.ref_name,
         head_oid: value.head_oid,
         base_oid: value.base_oid,
@@ -742,7 +743,7 @@ pub async fn get_provider_reference_impl(
                 }
                 return Ok(ProviderReferenceOutcome::Issue { issue });
             }
-            None if connection.scope().instance().kind() == identity::ProviderKind::GitHub => {}
+            None if connection.scope().instance().kind() != identity::ProviderKind::GitLab => {}
             None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),
         }
     }
@@ -802,7 +803,9 @@ async fn reference_checks(
     statuses: bool,
 ) -> Result<ProviderCheckPage, Error> {
     let selection = match (connection.scope().instance().kind(), statuses) {
-        (identity::ProviderKind::GitHub, true) => ReferenceCheckSelection::LatestByContext,
+        (identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo, true) => {
+            ReferenceCheckSelection::LatestByContext
+        }
         (identity::ProviderKind::GitLab, false) => ReferenceCheckSelection::CurrentPipeline,
         _ => ReferenceCheckSelection::All,
     };
@@ -828,20 +831,16 @@ where
         (REFERENCE_FACT_CURSOR_REPEATED, REFERENCE_FACT_PAGE_LIMIT),
     )
     .await?;
-    let mut contexts = HashSet::new();
     let mut items = Vec::new();
     let mut diagnostics = Vec::new();
     for page in pages {
-        items.extend(page.items.into_iter().filter(|item| {
-            selection != ReferenceCheckSelection::LatestByContext
-                || contexts.insert(item.name.clone())
-        }));
+        items.extend(page.items);
         diagnostics.extend(page.diagnostics);
     }
-    let items = if selection == ReferenceCheckSelection::CurrentPipeline {
-        current_pipeline(items)?
-    } else {
-        items
+    let items = match selection {
+        ReferenceCheckSelection::All => items,
+        ReferenceCheckSelection::LatestByContext => latest_by_context(items)?,
+        ReferenceCheckSelection::CurrentPipeline => latest_by(items, |_| ())?,
     };
     Ok(ProviderCheckPage { items, next_cursor: None, diagnostics })
 }
@@ -874,16 +873,37 @@ where
     Err(invalid(exceeded))
 }
 
-fn current_pipeline(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
-    let mut current: Option<(u64, ProviderCheck)> = None;
+pub(crate) fn latest_by_context(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
+    latest_by(items, |item| item.name.clone())
+}
+
+fn latest_by<K: Eq + Hash>(
+    items: Vec<ProviderCheck>,
+    key: impl Fn(&ProviderCheck) -> K,
+) -> Result<Vec<ProviderCheck>, Error> {
+    let mut places = HashMap::new();
+    let mut latest: Vec<ProviderCheck> = Vec::new();
     for item in items {
-        let id = item.id.parse::<u64>().map_err(|_| invalid(PROVIDER_PIPELINE_ID_INVALID))?;
-        match &current {
-            Some((current_id, _)) if *current_id >= id => {}
-            _ => current = Some((id, item)),
+        match places.entry(key(&item)) {
+            Entry::Vacant(place) => {
+                place.insert(latest.len());
+                latest.push(item);
+            }
+            Entry::Occupied(place) => {
+                let kept = latest
+                    .get_mut(*place.get())
+                    .ok_or_else(|| invalid(PROVIDER_CHECK_ID_INVALID))?;
+                if numeric_check_id(&item)? > numeric_check_id(kept)? {
+                    *kept = item;
+                }
+            }
         }
     }
-    Ok(current.into_iter().map(|(_, item)| item).collect())
+    Ok(latest)
+}
+
+fn numeric_check_id(check: &ProviderCheck) -> Result<u64, Error> {
+    check.id.parse::<u64>().map_err(|_| invalid(PROVIDER_CHECK_ID_INVALID))
 }
 
 pub async fn provider_issue_browser_url_impl(
@@ -1148,7 +1168,7 @@ fn ensure_review_request_number(request: &domain::ChangeRequest, number: u64) ->
     if request.number == number { Ok(()) } else { Err(invalid(REVIEW_DETAIL_NUMBER_INVALID)) }
 }
 
-fn empty_check_page() -> ProviderCheckPage {
+pub(crate) fn empty_check_page() -> ProviderCheckPage {
     ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
 }
 
@@ -1201,7 +1221,7 @@ async fn review_status(
         Vec::new()
     } else {
         match connection.scope().instance().kind() {
-            identity::ProviderKind::GitHub => vec![
+            identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo => vec![
                 ProviderReviewAction::Comment,
                 ProviderReviewAction::Approve,
                 ProviderReviewAction::RequestChanges,

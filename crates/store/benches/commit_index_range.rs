@@ -142,7 +142,7 @@ fn main() -> Result<(), Error> {
     require(!cfg!(debug_assertions), "benchmark requires optimized bench profile")?;
     let directory = tempfile::tempdir().map_err(failure)?;
     let path = directory.path().join("ordinary.redb");
-    let db = redb::Database::create(&path).map_err(failure)?;
+    let db = store::StoreHandle::from(redb::Database::create(&path).map_err(failure)?);
     store::begin_commit_index(&db, REPO, SNAPSHOT)?;
     let mut node_json_bytes_min = usize::MAX;
     let mut node_json_bytes_max = 0;

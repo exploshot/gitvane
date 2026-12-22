@@ -100,6 +100,10 @@ pub fn image_bytes(bytes: u64) -> String {
     format!("{} B", group_digits(bytes))
 }
 
+pub fn image_undrawn(count: usize) -> String {
+    super::plural(count, "element not drawn", "elements not drawn")
+}
+
 fn signed(value: i64) -> String {
     let sign = if value >= 0 { '+' } else { '\u{2212}' };
     format!("{sign}{}", group_digits(value.unsigned_abs()))

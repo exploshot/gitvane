@@ -482,6 +482,7 @@ fn submission_action_matches(
                 (repository.provider, binding.provider),
                 (ProviderKind::GitHub, StoredProviderKind::GitHub)
                     | (ProviderKind::GitLab, StoredProviderKind::GitLab)
+                    | (ProviderKind::Forgejo, StoredProviderKind::Forgejo)
             )
     )
 }

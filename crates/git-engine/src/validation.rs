@@ -2,7 +2,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Branch, ObjectFormat, Oid, Repository, RepositoryState};
+use git2::{Branch, ObjectFormat, Oid, Repository};
 use shared_errors::Error;
 
 use crate::git_directory_case::{
@@ -91,10 +91,6 @@ pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
 
 pub(crate) fn local_branch_name_is_valid(name: &str) -> Result<bool, git2::Error> {
     Ok(!name.starts_with(REF_NAME_PREFIX) && Branch::name_is_valid(name)?)
-}
-
-pub(crate) fn repository_operation_in_progress(repo: &Repository) -> bool {
-    repo.state() != RepositoryState::Clean
 }
 
 pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {

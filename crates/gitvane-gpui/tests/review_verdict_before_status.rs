@@ -48,7 +48,7 @@ pub(super) fn files_stage() -> ProviderReviewDetail {
             state: ProviderRequestState::Open,
             draft: false,
             author: "author".to_owned(),
-            source_branch: "feature".to_owned(),
+            source_branch: Some("feature".to_owned()),
             target_branch: "main".to_owned(),
             head_oid: HEAD.to_owned(),
             base_oid: None,

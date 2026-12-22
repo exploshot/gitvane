@@ -9,6 +9,7 @@ import select
 import socket
 import ssl
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -24,6 +25,20 @@ HTTP_PORT = 43175
 HTTPS_PORT = 43176
 TLS_CERT_PATH = "/run/gitvane/egress-cert.pem"
 TLS_KEY_PATH = "/run/gitvane/egress-key.pem"
+TLS_CA_PATH = "/run/gitvane/egress-ca.pem"
+TLS_CA_KEY_PATH = "/run/gitvane/egress-ca-key.pem"
+CA_KEY_DESCRIPTOR_NAME = "gitvane-egress-ca"
+LEAF_DESCRIPTOR_NAME = "gitvane-egress-leaf"
+DESCRIPTOR_PATH = "/proc/self/fd/{}"
+OPENSSL_PATH = "/etc/gitvane/openssl"
+OPENSSL_CONFIG_PATH = "/etc/gitvane/egress-openssl.cnf"
+OPENSSL_TIMEOUT_SECONDS = 10
+MAX_REGISTRY_CERTIFICATES = 32
+MAX_PENDING_REGISTRY_REQUESTS = 6
+MAX_DNS_NAME_CHARS = 253
+REGISTRY_HOST_PATTERN = re.compile(
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+REGISTRY_INDEX_SEGMENT = "/simple/"
 ACCOUNT_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 CHATGPT_ROUTE = "chatgpt"
 MODEL_ORIGINS = {
@@ -96,7 +111,9 @@ EGRESS_REQUEST_HEADER_BYTES = EGRESS_OPCODE_BYTES + LENGTH_BYTES
 MAX_REQUEST_PAYLOAD = MAX_PAYLOAD - EGRESS_REQUEST_HEADER_BYTES
 CREDIT_PER_FRAME = 1
 DISCONNECT_PEEK_BYTES = 1
+HTTP_OK = 200
 HTTP_BAD_REQUEST = 400
+HTTP_FORBIDDEN = 403
 HTTP_REQUEST_TOO_LARGE = 413
 HTTP_SWITCHING_PROTOCOLS = 101
 HTTP_SERVICE_UNAVAILABLE = 503
@@ -130,6 +147,7 @@ REFUSAL_REPLACEMENT = "?"
 REFUSAL_ROUTE_INVALID = "invalid"
 REFUSAL_ROUTE_BRIDGE = "bridge"
 REFUSAL_ROUTE_PACKAGE = "package"
+REFUSAL_ROUTE_REGISTRY = "registry"
 REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
 REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
 REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
@@ -385,6 +403,48 @@ class WorkspaceRoutes:
 
 
 WORKSPACE_ROUTES = WorkspaceRoutes()
+
+
+class RegistryCertificates:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.contexts = {}
+        self.authority = None
+
+    def hold_authority(self):
+        self.authority = os.memfd_create(CA_KEY_DESCRIPTOR_NAME)
+        os.write(self.authority, Path(TLS_CA_KEY_PATH).read_bytes())
+        os.unlink(TLS_CA_KEY_PATH)
+
+    def context(self, host):
+        with self.lock:
+            context = self.contexts.get(host)
+            if context is None:
+                context = self.issue(host)
+                if len(self.contexts) == MAX_REGISTRY_CERTIFICATES:
+                    del self.contexts[next(iter(self.contexts))]
+                self.contexts[host] = context
+            return context
+
+    def issue(self, host):
+        with open(os.memfd_create(LEAF_DESCRIPTOR_NAME), "wb") as leaf:
+            subprocess.run(
+                (OPENSSL_PATH, "req", "-x509", "-newkey", "ec",
+                 "-pkeyopt", "ec_paramgen_curve:P-256", "-sha256", "-nodes", "-batch",
+                 "-config", OPENSSL_CONFIG_PATH, "-extensions", "egress_registry",
+                 "-addext", f"subjectAltName=DNS:{host}",
+                 "-CA", TLS_CA_PATH, "-CAkey", DESCRIPTOR_PATH.format(self.authority),
+                 "-days", "365", "-subj", "/CN=gitvane-egress"),
+                check=True, timeout=OPENSSL_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL,
+                stdout=leaf, stderr=subprocess.DEVNULL, pass_fds=(self.authority,))
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.set_alpn_protocols([HTTP_PROTOCOL.lower()])
+            context.load_cert_chain(DESCRIPTOR_PATH.format(leaf.fileno()))
+            return context
+
+
+REGISTRY_CERTIFICATES = RegistryCertificates()
+REGISTRY_SLOTS = threading.BoundedSemaphore(MAX_PENDING_REGISTRY_REQUESTS)
 
 
 class ReplyMailbox:
@@ -707,12 +767,37 @@ def websocket_accept(headers):
 
 class ModelHttpHandler(BaseHTTPRequestHandler):
     protocol_version = HTTP_PROTOCOL
+    registry = None
 
     def do_GET(self):
         self.handle_model("GET")
 
     def do_POST(self):
         self.handle_model("POST")
+
+    def do_CONNECT(self):
+        self.close_connection = True
+        host, _, port = self.path.rpartition(":")
+        if self.registry is not None or isinstance(self.connection, ssl.SSLSocket) \
+                or port != str(HTTPS_DEFAULT_PORT) or len(host) > MAX_DNS_NAME_CHARS \
+                or REGISTRY_HOST_PATTERN.fullmatch(host) is None:
+            self.send_error(HTTP_FORBIDDEN)
+            return
+        try:
+            context = REGISTRY_CERTIFICATES.context(host)
+        except (OSError, subprocess.SubprocessError) as error:
+            log_refusal(REFUSAL_ROUTE_REGISTRY, error)
+            self.send_error(HTTP_SERVICE_UNAVAILABLE)
+            return
+        try:
+            self.send_response_only(HTTP_OK)
+            self.end_headers()
+            self.wfile.flush()
+            self.connection.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+            with context.wrap_socket(self.connection, server_side=True) as tunnel:
+                RegistryHttpHandler(host, tunnel, self.client_address, self.server)
+        except OSError as error:
+            log_refusal(REFUSAL_ROUTE_REGISTRY, error)
 
     def handle_model(self, method):
         self.response_started = False
@@ -723,7 +808,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if not (isinstance(error, (ClientDisconnected, BrokenPipeError,
                                        ConnectionResetError, ConnectionAbortedError))
                     and self.completion.completed):
-                log_refusal(refusal_route(self.path), error)
+                log_refusal(refusal_route(self.path) if self.registry is None
+                            else REFUSAL_ROUTE_REGISTRY, error)
             if self.response_started:
                 self.close_connection = True
             else:
@@ -749,8 +835,15 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                                or any(value != FEDRAMP_TRUE for value in fedramp_values)):
             self.send_error(HTTP_BAD_REQUEST)
             return
-        package_request = len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST]
-        if package_request:
+        package_request = self.registry is not None \
+            or (len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST])
+        if self.registry is not None:
+            if method != "GET" or websocket or not self.path.startswith("/"):
+                self.send_error(HTTP_BAD_REQUEST)
+                return
+            upstream = f"https://{self.registry}{self.path}"
+            account_id = ""
+        elif package_request:
             package_path = "/" + parts[3]
             if method != "GET" or target.query or PACKAGE_PATH_PATTERN.fullmatch(package_path) is None \
                     or ".." in PurePosixPath(package_path).parts:
@@ -799,8 +892,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_BAD_REQUEST)
             return
         headers = [(name.lower(), value) for name, value in self.headers.items()
-                   if name.lower() in FORWARDED_HEADERS
-                   or (websocket and name.lower() in WEBSOCKET_HEADERS)]
+                   if self.registry is None and (
+                       name.lower() in FORWARDED_HEADERS
+                       or (websocket and name.lower() in WEBSOCKET_HEADERS))]
         payload = json.dumps({
             "account_id": account_id,
             "url": upstream,
@@ -873,6 +967,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     self.send_header("Content-Length", str(remaining))
             content_type = "application/octet-stream" if package_request else (
                 "text/event-stream" if event_stream or is_stream_request(body) else "application/json")
+            if self.registry is not None and REGISTRY_INDEX_SEGMENT in target.path:
+                content_type = "text/html"
             self.send_header("Content-Type", content_type)
             self.send_header("Connection", "close")
             self.end_headers()
@@ -960,11 +1056,26 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
         return
 
 
+class RegistryHttpHandler(ModelHttpHandler):
+    def __init__(self, registry, *arguments):
+        self.registry = registry
+        super().__init__(*arguments)
+
+    def forward(self, method):
+        if not REGISTRY_SLOTS.acquire(timeout=FIRST_REPLY_TIMEOUT_SECONDS):
+            raise TimeoutError("registry request queue is full")
+        try:
+            super().forward(method)
+        finally:
+            REGISTRY_SLOTS.release()
+
+
 def serve():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.set_alpn_protocols([HTTP_PROTOCOL.lower()])
     context.load_cert_chain(TLS_CERT_PATH, TLS_KEY_PATH)
     os.unlink(TLS_KEY_PATH)
+    REGISTRY_CERTIFICATES.hold_authority()
     with ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), ModelHttpHandler) as http, \
             ThreadingHTTPServer((HTTP_HOST, HTTPS_PORT), ModelHttpHandler) as https:
         https.socket = context.wrap_socket(https.socket, server_side=True)

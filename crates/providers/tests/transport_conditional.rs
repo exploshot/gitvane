@@ -7,6 +7,7 @@ use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
 };
+use providers::provider_issues::issue_rows;
 use providers::transport::{
     ApiClient, GitHubGraphQlRequest, GitHubInboxRequest, HttpResponse, HttpTransport,
     ResponseFuture, TransportResult,

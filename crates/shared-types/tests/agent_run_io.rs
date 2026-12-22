@@ -278,6 +278,9 @@ fn escaped_free_text_credentials_map_redaction_to_original_bytes() {
         (r#"warning {"thr\tead_id":"abc123"}"#, "warning {"),
         (r#"é 💡 \uD83D\uDCA1 {"\u0074hread_id":"abc123"}"#, r#"é 💡 \uD83D\uDCA1 {"#),
         (r#"warning \"\u0074hread_id\":abc123"#, "warning "),
+        (r#"warning \"\U00000074hread_id\":abc123"#, "warning "),
+        (r#"warning \"\u{74}hread_id\":abc123"#, "warning "),
+        (r#"warning \"\164hread_id\":abc123"#, "warning "),
         (r#"warning \u002d\u002dtoken abc123"#, "warning "),
         (r#"warning {"thread_id"\u003a"abc123"}"#, "warning {"),
     ];

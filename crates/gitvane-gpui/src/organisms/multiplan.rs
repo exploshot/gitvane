@@ -1,5 +1,4 @@
 use crate::molecules::content_layout as layout;
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -10,29 +9,32 @@ use gpui_base::slider::SliderState;
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
-    ScrollRegion, SurfaceVariant, TextEditHandler, TooltipExt, avatar, badge, button, count_badge,
-    heading, icon_button, inline_row, input_field, meta_text, muted_text, press, press_if,
-    secondary_button, skeleton_line, surface, text_input, toggle, value_slider,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, CountStyle, IconButtonKind, IconName,
+    MouseDownHandler, ScrollRegion, SurfaceVariant, TextEditHandler, TooltipExt, avatar, badge,
+    button, count_badge, count_pill, heading, icon_button, inline_row, input_field, meta_text,
+    muted_text, press, press_if, secondary_button, skeleton_line, surface, text_input, toggle,
+    value_slider,
 };
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_ADD_SELECTED_ID, MULTIPLAN_CREATE_ID,
     MULTIPLAN_CYCLE_FROM_PREFIX, MULTIPLAN_CYCLE_TO_PREFIX, MULTIPLAN_DELETE_CONFIRMATION,
-    MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID,
+    MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_FOCUS_CLEAR_ID,
+    MULTIPLAN_FOCUS_DETAILS_ID, MULTIPLAN_FOCUS_OPEN_ID, MULTIPLAN_FOCUS_SELECTOR,
+    MULTIPLAN_FOCUS_UNBLOCKS_PREFIX, MULTIPLAN_FOCUS_WAITS_PREFIX, MULTIPLAN_GOAL_APPLY_ID,
     MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR,
     MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX, MULTIPLAN_LENS_ROW_ID,
     MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX,
-    MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID,
-    MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR,
-    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
-    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID,
-    MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID,
-    MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID,
-    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID,
-    MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_POINTER_HIDE_ID, MULTIPLAN_POINTER_SHOW_ID,
+    MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
+    MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
+    MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
+    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
+    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
+    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
@@ -44,7 +46,8 @@ use crate::molecules::{
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
 use crate::organisms::{
-    CanvasHandler, LayerFocus, canvas_layers, discard_confirmation, framed_canvas, visible_cards,
+    CanvasHandler, CanvasLight, LayerFocus, canvas_layers, discard_confirmation, framed_canvas,
+    visible_cards,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -127,12 +130,35 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     ))
 }
 
-fn presence_avatars(names: &[String]) -> Div {
-    inline_row().gap_1().flex_none().children(names.iter().map(|name| {
+fn pointer_question(on: &Act) -> Div {
+    let answer = |kind, id: &'static str, label: &'static str, show| {
+        button(kind, id, label, press(tap(on, MultiplanAction::ShowPointer(show))))
+    };
+    section(copy::MULTIPLAN_POINTER_TITLE, None)
+        .child(muted_text(copy::MULTIPLAN_POINTER_DETAIL))
+        .child(
+            inline_row()
+                .child(answer(
+                    ButtonKind::Primary,
+                    MULTIPLAN_POINTER_SHOW_ID,
+                    copy::MULTIPLAN_POINTER_SHOW,
+                    true,
+                ))
+                .child(answer(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_POINTER_HIDE_ID,
+                    copy::MULTIPLAN_POINTER_HIDE,
+                    false,
+                )),
+        )
+}
+
+fn presence_avatars(names: Vec<String>) -> Div {
+    inline_row().gap_1().flex_none().children(names.into_iter().map(|name| {
         div()
-            .id(prefixed_id(MULTIPLAN_PRESENCE_PREFIX, name))
-            .child(avatar(initials(name), theme::MULTIPLAN_PRESENCE_AVATAR_PX))
-            .hint(name.clone())
+            .id(prefixed_id(MULTIPLAN_PRESENCE_PREFIX, &name))
+            .child(avatar(initials(&name), theme::MULTIPLAN_PRESENCE_AVATAR_PX))
+            .hint(name)
     }))
 }
 
@@ -150,8 +176,7 @@ fn programme_page(
         Some(frame) => frame,
         None => &view.graph,
     };
-    let empty =
-        view.graph.nodes().next().is_none() && *tab.shown_lens() == MultiplanLens::All && editable;
+    let empty = view.graph.nodes().next().is_none() && editable;
     let editor = (tab.popover == Some(MultiplanPopover::Window))
         .then(|| window_editor(tab, on).into_any_element());
     let add = |kind| add_popover(kind, tab, handlers.nearby_search, on);
@@ -169,7 +194,8 @@ fn programme_page(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .child(presence_avatars(tab.present()))
+        .child(presence_avatars(tab.presence.names()))
+        .children(tab.presence.typing_line().map(|line| meta_text(line).flex_none()))
         .child(
             div()
                 .flex_1()
@@ -239,7 +265,7 @@ fn programme_page(
             .flex_1()
             .min_w_0()
             .gap_3()
-            .child(lens_tabs(tab, on))
+            .child(lens_tabs(&view.graph, tab, on))
             .children(revision)
             .children(cycle_links(&view.graph.cycle, on))
             .child(dependencies(
@@ -249,49 +275,50 @@ fn programme_page(
                 handlers.canvas_focus,
                 handlers.on_canvas,
             ));
-        div()
-            .flex()
-            .flex_1()
-            .gap_3()
-            .child(page)
-            .children((!tab.is_shared()).then(|| work_queue(view, tab, on)))
+        let focused = focus_panel(&view.graph, tab, on);
+        let side = (focused.is_some() || !tab.is_shared()).then(|| {
+            v_flex()
+                .flex_none()
+                .min_h_0()
+                .gap_3()
+                .children(focused)
+                .children((!tab.is_shared()).then(|| work_queue(view, tab, on)))
+        });
+        div().flex().flex_1().gap_3().child(page).children(side)
     };
-    v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
+    let question = tab.presence.unanswered().then(|| pointer_question(on));
+    v_flex().flex_1().gap_3().child(header).children(question).children(confirmation).child(body)
 }
 
-fn graph_node(
-    node: &MultiplanGraphNodeView,
-    report: Option<String>,
-    focused: bool,
-    rect: Rect,
-    scale: f32,
-    detail: DetailLevel,
-    opacity: f32,
-) -> Div {
-    let palette = theme::palette();
-    let next = node.next && detail == DetailLevel::Mid;
-    let far = detail == DetailLevel::Far;
+fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dimmed: bool) -> Div {
+    let scale = tab.canvas.viewport().scale;
+    let far = DetailLevel::from_zoom(scale) == DetailLevel::Far;
+    let report = tab.plan_report(&node.id);
+    let tone = if dimmed { BadgeTone::Neutral } else { node.pill.tone };
+    let kind = copy::multiplan_card_key(&node.key, node.rank, tab.is_changed(&node.id));
+    let blockers: Vec<&str> = node
+        .waits_on
+        .iter()
+        .take(theme::MULTIPLAN_CARD_WAITS)
+        .map(|(_, key)| key.as_str())
+        .collect();
+    let waits_on = (!blockers.is_empty())
+        .then(|| copy::multiplan_waits_on(&blockers, node.waits_on.len() - blockers.len()));
+    let facts = report.or_else(|| (!node.facts.is_empty()).then(|| node.facts.clone()));
     flow_node_card(&FlowNodeCard {
-        selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.row.id),
-        kind: &node.row.key,
-        label: &node.row.title,
-        meta: match report {
-            Some(report) => report,
-            None => node.row.repository.name.clone(),
-        },
-        accent: if node.on_path {
-            palette.accent
-        } else if next {
-            palette.success
-        } else {
-            palette.text_muted
-        },
-        bar: node.on_path || next,
+        selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.id),
+        kind: &kind,
+        label: if far { &kind } else { &node.title },
+        meta: waits_on
+            .into_iter()
+            .chain(facts)
+            .collect::<Vec<_>>()
+            .join(copy::MULTIPLAN_META_SEPARATOR),
+        accent: tone.color(),
+        bar: true,
         rect,
-        selected: focused,
-        state: (detail != DetailLevel::Mid)
-            .then(|| node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())))
-            .flatten(),
+        selected: tab.graph_focus() == Some(node.id.as_str()),
+        state: Some((tone, node.pill.label.as_str())),
         scale: if far { theme::MULTIPLAN_SUMMARY_SCALE } else { scale },
         label_lines: if far {
             theme::MULTIPLAN_FAR_LABEL_LINES
@@ -300,7 +327,91 @@ fn graph_node(
         },
         compact: far,
     })
-    .opacity(opacity)
+}
+
+fn focus_links(
+    title: &'static str,
+    prefix: &'static str,
+    links: &[(String, String)],
+    on: &Act,
+) -> Option<Div> {
+    let hidden = links.len().saturating_sub(theme::MULTIPLAN_FOCUS_LINKS);
+    (!links.is_empty()).then(|| {
+        layout::column(layout::COMPACT).child(section_caption(title, Some(links.len()))).child(
+            inline_row()
+                .flex_wrap()
+                .children(links.iter().take(theme::MULTIPLAN_FOCUS_LINKS).map(|(id, key)| {
+                    button(
+                        ButtonKind::Ghost,
+                        prefixed_id(prefix, id),
+                        key.clone(),
+                        press(tap(on, MultiplanAction::QueueFocus(id.clone()))),
+                    )
+                }))
+                .children((hidden > 0).then(|| meta_text(copy::multiplan_more(hidden)))),
+        )
+    })
+}
+
+fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Option<Div> {
+    let node = graph.node(tab.graph_focus()?)?;
+    let report = tab.plan_report(&node.id);
+    let open = |id: &'static str, label: &'static str, action: MultiplanAction| {
+        secondary_button(id, label, tap(on, action))
+    };
+    let actions = tab.can_open(&node.id).then(|| {
+        inline_row()
+            .children(node.on_provider.then(|| {
+                open(
+                    MULTIPLAN_FOCUS_OPEN_ID,
+                    copy::MULTIPLAN_FOCUS_OPEN,
+                    MultiplanAction::QueueView(node.id.clone()),
+                )
+            }))
+            .child(open(
+                MULTIPLAN_FOCUS_DETAILS_ID,
+                copy::MULTIPLAN_FOCUS_DETAILS,
+                MultiplanAction::QueueDecide(node.id.clone()),
+            ))
+    });
+    Some(
+        surface(SurfaceVariant::Standard)
+            .debug_selector(|| MULTIPLAN_FOCUS_SELECTOR.to_owned())
+            .w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX))
+            .flex_none()
+            .p_3()
+            .gap_2()
+            .child(
+                panel_header(copy::MULTIPLAN_FOCUS_TITLE)
+                    .p_0()
+                    .child(badge(node.pill.label.clone(), node.pill.tone))
+                    .child(icon_button(
+                        MULTIPLAN_FOCUS_CLEAR_ID,
+                        IconName::X,
+                        copy::MULTIPLAN_FOCUS_CLEAR,
+                        IconButtonKind::Compact,
+                        press(tap(on, MultiplanAction::ClearFocus)),
+                    )),
+            )
+            .child(meta_text(copy::multiplan_dotted(&node.key, &node.repository)))
+            .child(div().child(SharedString::from(node.title.clone())))
+            .children((!node.facts.is_empty()).then(|| muted_text(node.facts.clone())))
+            .children(report.map(muted_text))
+            .children(focus_links(
+                copy::MULTIPLAN_FOCUS_WAITS_ON,
+                MULTIPLAN_FOCUS_WAITS_PREFIX,
+                &node.waits_on,
+                on,
+            ))
+            .children(focus_links(
+                copy::MULTIPLAN_UNBLOCKS,
+                MULTIPLAN_FOCUS_UNBLOCKS_PREFIX,
+                &node.unblocks,
+                on,
+            ))
+            .children(actions)
+            .child(meta_text(copy::MULTIPLAN_FOCUS_HINT)),
+    )
 }
 
 fn legend(path_line: Option<&str>) -> Div {
@@ -339,23 +450,28 @@ fn dependencies(
 ) -> Div {
     let scene = view.scene();
     let viewport = tab.canvas.viewport();
-    let focus = tab.graph_focus();
     let detail = DetailLevel::from_zoom(viewport.scale);
-    let chain = focus.and_then(|id| view.chain_of(id));
+    let lit = tab.lit(view);
     let cards = visible_cards(scene, viewport, |slot, rect| {
         let node = view.nodes().nth(slot)?;
-        Some(graph_node(
-            node,
-            tab.plan_report(&node.row.id),
-            focus == Some(node.row.id.as_str()),
-            rect,
-            viewport.scale,
-            detail,
-            view.node_opacity(slot)? * chain_opacity(chain.as_ref(), slot),
-        ))
+        let dimmed = match &lit {
+            Some(lit) => !lit.contains(&slot),
+            None => node.done(),
+        };
+        let light = if dimmed {
+            theme::MULTIPLAN_DIMMED_OPACITY
+        } else {
+            theme::MULTIPLAN_UNDIMMED_OPACITY
+        };
+        Some(graph_node(node, tab, rect, dimmed).opacity(view.node_opacity(slot)? * light))
     });
     let labels =
         (detail == DetailLevel::Near).then_some(EdgeLabels { obstacles: &[], strict: false });
+    let light = match &lit {
+        Some(chain) if tab.graph_focus().is_some() => CanvasLight::Chain(chain),
+        Some(members) => CanvasLight::Members(members),
+        None => CanvasLight::Even,
+    };
     let body = canvas_layers(
         (viewport, viewport.zoom_percent()),
         scene,
@@ -363,7 +479,7 @@ fn dependencies(
         cards,
         bounds,
         on_canvas,
-        LayerFocus { fit_width: false, reset_zoom: true, chain: chain.as_ref() },
+        LayerFocus { fit_width: false, reset_zoom: true, lanes: true, light },
     )
     .child(legend(view.path_line.as_deref()));
     div()
@@ -372,7 +488,9 @@ fn dependencies(
         .flex_col()
         .flex_1()
         .gap_3()
-        .children(view.nodes().next().is_none().then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
+        .children(
+            lit.is_some_and(|lit| lit.is_empty()).then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)),
+        )
         .child(
             framed_canvas(focus_handle, bounds, body, on_canvas)
                 .min_w_0()
@@ -404,7 +522,8 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
     surface(SurfaceVariant::Standard)
         .debug_selector(|| MULTIPLAN_QUEUE_SELECTOR.to_owned())
         .w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX))
-        .flex_none()
+        .flex_1()
+        .min_h_0()
         .p_3()
         .gap_2()
         .child(
@@ -444,35 +563,35 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
         ))
 }
 
-fn chain_opacity(chain: Option<&BTreeSet<usize>>, slot: usize) -> f32 {
-    match chain {
-        Some(chain) if !chain.contains(&slot) => theme::MULTIPLAN_DIMMED_OPACITY,
-        _ => theme::MULTIPLAN_UNDIMMED_OPACITY,
-    }
-}
-
-fn lens_tabs(tab: &MultiplanTab, on: &Act) -> impl IntoElement + use<> {
+fn lens_tabs(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> impl IntoElement + use<> {
     let fixed = [
-        (MultiplanLens::All, copy::MULTIPLAN_LENS_ALL),
-        (MultiplanLens::NeedsMe, copy::MULTIPLAN_LENS_NEEDS_ME),
-        (MultiplanLens::Blocked, copy::MULTIPLAN_LENS_BLOCKED),
-        (MultiplanLens::FailingCi, copy::MULTIPLAN_LENS_FAILING_CI),
-        (MultiplanLens::CriticalPath, copy::MULTIPLAN_LENS_CRITICAL_PATH),
+        (MultiplanLens::All, copy::MULTIPLAN_LENS_ALL, None),
+        (MultiplanLens::Next, copy::MULTIPLAN_LENS_NEXT, Some(BadgeTone::Teal)),
+        (MultiplanLens::Running, copy::MULTIPLAN_LENS_RUNNING, Some(BadgeTone::Info)),
+        (MultiplanLens::Blocked, copy::MULTIPLAN_LENS_BLOCKED, Some(BadgeTone::Warning)),
+        (MultiplanLens::NeedsMe, copy::MULTIPLAN_LENS_NEEDS_ME, Some(BadgeTone::Accent)),
+        (MultiplanLens::Failing, copy::MULTIPLAN_LENS_FAILING, Some(BadgeTone::Danger)),
+        (MultiplanLens::CriticalPath, copy::MULTIPLAN_LENS_CRITICAL_PATH, None),
     ]
-    .map(|(lens, label)| (lens, label.to_owned(), None));
+    .map(|(lens, label, tone)| (lens, label.to_owned(), None, tone));
     let repositories = tab
         .shown_repositories()
         .into_iter()
-        .map(|label| (MultiplanLens::Repository(label.name.clone()), label.name, label.path));
+        .map(|label| (MultiplanLens::Repository(label.name.clone()), label.name, label.path, None));
     div().flex().flex_none().h_auto().gap_2().scroll_x(MULTIPLAN_LENS_ROW_ID).children(
-        fixed.into_iter().chain(repositories).map(|(lens, label, path)| {
+        fixed.into_iter().chain(repositories).map(|(lens, label, path, tone)| {
+            let count = tone.zip(Some(graph.members(&lens).len())).filter(|(_, held)| *held > 0);
             button(
-                if *tab.shown_lens() == lens { ButtonKind::Secondary } else { ButtonKind::Ghost },
+                if tab.lens == lens { ButtonKind::Secondary } else { ButtonKind::Ghost },
                 prefixed_id(MULTIPLAN_LENS_PREFIX, &label),
                 label,
                 press(tap(on, MultiplanAction::Lens(lens))),
             )
             .flex_none()
+            .gap_2()
+            .children(
+                count.map(|(tone, held)| count_pill(held.to_string(), CountStyle::Tone(tone))),
+            )
             .when_some(path, |item, path| item.hint(path))
         }),
     )
@@ -773,13 +892,17 @@ pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div
     let page_stack = (!composing).then(|| tap(on, MultiplanAction::StackOpen));
     let body = match tab.load {
         MultiplanLoad::Idle => div(),
-        MultiplanLoad::Failed => {
-            inline_row().child(badge(failed, BadgeTone::Danger)).child(secondary_button(
-                MULTIPLAN_RETRY_ID,
-                copy::MULTIPLAN_RETRY_ACTION,
-                tap(on, MultiplanAction::Retry),
-            ))
-        }
+        MultiplanLoad::Failed => centred_empty_state(
+            IconName::Layers,
+            failed,
+            copy::MULTIPLAN_FAILED_DETAIL,
+            MULTIPLAN_EMPTY_SELECTOR,
+        )
+        .child(secondary_button(
+            MULTIPLAN_RETRY_ID,
+            copy::MULTIPLAN_RETRY_ACTION,
+            tap(on, MultiplanAction::Retry),
+        )),
         MultiplanLoad::Loading => layout::column(layout::NORMAL).children(
             (0..theme::MULTIPLAN_SKELETON_ROWS)
                 .map(|_| skeleton_line(theme::MULTIPLAN_SKELETON_WIDTH_FRACTION)),

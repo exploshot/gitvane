@@ -2,12 +2,13 @@ use crate::GlobalArgs;
 use crate::commands::revision::resolve_revision;
 use crate::commands::{agent_bus, agent_conflict, agent_tool};
 use crate::data_dir;
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::{Local, Remote, Target};
 use crate::views;
 use clap::Subcommand;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
+use gitvane_core::run_host;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -15,11 +16,11 @@ use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentArtifactChunk;
 use shared_types::agent_history::{
-    AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
-    PoolHistoryRetentionSweepStatus,
+    AgentRunDetail, AgentRunLog, AgentRunLogCursor, PoolHistoryRetentionOutcome,
+    PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
 };
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentRunStep,
     AgentWorktreeOwnershipSnapshot, RunState,
 };
 use shared_types::agent_tooling::ModelField;
@@ -28,6 +29,7 @@ use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_author::publish_author_run;
 use workspace_runtime::agent_environment::{
@@ -78,6 +80,17 @@ const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 const RUN_CURSOR_SEPARATOR: char = ':';
 const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
+const STOP_HOST_ABOUT: &str =
+    "End this repository's background agent run host and stop the runs it still has";
+const ATTACH_LONGEST_PAUSE: Duration = Duration::from_secs(1);
+const STOP_HOST_COMMAND: &str = "agent.stop-host";
+const HOST_STOPPED: &str = "Agent run host ended";
+const HOST_NOT_RUNNING: &str = "No agent run host is running for this repository";
+const OWNER_LOST_UNSETTLED: &str =
+    "the process of a run is gone and no agent run host could settle it";
+const LOG_ELSEWHERE: &str =
+    "The live output of this run is only available from the process that runs it.";
+const LOG_SKIPPED: &str = "bytes of older output are no longer available";
 const RUN_ABOUT: &str = "Inspect and control agent runs";
 const STATS_ABOUT: &str = "Summarize agent runs by type for this repository";
 const MODEL_ABOUT: &str = "Inspect and configure model accounts";
@@ -109,6 +122,7 @@ const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
 const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
 const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
+const ATTACH_ABOUT: &str = "Follow the steps and live output of a run until it ends or waits; interrupting detaches and leaves the run going";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
@@ -148,6 +162,7 @@ const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
 const EGRESS_DENIED_LABEL: &str = "egress-denied";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
+const ATTACH_COMMAND: &str = "agent.run.attach";
 const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
@@ -202,6 +217,8 @@ pub enum AgentCommand {
     },
     #[command(about = STATS_ABOUT)]
     Stats,
+    #[command(about = STOP_HOST_ABOUT)]
+    StopHost,
     #[command(about = LEASE_ABOUT)]
     Lease {
         #[command(subcommand)]
@@ -376,6 +393,13 @@ pub enum RunCommand {
         #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
     },
+    #[command(about = ATTACH_ABOUT)]
+    Attach {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to follow")]
+        run_id: String,
+        #[arg(long, help = "Report steps after this sequence number")]
+        after_step_sequence: Option<u64>,
+    },
     #[command(about = LIST_ABOUT)]
     List {
         #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
@@ -528,6 +552,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         AgentCommand::Env { command } => return run_env(command, target).await,
         AgentCommand::Run { command } => command,
         AgentCommand::Stats => RunCommand::Stats,
+        AgentCommand::StopHost => return stop_host(target.local()?).await,
         AgentCommand::Lease { command } => return run_lease(command, target).await,
         AgentCommand::Tool { command } => return agent_tool::run(command, target).await,
         AgentCommand::Conflict { command } => return agent_conflict::run(command, target).await,
@@ -538,70 +563,98 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         }
     };
     let Target::Local(local) = target else {
-        return run_remote(command, target, json).await;
+        return run_remote(command, target, target, json).await;
     };
     if matches!(&command, RunCommand::Start { inject_credential: true, .. }) {
         return Err(Error::Validation { reason: INJECT_REMOTE_ONLY.to_owned() }.into());
     }
-    Box::pin(run_local(command, local, json)).await
+    Box::pin(run_local(command, target, local, json)).await
 }
 
-async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Output, Failure> {
-    if matches!(
-        &command,
-        RunCommand::Start { .. }
-            | RunCommand::Show { .. }
-            | RunCommand::Detail { .. }
-            | RunCommand::Output { .. }
-            | RunCommand::List { .. }
-            | RunCommand::Stats
-            | RunCommand::Replay { .. }
-            | RunCommand::Artifact { .. }
-            | RunCommand::Author { .. }
-            | RunCommand::Publish { .. }
-            | RunCommand::Session { .. }
-            | RunCommand::Owners { .. }
-            | RunCommand::OwnerField { .. }
-            | RunCommand::Pause { .. }
-            | RunCommand::Resume { .. }
-            | RunCommand::Cancel { .. }
-    ) {
-        let discovered = Remote::discover_for_repository(local.path()).await;
-        let discovered = match discovered {
-            Ok(discovered) => discovered,
-            Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
-                return stats_unavailable();
-            }
-            Err(error) => return Err(error),
-        };
-        match discovered {
-            Some(remote) => {
-                return run_remote(command, &Target::Remote(Box::new(remote)), json).await;
-            }
-            None if matches!(&command, RunCommand::Stats) => {
-                return stats_unavailable();
-            }
-            None if matches!(
-                &command,
-                RunCommand::Start { .. }
-                    | RunCommand::Author { run_id: None, .. }
-                    | RunCommand::Show { .. }
-                    | RunCommand::Output { .. }
-                    | RunCommand::List { .. }
-                    | RunCommand::Replay { .. }
-            ) =>
-            {
-                return Err(host_unavailable());
-            }
-            None => {}
+async fn run_on_host(
+    command: RunCommand,
+    source: &Target,
+    local: &Local,
+    json: bool,
+) -> Result<Output, Failure> {
+    let host =
+        Remote::launch_run_host(local.common_directory()).await?.ok_or_else(host_unavailable)?;
+    run_remote(command, &Target::Remote(Box::new(host)), source, json).await
+}
+
+async fn stop_host(local: &Local) -> Result<Output, Failure> {
+    let process = run_host::stop(local.common_directory()).await?;
+    let text = match process {
+        Some(process) => format!("{HOST_STOPPED}\t{process}"),
+        None => HOST_NOT_RUNNING.to_owned(),
+    };
+    bounded_output(STOP_HOST_COMMAND, &serde_json::json!({ "process": process }), text)
+}
+
+async fn reads_lost_run(
+    command: &RunCommand,
+    local: &Local,
+    store: &SqlStore,
+    services: &RunServices,
+) -> Result<bool, Failure> {
+    match command {
+        RunCommand::Show { run_id }
+        | RunCommand::Detail { run_id, .. }
+        | RunCommand::Attach { run_id, .. } => {
+            let (run_id, _) = admit_run(local, store, run_id.clone()).await?;
+            Ok(services.owner_lost(run_id).await?)
         }
+        RunCommand::List { cursor, limit } => {
+            let repository = local.repository_path()?.to_owned();
+            for run in services.list(repository, cursor.clone(), *limit).await?.rows() {
+                if services.owner_lost(run.run_id).await? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+async fn run_local(
+    command: RunCommand,
+    source: &Target,
+    local: &Local,
+    json: bool,
+) -> Result<Output, Failure> {
+    let discovered = match Remote::discover_for_repository(local.path()).await {
+        Ok(Some(remote)) => Ok(Some(remote)),
+        Ok(None) => Remote::run_host(local.common_directory()).await,
+        Err(error) => Err(error),
+    };
+    match discovered {
+        Ok(Some(remote)) => {
+            return run_remote(command, &Target::Remote(Box::new(remote)), source, json).await;
+        }
+        Ok(None) if matches!(&command, RunCommand::Stats) => return stats_unavailable(),
+        Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
+            return stats_unavailable();
+        }
+        Ok(None) => {}
+        Err(error) if matches!(&error, Failure::Local(Error::AgentRunHostOutdated { .. })) => {
+            match &command {
+                RunCommand::Stats => return stats_unavailable(),
+                RunCommand::Pause { .. } | RunCommand::Cancel { .. } => return Err(error),
+                _ => {}
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    if matches!(&command, RunCommand::Start { .. } | RunCommand::Author { run_id: None, .. }) {
+        return run_on_host(command, source, local, json).await;
     }
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let queued_cancel = match &command {
         RunCommand::Resume { run_id, .. } => {
             admit_run(local, store.as_ref(), run_id.clone()).await?;
-            return Err(host_unavailable());
+            return run_on_host(command, source, local, json).await;
         }
         RunCommand::Cancel { run_id, revision } | RunCommand::Pause { run_id, revision } => {
             let (_, record) = admit_run(local, store.as_ref(), run_id.clone()).await?;
@@ -624,7 +677,7 @@ async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Out
                     && record.run.state == RunState::Queued
                     && record.owner_instance_id.is_some()
             {
-                return Err(host_unavailable());
+                return run_on_host(command, source, local, json).await;
             }
             if matches!(&command, RunCommand::Cancel { .. }) && record.run.state == RunState::Queued
             {
@@ -664,6 +717,18 @@ async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Out
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);
     }
+    if reads_lost_run(&command, local, store.as_ref(), &services).await? {
+        match Remote::ensured_run_host(local.common_directory()).await {
+            Ok(Some(host)) => {
+                return run_remote(command, &Target::Remote(Box::new(host)), source, json).await;
+            }
+            Ok(None) => eprintln!("{OWNER_LOST_UNSETTLED}"),
+            Err(error) => eprintln!(
+                "{OWNER_LOST_UNSETTLED}: {}",
+                crate::output::terminal_safe_field(&error.message())
+            ),
+        }
+    }
     run_with_services(command, local, store, &services, json).await
 }
 
@@ -693,7 +758,12 @@ async fn local_injected_credential(
     Ok(InjectedCredential::from_profile(&profile))
 }
 
-async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<Output, Failure> {
+async fn run_remote(
+    command: RunCommand,
+    target: &Target,
+    source: &Target,
+    json: bool,
+) -> Result<Output, Failure> {
     let (name, operation) = match command {
         RunCommand::Start { request, model, inject_credential } => {
             let request = Box::new(parse_run_request(&request, model)?);
@@ -725,6 +795,9 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
                 limit,
             },
         ),
+        RunCommand::Attach { run_id, after_step_sequence } => {
+            return attach(RunSource::Host { target, source }, run_id, after_step_sequence).await;
+        }
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
         }
@@ -748,7 +821,7 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
         RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
-            let head = target
+            let head = source
                 .read(ReadOperation::Status {})
                 .await?
                 .into_status()?
@@ -799,7 +872,7 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
         AgentRunOperation::Artifact { run_id, .. } => Some(*run_id),
         _ => None,
     };
-    let result = match target.agent_run(operation).await {
+    let result = match agent_run_at_owner(target, source, operation).await {
         Ok(result) => result,
         Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
         Err(error) => return Err(error),
@@ -840,9 +913,125 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
         AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
         AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
         AgentRunResult::Session(session) => session_output(&session),
+        AgentRunResult::Log(_) => Err(result_mismatch(name)),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
     }
+}
+
+async fn agent_run_at_owner(
+    target: &Target,
+    source: &Target,
+    operation: AgentRunOperation,
+) -> Result<AgentRunResult, Failure> {
+    let answered = target.agent_run(operation.clone()).await;
+    let Target::Local(local) = source else { return answered };
+    let owner = run_host::owner_elsewhere(
+        local.common_directory(),
+        &operation,
+        answered.as_ref().map_err(Failure::code),
+    )
+    .await?;
+    match owner {
+        Some(host) => Ok(host.agent_run(operation).await?),
+        None => answered,
+    }
+}
+
+enum RunSource<'source> {
+    Host { target: &'source Target, source: &'source Target },
+    Store(&'source RunServices),
+}
+
+impl RunSource<'_> {
+    async fn detail(
+        &self,
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+    ) -> Result<AgentRunDetail, Failure> {
+        match self {
+            Self::Store(services) => {
+                Ok(services.detail(run_id, after_step_sequence, None, PAGE_LIMIT).await?)
+            }
+            Self::Host { target, .. } => {
+                let operation = AgentRunOperation::Detail {
+                    run_id,
+                    after_step_sequence,
+                    after_artifact_id: None,
+                    limit: PAGE_LIMIT,
+                };
+                match target.agent_run(operation).await? {
+                    AgentRunResult::Detail(detail) => Ok(*detail),
+                    _ => Err(result_mismatch(ATTACH_COMMAND)),
+                }
+            }
+        }
+    }
+
+    async fn log(
+        &self,
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    ) -> Result<Option<AgentRunLog>, Failure> {
+        match self {
+            Self::Store(services) => Ok(services.live_log(run_id, after)?),
+            Self::Host { target, source } => {
+                let operation = AgentRunOperation::Log { run_id, after };
+                match agent_run_at_owner(target, source, operation).await? {
+                    AgentRunResult::Log(log) => Ok(log),
+                    _ => Err(result_mismatch(ATTACH_COMMAND)),
+                }
+            }
+        }
+    }
+}
+
+async fn attach(
+    source: RunSource<'_>,
+    run_id: String,
+    mut after_step_sequence: Option<u64>,
+) -> Result<Output, Failure> {
+    let run_id = run_id_value(run_id)?;
+    let mut log_cursor = None;
+    let mut log_elsewhere = false;
+    let mut pause = agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL;
+    loop {
+        let detail = source.detail(run_id, after_step_sequence).await?;
+        for step in &detail.steps {
+            eprintln!("{}", step_line(step));
+            after_step_sequence = Some(step.sequence);
+        }
+        if detail.next_step_sequence.is_some() {
+            continue;
+        }
+        while let Some(log) = source.log(run_id, log_cursor).await? {
+            log_cursor = Some(log.next);
+            if log.skipped_bytes > 0 {
+                eprintln!("{} {LOG_SKIPPED}", log.skipped_bytes);
+            }
+            if log.text.is_empty() {
+                break;
+            }
+            eprint!("{}", crate::output::terminal_safe(&log.text));
+        }
+        if agent_conflict::settled(&detail.run) || detail.run.state == RunState::Idle {
+            return bounded_output(ATTACH_COMMAND, &detail.run, run_detail_line(&detail));
+        }
+        if log_cursor.is_none() && !log_elsewhere && matches!(source, RunSource::Store(_)) {
+            eprintln!("{LOG_ELSEWHERE}");
+            log_elsewhere = true;
+        }
+        tokio::time::sleep(pause).await;
+        pause = if log_cursor.is_none() {
+            (pause * 2).min(ATTACH_LONGEST_PAUSE)
+        } else {
+            agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL
+        };
+    }
+}
+
+fn step_line(step: &AgentRunStep) -> String {
+    format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
 }
 
 fn list_output(page: AgentRunPage) -> Result<Output, Failure> {
@@ -987,6 +1176,10 @@ pub async fn run_with_services(
             let detail =
                 services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
+        }
+        RunCommand::Attach { run_id, after_step_sequence } => {
+            admit_run(local, store.as_ref(), run_id.clone()).await?;
+            attach(RunSource::Store(services), run_id, after_step_sequence).await
         }
         RunCommand::List { cursor, limit } => {
             let page = services.list(repository, cursor, limit).await?;
@@ -1585,9 +1778,7 @@ fn detail_text(detail: &AgentRunDetail) -> String {
     }
     lines.extend(denial_lines);
     lines.extend(allowed_lines);
-    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
-        format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
-    }));
+    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(step_line));
     lines.extend(detail.artifacts.iter().take(MAX_HUMAN_ROWS).map(|artifact| {
         format!(
             "artifact\t{}\t{}\t{}",

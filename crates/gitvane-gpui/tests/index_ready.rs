@@ -1,12 +1,12 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::future::ready;
-use std::path::Path;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use gitvane_gpui::runtime::index_ready::{
-    INDEX_READ_INTERVAL, INDEX_RETRY_INTERVAL, INDEX_WAIT_LIMIT, read_indexed,
+    INDEX_READ_INTERVAL, INDEX_RETRY_INTERVAL, INDEX_WAIT_LIMIT, IndexSignal, read_indexed,
 };
 use shared_errors::Error;
 use shared_types::repository_insights::{OwnershipGapUnavailability, OwnershipGaps};
@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 const REPOSITORY: &str = "/own";
 const OTHER_REPOSITORY: &str = "/other";
-const REMOTE_REPOSITORY: &str = "remote://host/repository";
+const DAEMON_WAIT: Duration = Duration::from_secs(25);
 
 fn advance_generation(progress: &watch::Sender<HashMap<String, u64>>, repository: &str) {
     progress.send_modify(|generations| {
@@ -28,8 +28,7 @@ async fn progress_wait_delivers_once_and_drops_its_subscription() {
     let reads = Cell::new(0);
     let complete = Cell::new(false);
     let mut work = pin!(read_indexed(
-        Some(receiver),
-        Path::new(REPOSITORY),
+        IndexSignal::Local(Some(receiver)),
         || {
             reads.set(reads.get() + 1);
             ready(Ok(complete.get()))
@@ -64,8 +63,7 @@ async fn completion_during_the_read_is_not_lost() {
     let reads = Cell::new(0);
     let published = Cell::new(0);
     let mut work = pin!(read_indexed(
-        Some(receiver),
-        Path::new(REPOSITORY),
+        IndexSignal::Local(Some(receiver)),
         || {
             reads.set(reads.get() + 1);
             advance_generation(&progress, REPOSITORY);
@@ -89,14 +87,13 @@ async fn completion_during_the_read_is_not_lost() {
 #[tokio::test(start_paused = true)]
 async fn missing_or_closed_progress_and_read_errors_are_reported() {
     let missing =
-        read_indexed(None, Path::new(REPOSITORY), || ready(Ok(false)), |ready| !ready, |_| Ok(()))
+        read_indexed(IndexSignal::Local(None), || ready(Ok(false)), |ready| !ready, |_| Ok(()))
             .await;
     assert!(matches!(missing, Err(Error::HistoryIndexServiceStopped)));
     let (progress, receiver) = watch::channel(HashMap::new());
     drop(progress);
     let closed = read_indexed(
-        Some(receiver),
-        Path::new(REPOSITORY),
+        IndexSignal::Local(Some(receiver)),
         || ready(Ok(false)),
         |ready| !ready,
         |_| Ok(()),
@@ -104,8 +101,7 @@ async fn missing_or_closed_progress_and_read_errors_are_reported() {
     .await;
     assert!(matches!(closed, Err(Error::HistoryIndexServiceStopped)));
     let failed = read_indexed(
-        None,
-        Path::new(REPOSITORY),
+        IndexSignal::Local(None),
         || ready(Err::<bool, _>(Error::ReviewAnalysisCancelled)),
         |ready| !ready,
         |_| Ok(()),
@@ -113,19 +109,22 @@ async fn missing_or_closed_progress_and_read_errors_are_reported() {
     .await;
     assert!(matches!(failed, Err(Error::ReviewAnalysisCancelled)));
     let complete =
-        read_indexed(None, Path::new(REPOSITORY), || ready(Ok(true)), |ready| !ready, |_| Ok(()))
+        read_indexed(IndexSignal::Local(None), || ready(Ok(true)), |ready| !ready, |_| Ok(()))
             .await;
     assert!(matches!(complete, Ok(true)));
 }
 
 #[tokio::test(start_paused = true)]
-async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
-    let (_progress, receiver) = watch::channel(HashMap::new());
+async fn remote_wait_reads_once_per_daemon_answer_and_has_a_deadline() {
     let reads = Cell::new(0);
     let started = tokio::time::Instant::now();
     let outcome = read_indexed(
-        Some(receiver),
-        Path::new(REMOTE_REPOSITORY),
+        IndexSignal::Remote(Box::new(|seen| {
+            Box::pin(async move {
+                tokio::time::sleep(DAEMON_WAIT).await;
+                Ok(seen)
+            })
+        })),
         || {
             reads.set(reads.get() + 1);
             ready(Ok(OwnershipGaps::IndexBuilding))
@@ -138,8 +137,7 @@ async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
         outcome.expect("retain waiting ownership at deadline"),
         OwnershipGaps::IndexBuilding
     );
-    assert!(reads.get() > 1);
-    assert!(reads.get() <= INDEX_WAIT_LIMIT.as_secs() + 1);
+    assert_eq!(reads.get(), INDEX_WAIT_LIMIT.as_secs() / DAEMON_WAIT.as_secs() + 1);
     assert_eq!(started.elapsed(), INDEX_WAIT_LIMIT);
 }
 
@@ -155,8 +153,7 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
         let reads = Cell::new(0);
         let available = Cell::new(false);
         let mut work = pin!(read_indexed(
-            Some(receiver),
-            Path::new(REPOSITORY),
+            IndexSignal::Local(Some(receiver)),
             || {
                 reads.set(reads.get() + 1);
                 ready(if available.get() {

@@ -23,14 +23,15 @@ use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
-    ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
+    ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderProfile,
+    ProviderRepository, ProviderTokenKind,
 };
 use shared_types::{MappedProviderRepository, RemoteEntry};
 
 use crate::forge_repositories::ForgeRepositorySource;
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, SessionDependencies,
-    SystemProviderTransportFactory, VerifiedConnection, headless_token, oauth_refresh_limiter,
+    SystemProviderTransportFactory, VerifiedConnection, oauth_refresh_limiter,
     restore_adapter_with_transport, scope_identity,
 };
 use crate::provider_commands::{
@@ -457,7 +458,7 @@ pub struct SavedAccountUnavailable {
 
 pub fn account_compatibility(account: &ProviderAccount) -> Result<Option<ProviderCompatibility>> {
     match account.kind {
-        identity::ProviderKind::GitHub => Ok(None),
+        identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo => Ok(None),
         identity::ProviderKind::GitLab => providers::gitlab::account_compatibility(
             account.deployment,
             account.server_version.as_deref(),
@@ -542,10 +543,9 @@ impl Session {
         })?;
         let sessions =
             session_dependencies_with_clock(Arc::clone(&store), oauth_credentials, clock)?;
-        let credential = match (profile.oauth.as_ref(), supplied) {
-            (_, Some(token)) => AdapterCredential::Supplied(token),
-            (Some(_), None) => AdapterCredential::Stored { credentials, sessions: &sessions },
-            (None, None) => AdapterCredential::Token(headless_token(&profile, credentials)?),
+        let credential = match supplied {
+            Some(token) => AdapterCredential::Supplied(token),
+            None => AdapterCredential::Stored { credentials, sessions: &sessions },
         };
         let restored = restore_adapter_with_transport(
             &profile,
@@ -672,6 +672,16 @@ impl Session {
     ) -> Result<ProviderIssue> {
         let identity = repository_identity(self.adapter.scope(), &repository)?;
         self.adapter.issue(&identity, number).await
+    }
+
+    pub async fn transition_issue(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        transition: ProviderIssueTransition,
+    ) -> Result<ProviderIssue> {
+        let identity = repository_identity(self.adapter.scope(), &repository)?;
+        self.adapter.transition_issue(&identity, number, transition).await
     }
 }
 

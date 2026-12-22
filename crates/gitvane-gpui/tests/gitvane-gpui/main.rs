@@ -36,6 +36,8 @@ mod diff_reload_keeps_view;
 mod diff_scope;
 #[path = "../diff_viewer.rs"]
 mod diff_viewer;
+#[path = "../excalidraw.rs"]
+mod excalidraw;
 #[path = "../external_browser.rs"]
 mod external_browser;
 #[path = "../file_inspection.rs"]
@@ -87,6 +89,8 @@ mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
 #[path = "../operations.rs"]
 mod operations;
+#[path = "../preview_page.rs"]
+mod preview_page;
 #[path = "../provider_card.rs"]
 mod provider_card;
 #[path = "../pull_request_card.rs"]

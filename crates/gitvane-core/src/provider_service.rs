@@ -1285,6 +1285,9 @@ pub async fn merge_options_on_provider(
         Adapter::GitHub(adapter) if connection.can_review() && current.can_write => {
             adapter.merge_options(&identity, number, expected_head).await
         }
+        Adapter::Forgejo(adapter) if connection.can_review() && current.can_write => {
+            adapter.merge_options(&identity, number, expected_head).await
+        }
         _ => Ok(ProviderMergeOptions {
             mode: ProviderMergeMode::Blocked,
             methods: Vec::new(),
@@ -1309,6 +1312,7 @@ pub async fn reviewer_candidates_on_provider(
     match &connection.adapter {
         Adapter::GitHub(adapter) => adapter.assignable_reviewers(&identity, query).await,
         Adapter::GitLab(adapter) => adapter.assignable_reviewers(&identity, query).await,
+        Adapter::Forgejo(adapter) => adapter.assignable_reviewers(&identity, query).await,
     }
 }
 

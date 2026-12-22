@@ -3,7 +3,8 @@ use gpui::{AnyElement, Div, Entity, div};
 use gpui_base::{h_flex, v_flex};
 use gpui_component::input::InputState;
 use shared_types::agent_bus::{
-    BusConversationEntry, BusDeliverySummary, BusMailbox, BusPrincipalId, BusProvenance,
+    BusConversationEntry, BusConversationReceipt, BusDeliverySummary, BusMailbox, BusPrincipalId,
+    BusProvenance,
 };
 
 use crate::atoms::{
@@ -12,17 +13,39 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_BUS_HELD_MORE_ID, AGENT_BUS_PANEL_SELECTOR, AGENT_BUS_STEER_SEND_ID,
+    AGENT_BUS_HELD_MORE_ID, AGENT_BUS_OLDER_ID, AGENT_BUS_PANEL_SELECTOR, AGENT_BUS_STEER_SEND_ID,
     AGENT_BUS_UNAVAILABLE_SELECTOR, agent_bus_mode_id, agent_bus_release_id,
 };
 use crate::messages::escape_control;
-use crate::model::{AgentChannelsModel, ChannelAction, MAILBOX_MODES};
+use crate::model::{AgentChannelsModel, BusList, ChannelAction, ConversationThread, MAILBOX_MODES};
 use crate::molecules::{
     Segment, centred_empty_state, option_row, segmented_control, titled_section,
 };
 use crate::theme::ThemeStyle;
 
 type Handler = ActionHandler<ChannelAction>;
+
+fn receipt_line(receipt: &BusConversationReceipt) -> String {
+    let state = copy::bus_delivery_state(receipt.state);
+    let line = format!(
+        "{}{}{state}",
+        escape_control(&receipt.recipient.0),
+        copy::AGENT_CHANNELS_SEPARATOR
+    );
+    match &receipt.refusal_reason {
+        Some(reason) => {
+            format!("{line}{}{}", copy::AGENT_CHANNELS_LABEL_SEPARATOR, escape_control(reason))
+        }
+        None => line,
+    }
+}
+
+fn thread_rows(thread: &ConversationThread<'_>) -> Div {
+    v_flex()
+        .gap_2()
+        .child(meta_text(thread.title.clone()))
+        .children(thread.entries.iter().map(|entry| message_row(entry)))
+}
 
 fn message_row(entry: &BusConversationEntry) -> Div {
     let message = &entry.message;
@@ -44,6 +67,7 @@ fn message_row(entry: &BusConversationEntry) -> Div {
                 .children(state.map(meta_text)),
         )
         .child(div().type_primary().child(escape_control(&message.body)))
+        .children(entry.receipts.iter().map(|receipt| meta_text(receipt_line(receipt))))
 }
 
 fn mailbox_row(mailbox: &BusMailbox, on_action: &Handler) -> Div {
@@ -110,6 +134,14 @@ pub fn agent_bus_panel(
         snapshot.into_iter().flat_map(|snapshot| &snapshot.held).flat_map(|(principal, rows)| {
             rows.iter().map(move |row| held_row(principal, row, on_action))
         });
+    let older = snapshot.is_some_and(|snapshot| snapshot.more_conversation).then(|| {
+        secondary_button(
+            AGENT_BUS_OLDER_ID,
+            copy::AGENT_BUS_LOAD_OLDER,
+            action_click(on_action, ChannelAction::LoadMore(BusList::Conversation)),
+        )
+        .into_any_element()
+    });
     v_flex()
         .debug_selector(|| AGENT_BUS_PANEL_SELECTOR.to_owned())
         .size_full()
@@ -120,8 +152,8 @@ pub fn agent_bus_panel(
         .child(steer_row)
         .child(titled_section(
             copy::AGENT_BUS_CONVERSATION,
-            [],
-            snapshot.into_iter().flat_map(|snapshot| &snapshot.conversation).map(message_row),
+            older,
+            model.threads().iter().map(thread_rows),
             copy::AGENT_BUS_EMPTY,
         ))
         .child(titled_section(
@@ -138,7 +170,7 @@ pub fn agent_bus_panel(
             secondary_button(
                 AGENT_BUS_HELD_MORE_ID,
                 copy::AGENT_RUNS_LOAD_MORE,
-                action_click(on_action, ChannelAction::LoadMoreHeld),
+                action_click(on_action, ChannelAction::LoadMore(BusList::Held)),
             )
         }))
         .into_any_element()

@@ -48,11 +48,11 @@ mod cache_compaction;
 mod cache_engine;
 mod cache_retention;
 mod cache_roles;
-mod code_index_cache;
-pub use code_index_cache::{
-    CODE_INDEX_AGGREGATE_BUDGET_BYTES, CODE_INDEX_NAMESPACE_BUDGET_BYTES,
-    CODE_INDEX_SHARD_MAX_BYTES, CODE_INDEX_TOKEN_MAX_BYTES, get_code_postings, get_code_symbols,
-    put_code_postings, put_code_symbols,
+mod code_index;
+pub use code_index::{
+    CODE_INDEX_BUDGET_BYTES, CODE_INDEX_FILE_NAME, CODE_INDEX_REPOSITORY_BUDGET_BYTES, CodeChunk,
+    CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodePosting, CodePostings, CodeSegment,
+    CodeSegmentEntry, CodeTreeFiles, unreadable_code_index,
 };
 mod ci_insights;
 mod commit_graph;
@@ -160,7 +160,7 @@ mod schema;
 mod secure_fs;
 mod store_busy;
 mod window_bounds;
-pub use window_bounds::{SavedWindowBounds, WindowMode, WindowRect};
+pub use window_bounds::{SavedPaneWidths, SavedWindowBounds, WindowMode, WindowRect};
 mod tracker_preview_version;
 pub use store_busy::{STORE_BUSY_RETRIES, store_busy_backoff};
 pub use tracker_preview_version::{
@@ -181,6 +181,7 @@ pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
+pub use sql::ProfileChangeFeed;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
@@ -196,11 +197,12 @@ pub use sql::local_agent_reviews::{
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
 pub use sql::team_docs::{
-    DocumentHolding, ForeignOwner, TeamLogHead, TeamLogRead, append_team_change_after,
-    claim_team_document, create_team_document, list_all_trusted_devices, list_team_changes,
-    list_trusted_devices, merge_team_snapshot, migrate_team_document, read_team_log,
-    remember_team_peer_address, team_document_holding, team_document_repository,
-    team_peer_addresses, trust_device, untrust_device,
+    DocumentHolding, ForeignOwner, ReboundTeamDocuments, TeamLogHead, TeamLogRead,
+    append_team_change_after, claim_team_document, create_team_document, list_all_trusted_devices,
+    list_team_changes, list_team_documents_of, list_trusted_devices, merge_team_snapshot,
+    migrate_team_document, read_team_log, rebind_team_documents, remember_team_peer_address,
+    team_document_holding, team_document_repository, team_peer_addresses, trust_device,
+    untrust_device,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
@@ -238,12 +240,13 @@ pub use cache_compaction::{
     CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
 };
 pub use cache_engine::{
-    CACHE_ENGINE_FILE_NAME, cache_engine_metrics, cache_engine_path, cache_engine_peer_metrics,
-    compact_cache_engine, inspect_cache_engine, open_cache_engine, verify_cache_engine,
+    CACHE_ENGINE_FILE_NAME, RebuildableEngine, cache_engine_metrics, cache_engine_path,
+    cache_engine_peer_metrics, compact_cache_engine, inspect_cache_engine, open_cache_engine,
+    verify_cache_engine,
 };
 pub use cache_roles::{
-    CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, open_cache_store,
-    open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
+    CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, compact_cache_store,
+    open_cache_store, open_gui_cache_store, seal_cache_store,
 };
 pub use ci_insights::merge_ci_check_attempts;
 pub use commit_graph::{
@@ -254,9 +257,9 @@ pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
-    get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,
-    put_app_settings, put_window_bounds, put_workspace_session, store_identity,
-    update_app_settings,
+    get_pull_request_panes, get_scheduled_advisory_corpus_snapshot, get_window_bounds,
+    get_workspace_session, put_app_settings, put_pull_request_panes, put_window_bounds,
+    put_workspace_session, store_identity, update_app_settings,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};
@@ -415,8 +418,8 @@ pub use sql::{
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
-    list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
-    set_pinned_repository,
+    list_pinned_repositories, list_recent_repositories, record_recent_repository,
+    remove_recent_repository, replace_recent_repositories, set_pinned_repository,
 };
 pub use sql::{
     StackPlanDraft, StackPlanLayer, StackPlanLayerSource, discard_stack_plan_draft,

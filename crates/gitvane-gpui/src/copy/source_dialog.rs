@@ -23,6 +23,7 @@ pub const CLONE_HINT_HTTPS: &str = "https URL";
 pub const CLONE_HINT_LOCAL: &str = "local path";
 pub const CLONE_FORGE_GITHUB: &str = "GitHub";
 pub const CLONE_FORGE_GITLAB: &str = "GitLab";
+pub const CLONE_FORGE_FORGEJO: &str = "Forgejo";
 pub const CLONE_HISTORY_FULL: &str = "Full history";
 pub const CLONE_HISTORY_SHALLOW: &str = "Shallow (latest commit)";
 pub const CLONE_BROWSE: &str = "Browse…";

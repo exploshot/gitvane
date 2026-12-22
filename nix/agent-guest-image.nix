@@ -12,7 +12,10 @@ let
   git = pkgs.gitMinimal;
   guestCommandPath = "/bin:${lib.makeBinPath [ pkgs.coreutils busybox git ]}:/run/gitvane/layers/user/bin";
   nodejs = pkgs.nodejs-slim_22;
-  python3 = pkgs.python3;
+  python3 = pkgs.python3.buildEnv.override {
+    extraLibs = [ pkgs.python3.pkgs.pip ];
+    permitUserSite = true;
+  };
   nix = pkgs.nix;
   squashfsTools = pkgs.squashfsTools;
   guestLayerBuild = pkgs.writeShellScriptBin "gitvane-layer-build" ''
@@ -100,6 +103,12 @@ let
     keyUsage = critical,digitalSignature,keyEncipherment
     extendedKeyUsage = serverAuth
     subjectAltName = IP:127.0.0.1
+    subjectKeyIdentifier = hash
+    authorityKeyIdentifier = keyid
+    [egress_registry]
+    basicConstraints = critical,CA:FALSE
+    keyUsage = critical,digitalSignature
+    extendedKeyUsage = serverAuth
     subjectKeyIdentifier = hash
     authorityKeyIdentifier = keyid
   '';
@@ -260,7 +269,7 @@ let
     { name = "openssl"; package = pkgs.openssl; }
     { name = "nodejs"; package = nodejs; }
     { name = "npm"; package = nodejs.npm; }
-    { name = "python3"; package = python3; }
+    { name = "python3"; package = python3; version = pkgs.python3.version; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
     { name = "gitvane-task-service"; package = taskService; }
     { name = "gitvane-egress"; package = egressClient; version = "1"; }
@@ -420,8 +429,7 @@ let
       -CA /run/gitvane/egress-ca.pem -CAkey /run/gitvane/egress-ca-key.pem \
       -keyout /run/gitvane/egress-key.pem -out /run/gitvane/egress-cert.pem \
       -days 365 -subj /CN=gitvane-egress >/dev/null
-    ${busybox}/bin/rm -f /run/gitvane/egress-ca-key.pem
-    ${busybox}/bin/chmod 0400 /run/gitvane/egress-key.pem
+    ${busybox}/bin/chmod 0400 /run/gitvane/egress-ca-key.pem /run/gitvane/egress-key.pem
     ${busybox}/bin/chmod 0444 /run/gitvane/egress-cert.pem /run/gitvane/egress-ca.pem
     step worktree-virtiofs
     printf 'gitvane-init: awaiting worktree virtiofs\n'
@@ -484,6 +492,8 @@ pkgs.stdenvNoCC.mkDerivation {
     chmod 0444 root/etc/gitvane/conflict-bundle-reader.py
     cp ${baseClosure}/registration root/etc/gitvane/store-registration
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
+    cp ${egressCertificateConfig} root/etc/gitvane/egress-openssl.cnf
+    ln -s ${pkgs.openssl}/bin/openssl root/etc/gitvane/openssl
     cp ${init} root/init
     chmod 0555 root/init
     cp ${runtimeMount} root/etc/gitvane/runtime-mount

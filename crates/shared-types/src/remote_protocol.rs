@@ -165,6 +165,9 @@ pub enum RpcMethod {
 // Generic transports register launches by projection, never by output; NGG-243.
 pub trait RpcOperation {
     fn method(&self) -> RpcMethod;
+    fn expected_response_bytes(&self) -> Option<usize> {
+        None
+    }
     fn interrupted_outcome_unknown(&self) -> bool {
         true
     }

@@ -75,6 +75,9 @@ pub fn back_to_parent(label: &str) -> String {
 }
 pub const REPOSITORY_LOCATE: &str = "Locate repository";
 pub const JOB_LOADING_REPOSITORY: &str = "Loading repository";
+pub const JOB_INDEXING_CODE: &str = "Indexing code for search";
+pub const CODE_INDEX_FAILED: &str = "The code index could not be updated";
+pub const CODE_INDEX_FULL: &str = "The code index reached its size limit";
 pub const JOB_LOADING_LISTINGS: &str = "Loading tags, worktrees and submodules";
 pub const LISTINGS_LOAD_FAILED: &str = "Could not load tags, worktrees and submodules";
 pub const JOB_LOADING_SUBTREES: &str = "Loading subtrees";

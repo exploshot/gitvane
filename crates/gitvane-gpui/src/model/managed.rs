@@ -16,7 +16,7 @@ use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
 };
-use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::guest_layers::{self, GuestLayerStatus};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 use crate::atoms::BadgeTone;
@@ -173,6 +173,10 @@ impl ManagedCommand {
             Self::Fetch(_) => CommandKind::Fetch.failure(error),
             Self::Push(_) => CommandKind::Push.failure(error),
             Self::BuildLayer { .. } => copy::LAYER_BUILD_FAILED,
+            Self::FetchGuestLayer(name) if name == guest_layers::BASE_LAYER_NAME => {
+                copy::GUEST_IMAGE_FETCH_FAILED
+            }
+            Self::FetchGuestLayer(_) => copy::GUEST_LAYER_FETCH_FAILED,
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }

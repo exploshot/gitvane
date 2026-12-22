@@ -200,6 +200,7 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
         .args(["agent", "run", "start", "--request"])
         .arg(serde_json::to_string(&request).unwrap())
         .env("GITVANE_DATA_DIR", &root)
+        .env("GITVANE_RESOURCE_DIR", &root)
         .output()
         .unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

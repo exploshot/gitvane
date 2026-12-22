@@ -38,6 +38,8 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../dashboard.rs"]

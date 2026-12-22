@@ -8,14 +8,31 @@ pub const MANAGE_BRANCH_HEALTH: &str = "Branch health";
 pub const MANAGE_BRANCHES: &str = "Branch";
 pub const MANAGE_REMOTES: &str = "Remotes";
 pub const MANAGE_TEAM_DOCUMENTS: &str = "Team documents";
-pub const TEAM_DOCUMENTS_HINT: &str =
-    "Create a graph document for this repository, or sync one through a remote";
+pub const TEAM_DOCUMENTS_HINT: &str = "Create a graph document for this repository, sync one through a remote, or move the documents \
+     of a checkout that was moved or cloned again here";
 pub const TEAM_DOCUMENT_CREATE: &str = "Create document";
 pub const TEAM_DOCUMENT_TAKE_OWNERSHIP: &str =
     "Move from another repository (shares both repositories' reviews)";
 pub const JOB_CREATING_TEAM_DOCUMENT: &str = "Creating team document";
 pub const TEAM_DOCUMENT_CREATE_FAILED: &str = "Could not create the team document";
 pub const TEAM_DOCUMENT_CREATED: &str = "Team document created";
+pub const JOB_PLANNING_TEAM_DOCUMENT_REBIND: &str = "Looking for the old checkout";
+pub const TEAM_DOCUMENT_REBIND: &str = "Move from old checkout";
+pub const JOB_REBINDING_TEAM_DOCUMENT: &str = "Moving team documents";
+pub const TEAM_DOCUMENT_REBIND_FAILED: &str = "Could not move the team documents";
+const TEAM_DOCUMENTS_REBOUND: &str = "Team documents moved to this repository: ";
+pub const TEAM_DOCUMENTS_ALREADY_BOUND: &str = "This repository already holds the team document";
+const TEAM_DOCUMENTS_CONTESTED: &str =
+    "Moved, but another repository also saved them; sync them with the move option enabled: ";
+const TEAM_DOCUMENTS_SEPARATOR: &str = ", ";
+const TEAM_DOCUMENTS_LINE_SEPARATOR: &str = "\n";
+pub const REBIND_TITLE: &str = "Is the old checkout gone?";
+pub const REBIND_WARNING: &str = "Another checkout holds these team documents. If it still exists, it loses them and their \
+     trusted devices.";
+pub const REBIND_CONFIRM: &str = "It is gone, move them";
+const REBIND_FROM_UNKNOWN: &str = "GitVane does not know where the old checkout was.";
+const REBIND_FROM_UNREACHABLE: &str =
+    "The old checkout can be one of these, which cannot be opened now: ";
 pub const TEAM_DOCUMENT_SYNC: &str = "Sync document";
 pub const TEAM_DOCUMENT_PLACEHOLDER: &str = "multiplan";
 pub const JOB_SYNCING_TEAM_DOCUMENT: &str = "Syncing team document";
@@ -49,6 +66,31 @@ pub const REFUSAL_REMOTE_NAME: &str = "Enter one new remote name";
 pub const REMOVE_REMOTE_TITLE: &str = "Remove this remote?";
 pub const REMOVE_REMOTE_WARNING: &str =
     "The remote and its remote-tracking branches are deleted from this repository.";
+
+pub fn team_documents_rebound(documents: &[String], contested: &[String]) -> String {
+    [(TEAM_DOCUMENTS_REBOUND, documents), (TEAM_DOCUMENTS_CONTESTED, contested)]
+        .into_iter()
+        .filter(|(_, documents)| !documents.is_empty())
+        .map(|(label, documents)| format!("{label}{}", documents.join(TEAM_DOCUMENTS_SEPARATOR)))
+        .collect::<Vec<_>>()
+        .join(TEAM_DOCUMENTS_LINE_SEPARATOR)
+}
+
+pub fn rebind_subject(
+    documents: usize,
+    trusted_devices: usize,
+    unreachable: &[String],
+    repository: &str,
+) -> String {
+    let from = if unreachable.is_empty() {
+        REBIND_FROM_UNKNOWN.to_owned()
+    } else {
+        format!("{REBIND_FROM_UNREACHABLE}{}", unreachable.join(TEAM_DOCUMENTS_SEPARATOR))
+    };
+    format!(
+        "Move {documents} document(s) and {trusted_devices} trusted device(s) to {repository}. {from}"
+    )
+}
 
 pub fn remove_remote_subject(name: &str) -> String {
     format!("{ACTION_REMOVE} {name}")
@@ -170,6 +212,7 @@ pub const SUBMODULE_BADGE_HEAD_PIN: &str = "HEAD pin";
 pub const SUBMODULE_BADGE_INDEX_PIN: &str = "Index pin";
 pub const SUBMODULE_CHECKOUT_COMMIT: &str = "Check out commit";
 pub const SUBMODULE_CHECKOUT_FAILED: &str = "Could not check out the submodule commit";
+pub const SUBMODULE_REFS_FAILED: &str = "Could not load the branches and tags of the submodule";
 pub const SUBMODULE_HISTORY_FAILED: &str = "Could not load the submodule history";
 pub const JOB_CHECKING_OUT_SUBMODULE: &str = "Checking out submodule commit";
 pub const JOB_LOADING_SUBMODULE_HISTORY: &str = "Loading submodule history";

@@ -50,6 +50,7 @@ pub fn endpoint(raw: &str, kind: ProviderKind) -> Result<Url> {
     let expected = match kind {
         ProviderKind::GitHub => GITHUB_OAUTH_HOST,
         ProviderKind::GitLab => GITLAB_OAUTH_HOST,
+        ProviderKind::Forgejo => return Err(super::config::unsupported_sign_in()),
     };
     let url =
         Url::parse(raw).map_err(|_| Error::Validation { reason: REJECTED_ENDPOINT.to_owned() })?;

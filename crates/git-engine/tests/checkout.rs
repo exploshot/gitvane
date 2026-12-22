@@ -6,7 +6,9 @@ use common::bare_remote::{
     BareRemoteFixture, DIRTY_CONTENT, FETCH_REFSPEC, INITIAL_CONTENT, MAIN_BRANCH, ORIGIN,
     REMOTE_CONTENT, TRACKED_FILE, TRACKING_REF,
 };
-use git_engine::{checkout_branch, create_branch, delete_branch, inspect_context_target};
+use git_engine::{
+    checkout_branch, create_branch, delete_branch, inspect_context_target, unmerged_branches,
+};
 use git2::{BranchType, Oid};
 use shared_errors::{Error, ErrorClass};
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
@@ -93,6 +95,8 @@ fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
     let unmerged =
         inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
     assert_eq!(unmerged.branch_merged, Some(false));
+    let names = [TOPIC.to_owned(), "merged".to_owned()];
+    assert_eq!(unmerged_branches(repo_path(&fixture), &names, &|| Ok(())).unwrap(), [TOPIC]);
     assert_eq!(unmerged.branch_checked_out, Some(false));
     assert!(!unmerged.rewrite_reachable);
     assert!(unmerged.has_parent);

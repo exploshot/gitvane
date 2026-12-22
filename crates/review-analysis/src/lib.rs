@@ -67,6 +67,7 @@ const PAGE_MATERIALIZATION_PHASE: &str = "analyze-page-materialization";
 const PUBLICATION_PHASE: &str = "analyze-publication";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
 const HOTSPOT_UNAVAILABLE_SUMMARY: &str = "Hotspot history unavailable:";
+const UNREADABLE_IMPORT_SUMMARY: &str = "Some imports could not be read for relations in";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
 const SECTION_ID_HEX_BYTES: usize = 24;
@@ -701,6 +702,7 @@ fn ranges_for_hunk(
 }
 
 struct FileDraft {
+    unreadable_import: Option<String>,
     previous_path: Option<String>,
     line_coverage: ReviewFileLineCoverage,
     section_anchors: Vec<Vec<ReviewAnchor>>,
@@ -766,6 +768,7 @@ fn build_file(
     let stylesheet = stylesheet_path(&inventory_file.path);
     let section_anchors = Vec::new();
     let mut sections = Vec::new();
+    let mut unreadable_import = None;
     if inventory_file.line_coverage == ReviewFileLineCoverage::Complete {
         let diff_file = diff_file
             .ok_or_else(|| invalid("complete review coverage local patch is unavailable"))?;
@@ -798,6 +801,7 @@ fn build_file(
         } else {
             Vec::new()
         };
+        unreadable_import = module_scopes.iter().find_map(|scope| scope.unreadable_import.clone());
         let mut remaining_comment_state_bytes = tokens::MAX_COMMENT_LINE_STATE_BYTES;
         let comment_states = if family == LanguageFamily::Rust {
             None
@@ -847,6 +851,7 @@ fn build_file(
     }
     let change_kind = file_change_kind(path_classification, &sections);
     Ok(FileDraft {
+        unreadable_import,
         previous_path: inventory_file.previous_path.clone(),
         line_coverage: inventory_file.line_coverage,
         section_anchors,
@@ -1004,6 +1009,19 @@ struct AssemblyContext<'a, 'source> {
     progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
 }
 
+fn unreadable_import_notice(drafts: &[FileDraft]) -> String {
+    let mut unreadable = drafts.iter().filter_map(|draft| {
+        draft.unreadable_import.as_deref().map(|cause| (draft.facts.path.as_str(), cause))
+    });
+    let Some((path, cause)) = unreadable.next() else {
+        return String::new();
+    };
+    match unreadable.count() {
+        0 => format!(" {UNREADABLE_IMPORT_SUMMARY} {path} ({cause})."),
+        more => format!(" {UNREADABLE_IMPORT_SUMMARY} {path} ({cause}) and {more} more files."),
+    }
+}
+
 fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Result<ReviewAnalysis> {
     let AssemblyContext {
         graph,
@@ -1078,6 +1096,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         Some(reason) => format!(" {HOTSPOT_UNAVAILABLE_SUMMARY} {reason}."),
         None => String::new(),
     };
+    let import_notice = unreadable_import_notice(drafts);
     let mut analysis = ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         scope: inventory.scope.clone(),
@@ -1085,7 +1104,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             .to_string(),
         summary: format!(
             "Review {file_count} changed files across {stack_count} stacks linked by \
-             {relation_count} relations.{truncation_notice}{hotspot_notice}"
+             {relation_count} relations.{truncation_notice}{hotspot_notice}{import_notice}"
         ),
         confidence: None,
         stacks,

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
+use store::RebuildableEngine;
 use store::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, EngineCompaction, EngineInspection, VerifyFinding,
 };
@@ -10,6 +11,7 @@ use store::engine::{
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 
+const CODE_INDEX_HELP: &str = "Use the code search index instead of the cache";
 const INSPECT_ABOUT: &str = "List storage engine keyspaces with record counts and decoded samples";
 const VERIFY_ABOUT: &str = "Check engine records, registry and indexes against the file";
 const COMPACT_ABOUT: &str = "Compact the engine file; refused while any other process has it open";
@@ -32,11 +34,19 @@ pub enum StoreCommand {
         keyspace: Option<String>,
         #[arg(help = "Decoded records shown per keyspace", long, default_value_t = DEFAULT_SAMPLE_LIMIT)]
         samples: usize,
+        #[arg(help = CODE_INDEX_HELP, long)]
+        code_index: bool,
     },
     #[command(about = VERIFY_ABOUT)]
-    Verify,
+    Verify {
+        #[arg(help = CODE_INDEX_HELP, long)]
+        code_index: bool,
+    },
     #[command(about = COMPACT_ABOUT)]
-    Compact,
+    Compact {
+        #[arg(help = CODE_INDEX_HELP, long)]
+        code_index: bool,
+    },
     #[command(about = EXPORT_ABOUT)]
     Export {
         #[arg(help = "Destination file; it must not exist")]
@@ -58,12 +68,17 @@ struct VerifyReport<'a> {
 pub fn run(command: StoreCommand) -> Result<Output, Failure> {
     let data_dir = data_dir::app_data_dir()?;
     match command {
-        StoreCommand::Inspect { keyspace, samples } => {
-            let inspection = store::inspect_cache_engine(&data_dir, keyspace.as_deref(), samples)?;
+        StoreCommand::Inspect { keyspace, samples, code_index } => {
+            let inspection = store::inspect_cache_engine(
+                &data_dir,
+                engine(code_index),
+                keyspace.as_deref(),
+                samples,
+            )?;
             Output::new(INSPECT_COMMAND, &inspection, inspection_text(&inspection))
         }
-        StoreCommand::Verify => {
-            let findings = store::verify_cache_engine(&data_dir)?;
+        StoreCommand::Verify { code_index } => {
+            let findings = store::verify_cache_engine(&data_dir, engine(code_index))?;
             let text = if findings.is_empty() {
                 NO_FINDINGS.to_owned()
             } else {
@@ -71,8 +86,8 @@ pub fn run(command: StoreCommand) -> Result<Output, Failure> {
             };
             Output::new(VERIFY_COMMAND, &VerifyReport { findings: &findings }, text)
         }
-        StoreCommand::Compact => {
-            let compaction = store::compact_cache_engine(&data_dir)?;
+        StoreCommand::Compact { code_index } => {
+            let compaction = store::compact_cache_engine(&data_dir, engine(code_index))?;
             Output::new(COMPACT_COMMAND, &compaction, compaction_text(&compaction))
         }
         StoreCommand::Export { file } => {
@@ -84,6 +99,10 @@ pub fn run(command: StoreCommand) -> Result<Output, Failure> {
             Output::new(IMPORT_COMMAND, &file, format!("{}\n", file.display()))
         }
     }
+}
+
+fn engine(code_index: bool) -> RebuildableEngine {
+    if code_index { RebuildableEngine::CodeIndex } else { RebuildableEngine::Cache }
 }
 
 fn inspection_text(inspection: &EngineInspection) -> String {

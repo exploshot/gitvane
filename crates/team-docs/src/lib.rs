@@ -18,10 +18,11 @@ use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
 pub use space::{
-    Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, EntryHeader, MAX_ENTRY_BYTES,
-    MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId, RecordChange, RecordId, RecoveryKey, Seat,
-    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin,
-    VerifiedUpdate, refuse,
+    Acceptance, AdmissionCode, Anchor, AnchoredPoint, DeviceCode, DocumentIdentity, EntryHeader,
+    LivePresence, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId,
+    PRESENCE_FRAME_BYTES, PresenceFrame, RecordChange, RecordId, RecoveryKey, Seat, SpaceChange,
+    SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    refuse,
 };
 pub use zeroize::Zeroizing;
 
@@ -61,6 +62,18 @@ pub trait PresenceExchange: Send + Sync + 'static {
     fn reply(&self, document: &str) -> shared_errors::Result<Vec<u8>>;
     fn receive(&self, document: &str, from: &DeviceId, payload: &[u8])
     -> shared_errors::Result<()>;
+
+    fn admits(&self, _device: &DeviceId) -> shared_errors::Result<bool> {
+        Ok(false)
+    }
+
+    fn hear(&self, _from: &DeviceId, _frame: &[u8]) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn gone(&self, _device: &DeviceId) -> shared_errors::Result<()> {
+        Ok(())
+    }
 }
 
 const NODES: &str = "nodes";

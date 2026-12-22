@@ -148,7 +148,7 @@ fn source_cell(source: Option<IssueOrigin>) -> Div {
             let glyph = match source {
                 IssueOrigin::GitHub => IconName::Github,
                 IssueOrigin::GitLab => IconName::Gitlab,
-                IssueOrigin::YouTrack => IconName::Server,
+                IssueOrigin::Forgejo | IssueOrigin::YouTrack => IconName::Server,
                 IssueOrigin::Jira => IconName::Globe,
             };
             icon_badge(glyph, source_name(source), BadgeTone::Neutral).into_any_element()

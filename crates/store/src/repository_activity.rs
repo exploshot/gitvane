@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use redb::ReadableDatabase;
-use redb::{Database, ReadableTable, WriteTransaction};
+use redb::{ReadableTable, WriteTransaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::CommitNode;
 use shared_types::repository_insights::{ActivityCommit, ActivityMatches, ActivitySelection};
 
+use crate::StoreHandle;
 use crate::schema::{
     REPOSITORY_ACTIVITY_COMMITS as COMMITS, REPOSITORY_ACTIVITY_DAYS as DAYS,
     REPOSITORY_ACTIVITY_LINE_META as LINE_META, REPOSITORY_ACTIVITY_LINE_STATS as LINE_STATS,
@@ -135,7 +136,7 @@ fn line_status(
 }
 
 pub fn begin_repository_activity_lines(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     indexed_count: u64,
@@ -175,7 +176,7 @@ pub fn begin_repository_activity_lines(
 }
 
 pub fn get_repository_activity_line_statistics(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     nodes: &[CommitNode],
 ) -> Result<Vec<Option<(u64, u64)>>, Error> {
@@ -196,7 +197,7 @@ pub fn get_repository_activity_line_statistics(
 }
 
 pub fn append_repository_activity_lines(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     start: u64,
@@ -282,7 +283,7 @@ pub fn append_repository_activity_lines(
 }
 
 pub fn finish_repository_activity_lines<C>(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     indexed_count: u64,
@@ -544,7 +545,11 @@ pub(crate) fn evict_repository_activity(
     Ok(())
 }
 
-fn reset_activity(db: &Database, repository_key: &[u8; 32], snapshot: &str) -> Result<(), Error> {
+fn reset_activity(
+    db: &StoreHandle,
+    repository_key: &[u8; 32],
+    snapshot: &str,
+) -> Result<(), Error> {
     let write = crate::commit_index::begin_rebuildable_write(db)?;
     clear_activity(&write, repository_key)?;
     store_meta(
@@ -556,7 +561,7 @@ fn reset_activity(db: &Database, repository_key: &[u8; 32], snapshot: &str) -> R
 }
 
 pub fn begin_repository_activity(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     indexed_count: u64,
@@ -619,7 +624,7 @@ pub fn begin_repository_activity(
 }
 
 pub fn rebind_repository_activity_snapshot(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     previous: &str,
     snapshot: &str,
@@ -656,7 +661,7 @@ pub fn rebind_repository_activity_snapshot(
 }
 
 pub fn repository_activity_ready(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     indexed_count: u64,
@@ -691,7 +696,7 @@ pub struct ActivityDeltaWrites {
 }
 
 pub fn replace_repository_activity_prefix(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     previous: &str,
     snapshot: &str,
@@ -906,7 +911,7 @@ pub fn replace_repository_activity_prefix(
 }
 
 pub fn missing_repository_activity(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     nodes: &[CommitNode],
@@ -931,7 +936,7 @@ pub fn missing_repository_activity(
 }
 
 pub fn append_repository_activity(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     start: u64,
@@ -1042,7 +1047,7 @@ pub fn append_repository_activity(
 }
 
 pub fn finish_repository_activity(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     indexed_count: u64,
@@ -1121,7 +1126,7 @@ pub fn finish_repository_activity(
 }
 
 pub fn get_repository_activity_days(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     from_day: i64,
@@ -1175,7 +1180,7 @@ pub fn get_repository_activity_days(
 }
 
 pub fn get_repository_activity_commits(
-    db: &Database,
+    db: &StoreHandle,
     repository: &str,
     snapshot: &str,
     selection: &ActivitySelection,

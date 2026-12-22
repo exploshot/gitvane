@@ -67,6 +67,7 @@ def declared_test_targets(package):
 CONSOLIDATED_MODULE = re.compile(r'^mod (\w+);$')
 PATH_ATTRIBUTE = re.compile(r'^#\[path = "([^"]+)"\]$')
 TEST_ATTRIBUTE = re.compile(r'#\[(?:\w+::)*test\b')
+SUPPORT_DIRECTORY = 'support'
 CHILD_MODULE = re.compile(r'^\s*(?:pub )?mod \w+;', re.MULTILINE)
 
 
@@ -85,6 +86,8 @@ def module_source(main, name, attributes):
 
 
 def declares_tests(source):
+    if SUPPORT_DIRECTORY in source.parent.parts:
+        return False
     text = source.read_text()
     return bool(TEST_ATTRIBUTE.search(text) or CHILD_MODULE.search(text))
 

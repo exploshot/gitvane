@@ -3,7 +3,7 @@ use std::{cell::Cell, fs, io::Write, os::unix::fs::symlink, path::Path, process:
 use git2::{ObjectType, Repository};
 
 use git_engine::history_purge::{
-    finalize_history_purge, purge_history, purge_history_with_checkpoint,
+    finalize_history_purge, list_history_purges, purge_history, purge_history_with_checkpoint,
     purge_history_with_publication, purge_history_with_visit_observer, undo_history_purge,
 };
 use shared_errors::Error;
@@ -1072,6 +1072,93 @@ fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
     undo_history_purge(&path, &report.purge_id, git_engine::GitEnvironmentPolicy::ScrubInherited)
         .unwrap();
     assert_eq!(git(&linked, &["rev-parse", "HEAD"]), old);
+}
+
+fn secret_repository(path: &Path) {
+    fs::create_dir(path).unwrap();
+    git(path, &["init", "-q", "-b", "main"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("safe"), b"safe").unwrap();
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", "--all"]);
+    git(path, &["commit", "-qm", "root"]);
+}
+
+fn secret_request(refs: RefScope) -> PurgeRequest {
+    PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    }
+}
+
+#[test]
+fn purge_and_undo_from_a_linked_worktree_move_every_detached_head() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("primary");
+    secret_repository(&path);
+    let linked = directory.path().join("linked");
+    let other = directory.path().join("other");
+    for worktree in [&linked, &other] {
+        git(&path, &["worktree", "add", "--detach", "-q", worktree.to_str().unwrap(), "HEAD"]);
+    }
+    git(&path, &["checkout", "-q", "--detach"]);
+    let old = git(&path, &["rev-parse", "HEAD"]);
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+
+    let report = purge_history(&linked, &secret_request(RefScope::All), environment).unwrap();
+
+    let new = git(&path, &["rev-parse", "refs/heads/main"]);
+    assert_ne!(new, old);
+    for worktree in [&path, &linked, &other] {
+        assert_eq!(git(worktree, &["rev-parse", "HEAD"]), new);
+    }
+    undo_history_purge(&linked, &report.purge_id, environment).unwrap();
+    for worktree in [&path, &linked, &other] {
+        assert_eq!(git(worktree, &["rev-parse", "HEAD"]), old);
+    }
+}
+
+#[test]
+fn a_purge_that_stops_between_two_refs_can_be_undone() {
+    let names = ["refs/heads/first", "refs/heads/second"];
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let mut interrupted = 0;
+    for blocked in names {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("primary");
+        secret_repository(&path);
+        let old = git(&path, &["rev-parse", "HEAD"]);
+        for name in names {
+            git(&path, &["update-ref", name, &old]);
+        }
+        let reflog = path.join(".git/logs").join(blocked);
+        fs::remove_file(&reflog).unwrap();
+        fs::create_dir(&reflog).unwrap();
+        fs::write(reflog.join("child"), b"").unwrap();
+        let refs = RefScope::Explicit { refs: names.map(str::to_owned).to_vec() };
+
+        purge_history(&path, &secret_request(refs), environment).unwrap_err();
+
+        let rewritten = names.iter().any(|name| git(&path, &["rev-parse", name]) != old);
+        let pending = list_history_purges(&path).unwrap();
+        assert_eq!(pending.len(), usize::from(rewritten));
+        fs::remove_dir_all(&reflog).unwrap();
+        for manifest in &pending {
+            undo_history_purge(&path, &manifest.purge_id, environment).unwrap();
+            interrupted += 1;
+        }
+        for name in names {
+            assert_eq!(git(&path, &["rev-parse", name]), old);
+        }
+        assert!(git(&path, &["for-each-ref", "refs/gitvane"]).is_empty());
+    }
+    assert_eq!(interrupted, 1);
 }
 
 #[test]

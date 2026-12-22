@@ -7,7 +7,7 @@ use crate::{
     validation::repository_zero_oid,
 };
 use shared_errors::Error as SharedError;
-use shared_types::RefTransactionWarning;
+use shared_types::{PushWarning, RefTransactionWarning};
 
 const HOOK: &str = "reference-transaction";
 const PREPARED: &str = "prepared";
@@ -26,6 +26,8 @@ pub(crate) struct RefTransaction<'repo> {
     environment: GitEnvironmentPolicy,
     changes: BTreeMap<String, (Oid, Option<Oid>)>,
     reflogs: BTreeSet<String>,
+    prepared: bool,
+    warnings: Vec<RefTransactionWarning>,
 }
 
 impl<'repo> RefTransaction<'repo> {
@@ -72,51 +74,67 @@ impl<'repo> RefTransaction<'repo> {
         Ok(())
     }
 
-    pub(crate) fn commit(self) -> Result<Vec<RefTransactionWarning>, SharedError> {
+    fn hook(
+        &self,
+    ) -> impl Fn(&'static str) -> Result<Option<PushWarning>, SharedError> + use<'repo> {
+        let (repo, environment) = (self.repo, self.environment);
         let input: String = self
             .changes
             .iter()
             .filter_map(|(name, (old, new))| new.map(|new| format!("{old} {new} {name}\n")))
             .collect();
-        let run = |state| {
-            run_hook(self.repo, self.environment, HOOK, &[state], &input, |stderr| {
+        move |state| {
+            if input.is_empty() {
+                return Ok(None);
+            }
+            run_hook(repo, environment, HOOK, &[state], &input, |stderr| {
                 SharedError::ReferenceTransactionHookRejected { stderr }
             })
-        };
-        let notify = |state| match run(state) {
-            Ok(_) | Err(SharedError::ReferenceTransactionHookRejected { .. }) => Ok(()),
-            Err(error) => Err(error),
-        };
-        if input.is_empty() {
-            self.inner.commit().map_err(|error| git_err(self.operation, error))?;
-            return Ok(Vec::new());
         }
-        let mut warnings = Vec::new();
-        match run(PREPARED) {
-            Ok(Some(warning)) => warnings.push(RefTransactionWarning::IgnoredHook { warning }),
-            Ok(None) => {}
-            Err(error) => {
-                drop(self.inner);
-                return Err(crate::worktrees::with_rollback(error, notify(ABORTED)));
+    }
+
+    pub(crate) fn prepare(mut self) -> Result<Self, SharedError> {
+        if self.prepared {
+            return Ok(self);
+        }
+        self.prepared = true;
+        match self.hook()(PREPARED) {
+            Ok(ignored) => {
+                self.warnings
+                    .extend(ignored.map(|warning| RefTransactionWarning::IgnoredHook { warning }));
+                Ok(self)
             }
+            Err(error) => Err(self.abort(error)),
         }
-        if let Err(error) = self.inner.commit() {
-            return Err(crate::worktrees::with_rollback(
-                git_err(self.operation, error),
-                notify(ABORTED),
-            ));
+    }
+
+    pub(crate) fn abort(self, error: SharedError) -> SharedError {
+        if !self.prepared {
+            return error;
         }
+        let run = self.hook();
+        drop(self.inner);
+        aborted(error, run)
+    }
+
+    pub(crate) fn commit(self) -> Result<Vec<RefTransactionWarning>, SharedError> {
+        let this = self.prepare()?;
+        let run = this.hook();
+        if let Err(error) = this.inner.commit() {
+            return Err(aborted(git_err(this.operation, error), run));
+        }
+        let mut warnings = this.warnings;
         let cleanup = (|| {
-            for (name, (_, new)) in &self.changes {
-                if new.is_some_and(|oid| oid.is_zero()) && !self.reflogs.contains(name) {
-                    let mut guard = transaction(self.repo, self.environment, self.operation)?;
+            for (name, (_, new)) in &this.changes {
+                if new.is_some_and(|oid| oid.is_zero()) && !this.reflogs.contains(name) {
+                    let mut guard = transaction(this.repo, this.environment, this.operation)?;
                     guard.lock_ref(name)?;
-                    match self.repo.find_reference(name) {
+                    match this.repo.find_reference(name) {
                         Ok(_) => continue,
                         Err(error) if error.code() == ErrorCode::NotFound => {}
                         Err(error) => return Err(git_err(HOOK, error)),
                     }
-                    match self.repo.reflog_delete(name) {
+                    match this.repo.reflog_delete(name) {
                         Ok(()) => {}
                         Err(error) if error.code() == ErrorCode::NotFound => {}
                         Err(error) => return Err(git_err(HOOK, error)),
@@ -144,6 +162,17 @@ impl<'repo> RefTransaction<'repo> {
         }
         Ok(())
     }
+}
+
+fn aborted(
+    error: SharedError,
+    run: impl Fn(&'static str) -> Result<Option<PushWarning>, SharedError>,
+) -> SharedError {
+    let notified = match run(ABORTED) {
+        Ok(_) | Err(SharedError::ReferenceTransactionHookRejected { .. }) => Ok(()),
+        Err(error) => Err(error),
+    };
+    crate::worktrees::with_rollback(error, notified)
 }
 
 pub(crate) fn delete_reference(
@@ -241,6 +270,8 @@ pub(crate) fn transaction<'repo>(
         environment,
         changes: BTreeMap::new(),
         reflogs: BTreeSet::new(),
+        prepared: false,
+        warnings: Vec::new(),
     })
 }
 

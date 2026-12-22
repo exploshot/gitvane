@@ -18,6 +18,7 @@ const USER_NAME: &str = "Hook fixture";
 const USER_EMAIL: &str = "hooks@example.test";
 const PRE_REBASE: &str = "pre-rebase";
 const POST_REWRITE: &str = "post-rewrite";
+const REFERENCE_TRANSACTION: &str = "reference-transaction";
 const SESSION_FILE: &str = ".git/ngg-rebase-session.json";
 const SESSION_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 const OLD_SESSION_RESERVE_BYTES: usize = 256;
@@ -121,6 +122,35 @@ fn pre_rebase_receives_upstream_and_can_refuse_without_mutating_source() {
     assert_eq!(fields[0], "1");
     assert_eq!(fields[1], fixture.upstream.to_string());
     assert_eq!(Path::new(fields[2]), fixture.repository.path());
+}
+
+#[test]
+fn rejected_reference_transaction_leaves_the_checkout_and_allows_a_new_rebase() {
+    let fixture = Fixture::new();
+    fixture.hook(
+        REFERENCE_TRANSACTION,
+        "grep refs/heads/ > /dev/null && [ \"$1\" = prepared ] && exit 1\nexit 0",
+    );
+    let head = fixture.repository.head().unwrap().target();
+    let rebase = || {
+        git_engine::execute_rebase_plan(
+            fixture.path(),
+            fixture.plan(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
+        )
+    };
+
+    assert!(matches!(rebase(), Err(Error::ReferenceTransactionHookRejected { .. })));
+
+    let rebased_file = fixture.directory.path().join("upstream.txt");
+    assert_eq!(fixture.repository.head().unwrap().target(), head);
+    assert!(!rebased_file.exists());
+    assert!(fixture.repository.statuses(None).unwrap().is_empty());
+    fs::remove_file(fixture.repository.path().join(HOOKS_DIRECTORY).join(REFERENCE_TRANSACTION))
+        .unwrap();
+    rebase().unwrap();
+    assert!(rebased_file.exists());
 }
 
 #[test]

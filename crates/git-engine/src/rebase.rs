@@ -2778,12 +2778,6 @@ fn persist_rebase_result(
     let sequencer_objects =
         sequencer_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     persist_commit(&source_objects, &sequencer_objects, sequencer_repository, head)?;
-    source_repository
-        .reference(&original_ref, expected, true, REBASE_RECOVERY_REFLOG)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
-    source_repository
-        .reference(&result_ref, head, true, REBASE_RECOVERY_REFLOG)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     let result_commit = source_repository
         .find_commit(head)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
@@ -2798,51 +2792,9 @@ fn persist_rebase_result(
         Some(&result_commit.committer()),
         reflog_message,
     )?;
-    if !already_checked_out {
-        match fs::symlink_metadata(source_repository.path().join(SOURCE_INDEX_LOCK)) {
-            Ok(_) => {
-                return rollback_checkout_failure(
-                    source_repository,
-                    sequencer_repository,
-                    session,
-                    rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL),
-                    environment,
-                );
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return rollback_checkout_failure(
-                    source_repository,
-                    sequencer_repository,
-                    session,
-                    rebase_error(REBASE_CHECKOUT_STEP, error.to_string()),
-                    environment,
-                );
-            }
-        }
-        if let Err(error) =
-            checkout_rebase_tree(source_repository, &result_tree, session.publication_only, false)
-        {
-            return rollback_checkout_failure(
-                source_repository,
-                sequencer_repository,
-                session,
-                error,
-                environment,
-            );
-        }
-    }
-    match checkout_matches(source_repository, &result_tree) {
-        Ok(true) => {}
-        Ok(false) => {
-            return rollback_checkout_failure(
-                source_repository,
-                sequencer_repository,
-                session,
-                rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL),
-                environment,
-            );
-        }
+    let transaction = match transaction.prepare() {
+        Ok(transaction) => transaction,
+        Err(error) if already_checked_out => return Err(error.into()),
         Err(error) => {
             return rollback_checkout_failure(
                 source_repository,
@@ -2852,6 +2804,35 @@ fn persist_rebase_result(
                 environment,
             );
         }
+    };
+    let checked_out = (|| {
+        for (name, oid) in [(&original_ref, expected), (&result_ref, head)] {
+            source_repository
+                .reference(name, oid, true, REBASE_RECOVERY_REFLOG)
+                .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+        }
+        if !already_checked_out {
+            match fs::symlink_metadata(source_repository.path().join(SOURCE_INDEX_LOCK)) {
+                Ok(_) => return Err(rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(rebase_error(REBASE_CHECKOUT_STEP, error.to_string())),
+            }
+            checkout_rebase_tree(source_repository, &result_tree, session.publication_only, false)?;
+        }
+        if checkout_matches(source_repository, &result_tree)? {
+            Ok(())
+        } else {
+            Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL))
+        }
+    })();
+    if let Err(error) = checked_out {
+        return rollback_checkout_failure(
+            source_repository,
+            sequencer_repository,
+            session,
+            transaction.abort(error),
+            environment,
+        );
     }
     transaction.finish()?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
@@ -2867,9 +2848,9 @@ fn rollback_checkout_failure(
 ) -> Result<(), SessionFailure> {
     let cleanup = (|| {
         let path = sequencer.workdir().ok_or_else(invalid_sequencer_path)?;
-        remove_recovery_refs(source, path, environment)?;
         session.phase = SessionPhase::Replay;
-        write_rebase_session(sequencer, session)
+        write_rebase_session(sequencer, session)?;
+        remove_recovery_refs(source, path, environment)
     })();
     Err(match cleanup {
         Ok(()) => SessionFailure::SafeRefusal(error),

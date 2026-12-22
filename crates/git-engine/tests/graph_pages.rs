@@ -32,6 +32,7 @@ const RANDOM_GRAPH_MULTIPLIER: u64 = 6_364_136_223_846_793_005;
 const RANDOM_GRAPH_INCREMENT: u64 = 1_442_695_040_888_963_407;
 const RANDOM_GRAPH_MERGE_STEP: usize = 4;
 const RANDOM_GRAPH_OCTOPUS_STEP: usize = 7;
+const RANDOM_GRAPH_BASE_TIME: i64 = 1_700_000_000;
 const RANDOM_GRAPH_DATE_OFFSET: i64 = 20;
 const RANDOM_GRAPH_MERGE_PARENTS: usize = 2;
 const RANDOM_GRAPH_OCTOPUS_PARENTS: usize = 3;
@@ -126,9 +127,9 @@ fn random_graph_text_matches_stock_git() {
             octopus_merges += usize::from(parents.len() >= RANDOM_GRAPH_OCTOPUS_PARENTS);
             let time = if index.is_multiple_of(RANDOM_GRAPH_DATE_SKEW_INTERVAL) {
                 skewed_dates += 1;
-                index as i64 - RANDOM_GRAPH_DATE_OFFSET
+                RANDOM_GRAPH_BASE_TIME + index as i64 - RANDOM_GRAPH_DATE_OFFSET
             } else {
-                index as i64
+                RANDOM_GRAPH_BASE_TIME + index as i64
             };
             commits.push(fixture.commit(time, &parents, &format!("random {seed} {index}")));
         }
@@ -136,7 +137,7 @@ fn random_graph_text_matches_stock_git() {
         let side_parent =
             commits[(next_graph_random(&mut state) as usize) % (RANDOM_GRAPH_COMMITS - 1)];
         let side = fixture.commit(
-            RANDOM_GRAPH_COMMITS as i64 - RANDOM_GRAPH_DATE_OFFSET,
+            RANDOM_GRAPH_BASE_TIME + RANDOM_GRAPH_COMMITS as i64 - RANDOM_GRAPH_DATE_OFFSET,
             &[side_parent],
             &format!("side {seed}"),
         );

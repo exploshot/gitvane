@@ -9,19 +9,19 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{TryRecvError, channel};
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, SharedString, Subscription, WeakEntity,
-    Window, div,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, SharedString, Subscription, Task,
+    WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use shared_types::{AgentSettingsStatus, TrackerConnection};
 use store::{SqlStore, get_workspace_session};
+use tokio::sync::mpsc::unbounded_channel;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
     ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingValue, SettingsDocument,
@@ -166,6 +166,7 @@ pub struct SettingsView {
     focus_out: Option<Subscription>,
     search: Option<SearchInput>,
     shortcuts: ShortcutRegistry,
+    watch_task: Option<Task<()>>,
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
     managed: Option<(ManagedPage, ManagedState)>,
@@ -214,6 +215,7 @@ impl SettingsView {
             focus_out: None,
             search: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
+            watch_task: None,
             watch: None,
             backend: None,
             managed: None,
@@ -699,6 +701,7 @@ impl SettingsView {
     }
 
     fn start_watch(&mut self, cx: &mut Context<Self>) {
+        self.watch_task = None;
         if let Some(watch) = self.watch.take()
             && let Err(error) = watch.stop()
         {
@@ -710,7 +713,7 @@ impl SettingsView {
                 cx,
             );
         }
-        let (sender, events) = channel();
+        let (sender, mut events) = unbounded_channel();
         let started = SettingsWatch::start(
             Arc::clone(&self.store),
             self.model.common().map(Path::to_path_buf),
@@ -733,23 +736,14 @@ impl SettingsView {
                 return;
             }
         }
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            loop {
-                match events.try_recv() {
-                    Ok(event) => {
-                        let Some(view) = this.upgrade() else {
-                            return;
-                        };
-                        view.update(cx, |view, cx| view.apply_event(event, cx));
-                    }
-                    Err(TryRecvError::Empty) => {
-                        cx.background_executor().timer(theme::SETTINGS_WATCH_POLL_INTERVAL).await;
-                    }
-                    Err(TryRecvError::Disconnected) => return,
-                }
+        self.watch_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(event) = events.recv().await {
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                view.update(cx, |view, cx| view.apply_event(event, cx));
             }
-        })
-        .detach();
+        }));
     }
 
     pub fn apply_event(&mut self, event: SettingsEvent, cx: &mut Context<Self>) {

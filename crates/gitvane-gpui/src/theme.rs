@@ -163,6 +163,7 @@ const DARK_BLUE: u32 = 0x4c8dff;
 const LIGHT_GREEN: u32 = 0x218739;
 const LIGHT_RED: u32 = 0xc9362b;
 const LIGHT_BLUE: u32 = 0x2367c9;
+const LIGHT_AMBER: u32 = 0x9c6900;
 const LIGHT_SUCCESS_TEXT: u32 = 0x1a7030;
 const LIGHT_DANGER_TEXT: u32 = 0xb3261e;
 const LIGHT_WARNING_TEXT: u32 = 0x7d5600;
@@ -287,7 +288,7 @@ const LIGHT: Palette = Palette {
     ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
     passed_bg: tint(LIGHT_GREEN, PILL_TINT_PERCENT),
-    running_bg: tint(LIGHT_WARNING_TEXT, PILL_TINT_PERCENT),
+    running_bg: tint(LIGHT_AMBER, PILL_TINT_PERCENT),
     failed_bg: tint(LIGHT_RED, LIGHT_FAILED_TINT_PERCENT),
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
@@ -871,7 +872,6 @@ pub const MANAGEMENT_OVERLAY_WIDTH_PX: f32 = 520.0;
 pub const HEALTH_STATUS_WIDTH_PX: f32 = 96.0;
 pub const HEALTH_NUMBER_WIDTH_PX: f32 = 44.0;
 pub const PALETTE_WIDTH_PX: f32 = 520.0;
-pub const SETTINGS_WATCH_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MODEL_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 pub const MODEL_LOGIN_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 pub const MODEL_MIN_CONCURRENCY: usize =

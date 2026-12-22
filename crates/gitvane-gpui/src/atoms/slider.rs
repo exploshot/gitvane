@@ -55,7 +55,8 @@ fn keyed_slider(
                     SliderEvent::Change(value) if !on_release => value,
                     SliderEvent::Release(_) | SliderEvent::Change(_) => return,
                 };
-                on_change(value.end().clamp(range.min, range.max), cx);
+                let steps = ((value.end() - range.min) / range.step).round();
+                on_change((range.min + steps * range.step).clamp(range.min, range.max), cx);
             })
             .detach();
         }

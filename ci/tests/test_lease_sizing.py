@@ -1,3 +1,4 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -14,6 +15,16 @@ from unittest import mock
 from ts_source import method_body
 
 ROOT = Path(__file__).resolve().parents[2]
+
+SAFE_PGID = 424242
+
+
+@contextlib.contextmanager
+def exited_group(client):
+    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone."""
+    with mock.patch.object(client.os, 'killpg', side_effect=ProcessLookupError) as killpg:
+        yield killpg
+    assert killpg.call_args_list == [mock.call(SAFE_PGID, 0)], killpg.call_args_list
 
 
 def load(name, path):
@@ -41,7 +52,9 @@ class LeaseSizingTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory, \
                     mock.patch.object(client, 'cache_state_dir', return_value=directory), \
                     mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                    exited_group(client), \
                     mock.patch.object(client.subprocess, 'Popen') as child:
+                child.return_value.pid = SAFE_PGID
                 child.return_value.wait.return_value = 0
                 status = client.main(['--require', '--', 'true'], env={
                     'DAGGER_BROKER_URL': 'http://broker.invalid',
@@ -67,7 +80,8 @@ class LeaseSizingTests(unittest.TestCase):
 
     def test_fallback_preserves_operator_capacity_without_engine_identity(self):
         client = load('fallback_sizing_client', 'ci/dagger-lease/dagger-lease')
-        with mock.patch.object(client.subprocess, 'Popen') as child:
+        with exited_group(client), mock.patch.object(client.subprocess, 'Popen') as child:
+            child.return_value.pid = SAFE_PGID
             child.return_value.wait.return_value = 0
             status = client.main(['--require', '--', 'true'], env={
                 'DAGGER_FALLBACK_URL': 'tcp://fallback:8080', 'DAGGER_TRUST': 'trusted',
@@ -188,7 +202,9 @@ class LeaseSizingTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory, \
                     mock.patch.object(client, 'cache_state_dir', return_value=directory), \
                     mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                    exited_group(client), \
                     mock.patch.object(client.subprocess, 'Popen') as child:
+                child.return_value.pid = SAFE_PGID
                 child.return_value.wait.return_value = 0
                 env = {'DAGGER_BROKER_URL': 'http://broker.invalid', 'DAGGER_BROKER_TOKEN': 'a' * 40,
                        'DAGGER_REPO': 'org/repo', 'DAGGER_ENGINE_MEMORY_BYTES': '1'}

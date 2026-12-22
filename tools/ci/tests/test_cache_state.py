@@ -1,3 +1,4 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import os
@@ -19,6 +20,17 @@ def load(name, path):
 
 lease_client = load('dagger_lease_cache_state', ROOT / 'ci/dagger-lease/dagger-lease')
 gate = load('gate_cache_state', ROOT / 'tools/ci/gate.py')
+
+SAFE_PGID = 424242
+
+
+@contextlib.contextmanager
+def exited_group():
+    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone."""
+    with mock.patch.object(lease_client.os, 'killpg', side_effect=ProcessLookupError) as killpg:
+        yield killpg
+    assert killpg.call_args_list == [mock.call(SAFE_PGID, 0)], killpg.call_args_list
+
 
 BROKER_ID = 'l1'
 ENGINE = {'lease_id': BROKER_ID, 'engine': 'engine-1', 'engine_url': 'tcp://203.0.113.9:8080', 'ttl': 3600}
@@ -73,7 +85,7 @@ class ReleaseHeader(unittest.TestCase):
         captured = {}
 
         class Process:
-            pid = 0
+            pid = SAFE_PGID
 
             def wait(self):
                 return 0
@@ -109,6 +121,7 @@ class ReleaseHeader(unittest.TestCase):
                 mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
                 mock.patch.object(lease_client, 'reachable', return_value=True), \
                 mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                exited_group(), \
                 mock.patch.object(lease_client.subprocess, 'Popen', side_effect=popen):
             lease_client.main(['--', 'true'], env=environment)
             path = captured[lease_client.CACHE_STATE_FILE_VAR]

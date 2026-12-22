@@ -23,6 +23,17 @@ lease_client = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(lease_client)
 
 
+SAFE_PGID = 424242
+
+
+@contextlib.contextmanager
+def exited_group():
+    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone."""
+    with mock.patch.object(lease_client.os, 'killpg', side_effect=ProcessLookupError) as killpg:
+        yield killpg
+    assert killpg.call_args_list == [mock.call(SAFE_PGID, 0)], killpg.call_args_list
+
+
 class FakeLease:
     def __init__(self):
         self.engine_id = ENGINE_NAME
@@ -45,7 +56,7 @@ class FakeLease:
 
 
 class FakeProcess:
-    pid = 0
+    pid = SAFE_PGID
 
     def wait(self):
         return 0
@@ -93,6 +104,7 @@ class LeasedEngineName(unittest.TestCase):
         with mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
                 mock.patch.object(lease_client, 'reachable', return_value=True), \
                 mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                exited_group(), \
                 mock.patch.object(lease_client.subprocess, 'Popen', return_value=FakeProcess()), \
                 contextlib.redirect_stderr(stderr):
             status = lease_client.main(['--', 'true'], env=dict(ENVIRONMENT))
@@ -112,6 +124,7 @@ class LeasedEngineName(unittest.TestCase):
         with mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
                 mock.patch.object(lease_client, 'reachable', return_value=True), \
                 mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                exited_group(), \
                 mock.patch.object(lease_client.subprocess, 'Popen', side_effect=popen), \
                 contextlib.redirect_stderr(io.StringIO()):
             lease_client.main(['--', 'true'], env={**ENVIRONMENT, **extra})
@@ -207,6 +220,7 @@ class LeaseProfileHeader(unittest.TestCase):
         stderr = io.StringIO()
         with mock.patch.object(lease_client, 'pick_engine', side_effect=pick), \
                 mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                exited_group(), \
                 mock.patch.object(lease_client.subprocess, 'Popen', return_value=FakeProcess()), \
                 contextlib.redirect_stderr(stderr):
             lease_client.main(argv, env={**ENVIRONMENT, **extra})
@@ -245,6 +259,7 @@ class LeaseProfileHeader(unittest.TestCase):
         with mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
                 mock.patch.object(lease_client, 'reachable', return_value=True), \
                 mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                exited_group(), \
                 mock.patch.object(lease_client.subprocess, 'Popen', side_effect=popen), \
                 contextlib.redirect_stderr(io.StringIO()):
             lease_client.main(['--profile', self.PROFILE, '--', 'true'],

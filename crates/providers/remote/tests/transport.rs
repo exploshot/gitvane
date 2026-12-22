@@ -156,6 +156,7 @@ struct State {
     close_on_open: Mutex<Option<StdUnixStream>>,
     symlinked_grant: Mutex<Option<(String, String)>>,
     late_root: AtomicBool,
+    external_stderr: Option<String>,
 }
 
 impl State {
@@ -166,6 +167,9 @@ impl State {
         }
     }
     fn git_exit_stderr(&self) -> String {
+        if let Some(stderr) = &self.external_stderr {
+            return stderr.clone();
+        }
         let root = self.granted_root();
         let canonical = self.symlinked_grant.lock().expect("symlinked grant lock").clone();
         if self.late_root.load(Ordering::SeqCst) {
@@ -2700,5 +2704,79 @@ async fn remote_git_exit_redacts_a_root_granted_after_session_start() -> TestRes
     assert!(!exit.stderr.contains(LATE_REPOSITORY_ROOT), "{}", exit.stderr);
     client.close().await?;
     timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn git_failure_redacts_absolute_paths_outside_registered_roots() -> TestResult {
+    let state = Arc::new(State {
+        external_stderr: Some("fatal:/opt/private-hook failed; '/opt/private hooks/pre-commit' failed; /var/private-tmp/index.lock; \"/srv/secret\\303\\251/file\"; https://example.test/repo; relative/file".to_owned()),
+        ..State::default()
+    });
+    let (client, task) = connect(server(state, limits())?).await?;
+    let RpcResponse::Failure(failure) =
+        client.request(grant()?, Operation::GitExitMutation { value: 1 }).await?
+    else {
+        panic!("expected git failure");
+    };
+    let stderr = &failure.error.git_exit.as_ref().expect("git exit").stderr;
+    assert!(stderr.contains("<host-path>"), "{stderr}");
+    assert!(!stderr.contains("private"), "{stderr}");
+    assert!(!stderr.contains("secret"), "{stderr}");
+    assert!(stderr.contains("https://example.test/repo"), "{stderr}");
+    assert!(stderr.contains("relative/file"), "{stderr}");
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn parked_admission_after_overflow_resyncs_and_keeps_sequence_contiguous() -> TestResult {
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let (continue_tx, continue_rx) = oneshot::channel();
+    let (finish_tx, finish_rx) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        let (mut socket, welcome) = scripted_handshake(server_stream).await?;
+        let pending = RemoteGrantId::try_from(LATE_GRANT.to_owned())?;
+        for sequence in 1..=66 {
+            let mut event = notification(&welcome, sequence)?;
+            event.grant_id = pending.clone();
+            event.dirty_worktrees = vec![pending.clone()];
+            socket.send(Message::Text(serde_json::to_string(&event)?.into())).await?;
+        }
+        socket
+            .send(Message::Text(serde_json::to_string(&notification(&welcome, 1)?)?.into()))
+            .await?;
+        continue_rx.await?;
+        let mut next = notification(&welcome, 67)?;
+        next.grant_id = pending.clone();
+        next.dirty_worktrees = vec![pending];
+        socket.send(Message::Text(serde_json::to_string(&next)?.into())).await?;
+        finish_rx.await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        client_stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().expect("receiver");
+    let marker = timeout(WAIT, received.next()).await??;
+    assert_eq!(marker.grant_id, grant()?);
+    client.admit_grant(RemoteGrantId::try_from(LATE_GRANT.to_owned())?)?;
+    let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.sequence.value(), 65);
+    let changed = timeout(WAIT, received.next()).await??;
+    assert_eq!(changed.sequence.value(), 66);
+    continue_tx.send(()).expect("continue");
+    let next = timeout(WAIT, received.next()).await??;
+    assert_eq!(next.sequence.value(), 67);
+    assert_eq!(next.kind, InvalidationKind::Changed);
+    client.close().await?;
+    finish_tx.send(()).expect("finish");
+    timeout(WAIT, task).await?.expect("server task").expect("script");
     Ok(())
 }

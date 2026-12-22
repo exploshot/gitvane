@@ -345,6 +345,7 @@ pub fn push_subtree_with_remote(
             },
         )?;
     } else {
+        transport_checkpoint(crate::TransportCheckpointPhase::PushBeforeUpload)?;
         push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
     }
     checkpoint()?;

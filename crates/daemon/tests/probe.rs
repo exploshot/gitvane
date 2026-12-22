@@ -95,14 +95,21 @@ fn probe_requires_exactly_one_argument_and_invalid_config_still_refuses_startup(
 }
 
 #[test]
-fn version_is_config_free_and_prints_only_the_package_version() {
+fn version_is_config_free_and_matches_the_build_identity() {
     let root = tempfile::tempdir().unwrap();
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
     let output = invoke(root.path(), &["--version"]);
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
     assert!(!output.stdout.is_empty());
-    assert_eq!(output.stdout, concat!(env!("CARGO_PKG_VERSION"), "\n").as_bytes());
+    assert_eq!(
+        output.stdout,
+        format!(
+            "{}\n",
+            gitvane_core::build_identity::version_label(option_env!("GITVANE_BUILD_COMMIT"))
+        )
+        .as_bytes()
+    );
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 
     let config = root.path().join("config.json");
@@ -112,7 +119,14 @@ fn version_is_config_free_and_prints_only_the_package_version() {
     let output = invoke(root.path(), &["--version"]);
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
-    assert_eq!(output.stdout, concat!(env!("CARGO_PKG_VERSION"), "\n").as_bytes());
+    assert_eq!(
+        output.stdout,
+        format!(
+            "{}\n",
+            gitvane_core::build_identity::version_label(option_env!("GITVANE_BUILD_COMMIT"))
+        )
+        .as_bytes()
+    );
     assert_eq!(std::fs::read(&config).unwrap(), invalid_config);
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
 }

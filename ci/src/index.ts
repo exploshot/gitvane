@@ -280,6 +280,7 @@ function withMacosReleaseProfile(container: Container): Container {
 }
 
 function withBuildCommit(commit: string): (container: Container) => Container {
+  if (commit !== '' && !SOURCE_REVISION_PATTERN.test(commit)) throw new Error(SOURCE_REVISION_INVALID)
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
 }
 
@@ -560,12 +561,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, devGuestPins?: File): Promise<Directory> {
+  async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.daemonBuildBody(source, target, devGuestPins)
+    return this.daemonBuildBody(source, target, devGuestPins, buildCommit)
   }
 
-  private async daemonBuildBody(source: Directory, target: string, devGuestPins?: File): Promise<Directory> {
+  private async daemonBuildBody(source: Directory, target: string, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     this.muslPlatform(target)
     const nativeTarget = await this.nativeMuslTarget()
     const cross = target !== nativeTarget
@@ -580,6 +581,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ? this.withCargoTargetCache(this.muslCrossContainer(nativeBuilder, nativeTarget, target), `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`)
       : nativeBuilder
     const builder = base
+      .with(withBuildCommit(buildCommit))
       .with(withDevGuestPins(devGuestPins))
       .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
       .withExec(['mkdir', '/bundle'])
@@ -1396,12 +1398,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = ''): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = '', buildCommit: string = ''): Promise<string> {
     const timeoutMs = verifyTimeoutMs(verifyMinutes)
     const laneGates = this.laneGates(tests, laneTargets)
     const gate = async (): Promise<string> => {
       await this.fetchCargoRegistry(source)
-      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, laneGates, timeoutMs, changedPaths, lanes)
+      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, laneGates, timeoutMs, changedPaths, lanes, buildCommit)
     }
     return tests ? gate() : this.withinFastBudget(gate())
   }
@@ -1455,7 +1457,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return verifyLanes(gates.map(gate => ({ name: gate.packageName, run: () => detached.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]).stdout() })), { maxConcurrent: concurrentGates, reportAll: true, timeoutMs })
   }
 
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const hookTestsTouched = !tests && lanes === '' && (changedPaths === undefined || touchesHookSources(await changedPaths.contents()))
     const baseLaneNames = [...selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes), ...(hookTestsTouched ? [HOOK_TESTS_LANE] : [])]
@@ -1480,6 +1482,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} lease_slots=${capacity.lease_slots} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency} cargo_concurrency=${sizing.cargoConcurrency}`
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME)), runId)
+      .with(withBuildCommit(buildCommit))
       .withEnvVariable(CI_LANE_VARIABLE, RUST_LANE)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
     rust = rust
@@ -1685,12 +1688,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, devGuestPins?: File): Promise<Directory> {
+  async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.daemonMacosBuildBody(source, macosSdk, devGuestPins)
+    return this.daemonMacosBuildBody(source, macosSdk, devGuestPins, buildCommit)
   }
 
-  private async daemonMacosBuildBody(source: Directory, macosSdk: Directory, devGuestPins?: File): Promise<Directory> {
+  private async daemonMacosBuildBody(source: Directory, macosSdk: Directory, devGuestPins?: File, buildCommit: string = ''): Promise<Directory> {
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE
     const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT
@@ -1719,6 +1722,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
     const builder = this.withCargoTargetCache(base, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)
+      .with(withBuildCommit(buildCommit))
       .with(withDevGuestPins(devGuestPins))
       .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
@@ -1850,7 +1854,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     let packaged = this.gpuiReleaseOutput(builder, binaryPath, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
     for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
-      const bundle = await (daemonTarget === DAEMON_MACOS_TARGET ? this.daemonMacosBuildBody(source, macosSdk) : this.daemonBuildBody(source, daemonTarget))
+      const bundle = await (daemonTarget === DAEMON_MACOS_TARGET ? this.daemonMacosBuildBody(source, macosSdk, undefined, sourceRevision) : this.daemonBuildBody(source, daemonTarget, undefined, sourceRevision))
       packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
     }
     const bundled = packaged

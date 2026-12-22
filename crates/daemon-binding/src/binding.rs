@@ -3406,6 +3406,13 @@ impl ReadHandler for DaemonReadBinding {
         let scope = Arc::clone(&self.scope);
         let admission = Arc::clone(&grant.admission);
         let owner = history_owner(&request.session_id, &request.incarnation, &request.grant_id)?;
+        let publication_admission = match (&request.params, &source_guard) {
+            (
+                RepositoryOperation::Transport(TransportOperation::PushSubtree { .. }),
+                Some((destination, _)),
+            ) => Arc::clone(&destination.grant.admission),
+            _ => Arc::clone(&admission),
+        };
         let source_scope = Arc::clone(&scope);
         let checkpoint = move || {
             ensure_active(&session)?;
@@ -3501,7 +3508,8 @@ impl ReadHandler for DaemonReadBinding {
                             Arc::clone(credentials),
                             Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                             self.data_dir.path()?.to_path_buf(),
-                        ),
+                        )
+                        .with_publication_admission(publication_admission),
                         &self.scheduler,
                         operation,
                         Some(job.clone()),

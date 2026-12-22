@@ -587,6 +587,7 @@ impl Default for AgentRunsModel {
             mode: AgentsMode::default(),
             runs: Vec::new(),
             selected: None,
+            pinned: None,
             detail: None,
             last_sequence: 0,
             reload_cursor: None,

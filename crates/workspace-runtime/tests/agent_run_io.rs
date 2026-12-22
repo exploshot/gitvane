@@ -16,7 +16,6 @@ use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::AgentRunId;
 
 use shared_types::agent_runtime::BoundedText;
-use shared_types::agent_runtime::IsolationClass;
 use shared_types::agent_runtime::MAX_AGENT_RUN_TEXT_BYTES;
 use shared_types::agent_runtime::RunAttempt;
 
@@ -106,9 +105,7 @@ impl MicroVmBackendHandle for FakeBackend {
     fn session_id(&self) -> MicroVmSessionId {
         MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
     }
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
+
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
         self.status.subscribe()
     }

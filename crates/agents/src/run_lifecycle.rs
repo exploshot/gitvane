@@ -179,7 +179,7 @@ const STEP_SEQUENCE_OFFSET: u64 = 1;
 const UNASSIGNED_EVENT_SEQUENCE: u64 = 0;
 const SUCCESS_EXIT_CODE: u8 = 0;
 const FENCE_CHECKPOINT_QUEUE_CAPACITY: usize = 1;
-const PROCESS_EXIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+const RUNNER_STOP_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerLiveness {
@@ -233,7 +233,7 @@ pub struct RunnerStopProof {
 }
 
 impl RunnerStopProof {
-    pub(crate) fn process_identity_stopped(
+    pub(crate) fn recovery_stopped(
         run_id: AgentRunId,
         attempt: RunAttempt,
         fence: RepositoryLeaseFence,
@@ -318,7 +318,6 @@ pub struct RunHandle {
 
 pub trait MicroVmBackendHandle: Send + Sync {
     fn session_id(&self) -> MicroVmSessionId;
-    fn isolation(&self) -> IsolationClass;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
     fn probe_liveness(&self) -> AgentRunFuture<bool>;
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
@@ -392,10 +391,6 @@ impl RunHandle {
             stop_proven: None,
             settled_stop: Mutex::new(None),
         })
-    }
-
-    pub fn isolation(&self) -> IsolationClass {
-        self.runner.isolation()
     }
 
     pub fn take_output(&self) -> AgentRunFuture<RunnerOutputStream> {
@@ -1370,12 +1365,6 @@ impl RunLifecycle {
             }));
         }
         self.check_permit(&current, permit.as_ref())?;
-        if !self.runner.supports_isolation(current.run.required_isolation) {
-            return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: current.run.required_isolation.to_string(),
-                micro_vm_refusal: None,
-            }));
-        }
         if current.run.state != RunState::Preparing
             || current.run.worktree_id != Some(context.worktree.worktree_id)
             || current.run.worktree_path.as_deref() != context.worktree.canonical_path.to_str()
@@ -1425,19 +1414,8 @@ impl RunLifecycle {
             result => result?,
         }
         let handle = Box::pin(self.start_with_fence(&current, permit, context)).await?;
-        let actual_isolation = handle.isolation();
-        if actual_isolation != current.run.required_isolation {
-            let report = self.runner.stop(&handle).await?;
-            if !report.confirmed() {
-                return Err(stop_unconfirmed(run_id));
-            }
-            return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: current.run.required_isolation.to_string(),
-                micro_vm_refusal: None,
-            }));
-        }
         match self
-            .transition(run_id, revision, RunTransition::Started(actual_isolation), now_ms)
+            .transition(run_id, revision, RunTransition::Started(IsolationClass::MicroVm), now_ms)
             .await
         {
             Ok(record) => Ok((record, handle)),
@@ -1708,10 +1686,7 @@ impl RunLifecycle {
                             Some(proof)
                         }
                         Ok(_) => None,
-                        Err(error) => {
-                            eprintln!("agent run recovery proof unavailable: {error}");
-                            None
-                        }
+                        Err(_) => None,
                     },
                     None => None,
                 }
@@ -2430,7 +2405,7 @@ impl RunLifecycle {
                             if let Some((sender, error)) = response.take() {
                                 let _sent = sender.send(Err(error));
                             }
-                            tokio::time::sleep(PROCESS_EXIT_RETRY_INTERVAL).await;
+                            tokio::time::sleep(RUNNER_STOP_RETRY_INTERVAL).await;
                         }
                     }
                     let settled = if publication.release().is_ok() { error } else { fenced(&run) };
@@ -2438,19 +2413,11 @@ impl RunLifecycle {
                     return;
                 }
             };
-            if handle.isolation() != runner.isolation()
-                || handle.run_id != run.run_id
-                || handle.attempt != run.attempt
-            {
+            if handle.run_id != run.run_id || handle.attempt != run.attempt {
                 let stopped = handle.stop_micro_vm().await;
                 let confirmed = matches!(stopped, Ok(report) if report.confirmed());
                 let error = if !confirmed {
                     stop_unconfirmed(run.run_id)
-                } else if handle.isolation() != runner.isolation() {
-                    run_error(AgentRunError::IsolationUnavailable {
-                        required: runner.isolation().to_string(),
-                        micro_vm_refusal: None,
-                    })
                 } else {
                     run_error(AgentRunError::InvalidRequest {
                         site: InvalidRequestSite::RunHandleMismatch,
@@ -2605,10 +2572,7 @@ impl RunLifecycle {
     }
 
     fn check_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
-        if record.run.run_id != handle.run_id
-            || record.run.attempt != handle.attempt
-            || !self.runner.supports_isolation(handle.isolation())
-        {
+        if record.run.run_id != handle.run_id || record.run.attempt != handle.attempt {
             return Err(run_error(AgentRunError::InvalidRequest {
                 site: InvalidRequestSite::RunHandleMismatch,
             }));

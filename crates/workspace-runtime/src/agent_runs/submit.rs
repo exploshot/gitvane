@@ -177,7 +177,7 @@ impl RunServices {
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-        self.resolve_run_launch(request.required_isolation, cli)?;
+        self.resolve_run_launch(cli)?;
         if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }

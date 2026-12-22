@@ -2763,7 +2763,135 @@ async fn runner_recovery_proves_absent_session_never_started() {
         fence,
         next_fence,
     ));
+    assert!(!proof.confirms_fenced_attempt(
+        run_id,
+        RunAttempt::new(RECOVERY_ATTEMPT),
+        fence,
+        fence,
+    ));
+    assert!(!proof.confirms_fenced_attempt(
+        run_id,
+        RunAttempt::new(RECOVERY_ATTEMPT + 1),
+        fence,
+        next_fence,
+    ));
+    assert!(!proof.confirms_fenced_attempt(
+        AgentRunId::from_bytes(WORKTREE_BYTES),
+        RunAttempt::new(RECOVERY_ATTEMPT),
+        fence,
+        next_fence,
+    ));
     assert_eq!(fixture.records.lock().expect("records").len(), 0);
+}
+
+#[tokio::test]
+async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
+    use agents::{
+        LeaseId, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
+        RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope,
+        RepositoryLeaseStatus, RunLifecycle, RunTransition, apply_run_transition,
+    };
+    use shared_types::agent_runtime::RunFailure;
+
+    const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+    const RUN_LABEL: &str = "vanished-worktree";
+
+    struct Permit(RepositoryLeaseGrant);
+    struct Publication;
+
+    impl PublicationPermit for Publication {
+        fn checkpoint(&self) -> LeaseResult<()> {
+            Ok(())
+        }
+        fn release(self) -> LeaseResult<()> {
+            Ok(())
+        }
+    }
+
+    impl RepositoryLeasePermit for Permit {
+        type Publication<'permit>
+            = Publication
+        where
+            Self: 'permit;
+        fn grant(&self) -> &RepositoryLeaseGrant {
+            &self.0
+        }
+        fn enter_publication(&self) -> LeaseResult<Self::Publication<'_>> {
+            Ok(Publication)
+        }
+        fn release(self) -> LeaseResult<()> {
+            Ok(())
+        }
+    }
+
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let common = Path::new(&fixture.worktree.repository_id);
+    let run_path = fixture.worktree.canonical_path.parent().expect("run directory");
+    let repository_path = fixture._root.path().join("checkout");
+    let store = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("store"));
+    let mut current = live_agent_run_record(run_id, RUN_LABEL, common);
+    let now = current.run.updated_at_ms;
+    store.insert_agent_run(current.clone()).await.expect("insert run");
+    let holder = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(LEASE_ID).expect("lease id"),
+        CONTAINED_OWNER.to_owned(),
+        current.task_ref.clone(),
+    )
+    .expect("holder");
+    for transition in [
+        RunTransition::Prepare {
+            lease_id: holder.lease_id().to_hex(),
+            fence: RepositoryLeaseFence::new(FENCE).expect("old fence"),
+            owner_instance_id: holder.owner().to_owned(),
+        },
+        RunTransition::WorktreeCreated(fixture.worktree.clone()),
+    ] {
+        let (next, step) = apply_run_transition(&current, &transition, now).expect("transition");
+        store
+            .transition_agent_run(run_id, current.run.revision, next.clone(), step)
+            .await
+            .expect("persist transition");
+        current = next;
+    }
+    let control = RepositoryLeaseControlRecord::new(
+        holder,
+        run_path.to_path_buf(),
+        RepositoryLeaseFence::new(FENCE + 1).expect("advanced fence"),
+        RepositoryLeaseStatus::Active,
+    )
+    .expect("control");
+    let permit =
+        Arc::new(Permit(RepositoryLeaseGrant::new(common.to_path_buf(), control).expect("grant")));
+    fs::remove_dir_all(&fixture.worktree.canonical_path).expect("remove worktree");
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(runner));
+    let settled = lifecycle
+        .reconcile_one(
+            current,
+            RepositoryLeaseScope {
+                repository_path: repository_path.to_str().expect("checkout path"),
+                permit: &permit,
+            },
+            ReconcileObservation::LostHandle,
+            now,
+        )
+        .await
+        .expect("reconcile");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::WorktreeChanged));
+    assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+    assert_eq!(settled.run.worktree_id, Some(fixture.worktree.worktree_id));
+    assert_eq!(store.get_agent_run(run_id).await.expect("durable result"), settled);
 }
 
 #[cfg(target_os = "macos")]

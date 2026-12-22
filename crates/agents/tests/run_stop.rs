@@ -249,7 +249,6 @@ async fn unknown_liveness_never_settles_or_releases_worktree() {
 }
 
 struct FakeMicroVmBackend {
-    isolation: IsolationClass,
     status: watch::Sender<RunnerLiveness>,
     teardown: TeardownReport,
 }
@@ -261,10 +260,6 @@ impl MicroVmBackendHandle for FakeMicroVmBackend {
 
     fn session_id(&self) -> MicroVmSessionId {
         MicroVmSessionId::try_from(run_id().to_hex()).expect("session ID")
-    }
-
-    fn isolation(&self) -> IsolationClass {
-        self.isolation
     }
 
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
@@ -288,11 +283,10 @@ impl MicroVmBackendHandle for FakeMicroVmBackend {
 }
 
 fn fake_micro_vm(
-    isolation: IsolationClass,
     teardown: TeardownReport,
 ) -> (Box<dyn MicroVmBackendHandle>, watch::Sender<RunnerLiveness>) {
     let (status, _) = watch::channel(RunnerLiveness::Alive);
-    (Box::new(FakeMicroVmBackend { isolation, status: status.clone(), teardown }), status)
+    (Box::new(FakeMicroVmBackend { status: status.clone(), teardown }), status)
 }
 
 fn teardown(residue: Vec<TeardownResidue>) -> TeardownReport {
@@ -337,7 +331,7 @@ async fn settle_vm_exit(outcome: GuestExit) -> AgentRunRecord {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let current = running_micro_vm(&store).await;
-    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let (backend, status) = fake_micro_vm(teardown(Vec::new()));
     let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
     status.send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(outcome)));
     let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
@@ -390,11 +384,8 @@ async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
     let (status, _) = watch::channel(RunnerLiveness::Alive);
     let exit = agents::RunnerExitEvidence::MicroVm(GuestExit::Code { code: SUCCESS_EXIT_CODE });
     status.send_replace(RunnerLiveness::Exited(exit.clone()));
-    let backend = Box::new(FakeMicroVmBackend {
-        isolation: IsolationClass::MicroVm,
-        status: status.clone(),
-        teardown: teardown(Vec::new()),
-    });
+    let backend =
+        Box::new(FakeMicroVmBackend { status: status.clone(), teardown: teardown(Vec::new()) });
     let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
     let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
     let grant = permit_with_fence(FIRST_FENCE);
@@ -418,8 +409,7 @@ async fn vm_teardown_residue_blocks_cancellation() {
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let current = prepared(&store, true).await;
     let residue = TeardownResidue { kind: ResidueKind::Mount, identifier: WORKTREE.to_owned() };
-    let (backend, _status) =
-        fake_micro_vm(IsolationClass::MicroVm, teardown(vec![residue.clone()]));
+    let (backend, _status) = fake_micro_vm(teardown(vec![residue.clone()]));
     let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
     let report = handle.stop_micro_vm().await.expect("stop report");
     assert_eq!(report.verdict(), RunnerStopVerdict::NotConfirmed);
@@ -444,7 +434,7 @@ async fn wrong_vm_teardown_session_keeps_cancellation_blocked() {
     let mut wrong = teardown(Vec::new());
     wrong.session_id = MicroVmSessionId::try_from(AgentRunId::from_bytes([3; 16]).to_hex())
         .expect("other session ID");
-    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, wrong);
+    let (backend, _status) = fake_micro_vm(wrong);
     let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
     let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
     let grant = permit_with_fence(FIRST_FENCE);
@@ -477,7 +467,7 @@ async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() 
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let blocked = blocked_runner_failure(&store, RunFailure::RunnerLost).await;
     let residue = TeardownResidue { kind: ResidueKind::VmProcess, identifier: WORKTREE.to_owned() };
-    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(vec![residue]));
+    let (backend, _status) = fake_micro_vm(teardown(vec![residue]));
     let handle = RunHandle::micro_vm(run_id(), blocked.run.attempt, backend).expect("handle");
     let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
     let grant = permit_with_fence(FIRST_FENCE);
@@ -510,7 +500,7 @@ async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() 
     assert_eq!(retained.run.state, RunState::RecoveryBlocked);
     assert_eq!(retained.run.failure, Some(RunFailure::RunnerLost));
     assert_eq!(retained.ended_at_ms, None);
-    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let (backend, _status) = fake_micro_vm(teardown(Vec::new()));
     let stopped = RunHandle::micro_vm(run_id(), retained.run.attempt, backend).expect("handle");
     let failed = lifecycle
         .cancel(run_id(), retained.run.revision, grant.as_ref(), Some(&stopped), NEXT_TIME)

@@ -619,9 +619,6 @@ impl RunServices {
                         && terminal_result.is_ok()
                     {
                         match entry.runner.inspect(entry.handle.as_ref()).await {
-                            Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(
-                                WorkerOutcome::Exited { code },
-                            ))) => code != SUCCESS_PROCESS_EXIT_CODE,
                             Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
                                 GuestExit::Code { code },
                             ))) => code != SUCCESS_GUEST_EXIT_CODE,
@@ -1226,7 +1223,7 @@ impl RunServices {
         lifecycle: Arc<RunLifecycle>,
         prepared: AgentRunRecord,
         grant: RunGrant,
-        mut launch: agents::GuestRunLaunch,
+        launch: agents::GuestRunLaunch,
         account_lease: Option<agents::AccountLease>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<(

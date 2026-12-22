@@ -47,13 +47,9 @@ impl FlowBackend {
         }
     }
 
-    pub fn isolation(
-        &self,
-        repository: PathBuf,
-        definition: FlowDefinition,
-    ) -> RuntimeFuture<IsolationPreflight> {
+    pub fn isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
         match &self.engine {
-            Some(engine) => engine.flow_isolation(repository, definition),
+            Some(engine) => engine.flow_isolation(definition),
             None => run_on(&self.handle, async {
                 Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             }),

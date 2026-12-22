@@ -66,6 +66,10 @@ const KEY_LINE_END_BYTES: usize = 2;
 const VERIFY_OPENED: &str = "Verification page opened\n";
 const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
+const DOWNLOAD_ANTIGRAVITY_ABOUT: &str =
+    "Download Antigravity from Google (about 130 MB); see https://antigravity.google/terms";
+const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
+const SIGN_IN_CODE_OPERATION: &str = "read_sign_in_code";
 const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const GITVANE_CONNECT_OPERATION: &str = "account.gitvane.connect";
 const GITVANE_STATUS_OPERATION: &str = "account.gitvane.status";
@@ -117,6 +121,7 @@ pub enum GitvaneAccountCommand {
 pub enum ModelToolArg {
     Claude,
     Codex,
+    Antigravity,
 }
 
 impl From<ModelToolArg> for AccountToolKind {
@@ -124,6 +129,7 @@ impl From<ModelToolArg> for AccountToolKind {
         match tool {
             ModelToolArg::Claude => Self::ClaudeCode,
             ModelToolArg::Codex => Self::Codex,
+            ModelToolArg::Antigravity => Self::Antigravity,
         }
     }
 }
@@ -193,7 +199,7 @@ fn model_account_id(id: String) -> Result<AccountId, Error> {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ModelAccountCommand {
-    #[command(about = "Connect a Claude or Codex subscription")]
+    #[command(about = "Connect a Claude, Codex or Antigravity subscription")]
     Connect {
         #[arg(value_enum, help = "Model tool to connect")]
         tool: ModelToolArg,
@@ -240,6 +246,13 @@ pub enum ModelAccountCommand {
         #[arg(help = "Saved subscription account ID")]
         account_id: String,
     },
+    #[command(about = "Sign out of an Antigravity account and delete its stored sign-in")]
+    SignOut {
+        #[arg(help = "Antigravity account ID")]
+        account_id: String,
+    },
+    #[command(about = DOWNLOAD_ANTIGRAVITY_ABOUT)]
+    DownloadAntigravity,
     #[command(about = "List model provider accounts")]
     List,
     #[command(about = "Remove a model provider account")]
@@ -293,14 +306,40 @@ fn login_text(status: &ModelProviderLoginStatus) -> String {
     }
 }
 
+fn ask_for_code(url: String) -> tokio::sync::oneshot::Receiver<Result<String, Error>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut code = String::new();
+        let read = std::io::stderr()
+            .write_all(format!("Open {url} and paste the code here: ").as_bytes())
+            .map_err(|error| (SIGN_IN_PROMPT_OPERATION, error))
+            .and_then(|()| {
+                std::io::stdin()
+                    .read_line(&mut code)
+                    .map_err(|error| (SIGN_IN_CODE_OPERATION, error))
+            })
+            .map(|_| code)
+            .map_err(|(operation, error)| Error::Ipc { detail: format!("{operation}: {error}") });
+        drop(sender.send(read));
+    });
+    receiver
+}
+
 async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
         .map_err(|_| Error::ModelProviderLoginFailed)?;
     let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
         .map_err(|_| Error::ModelProviderLoginFailed)?;
     let mut cancelled = false;
+    let mut code = None;
+    let mut asked = false;
+    let mut refused = None;
     loop {
         let status = gitvane_core::model_providers::poll_login(&account_id)?;
+        if let Some(url) = status.sign_in_url.clone().filter(|_| !asked) {
+            asked = true;
+            code = Some(ask_for_code(url));
+        }
         match status.phase {
             ModelProviderLoginPhase::Running => {}
             ModelProviderLoginPhase::SignedIn => {
@@ -310,7 +349,11 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
                 return Err(gitvane_core::model_providers::login_failure(&status).into());
             }
             ModelProviderLoginPhase::Cancelled => {
-                return Err(Error::ModelProviderLoginCancelled.into());
+                return Err(match refused {
+                    Some(error) => error,
+                    None => Error::ModelProviderLoginCancelled,
+                }
+                .into());
             }
             ModelProviderLoginPhase::Unavailable => {
                 return Err(Error::ModelProviderLoginUnavailable.into());
@@ -318,6 +361,25 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
         }
         tokio::select! {
             _ = tokio::time::sleep(MODEL_LOGIN_POLL_INTERVAL) => {}
+            Some(entered) = async {
+                match code.as_mut() {
+                    Some(code) => Some(code.await),
+                    None => None,
+                }
+            } => {
+                code = None;
+                let sent = entered
+                    .map_err(|_| Error::ModelProviderLoginFailed)
+                    .flatten()
+                    .and_then(|code| {
+                        gitvane_core::model_providers::submit_login_code(&account_id, &code)
+                    });
+                if let Err(error) = sent {
+                    gitvane_core::model_providers::cancel_login(&account_id)?;
+                    cancelled = true;
+                    refused = Some(error);
+                }
+            }
             _ = interrupt.recv(), if !cancelled => {
                 gitvane_core::model_providers::cancel_login(&account_id)?;
                 cancelled = true;
@@ -471,8 +533,22 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         account.id, account.label, account.availability
                     )
                 })
+                .chain(std::iter::once(format!("Antigravity  {:?}\n", snapshot.antigravity)))
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)
+        }
+        ModelAccountCommand::SignOut { account_id } => {
+            let account = model_account_id(account_id)?;
+            gitvane_core::antigravity::sign_out(store, &root, &account).await?;
+            Output::new("account.model.sign_out", &account, "Signed out\n".to_owned())
+        }
+        ModelAccountCommand::DownloadAntigravity => {
+            gitvane_core::antigravity::download(store, &data_dir::app_data_dir()?).await?;
+            Output::new(
+                "account.model.download_antigravity",
+                &(),
+                "Antigravity downloaded\n".to_owned(),
+            )
         }
         ModelAccountCommand::ApiKey { service, label, url, model, key_env } => {
             let service = key_service(service, url, model)?;

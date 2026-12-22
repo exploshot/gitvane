@@ -56,6 +56,16 @@ impl AgentsView {
         );
     }
 
+    pub(super) fn load_task_agents(&mut self, cx: &mut Context<Self>) {
+        let work = self.runs_backend.task_agents();
+        self.runs_job(
+            RunsJob::load(Some(copy::JOB_LOADING_TASK_AGENTS)),
+            work,
+            |view, agents, _| view.update_task(|draft| draft.set_agents(agents)),
+            cx,
+        );
+    }
+
     pub(super) fn release_task(&mut self) {
         self.update_task(|draft| draft.set_pending(false));
     }

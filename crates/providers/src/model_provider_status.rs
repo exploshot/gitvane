@@ -29,15 +29,18 @@ pub async fn next_probe_result(
     }
 }
 
-fn subscription_command(tool: AccountToolKind) -> (&'static str, &'static str, &'static str) {
+fn subscription_command(
+    tool: AccountToolKind,
+) -> Result<(&'static str, &'static str, &'static str)> {
     match tool {
-        AccountToolKind::ClaudeCode => (CLAUDE_CONFIG_DIRECTORY, CLAUDE_PROGRAM, "auth login"),
-        AccountToolKind::Codex => (CODEX_CONFIG_DIRECTORY, CODEX_PROGRAM, "login"),
+        AccountToolKind::ClaudeCode => Ok((CLAUDE_CONFIG_DIRECTORY, CLAUDE_PROGRAM, "auth login")),
+        AccountToolKind::Codex => Ok((CODEX_CONFIG_DIRECTORY, CODEX_PROGRAM, "login")),
+        AccountToolKind::Antigravity => Err(Error::ModelProviderLoginUnavailable),
     }
 }
 
 pub fn terminal_login_command(tool: AccountToolKind, profile: &Path) -> Result<String> {
-    let (environment, program, arguments) = subscription_command(tool);
+    let (environment, program, arguments) = subscription_command(tool)?;
     let profile = profile.to_str().ok_or(Error::AgentRun { reason: AgentRunError::Persistence })?;
     let escaped = profile.replace('\'', "'\\''");
     Ok(format!(

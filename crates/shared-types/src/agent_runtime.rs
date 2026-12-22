@@ -232,6 +232,7 @@ pub enum RunKind {
     Reviewer,
     Conflict,
     UserLayerBuild,
+    AccountSignIn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -882,7 +883,7 @@ impl AgentRunRequest {
         input: AgentRunInput,
     ) -> Result<Self> {
         validate_agent_run_repository_path(&repository_path)?;
-        if kind == RunKind::UserLayerBuild {
+        if matches!(kind, RunKind::UserLayerBuild | RunKind::AccountSignIn) {
             return Err(Error::invalid_agent_run(InvalidRequestSite::RunKindUnsupported));
         }
         if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {

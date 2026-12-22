@@ -99,6 +99,7 @@ pub const AGENT_RUN_KIND_AUTHOR: &str = "Author";
 pub const AGENT_RUN_KIND_REVIEWER: &str = "Reviewer";
 pub const AGENT_RUN_KIND_CONFLICT: &str = "Conflict";
 pub const AGENT_RUN_KIND_USER_LAYER_BUILD: &str = "Layer build";
+pub const AGENT_RUN_KIND_ACCOUNT_SIGN_IN: &str = "Account sign-in";
 
 pub const AGENT_RUN_STEP_ADMISSION: &str = "Admission";
 pub const AGENT_RUN_STEP_WORKTREE_CREATE: &str = "Create worktree";
@@ -192,6 +193,7 @@ pub const JOB_LOADING_AGENT_RUN_DETAIL: &str = "Loading run details";
 pub const JOB_LOADING_AGENT_RUN_OUTPUT: &str = "Loading run output";
 pub const JOB_LOADING_AGENT_RUN_ARTIFACT: &str = "Loading artifact";
 pub const JOB_LOADING_TASK_BRANCHES: &str = "Loading branches";
+pub const JOB_LOADING_TASK_AGENTS: &str = "Loading agents";
 pub const JOB_STARTING_AGENT_RUN: &str = "Starting agent";
 pub const JOB_DECIDING_FLOW: &str = "Applying flow decision";
 

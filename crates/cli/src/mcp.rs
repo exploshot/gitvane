@@ -75,6 +75,8 @@ const PROVIDER_TOKEN_ENV_REFUSED: &str = "MCP provider tools use only the saved 
 const PROVIDER_TOKEN_ENV: &str = "token_env";
 const PROVIDER_REMOTE_ID_REFUSED: &str = "MCP provider tools use the admitted repository";
 const PROVIDER_REMOTE_ID: &str = "remote_id";
+const ANTIGRAVITY_ACCOUNT_ARG: &str = "antigravity_account";
+const ANTIGRAVITY_REFUSED: &str = "MCP tools cannot choose Antigravity for a run";
 const RESOURCE_DIR_OVERRIDE: &str = "MCP tools cannot override the host resource directory";
 const RESOURCE_DIR_ARG: &str = "resource_dir";
 const RESOURCE_DIR_TOOLS: [&str; 3] =
@@ -722,6 +724,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         if (GRANTED_PROVIDER_TOOLS.contains(&tool)
             && (name == PROVIDER_TOKEN_ENV || name == PROVIDER_REMOTE_ID))
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
+            || (tool == AGENT_RUN_AUTHOR_TOOL && name == ANTIGRAVITY_ACCOUNT_ARG)
             || (tool == BRANCH_DELETE_TOOL && REMOTE_BRANCH_ARGS.contains(&name))
         {
             continue;
@@ -2105,6 +2108,12 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
             };
             if supplied {
                 return Err(validation(PROVIDER_TOKEN_ENV_REFUSED));
+            }
+            if let Command::Agent { command: commands::agent::AgentCommand::Run { command } } =
+                &cli.command
+                && commands::agent::chooses_antigravity(command)?
+            {
+                return Err(validation(ANTIGRAVITY_REFUSED));
             }
             if matches!(
                 &cli.command,

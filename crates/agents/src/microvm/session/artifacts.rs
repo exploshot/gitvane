@@ -84,6 +84,7 @@ pub struct SessionArtifacts {
     pub(super) runtime_directory: PathBuf,
     pub(super) layers: Vec<GuestLayerDisk>,
     pub(super) user_layer: Option<UserLayerAttachment>,
+    pub(super) antigravity: Option<AntigravityDisks>,
     pub(super) _base_view_lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
     pub(super) _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -175,6 +176,13 @@ impl SessionArtifacts {
         self
     }
 
+    pub fn with_antigravity(mut self, launcher: GuestLayerDisk, disks: AntigravityDisks) -> Self {
+        self.layers = vec![launcher];
+        self.user_layer = None;
+        self.antigravity = Some(disks);
+        self
+    }
+
     pub fn with_base_view_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
         self._base_view_lease = Some(lease);
         self
@@ -240,7 +248,14 @@ impl SessionArtifacts {
             share,
             resources,
         )?
-        .with_layers(self.layers.clone())?;
+        .with_layers(
+            self.layers
+                .iter()
+                .chain(self.antigravity.as_ref().map(|disks| &disks.program))
+                .cloned()
+                .collect(),
+        )?
+        .with_account_disk(self.antigravity.as_ref().map(|disks| disks.account.clone()))?;
         if read_only_share {
             spec = spec.read_only_share();
         }
@@ -323,6 +338,7 @@ impl SessionArtifacts {
             runtime_directory,
             layers: Vec::new(),
             user_layer: None,
+            antigravity: None,
             _base_view_lease: None,
             _artifact_leases: Vec::new(),
         })
@@ -354,9 +370,14 @@ impl SessionArtifacts {
 pub struct SelectedCliProfile {
     pub(super) cli: String,
     pub(super) payload: Vec<u8>,
+    pub(super) antigravity: Option<AntigravityDisks>,
 }
 
 impl SelectedCliProfile {
+    pub fn with_account_disk(disks: AntigravityDisks) -> Self {
+        Self { cli: ANTIGRAVITY_CLI.to_owned(), payload: Vec::new(), antigravity: Some(disks) }
+    }
+
     pub fn new(cli: String, mut payload: Vec<u8>) -> Result<Self> {
         if cli.is_empty()
             || cli.len() > MAX_CLI_ID_BYTES
@@ -373,7 +394,7 @@ impl SelectedCliProfile {
             payload.fill(0);
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
         }
-        Ok(Self { cli, payload })
+        Ok(Self { cli, payload, antigravity: None })
     }
 
     pub fn cli(&self) -> &str {

@@ -65,14 +65,15 @@ pub use advisory::AdvisoryPublicationStep;
 mod cli_driver;
 pub mod conflict_delivery;
 pub use cli_driver::{
-    ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
-    CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention,
-    CliRecordSequence, CodexDriver, GuestCommandSpec, GuestStdinMode, MAX_AVAILABLE_MODELS,
-    MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
-    MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES, PoolSwitchOutcome,
-    account_refusal_from_cli_output, account_refusal_from_status, agent_messages, cli_driver_for,
-    cli_record_retention, completed_session_from_cli_output, final_agent_reply,
-    limit_signal_from_cli_output, limited_session_from_cli_output, reported_usage_from_cli_output,
+    ANTIGRAVITY_CLI_VERSION, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
+    AgentResumeRequest, AntigravityDriver, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
+    ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver, GuestCommandSpec,
+    GuestStdinMode, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
+    MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
+    PoolSwitchOutcome, account_refusal_from_cli_output, account_refusal_from_status,
+    agent_messages, antigravity_reply, cli_driver_for, cli_record_retention,
+    completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
+    limited_session_from_cli_output, reported_usage_from_cli_output,
     terminal_limit_signal_from_cli_output, unknown_cli_event_sha256, validate_guest_run_input,
 };
 mod account_pool;

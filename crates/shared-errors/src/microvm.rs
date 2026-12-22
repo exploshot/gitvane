@@ -207,6 +207,41 @@ pub enum MicroVmRefusal {
     StaleFence,
     HarvestRefused,
     GuestImageUnreadable(GuestImageProbeFailure),
+    GuestImageOutdated,
+    AccountDiskUnavailable,
+    AccountDiskInUse,
+    AccountChoiceRequired,
+    AntigravityProgramMissing,
+    AntigravityDownloadFailed(AntigravityDownloadFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AntigravityDownloadFailure {
+    Unreachable,
+    Refused { status: u16 },
+    Interrupted,
+    ChecksumMismatch,
+    InvalidArchive,
+    Storage,
+}
+
+impl fmt::Display for AntigravityDownloadFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreachable => {
+                formatter.write_str("storage.googleapis.com cannot be reached, check the network")
+            }
+            Self::Refused { status } => write!(formatter, "Google answered with HTTP {status}"),
+            Self::Interrupted => formatter.write_str("the download ended early"),
+            Self::ChecksumMismatch => {
+                formatter.write_str("the file does not match the expected checksum")
+            }
+            Self::InvalidArchive => formatter.write_str("the archive has unexpected contents"),
+            Self::Storage => formatter
+                .write_str("the file could not be stored, check free disk space and permissions"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +447,23 @@ impl fmt::Display for MicroVmRefusal {
             Self::HarvestRefused => formatter.write_str("harvest refused"),
             Self::GuestImageUnreadable(failure) => {
                 write!(formatter, "guest image unreadable: {failure}")
+            }
+            Self::GuestImageOutdated => {
+                formatter.write_str("this agent needs the newer guest image")
+            }
+            Self::AccountDiskUnavailable => formatter
+                .write_str("the saved sign-in of this account is unavailable, sign in again"),
+            Self::AccountDiskInUse => {
+                formatter.write_str("this account is in use by another run or sign-in")
+            }
+            Self::AccountChoiceRequired => formatter.write_str(
+                "several Antigravity accounts are enabled, choose the one this run should use",
+            ),
+            Self::AntigravityProgramMissing => {
+                formatter.write_str("Antigravity is not downloaded yet")
+            }
+            Self::AntigravityDownloadFailed(failure) => {
+                write!(formatter, "Antigravity download failed: {failure}")
             }
         }
     }

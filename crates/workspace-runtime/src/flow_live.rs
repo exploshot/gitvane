@@ -769,7 +769,7 @@ impl LiveFlowRunner {
         let input = AgentRunInput::new(BoundedText::new(prompt)?, Vec::new())?;
         let input = match agent {
             FlowAgent::Automatic => self.runs.pin_run_cli(kind, input)?,
-            FlowAgent::Chosen { .. } => agent.select(input),
+            FlowAgent::Chosen { .. } | FlowAgent::AntigravityAccount(_) => agent.select(input),
         };
         AgentRunRequest::new(
             AgentRunId::generate()?,

@@ -292,6 +292,13 @@ pub fn proposal_from_output(
             continue;
         }
         streamed = true;
+        if let Some((success, reply)) = agents::antigravity_reply(&event)
+            .map_err(|_| refused(ConflictAgentRefusal::InvalidBundle))?
+        {
+            completed = success;
+            candidate = Some(reply);
+            continue;
+        }
         match event.get("type").and_then(serde_json::Value::as_str) {
             Some("result") => {
                 completed =

@@ -2,8 +2,29 @@ use shared_types::account_registry::AccountToolKind;
 
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
 pub const MODEL_CODEX_NAME: &str = "Codex";
+pub const MODEL_ANTIGRAVITY_NAME: &str = "Antigravity";
 pub const MODEL_CLAUDE_DESCRIPTION: &str = "Use your Claude Pro or Max subscription";
 pub const MODEL_CODEX_DESCRIPTION: &str = "Use your ChatGPT subscription";
+pub const MODEL_ANTIGRAVITY_DESCRIPTION: &str =
+    "Use your Google account; what you can use depends on its plan";
+pub const MODEL_ANTIGRAVITY_READY: &str = "Downloaded";
+pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
+pub const MODEL_ANTIGRAVITY_IMAGE_OUTDATED: &str = "Needs the newer guest image";
+pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";
+pub const MODEL_ANTIGRAVITY_WAITING: &str = "Open the Google page, then paste the code it shows";
+pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity from Google (about 130 MB)";
+pub const MODEL_ANTIGRAVITY_TERMS: &str = "Read Google's terms";
+pub const MODEL_ANTIGRAVITY_OPEN: &str = "Open the Google page";
+pub const MODEL_ANTIGRAVITY_ENTER_CODE: &str = "Paste code";
+pub const MODEL_ANTIGRAVITY_SEND_CODE: &str = "Send code";
+pub const MODEL_ANTIGRAVITY_CODE: &str = "Code from Google";
+pub const MODEL_ANTIGRAVITY_SIGN_OUT: &str = "Sign out";
+pub const MODEL_ANTIGRAVITY_DOWNLOAD_FAILED: &str = "Could not download Antigravity";
+pub const MODEL_ANTIGRAVITY_SIGN_OUT_FAILED: &str = "Could not sign out of Antigravity";
+pub const MODEL_ANTIGRAVITY_CODE_FAILED: &str = "The code could not be sent";
+pub const MODEL_LINK_FAILED: &str = "The page could not be opened";
+pub const JOB_DOWNLOADING_ANTIGRAVITY: &str = "Downloading Antigravity from Google";
+pub const JOB_SIGNING_OUT_ANTIGRAVITY: &str = "Signing out of Antigravity";
 pub const MODEL_CLAUDE_INSTALL: &str = "npm install -g @anthropic-ai/claude-code";
 pub const MODEL_CODEX_INSTALL: &str = "npm install -g @openai/codex";
 pub const MODEL_INSTALL_GUIDANCE: &str = "Install the CLI, then refresh this page.";
@@ -15,7 +36,7 @@ pub const MODEL_ACTION_COPY_LOGIN: &str = "Copy terminal sign-in command";
 pub const MODEL_ACTION_SIGN_IN: &str = "Sign in";
 pub const MODEL_ACTION_SIGN_IN_AGAIN: &str = "Sign in again";
 pub const MODEL_MENU_LABEL: &str = "Account actions";
-pub const MODEL_REASON_CLI_MISSING: &str = "Install the CLI first";
+pub const MODEL_REASON_CLI_MISSING: &str = "Set up this agent first";
 pub const MODEL_REASON_FIRST: &str = "Already first";
 pub const MODEL_REASON_LAST: &str = "Already last";
 pub const MODEL_ACTION_RENAME: &str = "Rename";
@@ -72,7 +93,7 @@ pub const MODEL_RENAME_TITLE: &str = "Rename account";
 pub const MODEL_ADD_SUBMIT: &str = "Add connection";
 pub const MODEL_RENAME_SUBMIT: &str = "Save label";
 pub const MODEL_REMOVE_TITLE: &str = "Remove this connection?";
-pub const MODEL_REMOVE_WARNING: &str = "Removing this account also deletes the API key GitVane stored for it. A CLI sign-in and its files remain.";
+pub const MODEL_REMOVE_WARNING: &str = "Removing this account also deletes the API key or the Antigravity sign-in GitVane stored for it. A Claude Code or Codex sign-in and its files remain.";
 pub const MODEL_REMOVE_CONFIRM: &str = "Confirm removal";
 pub const MODEL_FIELD_LABEL: &str = "Account label";
 pub const MODEL_FIELD_LABEL_PLACEHOLDER: &str = "Label";
@@ -100,6 +121,7 @@ pub fn tool_name(tool: AccountToolKind) -> &'static str {
     match tool {
         AccountToolKind::ClaudeCode => MODEL_CLAUDE_NAME,
         AccountToolKind::Codex => MODEL_CODEX_NAME,
+        AccountToolKind::Antigravity => MODEL_ANTIGRAVITY_NAME,
     }
 }
 

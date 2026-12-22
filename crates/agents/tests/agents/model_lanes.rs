@@ -49,36 +49,25 @@ fn request() -> Result<AgentLaunchRequest> {
 fn subscription_profiles_isolate_claude_and_codex_environments() {
     let root = tempfile::tempdir().expect("profile root");
     let profiles = [
-        profile(
-            SUBSCRIPTION_ID,
-            AccountToolKind::ClaudeCode,
-            AccountCredentialReference::SubscriptionProfile,
-        ),
-        profile(CODEX_ID, AccountToolKind::Codex, AccountCredentialReference::SubscriptionProfile),
+        (SUBSCRIPTION_ID, AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR", 3),
+        (CODEX_ID, AccountToolKind::Codex, "CODEX_HOME", 2),
     ];
     assert_eq!(profiles.len(), 2);
     let lane = SubscriptionLane;
     let model = ModelField::new(MODEL.to_owned()).expect("model");
     let mut paths = Vec::new();
-    for profile in &profiles {
+    for (raw, tool, expected_key, expected_environment_count) in profiles {
+        let profile = profile(raw, tool, AccountCredentialReference::SubscriptionProfile);
         let path = root.path().join(profile.directory_name());
         std::fs::create_dir(&path).expect("profile directory");
         let LaneLaunch::Subscription(command) = lane
-            .prepare(profile, &model, &request().expect("request"), root.path())
+            .prepare(&profile, &model, &request().expect("request"), root.path())
             .expect("launch")
         else {
             panic!("subscription launch");
         };
-        let expected_environment_count = match profile.tool {
-            AccountToolKind::ClaudeCode => 3,
-            AccountToolKind::Codex => 2,
-        };
         assert_eq!(command.environment.len(), expected_environment_count);
         assert_eq!(command.environment[0].1, path.to_string_lossy());
-        let expected_key = match profile.tool {
-            AccountToolKind::ClaudeCode => "CLAUDE_CONFIG_DIR",
-            AccountToolKind::Codex => "CODEX_HOME",
-        };
         assert_eq!(command.environment[0].0, expected_key);
         paths.push(path);
     }
@@ -121,15 +110,15 @@ fn key_lanes_start_the_cli_with_a_placeholder_and_the_account_model() {
         model: ACCOUNT_MODEL.to_owned(),
     };
     let cases = [
-        (AccountToolKind::ClaudeCode, key(), false, "api.anthropic.com", MODEL),
-        (AccountToolKind::Codex, key(), true, "api.openai.com", MODEL),
-        (AccountToolKind::Codex, openrouter, false, "openrouter.ai", ACCOUNT_MODEL),
+        (AccountToolKind::ClaudeCode, "ANTHROPIC_API_KEY", key(), "api.anthropic.com", MODEL),
+        (AccountToolKind::Codex, "OPENAI_API_KEY", key(), "api.openai.com", MODEL),
+        (AccountToolKind::Codex, "OPENAI_API_KEY", openrouter, "openrouter.ai", ACCOUNT_MODEL),
     ];
     assert_eq!(cases.len(), 3);
     let selected = ModelField::new(MODEL.to_owned()).expect("model");
-    for (tool, credential, openai_keys, host, launched) in cases {
+    for (tool, key_name, credential, host, launched) in cases {
         let profile = profile(API_ID, tool, credential);
-        let LaneLaunch::ApiKey { command, model_host } = ApiKeyLane::new(openai_keys)
+        let LaneLaunch::ApiKey { command, model_host } = ApiKeyLane::new(host == "api.openai.com")
             .prepare(&profile, &selected, &request().expect("request"), Path::new("/"))
             .expect("launch")
         else {
@@ -138,10 +127,7 @@ fn key_lanes_start_the_cli_with_a_placeholder_and_the_account_model() {
         assert_eq!(model_host, host);
         assert_eq!(command.stdin, INPUT.as_bytes());
         assert!(command.arguments.iter().any(|argument| argument == launched), "{host}");
-        let (key_name, route) = match tool {
-            AccountToolKind::ClaudeCode => ("ANTHROPIC_API_KEY", None),
-            AccountToolKind::Codex => ("OPENAI_API_KEY", Some(format!("/openai/{API_ID}/v1"))),
-        };
+        let route = (tool == AccountToolKind::Codex).then(|| format!("/openai/{API_ID}/v1"));
         assert!(
             command
                 .environment

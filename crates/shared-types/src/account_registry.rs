@@ -127,6 +127,7 @@ impl std::fmt::Display for AccountId {
 pub enum AccountToolKind {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -179,7 +180,8 @@ impl AccountCredentialReference {
             (Self::ApiKey { .. }, AccountToolKind::ClaudeCode) => Some(ANTHROPIC_SERVICE_URL),
             (Self::ApiKey { .. }, AccountToolKind::Codex) => Some(OPENAI_SERVICE_URL),
             (Self::OpenAiCompatible { url, .. }, _) => Some(url),
-            (Self::SubscriptionProfile | Self::Endpoint { .. }, _) => None,
+            (Self::ApiKey { .. }, AccountToolKind::Antigravity)
+            | (Self::SubscriptionProfile | Self::Endpoint { .. }, _) => None,
         }
     }
 }
@@ -296,7 +298,13 @@ impl AccountProfile {
         if self.automatic_use && self.credential.key_handle().is_none() {
             return Err(Rejection::InvalidCredentialReference { field: FIELD_AUTOMATIC_USE });
         }
-        if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP {
+        let personal = self.tool == AccountToolKind::Antigravity;
+        if personal && self.credential != AccountCredentialReference::SubscriptionProfile {
+            return Err(Rejection::InvalidCredentialReference { field: FIELD_KEYCHAIN_HANDLE });
+        }
+        if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP
+            || (personal && self.concurrency_cap != DEFAULT_ACCOUNT_CONCURRENCY_CAP)
+        {
             return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP });
         }
         if self.created_at_unix_seconds <= 0

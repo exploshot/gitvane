@@ -43,6 +43,7 @@ pub enum ModelField {
     Url,
     Model,
     Key,
+    Code,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,6 +104,7 @@ impl ModelField {
             Self::Url => copy::MODEL_FIELD_ENDPOINT,
             Self::Model => copy::MODEL_FIELD_MODEL,
             Self::Key => copy::MODEL_FIELD_KEY,
+            Self::Code => copy::MODEL_ANTIGRAVITY_CODE,
         }
     }
 
@@ -112,6 +114,7 @@ impl ModelField {
             Self::Url => copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER,
             Self::Model => copy::MODEL_FIELD_MODEL_PLACEHOLDER,
             Self::Key => copy::MODEL_FIELD_KEY_PLACEHOLDER,
+            Self::Code => copy::MODEL_ANTIGRAVITY_CODE,
         }
     }
 }
@@ -133,6 +136,9 @@ enum Mode {
         label: String,
         revision: String,
     },
+    Code {
+        account: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +150,7 @@ pub struct ModelForm {
     url: String,
     model: String,
     key: KeyText,
+    code: String,
     cap: usize,
 }
 
@@ -157,12 +164,17 @@ impl Default for ModelForm {
             url: String::new(),
             model: String::new(),
             key: KeyText::default(),
+            code: String::new(),
             cap: theme::MODEL_MIN_CONCURRENCY,
         }
     }
 }
 
 impl ModelForm {
+    pub fn entering_code(&self) -> bool {
+        matches!(self.mode, Mode::Code { .. })
+    }
+
     pub fn removing(&self) -> Option<&str> {
         match &self.mode {
             Mode::Remove { label, .. } => Some(label),
@@ -182,6 +194,9 @@ impl ModelForm {
                 Some((copy::MODEL_ACTION_REPLACE_KEY, copy::MODEL_ACTION_REPLACE_KEY))
             }
             Mode::Rename { .. } => Some((copy::MODEL_RENAME_TITLE, copy::MODEL_RENAME_SUBMIT)),
+            Mode::Code { .. } => {
+                Some((copy::MODEL_ANTIGRAVITY_ENTER_CODE, copy::MODEL_ANTIGRAVITY_SEND_CODE))
+            }
         }
     }
 
@@ -195,6 +210,10 @@ impl ModelForm {
 
     pub fn open_rename(&mut self, account: String, label: String, revision: String) {
         *self = Self { mode: Mode::Rename { account, revision }, label, ..Self::default() };
+    }
+
+    pub fn open_code(&mut self, account: String) {
+        *self = Self { mode: Mode::Code { account }, ..Self::default() };
     }
 
     pub fn open_remove(&mut self, account: String, label: String, revision: String) {
@@ -256,6 +275,7 @@ impl ModelForm {
             }
             (Mode::ReplaceKey { .. }, _) => &[ModelField::Key],
             (Mode::Rename { .. }, _) => &[ModelField::Label],
+            (Mode::Code { .. }, _) => &[ModelField::Code],
             (Mode::Closed | Mode::Remove { .. }, _) => &[],
         }
     }
@@ -266,6 +286,7 @@ impl ModelForm {
             ModelField::Url => &self.url,
             ModelField::Model => &self.model,
             ModelField::Key => &self.key.0,
+            ModelField::Code => &self.code,
         }
     }
 
@@ -275,6 +296,7 @@ impl ModelForm {
             ModelField::Url => self.url = text,
             ModelField::Model => self.model = text,
             ModelField::Key => self.key = KeyText(Zeroizing::new(text)),
+            ModelField::Code => self.code = text,
         }
     }
 
@@ -287,6 +309,10 @@ impl ModelForm {
         let label = self.label.trim().to_owned();
         match &self.mode {
             Mode::Closed => Err(ModelFormRefusal::Incomplete(ModelField::Label)),
+            Mode::Code { account } => Ok(ManagedCommand::SubmitModelCode {
+                account: account.clone(),
+                code: self.code.trim().to_owned(),
+            }),
             Mode::Remove { account, revision, .. } => Ok(ManagedCommand::RemoveModel {
                 account: account.clone(),
                 revision: revision.clone(),

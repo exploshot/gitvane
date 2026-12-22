@@ -8,13 +8,16 @@ pub const CODEX_LAYER_NAME: &str = "codex";
 pub const CLAUDE_CODE_LAYER_NAME: &str = "claude-code";
 pub const RUST_TOOLCHAIN_LAYER_NAME: &str = "rust-toolchain";
 pub const NIX_BUILDER_LAYER_NAME: &str = "nix-builder";
-pub const ARTIFACTS: [&str; 5] = [
+pub const ANTIGRAVITY_LAYER_NAME: &str = "antigravity";
+pub const ARTIFACTS: [&str; 6] = [
     BASE_LAYER_NAME,
     CODEX_LAYER_NAME,
     CLAUDE_CODE_LAYER_NAME,
     RUST_TOOLCHAIN_LAYER_NAME,
     NIX_BUILDER_LAYER_NAME,
+    ANTIGRAVITY_LAYER_NAME,
 ];
+const LATER_ARTIFACTS: [&str; 1] = [ANTIGRAVITY_LAYER_NAME];
 pub const RELEASE_REPOSITORY: &str = "ghcr.io/exploshot/gitvane-agent-guest";
 const REPOSITORY_NAME: &str = "/gitvane-agent-guest";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -107,10 +110,10 @@ pub fn parse<'a>(
     let repository = repository.ok_or(PinParseError)?;
     let release = repository == RELEASE_REPOSITORY;
     if (release && architectures.len() != ARCHITECTURES.len())
-        || records.len() != architectures.len() * ARTIFACTS.len()
         || architectures.iter().any(|architecture| {
             ARTIFACTS
                 .iter()
+                .filter(|artifact| !LATER_ARTIFACTS.contains(artifact))
                 .any(|artifact| !seen.contains(format!("{architecture}/{artifact}").as_str()))
         })
     {

@@ -1023,6 +1023,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.model.test",
         "account.model.automatic",
         "account.model.login",
+        "account.model.sign-out",
+        "account.model.download-antigravity",
         "account.model.remove",
         "account.model.rename",
         "account.model.enable",

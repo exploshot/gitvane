@@ -1255,10 +1255,11 @@ fn each_flow_agent_choice_selects_its_agent() -> Result<(), Error> {
         let model = model.map(|model| ModelField::new(model.to_owned())).transpose()?;
         Ok(FlowAgent::Chosen { cli, model })
     };
-    let [automatic, codex, claude] = FLOW_AGENT_CHOICES;
+    let [automatic, codex, claude, antigravity] = FLOW_AGENT_CHOICES;
     assert_eq!(FlowAgent::parse(automatic)?, FlowAgent::Automatic);
     assert_eq!(FlowAgent::parse(codex)?, chosen(AgentCli::Codex, None)?);
     assert_eq!(FlowAgent::parse(claude)?, chosen(AgentCli::ClaudeCode, None)?);
+    assert_eq!(FlowAgent::parse(antigravity)?, chosen(AgentCli::Antigravity, None)?);
     assert_eq!(FlowAgent::parse("gpt-5")?, chosen(AgentCli::Codex, Some("gpt-5"))?);
     assert_eq!(
         FlowAgent::parse("claude-opus-4")?,
@@ -1270,7 +1271,7 @@ fn each_flow_agent_choice_selects_its_agent() -> Result<(), Error> {
 #[test]
 fn a_flow_file_with_an_unknown_agent_is_refused_when_loaded() -> Result<(), Error> {
     let yaml = export_yaml(&built_in_definition())?;
-    let unknown = yaml.replace("provider: auto", "provider: antigravity");
+    let unknown = yaml.replace("provider: auto", "provider: gemini-cli");
     assert_ne!(unknown, yaml);
     assert_flow_rejection(import_yaml(&unknown), FlowRejection::UnknownAgent);
     Ok(())

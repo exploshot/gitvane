@@ -1131,7 +1131,10 @@ fn list_queued_in_admission_order(snapshot: &Snapshot) -> Result<Vec<AgentRunRec
     let mut queued = Vec::new();
     for run in all_runs(snapshot)? {
         if run_state_of(&run)? != RunState::Queued
-            || decode::<RunKind>(run.kind.clone())? == RunKind::UserLayerBuild
+            || matches!(
+                decode::<RunKind>(run.kind.clone())?,
+                RunKind::UserLayerBuild | RunKind::AccountSignIn
+            )
         {
             continue;
         }

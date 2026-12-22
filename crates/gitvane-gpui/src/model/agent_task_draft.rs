@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::copy;
+use gitvane_core::antigravity::AntigravityAvailability;
+use shared_types::account_registry::AccountId;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
@@ -93,6 +95,27 @@ pub struct TaskSubmission {
     pub instructions: String,
     pub review: Option<ReviewTarget>,
     pub base_branch: Option<String>,
+    pub antigravity_account: Option<AccountId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskAgents {
+    pub antigravity: Vec<(AccountId, String)>,
+    pub availability: AntigravityAvailability,
+}
+
+impl TaskAgents {
+    pub fn unavailable(&self) -> Option<&'static str> {
+        match self.availability {
+            AntigravityAvailability::Ready => None,
+            AntigravityAvailability::DownloadRequired => {
+                Some(copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED)
+            }
+            AntigravityAvailability::GuestImageOutdated => {
+                Some(copy::MODEL_ANTIGRAVITY_IMAGE_OUTDATED)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +153,9 @@ pub struct AgentTaskDraft {
     branches: Vec<String>,
     base_branch: Option<String>,
     branch_menu: bool,
+    agents: Option<TaskAgents>,
+    agent: Option<AccountId>,
+    agent_menu: bool,
 }
 
 impl AgentTaskDraft {
@@ -172,6 +198,35 @@ impl AgentTaskDraft {
 
     pub fn set_branch_menu(&mut self, open: bool) {
         self.branch_menu = open;
+    }
+
+    pub fn set_agents(&mut self, agents: TaskAgents) {
+        self.agents = Some(agents);
+    }
+
+    pub fn agents(&self) -> Option<&TaskAgents> {
+        self.agents.as_ref().filter(|agents| !agents.antigravity.is_empty())
+    }
+
+    pub fn agent_label(&self) -> &str {
+        self.agents
+            .iter()
+            .flat_map(|agents| &agents.antigravity)
+            .find(|(account, _)| self.agent.as_ref() == Some(account))
+            .map_or(copy::AGENT_TASK_AGENT_DEFAULT, |(_, label)| label.as_str())
+    }
+
+    pub fn pick_agent(&mut self, agent: Option<AccountId>) {
+        self.agent = agent;
+        self.agent_menu = false;
+    }
+
+    pub fn agent_menu(&self) -> bool {
+        self.agent_menu
+    }
+
+    pub fn set_agent_menu(&mut self, open: bool) {
+        self.agent_menu = open;
     }
 
     pub fn kind(&self) -> TaskKind {
@@ -241,6 +296,7 @@ impl AgentTaskDraft {
             instructions: self.trimmed(TaskField::Instructions),
             review: self.review_target(),
             base_branch: self.base_branch.clone(),
+            antigravity_account: self.agent.clone(),
         })
     }
 }

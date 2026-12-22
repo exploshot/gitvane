@@ -22,6 +22,8 @@ const KEY_SEPARATOR: char = '.';
 const POINTER_SEPARATOR: &str = "/";
 const DERIVATION_ARROW: &str = "=>";
 const DERIVATIONS_POINTER: &str = "/global/derivations";
+const AGENTS_POINTER: &str = "/agents";
+const ANTIGRAVITY_MODEL_FIELD: &str = "antigravityModel";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingValue {
@@ -172,6 +174,18 @@ pub struct SettingsDocument {
 
 fn json(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|error| Error::Validation { reason: error.to_string() })
+}
+
+fn app_json(settings: &AppSettings) -> Result<Value> {
+    let mut document = json(settings)?;
+    let model = SettingId::AntigravityModel.key();
+    document
+        .pointer_mut(AGENTS_POINTER)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| refusal(model, SettingsEditRejection::MissingSlot))?
+        .entry(ANTIGRAVITY_MODEL_FIELD)
+        .or_insert(Value::Null);
+    Ok(document)
 }
 
 fn invalid(error: serde_json::Error) -> Error {
@@ -349,12 +363,12 @@ impl SettingsDocument {
         effective: &EffectiveSettings,
         repository: Option<(&Path, &RepositorySettings)>,
     ) -> Result<Self> {
-        let app = json(&effective.app)?;
+        let app = app_json(&effective.app)?;
         let (common, overrides) = match repository {
             Some((common, settings)) => (Some(common.to_path_buf()), json(settings)?),
             None => (None, json(&RepositorySettings::default())?),
         };
-        let seed = json(&AppSettings::default())?;
+        let seed = app_json(&AppSettings::default())?;
         let rows = SETTING_DESCRIPTORS
             .iter()
             .map(|descriptor| build_row(descriptor, &app, &overrides, effective, &seed))
@@ -377,7 +391,7 @@ impl SettingsDocument {
 
     fn absorb(&mut self, write: &SettingsWrite) -> Result<()> {
         match write {
-            SettingsWrite::App(settings) => self.app = json(settings)?,
+            SettingsWrite::App(settings) => self.app = app_json(settings)?,
             SettingsWrite::Repository { settings, .. } => self.repository = json(settings)?,
         }
         Ok(())
@@ -420,7 +434,7 @@ impl SettingsDocument {
             }
             (SettingChange::Reset, SettingScope::Repository) => Value::Null,
             (SettingChange::Reset, SettingScope::Global) => {
-                let seed = json(&AppSettings::default())?;
+                let seed = app_json(&AppSettings::default())?;
                 lookup(&seed, key)
                     .cloned()
                     .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?

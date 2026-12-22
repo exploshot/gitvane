@@ -59,6 +59,9 @@
 #define PREVIEW_FLAG_OFFSET 19
 #define CLI_CLAUDE_PROGRAM "/bin/claude"
 #define CLI_CODEX_PROGRAM "/bin/codex"
+#define CLI_ANTIGRAVITY_PROGRAM "/bin/agy"
+#define ANTIGRAVITY_ACCOUNT_DEVICE "/dev/vdj"
+#define ANTIGRAVITY_ACCOUNT_HOME "/run/gitvane/antigravity-home"
 #define MAX_RESUME_SESSION_BYTES 256
 #define RESUME_ARGUMENTS 2
 #define MAX_OUTPUT_UPDATES 256
@@ -824,6 +827,13 @@ static int valid_session_id(const uint8_t *bytes, size_t length)
     return 1;
 }
 
+static int cli_program(const char *program)
+{
+    return strcmp(program, CLI_CLAUDE_PROGRAM) == 0
+        || strcmp(program, CLI_CODEX_PROGRAM) == 0
+        || strcmp(program, CLI_ANTIGRAVITY_PROGRAM) == 0;
+}
+
 static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
 {
     int bundle = length >= BUNDLE_HEADER_BYTES
@@ -837,8 +847,7 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         return -1;
     }
     task->program = commands[bytes[4]];
-    if (cli && strcmp(task->program, CLI_CLAUDE_PROGRAM) != 0
-        && strcmp(task->program, CLI_CODEX_PROGRAM) != 0) { return -1; }
+    if (cli && !cli_program(task->program)) { return -1; }
     task->arguments[0] = (char *)task->program;
     task->input_length = number32(bytes + 7);
     task->runtime_ms = number32(bytes + 11);
@@ -909,7 +918,9 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
             task->arguments[argument_count + 1] = session;
             task->arguments[argument_count + 2] = strdup("-");
         } else {
-            task->arguments[argument_count + 1] = strdup("--resume");
+            task->arguments[argument_count + 1] = strdup(
+                strcmp(task->program, CLI_ANTIGRAVITY_PROGRAM) == 0
+                    ? "--conversation" : "--resume");
             task->arguments[argument_count + 2] = session;
         }
         if (task->arguments[argument_count] == NULL
@@ -1541,6 +1552,19 @@ static int drop_agent_capabilities(int diagnostic)
         return capability_refused(diagnostic, CAPABILITY_STEP_AMBIENT);
     }
     return 0;
+}
+
+static int mount_antigravity_account(const struct task *task)
+{
+    if (strcmp(task->program, CLI_ANTIGRAVITY_PROGRAM) != 0) { return 0; }
+    if (task->preview || task->setup
+        || (!task->agent_overlay
+            && (unshare(CLONE_NEWNS) != 0
+                || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0))) {
+        return -1;
+    }
+    return mount(ANTIGRAVITY_ACCOUNT_DEVICE, ANTIGRAVITY_ACCOUNT_HOME, "ext4",
+        MS_NODEV | MS_NOSUID | MS_SYNCHRONOUS, NULL);
 }
 
 static int remove_overlay_entry(int directory, const char *name)
@@ -2785,6 +2809,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             _exit(126);
         }
         if (protected_bundle < 0
+            || mount_antigravity_account(task) != 0
             || (task->agent_overlay && drop_agent_capabilities(diagnostic) != 0)) {
             report_step_to(diagnostic, "agent mount isolation failed");
             if (task->agent_overlay) {
@@ -3717,8 +3742,7 @@ static int serve_listener(int listener, int mcp_listener)
                     if (child > 0) {
                         active = child;
                         active_mcp = !task.preview && !task.setup
-                            && (strcmp(task.program, CLI_CLAUDE_PROGRAM) == 0
-                                || strcmp(task.program, CLI_CODEX_PROGRAM) == 0);
+                            && cli_program(task.program);
                         active_channel = channel;
                         channel = -1;
                         input_channel = input_pair[0];

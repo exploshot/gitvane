@@ -8,7 +8,7 @@ use providers::egress::{
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
     EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
     HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
-    Resolver, SystemResolver,
+    Resolver, SystemResolver, model_host_methods,
 };
 use providers::subscription_auth::{
     GuestCodexRefresh, begin_guest_codex_refresh, settle_guest_codex_refresh,
@@ -318,10 +318,8 @@ impl SessionGateway for ProviderSessionGateway {
         };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
         for host in &model_hosts {
-            policy_hosts.push(
-                AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
-                    .map_err(|_| unavailable())?,
-            );
+            policy_hosts
+                .push(AllowedHost::new(host, model_host_methods(host)).map_err(|_| unavailable())?);
         }
         record.egress = Arc::new(SessionEgress {
             service: EgressService::new(EgressPolicy::new(policy_hosts)),
@@ -496,6 +494,7 @@ impl ProviderSessionGateway {
         let method = match request.method {
             GatewayEgressMethod::Get => EgressMethod::Get,
             GatewayEgressMethod::Post => EgressMethod::Post,
+            GatewayEgressMethod::Connect => EgressMethod::Connect,
         };
         let (egress, refresh_profile, run_id) = {
             let sessions = self.sessions.lock().map_err(|_| denied())?;

@@ -168,6 +168,12 @@ impl RunServices {
             }
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
+                if cli == AgentCli::Antigravity
+                    && let Some(account) = input.account_pin()
+                    && request.input.account_pin().is_none()
+                {
+                    request.input = request.input.with_account_pin(account.clone());
+                }
             } else if automatic_author_isolation {
                 request.input = self.pin_run_cli(request.kind, request.input)?;
             }
@@ -175,6 +181,7 @@ impl RunServices {
             if let Some(selected) = request.input.selected_cli() {
                 let configured = self.cli_for_run(request.kind, None)?;
                 if selected != configured
+                    && selected != AgentCli::Antigravity
                     && self
                         .store
                         .get_flow_execution_for_run(request.run_id.to_hex())
@@ -195,6 +202,7 @@ impl RunServices {
                 }
                 request.input = request.input.with_selected_cli(cli);
             }
+            request.input = self.chosen_antigravity_account(request.input)?;
         }
         if automatic_author_isolation && request.kind == RunKind::Author {
             request.required_isolation =
@@ -551,12 +559,7 @@ impl RunServices {
                 let request = AgentLaunchRequest::new(
                     input,
                     vec![model.clone()],
-                    command
-                        .environment
-                        .iter()
-                        .filter(|(key, _)| key != ANTHROPIC_BASE_URL_KEY)
-                        .cloned()
-                        .collect(),
+                    command.request_environment(),
                 )?;
                 let tool = self.subscription_tool(run.run_id, account_lease.as_ref())?;
                 let driver = agents::cli_driver_for(tool, &model);
@@ -677,7 +680,9 @@ impl RunServices {
             RunKind::Author => AgentRole::Author,
             RunKind::Reviewer => AgentRole::Reviewer,
             RunKind::Conflict => AgentRole::Conflict,
-            RunKind::LocalTask | RunKind::UserLayerBuild => return Ok(false),
+            RunKind::LocalTask | RunKind::UserLayerBuild | RunKind::AccountSignIn => {
+                return Ok(false);
+            }
         });
         Ok(!approvals.iter().any(|tool| template.tools().contains(tool)))
     }

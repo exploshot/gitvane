@@ -12,7 +12,7 @@ pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
         RunKind::Author => Ok(settings.agents.feature_cli),
         RunKind::Reviewer | RunKind::LocalTask => Ok(settings.agents.reviewer_cli),
         RunKind::Conflict => Ok(settings.agents.conflict_cli),
-        RunKind::UserLayerBuild => {
+        RunKind::UserLayerBuild | RunKind::AccountSignIn => {
             Err(Error::invalid_agent_run(InvalidRequestSite::UserLayerBuildCliUnsupported))
         }
     }
@@ -22,6 +22,7 @@ pub fn model_for_cli(settings: &AppSettings, cli: AgentCli) -> Option<ModelField
     match cli {
         AgentCli::Codex => settings.agents.codex_model.clone(),
         AgentCli::ClaudeCode => settings.agents.claude_code_model.clone(),
+        AgentCli::Antigravity => settings.agents.antigravity_model.clone(),
     }
 }
 

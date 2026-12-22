@@ -121,6 +121,7 @@ pub fn guest_subscription_command(
             CLAUDE_GUEST_PROFILE,
             &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY],
         ),
+        ANTIGRAVITY_CLI => ("", "", &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY]),
         _ => {
             return Err(refused(
                 MicroVmStage::Preflight,

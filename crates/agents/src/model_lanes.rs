@@ -20,6 +20,7 @@ use crate::{
 
 const ANTHROPIC_VENDOR: &str = "anthropic";
 const OPENAI_VENDOR: &str = "openai";
+const GOOGLE_VENDOR: &str = "google";
 const OTHER_VENDOR: &str = "other";
 
 fn rejected(reason: AgentToolingRejection) -> Error {
@@ -83,6 +84,7 @@ fn tool_vendor(tool: AccountToolKind) -> &'static str {
     match tool {
         AccountToolKind::ClaudeCode => ANTHROPIC_VENDOR,
         AccountToolKind::Codex => OPENAI_VENDOR,
+        AccountToolKind::Antigravity => GOOGLE_VENDOR,
     }
 }
 
@@ -90,6 +92,7 @@ fn tool_version(tool: AccountToolKind) -> &'static str {
     match tool {
         AccountToolKind::ClaudeCode => crate::CLAUDE_CODE_CLI_VERSION,
         AccountToolKind::Codex => crate::CODEX_CLI_VERSION,
+        AccountToolKind::Antigravity => crate::ANTIGRAVITY_CLI_VERSION,
     }
 }
 
@@ -118,6 +121,9 @@ impl ModelLaneAdapter for SubscriptionLane {
         if !self.supports(&profile.credential) || !profile.enabled {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
         }
+        if profile.tool == AccountToolKind::Antigravity {
+            return injected_subscription_launch(profile.tool, model, request, &profile.id);
+        }
         let directory = checked_profile_directory(profile_root, profile)?;
         let directory =
             directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
@@ -134,6 +140,7 @@ pub fn injected_subscription_launch(
     let directory = match tool {
         AccountToolKind::ClaudeCode => CLAUDE_GUEST_PROFILE,
         AccountToolKind::Codex => CODEX_GUEST_PROFILE,
+        AccountToolKind::Antigravity => "",
     };
     subscription_launch(tool, model, request, directory, account)
 }
@@ -146,13 +153,16 @@ fn subscription_launch(
     account: &AccountId,
 ) -> Result<LaneLaunch> {
     let key = match tool {
-        AccountToolKind::ClaudeCode => CLAUDE_CONFIG_DIR_KEY,
-        AccountToolKind::Codex => CODEX_HOME_KEY,
+        AccountToolKind::ClaudeCode => Some(CLAUDE_CONFIG_DIR_KEY),
+        AccountToolKind::Codex => Some(CODEX_HOME_KEY),
+        AccountToolKind::Antigravity => None,
     };
-    let request = request.with_environment(vec![
-        (key.to_owned(), directory.to_owned()),
-        (GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned()),
-    ])?;
+    let environment = key
+        .map(|key| (key.to_owned(), directory.to_owned()))
+        .into_iter()
+        .chain([(GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned())])
+        .collect();
+    let request = request.with_environment(environment)?;
     Ok(LaneLaunch::Subscription(cli_driver_for(tool, model).guest_launch(&request)?))
 }
 
@@ -223,6 +233,9 @@ impl ModelLaneAdapter for ApiKeyLane {
         let key = match profile.tool {
             AccountToolKind::ClaudeCode => CLAUDE_ENV_KEY,
             AccountToolKind::Codex => CODEX_ENV_KEY,
+            AccountToolKind::Antigravity => {
+                return Err(rejected(AgentToolingRejection::ModelUnavailable));
+            }
         };
         let environment = vec![
             (key.to_owned(), GUEST_KEY_PLACEHOLDER.to_owned()),

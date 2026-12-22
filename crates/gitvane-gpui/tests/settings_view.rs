@@ -204,6 +204,7 @@ fn live_effect_sandboxing_reports_the_backend_and_forced_network_off() {
     let status = AgentSettingsStatus {
         codex_installed: None,
         claude_code_installed: None,
+        antigravity_installed: None,
         effective_backend: Some(IsolationClass::OsSandbox),
         fallback_reason: None,
         mcp_endpoint_enabled: false,

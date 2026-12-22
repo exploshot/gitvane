@@ -9359,6 +9359,7 @@ name = "store"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "flate2",
  "getrandom 0.3.4",
  "git-engine",
  "jiff",
@@ -9373,6 +9374,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "tar",
  "tempfile",
  "tokio",
  "toml 0.8.23",

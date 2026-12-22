@@ -1,0 +1,4 @@
+{"event":"init","conversation_id":"550e8400-e29b-41d4-a716-446655440000"}
+{"event":"step_update","step_update":{"step_type":"text","state":"RUNNING"}}
+{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"mcp__gitvane__repository_status"}}
+{"event":"result","result":{"conversation_id":"550e8400-e29b-41d4-a716-446655440000","status":"SUCCESS","response":"Reviewed","usage":{"input_tokens":120,"output_tokens":7,"cache_read_tokens":30}}}

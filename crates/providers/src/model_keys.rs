@@ -192,6 +192,9 @@ impl CredentialAttachment for CheckedKey {
                 (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
             }
             AccountToolKind::Codex => (AUTHORIZATION, BEARER_PREFIX),
+            AccountToolKind::Antigravity => {
+                return Err(rejected(AgentToolingRejection::ModelUnavailable));
+            }
         };
         Ok(Some((name, self.secret.header(prefix)?)))
     }

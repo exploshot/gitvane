@@ -333,6 +333,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ConflictCli, Agents, choice(CLI_OPTIONS)),
     SettingDescriptor::global(SettingId::CodexModel, Agents, Text),
     SettingDescriptor::global(SettingId::ClaudeCodeModel, Agents, Text),
+    SettingDescriptor::global(SettingId::AntigravityModel, Agents, Text),
     SettingDescriptor::global(SettingId::MaxConcurrentAgents, Agents, number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count(CountUnit::Agents))),
     SettingDescriptor::global(SettingId::IsolationBackend, Sandboxing, choice(&[MicroVm])),
     SettingDescriptor::global(SettingId::NetworkPolicy, Sandboxing, choice(&[Off, Allowlist])),

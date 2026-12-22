@@ -20,5 +20,6 @@
   {"path":"/bin/nix","package":"nix","target":"bin/nix","layer":"nix-builder"},
   {"path":"/bin/nix-store","package":"nix","target":"bin/nix-store","layer":"nix-builder"},
   {"path":"/bin/mksquashfs","package":"mksquashfs","target":"bin/mksquashfs","layer":"nix-builder"},
-  {"path":"/bin/gitvane-layer-build","package":"gitvane-layer-build","target":"bin/gitvane-layer-build","layer":"nix-builder"}
+  {"path":"/bin/gitvane-layer-build","package":"gitvane-layer-build","target":"bin/gitvane-layer-build","layer":"nix-builder"},
+  {"path":"/bin/agy","package":"antigravity","target":"bin/agy","layer":"antigravity"}
 ]

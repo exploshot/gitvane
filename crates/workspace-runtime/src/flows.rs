@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::AgentCli;
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{
@@ -37,8 +38,10 @@ pub(crate) const BUILTIN_ORIGIN_X: i32 = 40;
 pub const FLOW_AGENT_AUTOMATIC: &str = "auto";
 pub const FLOW_AGENT_CODEX: &str = "codex";
 pub const FLOW_AGENT_CLAUDE: &str = "claude";
-pub const FLOW_AGENT_CHOICES: [&str; 3] =
-    [FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CODEX, FLOW_AGENT_CLAUDE];
+pub const FLOW_AGENT_ANTIGRAVITY: &str = "antigravity";
+pub const FLOW_AGENT_CHOICES: [&str; 4] =
+    [FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CODEX, FLOW_AGENT_CLAUDE, FLOW_AGENT_ANTIGRAVITY];
+const ANTIGRAVITY_ACCOUNT_PREFIX: &str = "antigravity:";
 const CODEX_MODEL_PREFIX: &str = "gpt-";
 const CLAUDE_MODEL_PREFIX: &str = "claude-";
 
@@ -46,14 +49,21 @@ const CLAUDE_MODEL_PREFIX: &str = "claude-";
 pub enum FlowAgent {
     Automatic,
     Chosen { cli: AgentCli, model: Option<ModelField> },
+    AntigravityAccount(AccountId),
 }
 
 impl FlowAgent {
     pub fn parse(value: &str) -> Result<Self> {
+        if let Some(account) = value.strip_prefix(ANTIGRAVITY_ACCOUNT_PREFIX) {
+            return AccountId::try_from(account.to_owned())
+                .map(Self::AntigravityAccount)
+                .map_err(|_| rejected(FlowRejection::UnknownAgent));
+        }
         let (cli, model) = match value {
             FLOW_AGENT_AUTOMATIC => return Ok(Self::Automatic),
             FLOW_AGENT_CODEX => (AgentCli::Codex, None),
             FLOW_AGENT_CLAUDE => (AgentCli::ClaudeCode, None),
+            FLOW_AGENT_ANTIGRAVITY => (AgentCli::Antigravity, None),
             model if model.starts_with(CODEX_MODEL_PREFIX) => (AgentCli::Codex, Some(model)),
             model if model.starts_with(CLAUDE_MODEL_PREFIX) => (AgentCli::ClaudeCode, Some(model)),
             _ => return Err(rejected(FlowRejection::UnknownAgent)),
@@ -62,9 +72,20 @@ impl FlowAgent {
         Ok(Self::Chosen { cli, model })
     }
 
+    pub fn cli(&self) -> Option<AgentCli> {
+        match self {
+            Self::Automatic => None,
+            Self::Chosen { cli, .. } => Some(*cli),
+            Self::AntigravityAccount(_) => Some(AgentCli::Antigravity),
+        }
+    }
+
     pub fn select(&self, input: AgentRunInput) -> AgentRunInput {
         match self {
             Self::Automatic => input,
+            Self::AntigravityAccount(account) => {
+                input.with_selected_cli(AgentCli::Antigravity).with_account_pin(account.clone())
+            }
             Self::Chosen { cli, model: None } => input.with_selected_cli(*cli),
             Self::Chosen { cli, model: Some(model) } => {
                 input.with_selected_cli(*cli).with_provider_model(model.clone())

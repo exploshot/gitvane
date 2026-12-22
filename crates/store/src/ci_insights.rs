@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};

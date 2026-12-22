@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 
 use git2::{Repository, Signature};
-use shared_errors::Error;
 
 const RESERVATION_LOCK_FILE: &str = "gitvane-checkout.lock";
 

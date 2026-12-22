@@ -3423,6 +3423,7 @@ fn ssh_url_paths_reach_the_server_as_git_sends_them() {
         ("ssh://git@example.test/~/repository.git", "~/repository.git"),
         ("ssh://git@example.test/~owner/repository.git", "~owner/repository.git"),
         ("ssh://git@example.test/srv/a%20b.git", "/srv/a b.git"),
+        ("ssh://git@example.test/srv/a?b#c.git", "/srv/a?b#c.git"),
         ("git@example.test:/~/repository.git", "~/repository.git"),
         ("git@example.test:a%20b.git", "a%20b.git"),
     ] {
@@ -3433,6 +3434,14 @@ fn ssh_url_paths_reach_the_server_as_git_sends_them() {
         let sent = std::fs::read_to_string(&log).unwrap();
         assert!(sent.trim_end().ends_with(&format!("git-upload-pack '{path}'")), "{url}: {sent}");
         std::fs::remove_file(&log).unwrap();
+    }
+
+    for url in ["ssh://git@example.test/srv/a%00b.git", "ssh://git@example.test/srv/a%0Ab.git"] {
+        repo.remote_set_url("origin", url).unwrap();
+
+        fetch(&repo).unwrap_err();
+
+        assert!(!log.exists(), "{url}");
     }
 }
 

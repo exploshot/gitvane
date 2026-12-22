@@ -35,6 +35,7 @@ pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
 const CLASSIFIER_REVISION: u32 = 1;
+const GRAFTS_PATH: &str = "info/grafts";
 const WORKTREE_ADMIN_TIME_OPERATION: &str = "worktree_admin_time";
 const BRANCH_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_BRANCHES;
 const WORKTREE_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WORKTREES;
@@ -292,7 +293,13 @@ pub fn scan_local_branches(
 
 impl LocalBranchScan {
     pub fn cache_material(&self) -> Result<Option<BTreeMap<String, Vec<u8>>>, Error> {
-        if self.repository.is_shallow() {
+        let grafted = self
+            .repository
+            .commondir()
+            .join(GRAFTS_PATH)
+            .try_exists()
+            .map_err(|error| Error::Validation { reason: format!("{OPERATION}: {error}") })?;
+        if grafted || self.repository.is_shallow() {
             return Ok(None);
         }
         let mut all_refs = None;

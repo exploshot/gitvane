@@ -10,7 +10,7 @@ use crate::cache_retention::{BRANCH_CLASSIFICATION_CACHE_KIND, digest_key};
 use crate::error::store_err;
 use crate::schema::BRANCH_CLASSIFICATION_CACHE_TABLE;
 
-const CACHE_SCOPE: &[u8] = b"branch_classification_cache";
+const CACHE_SCOPE_PREFIX: &[u8] = b"branch_classification_cache\0";
 const CACHE_FORMAT_VERSION: u32 = 1;
 const MAX_ROW_BYTES: usize = 256 * 1024;
 
@@ -40,8 +40,7 @@ pub fn get_branch_classification_cache(
             .get(cache_key(repository_id, material).as_slice())
             .map_err(store_err("get", table_name))?;
         let Some(value) = value else { continue };
-        let row: CachedBranch =
-            serde_json::from_slice(value.value()).map_err(store_err("decode", table_name))?;
+        let Ok(row) = serde_json::from_slice::<CachedBranch>(value.value()) else { continue };
         rows.insert(branch_name.clone(), row);
     }
     Ok(rows)
@@ -54,6 +53,7 @@ pub fn put_branch_classification_cache(
 ) -> Result<(), Error> {
     let table_name = BRANCH_CLASSIFICATION_CACHE_TABLE.name();
     let transaction = database.begin_write().map_err(store_err("begin_write", table_name))?;
+    let scope = [CACHE_SCOPE_PREFIX, repository_id.as_bytes()].concat();
     for (material, row) in rows {
         let value = serde_json::to_vec(row).map_err(store_err("encode", table_name))?;
         if value.len() > MAX_ROW_BYTES {
@@ -62,7 +62,7 @@ pub fn put_branch_classification_cache(
         crate::cache_retention::put(
             &transaction,
             BRANCH_CLASSIFICATION_CACHE_KIND,
-            CACHE_SCOPE,
+            &scope,
             &cache_key(repository_id, material),
             &value,
         )?;

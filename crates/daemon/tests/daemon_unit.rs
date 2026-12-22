@@ -55,23 +55,7 @@ mod owned_runtime_tests {
 mod build_window_tick {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/build_window_tick.rs"));
 
-    #[test]
-    fn unavailable_host_errors_are_logged_once_until_recovery() {
-        let error = shared_errors::Error::AgentRunHostUnavailable {
-            reason: shared_errors::RunHostUnavailableReason::InitializationFailed,
-        };
-        let mut previous = None;
-        assert!(!should_log_tick_error(
-            &mut previous,
-            &shared_errors::Error::AgentRunHostUnavailable {
-                reason: shared_errors::RunHostUnavailableReason::Starting,
-            }
-        ));
-        assert!(should_log_tick_error(&mut previous, &error));
-        assert!(!should_log_tick_error(&mut previous, &error));
-        previous = None;
-        assert!(should_log_tick_error(&mut previous, &error));
-        assert!(should_log_tick_error(&mut previous, &shared_errors::Error::Cancelled));
-        assert!(should_log_tick_error(&mut previous, &error));
+    mod tests {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/build_window_tick.rs"));
     }
 }

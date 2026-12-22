@@ -485,7 +485,7 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         target = root / 'crates/daemon/tests/daemon_unit.rs'
         modules = re.findall(r'/tests/unit/([a-z_]+)\.rs', target.read_text())
-        self.assertEqual(len(modules), 6)
+        self.assertEqual(len(modules), 7)
         names = [
             name
             for module_name in modules

@@ -7,7 +7,7 @@ use shared_types::endpoint::{
 };
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 31;
+pub const SCHEMA_VERSION: u32 = 30;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -41,6 +41,9 @@ pub const GRAPH_DATE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
 
 pub const GRAPH_HEAT_CACHE_TABLE: TableDefinition<(&[u8], &str), &[u8]> =
     TableDefinition::new("graph_heat_cache_v1");
+
+pub const RETIRED_BRANCH_HEALTH_CACHE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("branch_health_cache_v1");
 
 pub const BRANCH_CLASSIFICATION_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("branch_classification_cache_v1");

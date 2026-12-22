@@ -11,8 +11,8 @@ use crate::schema::{
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, COUPLING_CACHE_TABLE,
     GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE, ISSUE_CACHE_TABLE, ISSUE_FENCE_TABLE,
     META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, REGISTRY_RELEASE_CACHE_TABLE,
-    REPOSITORY_ACTIVITY_LINE_META, REPOSITORY_ACTIVITY_LINE_STATS, SCHEMA_VERSION,
-    SCHEMA_VERSION_KEY,
+    REPOSITORY_ACTIVITY_LINE_META, REPOSITORY_ACTIVITY_LINE_STATS,
+    RETIRED_BRANCH_HEALTH_CACHE_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY,
 };
 
 pub type StoreHandle = Database;
@@ -176,6 +176,9 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(CI_INSIGHTS_CACHE_TABLE)
         .map_err(store_err("open_table", CI_INSIGHTS_CACHE_TABLE.name()))?;
+    write_txn
+        .delete_table(RETIRED_BRANCH_HEALTH_CACHE_TABLE)
+        .map_err(store_err("delete_table", RETIRED_BRANCH_HEALTH_CACHE_TABLE.name()))?;
     write_txn
         .open_table(BRANCH_CLASSIFICATION_CACHE_TABLE)
         .map_err(store_err("open_table", BRANCH_CLASSIFICATION_CACHE_TABLE.name()))?;

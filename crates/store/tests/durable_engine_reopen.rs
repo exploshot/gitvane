@@ -1,0 +1,136 @@
+use std::path::Path;
+use std::process::Command;
+
+use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity};
+use store::{
+    JobSequenceLedger, SqlStore, durable_engine_path, job_sequence_ledger_path, open_peer_sql_store,
+};
+
+const CHILD_ROOT: &str = "NGG3915_CHILD_ROOT";
+const TEST_NAME: &str = "durable_engine_reopen::engine_reopens_after_a_disk_full_write_failure";
+const FSIZE_SLACK_BYTES: u64 = 4096;
+const HEALED_FSIZE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+const OVERSIZED_ARGUMENT_COUNT: usize = 64;
+const OVERSIZED_ARGUMENT_BYTES: usize = 4096;
+const MAX_OVERSIZED_ATTEMPTS: usize = 20;
+const MAX_LEDGER_ATTEMPTS: usize = 2048;
+const LEDGER_WARMUP_ATTEMPTS: usize = 8;
+
+fn definition(name: &str, argument_count: usize, argument_bytes: usize) -> LocalCheckDefinition {
+    LocalCheckDefinition {
+        name: name.to_owned(),
+        program: "check".to_owned(),
+        args: vec!["x".repeat(argument_bytes); argument_count],
+        timeout_secs: 30,
+    }
+}
+
+fn ignore_fsize_signal() {
+    let previous = unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) };
+    assert_ne!(previous, libc::SIG_ERR, "install SIGXFSZ handler");
+}
+
+fn set_fsize_limit(bytes: u64) {
+    let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0, "setrlimit");
+}
+
+fn write_until_failure(runtime: &tokio::runtime::Runtime, store: &SqlStore) -> usize {
+    for attempt in 0..MAX_OVERSIZED_ATTEMPTS {
+        let identity = LocalRepositoryIdentity::new(format!("repo-oversized-{attempt}"));
+        let definition =
+            definition("oversized", OVERSIZED_ARGUMENT_COUNT, OVERSIZED_ARGUMENT_BYTES);
+        if runtime.block_on(store.put_local_check_definition(identity, definition)).is_err() {
+            return attempt;
+        }
+    }
+    MAX_OVERSIZED_ATTEMPTS
+}
+
+fn child_main(root: &Path) {
+    ignore_fsize_signal();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = open_peer_sql_store(root).expect("open store");
+    let engine_file_size = std::fs::metadata(durable_engine_path(root))
+        .expect("engine file metadata before the limit")
+        .len();
+    set_fsize_limit(engine_file_size + FSIZE_SLACK_BYTES);
+
+    let failed_at = write_until_failure(&runtime, &store);
+    assert!(failed_at < MAX_OVERSIZED_ATTEMPTS, "expected a write to fail under the fsize limit");
+
+    set_fsize_limit(HEALED_FSIZE_LIMIT_BYTES);
+    let healed_identity = LocalRepositoryIdentity::new("repo-healed");
+    let healed_definition = definition("healed", 1, 8);
+    runtime
+        .block_on(
+            store.put_local_check_definition(healed_identity.clone(), healed_definition.clone()),
+        )
+        .expect("write through the same handle after the engine heals");
+    let read_back = runtime
+        .block_on(store.list_local_check_definitions(healed_identity.clone()))
+        .expect("read through the same handle after the engine heals");
+    assert_eq!(read_back, vec![healed_definition.clone()]);
+
+    runtime.block_on(store.close()).expect("close store");
+    let reopened = open_peer_sql_store(root).expect("reopen store");
+    let persisted = runtime
+        .block_on(reopened.list_local_check_definitions(healed_identity))
+        .expect("read after a fresh process-level reopen");
+    assert_eq!(persisted, vec![healed_definition]);
+
+    let mut ledger = JobSequenceLedger::open(root).expect("open job sequence ledger");
+    for warmup in 0..LEDGER_WARMUP_ATTEMPTS {
+        let sequence = ledger.reserve_next(0).expect("warmup reserve_next");
+        ledger.accept(&format!("job-key-warmup-{warmup}"), sequence).expect("warmup accept");
+    }
+    let ledger_file_size = std::fs::metadata(job_sequence_ledger_path(root))
+        .expect("ledger file metadata before the limit")
+        .len();
+    set_fsize_limit(ledger_file_size + FSIZE_SLACK_BYTES);
+    let mut ledger_failed = false;
+    for attempt in 0..MAX_LEDGER_ATTEMPTS {
+        let sequence = match ledger.reserve_next(0) {
+            Ok(sequence) => sequence,
+            Err(_) => {
+                ledger_failed = true;
+                break;
+            }
+        };
+        if ledger.accept(&format!("job-key-{attempt}"), sequence).is_err() {
+            ledger_failed = true;
+            break;
+        }
+    }
+    assert!(ledger_failed, "expected a job ledger write to fail under the fsize limit");
+
+    set_fsize_limit(HEALED_FSIZE_LIMIT_BYTES);
+    let healed_sequence =
+        ledger.reserve_next(0).expect("reserve through the same handle after heal");
+    assert!(
+        ledger
+            .accept("job-key-healed", healed_sequence)
+            .expect("accept through the same handle after heal")
+    );
+    assert_eq!(
+        ledger.last_sequence("job-key-healed").expect("read through the same handle after heal"),
+        Some(healed_sequence)
+    );
+}
+
+#[test]
+fn engine_reopens_after_a_disk_full_write_failure() {
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        child_main(Path::new(&root));
+        return;
+    }
+    let root = tempfile::tempdir().expect("tempdir");
+    let status = Command::new(std::env::current_exe().expect("test executable"))
+        .arg(TEST_NAME)
+        .arg("--exact")
+        .arg("--nocapture")
+        .env(CHILD_ROOT, root.path())
+        .status()
+        .expect("spawn child");
+    assert!(status.success(), "child process should heal after the simulated disk-full write");
+}

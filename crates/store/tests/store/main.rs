@@ -33,6 +33,8 @@ mod dependency_inventory_cache;
 mod dependency_inventory_migration;
 #[path = "../dependency_policy_migration.rs"]
 mod dependency_policy_migration;
+#[path = "../durable_engine_reopen.rs"]
+mod durable_engine_reopen;
 #[path = "../durable_payload_limit.rs"]
 mod durable_payload_limit;
 #[path = "../durable_workspace.rs"]

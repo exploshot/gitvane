@@ -36,7 +36,7 @@ pub fn team_document_peer(engine: &Engine, repository: &str, document: &str) -> 
 }
 
 pub fn repository_document_peer(store: &SqlStore, repository: &str, document: &str) -> Result<u64> {
-    team_document_peer(store.durable().handle()?.as_ref(), repository, document)
+    store.durable().with_engine(|engine| team_document_peer(engine, repository, document))
 }
 
 pub struct LinkedPullRequests {
@@ -91,7 +91,7 @@ impl SqlStore {
     pub async fn team_document_peer(&self, repository: String, document: String) -> Result<u64> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&repository, &document))?, move || {
-            team_document_peer(durable.handle()?.as_ref(), &repository, &document)
+            durable.with_engine(|engine| team_document_peer(engine, &repository, &document))
         })
         .await
     }

@@ -255,7 +255,8 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
     ) -> Result<Vec<String>> {
         let durable = self.durable_handle();
-        self.read(move || list_pinned_repositories(durable.handle()?.as_ref(), profile)).await
+        self.read(move || durable.with_engine(|engine| list_pinned_repositories(engine, profile)))
+            .await
     }
 
     pub async fn set_pinned_repository(
@@ -266,7 +267,7 @@ impl SqlStore {
     ) -> Result<()> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&path, &pinned, &profile))?, move || {
-            set_pinned_repository(durable.handle()?.as_ref(), profile, &path, pinned)
+            durable.with_engine(|engine| set_pinned_repository(engine, profile, &path, pinned))
         })
         .await
     }
@@ -276,7 +277,8 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
     ) -> Result<Vec<RecentRepositoryEntry>> {
         let durable = self.durable_handle();
-        self.read(move || list_recent_repositories(durable.handle()?.as_ref(), profile)).await
+        self.read(move || durable.with_engine(|engine| list_recent_repositories(engine, profile)))
+            .await
     }
 
     pub async fn replace_recent_repositories(
@@ -295,7 +297,7 @@ impl SqlStore {
     ) -> Result<()> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&from, &to, &profile))?, move || {
-            relocate_recent_repository(durable.handle()?.as_ref(), profile, &from, &to)
+            durable.with_engine(|engine| relocate_recent_repository(engine, profile, &from, &to))
         })
         .await
     }
@@ -316,7 +318,8 @@ impl SqlStore {
     ) -> Result<Option<String>> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&entries, &profile))?, move || {
-            write_recent_repositories(durable.handle()?.as_ref(), profile, &entries, limit)
+            durable
+                .with_engine(|engine| write_recent_repositories(engine, profile, &entries, limit))
         })
         .await
     }

@@ -372,11 +372,20 @@ fn grammar(language: StructuralLanguage) -> Grammar {
 type Shape<'a> = (bool, Option<&'a str>, &'a str);
 type Gap = Option<usize>;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum GlueSpot {
+    Before(usize),
+    Behind(usize),
+    End(usize),
+}
+
 struct SideTree<'a> {
     blob: &'a ParsedBlob,
     children: Vec<Vec<usize>>,
     ends: Vec<usize>,
     entities: BTreeMap<usize, &'a EntityKey>,
+    glue_spots: BTreeMap<usize, GlueSpot>,
+    own_glue: BTreeMap<GlueSpot, Vec<usize>>,
 }
 
 impl<'a> SideTree<'a> {
@@ -404,7 +413,66 @@ impl<'a> SideTree<'a> {
             *parent_end = (*parent_end).max(end);
         }
         let entities = index.entity_nodes().collect();
-        Ok(Self { blob, children, ends, entities })
+        let mut tree = Self {
+            blob,
+            children,
+            ends,
+            entities,
+            glue_spots: BTreeMap::new(),
+            own_glue: BTreeMap::new(),
+        };
+        for parent in 0..count {
+            tree.assign_glue(parent)?;
+        }
+        Ok(tree)
+    }
+
+    fn assign_glue(&mut self, parent: usize) -> Result<()> {
+        let (mut owner, mut run, mut spots) = (None, Vec::new(), Vec::new());
+        for child in self.children(parent)?.iter().copied().map(Some).chain([None]) {
+            if let Some(node) = child
+                && (self.is_comma(node)? || is_glue(self.kind(node)?))
+            {
+                if !self.is_comma(node)? {
+                    run.push(node);
+                }
+                continue;
+            }
+            let behind = self.glue_behind(owner, &run, child)?;
+            for (index, glue) in run.drain(..).enumerate() {
+                let spot = match (owner, child) {
+                    (Some(owner), _) if index < behind => GlueSpot::Behind(owner),
+                    (_, Some(next)) => GlueSpot::Before(next),
+                    (_, None) => GlueSpot::End(parent),
+                };
+                spots.push((glue, spot));
+            }
+            owner = child;
+        }
+        for (glue, spot) in spots {
+            self.glue_spots.insert(glue, spot);
+            self.own_glue.entry(spot).or_default().push(glue);
+        }
+        Ok(())
+    }
+
+    fn glue_behind(
+        &self,
+        owner: Option<usize>,
+        run: &[usize],
+        next: Option<usize>,
+    ) -> Result<usize> {
+        let Some(mut left) = owner else {
+            return Ok(0);
+        };
+        for (index, glue) in run.iter().enumerate() {
+            if !self.same_line(left, *glue)? {
+                return Ok(index);
+            }
+            left = *glue;
+        }
+        let shared_line = next.map(|next| self.same_line(left, next)).transpose()?;
+        Ok(if shared_line == Some(true) { 0 } else { run.len() })
     }
 
     fn len(&self) -> usize {
@@ -460,24 +528,6 @@ impl<'a> SideTree<'a> {
         let gap = self.node(left)?.span.end..self.node(right)?.span.start;
         let gap = self.blob.source.get(gap).ok_or_else(invalid_tree)?;
         Ok(!gap.contains(&LINE_FEED) && !self.text(left)?.ends_with(&[LINE_FEED]))
-    }
-
-    fn first_item<'s>(&self, siblings: impl Iterator<Item = &'s usize>) -> Result<Option<usize>> {
-        for sibling in siblings {
-            if !self.is_comma(*sibling)? {
-                return Ok(Some(*sibling));
-            }
-        }
-        Ok(None)
-    }
-
-    fn neighbours(&self, position: usize) -> Result<(Option<usize>, Option<usize>)> {
-        let siblings = self.children(self.parent(position)?.ok_or_else(invalid_tree)?)?;
-        let index = siblings.partition_point(|sibling| *sibling < position);
-        Ok((
-            self.first_item(siblings.iter().take(index).rev())?,
-            self.first_item(siblings.iter().skip(index + 1))?,
-        ))
     }
 
     fn first_entity(&self, position: usize) -> Result<Option<&'a EntityKey>> {
@@ -1493,49 +1543,88 @@ impl<'a> Context<'a> {
         Ok(true)
     }
 
-    fn detached_glue(
+    fn keeps_own_glue(
         &self,
         state: &mut State,
         children: &[MergedChild],
-    ) -> Flow<Option<ConflictReason>> {
-        for (index, child) in children.iter().enumerate() {
+        containers: Containers,
+    ) -> Flow<bool> {
+        let mut owner = None;
+        let mut run = Vec::new();
+        for child in children.iter().map(Some).chain([None]) {
             state.budget.spend(1)?;
-            if child.role != ChildRole::Glue {
+            if let Some(MergedChild { role: ChildRole::Glue, node, .. }) = child {
+                let MergedNode::Source { side, node, .. } = node else {
+                    return Err(invalid_tree().into());
+                };
+                let tree = self.tree(*side);
+                let spot = tree.glue_spots.get(node).ok_or_else(invalid_tree)?;
+                run.push((matches!(spot, GlueSpot::Behind(_)), tree.text(*node)?));
                 continue;
             }
-            let previous = index.checked_sub(1).and_then(|previous| children.get(previous));
-            let next = children.get(index + 1);
-            let mut detached = None;
-            for side in [BlobSide::Ours, BlobSide::Theirs] {
-                let Some(node) = child.places.on(side) else {
-                    continue;
-                };
-                let tree = self.tree(side);
-                let (before, after) = tree.neighbours(node)?;
-                let trails = before.map(|left| tree.same_line(left, node)).transpose()?;
-                let leads = after.map(|right| tree.same_line(node, right)).transpose()?;
-                let left = before.filter(|_| trails == Some(true));
-                let right = after.filter(|_| trails != Some(true) || leads == Some(true));
-                let parted = [(left, previous), (right, next)]
-                    .into_iter()
-                    .filter(|(own, printed)| {
-                        printed.and_then(|sibling| sibling.places.on(side)) != *own
-                    })
-                    .find_map(|(own, _)| own);
-                let Some(parted) = parted else {
-                    detached = None;
-                    break;
-                };
-                state.budget.spend(children.len())?;
-                let kept = children.iter().any(|sibling| sibling.places.on(side) == Some(parted));
-                detached =
-                    Some(if kept { ConflictReason::MoveEdit } else { ConflictReason::DeleteEdit });
+            let split = run.iter().take_while(|(behind, _)| *behind).count();
+            let texts: Vec<&[u8]> = run.drain(..).map(|(_, text)| text).collect();
+            let (behind, before) = texts.split_at(split);
+            let (places, spot): (Places, fn(usize) -> GlueSpot) = match child {
+                Some(child) => (self.all_places(child.places)?, GlueSpot::Before),
+                None => {
+                    let Containers { base, ours, theirs } = containers;
+                    (Places::matched(base, ours, theirs), GlueSpot::End)
+                }
+            };
+            let behind_kept = match owner {
+                Some(owner) => self.is_own_glue(owner, GlueSpot::Behind, behind)?,
+                None => behind.is_empty(),
+            };
+            if !behind_kept || !self.is_own_glue(places, spot, before)? {
+                return Ok(false);
             }
-            if detached.is_some() {
-                return Ok(detached);
+            owner = Some(places);
+        }
+        Ok(true)
+    }
+
+    fn all_places(&self, mut places: Places) -> Result<Places> {
+        for (side, other) in
+            [(BlobSide::Ours, BlobSide::Theirs), (BlobSide::Theirs, BlobSide::Ours)]
+        {
+            if let (Some(node), None) = (places.on(side), places.base)
+                && let Some(base) = self.links(side)?.base_of(node)
+            {
+                places = places.with(BlobSide::Base, base);
+                if let Some(partner) = self.links(other)?.side_of(base) {
+                    places = places.with(other, partner);
+                }
             }
         }
-        Ok(None)
+        Ok(places)
+    }
+
+    fn is_own_glue(
+        &self,
+        places: Places,
+        spot: fn(usize) -> GlueSpot,
+        printed: &[&[u8]],
+    ) -> Result<bool> {
+        let own = |side| {
+            let tree = self.tree(side);
+            places
+                .on(side)
+                .map(|node| {
+                    let glue = tree.own_glue.get(&spot(node)).into_iter().flatten();
+                    glue.map(|node| tree.text(*node)).collect::<Result<Vec<_>>>()
+                })
+                .transpose()
+        };
+        let (base, ours, theirs) =
+            (own(BlobSide::Base)?, own(BlobSide::Ours)?, own(BlobSide::Theirs)?);
+        let merged = match (ours, theirs) {
+            (Some(ours), Some(theirs)) if ours == theirs || base.as_ref() == Some(&theirs) => ours,
+            (Some(ours), Some(theirs)) if base.as_ref() == Some(&ours) => theirs,
+            (Some(own), None) | (None, Some(own)) => own,
+            _ => return Ok(false),
+        };
+        Ok(merged == printed)
     }
 
     fn items_span(&self, items: &[Item]) -> Result<ByteSpan> {
@@ -1816,9 +1905,9 @@ impl Merger<'_> {
             return Err(invalid_tree().into());
         }
         if self.state.conflicts.is_empty()
-            && let Some(reason) = self.context.detached_glue(&mut self.state, &children)?
+            && !self.context.keeps_own_glue(&mut self.state, &children, containers)?
         {
-            return self.conflict_node(base, ours, theirs, reason);
+            return self.conflict_node(base, ours, theirs, ConflictReason::DeleteEdit);
         }
         Ok(MergedNode::Rebuilt { side: BlobSide::Ours, node: ours, children, separator })
     }

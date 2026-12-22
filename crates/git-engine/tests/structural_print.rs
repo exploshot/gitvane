@@ -243,4 +243,16 @@ fn neighbouring_changes_keep_blank_lines_comments_and_line_endings() {
         }
         assert_eq!(resolve(base, &ours, &theirs), expected, "{ours}{theirs}");
     }
+    for glue in ["#[derive(Debug)]", "#[test]", "// Note."] {
+        let base = format!("{glue}\nfn a() {{}}\n\n{glue}\nfn b() {{}}\n");
+        let deleted = format!("{glue}\nfn b() {{}}\n");
+        let changed = base.replacen(glue, "#[derive(Debug, Clone)]", 1);
+        let removed = base.replacen(&format!("{glue}\n"), "", 1);
+        for other in [changed, removed] {
+            assert_eq!(resolve(&base, &deleted, &other), None, "{other}");
+            assert_eq!(resolve(&base, &other, &deleted), None, "{other}");
+        }
+        let edited = |text: &str| text.replace("fn b() {}", "fn b() -> u8 {\n    1\n}");
+        assert_eq!(resolve(&base, &deleted, &edited(&base)), Some(edited(&deleted)));
+    }
 }

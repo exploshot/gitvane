@@ -14,6 +14,7 @@ const WATCH_RETRY_DEADLINE: Duration =
 #[tokio::test]
 async fn active_snapshot_failure_resyncs_and_keeps_session_open()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let data = tempfile::tempdir()?;
     let (root, scope, scheduler, _) = fixture();
     let template = welcome(WATCH_FAILURE_SESSION);
     let binding = DaemonReadBinding::with_repositories(
@@ -21,7 +22,7 @@ async fn active_snapshot_failure_resyncs_and_keeps_session_open()
         scheduler.clone(),
         ReadServices::default(),
         leases(),
-        std::env::temp_dir(),
+        data.path().to_path_buf(),
         vec![(template.daemon_version.clone(), Arc::new(scope.admit(root.path())?))],
     )?;
     let secret = AuthSecret::generate()?;

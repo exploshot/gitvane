@@ -48,6 +48,7 @@ async fn commit_counter(
 #[tokio::test]
 async fn second_process_observes_engine_commit_without_polling() -> TestResult {
     let directory = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
     let engine = Arc::new(store::open_cache_engine(directory.path())?);
     let baseline = engine.subscribe().borrow().get();
     let binding = DaemonReadBinding::with_repositories(
@@ -55,7 +56,7 @@ async fn second_process_observes_engine_commit_without_polling() -> TestResult {
         GitScheduler::new(Default::default())?,
         ReadServices::default(),
         Arc::new(agents::LeaseService::new(LEASE_CAPACITY, Arc::new(agents::SystemLeaseClock))?),
-        std::env::temp_dir(),
+        data.path().to_path_buf(),
         Vec::new(),
     )?
     .with_engine_commits(engine.subscribe());

@@ -162,6 +162,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "multiplan.approve",
     "multiplan.answer",
     "multiplan.reopen",
+    "multiplan.read",
     "multiplan.suggestion",
     "multiplan.agent-questions",
     "multiplan.open-pr",

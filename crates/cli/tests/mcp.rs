@@ -1172,6 +1172,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "multiplan.approve",
         "multiplan.answer",
         "multiplan.reopen",
+        "multiplan.read",
         "multiplan.suggestion",
         "multiplan.agent-questions",
         "multiplan.open-pr",

@@ -113,7 +113,8 @@ const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const MACOS_RELEASE_VOLUME = `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
-const EXCLUSIVE_CARGO_VOLUMES = [CARGO_SHARDED_TEST_VOLUME, MACOS_RELEASE_VOLUME]
+const GPUI_LINUX_RELEASE_VOLUME = `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
+const EXCLUSIVE_CARGO_VOLUMES = [CARGO_SHARDED_TEST_VOLUME, MACOS_RELEASE_VOLUME, GPUI_LINUX_RELEASE_VOLUME]
 const MEASURE_EXEC = ['python3', '/src/tools/ci/measure_exec.py']
 const CARGO_SNAPSHOT = [...MEASURE_EXEC, 'python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
@@ -276,6 +277,11 @@ const PACKAGE_STEP = 'package'
 
 function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
+}
+
+function withInstalledGpuiBinary(build: string, binary: string, format: string, output: string): (container: Container) => Container {
+  const script = [build, `file ${binary} | grep -E '${format}'`, `install -D -m 0755 ${binary} ${output}/${GPUI_PACKAGE}`].join('\n')
+  return container => container.withExec([...MEASURE_EXEC, 'sh', '-ec', script])
 }
 
 function withAccountRelayUrl(url: string): (container: Container) => Container {
@@ -1776,18 +1782,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const builder = this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), MACOS_RELEASE_VOLUME)
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--target', target, '--features', features])
-      .withExec(['sh', '-ec', `file target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
+      .with(withInstalledGpuiBinary(`cargo zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --target ${target} --features ${features}`, `target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE}`, `Mach-O 64-bit ${architecture} executable`, GPUI_MACOS_OUTPUT))
     const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
-    const binaryPath = `target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE}`
     const contents = `${GPUI_MACOS_OUTPUT}/${MACOS_APP_CONTENTS}`
     const assemble = [
-      `install -D -m 0755 ${binaryPath} ${contents}/MacOS/${GPUI_PACKAGE}`,
+      `install -D -m 0755 ${GPUI_MACOS_OUTPUT}/${GPUI_PACKAGE} ${contents}/MacOS/${GPUI_PACKAGE}`,
       `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/icon.icns ${contents}/Resources/icon.icns`,
       `version=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)`,
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
-    let packaged = this.gpuiReleaseOutput(builder, binaryPath, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
+    let packaged = this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
     for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
       const bundle = await (daemonTarget === DAEMON_MACOS_TARGET ? this.daemonMacosBuildBody(source, macosSdk) : this.daemonBuildBody(source, daemonTarget))
@@ -1808,17 +1812,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     this.requireSourceRevision(sourceRevision)
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const architecture = CLI_LINUX_ARCHITECTURES[GPUI_LINUX_TARGET]
-    const builder = this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`))
+    const builder = this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, GPUI_LINUX_RELEASE_VOLUME))
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .withExec([...MEASURE_EXEC, 'cargo', 'build', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
-      .withExec(['sh', '-ec', `file target/${GPUI_PROFILE}/${GPUI_PACKAGE} | grep -E 'ELF 64-bit LSB.*${architecture}'`])
+      .with(withInstalledGpuiBinary(`cargo build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, `target/${GPUI_PROFILE}/${GPUI_PACKAGE}`, `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
-    const bundled = this.gpuiReleaseOutput(builder, `target/${GPUI_PROFILE}/${GPUI_PACKAGE}`, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
+    const bundled = this.gpuiReleaseOutput(builder, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
     await timedStep(PACKAGE_STEP, () => bundled.sync())
     return bundled
   }
@@ -1907,9 +1910,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return signed.directory('/out').withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
-  private gpuiReleaseOutput(builder: Container, binaryPath: string, output: string, metadata: object, sourceRevision: string, assemble: string[], bundle: string): Directory {
+  private gpuiReleaseOutput(builder: Container, output: string, metadata: object, sourceRevision: string, assemble: string[], bundle: string): Directory {
     const installed = builder
-      .withExec(['install', '-D', '-m', '0755', binaryPath, `${output}/${GPUI_PACKAGE}`])
       .withExec(['sh', '-ec', assemble.join('\n')])
       .withWorkdir(output)
       .withExec(['sh', '-ec', `sha256sum ${GPUI_PACKAGE} > ${GPUI_CHECKSUM_FILE}`])

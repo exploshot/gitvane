@@ -31,8 +31,8 @@ mod write_set;
 use std::{
     path::Path,
     sync::{Arc, mpsc},
-    thread::JoinHandle,
-    time::Instant,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
@@ -134,7 +134,8 @@ use self::{
 };
 use crate::error::{store_err, store_failure};
 
-const OPTIMISTIC_ATTEMPTS: usize = 32;
+const OPTIMISTIC_ATTEMPTS: u32 = 32;
+const OPTIMISTIC_PAUSE: Duration = Duration::from_millis(1);
 
 pub struct Engine {
     database: Arc<Database>,
@@ -293,7 +294,7 @@ impl Engine {
         &self,
         mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T), Error>,
     ) -> Result<T, Error> {
-        let mut remaining = OPTIMISTIC_ATTEMPTS;
+        let mut attempt = 1;
         loop {
             let snapshot = self.snapshot()?;
             let (writes, staged) = stage(&snapshot)?;
@@ -302,7 +303,10 @@ impl Engine {
             }
             match self.submit(writes.depending_on(snapshot.into_reads()?))?.wait() {
                 Ok(_) => return Ok(staged),
-                Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
+                Err(Error::StoreWriteConflict { .. }) if attempt < OPTIMISTIC_ATTEMPTS => {
+                    thread::sleep(OPTIMISTIC_PAUSE * attempt);
+                    attempt += 1;
+                }
                 Err(error) => return Err(error),
             }
         }

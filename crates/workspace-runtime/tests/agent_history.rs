@@ -185,7 +185,7 @@ async fn retention_scheduler_applies_changed_configured_policy() {
     assert_eq!(run_count(&fixture), RUN_SEEDS.len() as i64);
     let default = store.load_pool_history_retention().expect("default policy");
     store
-        .set_pool_history_retention(PoolHistoryRetentionSettings {
+        .begin_pool_history_retention_sweep(PoolHistoryRetentionSettings {
             max_terminal_runs: EXPECTED_RETAINED_RUNS as u32,
             ..default
         })

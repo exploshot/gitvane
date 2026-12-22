@@ -4423,16 +4423,21 @@ async fn cancelled_runs_holding_unread_output_do_not_block_next_queued_run() {
             .expect("incumbent lease");
         let queued = admit_held_queued_runs(&fixture).await;
         seed_unread_outputs(&fixture, &queued).await;
-        assert_eq!(
-            fixture.store.unread_agent_run_output_count().await.expect("unread outputs"),
-            queued.len()
-        );
+        for run in &queued {
+            assert!(
+                fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread output")
+            );
+        }
         for run in &queued {
             let cancelled =
                 fixture.services.cancel(run.run_id, run.revision).await.expect("cancel queued");
             assert_eq!(cancelled.state, RunState::Cancelled);
         }
-        assert_eq!(fixture.store.unread_agent_run_output_count().await.expect("released"), 0);
+        for run in &queued {
+            assert!(
+                !fixture.store.agent_run_has_unread_output(run.run_id).await.expect("released")
+            );
+        }
         hold.release().expect("release incumbent lease");
         let next = fixture.services.submit(request(&fixture.path)).await.expect("next run");
         assert_eq!(next.state, RunState::Running);

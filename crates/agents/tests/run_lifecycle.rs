@@ -546,7 +546,7 @@ async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
         .await
         .expect("idempotent cancel");
     assert_eq!(repeated.run.revision, cancelled.run.revision);
-    let steps = store.list_agent_run_steps(run_id(), 0, 10).await.expect("steps");
+    let steps = store.get_agent_run_detail(run_id(), Some(0), None, 10).await.expect("steps").steps;
     assert_eq!(steps.len(), 4);
 }
 

@@ -40,11 +40,14 @@ fn user_layer_removal_respects_run_lease_and_guest_remove_all_preserves_user_lay
     ));
     assert_eq!(cache.remove_all().expect("remove guest layers"), 0);
     assert_eq!(cache.installed_user().expect("installed user").len(), 1);
-    assert_eq!(cache.active_user_name().expect("active user").as_deref(), Some("tools"));
+    assert_eq!(
+        cache.active_user_layer().expect("active user").map(|layer| layer.name).as_deref(),
+        Some("user:tools")
+    );
     drop(lease);
     cache.remove_user("tools").expect("remove after run");
     assert!(cache.installed_user().expect("remaining user").is_empty());
-    assert!(cache.active_user_name().expect("selection").is_none());
+    assert!(cache.active_user_layer().expect("selection").is_none());
     assert!(!cache.object_exists(&digest).expect("removed object"));
 }
 

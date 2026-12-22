@@ -160,8 +160,11 @@ fn streaming_pages_validate_cross_page_identity_and_deferred_relations() {
         evidence: ReviewRelationEvidence::PathAffinity { shared_prefix: String::new() },
     });
     value.validated_against(&inventory()).expect("two-stack analysis validates");
-    let (manifest, pages) =
-        value.manifest_and_pages(&inventory(), "test-generation").expect("two-stack pages");
+    let manifest = value.manifest(&inventory(), "test-generation").expect("two-stack manifest");
+    let pages = value
+        .pages("test-generation")
+        .collect::<shared_errors::Result<Vec<_>>>()
+        .expect("two-stack pages");
     assert_eq!(pages.len(), 2);
     let mut validator = ReviewAnalysisPageValidator::new(&manifest).expect("manifest validates");
     validator.accept(&pages[0]).expect("first page accepts forward relation");

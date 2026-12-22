@@ -1133,14 +1133,6 @@ impl GuestLayerCache {
             .collect())
     }
 
-    pub fn active_user_name(&self) -> Result<Option<String>> {
-        self.active_user_layer()?
-            .map(|layer| {
-                layer.name.strip_prefix(USER_LAYER_PREFIX).map(str::to_owned).ok_or_else(invalid)
-            })
-            .transpose()
-    }
-
     pub fn active_user_layer(&self) -> Result<Option<InstalledGuestLayer>> {
         let _lock = self.shared_lock()?;
         Ok(self.read_index()?.active_user)

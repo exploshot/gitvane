@@ -17,16 +17,14 @@ use crate::sql::pull_request_sync::{
 };
 use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
-    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
-    WorktreeRecord,
+    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
+    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
 use crate::sql::repositories::pull_request::{self, HeadReconciliation, StagedPullRequests};
-use crate::sql::repositories::pull_request_reviewer;
 use crate::sql::repositories::repository;
 use crate::sql::repositories::repository_provider_link;
 use crate::sql::repositories::review_analysis;
@@ -689,13 +687,6 @@ pub fn list_open_pull_request_numbers(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<i32>> {
     pull_request::open_numbers_for_provider_repository(snapshot, provider_repository_id)
-}
-
-pub fn list_pull_request_reviewers(
-    snapshot: &Snapshot,
-    pull_request_id: &RecordId,
-) -> Result<Vec<PullRequestReviewer>> {
-    pull_request_reviewer::list_for_pull_request(snapshot, pull_request_id)
 }
 
 pub fn list_pull_requests_matching_filter(

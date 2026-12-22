@@ -145,7 +145,10 @@ async fn running_execution_recovery_lists_only_running_across_archived_flows() {
             index,
             FlowExecutionState::Running,
         );
-        store.create_flow_execution(saved).await.expect("save archived execution");
+        store
+            .admit_flow_execution(saved, false, |_| Ok(()))
+            .await
+            .expect("save archived execution");
     }
     let active = execution(
         &active_flow,
@@ -153,14 +156,17 @@ async fn running_execution_recovery_lists_only_running_across_archived_flows() {
         page_size + 1,
         FlowExecutionState::Running,
     );
-    store.create_flow_execution(active).await.expect("save active execution");
+    store.admit_flow_execution(active, false, |_| Ok(())).await.expect("save active execution");
     let completed = execution(
         &active_flow,
         "completed-run".to_owned(),
         page_size + 2,
         FlowExecutionState::Completed,
     );
-    store.create_flow_execution(completed).await.expect("save completed execution");
+    store
+        .admit_flow_execution(completed, false, |_| Ok(()))
+        .await
+        .expect("save completed execution");
     store.set_flow_archived(archived_flow.id.clone(), true).await.expect("archive flow");
 
     let running = store.list_running_flow_executions().await.expect("list running executions");
@@ -187,7 +193,10 @@ async fn execution_rejects_rewritten_plan_and_node_evidence() {
         review_verdicts: vec!["accepted".to_owned()],
         gate_results: vec!["green".to_owned()],
     }];
-    store.create_flow_execution(original.clone()).await.expect("create execution");
+    store
+        .admit_flow_execution(original.clone(), false, |_| Ok(()))
+        .await
+        .expect("create execution");
     let mut changed = original.clone();
     changed.revision = 1;
     changed.events.push(evidence_event());
@@ -217,7 +226,10 @@ async fn execution_update_with_stale_revision_is_rejected() {
     let store = open_store(directory.path());
     let flow = seeded_flow(&store).await;
     let original = execution(&flow, "stale-run".to_owned(), 10, FlowExecutionState::Running);
-    store.create_flow_execution(original.clone()).await.expect("create execution");
+    store
+        .admit_flow_execution(original.clone(), false, |_| Ok(()))
+        .await
+        .expect("create execution");
     let mut first = original.clone();
     first.revision = 1;
     first.events.push(evidence_event());

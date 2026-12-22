@@ -438,7 +438,7 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     fixture
         .store
-        .create_multiplan_flow_execution(execution, snapshot.multiplan.revision)
+        .admit_multiplan_flow_execution(execution, snapshot.multiplan.revision, false, |_| Ok(()))
         .await
         .expect("claim")
 }

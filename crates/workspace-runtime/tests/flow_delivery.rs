@@ -283,7 +283,7 @@ async fn deliver_with_authors(
         },
         START_TIME,
     )?;
-    execution = store.create_flow_execution(execution).await?;
+    execution = store.admit_flow_execution(execution, false, |_| Ok(())).await?;
     let progress = StoredProgress {
         store: Arc::clone(&store),
         revision: tokio::sync::Mutex::new(execution.revision),

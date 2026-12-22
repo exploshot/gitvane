@@ -973,14 +973,6 @@ fn list_terminal_direct_process_identities(
     Ok(identities)
 }
 
-fn unread_output_count(snapshot: &Snapshot) -> Result<usize> {
-    Ok(snapshot
-        .scan_prefix(&AGENT_RUN_UNREAD_OUTPUT, &RecordKey::new())?
-        .into_iter()
-        .filter(|(_, record)| record.value.state == OUTPUT_UNREAD)
-        .count())
-}
-
 fn has_unread_output(snapshot: &Snapshot, run_id: AgentRunId) -> Result<bool> {
     Ok(snapshot
         .get(&AGENT_RUN_UNREAD_OUTPUT, &run_key(&run_id.to_hex()))?
@@ -1362,10 +1354,6 @@ impl SqlStore {
         self.read_runs(move |snapshot| has_active_inbox_wake(snapshot, run_id)).await
     }
 
-    pub async fn unread_agent_run_output_count(&self) -> Result<usize> {
-        self.read_runs(unread_output_count).await
-    }
-
     pub async fn agent_run_has_unread_output(&self, run_id: AgentRunId) -> Result<bool> {
         self.read_runs(move |snapshot| has_unread_output(snapshot, run_id)).await
     }
@@ -1569,16 +1557,6 @@ impl SqlStore {
 
     pub async fn list_queued_agent_runs_in_admission_order(&self) -> Result<Vec<AgentRunRecord>> {
         self.read_runs(list_queued_in_admission_order).await
-    }
-
-    pub async fn list_agent_run_steps(
-        &self,
-        run_id: AgentRunId,
-        after_sequence: u64,
-        limit: u32,
-    ) -> Result<Vec<AgentRunStep>> {
-        self.read_runs(move |snapshot| steps_since(snapshot, run_id, Some(after_sequence), limit))
-            .await
     }
 
     pub async fn agent_run_events_since(

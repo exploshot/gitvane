@@ -1748,20 +1748,6 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
     })
 }
 
-pub fn with_multiplan_revision_guard<T, F>(
-    store: &SqlStore,
-    multiplan_id: String,
-    expected_revision: i64,
-    work: F,
-) -> Result<T>
-where
-    F: FnOnce() -> Result<T>,
-{
-    with_multiplan_guard(store, multiplan_id, expected_revision, None, || {
-        work().map(|outcome| (outcome, false))
-    })
-}
-
 pub fn with_multiplan_merge_guard<T, F>(
     store: &SqlStore,
     multiplan_id: String,

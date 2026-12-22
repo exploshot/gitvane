@@ -137,6 +137,5 @@ async fn prune_retains_only_current_and_previous_heads() {
         .collect();
     assert!(retained_heads.len() >= FIXTURE_MARK_FLOOR);
     assert!(retained_heads.len() <= RETAINED_REVIEW_MARK_HEADS);
-    assert_eq!(marks.prune_review_marks(third.clone()).await.expect("prune"), 0);
     assert!(MAX_REVIEW_MARKS_PER_PR >= listed.current.len() + listed.older_head.len());
 }

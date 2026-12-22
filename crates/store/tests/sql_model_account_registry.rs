@@ -116,7 +116,9 @@ fn active_lease_allows_disable_but_refuses_removal() {
         "leases": {}
     })
     .to_string();
-    assert!(store.compare_model_account_pool_state(None, state).expect("pool state"));
+    assert!(
+        store.compare_model_account_pool_state_observed(None, state, None).expect("pool state")
+    );
     let mutations = [AccountRegistryMutation::Remove(id(FIRST_ID))];
     assert_eq!(mutations.len(), 1);
     for mutation in mutations {
@@ -155,7 +157,11 @@ fn stale_pool_admission_cannot_lease_disabled_account() {
         "leases": {}
     })
     .to_string();
-    assert!(store.compare_model_account_pool_state(None, before.clone()).expect("pool state"));
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(None, before.clone(), None)
+            .expect("pool state")
+    );
     store
         .mutate_configured_account_registry(
             revision,
@@ -167,7 +173,7 @@ fn stale_pool_admission_cannot_lease_disabled_account() {
         "leases": { "run": { "account_id": FIRST_ID, "generation": 1 } }
     })
     .to_string();
-    let result = store.compare_model_account_pool_state(Some(before.clone()), after);
+    let result = store.compare_model_account_pool_state_observed(Some(before.clone()), after, None);
     assert!(matches!(
         result,
         Err(Error::AgentRun { reason: shared_errors::AgentRunError::PoolNoAccounts })
@@ -192,7 +198,10 @@ fn stale_registry_revision_cannot_replace_newer_pool_configuration() {
         "leases": {}
     })
     .to_string();
-    assert!(gui.compare_model_account_pool_state(None, first_pool.clone()).expect("first pool"));
+    assert!(
+        gui.compare_model_account_pool_state_observed(None, first_pool.clone(), None)
+            .expect("first pool")
+    );
 
     let (_, latest_revision) = peer
         .mutate_configured_account_registry(
@@ -209,8 +218,12 @@ fn stale_registry_revision_cannot_replace_newer_pool_configuration() {
     })
     .to_string();
     assert!(
-        peer.compare_model_account_pool_state(Some(first_pool.clone()), latest_pool.clone())
-            .expect("peer reconciles pool")
+        peer.compare_model_account_pool_state_observed(
+            Some(first_pool.clone()),
+            latest_pool.clone(),
+            None
+        )
+        .expect("peer reconciles pool")
     );
     assert_ne!(stale_revision, latest_revision);
 

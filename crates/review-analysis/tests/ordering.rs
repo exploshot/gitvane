@@ -4,9 +4,9 @@ use std::fs;
 use git_engine::{ReviewDiffFileEvidence, exact_tree_to_tree_review_evidence};
 use git2::Repository;
 use review_analysis::{
-    ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput, analyze_pull_request,
-    analyze_pull_request_with_rules, analyze_pull_request_with_rules_and_hotspots,
-    validate_review_analysis, validate_review_analysis_with_rules,
+    ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput,
+    analyze_pull_request_with_rules_and_hotspots, validate_review_analysis,
+    validate_review_analysis_with_rules,
 };
 use shared_errors::{Error, ReviewOrderRuleSource};
 use shared_types::{
@@ -244,8 +244,28 @@ fn repository_path(fixture: &Fixture) -> String {
 }
 
 fn analyze(fixture: &Fixture) -> ReviewAnalysis {
-    analyze_pull_request(&repository_path(fixture), &fixture.inventory)
-        .expect("analyze fixture pull request")
+    review_analysis::analyze_pull_request_with_rules_and_hotspots(
+        &repository_path(fixture),
+        &fixture.inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            &repository_path(fixture),
+            &fixture.inventory.scope.base_oid,
+            &fixture.inventory.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
+    )
+    .map(|(analysis, _)| analysis)
+    .expect("analyze fixture pull request")
 }
 
 fn path_affinity_fixture() -> Fixture {
@@ -449,8 +469,25 @@ fn identical_hunk_contexts_get_distinct_section_ids() {
 
 fn analyze_with(fixture: &Fixture, rules: &ReviewOrderRules) -> ReviewAnalysis {
     let (table, source) = rules.resolve(REPOSITORY_ID);
-    analyze_pull_request_with_rules(&repository_path(fixture), &fixture.inventory, table, &source)
-        .expect("analyze fixture pull request with rules")
+    review_analysis::analyze_pull_request_with_rules_and_hotspots(
+        &repository_path(fixture),
+        &fixture.inventory,
+        review_analysis::ReviewOrderRuleInput { table, source: &source },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            &repository_path(fixture),
+            &fixture.inventory.scope.base_oid,
+            &fixture.inventory.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
+    )
+    .map(|(analysis, _)| analysis)
+    .expect("analyze fixture pull request with rules")
 }
 
 fn file_of<'a>(analysis: &'a ReviewAnalysis, path: &str) -> &'a ReviewFile {
@@ -688,7 +725,27 @@ fn rust_import_over_segment_budget_returns_validation_error() {
     let head =
         vec![(target, "pub fn item() {}\n".to_string()), ("src/lib.rs".to_string(), importer_head)];
     let fixture = dynamic_fixture(&base, &head);
-    let result = analyze_pull_request(&repository_path(&fixture), &fixture.inventory);
+    let result = review_analysis::analyze_pull_request_with_rules_and_hotspots(
+        &repository_path(&fixture),
+        &fixture.inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            &repository_path(&fixture),
+            &fixture.inventory.scope.base_oid,
+            &fixture.inventory.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
+    )
+    .map(|(analysis, _)| analysis);
 
     assert!(matches!(
         result,
@@ -1090,8 +1147,28 @@ fn analysis_is_deterministic_across_runs_and_inventory_order() {
     reversed.files.reverse();
     assert_eq!(reversed.files.len(), FIXTURE_FILE_COUNT);
     assert_ne!(reversed.files, fixture.inventory.files);
-    let shuffled = analyze_pull_request(&repository_path(&fixture), &reversed)
-        .expect("analyze the reordered inventory");
+    let shuffled = review_analysis::analyze_pull_request_with_rules_and_hotspots(
+        &repository_path(&fixture),
+        &reversed,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            &repository_path(&fixture),
+            &reversed.scope.base_oid,
+            &reversed.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
+    )
+    .map(|(analysis, _)| analysis)
+    .expect("analyze the reordered inventory");
     assert_eq!(first, shuffled, "inventory order changed the analysis");
 
     validate_review_analysis(&repository_path(&fixture), &first, &fixture.inventory)

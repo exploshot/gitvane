@@ -3659,8 +3659,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     .expect("guest key")
     .with_scratch_capacity(physical_capacity)
     .snapshot_key;
-    assert!(cache.setup_recorded(&key).expect("setup key"));
-    assert_eq!(cache.last_setup_skipped(&key).expect("setup decision"), Some(false));
+    assert!(cache.select_setup_snapshot(&key).expect("setup key").is_some());
     {
         let policy_log = log.lock().expect("log");
         assert_eq!(policy_log.iter().filter(|entry| **entry == "setup_policy").count(), 1);

@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use store::{
     LocalDirectoryPath, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore,
     delete_multiplan, list_multiplans, load_multiplan, open_app_sql_store,
-    refresh_multiplan_content_hashes, save_multiplan_at_revision, with_multiplan_revision_guard,
+    refresh_multiplan_content_hashes, save_multiplan_at_revision, with_multiplan_merge_guard,
 };
 
 const MULTIPLAN_ID: &str = "multiplan-1";
@@ -577,29 +577,19 @@ fn guarded_merge_work_never_runs_at_a_stale_revision() {
     save_multiplan_at_revision(&store, snapshot.clone(), None).expect("save");
     let ran = Arc::new(AtomicBool::new(false));
     let stale_ran = Arc::clone(&ran);
-    let stale = with_multiplan_revision_guard(
+    let stale = with_multiplan_merge_guard(
         &store,
         MULTIPLAN_ID.to_owned(),
         snapshot.multiplan.revision - 1,
+        String::new(),
+        0,
         move || {
             stale_ran.store(true, Ordering::SeqCst);
-            Ok(())
+            Ok(((), false))
         },
     );
     assert!(matches!(stale, Err(Error::Multiplan { reason: MultiplanRejection::StaleRevision })));
     assert!(!ran.load(Ordering::SeqCst));
-    let current_ran = Arc::clone(&ran);
-    with_multiplan_revision_guard(
-        &store,
-        MULTIPLAN_ID.to_owned(),
-        snapshot.multiplan.revision,
-        move || {
-            current_ran.store(true, Ordering::SeqCst);
-            Ok(())
-        },
-    )
-    .expect("current revision");
-    assert!(ran.load(Ordering::SeqCst));
 }
 
 const SECOND_MULTIPLAN_ID: &str = "multiplan-2";
@@ -712,9 +702,11 @@ async fn starting_a_multiplan_execution_moves_the_pr_to_in_progress_and_bumps_th
     let approved = seeded.prs[0].content_hash.clone();
     assert_eq!(first_pr_status(&seeded), MultiplanPrStatus::WaitsYou);
     store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
             seeded.multiplan.revision,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect("execution admitted");
@@ -736,17 +728,21 @@ async fn a_multiplan_execution_is_refused_for_a_stale_revision_wrong_hash_or_run
     let seeded = seed_plan(&store).await;
     let approved = seeded.prs[0].content_hash.clone();
     let stale = store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
             seeded.multiplan.revision - 1,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect_err("stale revision");
     assert!(matches!(stale, Error::Multiplan { reason: MultiplanRejection::StaleRevision }));
     let wrong_hash = store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &hash('9')),
             seeded.multiplan.revision,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect_err("hash mismatch");
@@ -756,16 +752,20 @@ async fn a_multiplan_execution_is_refused_for_a_stale_revision_wrong_hash_or_run
     ));
     assert_eq!(stored_plan(&store).await.multiplan.revision, seeded.multiplan.revision);
     store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
             seeded.multiplan.revision,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect("first execution");
     let blocked = store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_TWO_ID, EXECUTION_CREATED_AT_MS, &approved),
             seeded.multiplan.revision + 1,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect_err("running build blocks another");
@@ -779,9 +779,11 @@ async fn reconciling_a_multiplan_execution_moves_the_pr_status_with_the_flow() {
     let seeded = seed_plan(&store).await;
     let approved = seeded.prs[0].content_hash.clone();
     let created = store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
             seeded.multiplan.revision,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect("execution admitted");
@@ -801,9 +803,11 @@ async fn only_the_latest_multiplan_execution_may_change_the_plan() {
     let seeded = seed_plan(&store).await;
     let approved = seeded.prs[0].content_hash.clone();
     let first = store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
             seeded.multiplan.revision,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect("first execution");
@@ -813,9 +817,11 @@ async fn only_the_latest_multiplan_execution_may_change_the_plan() {
         .expect("release the pull request");
     let released_revision = stored_plan(&store).await.multiplan.revision;
     let second = store
-        .create_multiplan_flow_execution(
+        .admit_multiplan_flow_execution(
             plan_execution(EXECUTION_TWO_ID, EXECUTION_CREATED_AT_MS, &approved),
             released_revision,
+            false,
+            |_| Ok(()),
         )
         .await
         .expect("second execution");

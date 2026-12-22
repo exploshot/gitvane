@@ -1664,7 +1664,7 @@ fn worktree_removal_status(
         if entry.mode != GITLINK_MODE {
             continue;
         }
-        match classify_submodule(checkout, relative, entry.id)? {
+        match classify_submodule(repo.path(), checkout, relative, entry.id)? {
             SubmoduleCheckout::Uninitialised => {}
             SubmoduleCheckout::Absorbed(gitdir) => {
                 if !absorbed_gitdirs.insert(gitdir) {

@@ -2295,7 +2295,9 @@ impl MergeCleanupRecovery {
             let name = name.map_err(|error| git_err(OPERATION, error))?;
             let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
             let admin = repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
-            if worktree.path() == checkout && rebase_claims_branch(&admin, branch_name)? {
+            if (worktree.path() == checkout || names_same_checkout(worktree.path(), checkout)?)
+                && rebase_claims_branch(&admin, branch_name)?
+            {
                 return Ok(false);
             }
         }
@@ -2627,15 +2629,7 @@ fn replay_merge_cleanup_pointer(
 
 #[cfg(unix)]
 fn checkout_registered(repo: &Repository, checkout: &Path) -> io::Result<bool> {
-    let names = repo.worktrees().map_err(io::Error::other)?;
-    for name in names.iter() {
-        let name = name.map_err(io::Error::other)?;
-        let registration = repo.find_worktree(name).map_err(io::Error::other)?;
-        if registration.path() == checkout {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(find_registration(repo, checkout).map_err(io::Error::other)?.is_some())
 }
 
 #[cfg(unix)]
@@ -3203,19 +3197,50 @@ struct PruneRecovery {
 }
 
 fn registered_worktree(repo: &Repository, path: &str) -> Result<git2::Worktree, Error> {
-    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
-    for name in names.iter() {
-        let name = name.map_err(|error| git_err(OPERATION, error))?;
-        let registration = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
-        if registration.path().to_str() != Some(path) {
-            continue;
-        }
-        return Ok(registration);
-    }
-    Err(Error::MergeCleanupValidation {
+    find_registration(repo, Path::new(path))?.ok_or_else(|| Error::MergeCleanupValidation {
         path: PathBuf::from(path),
         check: CleanupCheck::RegistrationMissing,
     })
+}
+
+fn find_registration(repo: &Repository, checkout: &Path) -> Result<Option<git2::Worktree>, Error> {
+    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    let mut aliases = Vec::new();
+    for name in names.iter() {
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
+        let registration = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        if registration.path() == checkout {
+            return Ok(Some(registration));
+        }
+        aliases.push(registration);
+    }
+    for registration in aliases {
+        if names_same_checkout(registration.path(), checkout)? {
+            return Ok(Some(registration));
+        }
+    }
+    Ok(None)
+}
+
+fn names_same_checkout(registered: &Path, checkout: &Path) -> Result<bool, Error> {
+    if registered.file_name() != checkout.file_name() {
+        return Ok(false);
+    }
+    let (Some(registered), Some(checkout)) = (registered.parent(), checkout.parent()) else {
+        return Ok(false);
+    };
+    Ok(match (resolved_directory(registered)?, resolved_directory(checkout)?) {
+        (Some(registered), Some(checkout)) => registered == checkout,
+        _ => false,
+    })
+}
+
+fn resolved_directory(path: &Path) -> Result<Option<PathBuf>, Error> {
+    match path.canonicalize() {
+        Ok(resolved) => Ok(Some(resolved)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    }
 }
 
 fn preflight_admin_directory(admin: &Path, branch_name: &str) -> Result<(), Error> {

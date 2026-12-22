@@ -25,7 +25,7 @@ openssl = { workspace = true, optional = true, features = ["vendored"] }
 gitvane-core = { workspace = true }
 libc = { workspace = true }
 open = { workspace = true }
-rustix = { workspace = true }
+rustix = { workspace = true, features = ["stdio"] }
 clap = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
@@ -37,10 +37,11 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
 team-docs = { workspace = true }
-tokio = { workspace = true, features = ["fs", "net", "io-std", "io-util", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "net", "io-std", "io-util", "process", "signal", "sync", "time"] }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 agents = { workspace = true, features = ["test-support"] }
 providers = { workspace = true, features = ["test-support"] }
 daemon-binding = { path = "../daemon-binding", features = ["test-support"] }

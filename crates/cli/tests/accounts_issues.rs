@@ -173,6 +173,9 @@ async fn serve_code_fixture(
                 SessionRequest::Begin { kind, scope_profile } => {
                     registry.begin(kind, scope_profile).await.map(Some)
                 }
+                SessionRequest::WaitReady { attempt_id } => {
+                    registry.wait_until_ready(&attempt_id).await.map(Some)
+                }
                 SessionRequest::Poll { attempt_id } => registry.status(&attempt_id).await.map(Some),
                 SessionRequest::Cancel { attempt_id } => {
                     registry.cancel(&attempt_id).await.map(Some)
@@ -641,6 +644,92 @@ fn oauth_availability_does_not_require_a_database_or_repository() {
 }
 
 #[test]
+fn oauth_start_failure_reports_a_typed_cause_without_polling() {
+    let temp = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    std::fs::create_dir(temp.path().join("oauth-session.lock")).unwrap();
+    let started = Instant::now();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "git-lab", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(reply.to_string().contains("OAuth session startup failed: lock"), "{reply}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn oauth_session_errors_reject_service_supplied_text() {
+    let hostile = br#"{"kind":"other","detail":"fixture-access-token\u001b[2J"}"#;
+    assert!(serde_json::from_slice::<SessionError>(hostile).is_err());
+}
+
+#[tokio::test]
+async fn oauth_unresponsive_session_has_an_overall_deadline() {
+    let temp = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let listener = tokio::net::UnixListener::bind(temp.path().join("oauth-session.sock")).unwrap();
+    let directory = temp.path().to_path_buf();
+    let caller = tokio::spawn(async move {
+        gitvane_core::oauth::exchange_session(
+            &directory,
+            &SessionRequest::Poll { attempt_id: "missing".to_owned() },
+        )
+        .await
+    });
+    let (_stream, _) = listener.accept().await.unwrap();
+    tokio::time::pause();
+    tokio::time::advance(gitvane_core::oauth::SESSION_TIMEOUT).await;
+    assert!(matches!(caller.await.unwrap(), Err(shared_errors::Error::OAuthSessionUnavailable)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_begin_waits_for_ready_without_polling() {
+    let temp = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let listener = tokio::net::UnixListener::bind(temp.path().join("oauth-session.sock")).unwrap();
+    let service = tokio::spawn(async move {
+        let mut status = shared_types::provider::ProviderSignInStatus {
+            attempt_id: "fixture-attempt".to_owned(),
+            kind: ProviderKind::GitLab,
+            state: shared_types::provider::ProviderSignInState::Opening,
+            verification_url: None,
+            user_code: None,
+            expires_in_seconds: None,
+            poll_interval_seconds: None,
+            account: None,
+            failure: None,
+        };
+        for expected in ["begin", "waitReady"] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            stream.read_to_end(&mut request).await.unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&request).unwrap();
+            assert_eq!(request["operation"], expected);
+            if expected == "waitReady" {
+                assert_eq!(request["attempt_id"], status.attempt_id);
+                status.state = shared_types::provider::ProviderSignInState::Waiting;
+            }
+            let reply = SessionResponse { status: Some(status.clone()), error: None };
+            stream.write_all(&serde_json::to_vec(&reply).unwrap()).await.unwrap();
+        }
+    });
+    let directory = temp.path().to_path_buf();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .args(["account", "provider", "oauth", "begin", "git-lab", "--json"])
+            .env("GITVANE_DATA_DIR", directory)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    service.await.unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["result"]["state"], "waiting");
+}
+
+#[test]
 fn oauth_poll_without_a_live_session_reports_transport_unavailable() {
     let temp = tempfile::tempdir().unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -691,7 +780,7 @@ fn oauth_service_startup_holds_the_lock_before_replacing_a_stale_socket() {
         .arg("--oauth-session-service")
         .env("GITVANE_DATA_DIR", temp.path())
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
@@ -707,6 +796,31 @@ fn oauth_service_startup_holds_the_lock_before_replacing_a_stale_socket() {
     assert_eq!(std::fs::metadata(&socket).unwrap().ino(), stale);
     assert!(first.try_wait().unwrap().is_none());
     assert!(second.try_wait().unwrap().is_none());
+    #[cfg(target_os = "linux")]
+    {
+        let process = std::path::PathBuf::from(format!("/proc/{}", first.id()));
+        assert_eq!(
+            std::fs::read_link(process.join("fd/1")).unwrap(),
+            std::path::Path::new("/dev/null")
+        );
+        let pipe = rustix::fs::fstat(first.stdout.as_ref().unwrap()).unwrap();
+        let target = std::path::PathBuf::from(format!("pipe:[{}]", pipe.st_ino));
+        let descriptors = std::fs::read_dir(process.join("fd"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert!(descriptors.len() >= 3);
+        let inherited = descriptors
+            .into_iter()
+            .filter(|path| std::fs::read_link(path).unwrap() == target)
+            .collect::<Vec<_>>();
+        assert_eq!(inherited.len(), 1);
+        let descriptor = inherited[0].file_name().unwrap();
+        let info = std::fs::read_to_string(process.join("fdinfo").join(descriptor)).unwrap();
+        let flags = info.lines().find_map(|line| line.strip_prefix("flags:\t")).unwrap();
+        let flags = u32::from_str_radix(flags, 8).unwrap();
+        assert_ne!(flags & libc::O_CLOEXEC as u32, 0);
+    }
     drop(lock);
     let deadline = Instant::now() + SOCKET_READY_DEADLINE;
     loop {

@@ -197,6 +197,7 @@ struct Attempt {
     publication_gate: Arc<Mutex<()>>,
     poll_gate: Mutex<()>,
     cancel: Notify,
+    ready: Notify,
     settled: AtomicBool,
     settled_notify: Notify,
     record: Mutex<AttemptRecord>,
@@ -214,6 +215,7 @@ impl Attempt {
             publication_gate: Arc::new(Mutex::new(())),
             poll_gate: Mutex::new(()),
             cancel: Notify::new(),
+            ready: Notify::new(),
             settled: AtomicBool::new(false),
             settled_notify: Notify::new(),
             record: Mutex::new(AttemptRecord {
@@ -253,6 +255,7 @@ impl Attempt {
             return;
         }
         record.state = state;
+        self.ready.notify_waiters();
     }
 
     async fn note(&self, value: ProviderSignInFailure) {
@@ -269,6 +272,7 @@ impl Attempt {
             return;
         }
         record.state = state;
+        self.ready.notify_waiters();
         record.failure = value;
     }
 
@@ -278,6 +282,7 @@ impl Attempt {
             return;
         }
         record.state = ProviderSignInState::Connected;
+        self.ready.notify_waiters();
         record.account = Some(account);
         record.failure = None;
     }
@@ -353,6 +358,20 @@ impl SignInRegistry {
     pub async fn status(&self, raw: &str) -> Result<ProviderSignInStatus> {
         let attempt = self.lookup(raw).await?;
         attempt.snapshot(self.clock.as_ref()).await
+    }
+
+    pub async fn wait_until_ready(&self, raw: &str) -> Result<ProviderSignInStatus> {
+        let attempt = self.lookup(raw).await?;
+        loop {
+            let notified = attempt.ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let status = attempt.snapshot(self.clock.as_ref()).await?;
+            if status.state != ProviderSignInState::Opening {
+                return Ok(status);
+            }
+            notified.await;
+        }
     }
 
     pub async fn wait_until_settled(&self, raw: &str) -> Result<()> {
@@ -527,6 +546,7 @@ impl SignInRegistry {
                 return Ok(());
             }
             record.state = ProviderSignInState::Waiting;
+            attempt.ready.notify_waiters();
             record.verification_url = Some(authorization.verification_url.clone());
             record.user_code = Some(authorization.user_code.clone());
             record.expires_at = Some(deadline);

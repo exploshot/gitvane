@@ -100,10 +100,14 @@ const BROWSER_COMMAND: &str = "open";
 #[cfg(target_os = "linux")]
 const BROWSER_COMMAND: &str = "xdg-open";
 
+pub const SESSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 pub const SESSION_SOCKET_NAME: &str = "oauth-session.sock";
 pub const SESSION_REQUEST_LIMIT: u64 = 4096;
 pub const SESSION_REPLY_LIMIT: u64 = 8192;
 
+const SESSION_FAILURE: &str = "provider sign-in session request failed";
+const SESSION_REJECTED: &str = "provider sign-in session request was rejected";
+const SESSION_PROVIDER: &str = "oauth";
 const SESSION_PROTOCOL: &str = "provider sign-in session response is invalid";
 const SESSION_REQUEST_TOO_LARGE: &str = "provider sign-in session request is too large";
 
@@ -112,6 +116,7 @@ const SESSION_REQUEST_TOO_LARGE: &str = "provider sign-in session request is too
 pub enum SessionRequest {
     Begin { kind: ProviderKind, scope_profile: ProviderScopeProfile },
     Poll { attempt_id: String },
+    WaitReady { attempt_id: String },
     Cancel { attempt_id: String },
     Verify { attempt_id: String },
     Callback { url: String },
@@ -127,19 +132,21 @@ pub struct SessionResponse {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SessionError {
-    Validation { reason: String },
-    Ipc { detail: String },
-    Provider { provider: String, detail: String },
-    Other { detail: String },
+    Validation {},
+    Provider {},
+    Unavailable {},
+    Startup { reason: shared_errors::OAuthSessionStartFailure },
+    Other {},
 }
 
 impl From<Error> for SessionError {
     fn from(error: Error) -> Self {
         match error {
-            Error::Validation { reason } => Self::Validation { reason },
-            Error::Ipc { detail } => Self::Ipc { detail },
-            Error::Provider { provider, detail } => Self::Provider { provider, detail },
-            other => Self::Other { detail: other.to_string() },
+            Error::Validation { .. } => Self::Validation {},
+            Error::Provider { .. } => Self::Provider {},
+            Error::OAuthSessionUnavailable => Self::Unavailable {},
+            Error::OAuthSessionStart { reason } => Self::Startup { reason },
+            _ => Self::Other {},
         }
     }
 }
@@ -147,9 +154,14 @@ impl From<Error> for SessionError {
 impl SessionError {
     fn into_error(self) -> Error {
         match self {
-            Self::Validation { reason } => Error::Validation { reason },
-            Self::Ipc { detail } | Self::Other { detail } => Error::Ipc { detail },
-            Self::Provider { provider, detail } => Error::Provider { provider, detail },
+            Self::Validation {} => Error::Validation { reason: SESSION_REJECTED.to_owned() },
+            Self::Provider {} => Error::Provider {
+                provider: SESSION_PROVIDER.to_owned(),
+                detail: SESSION_FAILURE.to_owned(),
+            },
+            Self::Unavailable {} => session_unavailable(),
+            Self::Startup { reason } => Error::OAuthSessionStart { reason },
+            Self::Other {} => Error::Ipc { detail: SESSION_FAILURE.to_owned() },
         }
     }
 }
@@ -184,25 +196,29 @@ pub async fn exchange_session(
     directory: &Path,
     request: &SessionRequest,
 ) -> shared_errors::Result<SessionResponse> {
-    let mut stream = UnixStream::connect(directory.join(SESSION_SOCKET_NAME))
-        .await
-        .map_err(|_| session_unavailable())?;
-    let body = serde_json::to_vec(request).map_err(|_| session_protocol())?;
-    if body.len() as u64 > SESSION_REQUEST_LIMIT {
-        return Err(Error::Validation { reason: SESSION_REQUEST_TOO_LARGE.to_owned() });
-    }
-    stream.write_all(&body).await.map_err(|_| session_unavailable())?;
-    stream.shutdown().await.map_err(|_| session_unavailable())?;
-    let mut response = Vec::new();
-    stream
-        .take(SESSION_REPLY_LIMIT + 1)
-        .read_to_end(&mut response)
-        .await
-        .map_err(|_| session_unavailable())?;
-    if response.len() as u64 > SESSION_REPLY_LIMIT {
-        return Err(session_protocol());
-    }
-    serde_json::from_slice(&response).map_err(|_| session_protocol())
+    tokio::time::timeout(SESSION_TIMEOUT, async {
+        let mut stream = UnixStream::connect(directory.join(SESSION_SOCKET_NAME))
+            .await
+            .map_err(|_| session_unavailable())?;
+        let body = serde_json::to_vec(request).map_err(|_| session_protocol())?;
+        if body.len() as u64 > SESSION_REQUEST_LIMIT {
+            return Err(Error::Validation { reason: SESSION_REQUEST_TOO_LARGE.to_owned() });
+        }
+        stream.write_all(&body).await.map_err(|_| session_unavailable())?;
+        stream.shutdown().await.map_err(|_| session_unavailable())?;
+        let mut response = Vec::new();
+        stream
+            .take(SESSION_REPLY_LIMIT + 1)
+            .read_to_end(&mut response)
+            .await
+            .map_err(|_| session_unavailable())?;
+        if response.len() as u64 > SESSION_REPLY_LIMIT {
+            return Err(session_protocol());
+        }
+        serde_json::from_slice(&response).map_err(|_| session_protocol())
+    })
+    .await
+    .map_err(|_| session_unavailable())?
 }
 
 pub async fn deliver_oauth_callback_to_session(

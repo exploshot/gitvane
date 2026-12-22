@@ -37,13 +37,7 @@ jobs:
       matrix:
         include:
           - target: linux
-            engine_group: ngg-remote-dagger-engine
           - target: macos
-            engine_group: ngg-macbook-dagger-engine
-    concurrency:
-      group: ${{ matrix.engine_group }}
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -90,6 +84,7 @@ jobs:
 
       - name: Build, sign and package
         env:
+          DAGGER_LEASE_WAIT: "600"
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_APP_STORE_CONNECT_API_KEY: ${{ secrets.APPLE_APP_STORE_CONNECT_API_KEY }}

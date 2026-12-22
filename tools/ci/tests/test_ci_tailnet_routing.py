@@ -16,7 +16,7 @@ EXPECTED_REGISTRY_PROXY_STEPS = 2
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
 TAILNET_ACTION_NAME = 'tailscale/github-action'
 HTTP_PROXY = 'http://127.0.0.1:1055'
-ENGINE_GROUPS = {'ngg-remote-dagger-engine', 'ngg-macbook-dagger-engine'}
+GUEST_ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
 
 
 class CiTailnetRoutingTests(unittest.TestCase):
@@ -145,16 +145,14 @@ class CiTailnetRoutingTests(unittest.TestCase):
                      if step.get('name') == 'Build native guest image')
         self.assertEqual(build['run'].count('call --cache-slot=b --progress plain'), 2)
 
-    def test_guest_image_shares_engine_concurrency_groups(self):
+    def test_guest_image_leaves_engine_queueing_to_the_lease_broker(self):
         guest = self.workflows['guest-image.yml']['jobs']['guest-image']
         self.assertEqual(guest['strategy']['max-parallel'], 1)
-        self.assertEqual(guest['concurrency'], {
-            'group': '${{ matrix.engine_group }}', 'cancel-in-progress': False, 'queue': 'max',
-        })
+        self.assertNotIn('concurrency', guest)
         entries = guest['strategy']['matrix']['include']
-        self.assertEqual(len(entries), len(ENGINE_GROUPS))
+        self.assertEqual(len(entries), len(GUEST_ARCHITECTURES))
         self.assertGreater(len(entries), 0)
-        self.assertEqual({entry['engine_group'] for entry in entries}, ENGINE_GROUPS)
+        self.assertEqual({entry['arch'] for entry in entries}, GUEST_ARCHITECTURES)
 
 
 if __name__ == '__main__':

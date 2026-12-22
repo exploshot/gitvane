@@ -13,7 +13,7 @@ use gitvane_core::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
 use shared_errors::{Error, Result, RunHostUnavailableReason};
-use shared_types::account_registry::{AccountRegistry, AccountToolKind};
+use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
@@ -46,9 +46,8 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
-use crate::copy;
 use crate::model::{
-    ExtraBusPages, RunBusSnapshot, RunToolingSnapshot, TaskAgents, TaskSubmission,
+    ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, run_accounts,
     throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
@@ -144,14 +143,20 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn accounts(&self) -> RuntimeFuture<Vec<RunAccount>> {
+        self.with_blocking(|store, data_dir| {
+            let registry = store.load_configured_account_registry()?;
+            Ok(run_accounts(&registry, antigravity::availability(data_dir)?))
+        })
+    }
+
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
             let repository = path
                 .to_str()
                 .map(str::to_owned)
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            let TaskSubmission { title, instructions, review, base_branch, antigravity_account } =
-                submission;
+            let TaskSubmission { title, instructions, review, base_branch, account } = submission;
             let head = match base_branch {
                 Some(name) => engine
                     .session
@@ -166,11 +171,8 @@ impl AgentRunBackend {
                 None => engine.head_oid(path).await?,
             };
             let services = engine.agent_run_services()?;
-            let brief = RunBrief {
-                title: &title,
-                instructions: &instructions,
-                antigravity_account: antigravity_account.as_ref(),
-            };
+            let brief =
+                RunBrief { title: &title, instructions: &instructions, account: account.as_ref() };
             let request = match review {
                 Some(target) => {
                     review_run_request(
@@ -537,28 +539,6 @@ impl AgentRunBackend {
             let registry = store.load_configured_account_registry_revision()?.0;
             let concurrency = enabled_pool_concurrency(&registry)?;
             Ok((registry, concurrency))
-        })
-    }
-
-    pub fn task_agents(&self) -> RuntimeFuture<TaskAgents> {
-        self.with_blocking(|store, data_dir| {
-            let registry = store.load_configured_account_registry_revision()?.0;
-            Ok(TaskAgents {
-                antigravity: registry
-                    .accounts()
-                    .iter()
-                    .filter(|account| {
-                        account.enabled && account.tool == AccountToolKind::Antigravity
-                    })
-                    .map(|account| {
-                        (
-                            account.id.clone(),
-                            copy::labelled(copy::MODEL_ANTIGRAVITY_NAME, &account.label),
-                        )
-                    })
-                    .collect(),
-                availability: antigravity::availability(data_dir)?,
-            })
         })
     }
 

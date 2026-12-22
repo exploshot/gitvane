@@ -7,7 +7,13 @@ use gitvane_cli::{
     mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_REQUEST_ID_BYTES, MCP_OUTPUT_BUDGET_BYTES},
 };
 use serde_json::{Value, json};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
 use shared_types::flow::{FlowNodeType, FlowPackage};
+use shared_types::{
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
+};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -1404,6 +1410,55 @@ fn retention_set_mcp_requires_operator_authorization_and_preserves_settings_on_r
     );
     assert_eq!(applied["result"]["isError"], false, "{applied}");
     assert_eq!(store.load_pool_history_retention_outcome().unwrap().settings, changed);
+}
+
+#[test]
+fn an_mcp_client_cannot_start_a_run_with_an_account_paid_by_key() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("key-account-mcp-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let account = AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned()).unwrap();
+    let (_, revision) = store.load_configured_account_registry_revision().unwrap();
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::Add(AccountProfile {
+                id: account.clone(),
+                tool: AccountToolKind::ClaudeCode,
+                label: "Paid".to_owned(),
+                credential: AccountCredentialReference::ApiKey {
+                    handle: "keychain:mcp-test".to_owned(),
+                },
+                enabled: true,
+                concurrency_cap: 1,
+                automatic_use: true,
+                run_limit: None,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .unwrap();
+    let input = AgentRunInput::new(BoundedText::new("Review".to_owned()).unwrap(), Vec::new())
+        .unwrap()
+        .with_account_pin(account);
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([1; 16]),
+        fixture.path.to_str().unwrap().to_owned(),
+        RunKind::Reviewer,
+        "task".to_owned(),
+        IsolationClass::MicroVm,
+        input,
+    )
+    .unwrap();
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let refused = call_tool(
+        &mut server,
+        4357,
+        "agent.run.start",
+        json!({"request": serde_json::to_string(&request).unwrap()}),
+    );
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_eq!(refused["result"]["structuredContent"]["code"], "model_key_refused", "{refused}");
 }
 
 #[test]

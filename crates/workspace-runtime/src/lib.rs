@@ -47,6 +47,7 @@ pub mod flow_library;
 pub mod flow_live;
 pub mod flow_remote;
 pub mod flow_service;
+pub mod flow_spending;
 pub mod flows;
 pub mod gitvane_account;
 pub mod grant_restoration;

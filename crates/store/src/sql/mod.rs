@@ -2,6 +2,7 @@ pub mod agent_egress_host_approvals;
 pub mod agent_history;
 mod agent_run_metrics;
 mod agent_run_outcomes;
+pub(crate) mod agent_run_spending;
 mod agent_run_usage;
 pub mod agent_runs;
 pub mod agent_tooling;

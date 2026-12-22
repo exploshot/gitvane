@@ -101,6 +101,8 @@ async fn runs_of_earlier_flows_keep_the_pull_request_they_delivered() {
     seed_previous_engine(&directory.path().join(DURABLE_ENGINE_FILE_NAME), &records);
     let store = open_app_sql_store(directory.path()).expect("migrate");
     let deliveries = store.list_agent_run_deliveries(REPOSITORY.to_owned()).await.expect("list");
+    let runs = vec!["delivered".to_owned()];
+    assert!(!store.any_run_spending(runs).await.expect("spending starts empty"));
     let kept: Vec<_> = deliveries
         .iter()
         .map(|kept| (kept.run_id.as_str(), kept.local_pull_request_id.as_str()))

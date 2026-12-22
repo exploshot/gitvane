@@ -130,8 +130,7 @@ const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
 const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
-const ANTIGRAVITY_ACCOUNT_HELP: &str =
-    "Run with Antigravity and this account instead of the agent from the settings";
+const ACCOUNT_HELP: &str = "Run with this model account instead of the agent from the settings";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
@@ -435,8 +434,8 @@ pub enum RunCommand {
         title: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
         task: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, requires = "title", help = ANTIGRAVITY_ACCOUNT_HELP)]
-        antigravity_account: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = ACCOUNT_HELP)]
+        account: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -738,23 +737,15 @@ async fn run_local(
     run_with_services_mode(command, local, store, &services, json).await
 }
 
-fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
+pub(crate) fn parse_run_request(
+    request: &str,
+    model: Option<String>,
+) -> Result<AgentRunRequest, Failure> {
     let mut request: AgentRunRequest = parse_payload(request, REQUEST_INVALID)?;
     if let Some(model) = model {
         request.input = request.input.with_provider_model(ModelField::new(model)?);
     }
     Ok(request)
-}
-
-pub(crate) fn chooses_antigravity(command: &RunCommand) -> Result<bool, Failure> {
-    match command {
-        RunCommand::Author { antigravity_account, .. } => Ok(antigravity_account.is_some()),
-        RunCommand::Start { request, .. } => {
-            Ok(parse_run_request(request, None)?.input.selected_cli()
-                == Some(shared_types::AgentCli::Antigravity))
-        }
-        _ => Ok(false),
-    }
 }
 
 async fn local_injected_credential(
@@ -840,13 +831,8 @@ async fn run_remote(
         RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
-        RunCommand::Author {
-            run_id: None,
-            title: Some(title),
-            task: Some(task),
-            antigravity_account,
-        } => {
-            let antigravity_account = antigravity_account.map(account_id_value).transpose()?;
+        RunCommand::Author { run_id: None, title: Some(title), task: Some(task), account } => {
+            let account = account.map(account_id_value).transpose()?;
             let head = source
                 .read(ReadOperation::Status {})
                 .await?
@@ -855,12 +841,7 @@ async fn run_remote(
                 .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
             (
                 AUTHOR_START_COMMAND,
-                AgentRunOperation::StartAuthor {
-                    head,
-                    title,
-                    instructions: task,
-                    antigravity_account,
-                },
+                AgentRunOperation::StartAuthor { head, title, instructions: task, account },
             )
         }
         RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),
@@ -1408,6 +1389,13 @@ fn remote_unavailable() -> Failure {
         },
     }
     .into()
+}
+
+pub async fn subscription_snapshot(store: Arc<SqlStore>, root: &Path) -> Result<Output, Failure> {
+    let profile_root = model_providers::model_provider_profile_root(root);
+    let mut snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
+    snapshot.accounts.retain(|account| !account.paid_by_key());
+    bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot))
 }
 
 pub async fn model_with_store(

@@ -256,6 +256,7 @@ define_error_codes! {
     Error::ModelKeyInvalid => "model_key_invalid", InvalidInput,
     Error::ModelKeyMissing => "model_key_missing", Unavailable,
     Error::ModelKeyRefused { .. } => "model_key_refused", Refused,
+    Error::ModelKeyRemovalFailed => "model_key_removal_failed", Unavailable,
     Error::ModelProviderLoginCredentialPending => "model_provider_login_credential_pending", Unavailable,
     Error::SubscriptionRefreshBusy => "subscription_refresh_busy", Busy,
     Error::SubscriptionRefreshInterrupted => "subscription_refresh_interrupted", Transport,

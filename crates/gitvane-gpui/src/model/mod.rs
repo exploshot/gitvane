@@ -142,6 +142,7 @@ mod reviewer_suggestions;
 mod revised;
 mod revision_browser;
 mod rows;
+mod run_account;
 mod saved_pull_requests;
 mod selection_check;
 mod settings;
@@ -206,7 +207,7 @@ pub use agent_runs::{
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
-    TASK_KINDS, TaskAgents, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+    TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use branch_contains::{BRANCH_CONTAINS_DEBOUNCE, ContainsFilter, contains_revision};
@@ -573,6 +574,7 @@ pub use reviewer_suggestions::{
 pub use revised::Revised;
 pub use revision_browser::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
+pub use run_account::{RunAccount, account_name, agent_name, run_accounts};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,
     SavedField, SavedKind, SavedPullRequests, SavedRow, SavedSnapshot, SavedViewEntry, ViewEditor,

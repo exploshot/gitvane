@@ -32,7 +32,7 @@ use super::dependency_compare::{
     DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
     delta_detail,
 };
-use super::dependency_explore::{ExploreData, ExploreState, LocationKind};
+use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroup, FacetGroupView, FacetSubject, FacetValue,
     PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
@@ -118,6 +118,7 @@ pub enum DependencyAction {
     OpenLocation(LocationKind),
     OpenUsage(usize),
     PlanBump,
+    PlanWantedBump,
     ConfirmBump,
     DismissBump,
 }
@@ -987,6 +988,14 @@ pub(super) struct NodeFacts {
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
     pub(super) search: String,
+}
+
+fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts) -> ExploreView {
+    let mut view = state.explore.view(matches!(node.relation, DependencyRelation::Direct));
+    view.fix.wanted_offered = facts
+        .wanted()
+        .is_some_and(|wanted| wanted != node.resolved_version && Some(wanted) != facts.latest());
+    view
 }
 
 fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> {
@@ -2484,7 +2493,7 @@ impl DependencyInsightsModel {
                 .form
                 .as_ref()
                 .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
-            explore: state.explore.view(matches!(node.relation, DependencyRelation::Direct)),
+            explore: explore_view(state, node, facts),
         })
     }
 

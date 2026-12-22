@@ -854,6 +854,14 @@ impl RepositoryView {
         self.operations.job = Some((id, kind));
     }
 
+    pub(super) fn operation_toolbar_height(&self) -> f32 {
+        if matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some()) {
+            theme::BUTTON_H_PX + theme::ISLAND_GAP_PX
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;

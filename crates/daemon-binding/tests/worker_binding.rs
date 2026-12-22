@@ -741,7 +741,11 @@ async fn vanished_worktree_before_worker_start_is_repository_unavailable() -> Te
     let Err(refused) = timeout(WAIT, task).await?? else {
         return Err("expected a refusal".into());
     };
-    assert!(shared_errors::is_repository_unavailable_code(refused.code()));
+    assert!(
+        shared_errors::is_repository_unavailable_code(refused.code()),
+        "code: {}, error: {refused:?}",
+        refused.code()
+    );
     assert_eq!(refused.class(), ErrorClass::NotFound);
     assert!(daemon.leases.snapshot()?.is_empty());
     daemon.disconnect_and_drain().await

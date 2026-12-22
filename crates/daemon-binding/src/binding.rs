@@ -2215,8 +2215,9 @@ impl DaemonReadBinding {
             return Err(error);
         }
         if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
+            let checkpoint = launch_checkpoint(&bound, &abort, &stop);
             abort.cancel()?;
-            launch_checkpoint(&bound, &abort, &stop)?;
+            checkpoint?;
             return Err(worker_start_error(error, &bound));
         }
         if let Err(error) = launch_checkpoint(&bound, &abort, &stop) {

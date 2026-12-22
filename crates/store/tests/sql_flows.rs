@@ -1108,7 +1108,7 @@ fn legacy_run_migration(json: &str) -> (tempfile::TempDir, PathBuf) {
     };
     const RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
     let directory = scratch();
-    let path = directory.path().join("flow-migration.redb");
+    let path = durable_engine_path(directory.path());
     Engine::open_at(&path, DEFAULT_COMMIT_LIMITS, 13, &[], MigrationBackup::Retain)
         .expect("legacy engine")
         .close()
@@ -1136,17 +1136,36 @@ fn legacy_execution_json(run_ids: &[&str], pull_request_ids: &[&str]) -> serde_j
 }
 
 #[test]
-fn flow_run_migration_refuses_json_that_expands_over_the_execution_cap() {
-    use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
+fn flow_run_migration_preserves_over_cap_json_without_blocking_store_open() {
+    use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, FLOW_EXECUTIONS, RecordKey};
     let mut legacy = legacy_execution_json(&["author"], &["pr"]);
     legacy["padding"] = serde_json::Value::String(String::new());
     let empty_len = legacy.to_string().len();
     legacy["padding"] = serde_json::Value::String("x".repeat(MAX_EXECUTION_JSON_BYTES - empty_len));
     let json = legacy.to_string();
     assert_eq!(json.len(), MAX_EXECUTION_JSON_BYTES);
-    let (_directory, path) = legacy_run_migration(&json);
+    let (directory, path) = legacy_run_migration(&json);
+    for _ in 0..2 {
+        let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open store");
+        let row = engine
+            .snapshot()
+            .expect("snapshot")
+            .get(&FLOW_EXECUTIONS, &RecordKey::new().text("execution"))
+            .expect("lookup")
+            .expect("preserved execution");
+        let value = serde_json::to_value(row.value).expect("execution value");
+        let json = value["execution_json"].as_str().expect("json");
+        assert!(json.len() > MAX_EXECUTION_JSON_BYTES);
+        let migrated: serde_json::Value = serde_json::from_str(json).expect("upgraded json");
+        assert_eq!(migrated["padding"], legacy["padding"]);
+        assert_eq!(migrated["nodes"][0]["runs"].as_array().expect("runs").len(), 1);
+        assert_eq!(migrated["nodes"][0]["runs"][0]["runId"], "author");
+        engine.close().expect("close");
+    }
+    let store = open_store(directory.path());
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
     assert!(matches!(
-        Engine::open(&path, DEFAULT_COMMIT_LIMITS),
+        runtime.block_on(store.get_flow_execution("execution".to_owned())),
         Err(Error::Flow { reason: FlowRejection::Size })
     ));
 }

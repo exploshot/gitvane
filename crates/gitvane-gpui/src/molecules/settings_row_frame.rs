@@ -2,13 +2,15 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, Hsla, SharedString, Window, div, px, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, Hsla, ScrollHandle, SharedString, Window, div, px, rgb,
+};
 
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
-    muted_text, press, press_if, section_title, text_action,
+    muted_text, press, press_if, scrolled_rows, section_title, text_action, virtual_list,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -104,6 +106,47 @@ pub struct SelectState {
     pub enabled: bool,
 }
 
+#[derive(IntoElement)]
+struct SelectChoices<A: Clone + 'static> {
+    selector: &'static str,
+    choices: Vec<(SharedString, A)>,
+    on_action: ActionHandler<A>,
+}
+
+impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(
+                (self.selector, crate::element_ids::SCROLL_FRAME_SUFFIX),
+                cx,
+                |_, _| ScrollHandle::new(),
+            )
+            .read(cx)
+            .clone();
+        let total = self.choices.len();
+        let visible = scrolled_rows(&handle, total, theme::GRAPH_MENU_ROW_HEIGHT_PX);
+        let rows = self
+            .choices
+            .into_iter()
+            .enumerate()
+            .skip(visible.start)
+            .take(visible.len())
+            .map(|(index, (text, action))| {
+                menu_row(
+                    choice_id(self.selector, index),
+                    text,
+                    false,
+                    press(action_click(&self.on_action, action)),
+                )
+                .into_any_element()
+            })
+            .collect();
+        virtual_list(self.selector, &handle, total, visible, theme::GRAPH_MENU_ROW_HEIGHT_PX, rows)
+            .h(px((total as f32 * theme::GRAPH_MENU_ROW_HEIGHT_PX)
+                .min(theme::GRAPH_MENU_MAX_HEIGHT_PX)))
+    }
+}
+
 pub fn select_row<A: Clone + 'static>(
     selector: &'static str,
     label: &'static str,
@@ -115,16 +158,12 @@ pub fn select_row<A: Clone + 'static>(
 ) -> Div {
     let SelectState { open, enabled } = state;
     let panel = (open && enabled).then(|| {
-        v_flex()
-            .children(choices.into_iter().enumerate().map(|(index, (text, action))| {
-                menu_row(
-                    choice_id(selector, index),
-                    text,
-                    false,
-                    press(action_click(on_action, action)),
-                )
-            }))
-            .into_any_element()
+        SelectChoices {
+            selector,
+            choices: choices.into_iter().map(|(text, action)| (text.into(), action)).collect(),
+            on_action: Rc::clone(on_action),
+        }
+        .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
     let close = set_open(false);

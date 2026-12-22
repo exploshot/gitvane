@@ -96,3 +96,46 @@ fn compare_ref_pickers_load_the_diff_between_the_selected_named_refs() {
         view.read_with(&*window, |view, _| view.diff_paths() == ["a.txt"])
     });
 }
+
+#[test]
+fn compare_ref_picker_windows_rows_and_scrolls_to_the_last_reference() {
+    use gitvane_gpui::element_ids::{
+        HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, choice_id, select_trigger_selector,
+    };
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(&repository, &[("a".into(), "a".into())], "baseline");
+    for index in 0..TOTAL_FILES {
+        git_fixture::git(&repository, &["tag", &format!("tag-{index:04}")]);
+    }
+    let tokio = Runtime::new().expect("runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    repository_mount::wait_until(window, "tags never loaded", |window| {
+        shell.read_with(&*window, |shell, cx| {
+            shell.repository_view().expect("view").read(cx).palette_refs().len() == TOTAL_FILES + 1
+        })
+    });
+    crate::click_support::click(window, HISTORY_ACTIONS_ID.to_owned());
+    support::redraw(window);
+    crate::click_support::click(window, HISTORY_COMPARE_FORM_MENU_ID.to_owned());
+    support::redraw(window);
+    let picker = "compare-old-ref-picker";
+    crate::click_support::click(window, select_trigger_selector(picker));
+    support::redraw(window);
+    let last = choice_id(picker, TOTAL_FILES).to_string();
+    assert_eq!(git_fixture::git(&repository, &["tag", "--list"]).lines().count(), TOTAL_FILES);
+    assert!(support::bounds(window, last.clone()).is_none());
+    let first = support::bounds(window, choice_id(picker, 0).to_string()).expect("first ref");
+    window.simulate_mouse_move(first.center(), None, Modifiers::none());
+    window.simulate_event(ScrollEvent {
+        position: first.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLL_PIXELS))),
+        ..ScrollEvent::default()
+    });
+    support::redraw(window);
+    assert!(support::bounds(window, last.clone()).is_some());
+    crate::click_support::click(window, last);
+    support::redraw(window);
+    assert!(support::bounds(window, choice_id(picker, 0).to_string()).is_none());
+}

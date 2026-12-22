@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use shared_errors::{Error, FlowRejection};
+use shared_errors::Error;
 use shared_types::flow::{FlowNodeRun, FlowNodeRunRole};
 
 use super::{
@@ -10,7 +10,6 @@ use super::{
     table::{EngineTable, rewrite_keyspace},
 };
 use crate::error::{store_err, store_failure};
-use crate::sql::flow_executions::MAX_EXECUTION_JSON_BYTES;
 
 const LEGACY_RUN_IDS: &str = "agentRunIds";
 const LEGACY_PULL_REQUEST_IDS: &str = "localPullRequestIds";
@@ -112,12 +111,7 @@ fn upgraded_execution(json: &str) -> Result<String, Error> {
         let fields = node.as_object_mut().ok_or_else(|| malformed("execution node malformed"))?;
         upgrade_node(fields, &kinds)?;
     }
-    let json =
-        serde_json::to_string(&execution).map_err(store_err("encode", FLOW_EXECUTIONS.name()))?;
-    if json.len() > MAX_EXECUTION_JSON_BYTES {
-        return Err(Error::Flow { reason: FlowRejection::Size });
-    }
-    Ok(json)
+    serde_json::to_string(&execution).map_err(store_err("encode", FLOW_EXECUTIONS.name()))
 }
 
 fn upgraded_record(stored: &[u8]) -> Result<Vec<u8>, Error> {

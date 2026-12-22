@@ -740,7 +740,7 @@ impl RepositoryView {
         let watching = view.runtime.watch(view.path.clone());
         let generation = view.loads.current();
         view._watching = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            follow(&this, &followed, watching, generation, None, cx).await;
+            follow(&this, &followed, watching, WatchTarget::Repository(generation), cx).await;
         }));
         view
     }
@@ -2143,8 +2143,8 @@ impl RepositoryView {
                 }
             }));
         let (picker, label) = match field {
-            CompareField::Old => (COMPARE_OLD_REF_PICKER, copy::COMPARE_OLD_PLACEHOLDER),
-            CompareField::New => (COMPARE_NEW_REF_PICKER, copy::COMPARE_NEW_PLACEHOLDER),
+            CompareField::Old => (COMPARE_OLD_REF_PICKER, copy::COMPARE_OLD_REF_TITLE),
+            CompareField::New => (COMPARE_NEW_REF_PICKER, copy::COMPARE_NEW_REF_TITLE),
             CompareField::Path => return input,
         };
         #[derive(Clone)]
@@ -2165,8 +2165,9 @@ impl RepositoryView {
                 cx.notify();
             })
         });
+        let open = self.compare_ref_menu == Some(field);
         let choices: Vec<_> = match &self.state {
-            RepositoryState::Ready(data) => data
+            RepositoryState::Ready(data) if open => data
                 .branches
                 .iter()
                 .filter(|branch| {
@@ -2188,10 +2189,7 @@ impl RepositoryView {
             picker,
             label,
             copy::COMPARE_PICK_REF,
-            crate::molecules::SelectState {
-                open: self.compare_ref_menu == Some(field),
-                enabled: true,
-            },
+            crate::molecules::SelectState { open, enabled: true },
             Pick::Menu,
             choices,
             &on_pick,
@@ -3551,16 +3549,19 @@ impl RepositoryView {
         let path = self.shown_path();
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
-            if target == WorkingTarget::Inspected && !view.inspects(&path) {
-                return;
+            let current = target == WorkingTarget::Current || view.inspects(&path);
+            if current {
+                view.working_model_mut(target).finish();
             }
-            view.working_model_mut(target).finish();
             match outcome {
                 Ok(results) => {
                     view.report_stage_warnings(&results, cx);
                     view.finish_mutation(action, path, cx);
                 }
-                Err(error) => view.fail_mutation(failure, action, error, cx),
+                Err(error) if current || action.is_some() => {
+                    view.fail_mutation(failure, action, error, cx)
+                }
+                Err(_) => {}
             }
         });
     }
@@ -3599,14 +3600,15 @@ impl RepositoryView {
             Some(action) => {
                 self.composer.reset_commit();
                 self.reload(cx);
+                if self.inspects(&path) {
+                    self.load_working(WorkingTarget::Inspected, cx);
+                }
                 if action == ComposerAction::CommitAndPush {
                     self.push_committed(path, cx);
                 }
-                if self.inspected.is_some() {
-                    self.load_working(WorkingTarget::Inspected, cx);
-                }
             }
-            None => self.refresh_working(cx),
+            None if self.shown_path() == path => self.refresh_working(cx),
+            None => {}
         }
         cx.notify();
     }
@@ -6080,19 +6082,23 @@ fn finish_orphaned_history_job(
     }
 }
 
+enum WatchTarget {
+    Repository(u64),
+    Inspection(PathBuf),
+}
+
 async fn follow(
     view: &WeakEntity<RepositoryView>,
     messages: &Entity<MessageCentre>,
     watching: RuntimeFuture<HubSubscription>,
-    generation: u64,
-    inspection: Option<PathBuf>,
+    target: WatchTarget,
     cx: &mut AsyncApp,
 ) {
     let mut watch = match watching.await {
         Ok(watch) => watch,
         Err(error) => {
             let effect = watch_start_effect(&error);
-            if let Some(path) = inspection {
+            if let WatchTarget::Inspection(path) = target {
                 let signal = match effect.unavailable {
                     Some(reason) => WatchSignal::Unavailable(reason),
                     None => WatchSignal::Failed(error.to_string()),
@@ -6105,7 +6111,9 @@ async fn follow(
             if let Some(detail) = effect.toast.clone() {
                 deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
             }
-            if let Some(entity) = view.upgrade() {
+            if let WatchTarget::Repository(generation) = target
+                && let Some(entity) = view.upgrade()
+            {
                 entity.update(cx, |view, cx| {
                     view.apply_watch_start_failure(generation, &effect, cx);
                     if effect.unavailable.is_none() {
@@ -6119,16 +6127,18 @@ async fn follow(
     let Some(entity) = view.upgrade() else {
         return;
     };
-    if inspection.is_none() {
+    if matches!(target, WatchTarget::Repository(_)) {
         entity.update(cx, |view, cx| view.open_loads(cx));
     }
     while let Some(event) = watch.events.recv().await {
         let Some(entity) = view.upgrade() else {
             break;
         };
-        entity.update(cx, |view, cx| match &inspection {
-            Some(path) => view.apply_inspection_watch(path, WatchSignal::of(event), cx),
-            None => view.apply_watch(event, cx),
+        entity.update(cx, |view, cx| match &target {
+            WatchTarget::Inspection(path) => {
+                view.apply_inspection_watch(path, WatchSignal::of(event), cx)
+            }
+            WatchTarget::Repository(_) => view.apply_watch(event, cx),
         });
     }
 }

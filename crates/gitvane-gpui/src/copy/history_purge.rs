@@ -125,16 +125,5 @@ pub fn history_purge_paths(
     if report.removed_path_count == 0 {
         return None;
     }
-    let mut paths: Vec<String> = report
-        .removed_paths
-        .iter()
-        .take(shared_types::history_purge::PURGE_REPORTED_PATH_LIMIT)
-        .map(|path| shared_types::text_safety::sanitize(path))
-        .collect();
-    if let Some(remaining) = report.removed_path_count.checked_sub(paths.len())
-        && remaining > 0
-    {
-        paths.push(history_purge_paths_remainder(remaining));
-    }
-    Some((HISTORY_PURGE_MATCHED_PATHS, paths))
+    Some((HISTORY_PURGE_MATCHED_PATHS, report.reported_paths(history_purge_paths_remainder)))
 }

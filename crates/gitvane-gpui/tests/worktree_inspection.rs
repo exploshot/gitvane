@@ -91,6 +91,22 @@ impl Mounted<'_> {
             .filter(|index| self.present(&working_row_selector(*index)))
             .count()
     }
+
+    fn wait_for_job(&mut self, label: &str) -> gitvane_gpui::jobs::JobOutcome {
+        for _ in 0..POLLS {
+            self.redraw();
+            if let Some(outcome) = self.jobs.read_with(&*self.cx, |jobs, _| {
+                jobs.finished()
+                    .iter()
+                    .find(|job| job.label.as_ref() == label)
+                    .map(|job| job.outcome)
+            }) {
+                return outcome;
+            }
+            sleep(POLL_INTERVAL);
+        }
+        panic!("{label} never finished");
+    }
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
@@ -327,6 +343,118 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
             .count()
     });
     assert_eq!(stale_failures, 0);
+}
+
+#[test]
+fn a_successful_commit_from_an_old_inspection_resets_the_committed_composer() {
+    commit_after_switch(false, false);
+}
+
+#[test]
+fn commit_and_push_from_an_old_inspection_pushes_the_committed_worktree() {
+    commit_after_switch(true, false);
+}
+
+#[test]
+fn a_failed_commit_from_an_old_inspection_still_reports_the_failure() {
+    commit_after_switch(false, true);
+}
+
+fn commit_after_switch(push: bool, fail: bool) {
+    use gitvane_gpui::jobs::JobOutcome;
+    use gitvane_gpui::{copy, element_ids, model::RepositoryShortcut};
+    let fixture = fixture();
+    git(&fixture.main, &["config", "user.name", "Ada"]);
+    git(&fixture.main, &["config", "user.email", "ada@example.com"]);
+    let remote = fixture.root.path().join("remote.git");
+    git(fixture.root.path(), &["init", "--quiet", "--bare", remote.to_str().expect("remote")]);
+    git(&fixture.main, &["remote", "add", "origin", remote.to_str().expect("remote")]);
+    let second = fixture.root.path().join("second");
+    git(
+        &fixture.main,
+        &["worktree", "add", "--quiet", "-b", "second", second.to_str().expect("path")],
+    );
+    fs::write(second.join(TRACKED_FILES[1]), "second worktree\n").expect("second file");
+    git(&second, &["add", "."]);
+    git(&fixture.linked, &["add", "."]);
+    let before = git(&fixture.linked, &["rev-parse", "HEAD"]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&linked_row(&fixture));
+    mounted.click(&linked_row(&fixture));
+    mounted.wait_for(&working_row_selector(1));
+    let jobs = mounted.jobs.clone();
+    crate::repository_mount::wait_until(mounted.cx, "initial reads never settled", |window| {
+        jobs.read_with(&*window, |jobs, _| jobs.started_count() > 0 && jobs.active_count() == 0)
+    });
+    mounted.click(element_ids::COMPOSER_SUMMARY_ID);
+    mounted.cx.simulate_input("commit from A");
+    mounted.redraw();
+    if push {
+        mounted.click(element_ids::COMPOSER_OPTIONS_ID);
+        mounted.click(element_ids::COMPOSER_PUSH_AFTER_ID);
+    }
+    let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let holding = fixture.tokio.spawn(mounted.runtime.with_repository_lease(
+        fixture.linked.clone(),
+        move || async move {
+            held_tx.send(()).expect("held");
+            release_rx.await.expect("release");
+            Ok(())
+        },
+    ));
+    fixture.tokio.block_on(held_rx).expect("lease acquired");
+    if fail {
+        let lock = git(
+            &fixture.linked,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index.lock"],
+        );
+        fs::write(lock, "locked").expect("block commit");
+    }
+    let view = mounted
+        .shell
+        .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned())
+        .expect("view");
+    view.update(mounted.cx, |view, cx| view.shortcut(RepositoryShortcut::Commit, cx));
+    mounted.redraw();
+    mounted.click(&uncommitted_row_selector(&second.to_string_lossy()));
+    mounted.wait_for(&working_row_selector(0));
+    mounted.click(&working_row_selector(0));
+    mounted.wait_for(DIFF_HUNK_SELECTOR);
+    release_tx.send(()).expect("release lease");
+    fixture.tokio.block_on(holding).expect("lease task").expect("held lease");
+    assert_eq!(
+        mounted.wait_for_job(copy::JOB_COMMITTING),
+        if fail { JobOutcome::Failed } else { JobOutcome::Finished }
+    );
+    assert_eq!(mounted.file_rows(), 1);
+    assert_eq!(view.read_with(&*mounted.cx, |view, _| view.diff_paths()), [TRACKED_FILES[1]]);
+    assert_eq!(git(&second, &["rev-parse", "HEAD"]), before);
+    if fail {
+        assert_eq!(git(&fixture.linked, &["rev-parse", "HEAD"]), before);
+        assert!(mounted.messages.read_with(&*mounted.cx, |messages, _| {
+            messages.entries().iter().any(|message| message.summary.as_ref() == copy::COMMIT_FAILED)
+        }));
+        return;
+    }
+    let committed = git(&fixture.linked, &["rev-parse", "HEAD"]);
+    assert_ne!(committed, before);
+    if push {
+        assert_eq!(mounted.wait_for_job(copy::JOB_PUSHING), JobOutcome::Finished);
+        assert_eq!(git(&remote, &["rev-parse", "refs/heads/linked"]), committed);
+        assert_eq!(git(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/linked");
+        assert_eq!(mounted.file_rows(), 1);
+        assert_eq!(view.read_with(&*mounted.cx, |view, _| view.diff_paths()), [TRACKED_FILES[1]]);
+    }
+    view.update(mounted.cx, |view, cx| view.shortcut(RepositoryShortcut::Commit, cx));
+    mounted.redraw();
+    assert!(mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages
+            .entries()
+            .iter()
+            .any(|message| message.summary.as_ref() == copy::COMPOSER_EMPTY_MESSAGE)
+    }));
 }
 
 #[test]

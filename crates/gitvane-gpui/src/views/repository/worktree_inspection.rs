@@ -127,9 +127,9 @@ impl RepositoryView {
         let watching = self.runtime.watch(target.clone());
         let messages = self.messages.clone();
         let followed = target.clone();
-        let generation = self.loads.current();
         let following = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            super::follow(&this, &messages, watching, generation, Some(followed), cx).await;
+            super::follow(&this, &messages, watching, super::WatchTarget::Inspection(followed), cx)
+                .await;
         });
         self.show_worktree(Some(InspectedWorktree { path: target, _following: following }));
         self.graph_selected = None;

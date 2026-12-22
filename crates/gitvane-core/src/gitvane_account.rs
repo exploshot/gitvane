@@ -19,12 +19,14 @@ use shared_errors::{Error, Result};
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
 };
+use shared_types::team_relay_url_valid;
 use workspace_runtime::gitvane_account::{
     AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
     RelayFuture, WatchHint, account_status,
 };
 
 const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
+const INSECURE_ACCOUNT_RELAY: &str = "GitVane account relay needs https";
 const OPERATION: &str = "gitvane_account";
 const UNAUTHORIZED_STATUS: u16 = 401;
 
@@ -45,23 +47,42 @@ pub fn resolve_account_relay_url(
     }
 }
 
+fn configured_origin(baked: Option<&'static str>) -> Result<Option<RelayOrigin>> {
+    let runtime = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
+        Ok(raw) => Some(raw),
+        Err(VarError::NotPresent) => None,
+        Err(VarError::NotUnicode(_)) => {
+            return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
+        }
+    };
+    resolve_account_relay_url(runtime, baked).map(|raw| RelayOrigin::parse(&raw)).transpose()
+}
+
+pub fn signed_in_relay(baked: Option<&'static str>) -> Result<Option<String>> {
+    let Some(origin) = configured_origin(baked)? else {
+        return Ok(None);
+    };
+    match OsGitVaneAccountStore::new(&origin).inspect()? {
+        StoredAccount::Present(_) => {
+            let address = origin.text();
+            if !team_relay_url_valid(&address) {
+                return Err(Error::Validation { reason: INSECURE_ACCOUNT_RELAY.to_owned() });
+            }
+            Ok(Some(address))
+        }
+        StoredAccount::Absent | StoredAccount::Malformed => Ok(None),
+    }
+}
+
 pub struct GitVaneAccountRelay {
     configured: Option<ConfiguredRelay>,
 }
 
 impl GitVaneAccountRelay {
     pub fn from_environment(baked: Option<&'static str>) -> Result<Self> {
-        let runtime = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
-            Ok(raw) => Some(raw),
-            Err(VarError::NotPresent) => None,
-            Err(VarError::NotUnicode(_)) => {
-                return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
-            }
-        };
-        let Some(raw) = resolve_account_relay_url(runtime, baked) else {
+        let Some(origin) = configured_origin(baked)? else {
             return Ok(Self { configured: None });
         };
-        let origin = RelayOrigin::parse(&raw)?;
         let transport: Arc<dyn HttpTransport> =
             Arc::new(ReqwestTransport::new(TransportConfig::default())?);
         let store = OsGitVaneAccountStore::new(&origin);

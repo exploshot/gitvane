@@ -52,7 +52,7 @@ impl CompanionRuntime {
     }
 
     async fn rest(&self) {
-        if let Some(endpoint) = self.documents.opened()
+        if let Some(endpoint) = self.documents.opened().await
             && let Err(error) = endpoint.rest_companions().await
         {
             tracing::warn!(code = error.code(), "companion listener failed");
@@ -70,6 +70,11 @@ impl CompanionRuntime {
             self.accept(&endpoint).await;
         }
         Ok(())
+    }
+
+    pub async fn reconnect(&self) -> Result<()> {
+        self.documents.close().await;
+        self.resume().await
     }
 
     pub async fn pair(&self) -> Result<()> {
@@ -110,7 +115,7 @@ impl CompanionRuntime {
             actions,
             pairing: self.host.pairing(),
             devices: self.devices().await?,
-            endpoint: self.documents.opened().map(|endpoint| endpoint.status()),
+            endpoint: self.documents.opened().await.map(|endpoint| endpoint.status()),
         })
     }
 }

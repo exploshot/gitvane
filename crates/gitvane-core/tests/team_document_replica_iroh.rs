@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
-use gitvane_core::team_document_endpoint::PeerDocumentReplica;
+use gitvane_core::team_document_endpoint::{PeerDocumentReplica, choose_team_relay};
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
@@ -14,6 +14,7 @@ use shared_types::multiplan::MultiplanSize;
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
+use shared_types::{PresenceSettings, TeamRelay};
 use store::{
     CredentialReference, DocumentHolding, ForeignOwner, LocalDirectoryPath, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment,
@@ -657,5 +658,25 @@ async fn taking_over_a_contested_document_clears_the_mark_and_syncs_again() {
     assert_eq!(
         store::team_document_holding(&store, &review.document, &review.scope).unwrap(),
         DocumentHolding::Held
+    );
+}
+
+#[test]
+fn the_relay_follows_the_override_then_the_setting() {
+    let account = || Ok(Some("https://account.example.test".to_owned()));
+    let chosen = |overridden: Option<&str>, relay| {
+        let settings = PresenceSettings {
+            relay,
+            relay_url: "https://own.example.test".to_owned(),
+            ..PresenceSettings::default()
+        };
+        choose_team_relay(overridden.map(str::to_owned), &settings, account).unwrap()
+    };
+    assert_eq!(chosen(None, TeamRelay::Account).as_deref(), Some("https://account.example.test"));
+    assert_eq!(chosen(None, TeamRelay::Own).as_deref(), Some("https://own.example.test"));
+    assert_eq!(chosen(None, TeamRelay::Off), None);
+    assert_eq!(
+        chosen(Some("http://127.0.0.1:3340"), TeamRelay::Off).as_deref(),
+        Some("http://127.0.0.1:3340")
     );
 }

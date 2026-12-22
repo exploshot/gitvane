@@ -1,0 +1,119 @@
+use std::sync::Arc;
+
+use shared_types::multiplan::{
+    MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanRepository, MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
+};
+use store::{LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceLink};
+use team_docs::KeyVault;
+use workspace_runtime::multiplan_actions::create;
+use workspace_runtime::space_programmes::{
+    SharedProgramme, find_shared_programme, shared_programmes,
+};
+use workspace_runtime::team_identity::trust_scope_at;
+
+use crate::memory_key_vault::memory_vault;
+use crate::space_sync::{Device, OWNER, READER, SPACE, Team};
+
+const GROUP: &str = "group";
+
+fn plan(programme: &str, repository: &RecordId, branch: &str) -> MultiplanPr {
+    MultiplanPr {
+        id: format!("{programme}-{branch}"),
+        multiplan_id: programme.to_owned(),
+        key: branch.to_owned(),
+        source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{branch}") },
+        repository: MultiplanRepository::unresolved(repository.as_str()),
+        repository_state: MultiplanRepositoryState::Available,
+        repository_id: repository.as_str().to_owned(),
+        group_id: GROUP.to_owned(),
+        title: branch.to_owned(),
+        stack_id: None,
+        stack_position: None,
+        status: MultiplanPrStatus::InProgress,
+        ci: MultiplanCiStatus::Green,
+        live_state: None,
+        content_hash: String::new(),
+        steps: Vec::new(),
+        verify_checks: Vec::new(),
+        size: MultiplanSize::S,
+        estimated_minutes: None,
+        updated_at_ms: 1,
+    }
+}
+
+async fn hold(device: &Device, git_dir: &str, base: &MultiplanSnapshot, branches: &[&str]) {
+    let repository = RecordId::generate().expect("id");
+    device
+        .store
+        .upsert_repository(RepositoryRecord {
+            id: repository.clone(),
+            canonical_git_dir: LocalDirectoryPath::parse(git_dir).expect("directory path"),
+            display_name: "Repository".to_owned(),
+            last_opened_at: 1,
+            pinned_rank: None,
+        })
+        .await
+        .expect("repository");
+    let link = StoredSpaceLink { root: "a".repeat(40), space: SPACE };
+    let scope = trust_scope_at(git_dir).expect("trust scope");
+    store::link_space_repository(&device.store, &scope, &link, None).expect("link");
+    let mut snapshot = base.clone();
+    let id = snapshot.multiplan.id.clone();
+    snapshot.multiplan.repository_ids = vec![repository.as_str().to_owned()];
+    snapshot.groups = vec![MultiplanGroup {
+        id: GROUP.to_owned(),
+        multiplan_id: id.clone(),
+        label: "Core".to_owned(),
+        order: 0,
+    }];
+    snapshot.prs = branches.iter().map(|branch| plan(&id, &repository, branch)).collect();
+    store::refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
+    store::save_multiplan_at_revision(&device.store, snapshot, None).expect("saved");
+}
+
+fn vault(seed: u8) -> Arc<dyn KeyVault + Send + Sync> {
+    let vault = memory_vault();
+    vault.write(&[seed; 32]).expect("seed");
+    vault
+}
+
+async fn shared(device: &Device, seed: u8) -> Vec<SharedProgramme> {
+    shared_programmes(Arc::clone(&device.store), vault(seed)).await.expect("shared")
+}
+
+#[tokio::test]
+async fn two_profiles_see_the_same_programme_after_editing_it_at_once() {
+    let repository = tempfile::tempdir().expect("directory");
+    let git = git2::Repository::init_bare(repository.path()).expect("repository");
+    let git_dir = std::fs::canonicalize(git.path()).expect("canonical");
+    let git_dir = git_dir.to_str().expect("path");
+    let scratch = tempfile::tempdir().expect("directory");
+    let scratch = store::open_app_sql_store(scratch.path()).expect("store");
+    let base = create(&scratch, "Rollout".to_owned(), 1).expect("programme").snapshot;
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    hold(&owner, git_dir, &base, &["one", "two"]).await;
+    hold(&reader, git_dir, &base, &["two", "three"]).await;
+    assert!(shared(&owner, OWNER).await.is_empty());
+
+    assert_eq!(owner.publish().await, 1);
+    assert_eq!(reader.publish().await, 1);
+    owner.pull().await;
+    assert_eq!(owner.publish().await, 0);
+
+    let seen = shared(&owner, OWNER).await;
+    assert_eq!(seen, shared(&reader, READER).await);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].authors.len(), 2);
+    assert!(seen[0].authors.iter().all(|author| author.label.is_some()));
+    let mut keys: Vec<&str> =
+        seen[0].analysis.graph.nodes.iter().map(|pr| pr.key.as_str()).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["one", "three", "two"]);
+    assert!(seen[0].plans.values().all(|report| report.facts.is_some()));
+    let id = &seen[0].analysis.snapshot.multiplan.id;
+    assert!(store::load_multiplan(&owner.store, id).expect("lookup").is_none());
+    let found = find_shared_programme(Arc::clone(&owner.store), vault(OWNER), id).await;
+    assert_eq!(found.expect("found"), seen[0]);
+}

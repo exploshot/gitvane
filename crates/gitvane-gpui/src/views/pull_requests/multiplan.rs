@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
+use workspace_runtime::space_programmes::SharedProgramme;
 
 use super::{
     MultiplanReviewRequested, OfflineStateChanged, PullRequestPanel, RepositoryActionRequested,
@@ -104,7 +105,8 @@ impl PullRequestPanel {
             loading,
             cx,
             |panel, list, cx| {
-                panel.multiplan.set_list(list);
+                panel.apply_shared(list.shared, cx);
+                panel.multiplan.set_list(list.multiplans);
                 if let Some(id) = panel.multiplan.current().map(str::to_owned) {
                     panel.select_multiplan(&id, cx);
                 }
@@ -121,7 +123,7 @@ impl PullRequestPanel {
         let loading = self.runtime.multiplan_summaries();
         self.spawn_tracked(copy::JOB_LOADING_PROGRAMMES, loading, cx, |panel, outcome, cx| {
             match outcome {
-                Ok((multiplans, outcomes)) => {
+                Ok((list, outcomes)) => {
                     panel.multiplan.summary_retries = 0;
                     if outcomes.iter().all(|outcome| outcome.is_ok()) {
                         panel.messages.update(cx, |messages, cx| {
@@ -135,7 +137,8 @@ impl PullRequestPanel {
                             Err(error) => panel.report_summary_failure(&error, cx),
                         }
                     }
-                    panel.multiplan.set_summaries(multiplans, &analyses)
+                    panel.apply_shared(list.shared, cx);
+                    panel.multiplan.set_summaries(list.multiplans, &analyses)
                 }
                 Err(error) => {
                     panel.multiplan.summary_load = MultiplanLoad::Failed;
@@ -177,6 +180,9 @@ impl PullRequestPanel {
             return;
         }
         self.multiplan_generation += 1;
+        if self.multiplan.is_shared() {
+            return self.show_shared(cx);
+        }
         let generation = self.multiplan_generation;
         let loading = self.runtime.multiplan_analysis(id.to_owned());
         self.spawn_multiplan(
@@ -198,6 +204,40 @@ impl PullRequestPanel {
             },
         );
         cx.notify();
+    }
+
+    fn apply_shared(&mut self, shared: Result<Vec<SharedProgramme>>, cx: &mut Context<Self>) {
+        match shared {
+            Ok(shared) => self.multiplan.set_shared(shared),
+            Err(error) => self.report_error(copy::MULTIPLAN_SHARED_FAILED, &error, cx),
+        }
+    }
+
+    fn show_shared(&mut self, cx: &mut Context<Self>) {
+        match self.multiplan.show_shared() {
+            Ok(true) => {}
+            Ok(false) => self.open_multiplan(cx),
+            Err(error) => {
+                self.multiplan.load = MultiplanLoad::Failed;
+                self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn refresh_shared(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.shared_programmes();
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLANS,
+            copy::MULTIPLAN_SHARED_FAILED,
+            self.multiplan_generation,
+            loading,
+            cx,
+            |panel, shared, cx| {
+                panel.multiplan.set_shared(shared);
+                panel.show_shared(cx);
+            },
+        );
     }
 
     fn refresh_multiplan(&mut self, mark_read: bool, cx: &mut Context<Self>) {
@@ -945,7 +985,10 @@ impl PullRequestPanel {
                     break;
                 };
                 let (runtime, programme) = panel.update(cx, |panel, _| {
-                    (Arc::clone(&panel.runtime), panel.multiplan.current().map(str::to_owned))
+                    (
+                        Arc::clone(&panel.runtime),
+                        panel.multiplan.held_programme().map(str::to_owned),
+                    )
                 });
                 let tick = runtime.presence_tick(programme).await;
                 panel.update(cx, |panel, cx| panel.apply_presence(tick, cx));
@@ -971,6 +1014,16 @@ impl PullRequestPanel {
                         panel.report_error(copy::MULTIPLAN_SYNC_FAILED, &error, cx)
                     });
                     break;
+                }
+                let shared = panel.update(cx, |panel, cx| {
+                    let shared = panel.multiplan.is_shared();
+                    if shared && panel.multiplan.selected {
+                        panel.refresh_shared(cx);
+                    }
+                    shared
+                });
+                if shared {
+                    continue;
                 }
                 let (runtime, jobs, messages, programme, repository) =
                     panel.update(cx, |panel, _| {

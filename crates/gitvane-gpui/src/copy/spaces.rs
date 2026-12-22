@@ -332,7 +332,7 @@ pub fn space_outcome_lines(
         ));
     }
     if !outcome.held.is_empty() {
-        lines.push(format!("Reviews that could not be sent yet: {}", outcome.held.len()));
+        lines.push(format!("Documents that could not be sent yet: {}", outcome.held.len()));
     }
     lines
 }

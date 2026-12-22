@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
@@ -13,12 +13,15 @@ use shared_types::multiplan::{
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use workspace_runtime::pull_request_offline::OfflineSelection;
+use workspace_runtime::space_programmes::{ProgrammeAuthor, SharedProgramme, is_shared_programme};
 
 use gpui::Keystroke;
 
 use super::flow_canvas::flow_card_height;
+use super::flow_runs::MILLIS_PER_SECOND;
 use super::multiplan_panel::pr_questions;
 use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
+use super::times::{epoch_seconds, relative_short};
 use super::{
     MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene, PillView, invalid,
     stack_label,
@@ -430,28 +433,13 @@ pub(super) fn on_critical_edge(
 }
 
 pub(super) fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
-    let count = graph.nodes.len();
     let position = |id: &str| graph.nodes.iter().position(|pr| pr.id == id);
     let edges: Vec<(usize, usize)> = graph
         .blocking_edges
         .iter()
         .filter_map(|edge| position(&edge.from_pr_id).zip(position(&edge.to_pr_id)))
         .collect();
-    let mut steps = vec![0; count];
-    for _ in 0..count {
-        let mut changed = false;
-        for &(from, to) in &edges {
-            let next = steps[from] + 1;
-            if steps[to] < next && next < count {
-                steps[to] = next;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    steps
+    team_docs::dependency_columns(graph.nodes.len(), &edges)
 }
 
 impl MultiplanGraphView {
@@ -748,6 +736,7 @@ pub struct MultiplanTab {
     summaries: BTreeMap<String, ProgrammeSummary>,
     pub lens: MultiplanLens,
     multiplans: Vec<Multiplan>,
+    shared: Vec<SharedProgramme>,
     current: Option<String>,
     analysis: Option<MultiplanAnalysisView>,
     pub(super) snapshot: Option<MultiplanSnapshot>,
@@ -793,6 +782,7 @@ impl Default for MultiplanTab {
             summaries: BTreeMap::new(),
             lens: MultiplanLens::All,
             multiplans: Vec::new(),
+            shared: Vec::new(),
             current: None,
             analysis: None,
             snapshot: None,
@@ -857,7 +847,61 @@ impl MultiplanTab {
     }
 
     pub fn read_only(&self) -> bool {
-        self.past.is_some()
+        self.past.is_some() || self.is_shared()
+    }
+
+    pub fn is_shared(&self) -> bool {
+        self.current().is_some_and(is_shared_programme)
+    }
+
+    pub fn held_programme(&self) -> Option<&str> {
+        self.current().filter(|id| !is_shared_programme(id))
+    }
+
+    fn shared(&self, id: &str) -> Option<&SharedProgramme> {
+        self.shared.iter().find(|shared| shared.analysis.snapshot.multiplan.id == id)
+    }
+
+    pub fn set_shared(&mut self, shared: Vec<SharedProgramme>) {
+        self.shared = shared;
+        let mut held = std::mem::take(&mut self.multiplans);
+        held.retain(|multiplan| !is_shared_programme(&multiplan.id));
+        self.multiplans = self.with_shared(held);
+    }
+
+    pub fn show_shared(&mut self) -> Result<bool> {
+        let Some(analysis) =
+            self.current().and_then(|id| self.shared(id)).map(|shared| shared.analysis.clone())
+        else {
+            return Ok(false);
+        };
+        self.set_analysis(&analysis).map(|()| true)
+    }
+
+    pub fn shared_line(&self) -> Option<String> {
+        let shared = self.current().and_then(|id| self.shared(id))?;
+        let goal = shared.analysis.snapshot.multiplan.goal.as_deref();
+        Some(copy::programme_reported_by(&author_names(&shared.authors), goal))
+    }
+
+    pub fn plan_report(&self, id: &str) -> Option<String> {
+        let shared = self.current().and_then(|current| self.shared(current))?;
+        let plan = shared.plans.get(id)?;
+        let now = epoch_seconds(SystemTime::now());
+        let facts = plan.facts.as_ref().map(|facts| {
+            (
+                author_name(&facts.reporter),
+                relative_short(facts.reported_at_ms / MILLIS_PER_SECOND, now),
+            )
+        });
+        let facts = facts.as_ref().map(|(reporter, ago)| (reporter.as_str(), ago.as_str()));
+        Some(copy::programme_plan_report(&author_name(&plan.author), facts))
+    }
+
+    fn with_shared(&self, mut multiplans: Vec<Multiplan>) -> Vec<Multiplan> {
+        let shared = self.shared.iter().map(|shared| &shared.analysis.snapshot.multiplan);
+        multiplans.extend(shared.cloned());
+        multiplans
     }
 
     pub fn history_len(&self) -> usize {
@@ -1505,7 +1549,13 @@ impl MultiplanTab {
                 let summary = self.summaries.get(&multiplan.id);
                 MultiplanChoice {
                     id: multiplan.id.clone(),
-                    title: multiplan.title.clone(),
+                    title: match self.shared(&multiplan.id) {
+                        Some(shared) => copy::programme_shared_title(
+                            &multiplan.title,
+                            &author_names(&shared.authors),
+                        ),
+                        None => multiplan.title.clone(),
+                    },
                     active: self.current.as_deref() == Some(multiplan.id.as_str()),
                     items: summary.map(|summary| summary.items),
                     needs_you: summary.map(|summary| summary.needs_you),
@@ -1521,12 +1571,13 @@ impl MultiplanTab {
                 .insert(analysis.snapshot.multiplan.id.clone(), ProgrammeSummary::of(analysis));
         }
         if self.load == MultiplanLoad::Idle {
-            self.multiplans = multiplans;
+            self.multiplans = self.with_shared(multiplans);
         }
         self.summary_load = MultiplanLoad::Loaded;
     }
 
     pub fn set_list(&mut self, multiplans: Vec<Multiplan>) {
+        let multiplans = self.with_shared(multiplans);
         let kept = self
             .current
             .as_ref()
@@ -1583,7 +1634,9 @@ impl MultiplanTab {
         if self.snapshot.as_ref().is_some_and(|held| held.multiplan.revision > incoming) {
             return Ok(());
         }
-        self.summaries.insert(view.id.clone(), ProgrammeSummary::of(analysis));
+        if !self.is_shared() {
+            self.summaries.insert(view.id.clone(), ProgrammeSummary::of(analysis));
+        }
         self.lens = lens;
         let before = self
             .past
@@ -1615,6 +1668,14 @@ impl MultiplanTab {
         self.retain_open_drafts(current, advanced);
         self.rebuild_approval()
     }
+}
+
+fn author_name(author: &ProgrammeAuthor) -> String {
+    copy::programme_author(author.label.as_deref(), &author.device_id)
+}
+
+fn author_names(authors: &[ProgrammeAuthor]) -> Vec<String> {
+    authors.iter().map(author_name).collect()
 }
 
 fn distinct_repositories(snapshot: Option<&MultiplanSnapshot>) -> Vec<MultiplanRepositoryLabel> {

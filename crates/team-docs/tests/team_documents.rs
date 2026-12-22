@@ -1,6 +1,11 @@
 use shared_errors::Result;
+use shared_types::multiplan::{
+    MultiplanCiStatus, MultiplanDependencyKind, MultiplanPrStatus, MultiplanSize,
+};
 use team_docs::{
-    MultiplanDocument, ReadMarksDocument, ReviewStateDocument, ReviewThreadDocument, ReviewVerdict,
+    DeviceId, DeviceKey, KeyVault, MultiplanDocument, PlanFacts, ProgrammeDependency,
+    ProgrammeGroup, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReadMarksDocument,
+    ReviewStateDocument, ReviewThreadDocument, ReviewVerdict,
 };
 
 const FIRST_PEER: u64 = 1;
@@ -85,20 +90,103 @@ fn review_state_converges() -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct MemoryVault(std::cell::RefCell<Option<Vec<u8>>>);
+
+impl KeyVault for MemoryVault {
+    fn read(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.borrow().clone())
+    }
+
+    fn write(&self, secret: &[u8]) -> Result<()> {
+        *self.0.borrow_mut() = Some(secret.to_vec());
+        Ok(())
+    }
+}
+
+fn device(seed: u8) -> Result<DeviceId> {
+    let vault = MemoryVault::default();
+    vault.write(&[seed; 32])?;
+    Ok(DeviceKey::load_or_create_marked(&vault)?.0.device_id())
+}
+
+fn programme(plans: &[(&str, i64)], updated_at_ms: i64) -> ProgrammeStatement {
+    let ids: Vec<String> = plans.iter().map(|(id, _)| (*id).to_owned()).collect();
+    ProgrammeStatement {
+        outline: ProgrammeOutline { title: "Rollout".to_owned(), goal: None, updated_at_ms },
+        groups: vec![ProgrammeGroup { id: "g".to_owned(), label: "Core".to_owned(), order: 0 }],
+        plans: ids
+            .iter()
+            .map(|id| ProgrammePlan {
+                id: id.clone(),
+                key: id.clone(),
+                title: format!("{id} at {updated_at_ms}"),
+                repository: "acme/app".to_owned(),
+                group: "g".to_owned(),
+                steps: Vec::new(),
+                size: MultiplanSize::S,
+                estimated_minutes: None,
+            })
+            .collect(),
+        dependencies: ids
+            .windows(2)
+            .map(|pair| ProgrammeDependency {
+                from: pair[0].clone(),
+                to: pair[1].clone(),
+                kind: MultiplanDependencyKind::MergeFirst,
+            })
+            .collect(),
+        facts: plans
+            .iter()
+            .map(|(id, reported_at_ms)| PlanFacts {
+                plan: (*id).to_owned(),
+                status: MultiplanPrStatus::InProgress,
+                checks: MultiplanCiStatus::Green,
+                review: None,
+                mergeable: None,
+                reported_at_ms: *reported_at_ms,
+            })
+            .collect(),
+    }
+}
+
 #[test]
-fn multiplans_converge() -> Result<()> {
+fn concurrent_programme_edits_converge_and_read_the_same() -> Result<()> {
+    let ann = device(1)?;
+    let bob = device(2)?;
     let (first, second) = replicas!(MultiplanDocument);
-    first.set_title("m1", "Rollout")?;
-    first.set_member("m1", "pr1", 1)?;
-    second.set_member("m1", "pr2", 2)?;
+    assert!(first.programme()?.is_none());
+    assert!(first.state(&ann, Some(&programme(&[("p1", 5), ("p2", 5)], 1)))?);
+    assert!(second.state(&bob, Some(&programme(&[("p2", 9), ("p3", 9)], 2)))?);
     exchange(&first, &second)?;
-    second.remove_member("m1", "pr1")?;
-    first.set_member("m1", "pr3", 0)?;
+    let read = first.programme()?.expect("programme");
+    assert_eq!(Some(&read), second.programme()?.as_ref());
+    assert_eq!(read.authors, [ann.to_hex(), bob.to_hex()]);
+    assert_eq!(read.dependencies.len(), 2);
+    let drawn: Vec<_> = read
+        .plans
+        .iter()
+        .map(|held| {
+            let facts = held.facts.as_ref().expect("facts");
+            let at = facts.facts.reported_at_ms;
+            (held.plan.title.as_str(), held.column, &held.author, &facts.reporter, at)
+        })
+        .collect();
+    let (ann_hex, bob_hex) = (ann.to_hex(), bob.to_hex());
+    assert_eq!(
+        drawn,
+        [
+            ("p1 at 1", 0, &ann_hex, &ann_hex, 5),
+            ("p2 at 2", 1, &bob_hex, &bob_hex, 9),
+            ("p3 at 2", 2, &bob_hex, &bob_hex, 9),
+        ]
+    );
+    assert!(!first.state(&ann, Some(&programme(&[("p1", 7), ("p2", 7)], 1)))?);
+    assert!(first.state(&ann, None)?);
     exchange(&first, &second)?;
-    let members = first.members("m1")?;
-    assert_eq!(members, second.members("m1")?);
-    assert_eq!(members.len(), 2);
-    assert_eq!(first.title("m1")?, Some("Rollout".to_owned()));
+    let left = second.programme()?.expect("programme");
+    assert_eq!(left.authors, [bob_hex]);
+    assert_eq!(left.plans.len(), 2);
     Ok(())
 }
 

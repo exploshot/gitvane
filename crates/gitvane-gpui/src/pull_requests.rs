@@ -32,6 +32,7 @@ use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
+use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::avatar::AvatarOrigin;
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::{SpendCaller, run_background_pass};
@@ -77,6 +78,7 @@ use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
 use workspace_runtime::pull_request_sync_coordinator::PullRequestSyncCoordinator;
+use workspace_runtime::space_programmes::{SharedProgramme, shared_programmes};
 
 use crate::copy;
 use crate::model::{
@@ -95,7 +97,21 @@ pub const PROGRAMME_ANALYSIS_LIMIT: usize = 20;
 pub const PROGRAMME_SUMMARY_RETRY_LIMIT: usize = 3;
 pub const PROGRAMME_SUMMARY_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
-pub type ProgrammeSummaries = (Vec<Multiplan>, Vec<Result<MultiplanAnalysis>>);
+pub struct ProgrammeList {
+    pub multiplans: Vec<Multiplan>,
+    pub shared: Result<Vec<SharedProgramme>>,
+}
+
+pub type ProgrammeSummaries = (ProgrammeList, Vec<Result<MultiplanAnalysis>>);
+
+async fn shared_in_spaces(store: &Arc<store::SqlStore>) -> Result<Vec<SharedProgramme>> {
+    shared_programmes(Arc::clone(store), Arc::new(local_key_vault())).await
+}
+
+async fn programme_list(store: &Arc<store::SqlStore>) -> Result<ProgrammeList> {
+    let multiplans = workspace_runtime::multiplan::list(store)?;
+    Ok(ProgrammeList { multiplans, shared: shared_in_spaces(store).await })
+}
 
 pub fn now_seconds() -> Result<i64> {
     SystemClock.unix_seconds()
@@ -347,20 +363,25 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { load_saved(environment.store()).await })
     }
 
-    pub fn multiplans(&self) -> RuntimeFuture<Vec<Multiplan>> {
+    pub fn multiplans(&self) -> RuntimeFuture<ProgrammeList> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move { workspace_runtime::multiplan::list(environment.store()) })
+        run_on(&self.handle, async move { programme_list(environment.store()).await })
+    }
+
+    pub fn shared_programmes(&self) -> RuntimeFuture<Vec<SharedProgramme>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { shared_in_spaces(environment.store()).await })
     }
 
     pub fn multiplan_summaries(&self) -> RuntimeFuture<ProgrammeSummaries> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let multiplans = workspace_runtime::multiplan::list(environment.store())?;
+            let list = programme_list(environment.store()).await?;
             let mut analyses = Vec::new();
-            for multiplan in multiplans.iter().take(PROGRAMME_ANALYSIS_LIMIT) {
+            for multiplan in list.multiplans.iter().take(PROGRAMME_ANALYSIS_LIMIT) {
                 analyses.push(current_analysis(environment.store(), &multiplan.id, None).await);
             }
-            Ok((multiplans, analyses))
+            Ok((list, analyses))
         })
     }
 

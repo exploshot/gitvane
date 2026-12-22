@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::RepositoryConfigurationRejection as Rejection;
 use std::io::{Read, Seek};
+#[cfg(unix)]
 use std::os::fd::OwnedFd;
+#[cfg(unix)]
 use std::path::Path;
 
 pub const REPOSITORY_CONFIGURATION_SCHEMA_VERSION: u16 = 2;
@@ -455,6 +457,7 @@ fn repository_executable_path(value: &str) -> Option<&str> {
     }
 }
 
+#[cfg(unix)]
 fn open_repository_root(root: &Path, field: &'static str) -> Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags, open};
 
@@ -466,6 +469,7 @@ fn open_repository_root(root: &Path, field: &'static str) -> Result<OwnedFd> {
     .map_err(|_| Rejection::InvalidIdentifier { field })
 }
 
+#[cfg(unix)]
 fn walk_repository_directory(
     root: &OwnedFd,
     relative: &str,
@@ -486,11 +490,13 @@ fn walk_repository_directory(
     Ok(directory)
 }
 
+#[cfg(unix)]
 pub fn open_repository_directory(root: &Path, relative: &str) -> Result<OwnedFd> {
     let root = open_repository_root(root, FIELD_MCP_WORKDIR)?;
     walk_repository_directory(&root, relative, FIELD_MCP_WORKDIR)
 }
 
+#[cfg(unix)]
 fn open_repository_file(root: &OwnedFd, value: &str) -> Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags, openat};
 
@@ -548,6 +554,7 @@ fn digest_executable_file(hasher: &mut Sha256, file: &mut std::fs::File) -> Resu
     Ok(())
 }
 
+#[cfg(unix)]
 pub struct RepositoryResources {
     pub executable: Option<std::fs::File>,
     pub workdir: Option<OwnedFd>,
@@ -607,58 +614,11 @@ impl McpServerDefinition {
         Ok(())
     }
 
-    pub fn validate_in_repository(&self, root: &Path) -> Result<RepositoryResources> {
-        self.open_repository_resources(root)
-    }
-
-    fn open_repository_resources(&self, root: &Path) -> Result<RepositoryResources> {
-        self.validate()?;
-        let executable_path = match self.transport {
-            McpServerTransport::GuestStdio => repository_executable_path(&self.executable),
-            McpServerTransport::GuestStreamableHttp => None,
-        };
-        let root = if executable_path.is_some() {
-            Some(open_repository_root(root, FIELD_MCP_EXECUTABLE)?)
-        } else if self.workdir.is_some() {
-            Some(open_repository_root(root, FIELD_MCP_WORKDIR)?)
-        } else {
-            None
-        };
-        let executable = match executable_path {
-            Some(relative) => {
-                let root = root
-                    .as_ref()
-                    .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
-                Some(open_repository_file(root, relative)?)
-            }
-            None => None,
-        };
-        let workdir = match self.workdir.as_deref() {
-            Some(relative) => {
-                let root = root
-                    .as_ref()
-                    .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_WORKDIR })?;
-                Some(walk_repository_directory(root, relative, FIELD_MCP_WORKDIR)?)
-            }
-            None => None,
-        };
-        Ok(RepositoryResources { executable, workdir })
-    }
-
-    pub fn definition_digest(&self, root: &Path) -> Result<String> {
-        let mut resources = self.open_repository_resources(root)?;
-        self.digest_with_resources(&mut resources)
-    }
-
     pub fn definition_digest_with_executable_bytes(&self, bytes: &[u8]) -> Result<String> {
         if bytes.len() > MAX_MCP_EXECUTABLE_FILE_BYTES {
             return Err(Rejection::ValueTooLarge { field: FIELD_MCP_EXECUTABLE });
         }
         self.digest_with_content(Some(bytes), None)
-    }
-
-    fn digest_with_resources(&self, resources: &mut RepositoryResources) -> Result<String> {
-        self.digest_with_content(None, resources.executable.as_mut())
     }
 
     fn digest_with_content(
@@ -707,6 +667,56 @@ impl McpServerDefinition {
             }
         }
         Ok(format!("{:x}", hasher.finalize()))
+    }
+}
+
+#[cfg(unix)]
+impl McpServerDefinition {
+    pub fn validate_in_repository(&self, root: &Path) -> Result<RepositoryResources> {
+        self.open_repository_resources(root)
+    }
+
+    fn open_repository_resources(&self, root: &Path) -> Result<RepositoryResources> {
+        self.validate()?;
+        let executable_path = match self.transport {
+            McpServerTransport::GuestStdio => repository_executable_path(&self.executable),
+            McpServerTransport::GuestStreamableHttp => None,
+        };
+        let root = if executable_path.is_some() {
+            Some(open_repository_root(root, FIELD_MCP_EXECUTABLE)?)
+        } else if self.workdir.is_some() {
+            Some(open_repository_root(root, FIELD_MCP_WORKDIR)?)
+        } else {
+            None
+        };
+        let executable = match executable_path {
+            Some(relative) => {
+                let root = root
+                    .as_ref()
+                    .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
+                Some(open_repository_file(root, relative)?)
+            }
+            None => None,
+        };
+        let workdir = match self.workdir.as_deref() {
+            Some(relative) => {
+                let root = root
+                    .as_ref()
+                    .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_WORKDIR })?;
+                Some(walk_repository_directory(root, relative, FIELD_MCP_WORKDIR)?)
+            }
+            None => None,
+        };
+        Ok(RepositoryResources { executable, workdir })
+    }
+
+    pub fn definition_digest(&self, root: &Path) -> Result<String> {
+        let mut resources = self.open_repository_resources(root)?;
+        self.digest_with_resources(&mut resources)
+    }
+
+    fn digest_with_resources(&self, resources: &mut RepositoryResources) -> Result<String> {
+        self.digest_with_content(None, resources.executable.as_mut())
     }
 
     pub fn activated_resources(

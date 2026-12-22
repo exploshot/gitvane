@@ -14,6 +14,7 @@ pub const MULTIPLAN_SYNC_FAILED: &str = "Could not sync the programme with colla
 pub const MULTIPLAN_SYNC_SKIPPED: &str = "Some collaborator changes were skipped while syncing";
 pub const MULTIPLAN_PRESENCE_FAILED: &str = "Could not reach programme collaborators";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
+pub const MULTIPLAN_SHARED_FAILED: &str = "Could not load the multiplans of your spaces";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_CYCLE_FOUND: &str = "Multiplan has a blocking cycle";
 pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
@@ -140,6 +141,35 @@ pub fn multiplan_approve_branch(prefix: &str) -> String {
 
 pub fn multiplan_dotted(head: &str, tail: &str) -> String {
     format!("{head}{MULTIPLAN_META_SEPARATOR}{tail}")
+}
+
+const PROGRAMME_AUTHOR_HEX_CHARS: usize = 8;
+
+pub fn programme_author(label: Option<&str>, device_id: &str) -> String {
+    match label {
+        Some(label) => label.to_owned(),
+        None => device_id.chars().take(PROGRAMME_AUTHOR_HEX_CHARS).collect(),
+    }
+}
+
+pub fn programme_shared_title(title: &str, authors: &[String]) -> String {
+    multiplan_dotted(title, &authors.join(", "))
+}
+
+pub fn programme_reported_by(authors: &[String], goal: Option<&str>) -> String {
+    let reported = format!("Reported by {}", authors.join(", "));
+    match goal {
+        Some(goal) => multiplan_dotted(&reported, goal),
+        None => reported,
+    }
+}
+
+pub fn programme_plan_report(author: &str, facts: Option<(&str, &str)>) -> String {
+    match facts {
+        Some((reporter, ago)) if reporter == author => format!("reported by {author} {ago}"),
+        Some((reporter, ago)) => multiplan_dotted(author, &format!("reported by {reporter} {ago}")),
+        None => author.to_owned(),
+    }
 }
 
 pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {

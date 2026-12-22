@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
+use gitvane_core::team_document_endpoint::local_key_vault;
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
@@ -18,11 +19,15 @@ use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_patch;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
 use workspace_runtime::multiplan_selectors;
+use workspace_runtime::space_programmes::{
+    ProgrammeAuthor, SharedProgramme, find_shared_programme, is_shared_programme, shared_programmes,
+};
 
 use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Local;
+use crate::views::sanitize;
 
 const APPROVE_COMMAND: &str = "multiplan.approve";
 const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
@@ -349,6 +354,18 @@ fn scope_id(
     }
 }
 
+fn reports(shared: &SharedProgramme) -> String {
+    let name = |author: &ProgrammeAuthor| match &author.label {
+        Some(label) => sanitize(label),
+        None => author.device_id.clone(),
+    };
+    let nodes = shared.analysis.graph.nodes.iter();
+    nodes
+        .filter_map(|pr| shared.plans.get(&pr.id).map(|report| (pr, report)))
+        .map(|(pr, report)| format!("{}\t{}\t{}\n", pr.key, pr.title, name(&report.author)))
+        .collect()
+}
+
 pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Result<Output, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
@@ -441,16 +458,38 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 }
                 None => None,
             };
-            let multiplans = multiplan_actions::list(
+            let mut multiplans = multiplan_actions::list(
                 &store,
                 repository_id.as_ref().map(store::RecordId::as_str),
             )
             .await?;
+            if repository_id.is_none() {
+                let shared = shared_programmes(Arc::clone(&store), Arc::new(local_key_vault()));
+                multiplans.extend(
+                    shared
+                        .await?
+                        .into_iter()
+                        .map(|programme| programme.analysis.snapshot.multiplan),
+                );
+            }
             let text = multiplans
                 .iter()
                 .map(|multiplan| format!("{}\t{}\n", multiplan.id, multiplan.title))
                 .collect::<String>();
             Output::new(MULTIPLAN_LIST, &multiplans, text)
+        }
+        MultiplanCommand::Show { multiplan_id, current: None }
+            if is_shared_programme(&multiplan_id) =>
+        {
+            let vault = Arc::new(local_key_vault());
+            let shared = find_shared_programme(store, vault, &multiplan_id).await?;
+            let text = format!(
+                "{}\t{}\n{}",
+                multiplan_id,
+                shared.analysis.snapshot.multiplan.title,
+                reports(&shared)
+            );
+            Output::new(MULTIPLAN_SHOW, &shared, text)
         }
         MultiplanCommand::Show { multiplan_id, current } => {
             let current = scope_id(&store, &multiplan_id, current.as_deref())?;

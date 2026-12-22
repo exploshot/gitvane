@@ -154,7 +154,7 @@ fn refused_state(error: Error) -> Result<StoredSpaceEntryState> {
     })
 }
 
-fn document_identity(document: &StoredSpaceDocument) -> Result<DocumentIdentity> {
+pub(crate) fn document_identity(document: &StoredSpaceDocument) -> Result<DocumentIdentity> {
     TeamDocumentKind::for_document(&document.name)
         .ok_or_else(|| refuse(RelaySpaceError::Malformed))
         .and_then(|kind| DocumentIdentity::new(&document.root, kind, &document.scope))
@@ -183,7 +183,11 @@ pub(crate) struct OpenSpace {
 }
 
 impl OpenSpace {
-    fn load(store: Arc<SqlStore>, identity: Arc<SpaceIdentity>, space: SpaceId) -> Result<Self> {
+    pub(crate) fn load(
+        store: Arc<SqlStore>,
+        identity: Arc<SpaceIdentity>,
+        space: SpaceId,
+    ) -> Result<Self> {
         let stored = store::get_space(&store, space.as_bytes())?
             .ok_or_else(|| refuse(RelaySpaceError::NotStored))?;
         let rows = store::list_space_entries(&store, space.as_bytes())?;
@@ -283,7 +287,10 @@ impl OpenSpace {
     }
 
     pub(crate) fn owner(&self, identity: &DocumentIdentity) -> Result<Option<String>> {
-        if !matches!(identity.kind(), TeamDocumentKind::Threads | TeamDocumentKind::ReviewState) {
+        if !matches!(
+            identity.kind(),
+            TeamDocumentKind::Threads | TeamDocumentKind::ReviewState | TeamDocumentKind::Multiplan
+        ) {
             return Ok(None);
         }
         for (repository, link) in store::list_space_links(&self.store)? {

@@ -15,6 +15,7 @@ use crate::blocking::run_blocking;
 use crate::gitvane_account::{WATCH_RETRY_CAP, WATCH_SLOW_RETRY};
 use crate::space_admin::{AccessCut, Notices, SpaceAccount, error_text, notices, resume};
 use crate::space_log::SpaceLog;
+use crate::space_programmes::programme_digest;
 use crate::space_replica::SpaceReplica;
 use crate::space_sync::{PublishOutcome, publish, pull};
 use crate::team_identity::local_device;
@@ -289,7 +290,13 @@ impl<'a> SpaceSchedule<'a> {
 
     async fn scan(&mut self) -> Result<()> {
         let store = Arc::clone(&self.live.store);
-        let observed = run_blocking(OPERATION, move || observe(&store)).await?;
+        let mut observed = run_blocking(OPERATION, move || observe(&store)).await?;
+        for Observed { space, contents, .. } in &mut observed {
+            let programmes =
+                programme_digest(&self.live.store, SpaceId::from_bytes(*space)).await?;
+            *contents =
+                Sha256::new().chain_update(*contents).chain_update(programmes).finalize().into();
+        }
         let everything = std::mem::take(&mut self.everything);
         let now = Instant::now();
         let mut held = std::mem::take(&mut self.tracks);

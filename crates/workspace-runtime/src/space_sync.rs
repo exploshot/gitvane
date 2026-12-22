@@ -6,7 +6,9 @@ use shared_types::QuotaClaim;
 use store::SpaceHash;
 use team_docs::{SpaceId, refuse};
 
+use crate::multiplan::now_ms;
 use crate::space_log::SpaceLog;
+use crate::space_programmes::{local_programmes, state_programmes};
 use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
 
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
@@ -44,6 +46,11 @@ pub(crate) async fn send(
     let space = replica.space();
     drain(replica, log).await?;
     let mut outcome = PublishOutcome::default();
+    if !exports_only {
+        let store = replica.store()?;
+        let programmes = local_programmes(&store, space, now_ms()?).await?;
+        outcome.held = replica.run(move |open| state_programmes(open, programmes)).await?;
+    }
     for document in replica.run(|open| open.owned_documents()).await? {
         let name = document.name();
         match replica.run(move |open| open.outgoing(&document, exports_only)).await? {

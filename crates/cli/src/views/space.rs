@@ -264,7 +264,7 @@ fn held(documents: &[String]) -> String {
     if documents.is_empty() {
         return String::new();
     }
-    format!("{} reviews wait for missing data and were not published\n", documents.len())
+    format!("{} documents could not be published yet\n", documents.len())
 }
 
 pub fn clones_question(outcome: &LinkOutcome) -> String {

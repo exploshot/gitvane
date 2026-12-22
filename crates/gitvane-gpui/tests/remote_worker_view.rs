@@ -701,10 +701,8 @@ fn local_fixture() -> LocalFixture {
     LocalFixture { _tokio: tokio, _root: root, repository, runtime }
 }
 
-fn repository_loads_finished(mounted: &Mounted, cx: &VisualTestContext) -> usize {
-    mounted.jobs.read_with(cx, |jobs, _| {
-        jobs.finished().iter().filter(|job| job.label == copy::JOB_LOADING_REPOSITORY).count()
-    })
+fn repository_loads_started(mounted: &Mounted, cx: &VisualTestContext) -> u64 {
+    mounted.view.read_with(cx, |view, _| view.repository_loads_started())
 }
 
 #[test]
@@ -717,14 +715,13 @@ fn the_refresh_action_requests_a_repository_reload() {
         fixture.repository.path().to_path_buf(),
     );
     settle(window, |cx| support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some());
-    let initial = 1;
-    settle(window, |cx| repository_loads_finished(&mounted, cx) >= initial);
-    let before = repository_loads_finished(&mounted, window);
+    settle(window, |cx| repository_loads_started(&mounted, cx) > 0);
+    let before = repository_loads_started(&mounted, window);
     settle(window, |cx| {
         click_support::click(cx, toolbar_action_id(SLUG_REFRESH).to_string());
-        repository_loads_finished(&mounted, cx) > before
+        repository_loads_started(&mounted, cx) > before
     });
-    assert!(repository_loads_finished(&mounted, window) > before);
+    assert!(repository_loads_started(&mounted, window) > before);
     drop(mounted.view);
 }
 

@@ -1001,3 +1001,48 @@ fn cleanup_preflight_refuses_an_invalid_submodule_admin_directory() {
     assert!(checkout.is_dir());
     assert!(repo.find_branch("topic", git2::BranchType::Local).is_ok());
 }
+
+#[test]
+fn an_unchanged_refresh_reuses_cached_classification_without_walking_history() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let repo = git2::Repository::init(root.path()).expect("repo");
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
+    let tree_id = repo.treebuilder(None).expect("builder").write().expect("tree");
+    let tree = repo.find_tree(tree_id).expect("tree object");
+    let commit = |message: &str, parents: &[&git2::Commit<'_>]| {
+        let oid =
+            repo.commit(None, &signature, &signature, message, &tree, parents).expect("commit");
+        repo.find_commit(oid).expect("commit object")
+    };
+    let first = commit("root", &[]);
+    let base = commit("base", &[&first]);
+    let middle = commit("middle", &[&first]);
+    let tip = commit("tip", &[&middle]);
+    repo.branch("main", &base, true).expect("main");
+    repo.set_head("refs/heads/main").expect("head");
+    repo.branch("topic", &tip, false).expect("topic");
+    let repo_path = root.path().to_str().expect("path");
+    let cache = store::open_in_memory().expect("cache");
+    let refresh = || {
+        workspace_runtime::branch_hygiene::classify_with_cache(
+            repo_path,
+            "main",
+            workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+            Some(&cache),
+            || Ok(None),
+        )
+        .expect("classify")
+    };
+    let cold = refresh();
+    assert_eq!(cold.entries.len(), 1);
+    assert_eq!(cold.entries[0].commits_since_fork, Some(2));
+
+    let hex = middle.id().to_string();
+    let (directory, file) = hex.split_at(2);
+    std::fs::remove_file(repo.path().join("objects").join(directory).join(file))
+        .expect("remove an object only a history walk reads");
+
+    let warm = refresh();
+    assert_eq!(warm.entries, cold.entries);
+    assert_eq!(warm.health, cold.health);
+}

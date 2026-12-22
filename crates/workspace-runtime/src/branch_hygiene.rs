@@ -190,7 +190,7 @@ pub fn classify_with_threshold(
     base_ref: &str,
     stale_after_days: u32,
 ) -> SharedResult<BranchHygieneReport> {
-    classify_with_cache(repo_path, base_ref, stale_after_days, None, None)
+    classify_with_cache(repo_path, base_ref, stale_after_days, None, || Ok(None))
 }
 
 pub fn classify_with_cache(
@@ -198,51 +198,60 @@ pub fn classify_with_cache(
     base_ref: &str,
     stale_after_days: u32,
     cache: Option<&store::StoreHandle>,
-    indexed_nodes: Option<&[shared_types::CommitNode]>,
+    indexed_nodes: impl FnOnce() -> SharedResult<Option<Vec<shared_types::CommitNode>>>,
 ) -> SharedResult<BranchHygieneReport> {
     validate_stale_after_days(stale_after_days)?;
-    let mut report = git_engine::classify_local_branches(
+    let scan = git_engine::scan_local_branches(
         repo_path,
         base_ref,
         git_engine::BranchHygieneLimits::standard(),
     )?;
+    let cache = match (cache, scan.signature_material()?) {
+        (Some(database), Some(material)) => {
+            Some((database, format!("{:x}", Sha256::digest(material))))
+        }
+        _ => None,
+    };
+    let cached = match &cache {
+        Some((database, signature)) => {
+            store::get_branch_health_cache(database, repo_path, signature)?
+        }
+        None => None,
+    };
+    let known = match &cached {
+        Some(snapshot) => snapshot.classifications.clone(),
+        None => Vec::new(),
+    };
+    let (mut report, classifications) = scan.classify(known)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?
         .as_secs();
     let tip_oids: Vec<String> =
         report.entries.iter().filter_map(|entry| entry.tip_oid.clone()).collect();
-    let signature = format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&(&report.base_tip_oid, &tip_oids))
-                .map_err(|error| Error::Validation { reason: error.to_string() })?
-        )
-    );
-    let cached = match cache {
-        Some(database) => store::get_branch_health_cache(database, repo_path, &signature)?,
-        None => None,
-    };
-    let divergences = match cached {
-        Some(divergences) if divergences.len() == tip_oids.len() => {
-            divergences.into_iter().map(Some).collect()
+    let divergences = match &cached {
+        Some(snapshot) if snapshot.divergences.len() == tip_oids.len() => {
+            snapshot.divergences.iter().copied().map(Some).collect()
         }
         _ => {
-            let divergences = match indexed_nodes
-                .filter(|_| tip_oids.len() <= MAX_INDEXED_HEALTH_BRANCHES)
-                .and_then(|nodes| indexed_divergences(nodes, &report.base_tip_oid, &tip_oids))
+            let nodes =
+                if tip_oids.len() <= MAX_INDEXED_HEALTH_BRANCHES { indexed_nodes()? } else { None };
+            match nodes
+                .and_then(|nodes| indexed_divergences(&nodes, &report.base_tip_oid, &tip_oids))
             {
                 Some(counts) => counts.into_iter().map(Some).collect(),
                 None => git_engine::branch_divergences(repo_path, &report.base_tip_oid, &tip_oids)?,
-            };
-            if let (Some(database), Some(complete)) =
-                (cache, divergences.iter().copied().collect::<Option<Vec<_>>>())
-            {
-                store::put_branch_health_cache(database, repo_path, &signature, &complete)?;
             }
-            divergences
         }
     };
+    if let (Some((database, signature)), Some(complete)) =
+        (&cache, divergences.iter().copied().collect::<Option<Vec<_>>>())
+    {
+        let fresh = store::BranchHealthSnapshot { divergences: complete, classifications };
+        if cached.as_ref() != Some(&fresh) {
+            store::put_branch_health_cache(database, repo_path, signature, &fresh)?;
+        }
+    }
     let mut health = health_report(&report, stale_after_days, now, &divergences);
     if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         let activity = git_engine::branch_tip_activity(repo_path, &report.base_tip_oid)?;

@@ -3,17 +3,24 @@ use redb::{Database, TableHandle};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
+use shared_types::BranchClassification;
 
 use crate::error::store_err;
 use crate::schema::BRANCH_HEALTH_CACHE_TABLE;
 
-const MAX_CACHE_BYTES: usize = 1_048_576;
+const MAX_CACHE_BYTES: usize = 16 * 1_048_576;
 const MAX_CACHE_ROWS: usize = 5_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchHealthSnapshot {
+    pub divergences: Vec<(usize, usize)>,
+    pub classifications: Vec<BranchClassification>,
+}
 
 #[derive(Serialize, Deserialize)]
 struct CachedHealth {
     signature: String,
-    divergences: Vec<(usize, usize)>,
+    snapshot: BranchHealthSnapshot,
 }
 
 fn cache_key(repository_id: &str) -> String {
@@ -24,7 +31,7 @@ pub fn get_branch_health_cache(
     database: &Database,
     repository_id: &str,
     signature: &str,
-) -> Result<Option<Vec<(usize, usize)>>, Error> {
+) -> Result<Option<BranchHealthSnapshot>, Error> {
     let table_name = BRANCH_HEALTH_CACHE_TABLE.name();
     let transaction = database.begin_read().map_err(store_err("begin_read", table_name))?;
     let table = transaction
@@ -37,27 +44,28 @@ pub fn get_branch_health_cache(
         return Ok(None);
     }
     let Ok(cached) = serde_json::from_slice::<CachedHealth>(value.value()) else { return Ok(None) };
-    if cached.signature != signature || cached.divergences.len() > MAX_CACHE_ROWS {
+    if cached.signature != signature || cached.snapshot.divergences.len() > MAX_CACHE_ROWS {
         return Ok(None);
     }
-    Ok(Some(cached.divergences))
+    Ok(Some(cached.snapshot))
 }
 
 pub fn put_branch_health_cache(
     database: &Database,
     repository_id: &str,
     signature: &str,
-    divergences: &[(usize, usize)],
+    snapshot: &BranchHealthSnapshot,
 ) -> Result<(), Error> {
     let table_name = BRANCH_HEALTH_CACHE_TABLE.name();
-    if divergences.len() > MAX_CACHE_ROWS {
-        return Err(store_err("cache_oversized", table_name)(divergences.len()));
+    if snapshot.divergences.len() > MAX_CACHE_ROWS {
+        return Err(store_err("cache_oversized", table_name)(snapshot.divergences.len()));
     }
-    let value = serde_json::to_vec(&CachedHealth {
-        signature: signature.to_owned(),
-        divergences: divergences.to_vec(),
-    })
-    .map_err(store_err("encode", table_name))?;
+    let mut cached = CachedHealth { signature: signature.to_owned(), snapshot: snapshot.clone() };
+    let mut value = serde_json::to_vec(&cached).map_err(store_err("encode", table_name))?;
+    if value.len() > MAX_CACHE_BYTES {
+        cached.snapshot.classifications.clear();
+        value = serde_json::to_vec(&cached).map_err(store_err("encode", table_name))?;
+    }
     if value.len() > MAX_CACHE_BYTES {
         return Err(store_err("cache_oversized", table_name)(value.len()));
     }

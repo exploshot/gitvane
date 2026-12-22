@@ -310,12 +310,12 @@ pub use review_order::{
 pub mod branch_hygiene;
 
 pub use branch_hygiene::{
-    BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
-    BranchGoneUniqueContentEvidence, BranchHealthReason, BranchHealthReport, BranchHealthRow,
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
-    BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo, BranchScanLimitEvidence,
-    BranchSupersededEvidence, BranchTipUnresolvedCause, BranchUnclassifiedReason,
-    BranchWorktreeBinding, BranchWorktreeCleanliness,
+    BranchClassification, BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict,
+    BranchDivergedEvidence, BranchGoneUniqueContentEvidence, BranchHealthReason,
+    BranchHealthReport, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
+    BranchHygieneVerdict, BranchLandedEvidence, BranchRemovalOutcome, BranchRemovalRequest,
+    BranchRemovalUndo, BranchScanLimitEvidence, BranchSupersededEvidence, BranchTipUnresolvedCause,
+    BranchUnclassifiedReason, BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
 
 pub mod stack;

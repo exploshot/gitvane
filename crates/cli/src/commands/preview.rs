@@ -1521,7 +1521,10 @@ pub async fn run_foreground_compare_with_capacity(
     let identities: Vec<_> = launches.iter().map(|(_, identity)| identity.clone()).collect();
     let start = service.start_pair(&source.repository_path, identities.clone(), capacity);
     let (started, cancelled) = start_or_cancel(&service, start, &mut signals).await;
-    let (started, started_cause) = recover_preview(started, PreviewPairStart::Refused)?;
+    let (started, started_cause) = match recover_preview(started, PreviewPairStart::Refused) {
+        Ok(recovered) => recovered,
+        Err(failure) => return Failure::settle(Err(failure), service.stop_all().await),
+    };
     source.causes.extend(started_cause);
     let followed = match started {
         PreviewPairStart::Started(_) => {

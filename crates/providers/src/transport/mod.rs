@@ -254,6 +254,7 @@ const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
+const GITHUB_LIST_FIELDS: [&str; 3] = ["check_runs", "jobs", "items"];
 pub const REPEATED_PROVIDER_PAGE: &str = "pagination cursor repeated the provider page";
 const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
@@ -1642,14 +1643,12 @@ impl ApiClient {
             *next = checked;
         }
         let value = self.decode_response(response, url, Method::GET.as_str())?;
-        let items = match self.scope().instance().kind() {
-            ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
-                crate::wire::list(&value, "check_runs")?.clone()
-            }
-            ProviderKind::GitHub if value.is_object() && value.get("jobs").is_some() => {
-                crate::wire::list(&value, "jobs")?.clone()
-            }
-            _ => crate::wire::root_list(&value, "items")?.clone(),
+        let listed = GITHUB_LIST_FIELDS.iter().find(|field| {
+            self.scope().instance().kind() == ProviderKind::GitHub && value.get(**field).is_some()
+        });
+        let items = match listed {
+            Some(field) => crate::wire::list(&value, field)?.clone(),
+            None => crate::wire::root_list(&value, "items")?.clone(),
         };
         Ok(Page {
             items,

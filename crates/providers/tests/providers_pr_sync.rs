@@ -2948,7 +2948,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     assert_eq!(
         cursor2.checkpoint(),
         Some(
-            "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true"
+            "https://gitlab.com/api/v4/projects/42/merge_requests?per_page=100&state=all&with_merge_status_recheck=true&order_by=created_at&sort=asc&with_labels_details=true&page=2"
         )
     );
 

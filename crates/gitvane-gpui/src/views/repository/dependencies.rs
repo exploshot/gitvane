@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
@@ -480,8 +481,14 @@ impl RepositoryView {
         }
         self.dependency_refresh_subscribed = true;
         let beacon = self.corpus_beacon(cx);
-        cx.subscribe(&beacon, |view, _, _: &CorpusSynced, cx| {
-            view.reload_after_corpus_sync(cx);
+        let syncing = beacon.read(cx).syncing;
+        self.history_deps_mut().set_syncing(syncing);
+        cx.subscribe(&beacon, |view, beacon, event: &CorpusChanged, cx| {
+            let syncing = beacon.read(cx).syncing;
+            view.history_deps_mut().set_syncing(syncing);
+            if event.installed {
+                view.reload_after_corpus_sync(cx);
+            }
             cx.notify();
         })
         .detach();
@@ -491,7 +498,7 @@ impl RepositoryView {
         if cx.has_global::<CorpusScheduler>() {
             return cx.global::<CorpusScheduler>().beacon.clone();
         }
-        let beacon = cx.new(|_| CorpusBeacon);
+        let beacon = cx.new(|_| CorpusBeacon::default());
         let (stop, stopped) = tokio::sync::watch::channel(false);
         let (events, received) = tokio::sync::mpsc::unbounded_channel();
         let running = self.runtime.dependency_corpus_refresh(stopped, events);
@@ -562,11 +569,25 @@ impl RepositoryView {
     }
 }
 
-struct CorpusBeacon;
+#[derive(Default)]
+struct CorpusBeacon {
+    syncing: bool,
+}
 
-struct CorpusSynced;
+struct CorpusChanged {
+    installed: bool,
+}
 
-impl EventEmitter<CorpusSynced> for CorpusBeacon {}
+impl EventEmitter<CorpusChanged> for CorpusBeacon {}
+
+impl CorpusBeacon {
+    fn change(&mut self, syncing: bool, installed: bool, cx: &mut Context<Self>) {
+        if installed || self.syncing != syncing {
+            self.syncing = syncing;
+            cx.emit(CorpusChanged { installed });
+        }
+    }
+}
 
 struct CorpusScheduler {
     _stop: tokio::sync::watch::Sender<bool>,
@@ -584,7 +605,7 @@ async fn relay_corpus_events(
     cx: &mut AsyncApp,
 ) {
     let mut job = None;
-    let mut failing = false;
+    let mut failing = BTreeSet::new();
     while let Some(event) = received.recv().await {
         match event {
             CorpusRefreshEvent::Syncing => {
@@ -592,15 +613,18 @@ async fn relay_corpus_events(
                     Some(jobs.update(cx, |jobs, cx| {
                         jobs.start(copy::JOB_REFRESHING_ADVISORY_CORPUS, cx)
                     }));
+                beacon.update(cx, |beacon, cx| beacon.change(true, false, cx));
             }
-            CorpusRefreshEvent::Settled(result) => {
+            CorpusRefreshEvent::Settled { ecosystem, result } => {
                 let errors = corpus_errors(&result);
                 if let Some(id) = job.take() {
                     let outcome =
                         if errors.is_empty() { JobOutcome::Finished } else { JobOutcome::Failed };
                     settle(&jobs, &messages, id, outcome, cx);
                 }
-                if !errors.is_empty() && !failing {
+                if errors.is_empty() {
+                    failing.retain(|failed: &Option<_>| failed.is_some() && *failed != ecosystem);
+                } else if failing.insert(ecosystem) {
                     for error in &errors {
                         messages.update(cx, |messages, cx| {
                             messages.push_error_with_action(
@@ -612,10 +636,8 @@ async fn relay_corpus_events(
                         });
                     }
                 }
-                failing = !errors.is_empty();
-                if matches!(result, Ok(Some(_))) {
-                    beacon.update(cx, |_, cx| cx.emit(CorpusSynced));
-                }
+                let installed = matches!(result, Ok(Some(_)));
+                beacon.update(cx, |beacon, cx| beacon.change(false, installed, cx));
             }
         }
     }

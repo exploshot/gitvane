@@ -201,6 +201,25 @@ fn npm_osv_boundaries_include_prereleases_and_ignore_build_metadata() {
 }
 
 #[test]
+fn git_57_pnpm_packages_without_a_declared_registry_still_get_advisories() {
+    let manifest = br#"{"dependencies":{"example":"^1.0.0"}}"#;
+    let lock = b"lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      example:\n        specifier: ^1.0.0\n        version: 1.0.0\n";
+    let rows = parse_manifest(
+        "package.json",
+        manifest,
+        Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: lock }),
+        &RegistryContext::default(),
+    )
+    .expect("pnpm fixture");
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].identity.source.is_public_registry());
+    let record = finding(UNCHANGED_ID, "0", Some("1.0.1"));
+    let matched = match_insight(&rows[0], &[record], &provenance()).expect("local match");
+    assert_eq!(matched.status, DependencyInsightStatus::Vulnerable);
+    assert_eq!(matched.findings.len(), 1);
+}
+
+#[test]
 fn mismatched_revisions_and_duplicate_versions_cannot_report_false_fix() {
     let records = [finding(FIXED_ID, "0", Some(HEAD_VERSION))];
     let base = matched(BASE_VERSION, &records);

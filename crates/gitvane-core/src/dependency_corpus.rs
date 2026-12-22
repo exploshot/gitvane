@@ -87,84 +87,81 @@ pub fn advisory_corpus_sync_due(
     })
 }
 
-pub async fn run_scheduler_with<F, Fut, E, P>(
-    mut stop: tokio::sync::watch::Receiver<bool>,
-    mut sync: F,
-    mut publish: P,
-) where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<Option<AdvisoryCorpusSyncOutcome>, E>>,
-    P: FnMut(Result<Option<AdvisoryCorpusSyncOutcome>, E>),
+fn smallest_bundle_first(ecosystems: &[Ecosystem]) -> Vec<Ecosystem> {
+    let mut ordered = ecosystems.to_vec();
+    ordered.sort_by_key(|ecosystem| match ecosystem {
+        Ecosystem::CratesIo => 0,
+        Ecosystem::Npm => 1,
+    });
+    ordered
+}
+
+async fn refresh_due_ecosystems<P>(
+    sync: &AdvisoryCorpusSync,
+    directory: &Path,
+    settings: shared_errors::Result<DependencyInsightSettings>,
+    announce: &FirstRequestAnnouncer,
+    publish: &mut P,
+) -> Duration
+where
+    P: FnMut(Option<Ecosystem>, shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
 {
-    loop {
-        if *stop.borrow() {
-            return;
+    let settings = match settings {
+        Ok(settings) if settings.network_mode.is_online() => settings,
+        Ok(_) => return ADVISORY_IDLE_RECHECK_INTERVAL,
+        Err(error) => {
+            publish(None, Err(error));
+            return ADVISORY_SYNC_CHECK_INTERVAL;
         }
-        let result = tokio::select! {
-            result = sync() => result,
-            changed = stop.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-                return;
-            }
-        };
-        if *stop.borrow() {
-            return;
+    };
+    let mut wait = ADVISORY_IDLE_RECHECK_INTERVAL;
+    for ecosystem in smallest_bundle_first(&settings.enabled_ecosystems) {
+        let result = async {
+            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?
+                .announcing_first_request(Arc::clone(announce));
+            let request = SyncAdvisoryCorpusRequest {
+                ecosystems: vec![ecosystem],
+                budget_bytes: settings.corpus_budget_bytes,
+                force: false,
+            };
+            let cadence = settings.sync_cadence_hours;
+            sync.sync_if_due(directory.to_path_buf(), request, cadence, &transport).await
         }
-        let wait = if matches!(result, Ok(None)) {
-            ADVISORY_IDLE_RECHECK_INTERVAL
-        } else {
-            ADVISORY_SYNC_CHECK_INTERVAL
-        };
-        publish(result);
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    return;
-                }
-            }
+        .await;
+        if !matches!(result, Ok(None)) {
+            wait = ADVISORY_SYNC_CHECK_INTERVAL;
         }
+        publish(Some(ecosystem), result);
     }
+    wait
 }
 
 pub async fn run_corpus_refresh<L, LF, P>(
-    stop: tokio::sync::watch::Receiver<bool>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
     sync: &AdvisoryCorpusSync,
     directory: PathBuf,
     load_settings: L,
     announce: FirstRequestAnnouncer,
-    publish: P,
+    mut publish: P,
 ) where
     L: Fn() -> LF,
     LF: Future<Output = shared_errors::Result<DependencyInsightSettings>>,
-    P: FnMut(shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
+    P: FnMut(Option<Ecosystem>, shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
 {
-    run_scheduler_with(
-        stop,
-        || {
-            let directory = directory.clone();
-            let announce = Arc::clone(&announce);
-            let settings = load_settings();
-            async move {
-                let settings = settings.await?;
-                if !settings.network_mode.is_online() {
-                    return Ok(None);
-                }
-                let request = SyncAdvisoryCorpusRequest {
-                    ecosystems: settings.enabled_ecosystems.clone(),
-                    budget_bytes: settings.corpus_budget_bytes,
-                    force: false,
-                };
-                let transport = providers::advisory::ReqwestAdvisoryTransport::new()?
-                    .announcing_first_request(announce);
-                sync.sync_if_due(directory, request, settings.sync_cadence_hours, &transport).await
-            }
-        },
-        publish,
-    )
-    .await;
+    while !*stop.borrow() {
+        let refresh = async {
+            let settings = load_settings().await;
+            refresh_due_ecosystems(sync, &directory, settings, &announce, &mut publish).await
+        };
+        let wait = tokio::select! {
+            wait = refresh => wait,
+            _ = stop.changed() => return,
+        };
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            _ = stop.changed() => return,
+        }
+    }
 }
 
 const INSTALL_WORKER: &str = "advisory installation worker failed";
@@ -311,7 +308,7 @@ impl AdvisoryCorpusSync {
             ..DependencyInsightSettings::default()
         }
         .validated()?;
-        let ecosystems = request.ecosystems.clone();
+        let ecosystems = smallest_bundle_first(&request.ecosystems);
         let budget = request.budget_bytes;
         let mut failures = Vec::new();
         let mut imported = Vec::new();

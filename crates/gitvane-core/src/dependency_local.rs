@@ -10,6 +10,7 @@ use dependency_insights::policy::{
     update_kind,
 };
 use dependency_insights::revision;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
@@ -35,9 +36,10 @@ const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
-const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
+const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest or --resolved";
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 pub const ONLINE_BATCH_ROWS: usize = 50;
+const RELEASE_LOOKUP_CONCURRENCY: usize = 8;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
@@ -164,23 +166,37 @@ pub fn filter_rows(
     Ok(())
 }
 
-pub fn resolve_origin_identity(
-    head: Vec<DependencyInsight>,
+pub fn resolve_identity(
+    direct: Vec<DependencyInsight>,
+    nodes: Vec<DependencyNode>,
     name: &str,
     manifest: Option<&str>,
+    version: Option<&str>,
 ) -> Result<DependencyIdentity> {
-    let mut matches: Vec<DependencyIdentity> = Vec::new();
-    for identity in head.into_iter().map(|row| row.identity) {
-        let wanted =
-            identity.name == name && manifest.is_none_or(|path| path == identity.manifest_path);
-        if wanted && !matches.contains(&identity) {
-            matches.push(identity);
-        }
+    let wanted = |identity: &DependencyIdentity, resolved: Option<&str>| {
+        identity.name == name
+            && manifest.is_none_or(|path| path == identity.manifest_path)
+            && (version.is_none() || version == resolved)
+    };
+    let mut matches: Vec<DependencyIdentity> = direct
+        .into_iter()
+        .filter(|row| {
+            wanted(&row.identity, row.resolved.as_ref().map(|found| found.version.as_str()))
+        })
+        .map(|row| row.identity)
+        .collect();
+    if matches.is_empty() {
+        matches = nodes
+            .into_iter()
+            .filter(|node| wanted(&node.identity, Some(node.resolved_version.as_str())))
+            .map(|node| node.identity)
+            .collect();
     }
-    if matches.len() > 1 {
+    let identity = matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))?;
+    if matches.iter().any(|other| *other != identity) {
         return Err(invalid(DEPENDENCY_AMBIGUOUS));
     }
-    matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))
+    Ok(identity)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -613,7 +629,9 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
             lockfile_path,
         });
         row.resolution_state = ResolutionState::Resolved;
-        row.unsupported_reason = None;
+        row.unsupported_reason = (row.identity.ecosystem == Ecosystem::Npm
+            && row.identity.source == PackageSource::Unsupported)
+            .then_some(DependencyUnsupportedReason::RegistryNotDeclared);
         row.status = DependencyInsightStatus::Unknown;
     }
     Ok(row)
@@ -1077,6 +1095,30 @@ pub enum ReleaseLookup<'a> {
     Network(&'a dyn providers::release::ReleaseTransport),
 }
 
+type ReleaseKey<'a> = [&'a str; 4];
+
+fn release_key<'a>(row: &'a DependencyInsight, resolved: &'a ResolvedVersion) -> ReleaseKey<'a> {
+    [row.identity.ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version]
+}
+
+async fn settle_release<'a>(
+    settings: DependencyInsightSettings,
+    key: ReleaseKey<'a>,
+    row: &'a DependencyInsight,
+    transport: &'a dyn providers::release::ReleaseTransport,
+) -> (ReleaseKey<'a>, Result<ReleaseAvailability>) {
+    let [_, _, constraint, installed] = key;
+    let looked_up = providers::release::lookup_release(
+        &settings,
+        &row.identity,
+        constraint,
+        Some(installed),
+        transport,
+    )
+    .await;
+    (key, looked_up)
+}
+
 pub async fn fetch_release_rows<F, Fut, C, E>(
     inventory: &[DependencyInsight],
     policies: &DependencyPolicyState,
@@ -1131,51 +1173,66 @@ where
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
-    let mut failed_lookups = BTreeMap::new();
-    for (row, resolved) in candidates {
+    let mut settled: BTreeMap<ReleaseKey<'_>, Result<ReleaseAvailability>> = BTreeMap::new();
+    let mut missing: BTreeMap<ReleaseKey<'_>, &DependencyInsight> = BTreeMap::new();
+    for &(row, resolved) in &candidates {
         checkpoint()?;
-        let ecosystem = row.identity.ecosystem;
-        let parts = [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
+        let key = release_key(row, resolved);
+        if settled.contains_key(&key) || missing.contains_key(&key) {
+            continue;
+        }
         let cached =
-            store::get_registry_release_cache(cache, &parts, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
-        let availability = match (cached, network) {
-            (Some(availability), _) => availability,
-            (None, None) => {
-                fetch.unchecked += 1;
-                fetch.uncached.push(row.clone());
-                continue;
+            store::get_registry_release_cache(cache, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
+        match cached {
+            Some(availability) => {
+                settled.insert(key, Ok(availability));
             }
-            (None, Some(transport)) => {
+            None => {
+                missing.insert(key, row);
+            }
+        }
+    }
+    if let Some(transport) = network {
+        let mut queued = missing.into_iter();
+        let mut running = FuturesUnordered::new();
+        loop {
+            while running.len() < RELEASE_LOOKUP_CONCURRENCY {
+                let Some((key, row)) = queued.next() else {
+                    break;
+                };
+                checkpoint()?;
                 let current = load_settings().await?;
                 current.validated()?;
                 if !online_scan_available(&current) {
                     return Ok(ReleaseFetch::Offline);
                 }
-                if !current.enabled_ecosystems.contains(&ecosystem) {
-                    continue;
+                if current.enabled_ecosystems.contains(&row.identity.ecosystem) {
+                    running.push(settle_release(current, key, row, transport));
                 }
-                if let Some(error) = failed_lookups.get(&parts) {
-                    fetch.record_failure(ecosystem, error);
-                    continue;
+            }
+            let Some((key, looked_up)) = running.next().await else {
+                break;
+            };
+            if let Ok(availability) = &looked_up {
+                store::put_registry_release_cache(cache, &key, now, availability)?;
+            }
+            settled.insert(key, looked_up);
+        }
+    }
+    for (row, resolved) in candidates {
+        let ecosystem = row.identity.ecosystem;
+        let availability = match settled.get(&release_key(row, resolved)) {
+            Some(Ok(availability)) => availability.clone(),
+            Some(Err(error)) => {
+                fetch.record_failure(ecosystem, error);
+                continue;
+            }
+            None => {
+                if network.is_none() {
+                    fetch.unchecked += 1;
+                    fetch.uncached.push(row.clone());
                 }
-                let looked_up = providers::release::lookup_release(
-                    &current,
-                    &row.identity,
-                    &row.declared.raw,
-                    Some(&resolved.version),
-                    transport,
-                )
-                .await;
-                let availability = match looked_up {
-                    Ok(availability) => availability,
-                    Err(error) => {
-                        fetch.record_failure(ecosystem, &error);
-                        failed_lookups.insert(parts, error);
-                        continue;
-                    }
-                };
-                store::put_registry_release_cache(cache, &parts, now, &availability)?;
-                availability
+                continue;
             }
         };
         let update = match release_update(&availability, &resolved.version) {

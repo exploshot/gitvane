@@ -221,7 +221,7 @@ pub const DEPENDENCY_COLUMN_MANIFEST: &str = "Manifest";
 pub const DEPENDENCY_COLUMN_CURRENT: &str = "Current";
 pub const DEPENDENCY_COLUMN_WANTED: &str = "Wanted";
 pub const DEPENDENCY_COLUMN_LATEST: &str = "Latest";
-pub const DEPENDENCY_COLUMN_AGE: &str = "Age";
+pub const DEPENDENCY_COLUMN_AGE: &str = "Age of latest";
 pub const DEPENDENCY_COLUMN_UPDATE: &str = "Update";
 pub const DEPENDENCY_COLUMN_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_COLUMN_STATUS: &str = "Status";
@@ -262,6 +262,7 @@ pub fn dependency_age(days: i64) -> String {
     }
 }
 
+pub const DEPENDENCY_LABEL_CLEAR: &str = "No advisories";
 pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Unknown";
 pub const DEPENDENCY_LABEL_UNSUPPORTED: &str = "Unsupported";
 pub const DEPENDENCY_LABEL_STALE: &str = "Stale";
@@ -342,6 +343,7 @@ pub const DEPENDENCY_DECLARED_TITLE: &str = "Declared in";
 pub const DEPENDENCY_TREE_TITLE: &str = "Dependency tree";
 pub const DEPENDENCY_TREE_TRUNCATED: &str = "The tree was cut at its size limit";
 pub const DEPENDENCY_USAGES_TITLE: &str = "Used in";
+pub const DEPENDENCY_USAGES_NONE: &str = "No import or path reference found";
 pub const DEPENDENCY_USAGES_TRUNCATED: &str = "The scan was cut at its limit";
 pub const DEPENDENCY_USAGE_IMPORTS: &str = "Imports and re-exports";
 pub const DEPENDENCY_USAGE_PATHS: &str = "Path references";
@@ -358,6 +360,10 @@ pub const DEPENDENCY_LOCKFILE_RESOLUTION: &str =
 
 pub fn dependency_declared_line(path: &str, line: u32) -> String {
     format!("{path}:{line}")
+}
+
+pub fn dependency_usages_heading(count: usize) -> String {
+    format!("{DEPENDENCY_USAGES_TITLE} {count}")
 }
 
 pub fn dependency_usage_more(count: usize) -> String {

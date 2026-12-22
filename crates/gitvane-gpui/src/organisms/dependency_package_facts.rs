@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use super::dependency_explore::dependency_explore_sections;
+use super::dependency_explore::{dependency_explore_sections, dependency_fix_section};
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
     ActionHandler, ChipSize, caps_title, meta_text, mono_text, muted_text, outline_chip, ring_dot,
@@ -113,10 +113,15 @@ fn advisory_card(card: &AdvisoryCardView) -> AnyElement {
                 .children(severity_badge(card.band, None))
                 .child(mono_text(SharedString::from(card.id.clone()), palette.text)),
         )
-        .child(muted_text(SharedString::from(copy::dependency_advisory_meta(
-            &card.summary,
-            &card.fixed_in,
-        ))))
+        .children(
+            (!card.summary.is_empty())
+                .then(|| muted_text(SharedString::from(card.summary.clone()))),
+        )
+        .children((!card.fixed_in.is_empty()).then(|| {
+            layout::inline(layout::COMPACT)
+                .child(muted_text(copy::DEPENDENCY_ADVISORY_FIXED_IN))
+                .child(mono_text(SharedString::from(card.fixed_in.join(", ")), palette.success))
+        }))
         .into_any_element()
 }
 
@@ -148,7 +153,6 @@ pub fn dependency_package_facts(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     v_flex()
-        .children(dependency_explore_sections(&facts.explore, on_action))
         .children(listed_section(
             copy::DEPENDENCY_VERSIONS_TITLE,
             facts.versions.iter().map(version_row).collect(),
@@ -161,6 +165,7 @@ pub fn dependency_package_facts(
             &copy::dependency_advisories_heading(facts.advisories.len()),
             facts.advisories.iter().map(advisory_card).collect(),
         ))
+        .children(dependency_fix_section(&facts.explore.fix, on_action))
         .children(listed_section(
             copy::DEPENDENCY_CHANGELOG_TITLE,
             facts.changelog.iter().map(changelog_line).collect(),
@@ -169,6 +174,7 @@ pub fn dependency_package_facts(
             copy::DEPENDENCY_WHY_TITLE,
             facts.why.iter().map(|entry| line(entry)).chain(origin).collect(),
         ))
+        .children(dependency_explore_sections(&facts.explore, on_action))
         .child(
             section(
                 copy::DEPENDENCY_POLICY_CARDS_TITLE,

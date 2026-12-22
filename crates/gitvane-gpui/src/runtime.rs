@@ -1075,7 +1075,10 @@ pub struct RepositoryRuntime {
 
 pub enum CorpusRefreshEvent {
     Syncing,
-    Settled(Result<Option<AdvisoryCorpusSyncOutcome>>),
+    Settled {
+        ecosystem: Option<shared_types::Ecosystem>,
+        result: Result<Option<AdvisoryCorpusSyncOutcome>>,
+    },
 }
 
 async fn summary_context(
@@ -4224,8 +4227,8 @@ impl RepositoryRuntime {
                 source.directory.clone(),
                 load_settings,
                 announcer,
-                move |result| {
-                    if publisher.send(CorpusRefreshEvent::Settled(result)).is_err() {
+                move |ecosystem, result| {
+                    if publisher.send(CorpusRefreshEvent::Settled { ecosystem, result }).is_err() {
                         tracing::warn!("{CORPUS_EVENTS_CLOSED}");
                     }
                 },

@@ -261,14 +261,7 @@ pub fn dependency_changelog_security(version: &str, id: &str, severity: Option<&
     }
 }
 
-pub fn dependency_advisory_meta(summary: &str, fixed: &[String]) -> String {
-    let fixed = (!fixed.is_empty()).then(|| format!("fixed in {}", fixed.join(", ")));
-    [Some(summary.to_owned()).filter(|summary| !summary.is_empty()), fixed]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ")
-}
+pub const DEPENDENCY_ADVISORY_FIXED_IN: &str = "fixed in";
 
 pub fn dependency_changelog_update(current: &str, latest: &str, kind: &str) -> String {
     format!("{current} \u{2192} {latest} \u{b7} {kind} update")

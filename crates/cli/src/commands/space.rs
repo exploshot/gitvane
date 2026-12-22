@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, SpaceService};
+use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceService};
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use shared_errors::{Error, RelaySpaceError};
 use team_docs::{AdmissionCode, DeviceId, RecoveryKey, Seat, SpaceId, Zeroizing, refuse};
@@ -111,7 +111,7 @@ pub enum SpaceCommand {
         #[arg(long, value_parser = crate::parse_text, help = LABEL_HELP)]
         label: String,
     },
-    #[command(about = "Share the reviews of this repository with a space")]
+    #[command(about = "Share the reviews and programmes of this repository with a space")]
     Link {
         #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
         space: SpaceId,
@@ -120,7 +120,7 @@ pub enum SpaceCommand {
         #[arg(long, help = YES_HELP)]
         yes: bool,
     },
-    #[command(about = "Stop sharing the reviews of this repository with its space")]
+    #[command(about = "Stop sharing the reviews and programmes of this repository with its space")]
     Unlink {
         #[arg(long, help = "Also allow publishing the reviews through Git again")]
         allow_git: bool,
@@ -374,7 +374,7 @@ async fn link(
     moves_from: Option<SpaceId>,
     yes: bool,
 ) -> Result<Output, Failure> {
-    confirm(view::LINK_CONSEQUENCE, yes)?;
+    confirm(&format!("{LINK_CONSEQUENCE}\n"), yes)?;
     let attempt = |confirmed| async move {
         service.link(space, path.to_owned(), confirmed, moves_from).await.map_err(|error| {
             let earlier = match &error {

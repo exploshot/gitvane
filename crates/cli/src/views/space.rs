@@ -2,7 +2,7 @@ use gitvane_core::space_service::{SpaceDeletion, SpaceSummary};
 use providers::relay_spaces::{RelayRole, RelaySpace};
 use shared_errors::Result;
 use shared_types::{SpaceRole, SpaceStatus};
-use team_docs::{DeviceId, RecordChange, Seat, SpaceId};
+use team_docs::{DeviceId, PROGRAMME_FACTS_INTERVAL_MS, RecordChange, Seat, SpaceId};
 use workspace_runtime::live_spaces::SpaceReport;
 use workspace_runtime::space_admin::{AccessCut, AdminOutcome};
 use workspace_runtime::space_link::LinkOutcome;
@@ -19,9 +19,8 @@ pub const RECOVERY_CODE_SET: &str =
 pub const REPLACE_QUESTION: &str = "This device already has this space. Joining again replaces \
     the device list it trusts now. Continue only if a member told you over another channel that \
     the space needs it.\n";
-pub const LINK_CONSEQUENCE: &str = "All branch reviews and local pull request reviews of this \
-    repository will be shared with every member of the space.\n";
 const TITLE: &str = "Spaces";
+const MILLIS_PER_MINUTE: i64 = 60 * 1000;
 const NO_SPACES: &str = "Spaces\nThis device has no space.\n";
 const NO_ACCOUNT_SPACES: &str = "Spaces\nThe account has no space.\n";
 const HEADERS: [&str; 4] = ["SPACE", "ROLE", "REPOSITORIES", "PENDING"];
@@ -264,7 +263,7 @@ fn held(documents: &[String]) -> String {
     if documents.is_empty() {
         return String::new();
     }
-    format!("{} reviews wait for missing data and were not published\n", documents.len())
+    format!("{} documents could not be published yet\n", documents.len())
 }
 
 pub fn clones_question(outcome: &LinkOutcome) -> String {
@@ -291,7 +290,9 @@ pub fn linked_elsewhere(space: &str) -> String {
 }
 
 pub fn linked(documents: usize) -> String {
-    format!("Linked the repository; {documents} existing reviews will be shared\n")
+    format!(
+        "Linked the repository; {documents} existing reviews and its programmes will be shared\n"
+    )
 }
 
 pub fn unlinked(unlinked: bool, git_allowed: bool) -> String {
@@ -306,6 +307,16 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
     let pulled = &outcome.pulled;
     let mut text = format!("Published {}, received {}\n", outcome.published, pulled.merged);
     text.push_str(&held(&outcome.held));
+    for error in &outcome.unread {
+        text.push_str(&format!("A programme could not be sent completely: {}\n", sanitize(error)));
+    }
+    if outcome.facts_wait {
+        text.push_str(&format!(
+            "New pull request states of your programmes are not sent yet; they go out at most \
+            every {} minutes\n",
+            PROGRAMME_FACTS_INTERVAL_MS / MILLIS_PER_MINUTE
+        ));
+    }
     if pulled.rewound {
         text.push_str("The relay lost entries; they were sent again\n");
     }
@@ -328,6 +339,13 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
     text.push_str(&dropped_cuts(dropped));
     for change in &notices.changes {
         text.push_str(&change_text(change)?);
+    }
+    if notices.share_programmes {
+        text.push_str(&format!(
+            "Programmes of a linked repository are not shared yet. To share them run gv space \
+            link {} in that repository; it lists what is shared\n",
+            space.to_hex()
+        ));
     }
     if notices.replace_recovery_code {
         let command = recovery_command(&space.to_hex());

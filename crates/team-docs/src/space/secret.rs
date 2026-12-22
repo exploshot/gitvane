@@ -87,7 +87,7 @@ impl SpaceIdentity {
         &self.kem_public
     }
 
-    pub(crate) fn signing(&self) -> &DeviceKey {
+    pub fn signing(&self) -> &DeviceKey {
         &self.signing
     }
 

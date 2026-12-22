@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
 use shared_types::SpaceStatus;
 use store::{ProfileChanges, SpaceHash, SpaceKey, SqlStore};
-use team_docs::{KeyVault, SpaceId, SpaceIdentity};
+use team_docs::{KeyVault, PROGRAMME_FACTS_INTERVAL_MS, SpaceId, SpaceIdentity};
 use tokio::sync::broadcast;
 use tokio::time::{Instant, sleep_until};
 
@@ -15,11 +15,13 @@ use crate::blocking::run_blocking;
 use crate::gitvane_account::{WATCH_RETRY_CAP, WATCH_SLOW_RETRY};
 use crate::space_admin::{AccessCut, Notices, SpaceAccount, error_text, notices, resume};
 use crate::space_log::SpaceLog;
+use crate::space_programmes::programme_digest;
 use crate::space_replica::SpaceReplica;
 use crate::space_sync::{PublishOutcome, publish, pull};
 use crate::team_identity::local_device;
 
 pub const SPACE_COLLECT_DELAY: Duration = Duration::from_secs(2);
+const FACTS_DELAY: Duration = Duration::from_millis(PROGRAMME_FACTS_INTERVAL_MS as u64);
 const NOTICE_CAPACITY: usize = 64;
 const OPERATION: &str = "live_spaces";
 const SYNCED: &str = "synced";
@@ -186,6 +188,7 @@ struct Track {
     adoption: u64,
     contents: Option<SpaceHash>,
     due: Option<Instant>,
+    facts_due: Option<Instant>,
     full_until: Option<Instant>,
     stopped: bool,
     reported: Option<&'static str>,
@@ -197,10 +200,15 @@ impl Track {
             adoption,
             contents: None,
             due: None,
+            facts_due: None,
             full_until: None,
             stopped: false,
             reported: None,
         }
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        self.due.into_iter().chain(self.facts_due).min()
     }
 
     fn retry_pending(&self) -> bool {
@@ -247,7 +255,7 @@ impl<'a> SpaceSchedule<'a> {
 
     pub(crate) async fn ready(&mut self) {
         loop {
-            let due = self.tracks.values().filter_map(|track| track.due);
+            let due = self.tracks.values().filter_map(Track::next_due);
             let next = self.scan_at.into_iter().chain(due).min();
             let wait = async move {
                 match next {
@@ -289,7 +297,13 @@ impl<'a> SpaceSchedule<'a> {
 
     async fn scan(&mut self) -> Result<()> {
         let store = Arc::clone(&self.live.store);
-        let observed = run_blocking(OPERATION, move || observe(&store)).await?;
+        let mut observed = run_blocking(OPERATION, move || observe(&store)).await?;
+        for Observed { space, contents, .. } in &mut observed {
+            let programmes =
+                programme_digest(&self.live.store, SpaceId::from_bytes(*space)).await?;
+            *contents =
+                Sha256::new().chain_update(*contents).chain_update(programmes).finalize().into();
+        }
         let everything = std::mem::take(&mut self.everything);
         let now = Instant::now();
         let mut held = std::mem::take(&mut self.tracks);
@@ -313,9 +327,9 @@ impl<'a> SpaceSchedule<'a> {
         let (space, track) = self
             .tracks
             .iter_mut()
-            .filter(|(_, track)| track.due.is_some_and(|due| due <= now))
-            .min_by_key(|(_, track)| track.due)?;
-        track.due = None;
+            .filter(|(_, track)| track.next_due().is_some_and(|due| due <= now))
+            .min_by_key(|(_, track)| track.next_due())?;
+        (track.due, track.facts_due) = (None, None);
         Some(*space)
     }
 
@@ -361,6 +375,9 @@ impl<'a> SpaceSchedule<'a> {
                 } else {
                     track.full_until = None;
                     track.reported = None;
+                }
+                if report.outcome.facts_wait {
+                    track.facts_due = Some(Instant::now() + FACTS_DELAY);
                 }
                 if report.access_pending.is_some() {
                     track.due = Some(Instant::now() + WATCH_RETRY_CAP);

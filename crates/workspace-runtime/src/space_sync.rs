@@ -6,7 +6,9 @@ use shared_types::QuotaClaim;
 use store::SpaceHash;
 use team_docs::{SpaceId, refuse};
 
+use crate::multiplan::now_ms;
 use crate::space_log::SpaceLog;
+use crate::space_programmes::{local_programmes, state_programmes};
 use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
 
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
@@ -19,6 +21,8 @@ pub struct PublishOutcome {
     pub pulled: PullOutcome,
     pub published: usize,
     pub held: Vec<String>,
+    pub facts_wait: bool,
+    pub unread: BTreeSet<String>,
 }
 
 fn malformed() -> Error {
@@ -44,6 +48,14 @@ pub(crate) async fn send(
     let space = replica.space();
     drain(replica, log).await?;
     let mut outcome = PublishOutcome::default();
+    if !exports_only {
+        let store = replica.store()?;
+        let programmes = local_programmes(&store, space, now_ms()?).await?;
+        let stated = replica.run(move |open| state_programmes(open, programmes)).await?;
+        outcome.held = stated.held;
+        outcome.facts_wait = stated.facts_wait;
+        outcome.unread = stated.unread;
+    }
     for document in replica.run(|open| open.owned_documents()).await? {
         let name = document.name();
         match replica.run(move |open| open.outgoing(&document, exports_only)).await? {

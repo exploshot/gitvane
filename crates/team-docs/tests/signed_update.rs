@@ -2,12 +2,13 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use team_docs::{DeviceKey, KeyVault, MultiplanDocument, SignedUpdate};
+use team_docs::{
+    DeviceKey, KeyVault, MultiplanDocument, ProgrammeOutline, ProgrammeStatement, SignedUpdate,
+};
 
 const DOCUMENT: &str = "multiplan-signed";
 const SCOPE: &str = "repository";
 const PEER: u64 = 1;
-const PLAN: &str = "plan";
 const TITLE: &str = "Rollout";
 
 #[derive(Default)]
@@ -29,8 +30,15 @@ fn key() -> Result<DeviceKey> {
 }
 
 fn snapshot() -> Result<Vec<u8>> {
-    let document = MultiplanDocument::new(PEER)?;
-    document.set_title(PLAN, TITLE)?;
+    let document = MultiplanDocument::named(DOCUMENT, PEER)?;
+    let statement = ProgrammeStatement {
+        outline: ProgrammeOutline { title: TITLE.to_owned(), goal: None },
+        groups: Vec::new(),
+        plans: Vec::new(),
+        dependencies: Vec::new(),
+        facts: Vec::new(),
+    };
+    document.state(&key()?, Some(&statement))?;
     document.snapshot()
 }
 

@@ -39,6 +39,8 @@ pub(crate) struct Next {
     pub(crate) held: Held,
     pub(crate) outcome: Option<(SpaceId, String, AdminOutcome)>,
     pub(crate) failure: Option<Error>,
+    pub(crate) code_failure: Option<(SpaceId, &'static str, String)>,
+    pub(crate) left: Option<SpaceId>,
     pub(crate) link: Option<String>,
 }
 
@@ -75,7 +77,10 @@ pub(crate) async fn advance(
             let space = SpaceId::from_hex(&service.create(&text).await?.space_id)?;
             match new_recovery_code(&service, space).await {
                 Ok(step) => Next::show(step, Held::Nothing),
-                failed => Next::end(failed),
+                Err(error) => Next {
+                    code_failure: Some((space, copy::SPACE_WITHOUT_CODE, error.to_string())),
+                    ..Next::default()
+                },
             }
         }
         (SpaceStep::JoinName, _) => {
@@ -111,8 +116,12 @@ pub(crate) async fn advance(
                 failed => Next::end(failed),
             }
         }
-        (SpaceStep::RecoveryCode { forced: true, .. }, Held::Replacement(recovered)) => {
-            Next::end(service.replace_recovery(recovered).await)
+        (SpaceStep::RecoveryCode { space, forced: true, .. }, Held::Replacement(recovered)) => {
+            let failure = service.replace_recovery(recovered).await.err();
+            let code_failure = failure.map(|error| {
+                (space, copy::SPACE_RECOVERY_PENDING, copy::space_code_unsure(&error))
+            });
+            Next { code_failure, ..Next::default() }
         }
         (SpaceStep::RecoveryCode { space, code, forced: false }, _) => {
             let key = RecoveryKey::from_code(&code)?;
@@ -127,7 +136,7 @@ pub(crate) async fn advance(
         }
         (SpaceStep::Delete { space, .. }, _) => {
             service.delete(space).await?;
-            Next::default()
+            Next { left: Some(space), ..Next::default() }
         }
         (SpaceStep::Link { path, spaces, moves_from, clones }, _) => {
             let space = *chosen(&spaces, choice)?;

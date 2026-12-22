@@ -111,6 +111,7 @@ pub mod signing_rows;
 pub mod space_admin;
 pub mod space_link;
 pub mod space_log;
+pub mod space_programmes;
 pub mod space_replica;
 pub mod space_sync;
 pub mod stack_mutation;

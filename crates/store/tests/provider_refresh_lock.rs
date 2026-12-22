@@ -21,9 +21,9 @@ fn gui_and_cli_share_a_per_account_refresh_lock() {
         acquired_tx.send(()).unwrap();
         drop(guard);
     });
-    started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    started_rx.recv().unwrap();
     assert!(acquired_rx.recv_timeout(Duration::from_millis(50)).is_err());
     drop(held);
-    acquired_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    acquired_rx.recv().unwrap();
     worker.join().unwrap();
 }

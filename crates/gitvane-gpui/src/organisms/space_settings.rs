@@ -64,7 +64,7 @@ fn device_row(
             let step = SpaceStep::Remove {
                 space: space.space,
                 removal,
-                label: entry.label.clone(),
+                label: copy::space_device(&entry.label, *device),
                 own: yours,
             };
             control(label, &entry.device_id, true, on_action, SpaceAction::Open(step))
@@ -203,11 +203,16 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
     let link = SpaceStep::Link { path: path.to_owned(), spaces, moves_from: None, clones: vec![] };
     let link = step(copy::SPACE_LINK, linkable, link);
     let (title, line, controls) = match model.links.get(path)? {
-        RepositoryLink::Linked(space) => (
-            copy::space_name(*space),
-            copy::SPACE_LINKED_LINE,
-            vec![step(copy::SPACE_UNLINK, true, unlink(false))],
-        ),
+        RepositoryLink::Linked { space, programmes } => {
+            let unlink = step(copy::SPACE_UNLINK, true, unlink(false));
+            let (line, label) = match programmes {
+                true => (copy::SPACE_LINKED_LINE, copy::SPACE_WITHDRAW_PROGRAMMES),
+                false => (copy::SPACE_LINKED_REVIEWS_LINE, copy::SPACE_SHARE_PROGRAMMES),
+            };
+            let share = SpaceAction::ShareProgrammes(*space, !programmes);
+            let share = control(label, path, true, on_action, share);
+            (copy::space_name(*space), line, vec![share, unlink])
+        }
         RepositoryLink::Unlinked => (
             copy::SPACE_LINK_GROUP.to_owned(),
             copy::SPACE_UNLINKED,

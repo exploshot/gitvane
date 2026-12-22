@@ -71,6 +71,7 @@ pub struct AdminOutcome {
 pub struct Notices {
     pub changes: Vec<RecordChange>,
     pub replace_recovery_code: bool,
+    pub share_programmes: bool,
 }
 
 type Cut = (StoredSpaceChange, Option<AccessCut>);
@@ -297,7 +298,11 @@ pub async fn notices(replica: &mut SpaceReplica) -> Result<Notices> {
         .run(|open| {
             let seen = RecordId::from_bytes(stored(open)?.seen);
             let changes = open.keys.changes_since(seen);
-            Ok(Notices { changes, replace_recovery_code: open.keys.recovery_spent() })
+            Ok(Notices {
+                changes,
+                replace_recovery_code: open.keys.recovery_spent(),
+                share_programmes: store::programmes_undecided(&open.store, open.space.as_bytes())?,
+            })
         })
         .await
 }

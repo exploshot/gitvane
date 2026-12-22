@@ -27,6 +27,11 @@ const OPERATION: &str = "space_service";
 pub const GIT_PUBLISHING_CONSEQUENCE: &str = "Reviews of this repository can then be published \
     through Git again, including content that came from the space.";
 
+pub const LINK_CONSEQUENCE: &str = "All branch reviews and local pull request reviews of this \
+    repository, also the existing ones, will be shared with every member of the space. So will the \
+    programmes that contain its pull requests: title, goal, groups, pull request titles and links, \
+    steps, dependencies and pull request state.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceSummary {
@@ -47,7 +52,7 @@ pub enum SpaceDeletion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryLink {
     NotLinked,
-    Linked(SpaceId),
+    Linked { space: SpaceId, programmes: bool },
     Unlinked,
 }
 
@@ -253,12 +258,31 @@ impl SpaceService {
         self.stored(move |store| {
             let repository = trust_scope_at(&path)?;
             if let Some(link) = store::get_space_link(store, &repository)? {
-                return Ok(RepositoryLink::Linked(SpaceId::from_bytes(link.space)));
+                let shared = store::list_programme_links(store)?;
+                return Ok(RepositoryLink::Linked {
+                    space: SpaceId::from_bytes(link.space),
+                    programmes: shared.iter().any(|(linked, _)| *linked == repository),
+                });
             }
             Ok(match store::git_publishing_refusal(store, &repository)? {
                 Some(_) => RepositoryLink::Unlinked,
                 None => RepositoryLink::NotLinked,
             })
+        })
+        .await
+    }
+
+    pub async fn share_programmes(&self, space: SpaceId, shared: bool) -> Result<()> {
+        self.stored(move |store| store::share_space_programmes(store, space.as_bytes(), shared))
+            .await
+    }
+
+    pub async fn dismiss_programme_question(&self, space: SpaceId) -> Result<()> {
+        self.stored(move |store| {
+            if store::programmes_undecided(store, space.as_bytes())? {
+                store::share_space_programmes(store, space.as_bytes(), false)?;
+            }
+            Ok(())
         })
         .await
     }

@@ -1,4 +1,5 @@
-use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, SpaceDeletion};
+use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceDeletion};
+use shared_errors::Error;
 use shared_types::SpaceRole;
 use team_docs::{DeviceId, RecordChange, SpaceId};
 use workspace_runtime::space_admin::{AccessCut, AdminOutcome, Removal};
@@ -7,8 +8,8 @@ use workspace_runtime::space_replica::PullOutcome;
 use super::{CANCEL, DETAIL_SEPARATOR};
 use crate::model::{SpaceState, SpaceStep};
 
-pub const SPACE_PAGE_DESCRIPTION: &str = "Share reviews with your team, end-to-end encrypted. \
-    The relay stores only encrypted data and cannot read it.";
+pub const SPACE_PAGE_DESCRIPTION: &str = "Share reviews and programmes with your team, \
+    end-to-end encrypted. The relay stores only encrypted data and cannot read it.";
 pub const SPACE_GROUP_DEVICE: &str = "This device";
 pub const SPACE_GROUP_SPACES: &str = "Spaces";
 pub const SPACE_GROUP_ELSEWHERE: &str = "Spaces of your account that this device cannot open";
@@ -35,16 +36,26 @@ pub const SPACE_LINK_GROUP: &str = "Team space";
 pub const SPACE_LINK: &str = "Link to a space";
 pub const SPACE_UNLINK: &str = "Unlink";
 pub const SPACE_ALLOW_GIT: &str = "Publish through Git again";
-pub const SPACE_NOT_LINKED: &str = "Reviews of this repository stay on this device.";
+pub const SPACE_NOT_LINKED: &str = "Reviews and programmes of this repository stay on this device.";
 pub const SPACE_LINK_NEEDS_SPACE: &str =
     "Create or join a space in Settings, Team space, to share the reviews of this repository.";
 pub const SPACE_UNLINKED: &str =
     "This repository was unlinked. Reviews that were shared stay out of Git until you allow it.";
-pub const SPACE_LINKED_LINE: &str =
-    "All branch reviews and local pull request reviews are shared with every member.";
+pub const SPACE_SHARE_PROGRAMMES: &str = "Share programmes";
+pub const SPACE_WITHDRAW_PROGRAMMES: &str = "Stop sharing programmes";
+pub const SPACE_LINKED_LINE: &str = "All branch reviews, local pull request reviews and programmes \
+    (title, goal, groups, steps, pull request state) are shared with every member.";
+pub const SPACE_LINKED_REVIEWS_LINE: &str = "All branch reviews and local pull request reviews are \
+    shared with every member. Programmes are not shared.";
+pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
+pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
+    repositories you linked: title, goal, groups, pull request titles and links, steps, \
+    dependencies and pull request state. Nothing of them is sent until you share them. Dismissing this message means no; you can \
+    share them later in the settings of a linked repository.";
 
 pub const SPACE_COPY_CODE: &str = "Copy code";
-pub const SPACE_YOUR_FINGERPRINT: &str = "Your fingerprint. The other side compares it.";
+pub const SPACE_YOUR_FINGERPRINT: &str =
+    "Your fingerprint: tell it to the other side over another channel (a call, in person)";
 pub const SPACE_WORKING: &str = "Working";
 pub const SPACE_CLONES_TEXT: &str = "Reviews of clones with the same history have the same names. \
     Continue only if none of these must stay out of the space:";
@@ -67,6 +78,9 @@ pub const SPACE_ACCOUNT_REFUSED: &str = "your GitVane account has no access";
 pub const SPACE_RECOVERY_PENDING: &str = "the recovery code must be replaced";
 pub const SPACE_RECOVERY_USED: &str =
     "It was used to open the space. Create a new code now; the used one may still work.";
+pub const SPACE_WITHOUT_CODE: &str = "the space was created, but it has no recovery code";
+pub const SPACE_DIALOG_OPEN: &str =
+    "Another team space dialog is open. Finish or close it, then try again.";
 pub const SPACE_DEVICE_REMOVED_STEP: &str = "It gets nothing new. Ask an admin to add it again \
     with a new device code, or leave the space in Settings. Your reviews stay on this device.";
 pub const SPACE_ACCOUNT_REFUSED_STEP: &str =
@@ -205,7 +219,7 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
                 (Removal::Device(_), false) => (SPACE_REMOVE_DEVICE, REMOVES_FOREIGN_DEVICE),
             };
             step(title, title).text(format!(
-                "\"{label}\": {consequence} What was already shared stays readable there."
+                "{label}: {consequence} What was already shared stays readable there."
             ))
         }
         SpaceStep::Delete { space, deletion } => {
@@ -219,12 +233,9 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
                 .field((format!("Type {} to confirm", space_short_id(*space)).as_str(), ""))
         }
         SpaceStep::Link { moves_from, clones, .. } => {
-            let link = step(SPACE_LINK, SPACE_LINK).text(
-                "All branch reviews and local pull request reviews of this repository, also the \
-                existing ones, will be shared with every member of the space.",
-            );
+            let link = step(SPACE_LINK, SPACE_LINK).text(LINK_CONSEQUENCE);
             if moves_from.is_some() || !clones.is_empty() {
-                link.confirm("I read this and want to share the reviews")
+                link.confirm("I read this and want to share the reviews and programmes")
             } else {
                 link
             }
@@ -303,8 +314,12 @@ pub fn space_line(space: SpaceId, line: &str) -> String {
     format!("{}: {line}", space_name(space))
 }
 
+pub fn space_code_unsure(error: &Error) -> String {
+    format!("{SPACE_RECOVERY_USED} The code you just saved may not work: {error}")
+}
+
 pub fn space_removal_open(label: &str) -> String {
-    format!("\"{label}\" was removed, but {SPACE_ATTENTION}")
+    format!("{label} was removed, but {SPACE_ATTENTION}")
 }
 
 pub fn space_outcome_lines(
@@ -332,9 +347,13 @@ pub fn space_outcome_lines(
         ));
     }
     if !outcome.held.is_empty() {
-        lines.push(format!("Reviews that could not be sent yet: {}", outcome.held.len()));
+        lines.push(format!("Documents that could not be sent yet: {}", outcome.held.len()));
     }
     lines
+}
+
+pub fn space_unread_line(error: &str) -> String {
+    format!("A programme could not be sent completely: {error}")
 }
 
 pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {

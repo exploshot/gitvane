@@ -238,7 +238,10 @@ fn filtered_checkout_refuses_staged_changes_without_overwriting_them() {
     entry.id = staged;
     index.add(&entry).unwrap();
     index.write().unwrap();
-    assert!(matches!(fixture.checkout(), Err(shared_errors::Error::CheckoutFilterFailed { .. })));
+    assert!(matches!(
+        fixture.checkout(),
+        Err(shared_errors::Error::Git { operation: "checkout_refused", .. })
+    ));
     index.read(true).unwrap();
     assert_eq!(index.get_path(Path::new("file.txt"), 0).unwrap().id, staged);
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");

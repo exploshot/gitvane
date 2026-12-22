@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_core::space_service::SpaceService;
+use gitvane_core::space_service::{RepositoryLink, SpaceService};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window,
@@ -41,6 +41,7 @@ pub struct SpacesView {
     focus: DialogFocus,
     focus_pending: bool,
     told: HashMap<SpaceId, Vec<String>>,
+    reloads: u64,
 }
 
 tracked_view!(SpacesView);
@@ -79,6 +80,7 @@ impl SpacesView {
             focus: DialogFocus::new(cx),
             focus_pending: false,
             told: HashMap::new(),
+            reloads: 0,
         }
     }
 
@@ -105,8 +107,13 @@ impl SpacesView {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.model.loading = true;
+        self.reloads += 1;
+        let reload = self.reloads;
         let loading = self.backend.overview();
-        self.spawn_tracked(copy::JOB_SPACE_LOADING, loading, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SPACE_LOADING, loading, cx, move |view, outcome, cx| {
+            if view.reloads != reload {
+                return;
+            }
             view.model.loading = false;
             match outcome {
                 Ok(overview) => {
@@ -151,11 +158,22 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) {
         let view = cx.weak_entity();
-        let action = ToastAction::new(label, move |_, cx| {
+        let declined = match action {
+            SpaceAction::ShareProgrammes(space, true) => {
+                Some(SpaceAction::DismissProgrammes(space))
+            }
+            _ => None,
+        };
+        let act = move |action: &SpaceAction, cx: &mut App| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.act(action.clone(), cx));
             }
-        });
+        };
+        let answer = act.clone();
+        let mut action = ToastAction::new(label, move |_, cx| act(&action, cx));
+        if let Some(declined) = declined {
+            action = action.when_dismissed(move |cx| answer(&declined, cx));
+        }
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(severity, summary, Some(detail), Some(action), cx)
         });
@@ -176,6 +194,11 @@ impl SpacesView {
             SpaceAction::Open(step) => {
                 if self.model.dialog.is_none() {
                     self.show(step);
+                } else {
+                    self.messages.update(cx, |messages, cx| {
+                        let line = copy::SPACE_DIALOG_OPEN;
+                        messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
+                    });
                 }
             }
             SpaceAction::NewRecoveryCode(space) => self.prepare(
@@ -201,6 +224,18 @@ impl SpacesView {
                         view.report_error(copy::SPACE_WORK_FAILED, &error, cx);
                     }
                 });
+            }
+            SpaceAction::ShareProgrammes(space, shared) => {
+                let answering = self.backend.call(move |service| async move {
+                    service.share_programmes(space, shared).await
+                });
+                self.settle_programmes(space, answering, cx);
+            }
+            SpaceAction::DismissProgrammes(space) => {
+                let answering = self.backend.call(move |service| async move {
+                    service.dismiss_programme_question(space).await
+                });
+                self.settle_programmes(space, answering, cx);
             }
             SpaceAction::Close => {
                 if !self.dialog().is_some_and(SpaceDialog::locked) {
@@ -273,6 +308,13 @@ impl SpacesView {
         if let Some(error) = next.failure {
             self.report_error(copy::SPACE_WORK_FAILED, &error, cx);
         }
+        if let Some((space, line, detail)) = next.code_failure {
+            let offer = (copy::SPACE_NEW_RECOVERY, SpaceAction::NewRecoveryCode(space));
+            self.report(MessageSeverity::Error, copy::space_line(space, line), detail, offer, cx);
+        }
+        if let Some(space) = next.left {
+            self.forget(space, cx);
+        }
         if let Some(path) = next.link {
             self.load_link(path, cx);
         }
@@ -288,6 +330,43 @@ impl SpacesView {
             self.show(step);
             self.held = next.held;
             self.change_dialog(|dialog| dialog.choice = choice.filter(|_| asks_again));
+        }
+    }
+
+    fn forget(&mut self, space: SpaceId, cx: &mut Context<Self>) {
+        self.model.states.remove(&space);
+        self.told.remove(&space);
+        if let Some(overview) = &mut self.model.overview {
+            overview.spaces.retain(|row| row.space != space);
+        }
+        self.reload_links(space, cx);
+    }
+
+    fn settle_programmes(
+        &self,
+        space: SpaceId,
+        answering: impl Future<Output = Result<()>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(copy::JOB_SPACE_WORK, answering, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(()) => view.reload_links(space, cx),
+                Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
+            }
+        });
+    }
+
+    fn reload_links(&mut self, space: SpaceId, cx: &mut Context<Self>) {
+        let mut linked = Vec::new();
+        self.model.links.retain(|path, link| {
+            let here = matches!(link, RepositoryLink::Linked { space: held, .. } if *held == space);
+            if here {
+                linked.push(path.clone());
+            }
+            !here
+        });
+        for path in linked {
+            self.load_link(path, cx);
         }
     }
 
@@ -325,7 +404,28 @@ impl SpacesView {
         });
     }
 
-    fn noticed(&mut self, SpaceNotice { space, event }: SpaceNotice, cx: &mut Context<Self>) {
+    fn noticed(&mut self, notice: SpaceNotice, cx: &mut Context<Self>) {
+        if self.model.spaces().iter().any(|row| row.space == notice.space) {
+            return self.accept(notice, cx);
+        }
+        let id = notice.space.to_hex();
+        let listing = self.backend.call(|service| async move { service.list().await });
+        self.spawn_tracked(None, listing, cx, move |view, outcome, cx| match outcome {
+            Ok(stored) if stored.iter().all(|space| space.space_id != id) => {}
+            Ok(_) => {
+                view.accept(notice, cx);
+                if view.model.overview.is_some() {
+                    view.reload(cx);
+                }
+            }
+            Err(error) => {
+                view.report_error(copy::SPACE_LOAD_FAILED, &error, cx);
+                view.accept(notice, cx);
+            }
+        });
+    }
+
+    fn accept(&mut self, SpaceNotice { space, event }: SpaceNotice, cx: &mut Context<Self>) {
         let state = match event {
             SpaceEvent::Synced(report) => self.synced(space, *report, cx),
             SpaceEvent::Failed(error) | SpaceEvent::Stopped(error) => {
@@ -370,7 +470,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) -> SpaceState {
         let SpaceReport { outcome, access_refused, access_pending, dropped_cuts, notices } = report;
-        let PublishOutcome { pulled, published, held } = outcome;
+        let PublishOutcome { pulled, published, held, unread, .. } = outcome;
         let outcome = AdminOutcome { access_refused, access_pending, dropped_cuts, held };
         if published + pulled.merged > 0 {
             let finished = self.jobs.update(cx, |jobs, cx| {
@@ -383,6 +483,7 @@ impl SpacesView {
         }
         let mut lines =
             copy::space_outcome_lines(&outcome, |device| self.model.device_name(device));
+        lines.extend(unread.iter().map(|error| copy::space_unread_line(error)));
         lines.extend(copy::space_pull_lines(&pulled));
         let mut news = vec![(
             copy::space_line(space, copy::SPACE_ATTENTION),
@@ -398,6 +499,11 @@ impl SpacesView {
             let lines = vec![copy::SPACE_RECOVERY_USED.to_owned()];
             let replace = (copy::SPACE_NEW_RECOVERY, SpaceAction::NewRecoveryCode(space));
             news.push((copy::space_line(space, copy::SPACE_RECOVERY_PENDING), lines, replace));
+        }
+        if notices.share_programmes {
+            let lines = vec![copy::SPACE_PROGRAMMES_QUESTION.to_owned()];
+            let share = (copy::SPACE_SHARE_PROGRAMMES, SpaceAction::ShareProgrammes(space, true));
+            news.push((copy::space_line(space, copy::SPACE_PROGRAMMES_HELD), lines, share));
         }
         let details = |lines: &[String]| lines.join(copy::DETAIL_SEPARATOR);
         let told = news.iter().map(|(_, lines, _)| details(lines)).collect();

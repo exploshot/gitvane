@@ -10,11 +10,11 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[cfg(target_os = "macos")]
-use std::{collections::HashSet, sync::OnceLock, time::Instant};
+use std::{collections::HashSet, sync::OnceLock};
 
 use rustix::fs::{Mode, OFlags, open};
 use serde::Serialize;
@@ -23,6 +23,25 @@ use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, Micr
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
 use super::overlay::{ScratchLayer, materialize_scratch_unaccounted};
+
+pub(super) fn wait_until<T>(
+    events: &std::sync::mpsc::Receiver<()>,
+    deadline: Instant,
+    interval: Duration,
+    mut check: impl FnMut() -> Result<Option<T>>,
+    disconnected: impl Fn() -> Error,
+) -> Result<T> {
+    loop {
+        if let Some(result) = check()? {
+            return Ok(result);
+        }
+        match events.recv_timeout(interval.min(deadline.saturating_duration_since(Instant::now())))
+        {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(disconnected()),
+        }
+    }
+}
 
 pub const MIN_VCPUS: u8 = 1;
 pub const MAX_VCPUS: u8 = 8;

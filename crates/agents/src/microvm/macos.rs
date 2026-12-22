@@ -1258,12 +1258,16 @@ struct StopSignal {
 impl StopSignal {
     fn signal(&self, error: bool) {
         self.terminal.send_replace(Some(error));
-        let _ = self.wake.try_send(());
+        match self.wake.try_send(()) {
+            Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
+            Err(mpsc::TrySendError::Disconnected(())) => {}
+        }
     }
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
+    #[name = "GitVaneVmDelegate"]
     #[ivars = Arc<StopSignal>]
     struct VmDelegate;
 
@@ -1286,23 +1290,6 @@ struct Machine {
     vm: Retained<VZVirtualMachine>,
     _delegate: Retained<VmDelegate>,
     signal: Arc<StopSignal>,
-}
-
-impl Machine {
-    fn observe_terminal(&self) {
-        let state = unsafe { self.vm.state() };
-        if vm_terminal(state) {
-            self.signal.signal(state == VZVirtualMachineState::Error);
-        }
-    }
-}
-
-impl std::ops::Deref for Machine {
-    type Target = VZVirtualMachine;
-
-    fn deref(&self) -> &Self::Target {
-        &self.vm
-    }
 }
 
 pub struct VzActor {
@@ -1633,7 +1620,10 @@ impl VzActor {
                 let delegate: Retained<VmDelegate> = unsafe { msg_send![super(this), init] };
                 unsafe { vm.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
                 let machine = Machine { vm, _delegate: delegate, signal };
-                machine.observe_terminal();
+                let state = unsafe { machine.vm.state() };
+                if vm_terminal(state) {
+                    machine.signal.signal(state == VZVirtualMachineState::Error);
+                }
                 let pointer = Box::into_raw(Box::new(machine)) as usize;
                 Ok((pointer, console_input, console_output, save_supported))
             });
@@ -1676,11 +1666,17 @@ impl VzActor {
                             {
                                 break;
                             }
-                            let _ = reader_wake.try_send(());
+                            match reader_wake.try_send(()) {
+                                Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
+                                Err(mpsc::TrySendError::Disconnected(())) => return,
+                            }
                         }
                     }
                 }
-                let _ = reader_wake.try_send(());
+                match reader_wake.try_send(()) {
+                    Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
+                    Err(mpsc::TrySendError::Disconnected(())) => {}
+                }
             });
         if reader.is_err() {
             if actor.stop(Duration::ZERO).is_err() {
@@ -1827,10 +1823,10 @@ impl VzActor {
                 match operation {
                     VmOperation::Start => {
                         vm.signal.terminal.send_replace(None);
-                        vm.startWithCompletionHandler(&block);
+                        vm.vm.startWithCompletionHandler(&block);
                     }
-                    VmOperation::Pause => vm.pauseWithCompletionHandler(&block),
-                    VmOperation::Resume => vm.resumeWithCompletionHandler(&block),
+                    VmOperation::Pause => vm.vm.pauseWithCompletionHandler(&block),
+                    VmOperation::Resume => vm.vm.resumeWithCompletionHandler(&block),
                 }
             }
             let _ = call_tx.send(Ok(()));
@@ -1890,27 +1886,28 @@ impl VzActor {
             .terminal_events
             .lock()
             .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
-        loop {
-            let tail = self.console_tail.snapshot()?;
-            let terminal = *self.terminal.borrow();
-            if let Some(cause) = guest_ready_failure(
-                &tail,
-                terminal == Some(false),
-                terminal == Some(true),
-                Instant::now() >= deadline,
-            ) {
-                return Err(self.boot_failure(cause));
-            }
-            if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
-                return Ok(());
-            }
-            match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(failure(MicroVmStage::Boot, &self.session_id));
+        super::backend::wait_until(
+            &events,
+            deadline,
+            BOOT_TIMEOUT,
+            || {
+                let tail = self.console_tail.snapshot()?;
+                let terminal = *self.terminal.borrow();
+                if let Some(cause) = guest_ready_failure(
+                    &tail,
+                    terminal == Some(false),
+                    terminal == Some(true),
+                    Instant::now() >= deadline,
+                ) {
+                    return Err(self.boot_failure(cause));
                 }
-            }
-        }
+                Ok(tail
+                    .windows(GUEST_READY_MARKER.len())
+                    .any(|part| part == GUEST_READY_MARKER)
+                    .then_some(()))
+            },
+            || failure(MicroVmStage::Boot, &self.session_id),
+        )
     }
 
     fn console_events(&self) -> Result<Vec<GuestBootEvent>> {
@@ -1950,7 +1947,7 @@ impl VzActor {
         let (tx, rx) = mpsc::sync_channel(1);
         self.queue.exec_sync(move || {
             let vm = unsafe { &*(pointer as *const Machine) };
-            let device = unsafe { vm.directorySharingDevices() }
+            let device = unsafe { vm.vm.directorySharingDevices() }
                 .firstObject()
                 .and_then(|value| value.downcast::<VZVirtioFileSystemDevice>().ok());
             let result =
@@ -2019,7 +2016,7 @@ impl VzActor {
                 return;
             }
             vm.signal.terminal.send_replace(None);
-            unsafe { vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
+            unsafe { vm.vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
             let _ = call_tx.send(Ok(()));
         });
         let failure = receive_restore_completion(
@@ -2087,7 +2084,7 @@ impl VzActor {
                 let _ = call_tx.send(Err(error));
                 return;
             }
-            unsafe { vm.saveMachineStateToURL_completionHandler(&url, &block) };
+            unsafe { vm.vm.saveMachineStateToURL_completionHandler(&url, &block) };
             let _ = call_tx.send(Ok(()));
         });
         call_rx
@@ -2147,7 +2144,7 @@ impl VzActor {
         let pointer = self.machine;
         self.queue.exec_sync(move || {
             let vm = unsafe { &*(pointer as *const Machine) };
-            let state = unsafe { vm.state() };
+            let state = unsafe { vm.vm.state() };
             let _ = tx.send(state);
         });
         rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))
@@ -2845,7 +2842,7 @@ impl BackendDriver for VzActor {
                 let pointer = self.machine;
                 self.queue.exec_sync(move || {
                     let vm = unsafe { &*(pointer as *const Machine) };
-                    let result = unsafe { vm.requestStopWithError() }.is_ok();
+                    let result = unsafe { vm.vm.requestStopWithError() }.is_ok();
                     let _ = request_tx.send(result);
                 });
                 request_rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))
@@ -2862,7 +2859,7 @@ impl BackendDriver for VzActor {
                         }
                         let _ = tx.send(error.is_null());
                     });
-                    unsafe { vm.stopWithCompletionHandler(&block) };
+                    unsafe { vm.vm.stopWithCompletionHandler(&block) };
                 });
                 match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                     Ok(true) => Ok(()),
@@ -2874,21 +2871,19 @@ impl BackendDriver for VzActor {
                     .terminal_events
                     .lock()
                     .map_err(|_| failure(MicroVmStage::Stop, &self.session_id))?;
-                loop {
-                    if self.terminal.borrow().is_some() {
-                        return Ok(true);
-                    }
-                    if Instant::now() >= deadline {
-                        return Ok(false);
-                    }
-                    match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                        Ok(()) => {}
-                        Err(mpsc::RecvTimeoutError::Timeout) => return Ok(false),
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            return Err(failure(MicroVmStage::Stop, &self.session_id));
+                super::backend::wait_until(
+                    &events,
+                    deadline,
+                    VM_STOP_EXIT_TIMEOUT,
+                    || {
+                        if self.terminal.borrow().is_some() {
+                            Ok(Some(true))
+                        } else {
+                            Ok((Instant::now() >= deadline).then_some(false))
                         }
-                    }
-                }
+                    },
+                    || failure(MicroVmStage::Stop, &self.session_id),
+                )
             },
         )
     }
@@ -2927,7 +2922,7 @@ impl BackendDriver for VzActor {
             let session_id = self.session_id.clone();
             self.queue.exec_sync(move || {
                 let vm = unsafe { &*(pointer as *const Machine) };
-                let sockets = unsafe { vm.socketDevices() };
+                let sockets = unsafe { vm.vm.socketDevices() };
                 let socket = sockets
                     .firstObject()
                     .and_then(|value| value.downcast::<VZVirtioSocketDevice>().ok());

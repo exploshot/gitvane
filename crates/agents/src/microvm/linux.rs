@@ -6,7 +6,7 @@ use std::{
         unix::{
             fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream,
-            process::CommandExt,
+            process::{CommandExt, ExitStatusExt},
         },
     },
     path::{Component, Path, PathBuf},
@@ -89,6 +89,7 @@ const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_STOP_GRACE: Duration = Duration::from_secs(60);
 const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const EXIT_STATUS_SHIFT: u32 = 8;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const VSOCK_REPLY_BYTES: usize = 64;
@@ -1370,7 +1371,7 @@ impl LinuxDriver {
         let mut state = self.lock()?;
         if let Some(vm) = state.vm.as_mut()
             && let Some(status) =
-                vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
+                try_wait_child(vm).map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
         {
             return Ok(RestoreFailureReason::LinuxVmExited { exit: map_exit(status) });
         }
@@ -1389,23 +1390,25 @@ impl LinuxDriver {
             .1
             .lock()
             .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
-        loop {
-            let tail = self.console_tail.snapshot()?;
-            if tail.windows(TEMPLATE_READY_MARKER.len()).any(|part| part == TEMPLATE_READY_MARKER) {
-                return Ok(());
-            }
-            if Instant::now() >= deadline || !self.probe_liveness()? {
-                return Err(failed(MicroVmStage::Boot, &self.session_id));
-            }
-            match events
-                .recv_timeout(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())))
-            {
-                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
+        super::backend::wait_until(
+            &events,
+            deadline,
+            POLL_INTERVAL,
+            || {
+                let tail = self.console_tail.snapshot()?;
+                if tail
+                    .windows(TEMPLATE_READY_MARKER.len())
+                    .any(|part| part == TEMPLATE_READY_MARKER)
+                {
+                    return Ok(Some(()));
+                }
+                if Instant::now() >= deadline || !self.probe_liveness()? {
                     return Err(failed(MicroVmStage::Boot, &self.session_id));
                 }
-            }
-        }
+                Ok(None)
+            },
+            || failed(MicroVmStage::Boot, &self.session_id),
+        )
     }
 
     fn stage_restore(&self, plan: &DevicePlan, snapshot: &Path) -> Result<PathBuf> {
@@ -1665,7 +1668,9 @@ impl LinuxDriver {
             let child = if vm { &mut state.vm } else { &mut state.virtiofsd };
             let child =
                 child.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
-            if child.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?.is_some()
+            if try_wait_child(child)
+                .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
+                .is_some()
             {
                 return Err(failed(MicroVmStage::Boot, &self.session_id));
             }
@@ -1706,7 +1711,7 @@ impl LinuxDriver {
         if state.exit.is_none()
             && let Some(vm) = &mut state.vm
         {
-            match vm.try_wait() {
+            match try_wait_child(vm) {
                 Ok(Some(status)) => state.exit = Some(map_exit(status)),
                 Ok(None) => {}
                 Err(_) => residue.push(TeardownResidue {
@@ -1870,7 +1875,7 @@ impl BackendDriver for LinuxDriver {
                     }
                     let vm = state.vm.as_mut().ok_or_else(failure)?;
                     let descriptor = pidfd_open(Pid::from_child(vm), PidfdFlags::empty());
-                    if let Some(status) = vm.try_wait().map_err(|_| failure())? {
+                    if let Some(status) = try_wait_child(vm).map_err(|_| failure())? {
                         let exit = map_exit(status);
                         state.exit = Some(exit.clone());
                         return Ok(exit);
@@ -1890,7 +1895,7 @@ impl BackendDriver for LinuxDriver {
             return Ok(false);
         }
         let vm = state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
-        match vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))? {
+        match try_wait_child(vm).map_err(|_| failed(MicroVmStage::Boot, &self.session_id))? {
             Some(status) => {
                 state.exit = Some(map_exit(status));
                 Ok(false)
@@ -2196,13 +2201,34 @@ fn wait_readable(descriptor: &impl std::os::fd::AsFd, deadline: Instant) -> io::
     }
 }
 
+fn try_wait_child(child: &Child) -> io::Result<Option<ExitStatus>> {
+    waitid(
+        WaitId::Pid(Pid::from_child(child)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    )?
+    .map(|status| {
+        if unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) } != 0
+            && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        {
+            return Err(io::Error::last_os_error());
+        }
+        status
+            .exit_status()
+            .map(|code| code << EXIT_STATUS_SHIFT)
+            .or_else(|| status.terminating_signal())
+            .map(ExitStatus::from_raw)
+            .ok_or_else(|| io::ErrorKind::InvalidData.into())
+    })
+    .transpose()
+}
+
 fn wait_child(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
     let descriptor = pidfd_open(Pid::from_child(child), PidfdFlags::empty());
-    if let Some(status) = child.try_wait()? {
+    if let Some(status) = try_wait_child(child)? {
         return Ok(Some(status));
     }
     wait_readable(&descriptor?, deadline)?;
-    child.try_wait()
+    try_wait_child(child)
 }
 
 #[cfg(feature = "test-support")]
@@ -2218,25 +2244,11 @@ fn reap(
 ) {
     if let Some(process) = child.as_mut() {
         let pid = process.id() as i32;
-        match process.try_wait() {
-            Ok(Some(status)) => {
-                exit.get_or_insert_with(|| map_exit(status));
-                *child = None;
-                return;
-            }
-            Ok(None) => {}
-            Err(_) => {
-                residue.push(TeardownResidue { kind, identifier: pid.to_string() });
-                return;
-            }
-        }
-        if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0
-            && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        match process
+            .kill()
+            .and_then(|()| wait_child(process, Instant::now() + FORCED_STOP_TIMEOUT))
+            .and_then(|status| status.map(|_| process.wait()).transpose())
         {
-            residue.push(TeardownResidue { kind, identifier: pid.to_string() });
-        }
-        let _ = process.kill();
-        match wait_child(process, Instant::now() + FORCED_STOP_TIMEOUT) {
             Ok(Some(status)) => {
                 exit.get_or_insert_with(|| map_exit(status));
                 *child = None;

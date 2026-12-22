@@ -45,10 +45,17 @@ const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 #[test]
 fn child_exit_before_pidfd_registration_is_retained() {
     let mut child = Command::new("sh").args(["-c", "exit 7"]).spawn().unwrap();
-    let status = child.wait().unwrap();
+    assert!(
+        rustix::process::waitid(
+            rustix::process::WaitId::Pid(rustix::process::Pid::from_child(&child)),
+            rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT,
+        )
+        .unwrap()
+        .is_some()
+    );
     let observed =
         agents::microvm::linux::wait_child_for_test(&mut child, Instant::now()).unwrap().unwrap();
-    assert_eq!(observed, status);
+    assert_eq!(observed, child.wait().unwrap());
 }
 
 #[test]
@@ -130,6 +137,9 @@ fn recovery_waits_for_non_child_and_accepts_echild() {
         Instant::now() + Duration::from_secs(2),
     )
     .unwrap();
+    let mut poll = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    assert_eq!(unsafe { libc::poll(&mut poll, 1, 0) }, 1);
+    assert_ne!(poll.revents & libc::POLLIN, 0);
     assert!(matches!(
         waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG),
         Err(rustix::io::Errno::CHILD)
@@ -166,7 +176,7 @@ time.sleep(30)",
 }
 
 #[test]
-fn reaped_child_does_not_signal_surviving_process_group() {
+fn exited_child_kills_surviving_process_group() {
     use std::io::BufRead;
     use std::process::Stdio;
 
@@ -184,13 +194,20 @@ fn reaped_child_does_not_signal_surviving_process_group() {
         rustix::process::PidfdFlags::empty(),
     )
     .unwrap();
-    child.wait().unwrap();
+    assert!(
+        rustix::process::waitid(
+            rustix::process::WaitId::Pid(rustix::process::Pid::from_child(&child)),
+            rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT,
+        )
+        .unwrap()
+        .is_some()
+    );
     let result = agents::microvm::linux::reap_child_for_test(child);
     let mut poll = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    let live = unsafe { libc::poll(&mut poll, 1, 100) } == 0;
-    let _ = rustix::process::pidfd_send_signal(&fd, rustix::process::Signal::KILL);
+    let ready = unsafe { libc::poll(&mut poll, 1, 1000) };
     assert!(result);
-    assert!(live);
+    assert_eq!(ready, 1);
+    assert_ne!(poll.revents & libc::POLLIN, 0);
 }
 
 #[cfg(target_arch = "x86_64")]

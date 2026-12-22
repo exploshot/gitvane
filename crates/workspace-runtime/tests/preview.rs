@@ -154,11 +154,12 @@ async fn preview_start_reports_a_vanished_granted_repository() {
             revision: "a".repeat(PREVIEW_OID_BYTES),
         },
     };
-    std::fs::remove_dir_all(repository_path).expect("remove repository");
-    assert_eq!(
-        service.start(request).await.expect("typed unavailable"),
-        PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)
+    std::fs::remove_dir_all(&repository_path).expect("remove repository");
+    let error = service.start(request).await.expect_err("missing repository error");
+    assert!(
+        matches!(&error, Error::RepositoryPathUnavailable { path } if path == &repository_path)
     );
+    assert!(error.to_string().contains(repository_path.to_str().expect("repository path")));
 }
 
 #[tokio::test]
@@ -1429,10 +1430,15 @@ async fn launch_teardown_retry_stops_recorded_vm_before_removing_snapshot() {
     launcher.teardown_after_record.store(true, Ordering::SeqCst);
     launcher.refuse_recovery.store(true, Ordering::SeqCst);
     let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
-    assert!(matches!(
-        fixture.service.start(fixture.request.clone()).await,
-        Err(Error::MicroVmTeardown { .. })
-    ));
+    let started = fixture.service.start(fixture.request.clone()).await;
+    assert!(
+        matches!(
+            &started,
+            Err(Error::LocalCheckCleanupFailed { check, .. })
+                if matches!(**check, Error::MicroVmTeardown { .. })
+        ),
+        "{started:?}"
+    );
     let snapshot = launcher.launches.lock().expect("launches")[0]
         .snapshot_path
         .parent()

@@ -69,7 +69,6 @@ use shared_types::agent_tooling::{
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, GuestExit};
-use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
 };
@@ -176,8 +175,6 @@ const CLI_EVENT_TYPE_FIELD: &str = "type";
 const CLI_EVENT_ERROR_MESSAGE_POINTER: &str = "/error/message";
 
 const CLI_EVENT_MESSAGE_FIELD: &str = "message";
-
-const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 

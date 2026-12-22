@@ -19,12 +19,16 @@ EXPECTED_MODULES = {
     'crates/cli': ('cli', 98),
     'crates/gitvane-gpui': ('gitvane-gpui', 83),
 }
-STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}
+STANDALONE_TARGETS = {
+    'crates/git-engine': {'tests/private/main.rs'},
+    'crates/store': {'tests/owned_remote_data.rs'},
+    'crates/workspace-runtime': {'tests/status_cache.rs'},
+}
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 ACCOUNT_POOL_TEST_COUNT = 16
-AGENTS_INTEGRATION_MODULE_FILES = 19
+AGENTS_INTEGRATION_MODULE_FILES = 18
 EXPECTED_AGENT_ROOT_FILES = 12
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7
 POPULATION_SPEC = importlib.util.spec_from_file_location(
@@ -86,15 +90,16 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 ungated = [target for target in declared if 'required-features' not in target]
                 self.assertEqual(len(ungated), 1 + len(standalone))
                 self.assertEqual(
-                    {Path(target['path']).stem for target in ungated if target['path'] != f'tests/{directory}/main.rs'},
+                    {target['path'] for target in ungated if target['path'] != f'tests/{directory}/main.rs'},
                     standalone)
                 visited = set()
                 names = repin.source_tests(tests / directory / 'main.rs', visited=visited)
                 self.assertGreater(len(names), 0)
                 modules = [path.stem for path, _ in visited if path.parent == tests.resolve()]
-                self.assertEqual(len(modules) + len(gated) + len(standalone), expected)
+                standalone_roots = {Path(path).stem for path in standalone if Path(path).parent == Path('tests')}
+                self.assertEqual(len(modules) + len(gated) + len(standalone_roots), expected)
                 self.assertEqual(len(set(modules)), len(modules))
-                self.assertEqual(set(modules) | gated | standalone, sources)
+                self.assertEqual(set(modules) | gated | standalone_roots, sources)
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         manifest = tomllib.loads((ROOT / 'crates/agents/Cargo.toml').read_text())

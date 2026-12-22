@@ -1,6 +1,6 @@
 use agents::{AgentRunFuture, MicroVmBackendHandle, RunHandle, RunnerExitEvidence, RunnerLiveness};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
-use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
+use shared_types::agent_runtime::{AgentRunId, RunAttempt};
 use shared_types::microvm::{GuestExit, ScratchUsage, SessionEvent, TeardownReport};
 use tokio::sync::{mpsc, watch};
 
@@ -27,10 +27,6 @@ impl MicroVmBackendHandle for TearingDownGuest {
 
     fn session_id(&self) -> MicroVmSessionId {
         MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
-    }
-
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
     }
 
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {

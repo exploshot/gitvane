@@ -803,14 +803,10 @@ pub(super) async fn validate_runner_output_until_stop(
             }
             RunnerOutputFrame::Terminal(status) => {
                 break match status {
-                    RunnerLiveness::Exited(RunnerExitEvidence::Process(
-                        WorkerOutcome::Exited { code: SUCCESS_PROCESS_EXIT_CODE },
-                    ))
-                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                         code: SUCCESS_GUEST_EXIT_CODE,
                     })) => RunTerminal::Completed,
-                    RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
-                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
                     RunnerLiveness::Fenced => {
                         if pending_inbox_failure_stop
                             .is_some_and(|pending| pending.load(Ordering::Acquire))

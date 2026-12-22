@@ -146,7 +146,7 @@ impl RunServices {
             self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
                 run_error(AgentRunError::IsolationUnavailable {
                     required: record.run.required_isolation.to_string(),
-                    micro_vm_refusal: self.recorded_refusal_for(record.run.required_isolation),
+                    micro_vm_refusal: self.micro_vm_refusal(),
                 })
             })?;
         let proof = runner

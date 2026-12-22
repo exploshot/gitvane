@@ -143,10 +143,6 @@ impl MicroVmBackendHandle for RunnerVmHandle {
         self.session.description().session_id.clone()
     }
 
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
         self.status.clone()
     }
@@ -724,7 +720,7 @@ impl AgentRunner for MicroVmRunner {
                 .filter(|record| record.session.run_id == run_id && record.run_fence == fence.get())
                 .collect();
             if matching.is_empty() {
-                return Ok(Some(RunnerStopProof::process_identity_stopped(run_id, attempt, fence)));
+                return Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)));
             }
             let mut residue = Vec::new();
             let mut first_id = None;
@@ -802,7 +798,7 @@ impl AgentRunner for MicroVmRunner {
             }
             if residue.is_empty() {
                 Ok(identity_recorded
-                    .then(|| RunnerStopProof::process_identity_stopped(run_id, attempt, fence)))
+                    .then(|| RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
             } else {
                 let id = first_id.ok_or_else(|| Error::AgentRun {
                     reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },

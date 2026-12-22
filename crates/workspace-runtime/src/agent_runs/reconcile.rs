@@ -521,7 +521,7 @@ impl RunServices {
                     continue;
                 }
             };
-            let launch = match self.resolve_run_launch(record.run.required_isolation, cli) {
+            let launch = match self.resolve_run_launch(cli) {
                 Ok(launch) => launch,
                 Err(
                     Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }

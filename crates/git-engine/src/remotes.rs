@@ -1432,14 +1432,7 @@ fn push_named_branch_with_checkpoint(
     }
     let mut warnings: Vec<_> = warning.into_iter().collect();
     if !is_tag
-        && update_pushed_tracking_refs(
-            &repo,
-            &remote_name,
-            &destination_ref,
-            local_oid,
-            environment,
-        )
-        .is_err()
+        && update_pushed_tracking_refs(&repo, &remote_name, &destination_ref, local_oid).is_err()
     {
         warnings.push(shared_types::PushWarning::TrackingRefStale);
     }
@@ -1536,7 +1529,6 @@ fn update_pushed_tracking_refs(
     remote_name: &str,
     destination_ref: &str,
     oid: Oid,
-    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let refspecs = config_values(
         &repo.config().map_err(|error| git_err(OP_PUSH, error))?,

@@ -1644,6 +1644,38 @@ fn git_ssh_command_precedes_core_ssh_command() {
 }
 
 #[test]
+fn team_document_push_honours_the_callers_ssh_command() {
+    if isolated_ssh_test("ssh_transport::team_document_push_honours_the_callers_ssh_command") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let repo = repository(temp.path());
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let invoked = temp.path().join("caller-ssh-log");
+    let command = script(
+        &temp.path().join("caller-ssh"),
+        &format!("#!/bin/sh\nprintf called >> '{}'\nexit 1\n", invoked.display()),
+    );
+    git_engine::publish_team_document(path, "review-graph", "peer-a", b"update").unwrap();
+    let parameters = format!("'core.sshCommand={}'", command.display());
+    unsafe { std::env::set_var("GIT_CONFIG_PARAMETERS", parameters) };
+    assert!(
+        git_engine::push_team_document(
+            path,
+            "origin",
+            "review-graph",
+            "peer-a",
+            &NoCredential,
+            &|_| Ok(()),
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "called");
+}
+
+#[test]
 fn encrypted_key_uses_ssh_askpass_without_copying_git_askpass() {
     if isolated_ssh_test(
         "ssh_transport::encrypted_key_uses_ssh_askpass_without_copying_git_askpass",

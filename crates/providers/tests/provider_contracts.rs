@@ -310,7 +310,7 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     ]);
     let gitlab =
         GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
-    let gitlab_issue = gitlab.reference_issue(&identity(&gitlab_scope), 973).await.unwrap();
+    let gitlab_issue = gitlab.issue(&identity(&gitlab_scope), 973).await.unwrap();
     assert_eq!(gitlab_issue.state, shared_types::provider::ProviderRequestState::Closed);
     assert_eq!(gitlab_issue.assignee.as_deref(), Some("reviewer"));
     let gitlab_details = gitlab_issue.details.as_ref().unwrap();
@@ -488,27 +488,19 @@ async fn gitlab_issue_and_merge_request_numbers_use_distinct_endpoints() {
     let transport = ScriptedTransport::new(vec![
         response(json!({"iid":7,"state":"opened","title":"Issue","author":{"username":"alice"},
             "web_url":"https://gitlab.com/group/project/-/issues/7"})),
-        response(
-            json!([{"body":"Hover comment","author":{"username":"reviewer"},"created_at":"2026-10-07T09:30:00Z"}]),
-        ),
-        response(json!([])),
-        response(json!([])),
         response(gitlab_merge(scope.instance())),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let repository = identity(&scope);
     let issue = adapter.reference_issue(&repository, 7).await.unwrap();
     assert_eq!(issue.title, "Issue");
-    assert_eq!(issue.details.as_ref().unwrap().comments.as_ref().unwrap()[0].body, "Hover comment");
+    assert!(issue.details.is_none());
     assert_eq!(adapter.change_request(&repository, 7).await.unwrap().title, "Review");
-    transport.assert_exhausted(5);
+    transport.assert_exhausted(2);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].url().path(), "/api/v4/projects/42/issues/7");
-    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/issues/7/notes");
-    assert_eq!(requests[2].url().path(), "/api/v4/projects/42/issues/7/links");
-    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/issues/7/related_merge_requests");
-    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7");
 }
 
 #[tokio::test]

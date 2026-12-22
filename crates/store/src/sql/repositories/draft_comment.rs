@@ -154,13 +154,13 @@ pub(crate) fn stage_delete_by_id(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     comment_id: &RecordId,
-) -> Result<bool> {
+) -> Result<Option<RecordId>> {
     let Some(stored) = find_owned(snapshot, comment_id)? else {
-        return Ok(false);
+        return Ok(None);
     };
     review_draft::ensure_content_mutable(snapshot, &stored.comment.review_draft_id)?;
     stage_delete(writes, &stored.comment)?;
-    Ok(true)
+    Ok(Some(stored.comment.review_draft_id))
 }
 
 #[derive(Clone, Copy)]

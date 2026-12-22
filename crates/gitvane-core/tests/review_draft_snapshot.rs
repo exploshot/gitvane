@@ -46,6 +46,7 @@ const PULL_REQUEST_NUMBER: u64 = 7;
 const SECOND_PULL_REQUEST_NUMBER: i32 = 8;
 const COMMENT_LINE: i32 = 5;
 const MIN_COMMENTS: usize = 1;
+const FIRST_REVISION: i64 = 1;
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
 
 struct SavingClock {
@@ -443,6 +444,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         verdict: ReviewDraftVerdictDto::Approved,
         body: UPDATED_BODY.to_owned(),
         updated_at: NOW,
+        revision: Some(FIRST_REVISION),
         comments: vec![DraftCommentDto {
             id: comment.id.as_str().to_owned(),
             review_draft_id: draft_id.as_str().to_owned(),

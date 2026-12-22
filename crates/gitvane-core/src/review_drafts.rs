@@ -179,6 +179,7 @@ fn draft_comment_dto(stored: store::StoredDraftComment) -> DraftCommentDto {
 fn review_draft_dto(
     draft: store::ReviewDraftRecord,
     comments: Vec<store::StoredDraftComment>,
+    revision: i64,
 ) -> ReviewDraftDto {
     ReviewDraftDto {
         id: draft.id.as_str().to_string(),
@@ -191,6 +192,7 @@ fn review_draft_dto(
         verdict: draft_verdict(draft.verdict),
         body: draft.body,
         updated_at: draft.updated_at,
+        revision,
         comments: comments.into_iter().map(draft_comment_dto).collect(),
     }
 }
@@ -245,7 +247,7 @@ pub async fn save_review_draft_impl(
         });
     }
     let draft_id = record.id.clone();
-    store.save_review_draft(record, comments).await?;
+    let revision = store.save_review_draft_at_revision(record, comments, draft.revision).await?;
     let persisted = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
             REVIEW_DRAFTS.name(),
@@ -253,7 +255,7 @@ pub async fn save_review_draft_impl(
         )
     })?;
     let stored_comments = store.list_draft_comments(draft_id).await?;
-    Ok(review_draft_dto(persisted, stored_comments))
+    Ok(review_draft_dto(persisted, stored_comments, revision))
 }
 
 pub async fn load_review_draft_impl(
@@ -277,7 +279,8 @@ pub async fn load_review_draft_impl(
     match live {
         Some(draft) => {
             let comments = store.list_draft_comments(draft.id.clone()).await?;
-            Ok(Some(review_draft_dto(draft, comments)))
+            let revision = store.review_draft_revision(draft.id.clone()).await?;
+            Ok(Some(review_draft_dto(draft, comments, revision)))
         }
         None => Ok(None),
     }

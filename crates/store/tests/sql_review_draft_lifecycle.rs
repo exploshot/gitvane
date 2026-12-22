@@ -18,6 +18,9 @@ const RELOCATED_END: i32 = 5;
 const AUTOSAVE_ATTEMPTS: i64 = 3;
 const MUTATED_STATE_BODY: &str = "edited while a submission was already in flight";
 const ZERO_ROWS: i64 = 0;
+const SECOND_COMMENT_SEED: &str = "e9";
+const TWO_ROWS: usize = 2;
+const CURRENT_REVISION_BODY: &str = "saved at the current revision";
 
 #[tokio::test]
 async fn a_state_transition_rejects_a_mismatched_current_state() {
@@ -314,6 +317,67 @@ async fn appending_a_comment_to_a_submitting_draft_is_refused() {
         store.count_draft_comments(draft.id.clone()).await.expect("comment count"),
         ZERO_ROWS
     );
+}
+
+// NGG-3713: a replace built from a revision the store has since moved past
+// must be refused in the same transaction, keeping every comment written
+// after that revision was read.
+#[tokio::test]
+async fn a_stale_revision_save_is_refused_and_both_comments_are_kept() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&store, &head).await;
+    let draft = review_draft(&head, OutboxState::Queued);
+    let first = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
+    store.save_review_draft(draft.clone(), vec![first.clone()]).await.expect("draft written");
+    let read_revision = store.review_draft_revision(draft.id.clone()).await.expect("revision read");
+
+    let second = draft_comment(SECOND_COMMENT_SEED, &head);
+    store
+        .save_review_draft_at_revision(
+            draft.clone(),
+            vec![first.clone(), second.clone()],
+            Some(read_revision),
+        )
+        .await
+        .expect("second comment saved at the revision it was read at");
+
+    let stale_replace = store
+        .save_review_draft_at_revision(draft.clone(), vec![first.clone()], Some(read_revision))
+        .await;
+    assert!(stale_replace.is_err());
+
+    let kept = store.list_draft_comments(draft.id.clone()).await.expect("comment listing");
+    assert_eq!(kept.len(), TWO_ROWS);
+    assert!(kept.iter().any(|stored| stored.comment.id == first.id));
+    assert!(kept.iter().any(|stored| stored.comment.id == second.id));
+}
+
+#[tokio::test]
+async fn a_save_at_the_current_revision_succeeds() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&store, &head).await;
+    let draft = review_draft(&head, OutboxState::Queued);
+    store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    let read_revision = store.review_draft_revision(draft.id.clone()).await.expect("revision read");
+
+    let mut updated = draft.clone();
+    updated.body = CURRENT_REVISION_BODY.to_string();
+    let next_revision = store
+        .save_review_draft_at_revision(updated, Vec::new(), Some(read_revision))
+        .await
+        .expect("save at the current revision accepted");
+    assert!(next_revision > read_revision);
+
+    let stored = store
+        .find_review_draft(draft.id.clone())
+        .await
+        .expect("draft lookup")
+        .expect("draft present");
+    assert_eq!(stored.body, CURRENT_REVISION_BODY);
 }
 
 #[tokio::test]

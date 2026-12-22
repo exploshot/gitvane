@@ -750,6 +750,11 @@ pub const REVIEW_DRAFTS_BY_PULL_REQUEST: Keyspace<RecordId> = Keyspace::new(
     DurabilityClass::Synced,
 );
 
+// NGG-3713: an append/delete/replace revision counter, independent of the
+// draft row itself, so a save can name the revision it was read at.
+pub const REVIEW_DRAFT_REVISIONS: Keyspace<i64> =
+    Keyspace::new("durable.review_draft_revisions", &[0x70, 0x32], 1, DurabilityClass::Synced);
+
 pub const DRAFT_COMMENTS: Keyspace<StoredDraftComment> =
     Keyspace::new("durable.draft_comments", &[0x70, 0x23], 1, DurabilityClass::Synced);
 
@@ -1023,6 +1028,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         REVIEW_PUBLICATION_STATES.descriptor(),
         REVIEW_DRAFTS.descriptor(),
         REVIEW_DRAFTS_BY_PULL_REQUEST.descriptor(),
+        REVIEW_DRAFT_REVISIONS.descriptor(),
         DRAFT_COMMENTS.descriptor(),
         DRAFT_COMMENT_OWNERS.descriptor(),
         SAVED_PR_VIEWS.descriptor(),
@@ -1241,6 +1247,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REVIEW_PUBLICATION_STATES.prefix(),
     REVIEW_DRAFTS.prefix(),
     REVIEW_DRAFTS_BY_PULL_REQUEST.prefix(),
+    REVIEW_DRAFT_REVISIONS.prefix(),
     DRAFT_COMMENTS.prefix(),
     DRAFT_COMMENT_OWNERS.prefix(),
     SAVED_PR_VIEWS.prefix(),

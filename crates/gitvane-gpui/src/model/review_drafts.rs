@@ -511,7 +511,15 @@ impl ReviewDrafts {
         if let Some(composer) = self.composer.as_mut() {
             composer.saving = false;
         }
-        let draft = outcome?;
+        // NGG-3713: a stale-revision refusal means the stored draft moved
+        // under us; reload it so the user sees the current comments.
+        let draft = match outcome {
+            Ok(draft) => draft,
+            Err(error) => {
+                self.reload_pending = true;
+                return Err(error);
+            }
+        };
         self.composer = None;
         self.inline.take_if(|edit| {
             !draft

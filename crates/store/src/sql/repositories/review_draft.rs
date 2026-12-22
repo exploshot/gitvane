@@ -1,6 +1,9 @@
 use shared_errors::{Error, Result};
 
-use crate::engine::{REVIEW_DRAFTS, REVIEW_DRAFTS_BY_PULL_REQUEST, RecordKey, Snapshot, WriteSet};
+use crate::engine::{
+    REVIEW_DRAFT_REVISIONS, REVIEW_DRAFTS, REVIEW_DRAFTS_BY_PULL_REQUEST, RecordKey, RecordVersion,
+    Snapshot, WriteSet,
+};
 use crate::sql::db_models::StoredReviewDraft;
 use crate::sql::error::list_limit_exceeded;
 use crate::sql::limits::REVIEW_DRAFT_LIST_LIMIT;
@@ -19,6 +22,12 @@ const REPOSITORY_CONFLICT: &str =
     "review draft repository changed; refresh the linked repository before saving";
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
 const LIST_LIMIT_UNREPRESENTABLE: &str = "review draft list limit is unrepresentable as usize";
+const NO_REVISION: i64 = 0;
+const FIRST_REVISION: i64 = 1;
+pub(crate) const REVISION_REQUIRED: &str =
+    "review draft save is missing the revision it was read at";
+pub(crate) const REVISION_CHANGED: &str =
+    "review draft or its comments changed since this save was read";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct DraftReconciliation {
@@ -28,6 +37,47 @@ pub(crate) struct DraftReconciliation {
 
 pub(crate) fn draft_key(id: &RecordId) -> RecordKey {
     RecordKey::new().text(id.as_str())
+}
+
+pub(crate) fn current_revision(snapshot: &Snapshot, id: &RecordId) -> Result<i64> {
+    Ok(snapshot
+        .get(&REVIEW_DRAFT_REVISIONS, &draft_key(id))?
+        .map_or(NO_REVISION, |record| record.value))
+}
+
+pub(crate) fn require_current_revision(
+    snapshot: &Snapshot,
+    id: &RecordId,
+    expected: Option<i64>,
+) -> Result<i64> {
+    let current = current_revision(snapshot, id)?;
+    if current == NO_REVISION {
+        return Ok(current);
+    }
+    match expected {
+        Some(expected) if expected == current => Ok(current),
+        Some(_) => Err(Error::Validation { reason: format!("{REVISION_CHANGED}: {id}") }),
+        None => Err(Error::Validation { reason: format!("{REVISION_REQUIRED}: {id}") }),
+    }
+}
+
+pub(crate) fn stage_bump_revision(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    id: &RecordId,
+) -> Result<i64> {
+    let key = draft_key(id);
+    match snapshot.get(&REVIEW_DRAFT_REVISIONS, &key)? {
+        Some(record) => {
+            let next = record.value.saturating_add(1);
+            writes.put_if(&REVIEW_DRAFT_REVISIONS, &key, record.version, &next)?;
+            Ok(next)
+        }
+        None => {
+            writes.put_if(&REVIEW_DRAFT_REVISIONS, &key, RecordVersion::ABSENT, &FIRST_REVISION)?;
+            Ok(FIRST_REVISION)
+        }
+    }
 }
 
 fn pull_request_prefix(pull_request_id: &RecordId) -> RecordKey {

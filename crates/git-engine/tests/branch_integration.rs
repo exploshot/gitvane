@@ -915,3 +915,25 @@ fn untracked_directory_containing_an_incoming_file_is_refused() {
     .expect_err("nested overlap must refuse");
     assert_eq!(dirty_target_paths(error), (vec![NESTED_FILE.to_owned()], 0));
 }
+
+#[test]
+fn locked_target_keeps_unrelated_local_edits() {
+    let fixture = Fixture::new();
+    let main = fixture.advance_main("other\n");
+    fs::write(fixture.path.join(OTHER), "local edit\n").expect("unrelated local edit");
+    fs::write(fixture.repository.path().join("refs/heads/main.lock"), "held").expect("lock");
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, main, BranchIntegrationOperation::Merge),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect_err("locked target must refuse");
+    assert!(matches!(
+        error,
+        Error::BranchIntegration { reason: BranchIntegrationRejection::Locked { .. } }
+    ));
+    let read = |path: &str| fs::read_to_string(fixture.path.join(path)).expect("working file");
+    assert_eq!(read(FILE), BASE_CONTENT);
+    assert_eq!(read(OTHER), "local edit\n");
+}

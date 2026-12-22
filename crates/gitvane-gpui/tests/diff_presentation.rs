@@ -82,7 +82,7 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
                 "{language} {kind:?} {found:?}"
             );
             for dark in [true, false] {
-                let palette = theme::resolve(&shared_types::AppearanceSettings::default(), dark);
+                let palette = theme::palette_of(dark);
                 let color = theme::syntax_color(dark, Some(language), kind);
                 for background in [
                     palette.text,
@@ -100,6 +100,53 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
         assert_ne!(
             theme::syntax_color(dark, Some("csharp"), SyntaxKind::Attribute),
             theme::syntax_color(dark, Some("typescript"), SyntaxKind::Attribute),
+        );
+    }
+}
+
+#[test]
+fn value_identifiers_and_embedded_code_keep_their_own_colors() {
+    let cases = [
+        (
+            "typescript",
+            "NAV_ITEMS.find(Promise, `a ${entry.id} b`);",
+            &[
+                (SyntaxKind::Constant, "NAV_ITEMS"),
+                (SyntaxKind::Function, "find"),
+                (SyntaxKind::Type, "Promise"),
+                (SyntaxKind::Property, "id"),
+            ][..],
+        ),
+        (
+            "csharp",
+            "class A : Base { Task Run(object o) { return Go<Job>(o as User, $\"a {entry.Id} b\"); } }",
+            &[
+                (SyntaxKind::Type, "Base"),
+                (SyntaxKind::Type, "Task"),
+                (SyntaxKind::Function, "Go"),
+                (SyntaxKind::Type, "Job"),
+                (SyntaxKind::Type, "User"),
+                (SyntaxKind::Property, "Id"),
+            ][..],
+        ),
+    ];
+    for (language, text, expected) in cases {
+        let found = kinds(text, language);
+        for (kind, token) in expected {
+            assert!(
+                found.contains(&(*kind, (*token).to_owned())),
+                "{language} {kind:?} {token} {found:?}"
+            );
+        }
+        assert!(
+            found.iter().any(|(kind, token)| *kind == SyntaxKind::String && token.contains('a')),
+            "{language} {found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|(kind, token)| *kind == SyntaxKind::String && token.contains("entry")),
+            "{language} {found:?}"
         );
     }
 }
@@ -187,7 +234,8 @@ fn a_folder_row_locates_its_first_file_in_the_diff() {
     let generation = model.begin("Working tree");
     let files = vec![file("nested.rs", Vec::new()), file("nested/first.rs", Vec::new())];
     assert_eq!(model.apply(generation, Ok(files)), DiffEffect::Applied);
-    assert_eq!(model.locate_file("nested/"), model.locate_file("nested/first.rs"));
-    assert!(matches!(model.locate_file("nested/"), FileLocation::Row(_)));
-    assert_eq!(model.locate_file("nested"), FileLocation::Missing);
+    let folder = model.reveal_file("nested/");
+    assert!(matches!(folder, FileLocation::Row(_)));
+    assert_eq!(folder, model.reveal_file("nested/first.rs"));
+    assert_eq!(model.reveal_file("nested"), FileLocation::Missing);
 }

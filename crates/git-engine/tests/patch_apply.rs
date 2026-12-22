@@ -3,14 +3,15 @@ use crate::common;
 use std::path::{Path, PathBuf};
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git_engine::apply_patch;
-use git2::{DiffFormat, Repository};
+use git_engine::{HunkRange, apply_patch, revert_hunk};
+use git2::{DiffFormat, Oid, Repository};
 use shared_errors::Error;
 use shared_types::PatchApplyRequest;
 
 const ALPHA: &str = "alpha.txt";
 const BETA: &str = "beta.txt";
 const GAMMA: &str = "gamma.txt";
+const IGNORE_FILE: &str = ".gitignore";
 const ALPHA_BASE: &str = "alpha one\nalpha two\nalpha three\n";
 const ALPHA_PATCHED: &str = "alpha one\nalpha patched\nalpha three\n";
 const ALPHA_LOCAL: &str = "alpha one\nalpha local edit\nalpha three\n";
@@ -230,4 +231,124 @@ fn dangling_symbolic_link_patch_is_refused() {
     }
     assert!(!probe.exists(), "no file may be written through a dangling symbolic link");
     assert_eq!(read_file(&scratch, ALPHA), ALPHA_BASE);
+}
+
+fn commit_step(scratch: &Scratch, removed: Option<&str>, added: Option<(&str, &str)>) -> String {
+    let repo = Repository::open(&scratch.path).expect("repository must be openable");
+    let mut index = repo.index().expect("index must be readable");
+    if let Some(removed) = removed {
+        std::fs::remove_file(scratch.path.join(removed)).expect("file must be removable");
+        index.remove_path(Path::new(removed)).expect("entry must be removable");
+    }
+    if let Some((relative, content)) = added {
+        write_file(&scratch.path, relative, content);
+        index.add_path(Path::new(relative)).expect("file must be stageable");
+    }
+    index.write().expect("index must be writable");
+    commit_all(&repo, SEED_MESSAGE, Some(head(&repo))).to_string()
+}
+
+fn head(repo: &Repository) -> Oid {
+    repo.head().expect("HEAD must resolve").target().expect("HEAD must name a commit")
+}
+
+fn head_oid(scratch: &Scratch) -> String {
+    head(&Repository::open(&scratch.path).expect("repository must be openable")).to_string()
+}
+
+const ALPHA_ADDED: HunkRange = HunkRange { old_start: 0, old_lines: 0, new_start: 1, new_lines: 3 };
+
+#[test]
+fn reverting_the_hunk_of_an_added_file_deletes_only_the_committed_content() {
+    let scratch = scratch("revert-added", &[(BETA, BETA_BASE)]);
+    let old = head_oid(&scratch);
+    let new = commit_step(&scratch, None, Some((ALPHA, ALPHA_BASE)));
+    let revert = || revert_hunk(repo_argument(&scratch), Some(&old), &new, ALPHA, ALPHA_ADDED);
+
+    let edited = format!("{ALPHA_BASE}later local line\n");
+    write_file(&scratch.path, ALPHA, &edited);
+    let failure = revert().expect_err("later local edits must stop the deletion");
+    assert!(matches!(failure, Error::PatchConflict { .. }), "{failure:?}");
+    assert_eq!(read_file(&scratch, ALPHA), edited);
+
+    write_file(&scratch.path, ALPHA, ALPHA_BASE);
+    revert().expect("an unedited added file must be reverted");
+    assert!(!scratch.path.join(ALPHA).exists());
+}
+
+#[test]
+fn reverting_a_hunk_of_a_renamed_file_changes_nothing() {
+    let scratch = scratch("revert-renamed", &[(ALPHA, ALPHA_BASE)]);
+    let old = head_oid(&scratch);
+    let new = commit_step(&scratch, Some(ALPHA), Some((BETA, ALPHA_PATCHED)));
+    let range = HunkRange { old_start: 1, old_lines: 3, new_start: 1, new_lines: 3 };
+
+    let failure = revert_hunk(repo_argument(&scratch), Some(&old), &new, BETA, range)
+        .expect_err("a hunk of a renamed file must be refused");
+
+    assert!(matches!(failure, Error::PatchRejected { .. }), "{failure:?}");
+    assert_eq!(read_file(&scratch, BETA), ALPHA_PATCHED);
+    assert!(!scratch.path.join(ALPHA).exists());
+}
+
+#[test]
+fn removal_patch_keeps_a_locally_edited_file() {
+    let scratch = scratch("patch-removal", &[(ALPHA, ALPHA_BASE), (BETA, BETA_BASE)]);
+    std::fs::remove_file(scratch.path.join(ALPHA)).expect("file must be removable");
+    let patch_text = patch_from_workdir(&scratch);
+    let edited = format!("{ALPHA_BASE}later local line\n");
+    write_file(&scratch.path, ALPHA, &edited);
+
+    let failure = apply_patch(repo_argument(&scratch), request(&patch_text))
+        .expect_err("a removal must account for the whole file");
+
+    assert!(matches!(failure, Error::PatchConflict { .. }), "{failure:?}");
+    assert_eq!(read_file(&scratch, ALPHA), edited);
+
+    write_file(&scratch.path, ALPHA, ALPHA_BASE);
+    apply_patch(repo_argument(&scratch), request(&patch_text))
+        .expect("the removal of an unedited file must apply");
+    assert!(!scratch.path.join(ALPHA).exists());
+}
+
+#[test]
+fn reverting_a_deletion_keeps_the_ignored_file_at_that_path() {
+    let scratch = scratch("revert-ignored", &[(ALPHA, ALPHA_BASE), (BETA, BETA_BASE)]);
+    let old = head_oid(&scratch);
+    let new = commit_step(&scratch, Some(ALPHA), Some((IGNORE_FILE, ALPHA)));
+    write_file(&scratch.path, ALPHA, ALPHA_LOCAL);
+    let range = HunkRange { old_start: 1, old_lines: 3, new_start: 0, new_lines: 0 };
+
+    let failure = revert_hunk(repo_argument(&scratch), Some(&old), &new, ALPHA, range)
+        .expect_err("an ignored file must not be overwritten");
+
+    assert!(matches!(failure, Error::PatchConflict { .. }), "{failure:?}");
+    assert_eq!(read_file(&scratch, ALPHA), ALPHA_LOCAL);
+}
+
+const BLOCKER: &str = "config";
+const BLOCKED: &str = "config/app.yml";
+const BLOCKED_PATCH: &str = "diff --git a/config/app.yml b/config/app.yml\n\
+new file mode 100644\n\
+--- /dev/null\n\
++++ b/config/app.yml\n\
+@@ -0,0 +1 @@\n\
++added\n";
+
+#[test]
+fn a_file_in_place_of_a_parent_directory_stops_the_patch_and_the_revert() {
+    let scratch = scratch("patch-blocked-parent", &[(BLOCKED, ALPHA_BASE), (BETA, BETA_BASE)]);
+    let old = head_oid(&scratch);
+    let new = commit_step(&scratch, Some(BLOCKED), None);
+    std::fs::remove_dir(scratch.path.join(BLOCKER)).expect("empty directory must be removable");
+    write_file(&scratch.path, BLOCKER, ALPHA_LOCAL);
+    let range = HunkRange { old_start: 1, old_lines: 3, new_start: 0, new_lines: 0 };
+
+    let reverted = revert_hunk(repo_argument(&scratch), Some(&old), &new, BLOCKED, range);
+    let applied = apply_patch(repo_argument(&scratch), request(BLOCKED_PATCH));
+
+    for outcome in [reverted, applied] {
+        assert!(matches!(outcome, Err(Error::PatchConflict { .. })), "{outcome:?}");
+    }
+    assert_eq!(read_file(&scratch, BLOCKER), ALPHA_LOCAL);
 }

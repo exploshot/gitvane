@@ -3142,6 +3142,7 @@ version = "0.1.0"
 dependencies = [
  "agent-mcp",
  "agents",
+ "blake3",
  "dependency-insights",
  "futures-util",
  "getrandom 0.3.4",
@@ -3167,6 +3168,7 @@ dependencies = [
  "tempfile",
  "test-support",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "url",
  "workspace-runtime",
@@ -7635,6 +7637,7 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "base64 0.22.1",
+ "blake3",
  "chrono",
  "dbus",
  "dbus-secret-service",

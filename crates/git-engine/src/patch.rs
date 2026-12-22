@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, DiffOptions, Email, EmailCreateOptions,
-    ErrorCode, FileMode, Repository,
+    ApplyLocation, ApplyOptions, Delta, Diff, DiffDelta, DiffFile, DiffHunk, DiffOptions, Email,
+    EmailCreateOptions, ErrorCode, FileMode, Patch, Repository,
 };
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
@@ -40,6 +40,8 @@ const MERGE_PATCH_UNSUPPORTED: &str = "merge commits require a selected mainline
 const EMPTY_COMMIT_PATCH: &str = "commit contains no file changes";
 const PATCH_NOT_UTF8: &str = "generated patch is not UTF-8";
 const HUNK_NOT_IN_REVISION: &str = "hunk is not in the revision diff";
+const HUNK_OF_NEW_PATH: &str =
+    "the revision adds or renames this file, so a single hunk of it cannot be reverted";
 const REVERT_DIFF: &str = "revert_hunk_diff";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +100,7 @@ pub fn apply_patch(
     let delta_paths = validated_delta_paths(&repo, &diff)?;
     check_applies(&repo, &diff, &delta_paths)?;
     repo.apply(&diff, ApplyLocation::WorkDir, None)
-        .map_err(|err| Error::PatchRejected { detail: err.message().to_string() })?;
+        .map_err(|failure| apply_failure(&failure, &delta_paths))?;
     let applied_paths: BTreeSet<String> = delta_paths.into_iter().collect();
     Ok(PatchApplyOutcome {
         applied_paths: applied_paths.into_iter().collect(),
@@ -127,31 +129,38 @@ pub fn revert_hunk(
         .map_err(|err| git_err(REVERT_DIFF, err))?;
     let delta_paths = validated_delta_paths(&repo, &diff)?;
     let wanted = range.reversed();
-    let mut matched: usize = 0;
-    {
-        let mut options = ApplyOptions::new();
-        options.hunk_callback(|hunk| {
-            let found = hunk.is_some_and(|hunk| {
-                (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines()) == wanted
-            });
-            matched += usize::from(found);
-            found
-        });
-        repo.apply(&diff, ApplyLocation::WorkDir, Some(&mut options)).map_err(|failure| {
-            match failure.code() {
-                ErrorCode::ApplyFail => Error::PatchConflict { paths: delta_paths.clone() },
-                _ => Error::PatchRejected { detail: failure.message().to_string() },
-            }
-        })?;
+    let matched = Patch::from_diff(&diff, 0)
+        .and_then(|patch| patch.map(|patch| matching_hunks(&patch, wanted)).transpose())
+        .map_err(|err| git_err(REVERT_DIFF, err))?;
+    if delta_paths.len() != 1 || matched != Some(1) {
+        let new_path = diff.deltas().any(|delta| delta.status() == Delta::Deleted);
+        let detail = if new_path { HUNK_OF_NEW_PATH } else { HUNK_NOT_IN_REVISION };
+        return Err(Error::PatchRejected { detail: detail.to_string() });
     }
-    if matched != 1 {
-        return Err(Error::PatchRejected { detail: HUNK_NOT_IN_REVISION.to_string() });
-    }
+    let mut options = ApplyOptions::new();
+    options.hunk_callback(|hunk| hunk.is_some_and(|hunk| hunk_range(&hunk) == wanted));
+    repo.apply(&diff, ApplyLocation::WorkDir, Some(&mut options))
+        .map_err(|failure| apply_failure(&failure, &delta_paths))?;
     Ok(PatchApplyOutcome {
         applied_paths: delta_paths,
         conflicted_paths: Vec::new(),
         skipped_paths: Vec::new(),
     })
+}
+
+pub(crate) fn hunk_range(hunk: &DiffHunk<'_>) -> (u32, u32, u32, u32) {
+    (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
+}
+
+pub(crate) fn matching_hunks(
+    patch: &Patch<'_>,
+    wanted: (u32, u32, u32, u32),
+) -> Result<usize, git2::Error> {
+    let mut matching = 0;
+    for index in 0..patch.num_hunks() {
+        matching += usize::from(hunk_range(&patch.hunk(index)?.0) == wanted);
+    }
+    Ok(matching)
 }
 
 fn bounded_patch_text(patch_text: &str) -> Result<&[u8], Error> {
@@ -286,12 +295,16 @@ fn check_applies(repo: &Repository, diff: &Diff<'_>, delta_paths: &[String]) -> 
     let Err(failure) = outcome else {
         return Ok(());
     };
-    if failure.code() == ErrorCode::ApplyFail {
-        return Err(Error::PatchConflict {
-            paths: conflicted_delta_paths(visited_deltas, delta_paths),
-        });
+    Err(apply_failure(&failure, &conflicted_delta_paths(visited_deltas, delta_paths)))
+}
+
+fn apply_failure(failure: &git2::Error, paths: &[String]) -> Error {
+    match failure.code() {
+        ErrorCode::ApplyFail | ErrorCode::Conflict => {
+            Error::PatchConflict { paths: paths.to_vec() }
+        }
+        _ => Error::PatchRejected { detail: failure.message().to_string() },
     }
-    Err(Error::PatchRejected { detail: failure.message().to_string() })
 }
 
 fn conflicted_delta_paths(visited_deltas: usize, delta_paths: &[String]) -> Vec<String> {

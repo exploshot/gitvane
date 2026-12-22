@@ -1215,6 +1215,101 @@ fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
 }
 
 #[test]
+fn pull_subtree_keeps_an_edit_made_during_the_fetch() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+    let file = main.directory.path().join("vendor/lib/lib.txt");
+    let started = std::cell::Cell::new(false);
+    let checkpoint = || -> Result<(), Error> {
+        if started.replace(true) {
+            std::fs::write(&file, "local edit\n").unwrap();
+        }
+        Ok(())
+    };
+
+    let error = git_engine::pull_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreePullRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: HEAD_REF.to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &checkpoint,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::DirtyWorktree, .. }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edit\n");
+}
+
+#[test]
+fn pull_subtree_keeps_the_local_edit_of_a_skip_worktree_file() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    let prefix = main.directory.path().join("vendor/lib");
+    let (file, incoming) = (prefix.join("lib.txt"), prefix.join("new.txt"));
+    let marked = std::process::Command::new("git")
+        .args(["update-index", "--skip-worktree", "vendor/lib/lib.txt"])
+        .current_dir(main.directory.path())
+        .status()
+        .unwrap();
+    assert!(marked.success());
+    std::fs::write(&file, "local edit\n").unwrap();
+    let checkpoint = || -> Result<(), Error> {
+        if incoming.exists() {
+            return Err(Error::RepositoryNotInSession { path: None });
+        }
+        Ok(())
+    };
+    let pull = || {
+        git_engine::pull_subtree_with_remote(
+            &main.path_argument(),
+            &shared_types::SubtreePullRequest {
+                prefix: "vendor/lib".to_owned(),
+                remote_url: remote.path_argument(),
+                git_ref: HEAD_REF.to_owned(),
+                squash: false,
+                configured_remote: None,
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            &checkpoint,
+        )
+        .unwrap_err()
+    };
+
+    remote.add_root_file("new.txt", "new\n");
+    remote.commit_with_message("remote adds a file");
+    let cancelled = pull();
+    assert!(matches!(cancelled, Error::RepositoryNotInSession { .. }), "{cancelled:?}");
+    assert!(!incoming.exists());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edit\n");
+
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote changes the edited file");
+    let refused = pull();
+    assert!(
+        matches!(
+            refused,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::DirtyWorktree, .. }
+        ),
+        "{refused:?}"
+    );
+    assert!(!incoming.exists());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edit\n");
+}
+
+#[test]
 fn local_subtree_push_refuses_upload_before_publishing() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");

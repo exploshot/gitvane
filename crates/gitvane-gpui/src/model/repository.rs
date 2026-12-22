@@ -9,7 +9,7 @@ use shared_types::{
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
 };
 
-use super::context_menu::{FolderDeletion, remote_delete_request};
+use super::context_menu::{FolderDeletion, Inspection, remote_delete_request};
 use super::ref_folders::{folder_scope, folder_subtree};
 use super::repository_pull_requests::OpenCount;
 use crate::copy::{self, BranchLink};
@@ -553,7 +553,8 @@ impl RepositoryData {
             }
             _ => return None,
         };
-        Some(FolderDeletion { remote, skipped, branches })
+        let unmerged = if remote.is_some() { Inspection::Ready(0) } else { Inspection::Inspecting };
+        Some(FolderDeletion { remote, skipped, branches, unmerged })
     }
 
     fn linked_worktree(&self, branch: &BranchRef) -> Option<BranchWorktree> {

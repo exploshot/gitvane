@@ -213,6 +213,9 @@ pub fn diagram_pie_slice(label: &str, value: f32, percent: f32, show_data: bool)
         false => format!("{label}: {percent:.1}%"),
     }
 }
+pub fn diagram_annotation(name: &str) -> String {
+    format!("\u{ab}{name}\u{bb}")
+}
 pub fn diagram_branch_label(label: &str) -> String {
     format!("[{label}]")
 }

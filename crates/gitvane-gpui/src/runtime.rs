@@ -10,7 +10,6 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
@@ -87,7 +86,7 @@ use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
-use providers::advisory::FirstRequestAnnouncer;
+use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -106,10 +105,11 @@ use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
-    ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -166,7 +166,7 @@ use workspace_runtime::dashboard::{
     DashboardFailure, DashboardService, DashboardSnapshot, READS_FAILURE_SOURCE, RowFailureSource,
 };
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
-use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_session::{DashboardSession, ProviderAccounts};
 use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -212,7 +212,9 @@ use crate::pull_requests::{
     sync_listed_pull_requests, take_offline_set,
 };
 use crate::remote::RemoteRuntime;
-use workspace_runtime::pull_request_offline::{OfflineRelease, OfflineReport};
+use workspace_runtime::pull_request_offline::{
+    OfflineRelease, OfflineReport, stored_review_comments,
+};
 
 mod branch_review;
 pub mod jira_media;
@@ -222,7 +224,6 @@ mod review_drafts;
 pub(crate) mod review_hotspots;
 mod team_document;
 
-const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
@@ -926,6 +927,7 @@ impl DashboardRuntime {
     }
 
     pub fn set_suspended(&self, suspended: bool) {
+        self.service.set_shown(!suspended);
         self.watches.set_shown(!suspended);
         if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
             spawn_refresh(&self.handle, self.service.clone());
@@ -1074,7 +1076,10 @@ pub struct RepositoryRuntime {
 
 pub enum CorpusRefreshEvent {
     Syncing,
-    Settled(Result<Option<AdvisoryCorpusSyncOutcome>>),
+    Settled {
+        ecosystem: Option<shared_types::Ecosystem>,
+        result: Result<Option<AdvisoryCorpusSyncOutcome>>,
+    },
 }
 
 async fn summary_context(
@@ -1104,6 +1109,11 @@ impl RepositoryProviders {
     fn open_reviews(&self) -> Arc<OpenReviews> {
         Arc::clone(&self.open_reviews)
     }
+}
+
+pub struct ConversationReads {
+    pub stored: RuntimeFuture<Vec<ConversationComment>>,
+    pub live: RuntimeFuture<Vec<ConversationComment>>,
 }
 
 pub struct ReviewStream {
@@ -1733,13 +1743,43 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_review_conversation(
+    pub fn stored_review_comments(
         &self,
         repository: ProviderRepository,
         number: u64,
-    ) -> RuntimeFuture<Vec<ConversationComment>> {
-        let comments = self.provider_review_comments(repository, number);
-        Box::pin(async move { conversation_comments(comments.await?) })
+    ) -> RuntimeFuture<Vec<ProviderReviewComment>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            let environment = &providers.environment;
+            let account =
+                environment.provider().connected_account_id(&repository.connection_id).await;
+            match account {
+                Some(account) => {
+                    stored_review_comments(
+                        environment.store(),
+                        &account,
+                        &repository.remote_id,
+                        number,
+                    )
+                    .await
+                }
+                None => Ok(Vec::new()),
+            }
+        })
+    }
+
+    pub fn review_conversation(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> ConversationReads {
+        let stored = self.stored_review_comments(repository.clone(), number);
+        let live = self.provider_review_comments(repository, number);
+        ConversationReads {
+            stored: Box::pin(async move { conversation_comments(stored.await?) }),
+            live: Box::pin(async move { conversation_comments(live.await?.items) }),
+        }
     }
 
     pub fn write_provider_review_comment(
@@ -2421,6 +2461,28 @@ impl RepositoryRuntime {
         )
     }
 
+    pub fn unmerged_branches(
+        &self,
+        path: PathBuf,
+        branches: Vec<BranchRef>,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut unmerged = Vec::new();
+            for branch in branches {
+                let operation = ReadOperation::ContextTarget {
+                    commit_oid: branch.target_sha,
+                    branch_name: Some(branch.name),
+                };
+                let state = session.load(path.clone(), operation).await?.into_context_target()?;
+                if state.branch_merged == Some(false) {
+                    unmerged.push(branch.full_name);
+                }
+            }
+            Ok(unmerged)
+        })
+    }
+
     pub fn rebase_availability(
         &self,
         path: PathBuf,
@@ -2473,17 +2535,13 @@ impl RepositoryRuntime {
         path: PathBuf,
         submodule_path: String,
         head: String,
+        limit: u32,
     ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let operation = ReadOperation::SubmoduleHistory {
-                submodule_path,
-                head,
-                limit: COMMIT_LIST_PAGE_LIMIT,
-            };
+            let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
             let page = session.load(path, operation).await?.into_log_page()?;
-            let more = page.has_more || page.truncation.is_some();
-            Ok((page.nodes, more))
+            Ok((page.nodes, page.has_more))
         })
     }
 
@@ -3147,7 +3205,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })
     }
 
-    pub fn provider_accounts(&self) -> RuntimeFuture<Vec<ProviderAccount>> {
+    pub fn provider_accounts(&self) -> RuntimeFuture<ProviderAccounts> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { session.provider_accounts().await })
     }
@@ -3299,30 +3357,27 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let preferred = match read {
-                DiffRead::File(file) => {
-                    let file = diff_of_file(&session, path, target, file, ignore_whitespace);
-                    return Ok(vec![file.await?]);
+            match read {
+                DiffRead::File(None) => return Ok(Vec::new()),
+                DiffRead::File(Some(file)) => {
+                    let read =
+                        ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
+                    let files = session.load(path, read).await?.into_diff_path()?;
+                    let wanted = files.into_iter().find(|entry| {
+                        [&entry.old_path, &entry.new_path]
+                            .into_iter()
+                            .flatten()
+                            .any(|at| *at == file)
+                    });
+                    return Ok(wanted.into_iter().collect());
                 }
                 DiffRead::Everything if !ignore_whitespace => {
                     return session.load(path, ReadOperation::Diff { target }).await?.into_diff();
                 }
-                DiffRead::Everything => None,
-                DiffRead::Preferred(file) => Some(file),
-            };
-            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
-            let mut summaries = session.load(path.clone(), read).await?.into_diff_files()?;
-            if let Some(preferred) = preferred {
-                let named = preferred.as_deref().and_then(|wanted| {
-                    summaries.iter().find(|summary| {
-                        summary.old_path.as_deref() == Some(wanted)
-                            || summary.new_path.as_deref() == Some(wanted)
-                    })
-                });
-                let chosen: Vec<_> =
-                    named.or_else(|| summaries.first()).cloned().into_iter().collect();
-                summaries = chosen;
+                DiffRead::Everything => {}
             }
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let summaries = session.load(path.clone(), read).await?.into_diff_files()?;
             let mut files = Vec::with_capacity(summaries.len());
             for summary in summaries {
                 let file = summary
@@ -4177,9 +4232,12 @@ impl RepositoryRuntime {
                 &sync,
                 source.directory.clone(),
                 load_settings,
-                announcer,
-                move |result| {
-                    if publisher.send(CorpusRefreshEvent::Settled(result)).is_err() {
+                || {
+                    Ok(ReqwestAdvisoryTransport::new()?
+                        .announcing_first_request(Arc::clone(&announcer)))
+                },
+                move |ecosystem, result| {
+                    if publisher.send(CorpusRefreshEvent::Settled { ecosystem, result }).is_err() {
                         tracing::warn!("{CORPUS_EVENTS_CLOSED}");
                     }
                 },
@@ -4221,7 +4279,7 @@ impl RepositoryRuntime {
                 budget_bytes: settings.corpus_budget_bytes,
                 force: false,
             };
-            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+            let transport = ReqwestAdvisoryTransport::new()?;
             AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
         })
     }
@@ -4502,13 +4560,6 @@ impl RepositoryRuntime {
             ReadOperation::ReviewFiles { base_oid, head_oid },
             ReadResult::into_review_files,
         )
-    }
-
-    pub fn settle(&self, wait: Duration) -> RuntimeFuture<()> {
-        run_on(&self.handle, async move {
-            tokio::time::sleep(wait).await;
-            Ok(())
-        })
     }
 
     pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<WatchBaseline> {

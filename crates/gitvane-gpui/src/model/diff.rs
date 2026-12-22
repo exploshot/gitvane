@@ -99,16 +99,14 @@ pub enum DiffMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffRead {
-    File(String),
-    Preferred(Option<String>),
+    File(Option<String>),
     Everything,
 }
 
 pub fn diff_read(scope: DiffScope, file: Option<String>) -> DiffRead {
-    match (scope, file) {
-        (DiffScope::PerFile, Some(file)) => DiffRead::File(file),
-        (DiffScope::PerFile, None) => DiffRead::Preferred(None),
-        (DiffScope::Scrolling, _) => DiffRead::Everything,
+    match scope {
+        DiffScope::PerFile => DiffRead::File(file),
+        DiffScope::Scrolling => DiffRead::Everything,
     }
 }
 
@@ -740,6 +738,9 @@ pub struct DiffModel {
     ignore_whitespace: bool,
     anchoring: Anchoring,
     status: DiffStatus,
+    scope: DiffScope,
+    focus: Option<SharedString>,
+    loaded: Vec<Arc<DiffFile>>,
     files: Vec<Arc<DiffFile>>,
     entries: Vec<FileEntry>,
     rows: Vec<DiffRow>,
@@ -771,6 +772,9 @@ impl Default for DiffModel {
             ignore_whitespace: false,
             anchoring: Anchoring::default(),
             status: DiffStatus::Idle,
+            scope: DiffScope::default(),
+            focus: None,
+            loaded: Vec::new(),
             files: Vec::new(),
             entries: Vec::new(),
             rows: Vec::new(),
@@ -980,6 +984,8 @@ impl DiffModel {
     fn clear(&mut self, status: DiffStatus) -> u64 {
         self.status = status;
         self.subject = None;
+        self.focus = None;
+        self.loaded.clear();
         self.files.clear();
         self.entries.clear();
         self.set_rows(Vec::new());
@@ -1004,21 +1010,15 @@ impl DiffModel {
         }
         match outcome {
             Ok(files) => {
-                let files: Vec<Arc<DiffFile>> = files.into_iter().map(Into::into).collect();
-                self.images = files
+                self.loaded = files.into_iter().map(Into::into).collect();
+                self.images = self
+                    .loaded
                     .iter()
                     .flat_map(|file| blob_oids(file))
                     .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
-                self.contexts = files.iter().map(|file| initial_gaps(file)).collect();
-                self.folded.clear();
-                let rows = self.laid_out(&files);
-                self.set_rows(rows);
-                self.entries = files.iter().map(|file| file_entry(file)).collect();
-                self.files = files;
-                self.refresh_marked();
-                self.chosen.clear();
-                self.range.clear();
+                self.entries = self.loaded.iter().map(|file| file_entry(file)).collect();
+                self.present();
                 self.status = DiffStatus::Ready;
                 DiffEffect::Applied
             }
@@ -1033,6 +1033,49 @@ impl DiffModel {
         }
     }
 
+    fn present(&mut self) {
+        self.files = match self.scope {
+            DiffScope::Scrolling => self.loaded.clone(),
+            DiffScope::PerFile => {
+                let focused = self.focused().and_then(|index| self.loaded.get(index));
+                focused.cloned().into_iter().collect()
+            }
+        };
+        self.folded.clear();
+        self.chosen.clear();
+        self.range.clear();
+        self.less_all_context();
+    }
+
+    pub fn scope(&self) -> DiffScope {
+        self.scope
+    }
+
+    pub fn set_scope(&mut self, scope: DiffScope) {
+        if self.scope != scope {
+            self.scope = scope;
+            self.present();
+        }
+    }
+
+    pub fn focused(&self) -> Option<usize> {
+        match (self.scope, &self.focus) {
+            (DiffScope::Scrolling, _) => None,
+            (DiffScope::PerFile, None) => (!self.loaded.is_empty()).then_some(0),
+            (DiffScope::PerFile, Some(path)) => {
+                self.entries.iter().position(|entry| entry.path == *path).or_else(|| {
+                    self.loaded
+                        .iter()
+                        .position(|file| file.old_path.as_deref() == Some(path.as_ref()))
+                })
+            }
+        }
+    }
+
+    pub fn focused_path(&self) -> Option<&str> {
+        Some(self.entries.get(self.focused()?)?.path.as_ref())
+    }
+
     pub fn refresh(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
@@ -1040,7 +1083,7 @@ impl DiffModel {
         if self.status == DiffStatus::Ready
             && outcome
                 .as_ref()
-                .is_ok_and(|files| files.iter().eq(self.files.iter().map(Arc::as_ref)))
+                .is_ok_and(|files| files.iter().eq(self.loaded.iter().map(Arc::as_ref)))
         {
             return DiffEffect::Unchanged;
         }
@@ -1399,15 +1442,16 @@ impl DiffModel {
         self.files.get(file)?.new_path.as_deref()
     }
 
+    pub fn listed_path(&self, index: usize) -> Option<&str> {
+        self.loaded.get(index)?.new_path.as_deref()
+    }
+
     pub fn new_paths(&self) -> Vec<String> {
-        self.files.iter().filter_map(|file| file.new_path.clone()).collect()
+        self.loaded.iter().filter_map(|file| file.new_path.clone()).collect()
     }
 
     pub fn file_titles(&self) -> impl Iterator<Item = &SharedString> {
-        self.rows.iter().filter_map(|row| match row {
-            DiffRow::File(header) => Some(&header.title),
-            _ => None,
-        })
+        self.entries.iter().map(|entry| &entry.title)
     }
 
     pub fn file_entries(&self) -> &[FileEntry] {
@@ -1455,7 +1499,8 @@ impl DiffModel {
     }
 
     pub fn file_stats_at(&self, top: usize) -> Option<FileStats> {
-        Some(self.entries.get(self.file_index_at(top)?)?.stats)
+        let shown = self.file_index_at(top)?;
+        Some(self.entries.get(self.focused().or(Some(shown))?)?.stats)
     }
 
     pub fn file_paths_at(&self, top: usize) -> Option<FilePaths<'_>> {
@@ -1490,9 +1535,17 @@ impl DiffModel {
             .position(|row| matches!(row, DiffRow::Thread { block, .. } if block.id == thread))
     }
 
-    pub fn locate_file(&self, title: &str) -> FileLocation {
+    pub fn reveal_file(&mut self, title: &str) -> FileLocation {
         let named =
             |shown: &str| shown == title || (title.ends_with('/') && shown.starts_with(title));
+        let listed = self.entries.iter().find(|entry| named(entry.title.as_ref()));
+        if let Some(path) = listed.map(|entry| entry.path.clone()) {
+            let before = self.focused();
+            self.focus = Some(path);
+            if self.focused() != before {
+                self.present();
+            }
+        }
         let row = self
             .rows
             .iter()

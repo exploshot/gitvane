@@ -12,6 +12,12 @@ path = "src/lib.rs"
 [[bin]]
 name = "gitvane-structural-helper"
 path = "src/bin/gitvane-structural-helper.rs"
+test = false
+
+[[bin]]
+name = "e2e_fixtures"
+path = "src/bin/e2e_fixtures.rs"
+test = false
 
 [[bin]]
 name = "e2e_fixtures"

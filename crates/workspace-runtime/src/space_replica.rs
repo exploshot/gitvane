@@ -1,0 +1,712 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use serde::{Serialize, Serializer};
+use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
+use shared_types::{OperationSpan, QuotaClaim, SpaceRole};
+use store::{
+    ForeignOwner, SpaceHash, SpaceLogPage, SpacePendingReason, SpaceRejection, SqlStore,
+    StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState,
+};
+use team_docs::{
+    Acceptance, DeviceId, DocumentIdentity, EntryHeader, RecordId, SpaceEntry, SpaceId,
+    SpaceIdentity, SpaceKeys, TeamDocumentKind, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    devices_hex, refuse,
+};
+
+use crate::blocking::run_blocking;
+use crate::local_review_quality::timestamp;
+use crate::team_document_access::require_claimable_document;
+use crate::team_document_sync::{NamedReplica, fold_local_store};
+
+const OPERATION: &str = "space_sync";
+const MAX_CRASHED_ATTEMPTS: u8 = 2;
+const RETRY: StoredSpaceEntryState = StoredSpaceEntryState::Pending(SpacePendingReason::Gap);
+const OVERDUE_SECONDS: i64 = 60 * 60;
+
+fn authors_hex<S: Serializer>(
+    operations: &[(String, DeviceId)],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(operations.iter().map(|(document, author)| (document, author.to_hex())))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullOutcome {
+    pub merged: usize,
+    pub rewound: bool,
+    #[serde(serialize_with = "devices_hex")]
+    pub foreign_records: Vec<DeviceId>,
+    #[serde(serialize_with = "authors_hex")]
+    pub reused_operations: Vec<(String, DeviceId)>,
+    pub overdue_records: usize,
+    pub overdue_gaps: usize,
+}
+
+pub(crate) struct Arrival {
+    pub(crate) seq: u64,
+    pub(crate) hash: SpaceHash,
+    pub(crate) bytes: Option<Vec<u8>>,
+}
+
+pub(crate) struct MissingRecords {
+    pub(crate) records: Vec<Vec<u8>>,
+    pub(crate) claim: QuotaClaim,
+}
+
+pub(crate) enum Outgoing {
+    Held,
+    Entries { sealed: Vec<Vec<u8>>, claim: QuotaClaim },
+}
+
+#[derive(Default)]
+struct Moved {
+    connected: bool,
+    head: bool,
+    documents: BTreeSet<String>,
+}
+
+struct Candidate {
+    seq: u64,
+    row: StoredSpaceEntry,
+    update: VerifiedUpdate,
+}
+
+impl Candidate {
+    fn settled(self, state: StoredSpaceEntryState) -> (u64, StoredSpaceEntry) {
+        (self.seq, StoredSpaceEntry { state, ..self.row })
+    }
+}
+
+pub struct SpaceReplica {
+    space: SpaceId,
+    open: Option<OpenSpace>,
+}
+
+impl SpaceReplica {
+    pub async fn open(
+        store: Arc<SqlStore>,
+        identity: Arc<SpaceIdentity>,
+        space: SpaceId,
+    ) -> Result<Self> {
+        let open = run_blocking(OPERATION, move || OpenSpace::load(store, identity, space)).await?;
+        Ok(Self { space, open: Some(open) })
+    }
+
+    pub fn space(&self) -> SpaceId {
+        self.space
+    }
+
+    pub(crate) fn store(&self) -> Result<Arc<SqlStore>> {
+        let open = self.open.as_ref().ok_or_else(|| refuse(RelaySpaceError::Interrupted))?;
+        Ok(Arc::clone(&open.store))
+    }
+
+    pub(crate) async fn run<T, F>(&mut self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut OpenSpace) -> Result<T> + Send + 'static,
+    {
+        let mut open = self.open.take().ok_or_else(|| refuse(RelaySpaceError::Interrupted))?;
+        let (open, value) = run_blocking(OPERATION, move || {
+            let value = work(&mut open)?;
+            Ok((open, value))
+        })
+        .await?;
+        self.open = Some(open);
+        Ok(value)
+    }
+}
+
+fn refused_state(error: Error) -> Result<StoredSpaceEntryState> {
+    use StoredSpaceEntryState::{Pending, Rejected};
+    Ok(match error {
+        Error::RelaySpace { reason } => match reason {
+            RelaySpaceError::DeviceRemoved
+            | RelaySpaceError::SlotRefused
+            | RelaySpaceError::CryptoFailed
+            | RelaySpaceError::RandomUnavailable => return Err(refuse(reason)),
+            RelaySpaceError::UnknownEpoch | RelaySpaceError::BrokenChain => {
+                Pending(SpacePendingReason::UnknownEpoch)
+            }
+            RelaySpaceError::UnsupportedVersion => Pending(SpacePendingReason::UnsupportedVersion),
+            RelaySpaceError::UnknownAuthor => Rejected(SpaceRejection::UnknownAuthor),
+            RelaySpaceError::NotAdmin => Rejected(SpaceRejection::NotAdmin),
+            RelaySpaceError::WrongSpace => Rejected(SpaceRejection::WrongSpace),
+            RelaySpaceError::TooLarge => Rejected(SpaceRejection::TooLarge),
+            RelaySpaceError::PersonalDocument => Rejected(SpaceRejection::PersonalDocument),
+            RelaySpaceError::SnapshotRefused => Rejected(SpaceRejection::SnapshotRefused),
+            RelaySpaceError::Unauthentic => Rejected(SpaceRejection::Unauthentic),
+            RelaySpaceError::ForeignBranch => Rejected(SpaceRejection::ForeignBranch),
+            RelaySpaceError::ReusedOperation { .. } => Rejected(SpaceRejection::ReusedOperation),
+            _ => Rejected(SpaceRejection::Malformed),
+        },
+        Error::TeamDocument { reason } => match reason {
+            TeamDocumentRejection::OutdatedUpdate => Pending(SpacePendingReason::Gap),
+            TeamDocumentRejection::UnsupportedSchema => {
+                Pending(SpacePendingReason::UnsupportedVersion)
+            }
+            TeamDocumentRejection::TooLarge => Rejected(SpaceRejection::TooLarge),
+            _ => Rejected(SpaceRejection::Undecodable),
+        },
+        other => return Err(other),
+    })
+}
+
+pub(crate) fn document_identity(document: &StoredSpaceDocument) -> Result<DocumentIdentity> {
+    TeamDocumentKind::for_document(&document.name)
+        .ok_or_else(|| refuse(RelaySpaceError::Malformed))
+        .and_then(|kind| DocumentIdentity::new(&document.root, kind, &document.scope))
+}
+
+pub(crate) fn accepted_record(row: &StoredSpaceEntry) -> Option<&[u8]> {
+    match &row.kind {
+        StoredSpaceEntryKind::Epoch { record }
+            if row.state == StoredSpaceEntryState::Merged && !record.is_empty() =>
+        {
+            Some(record)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) struct OpenSpace {
+    pub(crate) store: Arc<SqlStore>,
+    pub(crate) identity: Arc<SpaceIdentity>,
+    pub(crate) space: SpaceId,
+    pub(crate) keys: SpaceKeys,
+    generation: u64,
+    relisted: bool,
+    moved: Moved,
+    outcome: PullOutcome,
+}
+
+impl OpenSpace {
+    pub(crate) fn load(
+        store: Arc<SqlStore>,
+        identity: Arc<SpaceIdentity>,
+        space: SpaceId,
+    ) -> Result<Self> {
+        let stored = store::get_space(&store, space.as_bytes())?
+            .ok_or_else(|| refuse(RelaySpaceError::NotStored))?;
+        let rows = store::list_space_entries(&store, space.as_bytes())?;
+        let started = stored.space.admin_work.as_ref().and_then(|work| work.record.as_deref());
+        let records = rows.iter().filter_map(|(_, row)| accepted_record(row)).chain(started);
+        let head = RecordId::from_bytes(stored.space.head);
+        let keys = SpaceKeys::pinned(space, head, &identity, records)?;
+        if *keys.genesis().as_bytes() != stored.space.genesis {
+            return Err(refuse(RelaySpaceError::ForeignBranch));
+        }
+        let moved = Moved { connected: true, ..Moved::default() };
+        let generation = stored.generation;
+        let outcome = PullOutcome::default();
+        let relisted = false;
+        let mut open = Self { store, identity, space, keys, generation, relisted, moved, outcome };
+        open.follow_stored_records(&rows)?;
+        Ok(open)
+    }
+
+    fn rows(&self) -> Result<Vec<(u64, StoredSpaceEntry)>> {
+        store::list_space_entries(&self.store, self.space.as_bytes())
+    }
+
+    fn follow_stored_records(&mut self, rows: &[(u64, StoredSpaceEntry)]) -> Result<()> {
+        for record in rows.iter().filter_map(|(_, row)| accepted_record(row)) {
+            if !self.keys.holds(RecordId::of(record)) {
+                self.keys.accept(&self.identity, record)?;
+                self.moved.head = true;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn position(&mut self) -> Result<(u64, Option<SpaceHash>)> {
+        let stored = store::get_space(&self.store, self.space.as_bytes())?
+            .ok_or_else(|| refuse(RelaySpaceError::NotStored))?;
+        let rows = self.rows()?;
+        self.follow_stored_records(&rows)?;
+        self.generation = stored.generation;
+        let held = rows.iter().find(|(seq, _)| *seq == stored.cursor).map(|(_, row)| row.hash);
+        Ok((stored.cursor, held))
+    }
+
+    pub(crate) fn known(&self, listed: &[(u64, SpaceHash)]) -> Result<BTreeSet<SpaceHash>> {
+        let held: BTreeSet<SpaceHash> = self.rows()?.iter().map(|(_, row)| row.hash).collect();
+        Ok(listed.iter().map(|(_, hash)| *hash).filter(|hash| held.contains(hash)).collect())
+    }
+
+    pub(crate) fn missing_records(&self, present: &BTreeSet<SpaceHash>) -> Result<MissingRecords> {
+        let records = self
+            .rows()?
+            .iter()
+            .filter(|(_, row)| !present.contains(&row.hash))
+            .filter_map(|(_, row)| accepted_record(row).map(<[u8]>::to_vec))
+            .collect();
+        let claim = if self.is_admin() { QuotaClaim::OwnerReserve } else { QuotaClaim::Normal };
+        Ok(MissingRecords { records, claim })
+    }
+
+    pub(crate) fn rewind(&mut self, listed: &[(u64, SpaceHash)]) -> Result<()> {
+        self.outcome.rewound = true;
+        self.moved.connected = true;
+        store::rewind_space_cursor(&self.store, self.space.as_bytes(), listed)
+    }
+
+    pub(crate) fn waits_for_missing(&mut self) -> Result<bool> {
+        if !self.relisted {
+            self.relisted = self.rows()?.iter().any(|(_, row)| {
+                matches!(
+                    row.state,
+                    StoredSpaceEntryState::Pending(
+                        SpacePendingReason::UnknownEpoch | SpacePendingReason::Gap
+                    )
+                )
+            });
+            return Ok(self.relisted);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn absent(
+        &self,
+        listed: Vec<(u64, SpaceHash)>,
+    ) -> Result<Option<Vec<(u64, SpaceHash)>>> {
+        let held: BTreeMap<u64, SpaceHash> =
+            self.rows()?.into_iter().map(|(seq, row)| (seq, row.hash)).collect();
+        let replaced =
+            |(seq, hash): &(u64, SpaceHash)| held.get(seq).is_some_and(|old| old != hash);
+        if listed.iter().any(replaced) {
+            return Ok(None);
+        }
+        Ok(Some(listed.into_iter().filter(|(seq, _)| !held.contains_key(seq)).collect()))
+    }
+
+    fn is_admin(&self) -> bool {
+        self.keys.role_of(self.identity.device_id()).is_some_and(SpaceRole::is_admin)
+    }
+
+    pub(crate) fn owner(&self, identity: &DocumentIdentity) -> Result<Option<String>> {
+        if !matches!(
+            identity.kind(),
+            TeamDocumentKind::Threads | TeamDocumentKind::ReviewState | TeamDocumentKind::Multiplan
+        ) || !identity.belongs_to(self.space)
+        {
+            return Ok(None);
+        }
+        for (repository, link) in store::list_space_links(&self.store)? {
+            if link.space != *self.space.as_bytes() || link.root != identity.root() {
+                continue;
+            }
+            match require_claimable_document(&self.store, &identity.name(), &repository, false) {
+                Ok(()) => return Ok(Some(repository)),
+                Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn recorded(&self, record: RecordId) -> Result<bool> {
+        let rows = self.rows()?;
+        let mut accepted = rows.iter().filter_map(|(_, row)| accepted_record(row));
+        Ok(accepted.any(|bytes| RecordId::of(bytes) == record))
+    }
+
+    pub(crate) fn owned_documents(&self) -> Result<Vec<DocumentIdentity>> {
+        if !self.recorded(self.keys.head())? {
+            return Err(refuse(RelaySpaceError::UnknownEpoch));
+        }
+        let mut owned = Vec::new();
+        for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
+            let identity = document_identity(&document)?;
+            if self.owner(&identity)?.is_some() {
+                owned.push(identity);
+            }
+        }
+        Ok(owned)
+    }
+
+    pub(crate) fn outgoing(
+        &self,
+        document: &DocumentIdentity,
+        exports_only: bool,
+    ) -> Result<Outgoing> {
+        let name = document.name();
+        let own = *self.identity.device_id().as_bytes();
+        let role = |author: &SpaceHash| self.keys.role_of(DeviceId::from_bytes(*author));
+        let rows = self.rows()?;
+        let merged: BTreeSet<SpaceHash> = rows
+            .iter()
+            .filter(|(_, row)| row.state == StoredSpaceEntryState::Merged)
+            .map(|(_, row)| row.hash)
+            .collect();
+        let mut counted = BTreeSet::new();
+        let mut logged: Vec<OperationSpan> = Vec::new();
+        let mut removed_author = false;
+        for (_, row) in rows {
+            if row.document.as_deref() != Some(name.as_str()) {
+                continue;
+            }
+            if !merged.contains(&row.hash) {
+                if row.author == own && matches!(row.state, StoredSpaceEntryState::Rejected(_)) {
+                    return Ok(Outgoing::Held);
+                }
+                continue;
+            }
+            let role = role(&row.author);
+            let export = row.kind == StoredSpaceEntryKind::FullExport;
+            let admin = role.is_some_and(SpaceRole::is_admin);
+            if counted.insert(row.hash) {
+                removed_author = role.is_none() || (removed_author && !(export && admin));
+            }
+            if role.is_some() && (admin || !export) {
+                logged.extend(row.spans);
+            }
+        }
+        let export = removed_author && self.is_admin();
+        let (form, claim) = if export {
+            (UpdateForm::FullExport, QuotaClaim::OwnerReserve)
+        } else {
+            (UpdateForm::Difference, QuotaClaim::Normal)
+        };
+        if export {
+            logged.clear();
+        }
+        let nothing = Outgoing::Entries { sealed: Vec::new(), claim };
+        if exports_only && !export {
+            return Ok(nothing);
+        }
+        let replica = NamedReplica::stored(&self.store, &name)?;
+        if self.owner(document)?.is_none() {
+            return Ok(nothing);
+        }
+        let sealed = replica
+            .document()
+            .updates_since(&logged)?
+            .iter()
+            .map(|payload| SpaceEntry::seal(&self.keys, &self.identity, document, form, payload))
+            .collect::<Result<_>>()?;
+        Ok(Outgoing::Entries { sealed, claim })
+    }
+
+    pub(crate) fn due(&mut self) -> Result<Vec<Vec<(u64, SpaceHash)>>> {
+        let moved = std::mem::take(&mut self.moved);
+        let documents: BTreeMap<String, StoredSpaceDocument> =
+            store::list_space_documents(&self.store, self.space.as_bytes())?
+                .into_iter()
+                .map(|document| (document.name.clone(), document))
+                .collect();
+        let mut alone = Vec::new();
+        let mut together = Vec::new();
+        for (seq, row) in self.rows()? {
+            let changed = row.document.as_ref().is_some_and(|name| moved.documents.contains(name));
+            let due = match row.state {
+                StoredSpaceEntryState::Attempting(_) => {
+                    alone.push(vec![(seq, row.hash)]);
+                    false
+                }
+                StoredSpaceEntryState::Pending(SpacePendingReason::Gap) => {
+                    moved.connected || changed
+                }
+                StoredSpaceEntryState::Pending(SpacePendingReason::UnknownEpoch) => {
+                    moved.connected || moved.head
+                }
+                StoredSpaceEntryState::Pending(SpacePendingReason::UnsupportedVersion) => {
+                    moved.connected
+                }
+                StoredSpaceEntryState::Rejected(
+                    SpaceRejection::UnknownAuthor | SpaceRejection::NotAdmin,
+                ) => {
+                    (moved.connected || moved.head)
+                        && self.keys.role_of(DeviceId::from_bytes(row.author)).is_some()
+                }
+                StoredSpaceEntryState::NotLinked => {
+                    match row.document.as_ref().and_then(|name| documents.get(name)) {
+                        Some(document) => self.owner(&document_identity(document)?)?.is_some(),
+                        None => false,
+                    }
+                }
+                StoredSpaceEntryState::Merged | StoredSpaceEntryState::Rejected(_) => false,
+            };
+            if due {
+                together.push((seq, row.hash));
+            }
+        }
+        if !together.is_empty() {
+            alone.push(together);
+        }
+        Ok(alone)
+    }
+
+    pub(crate) fn finish(&mut self) -> Result<PullOutcome> {
+        let now = timestamp()?;
+        let mut outcome = std::mem::take(&mut self.outcome);
+        for (_, row) in self.rows()? {
+            if now.saturating_sub(row.seen_at) < OVERDUE_SECONDS {
+                continue;
+            }
+            match row.state {
+                StoredSpaceEntryState::Pending(SpacePendingReason::UnknownEpoch) => {
+                    outcome.overdue_records += 1;
+                }
+                StoredSpaceEntryState::Pending(SpacePendingReason::Gap) => {
+                    outcome.overdue_gaps += 1;
+                }
+                _ => {}
+            }
+        }
+        Ok(outcome)
+    }
+
+    fn accept(&mut self, signer: DeviceId, record: &[u8]) -> Result<StoredSpaceEntryState> {
+        match self.keys.accept(&self.identity, record) {
+            Ok(Acceptance::Unchanged) => Ok(StoredSpaceEntryState::Merged),
+            Ok(Acceptance::Advanced) => {
+                self.moved.head = true;
+                Ok(StoredSpaceEntryState::Merged)
+            }
+            Err(error) => {
+                let state = refused_state(error)?;
+                let foreign = StoredSpaceEntryState::Rejected(SpaceRejection::ForeignBranch);
+                if state == foreign && signer != self.identity.device_id() {
+                    self.outcome.foreign_records.push(signer);
+                }
+                Ok(state)
+            }
+        }
+    }
+
+    fn survey(
+        &mut self,
+        hash: SpaceHash,
+        bytes: &[u8],
+        held: Option<&StoredSpaceEntry>,
+        now: i64,
+    ) -> Result<StoredSpaceEntry> {
+        let mut row = StoredSpaceEntry {
+            hash,
+            size: u64::try_from(bytes.len()).map_err(|_| refuse(RelaySpaceError::TooLarge))?,
+            kind: StoredSpaceEntryKind::Difference,
+            document: None,
+            author: SpaceHash::default(),
+            spans: Vec::new(),
+            seen_at: held.map_or(now, |row| row.seen_at),
+            state: match held.map(|row| row.state) {
+                Some(StoredSpaceEntryState::Attempting(MAX_CRASHED_ATTEMPTS..)) => {
+                    StoredSpaceEntryState::Rejected(SpaceRejection::Crashed)
+                }
+                Some(StoredSpaceEntryState::Attempting(attempts)) => {
+                    StoredSpaceEntryState::Attempting(attempts + 1)
+                }
+                _ => StoredSpaceEntryState::Attempting(1),
+            },
+        };
+        match SpaceEntry::header(bytes, self.space) {
+            Err(error) => row.state = refused_state(error)?,
+            Ok(EntryHeader::Update { author }) => row.author = *author.as_bytes(),
+            Ok(EntryHeader::Record { author }) => {
+                row.author = *author.as_bytes();
+                if bytes.len() > store::MAX_EPOCH_RECORD_BYTES {
+                    row.state = StoredSpaceEntryState::Rejected(SpaceRejection::TooLarge);
+                } else {
+                    row.kind = StoredSpaceEntryKind::Epoch { record: bytes.to_vec() };
+                    row.state = self.accept(author, bytes)?;
+                }
+            }
+        }
+        Ok(row)
+    }
+
+    fn place(
+        &self,
+        row: &mut StoredSpaceEntry,
+        bytes: &[u8],
+    ) -> Result<Option<(StoredSpaceDocument, VerifiedUpdate)>> {
+        let update = match SpaceEntry::open(bytes, &self.keys) {
+            Ok(update) => update,
+            Err(error) => {
+                row.state = refused_state(error)?;
+                return Ok(None);
+            }
+        };
+        let UpdateOrigin::Space { identity, .. } = update.origin() else {
+            return Err(refuse(RelaySpaceError::WrongSpace));
+        };
+        row.kind = match update.form() {
+            UpdateForm::Difference => StoredSpaceEntryKind::Difference,
+            UpdateForm::FullExport => StoredSpaceEntryKind::FullExport,
+        };
+        row.document = Some(update.document().to_owned());
+        let document = StoredSpaceDocument {
+            name: update.document().to_owned(),
+            root: identity.root().to_owned(),
+            scope: identity.scope().to_owned(),
+        };
+        row.spans = update.spans()?;
+        if row.spans.len() > store::MAX_ENTRY_SPANS {
+            row.spans = Vec::new();
+            row.state = StoredSpaceEntryState::Rejected(SpaceRejection::TooLarge);
+        }
+        Ok(Some((document, update)))
+    }
+
+    pub(crate) fn ingest(&mut self, after: u64, arrivals: Vec<Arrival>) -> Result<()> {
+        let held: BTreeMap<SpaceHash, StoredSpaceEntry> =
+            self.rows()?.into_iter().rev().map(|(_, row)| (row.hash, row)).collect();
+        let now = timestamp()?;
+        let head = self.keys.head();
+        let mut page =
+            SpaceLogPage { after, generation: self.generation, ..SpaceLogPage::default() };
+        let mut unread = Vec::new();
+        for Arrival { seq, hash, bytes } in arrivals {
+            let row = match (bytes, held.get(&hash)) {
+                (Some(bytes), held) => {
+                    let row = self.survey(hash, &bytes, held, now)?;
+                    if matches!(row.state, StoredSpaceEntryState::Attempting(_)) {
+                        unread.push((seq, row.clone(), bytes));
+                    }
+                    row
+                }
+                (None, Some(row)) => row.clone(),
+                (None, None) => return Err(refuse(RelaySpaceError::Interrupted)),
+            };
+            page.entries.push((seq, row));
+        }
+        if self.keys.head() != head {
+            let role = self
+                .keys
+                .role_of(self.identity.device_id())
+                .ok_or_else(|| refuse(RelaySpaceError::DeviceRemoved))?;
+            page.head = Some((*self.keys.head().as_bytes(), role));
+        }
+        store::commit_space_page(&self.store, self.space.as_bytes(), &page)?;
+        self.absorb(unread)
+    }
+
+    fn absorb(&mut self, unread: Vec<(u64, StoredSpaceEntry, Vec<u8>)>) -> Result<()> {
+        let mut documents = BTreeMap::new();
+        let mut candidates: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
+        let mut settled = Vec::new();
+        let mut failure = Ok(());
+        for (seq, mut row, bytes) in unread {
+            match self.place(&mut row, &bytes) {
+                Ok(Some((document, update))) => {
+                    let name = document.name.clone();
+                    if matches!(row.state, StoredSpaceEntryState::Attempting(_)) {
+                        let candidate = Candidate { seq, row, update };
+                        candidates.entry(name.clone()).or_default().push(candidate);
+                    } else {
+                        settled.push((seq, row));
+                    }
+                    documents.insert(name, document);
+                }
+                Ok(None) => settled.push((seq, row)),
+                Err(error) => {
+                    settled.push((seq, StoredSpaceEntry { state: RETRY, ..row }));
+                    failure = Err(error);
+                }
+            }
+        }
+        self.settle(settled, documents.into_values().collect())?;
+        for (name, group) in candidates {
+            let retried = group
+                .iter()
+                .map(|candidate| {
+                    (candidate.seq, StoredSpaceEntry { state: RETRY, ..candidate.row.clone() })
+                })
+                .collect();
+            let rows = match self.merge(&name, group) {
+                Ok(rows) => rows,
+                Err(error) => {
+                    failure = Err(error);
+                    retried
+                }
+            };
+            self.settle(rows, Vec::new())?;
+        }
+        failure
+    }
+
+    fn settle(
+        &self,
+        mut entries: Vec<(u64, StoredSpaceEntry)>,
+        documents: Vec<StoredSpaceDocument>,
+    ) -> Result<()> {
+        if entries.is_empty() && documents.is_empty() {
+            return Ok(());
+        }
+        entries.sort_by_key(|(seq, _)| *seq);
+        let generation = self.generation;
+        let page = SpaceLogPage { generation, entries, documents, ..SpaceLogPage::default() };
+        store::commit_space_page(&self.store, self.space.as_bytes(), &page)
+    }
+
+    fn merge(
+        &mut self,
+        name: &str,
+        mut waiting: Vec<Candidate>,
+    ) -> Result<Vec<(u64, StoredSpaceEntry)>> {
+        let owner = match waiting.first().map(|candidate| candidate.update.origin()) {
+            Some(UpdateOrigin::Space { identity, .. }) => self.owner(identity)?,
+            Some(UpdateOrigin::Repository(_)) | None => None,
+        };
+        let claimed = match owner {
+            Some(owner) => {
+                store::claim_team_document(&self.store, name, &owner, ForeignOwner::Keep)?
+            }
+            None => false,
+        };
+        if !claimed {
+            return Ok(waiting
+                .into_iter()
+                .map(|candidate| candidate.settled(StoredSpaceEntryState::NotLinked))
+                .collect());
+        }
+        let replica = NamedReplica::stored(&self.store, name)?;
+        let updates: Vec<&VerifiedUpdate> =
+            waiting.iter().map(|candidate| &candidate.update).collect();
+        let together = updates.len() > 1 && replica.apply_together(&updates).is_ok();
+        let mut settled = Vec::with_capacity(waiting.len());
+        let mut merged = 0;
+        while !waiting.is_empty() {
+            let before = waiting.len();
+            let mut gaps = Vec::new();
+            for candidate in waiting {
+                let applied = if together {
+                    Ok(())
+                } else {
+                    replica.apply(&candidate.update, self.identity.device_id())
+                };
+                let state = match applied {
+                    Ok(()) => StoredSpaceEntryState::Merged,
+                    Err(error) => refused_state(error)?,
+                };
+                match state {
+                    StoredSpaceEntryState::Pending(SpacePendingReason::Gap) => {
+                        gaps.push(candidate);
+                        continue;
+                    }
+                    StoredSpaceEntryState::Merged => merged += 1,
+                    StoredSpaceEntryState::Rejected(SpaceRejection::ReusedOperation) => {
+                        let author = candidate.update.signer();
+                        self.outcome.reused_operations.push((name.to_owned(), author));
+                    }
+                    _ => {}
+                }
+                settled.push(candidate.settled(state));
+            }
+            waiting = gaps;
+            if waiting.len() == before {
+                break;
+            }
+        }
+        settled.extend(waiting.into_iter().map(|candidate| candidate.settled(RETRY)));
+        if merged > 0 {
+            fold_local_store(&self.store, &replica)?;
+            self.moved.documents.insert(name.to_owned());
+            self.outcome.merged += merged;
+        }
+        Ok(settled)
+    }
+}

@@ -6,7 +6,7 @@ use std::{
 };
 
 use git2::{
-    ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState, StatusOptions,
+    ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState, StatusOptions, Tree,
     WorktreeAddOptions, WorktreePruneOptions, build::CheckoutBuilder,
 };
 use shared_errors::{BranchIntegrationRejection, Error};
@@ -710,20 +710,27 @@ fn update_ref(
 }
 
 fn checkout_result(repo: &Repository, result: Oid) -> Result<(), Error> {
-    checkout_oid_with_strategy(repo, result, false)
+    checkout_target(repo, result, None)
 }
 
-fn restore_checkout(repo: &Repository, previous: Oid) -> Result<(), Error> {
-    checkout_oid_with_strategy(repo, previous, true)
+fn restore_checkout(repo: &Repository, result: Oid, previous: Oid) -> Result<(), Error> {
+    let applied = repo
+        .find_commit(result)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| git_err(OPERATION, error))?;
+    checkout_target(repo, previous, Some(&applied))
 }
 
-fn checkout_oid_with_strategy(repo: &Repository, target: Oid, force: bool) -> Result<(), Error> {
+fn checkout_target(
+    repo: &Repository,
+    target: Oid,
+    baseline: Option<&Tree<'_>>,
+) -> Result<(), Error> {
     let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
-    if force {
-        checkout.force();
-    } else {
-        checkout.safe();
+    checkout.safe();
+    if let Some(tree) = baseline {
+        checkout.baseline(tree);
     }
     require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
         .checkout_tree(&object, Some(&mut checkout))
@@ -788,10 +795,13 @@ fn publish_result(
         checkout_result(repo, result)?;
     }
     if let Err(error) = update_ref(repo, branch_ref, previous, result) {
-        if current {
-            restore_checkout(repo, previous)?;
+        if !current {
+            return Err(error);
         }
-        return Err(error);
+        return Err(match restore_checkout(repo, result, previous) {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        });
     }
     Ok(())
 }

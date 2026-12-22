@@ -225,7 +225,7 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
     };
     dialog_panel(palette.border)
         .debug_selector(|| FEEDBACK_DIALOG_SELECTOR.to_owned())
-        .w(px(theme::FEEDBACK_DIALOG_WIDTH_PX))
+        .w(px(theme::FORM_DIALOG_WIDTH_PX))
         .max_h_full()
         .overflow_hidden()
         .child(

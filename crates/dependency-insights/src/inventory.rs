@@ -40,6 +40,22 @@ impl LockGraphs {
         }
         Ok(())
     }
+
+    pub(crate) fn mark_private(
+        &mut self,
+        rows: &[DependencyInsight],
+        private: impl Fn(&str) -> bool,
+    ) {
+        let lockfile = rows.iter().find_map(|row| row.resolved.as_ref());
+        let graph = lockfile.and_then(|lockfile| self.graphs.get_mut(&lockfile.lockfile_path));
+        for node in graph.into_iter().flat_map(|graph| graph.values_mut()) {
+            if matches!(node.source, PackageSource::Registry | PackageSource::Unsupported)
+                && private(&node.name)
+            {
+                node.source = PackageSource::PrivateRegistry;
+            }
+        }
+    }
 }
 
 struct Reached<'g> {
@@ -251,7 +267,10 @@ fn walk<'g>(
             None => row.identity.name.as_str(),
         };
         let candidates = packages.get(&(name, resolved.version.as_str())).into_iter().flatten();
-        for (id, node) in candidates.filter(|(_, node)| node.source == row.identity.source) {
+        let mut sourced =
+            candidates.filter(|(_, node)| node.source == row.identity.source).peekable();
+        *truncated |= sourced.peek().is_none();
+        for (id, node) in sourced {
             if let Entry::Vacant(slot) = reached.entry(*id) {
                 let root = DependencyIdentity {
                     version: Some(resolved.version.clone()),

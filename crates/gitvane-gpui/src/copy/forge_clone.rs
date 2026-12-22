@@ -5,6 +5,8 @@ pub const FORGE_NOT_CONNECTED: &str =
     "Connect a GitHub or GitLab account to browse its repositories.";
 pub const FORGE_CONNECT: &str = "Connect account";
 pub const FORGE_EMPTY: &str = "No repositories found.";
+pub const FORGE_NOT_LOADED: &str = "The repositories are not loaded.";
+pub const FORGE_LIST_FAILED: &str = "Could not list the repositories.";
 pub const FORGE_LOAD_MORE: &str = "Load more";
 pub const FORGE_CLONE: &str = "Clone";
 pub const FORGE_CLONED: &str = "Cloned";
@@ -19,7 +21,6 @@ pub const FORGE_VISIBILITY_PRIVATE: &str = "Private";
 pub const FORGE_VISIBILITY_INTERNAL: &str = "Internal";
 pub const FORGE_RUNTIME_UNAVAILABLE: &str = "The repository runtime is not ready.";
 pub const FORGE_CLONE_INVALID: &str = "Could not prepare the clone.";
-pub const FORGE_LIST_FAILED: &str = "Could not list the repositories.";
 pub const JOB_LISTING_FORGE: &str = "Listing forge repositories";
 pub const WIZARD_WELCOME_TITLE: &str = "Welcome to GitVane";
 pub const WIZARD_WELCOME_BODY: &str =

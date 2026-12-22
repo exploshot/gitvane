@@ -243,8 +243,6 @@ const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository ide
 const ISSUE_PATH: &str = "issues";
 const MERGE_REQUEST_REFERENCE_UNSUPPORTED: &str =
     "Merge request references need a GitLab repository";
-const GITHUB_PULL_REQUEST_PATH: &str = "pull";
-const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
 const PROVIDER_REFERENCE_NUMBER_INVALID: &str = "Provider reference number must be positive";
@@ -948,7 +946,7 @@ impl ReferenceUrls {
         if self.kind != ProviderKind::GitLab {
             return Err(invalid(MERGE_REQUEST_REFERENCE_UNSUPPORTED));
         }
-        self.resolve(&[GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH], number)
+        self.resolve(self.kind.change_request_path(), number)
     }
 
     fn resolve(&self, tail: &[&str], number: u64) -> Result<String, Error> {
@@ -973,12 +971,10 @@ fn change_request_origin_url(
         return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
     }
     let mut segments = repository_segments(locator);
-    if kind == ProviderKind::GitLab {
-        segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
-    } else {
+    if kind != ProviderKind::GitLab {
         locator.require_flat()?;
-        segments.push(GITHUB_PULL_REQUEST_PATH);
     }
+    segments.extend(kind.change_request_path());
     let number = number.to_string();
     segments.push(&number);
     Ok(origin.resolve(&segments, &[])?.to_string())

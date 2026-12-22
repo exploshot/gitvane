@@ -232,6 +232,12 @@ mod settings_document;
 mod settings_watch;
 #[path = "../source_registry.rs"]
 mod source_registry;
+#[path = "../space_admin.rs"]
+mod space_admin;
+#[path = "../space_programmes.rs"]
+mod space_programmes;
+#[path = "../space_sync.rs"]
+mod space_sync;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
 #[path = "../status_cache.rs"]

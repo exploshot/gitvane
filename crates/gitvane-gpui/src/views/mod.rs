@@ -2,6 +2,7 @@ mod agents;
 mod app_shell;
 mod blame_host;
 mod ci_insights;
+mod conversation;
 mod dashboard;
 mod diff_images;
 mod external_browser;
@@ -14,6 +15,7 @@ mod repository;
 mod review;
 mod scoped_view;
 mod settings;
+mod spaces;
 mod status_footer;
 
 pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
@@ -21,6 +23,7 @@ pub use app_shell::AppShell;
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
 pub use ci_insights::spawn_ci_insights;
+pub use conversation::spawn_conversation;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use external_browser::open_external;
 pub use feedback::FeedbackView;
@@ -44,4 +47,5 @@ pub use settings::{
     AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied,
     SettingsClosed, SettingsView,
 };
+pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::StatusFooter;

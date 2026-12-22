@@ -16,6 +16,7 @@ mod remote;
 mod reset;
 mod revert;
 mod review_comments;
+pub mod space;
 pub mod stack;
 mod stage;
 mod stash;

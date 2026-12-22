@@ -1029,8 +1029,7 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
     }
 }
 
-#[test]
-fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_reports() {
+fn dependency_fixture() -> (common::Fixture, std::path::PathBuf, String, String) {
     let fixture = common::repository();
     let data = fixture.temp.path().join("data");
     std::fs::write(
@@ -1072,8 +1071,46 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
     let mut offline = shared_types::AppSettings::default();
     offline.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Offline;
     store::put_app_settings(&settings_store, &offline).expect("store offline mode");
-    drop(settings_store);
-    let (head, base) = (head.to_string(), base.to_string());
+    drop((settings_store, tree, parent, head_tree, base_commit));
+    (fixture, data, base.to_string(), head.to_string())
+}
+
+#[test]
+fn ngg_4159_dependency_tree_why_locate_usages_and_bump_answer_with_checked_facts() {
+    let (fixture, data, base, _) = dependency_fixture();
+    common::commit_file(&fixture, "src/lib.rs", "use unicode_width::UnicodeWidthStr;\n");
+    let ask = |args: &[&str], operation: &str| {
+        let (code, reply) =
+            json_command(&fixture.path, &data, &[&["dependency"][..], args].concat());
+        assert_eq!(code, 0, "{reply}");
+        common::assert_success(&reply, &format!("dependency.{}", args[0]), operation);
+        reply["result"]["data"].clone()
+    };
+    let tree = ask(&["tree", "Cargo.toml", "--rev", &base], "tree");
+    assert_eq!(tree["nodes"].as_array().expect("tree nodes").len(), 1, "{tree}");
+    assert_eq!(tree["nodes"][0]["status"], "vulnerable");
+    assert_eq!(tree["nodes"][0]["advisoryCount"], 1);
+    let paths = ask(&["why", "unicode-width"], "why");
+    assert_eq!(paths.as_array().expect("paths").len(), 1, "{paths}");
+    assert_eq!(paths[0]["hops"][0]["name"], "unicode-width");
+    let locations = ask(&["locate", "unicode-width"], "locate");
+    assert_eq!(locations["manifest"]["path"], "Cargo.toml");
+    assert_eq!(locations["lockfile"]["path"], "Cargo.lock");
+    let usages = ask(&["usages", "unicode-width"], "usages");
+    assert_eq!(usages["usages"].as_array().expect("usages").len(), 1, "{usages}");
+    assert_eq!(usages["usages"][0]["path"], "src/lib.rs");
+    let bump = ["bump", "unicode-width", "--to", "0.4.0"];
+    let preview = ask(&bump, "preview");
+    assert_eq!(preview["to"], "0.4.0");
+    let applied = ask(&[&bump[..], &["--apply"]].concat(), "apply");
+    assert_eq!(applied, json!({"filesWritten": 1, "lockfileUnchanged": "resolutionChanges"}));
+    let manifest = std::fs::read_to_string(fixture.path.join("Cargo.toml")).expect("manifest");
+    assert!(manifest.contains("unicode-width='0.4.0'"), "{manifest}");
+}
+
+#[test]
+fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_reports() {
+    let (fixture, data, base, head) = dependency_fixture();
     let (code, listed) =
         json_command(&fixture.path, &data, &["dependency", "list", "--rev", &head]);
     assert_eq!(code, 0, "{listed}");

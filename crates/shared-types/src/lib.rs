@@ -20,7 +20,7 @@ pub use conflict_agent::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentNodeIdentity,
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,
 };
-pub use relay_space::{SpaceDevice, SpaceRole, SpaceStatus};
+pub use relay_space::{OperationSpan, QuotaClaim, SpaceDevice, SpaceRole, SpaceStatus};
 pub mod agent_tooling;
 pub mod flow;
 pub mod gitvane_account;

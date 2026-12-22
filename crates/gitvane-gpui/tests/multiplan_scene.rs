@@ -138,7 +138,7 @@ fn nearby_search_discards_hidden_selection_before_adding_visible_pull_requests()
     let analysis = analysis();
     let mut tab = MultiplanTab::default();
     tab.set_list(vec![analysis.snapshot.multiplan.clone()]);
-    tab.set_analysis(&analysis).unwrap();
+    tab.set_analysis(&analysis.clone().into()).unwrap();
     let mut hidden = pr("hidden", API, MultiplanPrStatus::NotStarted, MultiplanCiStatus::Green);
     let mut visible = pr("visible", WEB, MultiplanPrStatus::NotStarted, MultiplanCiStatus::Green);
     let identity = |repository: &str, number: &str| ProviderPrIdentity {

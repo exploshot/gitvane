@@ -190,6 +190,16 @@ impl ContextTarget {
         context.tip.as_ref().map(|_| branch.target_sha.as_str())
     }
 
+    pub fn unmerged_candidates(&self) -> Vec<BranchRef> {
+        match self {
+            Self::Folder {
+                deletion: Some(FolderDeletion { branches, unmerged: Inspection::Inspecting, .. }),
+                ..
+            } => branches.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     fn ref_context_mut(&mut self) -> Option<&mut BranchContext> {
         match self {
             Self::Branch(_, context) | Self::Remote(_, context) => Some(context),
@@ -253,6 +263,7 @@ pub struct FolderDeletion {
     pub remote: Option<String>,
     pub branches: Vec<BranchRef>,
     pub skipped: usize,
+    pub unmerged: Inspection<usize>,
 }
 
 super::enum_metadata! {
@@ -812,7 +823,8 @@ fn blocked(
         (
             ContextTarget::Folder { deletion: Some(deletion), .. },
             C::DeleteFolderBranches | C::DeleteFolderRemoteBranches,
-        ) => needs(!deletion.branches.is_empty(), copy::MENU_REASON_FOLDER_NOTHING_DELETABLE),
+        ) => needs(!deletion.branches.is_empty(), copy::MENU_REASON_FOLDER_NOTHING_DELETABLE)
+            .or(deletion.unmerged.check(|_| None)),
         (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
             needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
         }
@@ -1471,11 +1483,15 @@ fn subject(target: &ContextTarget) -> Option<String> {
         ContextTarget::Header { .. } | ContextTarget::Sections(_) => return None,
         ContextTarget::Folder { prefix, deletion, .. } => {
             let deletion = deletion.as_ref()?;
+            let Inspection::Ready(unmerged) = &deletion.unmerged else {
+                return None;
+            };
             copy::folder_subject(
                 prefix,
                 deletion.branches.len(),
                 deletion.remote.as_deref(),
                 deletion.skipped,
+                *unmerged,
             )
         }
     })
@@ -1509,6 +1525,22 @@ impl ContextMenu {
         if let Some(context) = open.target.ref_context_mut() {
             context.review = lookup;
         }
+    }
+
+    pub fn resolve_unmerged(&mut self, generation: u64, resolved: Inspection<Vec<String>>) {
+        let Some(ContextTarget::Folder { deletion: Some(deletion), .. }) =
+            self.live_target(generation)
+        else {
+            return;
+        };
+        deletion.unmerged = match resolved {
+            Inspection::Inspecting => Inspection::Inspecting,
+            Inspection::Failed => Inspection::Failed,
+            Inspection::Ready(names) => {
+                deletion.branches.retain(|branch| !names.contains(&branch.full_name));
+                Inspection::Ready(names.len())
+            }
+        };
     }
 
     pub fn resolve_rebase(&mut self, generation: u64, resolved: Inspection<RebaseAvailability>) {

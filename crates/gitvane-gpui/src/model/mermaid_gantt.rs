@@ -107,7 +107,10 @@ impl Chart {
         let (word, rest) = split_while(line, |character| !character.is_whitespace());
         match word {
             TITLE_KEYWORD => self.title = Some(checked_label(rest)?),
-            SECTION_KEYWORD => self.rows.push(Row::Section(checked_label(rest)?)),
+            SECTION_KEYWORD => {
+                below_limit(self.rows.len(), theme::DIAGRAM_MAX_NODES)?;
+                self.rows.push(Row::Section(checked_label(rest)?));
+            }
             DATE_FORMAT_KEYWORD if rest.trim() == SUPPORTED_DATE_FORMAT => {}
             DATE_FORMAT_KEYWORD => return Err(MermaidError::Unsupported),
             _ if IGNORED_KEYWORDS.contains(&word) => {}

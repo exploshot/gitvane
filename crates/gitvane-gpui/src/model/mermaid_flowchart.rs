@@ -1,5 +1,9 @@
 use crate::model::Vertex;
-use crate::model::mermaid_sequence::{box_width, label_size};
+use crate::model::mermaid_groups::{GroupLayout, Groups, placed_group};
+use crate::model::mermaid_sequence::{
+    DiagramLayout, box_width, checked_label, label_size, push_dashes, text_width, wrapped_label,
+};
+use crate::model::mermaid_style::{NodeStyle, StyleSheet};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +46,18 @@ impl Direction {
 pub enum DiagramShape {
     Box,
     Rounded,
+    Circle,
     Decision,
+    Bar,
+    Table { header: usize },
+    Group,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineStyle {
+    Solid,
+    Dashed,
+    Hidden,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,12 +66,15 @@ pub(super) struct Node {
     label: String,
     shape: DiagramShape,
     labelled: bool,
+    group: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Edge {
     from: usize,
     to: usize,
+    from_group: Option<usize>,
+    to_group: Option<usize>,
     spec: EdgeSpec,
 }
 
@@ -64,25 +82,34 @@ struct Edge {
 pub(super) struct EdgeSpec {
     pub(super) label: Option<String>,
     pub(super) arrow: bool,
-    pub(super) visible: bool,
+    pub(super) back: bool,
+    pub(super) line: LineStyle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flowchart {
     pub(super) direction: Direction,
+    pub(super) groups: Groups,
+    pub(super) styles: StyleSheet,
+    pub(super) composites: bool,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
 }
 
 const KEYWORDS: [&str; 2] = ["graph", "flowchart"];
 const COMMENT_PREFIX: &str = "%%";
-const LABEL_ESCAPES: [(&str, &str); 3] = [("<br/>", "\n"), ("&lt;", "<"), ("&gt;", ">")];
-const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 13] = [
-    ("((", "))", DiagramShape::Rounded),
+const DIRECTIVE_OPEN: &str = "%%{";
+const DIRECTIVE_CLOSE: &str = "}%%";
+const FRONT_MATTER_OPEN: &str = "---";
+const FRONT_MATTER_CLOSE: &str = "\n---";
+const ACCESSIBILITY_PREFIXES: [&str; 2] = ["accTitle", "accDescr"];
+const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 14] = [
+    ("(((", ")))", DiagramShape::Circle),
+    ("((", "))", DiagramShape::Circle),
     ("([", "])", DiagramShape::Rounded),
     ("[(", ")]", DiagramShape::Box),
     ("[[", "]]", DiagramShape::Box),
-    ("{{", "}}", DiagramShape::Decision),
+    ("{{", "}}", DiagramShape::Rounded),
     ("[/", "/]", DiagramShape::Box),
     ("[/", "\\]", DiagramShape::Box),
     ("[\\", "/]", DiagramShape::Box),
@@ -93,25 +120,46 @@ const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 13] = [
     ("{", "}", DiagramShape::Decision),
 ];
 const EDGE_CHARS: [char; 5] = ['-', '=', '.', '>', '~'];
-const INVISIBLE_LINK: char = '~';
+const LINE_CHARS: [char; 2] = ['-', '='];
+const HIDDEN_MARK: char = '~';
+const DASHED_MARK: char = '.';
+const BACK_HEAD: char = '<';
 const END_MARKERS: [char; 2] = ['o', 'x'];
-const DASH: char = '-';
+const ID_JOINERS: [char; 2] = ['-', '.'];
+const CLASS_MARK: &str = ":::";
+const TITLE_OPEN: char = '[';
+const TITLE_CLOSE: char = ']';
+const NOTE_ID: &str = "[note]";
 const LABEL_BAR: char = '|';
 const GROUP_SEPARATOR: char = '&';
-const TEXT_EDGE_OPEN: &str = "--";
-const TEXT_EDGE_CLOSERS: [&str; 2] = ["-->", "---"];
-const IGNORED_KEYWORDS: [&str; 6] =
-    ["style", "classDef", "class", "linkStyle", "click", "direction"];
+const TEXT_EDGES: [(&str, &[&str]); 3] = [
+    ("--", &["-->", "---", "--o", "--x"]),
+    ("==", &["==>", "===", "==o", "==x"]),
+    ("-.", &[".->", ".-"]),
+];
+const IGNORED_KEYWORDS: [&str; 3] = ["linkStyle", "click", "direction"];
 const SUBGRAPH_KEYWORD: &str = "subgraph";
 const SUBGRAPH_END: &str = "end";
 const OPEN_LINK_MIN: usize = 3;
+const MAX_EDGE_LANES: usize = 1024;
 pub(super) const QUOTE: char = '"';
 
 pub(super) fn content_lines(source: &str) -> impl Iterator<Item = &str> {
-    source
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_PREFIX))
+    let source = source.trim_start();
+    let body = source
+        .strip_prefix(FRONT_MATTER_OPEN)
+        .and_then(|rest| rest.split_once(FRONT_MATTER_CLOSE))
+        .map_or(source, |(_, body)| body);
+    let mut in_directive = false;
+    body.lines().map(str::trim).filter(move |line| {
+        in_directive |= line.starts_with(DIRECTIVE_OPEN);
+        let skipped = in_directive
+            || line.is_empty()
+            || line.starts_with(COMMENT_PREFIX)
+            || ACCESSIBILITY_PREFIXES.iter().any(|prefix| line.starts_with(prefix));
+        in_directive &= !line.ends_with(DIRECTIVE_CLOSE);
+        !skipped
+    })
 }
 
 pub(super) fn body_lines<'a>(
@@ -143,15 +191,60 @@ pub(super) fn split_while(text: &str, keep: impl Fn(char) -> bool) -> (&str, &st
     }
 }
 
+pub(super) fn split_id(text: &str) -> (&str, &str) {
+    let mut rest = text;
+    loop {
+        let (word, after) = split_while(rest, is_id_char);
+        let joined = after.strip_prefix(ID_JOINERS).filter(|next| next.starts_with(is_id_char));
+        match joined {
+            Some(next) if !word.is_empty() => rest = next,
+            _ => return text.split_at(text.len() - after.len()),
+        }
+    }
+}
+
+pub(super) fn is_id(text: &str) -> bool {
+    let (id, rest) = split_id(text);
+    !id.is_empty() && rest.is_empty()
+}
+
 impl Node {
     pub(super) fn plain(id: &str, shape: DiagramShape) -> Self {
-        Self { id: id.to_owned(), label: id.to_owned(), shape, labelled: false }
+        Self { id: id.to_owned(), label: id.to_owned(), shape, labelled: false, group: None }
+    }
+
+    fn size(&self, horizontal: bool) -> Vertex {
+        let width = box_width(&self.label);
+        let text = label_size(&self.label).1;
+        let frame = theme::DIAGRAM_NODE_HEIGHT_PX - theme::DIAGRAM_LABEL_HEIGHT_PX;
+        match self.shape {
+            DiagramShape::Circle => {
+                let diameter = width.max(text + frame);
+                (diameter, diameter)
+            }
+            DiagramShape::Decision => {
+                let height = text / theme::DIAGRAM_DIAMOND_TEXT_HEIGHT;
+                let width = text_width(&self.label) / theme::DIAGRAM_DIAMOND_TEXT_WIDTH;
+                (width.max(height), height)
+            }
+            DiagramShape::Bar if horizontal => {
+                (theme::DIAGRAM_BAR_THICKNESS_PX, theme::DIAGRAM_BAR_LENGTH_PX)
+            }
+            DiagramShape::Bar => (theme::DIAGRAM_BAR_LENGTH_PX, theme::DIAGRAM_BAR_THICKNESS_PX),
+            _ => (width, text + frame),
+        }
+    }
+}
+
+impl EdgeSpec {
+    pub(super) fn arrow(label: Option<String>) -> Self {
+        Self { label, arrow: true, back: false, line: LineStyle::Solid }
     }
 }
 
 fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     let text = text.trim_start();
-    let (id, rest) = split_while(text, is_id_char);
+    let (id, rest) = split_id(text);
     if id.is_empty() {
         return Err(MermaidError::Malformed);
     }
@@ -160,77 +253,112 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
         return Ok((Node::plain(id, DiagramShape::Box), rest));
     };
     let inner = &rest[open.len()..];
-    let (close, shape, length) = SHAPE_DELIMITERS
-        .iter()
-        .filter(|(candidate, ..)| *candidate == open)
-        .filter_map(|(_, close, shape)| inner.find(close).map(|at| (*close, *shape, at)))
-        .min_by_key(|(.., at)| *at)
+    let quoted = inner
+        .strip_prefix(QUOTE)
+        .and_then(|text| text.find(QUOTE))
+        .map_or(0, |at| at + QUOTE.len_utf8() * 2);
+    let (close, shape, length) = inner[quoted..]
+        .char_indices()
+        .find_map(|(at, _)| {
+            let at = quoted + at;
+            let closed = |(candidate, close, _): &&(&str, &str, DiagramShape)| {
+                *candidate == open && inner[at..].starts_with(close)
+            };
+            SHAPE_DELIMITERS.iter().find(closed).map(|(_, close, shape)| (*close, *shape, at))
+        })
         .ok_or(MermaidError::Malformed)?;
-    let label = inner[..length].trim().trim_matches(QUOTE).trim();
-    if label.is_empty() {
-        return Err(MermaidError::Malformed);
-    }
-    let label =
-        LABEL_ESCAPES.iter().fold(label.to_owned(), |label, &(from, to)| label.replace(from, to));
-    let node = Node { id: id.to_owned(), label, shape, labelled: true };
+    let label = wrapped_label(&inner[..length])?;
+    let node = Node { label, labelled: true, ..Node::plain(id, shape) };
     Ok((node, &inner[length + close.len()..]))
 }
 
 fn end_marker(token: &str, rest: &str) -> Option<usize> {
-    let dashes = token.len() >= 2 && token.chars().all(|character| character == DASH);
     let after = rest.strip_prefix(END_MARKERS)?;
-    (dashes && after.starts_with(char::is_whitespace)).then_some(rest.len() - after.len())
+    let bounded = after.starts_with(|next: char| next.is_whitespace() || next == LABEL_BAR);
+    (token.len() >= 2 && !token.ends_with('>') && bounded).then_some(rest.len() - after.len())
+}
+
+fn back_marker(text: &str) -> Option<&str> {
+    let after = text.strip_prefix(BACK_HEAD).or_else(|| text.strip_prefix(END_MARKERS))?;
+    after.starts_with(LINE_CHARS).then_some(after)
+}
+
+fn closes_edge(closer: &str, text: &str) -> bool {
+    let line = closer.trim_end_matches(END_MARKERS);
+    text.starts_with(closer) && (line == closer || end_marker(line, &text[line.len()..]).is_some())
+}
+
+fn edge_text(text: &str) -> Result<Option<String>, MermaidError> {
+    wrapped_label(text).map(|label| Some(label).filter(|label| !label.is_empty()))
+}
+
+fn edge_token(text: &str) -> (&str, bool, &str) {
+    let (token, rest) = split_while(text, |character| EDGE_CHARS.contains(&character));
+    match end_marker(token, rest) {
+        Some(skip) => (token, true, &rest[skip..]),
+        None => (token, false, rest),
+    }
 }
 
 fn parse_edge(text: &str) -> Result<(EdgeSpec, &str), MermaidError> {
     let text = text.trim_start();
-    let (token, rest) = split_while(text, |character| EDGE_CHARS.contains(&character));
-    let (marked, rest) = match end_marker(token, rest) {
-        Some(skip) => (true, &rest[skip..]),
-        None => (false, rest),
+    let (back, text) = match back_marker(text) {
+        Some(after) => (true, after),
+        None => (false, text),
     };
-    if !marked && token == TEXT_EDGE_OPEN {
-        let (caption, closer) = TEXT_EDGE_CLOSERS
-            .iter()
-            .filter_map(|closer| rest.find(closer).map(|at| (at, closer)))
-            .min_by_key(|(at, _)| *at)
-            .map(|(at, _)| rest.split_at(at))
-            .ok_or(MermaidError::Unsupported)?;
-        let label = caption.trim().trim_matches(QUOTE).trim();
-        let (closing, after) = parse_edge(closer)?;
-        let label = Some(label.to_owned()).filter(|label| !label.is_empty());
-        return Ok((EdgeSpec { label, ..closing }, after));
+    let (mut token, mut marked, mut rest) = edge_token(text);
+    let mut caption = None;
+    if !marked && let Some((_, closers)) = TEXT_EDGES.iter().find(|(open, _)| *open == token) {
+        let closing = |at: &usize| closers.iter().any(|closer| closes_edge(closer, &rest[*at..]));
+        let at =
+            rest.char_indices().map(|(at, _)| at).find(closing).ok_or(MermaidError::Unsupported)?;
+        let (text, closer) = rest.split_at(at);
+        caption = edge_text(text)?;
+        (token, marked, rest) = edge_token(closer);
     }
     let arrow = marked || token.ends_with('>');
-    if token.len() < 2 || !(arrow || token.len() >= OPEN_LINK_MIN) {
+    let dashed = token.contains(DASHED_MARK);
+    if token.len() < 2 || !(arrow || dashed || token.len() >= OPEN_LINK_MIN) {
         return Err(MermaidError::Unsupported);
     }
-    let visible = !token.starts_with(INVISIBLE_LINK);
+    let line = match dashed {
+        true => LineStyle::Dashed,
+        false if token.starts_with(HIDDEN_MARK) => LineStyle::Hidden,
+        false => LineStyle::Solid,
+    };
     let rest = rest.trim_start();
     let Some(labelled) = rest.strip_prefix(LABEL_BAR) else {
-        return Ok((EdgeSpec { label: None, arrow, visible }, rest));
+        return Ok((EdgeSpec { label: caption, arrow, back, line }, rest));
     };
-    let Some(length) = labelled.find(LABEL_BAR) else { return Err(MermaidError::Malformed) };
-    let label = labelled[..length].trim().trim_matches(QUOTE).to_owned();
-    let label = Some(label).filter(|label| !label.is_empty());
-    Ok((EdgeSpec { label, arrow, visible }, &labelled[length + 1..]))
+    let (label, after) = labelled.split_once(LABEL_BAR).ok_or(MermaidError::Malformed)?;
+    let label = caption.or(edge_text(label)?);
+    Ok((EdgeSpec { label, arrow, back, line }, after))
 }
 
 impl Flowchart {
     pub(super) fn node_index(&mut self, node: Node) -> Result<usize, MermaidError> {
         if let Some(index) = self.nodes.iter().position(|known| known.id == node.id) {
+            let group = self.groups.adopt(self.nodes[index].group);
             if node.labelled {
                 self.nodes[index] = node;
             }
+            self.nodes[index].group = group;
             return Ok(index);
         }
         below_limit(self.nodes.len(), theme::DIAGRAM_MAX_NODES)?;
-        self.nodes.push(node);
+        self.nodes.push(Node { group: self.groups.current(), ..node });
         Ok(self.nodes.len() - 1)
     }
 
     pub(super) fn empty(direction: Direction) -> Self {
-        Self { direction, nodes: Vec::new(), edges: Vec::new() }
+        Self {
+            direction,
+            groups: Groups::default(),
+            styles: StyleSheet::default(),
+            composites: false,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        }
     }
 
     pub(super) fn state(
@@ -239,7 +367,20 @@ impl Flowchart {
         label: &str,
         shape: DiagramShape,
     ) -> Result<usize, MermaidError> {
-        self.node_index(Node { id: id.to_owned(), label: label.to_owned(), shape, labelled: true })
+        self.node_index(Node { label: label.to_owned(), labelled: true, ..Node::plain(id, shape) })
+    }
+
+    pub(super) fn relabel(&mut self, node: usize, label: String, shape: DiagramShape) {
+        let node = &mut self.nodes[node];
+        (node.label, node.shape, node.labelled) = (label, shape, true);
+    }
+
+    pub(super) fn note(&mut self, target: Option<usize>, text: &str) -> Result<(), MermaidError> {
+        let id = format!("{NOTE_ID}{}", self.nodes.len());
+        let note = self.state(&id, &wrapped_label(text)?, DiagramShape::Box)?;
+        let Some(target) = target else { return Ok(()) };
+        let line = LineStyle::Dashed;
+        self.link(target, note, EdgeSpec { label: None, arrow: false, back: false, line })
     }
 
     pub(super) fn link(
@@ -249,22 +390,79 @@ impl Flowchart {
         spec: EdgeSpec,
     ) -> Result<(), MermaidError> {
         below_limit(self.edges.len(), theme::DIAGRAM_MAX_EDGES)?;
-        self.edges.push(Edge { from, to, spec });
+        self.edges.push(Edge { from, to, from_group: None, to_group: None, spec });
         Ok(())
     }
 
-    pub(super) fn populated(self) -> Result<Self, MermaidError> {
-        if self.nodes.is_empty() {
+    pub(super) fn populated(mut self) -> Result<Self, MermaidError> {
+        if self.nodes.is_empty() || self.groups.current().is_some() {
             return Err(MermaidError::Malformed);
         }
+        self.attach_groups();
+        let ranks = self.ranks();
+        let lanes = self.edges.iter().map(|edge| ranks[edge.from].abs_diff(ranks[edge.to])).sum();
+        below_limit(lanes, MAX_EDGE_LANES)?;
         Ok(self)
+    }
+
+    fn attach_groups(&mut self) {
+        for group in 0..self.groups.count() {
+            let stands_for_group = |node: &Node| {
+                (self.composites || !node.labelled)
+                    && node.id == self.groups.id(group)
+                    && !self.groups.holds(group, node.group)
+            };
+            let Some(proxy) = self.nodes.iter().position(stands_for_group) else { continue };
+            if self.nodes[proxy].labelled {
+                self.groups.retitle(group, &self.nodes[proxy].label);
+            }
+            let members: Vec<usize> = (0..self.nodes.len())
+                .filter(|node| self.groups.holds(group, self.nodes[*node].group))
+                .collect();
+            let end = |outgoing: bool| {
+                let inner = |node: &&usize| {
+                    !self.edges.iter().any(|edge| {
+                        let (near, far) =
+                            if outgoing { (edge.from, edge.to) } else { (edge.to, edge.from) };
+                        near == **node && members.contains(&far)
+                    })
+                };
+                members.iter().find(inner).or(members.first()).copied()
+            };
+            let (Some(entry), Some(exit)) = (end(false), end(true)) else {
+                self.nodes[proxy].label = self.groups.title(group).to_owned();
+                continue;
+            };
+            let border = |known: Option<usize>, node: usize| {
+                let around = |outer: &usize| self.groups.holds(*outer, self.nodes[node].group);
+                known.filter(around).or(Some(group))
+            };
+            let shifted = |node: usize| if node > proxy { node - 1 } else { node };
+            for edge in &mut self.edges {
+                if edge.from == proxy {
+                    edge.from = exit;
+                    edge.from_group = border(edge.from_group, exit);
+                }
+                if edge.to == proxy {
+                    edge.to = entry;
+                    edge.to_group = border(edge.to_group, entry);
+                }
+                (edge.from, edge.to) = (shifted(edge.from), shifted(edge.to));
+            }
+            self.nodes.remove(proxy);
+        }
     }
 
     fn node_group<'a>(&mut self, text: &'a str) -> Result<(Vec<usize>, &'a str), MermaidError> {
         let mut members = Vec::new();
         let mut rest = text;
         loop {
-            let (node, after) = parse_node(rest)?;
+            let (node, mut after) = parse_node(rest)?;
+            if let Some(class) = after.strip_prefix(CLASS_MARK) {
+                let (name, left) = split_id(class);
+                self.styles.tag(&node.id, name);
+                after = left;
+            }
             members.push(self.node_index(node)?);
             match after.trim_start().strip_prefix(GROUP_SEPARATOR) {
                 Some(next) => rest = next,
@@ -289,15 +487,31 @@ impl Flowchart {
         Ok(())
     }
 
-    fn is_structural(statement: &str) -> bool {
+    fn open_group(&mut self, rest: &str) -> Result<(), MermaidError> {
+        let rest = rest.trim();
+        let (id, title) = match rest.split_once(TITLE_OPEN) {
+            Some((id, title)) if !rest.starts_with(QUOTE) => {
+                (id.trim(), title.trim_end_matches(TITLE_CLOSE))
+            }
+            _ => (rest.trim_matches(QUOTE), rest),
+        };
+        self.groups.open(id, checked_label(title)?)
+    }
+
+    fn structural(&mut self, statement: &str) -> Result<bool, MermaidError> {
+        if statement == SUBGRAPH_END {
+            return self.groups.close().map(|()| true);
+        }
         let (word, rest) = split_while(statement, is_id_char);
-        let spaced = rest.starts_with(char::is_whitespace);
-        let continues_edge = rest.trim_start().starts_with(|character| {
-            EDGE_CHARS.contains(&character) || character == GROUP_SEPARATOR
-        });
-        statement == SUBGRAPH_END
-            || (word == SUBGRAPH_KEYWORD && spaced)
-            || (IGNORED_KEYWORDS.contains(&word) && spaced && !continues_edge)
+        if word == SUBGRAPH_KEYWORD && (rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return self.open_group(rest).map(|()| true);
+        }
+        let continues_edge = back_marker(rest.trim_start()).is_some()
+            || rest.trim_start().starts_with(|character| {
+                EDGE_CHARS.contains(&character) || character == GROUP_SEPARATOR
+            });
+        let spaced = rest.starts_with(char::is_whitespace) && !continues_edge;
+        Ok(spaced && (IGNORED_KEYWORDS.contains(&word) || self.styles.statement(word, rest)))
     }
 
     pub fn parse(source: &str) -> Result<Self, MermaidError> {
@@ -325,7 +539,7 @@ impl Flowchart {
             })
         });
         for statement in statements.map(str::trim) {
-            if !statement.is_empty() && !Self::is_structural(statement) {
+            if !statement.is_empty() && !chart.structural(statement)? {
                 chart.statement(statement)?;
             }
         }
@@ -385,25 +599,23 @@ impl Flowchart {
         let axes =
             |(width, height): Axes| if horizontal { (width, height) } else { (height, width) };
         let rank = self.ranks();
-        let sizes: Vec<Axes> = self
-            .nodes
-            .iter()
-            .map(|node| {
-                let width = node.label.lines().map(box_width).fold(0.0, f32::max);
-                let extra_lines = node.label.lines().count().saturating_sub(1);
-                let height = theme::DIAGRAM_NODE_HEIGHT_PX
-                    + extra_lines as f32 * theme::DIAGRAM_LABEL_HEIGHT_PX;
-                (width, height)
-            })
-            .collect();
+        let sizes: Vec<Axes> = self.nodes.iter().map(|node| node.size(horizontal)).collect();
+        let owners = self.nodes.iter().map(|node| node.group);
+        let mut groups = GroupLayout::new(
+            &self.groups,
+            (horizontal, reversed),
+            owners.zip(rank.iter().map(|level| level * theme::DIAGRAM_RANK_STEP)),
+        );
         let mut items = Items::default();
         for (index, size) in sizes.iter().enumerate() {
             let (main, cross) = axes(*size);
-            items.push(rank[index] * theme::DIAGRAM_RANK_STEP, main, cross);
+            let level = rank[index] * theme::DIAGRAM_RANK_STEP;
+            items.push(level, main, cross, self.nodes[index].group);
         }
         let mut chains = Vec::new();
         let mut loops = Vec::new();
-        for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| edge.spec.visible) {
+        let drawn = |edge: &Edge| edge.spec.line != LineStyle::Hidden;
+        for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| drawn(edge)) {
             let label = edge.spec.label.as_deref().map(|text| axes(label_size(text)));
             if edge.from == edge.to {
                 let cross = label.map_or(0.0, |(_, cross)| cross);
@@ -422,6 +634,7 @@ impl Flowchart {
             let (upper, lower) = if flipped { (edge.to, edge.from) } else { (edge.from, edge.to) };
             let between = items.rank[upper] + 1..items.rank[lower];
             let label_step = between.len().saturating_sub(1) / 2;
+            let owner = self.groups.common(items.owner[upper], items.owner[lower]);
             let mut path = vec![upper];
             let mut label_item = None;
             for (step, level) in between.enumerate() {
@@ -430,7 +643,7 @@ impl Flowchart {
                     Some(size) if carries => size,
                     _ => (theme::DIAGRAM_EDGE_LANE_PX, theme::DIAGRAM_EDGE_LANE_PX),
                 };
-                let dummy = items.push(level, main, cross);
+                let dummy = items.push(level, main, cross, owner);
                 if carries {
                     label_item = Some(dummy);
                 }
@@ -467,20 +680,28 @@ impl Flowchart {
                 });
             }
         }
+        groups.arrange(&items, depth, &mut center);
         let mut band = vec![(0.0, 0.0); depth];
         let mut cursor = 0.0;
         for (level, layer) in layers.iter().enumerate().filter(|(_, layer)| !layer.is_empty()) {
-            let extent = layer.iter().map(|item| items.main[*item]).fold(0.0, f32::max);
-            band[level] = (cursor, cursor + extent);
-            cursor += extent + theme::DIAGRAM_RANK_GAP_PX;
+            let extent = layer
+                .iter()
+                .map(|item| items.main[*item])
+                .fold(groups.level_extent(level), f32::max);
+            let (before, after) = groups.level_room(level);
+            band[level] = (cursor + before, cursor + before + extent);
+            cursor += before + extent + after + theme::DIAGRAM_RANK_GAP_PX;
         }
+        let frames = groups.frames(&band);
         let total_main = (cursor - theme::DIAGRAM_RANK_GAP_PX).max(0.0);
-        let left =
-            (0..count).map(|item| center[item] - items.cross[item] / 2.0).fold(f32::MAX, f32::min);
-        let total_cross = (0..count)
-            .map(|item| center[item] + items.cross[item] / 2.0 + items.extra[item])
-            .fold(f32::MIN, f32::max)
-            - left;
+        let (left, right) = (0..count)
+            .map(|item| {
+                let half = items.cross[item] / 2.0;
+                (center[item] - half, center[item] + half + items.extra[item])
+            })
+            .chain(frames.iter().flatten().map(|frame| (frame.low.1, frame.high.1)))
+            .fold((f32::MAX, f32::MIN), |(low, high), (from, to)| (low.min(from), high.max(to)));
+        let total_cross = right - left;
         let margin = theme::DIAGRAM_MARGIN_PX;
         let screen = |main: f32, cross: f32| {
             let main = margin + if reversed { total_main - main } else { main };
@@ -497,6 +718,16 @@ impl Flowchart {
                 shape: node.shape,
                 center: screen(middle(index), center[index]),
                 size: sizes[index],
+                style: self.styles.node(&node.id),
+            })
+            .collect();
+        let placed_groups = self
+            .groups
+            .entries()
+            .filter_map(|(group, id, title)| {
+                let frame = frames[group]?;
+                let (a, b) = (screen(frame.low.0, frame.low.1), screen(frame.high.0, frame.high.1));
+                Some(PlacedNode { style: self.styles.group(id), ..placed_group(title, a, b) })
             })
             .collect();
         let mut edges = Vec::new();
@@ -506,13 +737,14 @@ impl Flowchart {
                 edges.push(PlacedEdge {
                     tail,
                     tip: screen(pair[1].0, pair[1].1),
-                    label: edge
-                        .spec
-                        .label
-                        .clone()
-                        .filter(|_| label.is_some_and(|(at, _)| at == step)),
+                    label: match label {
+                        Some((at, _)) if at == step => edge.spec.label.clone(),
+                        _ => None,
+                    },
                     label_center: label.map_or(tail, |(_, at)| screen(at.0, at.1)),
                     arrow: edge.spec.arrow && step + 2 == points.len(),
+                    back: edge.spec.back && step == 0,
+                    dashed: edge.spec.line == LineStyle::Dashed,
                 });
             }
         };
@@ -536,6 +768,15 @@ impl Flowchart {
             if chain.flipped {
                 points.reverse();
             }
+            let border = |group: Option<usize>| group.and_then(|group| frames[group]);
+            if let Some(frame) = border(edge.to_group) {
+                frame.stop(&mut points);
+            }
+            if let Some(frame) = border(edge.from_group) {
+                points.reverse();
+                frame.stop(&mut points);
+                points.reverse();
+            }
             route(edge, &points, chain.label.map(|item| (0, (middle(item), center[item]))));
         }
         for self_loop in &loops {
@@ -554,26 +795,33 @@ impl Flowchart {
         }
         let (width, height) =
             if horizontal { (total_main, total_cross) } else { (total_cross, total_main) };
-        FlowchartLayout { size: (width + margin * 2.0, height + margin * 2.0), nodes, edges }
+        FlowchartLayout {
+            size: (width + margin * 2.0, height + margin * 2.0),
+            groups: placed_groups,
+            nodes,
+            edges,
+        }
     }
 }
 
-type Axes = (f32, f32);
+pub(super) type Axes = (f32, f32);
 
 #[derive(Default)]
-struct Items {
-    rank: Vec<usize>,
+pub(super) struct Items {
+    pub(super) rank: Vec<usize>,
+    pub(super) cross: Vec<f32>,
+    pub(super) extra: Vec<f32>,
+    pub(super) owner: Vec<Option<usize>>,
     main: Vec<f32>,
-    cross: Vec<f32>,
-    extra: Vec<f32>,
 }
 
 impl Items {
-    fn push(&mut self, rank: usize, main: f32, cross: f32) -> usize {
+    fn push(&mut self, rank: usize, main: f32, cross: f32, owner: Option<usize>) -> usize {
         self.rank.push(rank);
         self.main.push(main);
         self.cross.push(cross);
         self.extra.push(0.0);
+        self.owner.push(owner);
         self.rank.len() - 1
     }
 }
@@ -649,11 +897,12 @@ pub struct PlacedNode {
     pub shape: DiagramShape,
     pub center: Vertex,
     pub size: (f32, f32),
+    pub style: NodeStyle,
 }
 
 impl PlacedNode {
     pub(super) fn boxed(label: String, center: Vertex, size: (f32, f32)) -> Self {
-        Self { label, shape: DiagramShape::Box, center, size }
+        Self { label, shape: DiagramShape::Box, center, size, style: NodeStyle::default() }
     }
 }
 
@@ -664,11 +913,42 @@ pub struct PlacedEdge {
     pub label: Option<String>,
     pub label_center: Vertex,
     pub arrow: bool,
+    pub back: bool,
+    pub dashed: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct FlowchartLayout {
     pub size: (f32, f32),
+    pub groups: Vec<PlacedNode>,
     pub nodes: Vec<PlacedNode>,
     pub edges: Vec<PlacedEdge>,
+}
+
+impl From<FlowchartLayout> for DiagramLayout {
+    fn from(layout: FlowchartLayout) -> Self {
+        let mut diagram = Self {
+            size: layout.size,
+            groups: layout.groups,
+            nodes: layout.nodes,
+            ..Self::default()
+        };
+        for edge in layout.edges {
+            if !edge.dashed || push_dashes(&mut diagram.strokes, edge.tail, edge.tip).is_err() {
+                diagram.strokes.push((edge.tail, edge.tip));
+            }
+            if edge.arrow {
+                diagram.arrows.push((edge.tail, edge.tip));
+            }
+            if edge.back {
+                diagram.arrows.push((edge.tip, edge.tail));
+            }
+            if let Some(label) = edge.label {
+                let (width, height) = label_size(&label);
+                let (x, y) = edge.label_center;
+                diagram.labels.push(((x - width / 2.0, y - height / 2.0), label));
+            }
+        }
+        diagram
+    }
 }

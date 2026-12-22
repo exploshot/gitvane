@@ -77,7 +77,7 @@ use crate::model::{
     CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
     ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
     ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffRead, DiffStatus, DiscardTarget,
+    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
     GraphModel, GraphRefAction, GraphRefView, GraphStatus, HistoryPurgeModel, HistoryReorder,
     HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect,
@@ -140,7 +140,7 @@ use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WatchSignal, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
-const WORKTREE_STATUS_BATCH_PATHS: usize = 4;
+const WORKTREE_STATUS_BATCH_PATHS: usize = 32;
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
 const LEASES_MESSAGE_GROUP: &str = "repository-leases";
@@ -416,8 +416,6 @@ pub struct RepositoryView {
     worktree_health: WorktreeHealth,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
     pending: BTreeSet<LoadKind>,
-    watch_refresh: Option<(Instant, Task<()>)>,
-    watch_impact: RepositoryWatchImpact,
     watch_settled: bool,
     worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
@@ -429,7 +427,6 @@ pub struct RepositoryView {
     working_side: Option<WorkingGroup>,
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
-    diff_scope: DiffScope,
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
     source: SourceEditModel,
@@ -637,8 +634,6 @@ impl RepositoryView {
             worktree_health: WorktreeHealth::default(),
             flights: BTreeMap::new(),
             pending: BTreeSet::new(),
-            watch_refresh: None,
-            watch_impact: RepositoryWatchImpact::default(),
             watch_settled: remote,
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
@@ -650,7 +645,6 @@ impl RepositoryView {
             working_side: None,
             status_request: StatusRequest::Passive,
             pending_file: None,
-            diff_scope: DiffScope::default(),
             pending_discard: None,
             composer,
             source: SourceEditModel::default(),
@@ -719,7 +713,7 @@ impl RepositoryView {
             pull_requests_scroll: ScrollHandle::new(),
             saved_views: Vec::new(),
             settings: RepositorySettingsModel::default(),
-            integrations: integrations::IntegrationsState::new(),
+            integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
@@ -745,7 +739,6 @@ impl RepositoryView {
         view.load_host(cx);
         view.restore_pane_layout(cx);
         view.restore_sidebar_layout(cx);
-        view.resolve_picture_origin(cx);
         let saved = view.runtime.graph_view(view.path.clone());
         let watching = (!remote).then(|| {
             (view.runtime.watch_baseline(view.path.clone()), view.runtime.watch(view.path.clone()))
@@ -1096,11 +1089,14 @@ impl RepositoryView {
     }
 
     fn load_open_pull_request_count(&mut self, cx: &mut Context<Self>) {
-        if self.repository_pull_requests.body().is_none()
-            && !self.repository_pull_requests.is_loading()
-        {
+        if self.pull_requests_untouched() {
             self.load_repository_pull_requests(false, cx);
         }
+    }
+
+    fn pull_requests_untouched(&self) -> bool {
+        self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
     }
 
     fn finish_first_page(&mut self, cx: &mut Context<Self>) {
@@ -1120,6 +1116,7 @@ impl RepositoryView {
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
+            self.resolve_picture_origin(cx);
             self.load_attached_tracker_bindings(false, cx);
         }
     }
@@ -1597,8 +1594,6 @@ impl RepositoryView {
         self.ownership_subscription = None;
         self.ownership.reset();
         self.cancel_flights(cx);
-        self.watch_refresh = None;
-        self.watch_impact = RepositoryWatchImpact::default();
         self.forget_worktree_reads(cx);
         self.divergence_requested.clear();
         self.diff.reset();
@@ -1635,54 +1630,25 @@ impl RepositoryView {
         } else if let Some(detail) = event.error {
             push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
         } else {
-            self.schedule_watch_refresh(event.impact, cx);
+            self.refresh_impact(&event.impact, cx);
         }
     }
 
     fn settle_watch(&mut self, unchanged: bool, cx: &mut Context<Self>) {
         self.watch_settled = true;
         if !unchanged {
-            self.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx);
+            self.refresh_impact(&RepositoryWatchImpact::everything(), cx);
         } else if !self.open_deferred {
             self.refresh_working(cx);
             self.load_listings(cx);
         }
     }
 
-    pub(crate) fn schedule_watch_refresh(
+    pub(crate) fn refresh_impact(
         &mut self,
-        impact: RepositoryWatchImpact,
+        impact: &RepositoryWatchImpact,
         cx: &mut Context<Self>,
     ) {
-        self.watch_impact.merge(impact);
-        let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
-        let wait = theme::WATCH_REFRESH_DEBOUNCE
-            .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));
-        let settled = self.runtime.settle(wait);
-        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = settled.await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if let Some((_, task)) = view.watch_refresh.take() {
-                        task.detach();
-                    }
-                    match outcome {
-                        Ok(()) => view.refresh_impact(cx),
-                        Err(error) => push_note(
-                            &view.messages,
-                            copy::REPOSITORY_WATCH_FAILED,
-                            Some(error.to_string()),
-                            cx,
-                        ),
-                    }
-                });
-            }
-        });
-        self.watch_refresh = Some((since, task));
-    }
-
-    fn refresh_impact(&mut self, cx: &mut Context<Self>) {
-        let impact = std::mem::take(&mut self.watch_impact);
         let (stale, submodules) = match &self.state {
             RepositoryState::Ready(data) => (
                 impact.repository || (impact.current && data.operation().is_some()),
@@ -2531,9 +2497,13 @@ impl RepositoryView {
             return;
         };
         self.compare_file = Some(index);
-        self.scroll_to_file(&title, cx);
+        self.show_loaded_file(&title, cx);
         self.select_dependency_file();
         cx.notify();
+    }
+
+    fn compared_file(&self) -> Option<usize> {
+        self.compare_file.or_else(|| self.diff.focused())
     }
 
     fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -2546,7 +2516,7 @@ impl RepositoryView {
             COMPARE_FILES_ID,
             &self.compare_files_scroll,
             entries,
-            self.compare_file,
+            self.compared_file(),
             compare_file_id,
             std::convert::identity,
             &on_select,
@@ -2813,8 +2783,8 @@ impl RepositoryView {
                 Some(index) => self.select_compare_file(index, cx),
                 None => self.scroll_to_file(&title, cx),
             }
-        } else if self.diff_scope == DiffScope::Scrolling
-            && matches!(self.shown_diff().locate_file(&title), FileLocation::Row(_))
+        } else if self.diff.scope() == DiffScope::Scrolling
+            && matches!(self.shown_diff_mut().reveal_file(&title), FileLocation::Row(_))
         {
             self.scroll_to_file(&title, cx);
         } else {
@@ -2873,6 +2843,8 @@ impl RepositoryView {
         if slot == DiffSlot::History {
             self.show_untracked_when_tracked_empty(cx);
             self.scroll_to_pending_file(cx);
+        } else {
+            self.local_review.select_file(self.review_diff.focused());
         }
         if !self.detail_sources_dependencies(slot) {
             self.load_dependencies(slot, cx);
@@ -2979,8 +2951,13 @@ impl RepositoryView {
         }
     }
 
+    fn show_loaded_file(&mut self, title: &str, cx: &mut Context<Self>) {
+        self.scroll_to_file(title, cx);
+        self.load_sources(self.shown_slot(), cx);
+    }
+
     fn scroll_to_file(&mut self, title: &str, cx: &mut Context<Self>) {
-        match self.shown_diff().locate_file(title) {
+        match self.shown_diff_mut().reveal_file(title) {
             FileLocation::Row(row) => {
                 let heights = self.shown_diff().row_heights(flow_width_px(&self.diff_scroll));
                 jump_to_row(&self.diff_scroll, &heights, row)
@@ -3541,12 +3518,8 @@ impl RepositoryView {
     }
 
     fn scoped_working_diff(&self, side: WorkingGroup) -> RuntimeFuture<Vec<DiffFile>> {
-        let file = self.shown().selected_path().map(str::to_owned);
-        let read = match diff_read(self.diff_scope, file) {
-            DiffRead::File(file) => DiffRead::Preferred(Some(file)),
-            other => other,
-        };
-        self.scoped_diff_read(self.shown_path(), side.diff_target(), read)
+        let selected = self.shown().selected_path().or_else(|| self.diff.focused_path());
+        self.scoped_diff(self.shown_path(), side.diff_target(), selected.map(str::to_owned))
     }
 
     fn scoped_diff(
@@ -3555,23 +3528,17 @@ impl RepositoryView {
         target: DiffTarget,
         file: Option<String>,
     ) -> RuntimeFuture<Vec<DiffFile>> {
-        self.scoped_diff_read(path, target, diff_read(self.diff_scope, file))
-    }
-
-    fn scoped_diff_read(
-        &self,
-        path: PathBuf,
-        target: DiffTarget,
-        read: DiffRead,
-    ) -> RuntimeFuture<Vec<DiffFile>> {
         let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
         let ignore_whitespace = self.diff.ignore_whitespace() && !live;
+        let read = diff_read(self.diff.scope(), file);
         self.runtime.scoped_diff(path, target, read, ignore_whitespace)
     }
 
     pub fn set_diff_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
-        if self.diff_scope != scope {
-            self.diff_scope = scope;
+        if self.diff.scope() != scope {
+            self.diff.set_scope(scope);
+            self.review_diff.set_scope(scope);
+            self.local_review.select_file(self.review_diff.focused());
             self.reload_open_diff(cx);
         }
     }
@@ -3585,7 +3552,9 @@ impl RepositoryView {
             if let Some(side) = self.working_side {
                 self.refresh_working_diff(side, cx);
             }
-        } else if let Some((path, _)) = self.revision_file() {
+        } else if !self.comparing()
+            && let Some((path, _)) = self.revision_file()
+        {
             self.load_commit_file(path, cx);
         }
     }
@@ -3730,6 +3699,7 @@ impl RepositoryView {
                 self.status_request = StatusRequest::Explicit;
                 self.reload(cx);
                 self.load_attached_tracker_bindings(true, cx);
+                self.resolve_picture_origin(cx);
             }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),
@@ -6342,6 +6312,7 @@ impl Render for RepositoryView {
         let entity = cx.entity();
         let (_, on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);
+        let account_modal = self.account_modal(window, cx);
         let view =
             div()
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -6390,6 +6361,7 @@ impl Render for RepositoryView {
                 .children(self.submodule_modal(cx))
                 .children(self.revision_browser_modal(cx))
                 .children(self.context_panel(window, cx))
+                .children(account_modal)
                 .children(issue_card);
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());

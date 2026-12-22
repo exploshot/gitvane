@@ -18,11 +18,10 @@ use crate::gitlab::{GITLAB_QUERY_STATE_OPENED, GitlabAdapter};
 use crate::gitlab_sync::{
     extract_page_number, parse_gitlab_item_for_project, reject_duplicate_items,
 };
-use crate::transport::pagination::PageCursor;
+use crate::transport::pagination::FIRST_PROVIDER_PAGE_NUMBER;
 use crate::wire::{self, invalid};
 
 pub(crate) const MERGE_REQUESTS_SEGMENT: &str = "merge_requests";
-const PAGE_KEY: &str = "page";
 const STATE_KEY: &str = "state";
 const SCOPE_KEY: &str = "scope";
 const SCOPE_CREATED_BY_ME: &str = "created_by_me";
@@ -39,7 +38,6 @@ const UPDATED_AFTER_KEY: &str = "updated_after";
 pub(crate) const SORT_KEY: &str = "sort";
 pub(crate) const SORT_DESCENDING: &str = "desc";
 
-const FIRST_PAGE: u32 = 1;
 const REFERENCE_SEPARATOR: char = '!';
 pub(crate) const ACCOUNT_ID_FIELD: &str = "account id";
 
@@ -67,19 +65,12 @@ impl GitlabAdapter {
         let account_id =
             wire::positive_number_field(self.scope().account().as_str(), ACCOUNT_ID_FIELD)?;
         let current_page = match cursor.checkpoint() {
-            None => FIRST_PAGE,
+            None => FIRST_PROVIDER_PAGE_NUMBER,
             Some(checkpoint) => parse_inbox_page(checkpoint, state)?,
         };
         let segments = [MERGE_REQUESTS_SEGMENT];
         let query = inbox_query(bucket, &account_id, state, self.client().clock.as_ref())?;
-        let page_cursor = if current_page == FIRST_PAGE {
-            PageCursor::First
-        } else {
-            let mut paged = query.clone();
-            paged.push((PAGE_KEY, current_page.to_string()));
-            PageCursor::Next(self.scope().instance().origin().resolve(&segments, &paged)?)
-        };
-        let page = self.client().page(&segments, &query, page_cursor).await?;
+        let page = self.client().numbered_page(&segments, &query, current_page).await?;
         if page.items.len() > MAX_PULL_REQUESTS_PER_PAGE {
             return Err(wire::rejected("merge_requests.nodes"));
         }
@@ -121,7 +112,7 @@ impl GitlabAdapter {
 fn parse_inbox_page(checkpoint: &str, state: PrInboxStateScope) -> Result<u32> {
     let page = checkpoint.parse::<u32>().map_err(|_| invalid(INVALID_INBOX_PAGE))?;
     let canonical = page.to_string() == checkpoint;
-    if !canonical || page <= FIRST_PAGE || page > inbox_page_bound(state) {
+    if !canonical || page <= FIRST_PROVIDER_PAGE_NUMBER || page > inbox_page_bound(state) {
         return Err(invalid(INVALID_INBOX_PAGE));
     }
     Ok(page)

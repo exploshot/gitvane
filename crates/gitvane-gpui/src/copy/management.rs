@@ -160,6 +160,7 @@ pub const SUBMODULE_MODAL_CLOSE: &str = "Close";
 pub const SUBMODULE_MODAL_FIND_PLACEHOLDER: &str = "Find by message, author or hash";
 pub const SUBMODULE_HISTORY_NO_COMMITS: &str = "This submodule has no commits";
 pub const SUBMODULE_HISTORY_NO_MATCH: &str = "No commit matches the filter";
+pub const SUBMODULE_HISTORY_MORE: &str = "Load more commits";
 pub const SUBMODULE_BADGE_CHECKED_OUT: &str = "Checked out";
 pub const SUBMODULE_BADGE_HEAD_PIN: &str = "HEAD pin";
 pub const SUBMODULE_BADGE_INDEX_PIN: &str = "Index pin";

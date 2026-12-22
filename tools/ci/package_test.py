@@ -67,6 +67,11 @@ HELPER_DIRECTORY = 'debug'
 KEY_SEPARATOR = '/'
 MODULE_SEPARATOR = '::'
 LIB_NAME_TRANSLATION = str.maketrans('-', '_')
+RUST_SOURCES = '*.rs'
+UNIT_TEST_CODE = re.compile(r'\bcfg(?:_attr|!)?\s*\((?:[^"\];]|"[^"]*")*?\btest\b'
+                            r'|#\[(?:\w+::)*test\b')
+HIDDEN_UNIT_TESTS_MESSAGE = '{package} sets test = false on its lib, but {paths} hold test code'
+UNTESTED_LIB_MESSAGE = 'package tests: {package}/lib has no unit tests'
 
 
 def binaries_path():
@@ -168,6 +173,20 @@ def target_source(package, target):
     raise ValueError(f'{package} has no test target {target}')
 
 
+def without_untested_lib(package, targets):
+    if lane_targets.LIB_TARGET not in targets:
+        return targets
+    source = lane_targets.untested_lib_source(package, lane_targets.workspace_targets())
+    if source is None:
+        return targets
+    hidden = [str(path) for path in sorted(source.parent.rglob(RUST_SOURCES))
+              if UNIT_TEST_CODE.search(path.read_text())]
+    if hidden:
+        raise ValueError(HIDDEN_UNIT_TESTS_MESSAGE.format(package=package, paths=hidden))
+    print(UNTESTED_LIB_MESSAGE.format(package=package), flush=True)
+    return [target for target in targets if target != lane_targets.LIB_TARGET]
+
+
 def gated_by_inner_cfg(package, target):
     return target_source(package, target).read_text().lstrip().startswith(INNER_CFG)
 
@@ -261,6 +280,7 @@ def skip_arguments(names):
 
 def run(package, targets, root_skips=()):
     binaries = recorded_binaries()
+    targets = without_untested_lib(package, targets)
     runner = host_runner()
     budget = serial_budget(binaries, package, binary_filters(binaries, package, targets), runner)
     pinned = [name for names in budget.values() for name in names]

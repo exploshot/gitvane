@@ -471,33 +471,155 @@ fn remote_show_preserves_configured_ssh_command_and_caller_environment() {
         .repo
         .remote_set_url("origin", &format!("ssh://example.test{}", remote_path.display()))
         .unwrap();
-    let expected = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
-        .args(["remote", "show", "origin"])
-        .env("GITVANE_REMOTE_SHOW_CALLER", "inherited")
-        .env("GITVANE_REMOTE_SHOW_TRACE", &trace)
-        .env("GIT_SSH_VARIANT", "ssh")
-        .env_remove("GIT_SSH_COMMAND")
-        .env_remove("GIT_SSH")
-        .output()
-        .unwrap();
-    let previous = std::fs::metadata(&trace).unwrap().len();
-    assert!(previous > 0);
-    let observed = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .args(["remote", "show", "origin"])
-        .env("GITVANE_REMOTE_SHOW_CALLER", "inherited")
-        .env("GITVANE_REMOTE_SHOW_TRACE", &trace)
-        .env("GIT_SSH_VARIANT", "ssh")
-        .env_remove("GIT_SSH_COMMAND")
-        .env_remove("GIT_SSH")
-        .output()
-        .unwrap();
-    assert!(expected.status.success(), "{expected:?}");
-    assert_eq!(observed.status.code(), expected.status.code(), "{observed:?}");
+    for caller_config in [false, true] {
+        if caller_config {
+            fixture.repo.config().unwrap().set_str("core.sshCommand", "false").unwrap();
+        }
+        let expected = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["remote", "show", "origin"])
+            .env("GITVANE_REMOTE_SHOW_CALLER", "inherited")
+            .env("GITVANE_REMOTE_SHOW_TRACE", &trace)
+            .env("GIT_CONFIG_COUNT", if caller_config { "1" } else { "0" })
+            .env("GIT_CONFIG_KEY_0", "core.sshCommand")
+            .env("GIT_CONFIG_VALUE_0", &helper)
+            .env("GIT_SSH_VARIANT", "ssh")
+            .env_remove("GIT_SSH_COMMAND")
+            .env_remove("GIT_SSH")
+            .output()
+            .unwrap();
+        let previous = std::fs::metadata(&trace).unwrap().len();
+        assert!(previous > 0);
+        let observed = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .args(["remote", "show", "origin"])
+            .env("GITVANE_REMOTE_SHOW_CALLER", "inherited")
+            .env("GITVANE_REMOTE_SHOW_TRACE", &trace)
+            .env("GIT_CONFIG_COUNT", if caller_config { "1" } else { "0" })
+            .env("GIT_CONFIG_KEY_0", "core.sshCommand")
+            .env("GIT_CONFIG_VALUE_0", &helper)
+            .env("GIT_SSH_VARIANT", "ssh")
+            .env_remove("GIT_SSH_COMMAND")
+            .env_remove("GIT_SSH")
+            .output()
+            .unwrap();
+        assert!(expected.status.success(), "{expected:?}");
+        assert_eq!(observed.status.code(), expected.status.code(), "{observed:?}");
+        assert_eq!(observed.stdout, expected.stdout);
+        assert_eq!(observed.stderr, expected.stderr);
+        assert!(std::fs::metadata(&trace).unwrap().len() > previous);
+    }
+}
+
+#[test]
+fn remote_show_rebase_and_mirror_match_git() {
+    let fixture = common::repository();
+    let remote_path = fixture.temp.path().join("remote.git");
+    let remote = git2::Repository::init_bare(&remote_path).unwrap();
+    fixture.repo.remote("origin", remote_path.to_str().unwrap()).unwrap();
+    fixture.repo.find_remote("origin").unwrap().push(&["HEAD:refs/heads/main"], None).unwrap();
+    remote.set_head("refs/heads/main").unwrap();
+    fixture.repo.reference("refs/heads/main", fixture.head, true, "fixture").unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("branch.main.remote", "origin").unwrap();
+    config.set_str("branch.main.merge", "refs/heads/main").unwrap();
+    let mut cases = 0;
+    for rebase in ["true", "interactive", "merges"] {
+        config.set_str("branch.main.rebase", rebase).unwrap();
+        for mirror in [false, true] {
+            config.set_bool("remote.origin.mirror", mirror).unwrap();
+            let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
+            let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
+            assert!(expected.status.success(), "{expected:?}");
+            assert!(!expected.stdout.is_empty());
+            assert_eq!(observed.status.code(), expected.status.code());
+            assert_eq!(observed.stdout, expected.stdout, "rebase={rebase}, mirror={mirror}");
+            assert_eq!(observed.stderr, expected.stderr);
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 6);
+}
+
+#[test]
+fn remote_show_prints_each_pushurl_like_git() {
+    let fixture = common::repository();
+    let remote_path = fixture.temp.path().join("remote.git");
+    git2::Repository::init_bare(&remote_path).unwrap();
+    fixture.repo.remote("origin", remote_path.to_str().unwrap()).unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_multivar("remote.origin.pushurl", "^$", "https://example.test/first.git").unwrap();
+    config.set_multivar("remote.origin.pushurl", "^$", "https://example.test/second.git").unwrap();
+    let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
+    let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
+    assert!(expected.status.success());
+    assert_eq!(String::from_utf8_lossy(&expected.stdout).matches("Push  URL:").count(), 2);
     assert_eq!(observed.stdout, expected.stdout);
     assert_eq!(observed.stderr, expected.stderr);
-    assert!(std::fs::metadata(trace).unwrap().len() > previous);
+}
+
+#[test]
+fn remote_add_fetch_only_name_matches_git() {
+    let actual = common::repository();
+    let stock = common::repository();
+    for fixture in [&actual, &stock] {
+        fixture
+            .repo
+            .config()
+            .unwrap()
+            .set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+            .unwrap();
+    }
+    let arguments = ["remote", "add", "origin", "https://example.test/new.git"];
+    let expected = git_in(&stock.path, &arguments);
+    let observed = gv_in(&actual.path, arguments);
+    assert_eq!(expected.status.code(), Some(3));
+    assert_eq!(observed.status.code(), expected.status.code());
+    assert_eq!(observed.stderr, expected.stderr);
+    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+}
+
+#[test]
+fn remote_add_ignores_global_name_like_git() {
+    let fixture = common::repository();
+    let global = fixture.temp.path().join("global.config");
+    std::fs::write(&global, "[remote \"origin\"]\nurl = https://example.test/global.git\n")
+        .unwrap();
+    for program in ["git", env!("CARGO_BIN_EXE_gv")] {
+        let output = Command::new(program)
+            .current_dir(&fixture.path)
+            .args(["remote", "add", "origin", "https://example.test/local.git"])
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{program}: {output:?}");
+        assert_eq!(
+            fixture
+                .repo
+                .config()
+                .unwrap()
+                .open_level(git2::ConfigLevel::Local)
+                .unwrap()
+                .get_string("remote.origin.url")
+                .unwrap(),
+            "https://example.test/local.git"
+        );
+        fixture.repo.remote_delete("origin").unwrap();
+    }
+}
+
+#[test]
+fn remote_show_network_failure_keeps_git_exit_status() {
+    let fixture = common::repository();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("git://{}/missing.git", listener.local_addr().unwrap());
+    drop(listener);
+    fixture.repo.remote("origin", &url).unwrap();
+    let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
+    let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
+    assert_eq!(expected.status.code(), Some(128));
+    assert_eq!(observed.status.code(), expected.status.code());
+    assert!(!observed.stderr.is_empty());
 }

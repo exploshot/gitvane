@@ -29,5 +29,8 @@ pub fn missing(name: &str) -> String {
         "fatal: '{name}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"
     )
 }
-pub const CREDENTIALS_REQUIRED: &str = "remote show credential service is unavailable";
 pub const TO: &str = "to";
+pub const REBASE: &str = "rebases onto remote";
+pub const REBASE_INTERACTIVELY: &str = "rebases interactively onto remote";
+pub const MIRROR: &str = "  Local refs will be mirrored by 'git push'\n";
+pub const CREDENTIALS_REQUIRED: &str = "remote show credential service is unavailable";

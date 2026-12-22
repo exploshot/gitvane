@@ -634,9 +634,29 @@ fn ca_environment_overrides_config() {
     if let Some(mode) = std::env::var_os(MODE) {
         let repo =
             git2::Repository::open(std::env::var_os("GITVANE_TLS_CA_REPO").unwrap()).unwrap();
-        let result = repo.find_remote("origin").unwrap().fetch(&["refs/heads/main"], None, None);
+        let mut remote = repo.find_remote("origin").unwrap();
+        let native = remote.fetch(&["refs/heads/main"], None, None);
+        let result = remote
+            .connect_auth_with_checkpoint(
+                git2::Direction::Fetch,
+                Box::new(git2::RemoteCallbacks::new()),
+                git2::ProxyOptions::new(),
+                git2::RemoteRedirect::None,
+                || true,
+            )
+            .map(drop);
+        assert_eq!(native.is_ok(), result.is_ok());
         if mode == "trusted" {
             result.unwrap();
+            let shown = git_engine::show_remote(
+                repo.workdir().unwrap().to_str().unwrap(),
+                "origin",
+                &Credentials::default(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &|| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(shown.exit_code, 0);
         } else if mode == "untrusted" {
             assert_eq!(result.unwrap_err().code(), git2::ErrorCode::Certificate);
         } else {
@@ -680,7 +700,7 @@ fn ca_environment_overrides_config() {
     std::fs::create_dir(&empty_dir).unwrap();
     std::fs::write(ca_dir.join(format!("{:08x}.0", ca.subject_name_hash())), ca.to_pem().unwrap())
         .unwrap();
-    let server = Server::new(&cert, &key, (0..2).map(|_| ca_fetch_reply(oid)).collect());
+    let server = Server::new(&cert, &key, (0..6).map(|_| ca_fetch_reply(oid)).collect());
     fixture.local.remote_set_url("origin", &server.url()).unwrap();
     let mut config = fixture.local.config().unwrap();
     let mut cases = 0;
@@ -718,8 +738,8 @@ fn ca_environment_overrides_config() {
         config.remove(&specific).unwrap();
     }
     assert_eq!(cases, 6);
-    assert_eq!(server.observed().len(), 2);
-    assert_eq!(server.connections.load(Ordering::SeqCst), 4);
+    assert_eq!(server.observed().len(), 6);
+    assert_eq!(server.connections.load(Ordering::SeqCst), 10);
 }
 
 #[test]

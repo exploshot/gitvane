@@ -46,6 +46,7 @@ int git_socket_stream__timeout = 0;
 
 static SOCKET_THREAD_LOCAL git_network_checkpoint_cb network_checkpoint;
 static SOCKET_THREAD_LOCAL void *network_payload;
+static SOCKET_THREAD_LOCAL bool pinned_trust;
 
 int git_remote_fetch_with_checkpoint(
 	git_remote *remote, const git_strarray *refspecs,
@@ -54,17 +55,20 @@ int git_remote_fetch_with_checkpoint(
 {
 	git_network_checkpoint_cb previous = network_checkpoint;
 	void *previous_payload = network_payload;
+	bool previous_trust = pinned_trust;
 	int error;
 
 	GIT_ASSERT_ARG(remote);
 	GIT_ASSERT_ARG(checkpoint);
 
+	pinned_trust = true;
 	network_checkpoint = checkpoint;
 	network_payload = payload;
 	error = checkpoint(payload);
 	if (!error)
 		error = git_remote_fetch(remote, refspecs, opts, reflog_message);
 	git_remote_disconnect(remote);
+	pinned_trust = previous_trust;
 	network_checkpoint = previous;
 	network_payload = previous_payload;
 	return error;
@@ -77,9 +81,11 @@ int git_remote_connect_with_checkpoint(
 {
 	git_network_checkpoint_cb previous = network_checkpoint;
 	void *previous_payload = network_payload;
+	bool previous_trust = pinned_trust;
 	int error;
 	GIT_ASSERT_ARG(remote);
 	GIT_ASSERT_ARG(checkpoint);
+	pinned_trust = false;
 	network_checkpoint = checkpoint;
 	network_payload = payload;
 	error = checkpoint(payload);
@@ -87,6 +93,7 @@ int git_remote_connect_with_checkpoint(
 		error = git_remote_connect_ext(remote, direction, options);
 	if (error)
 		git_remote_disconnect(remote);
+	pinned_trust = previous_trust;
 	network_checkpoint = previous;
 	network_payload = previous_payload;
 	return error;
@@ -95,6 +102,11 @@ int git_remote_connect_with_checkpoint(
 bool git_socket_stream__has_checkpoint(void)
 {
 	return network_checkpoint != NULL;
+}
+
+bool git_socket_stream__pinned_trust(void)
+{
+	return pinned_trust;
 }
 
 static int socket_checkpoint(void)

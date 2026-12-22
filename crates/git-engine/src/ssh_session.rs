@@ -63,7 +63,6 @@ pub(crate) type CheckpointHook<'a> = &'a dyn Fn(TransportCheckpointPhase) -> Res
 #[derive(Clone, Copy)]
 pub(crate) struct SshContext<'repo, 'a> {
     pub(crate) repo: Option<&'repo Repository>,
-    pub(crate) native_config: bool,
     pub(crate) remote_name: Option<&'repo str>,
     pub(crate) environment: GitEnvironmentPolicy,
     pub(crate) cancelled: Option<&'a dyn Fn() -> bool>,
@@ -76,14 +75,7 @@ impl<'repo, 'a> SshContext<'repo, 'a> {
     }
 
     pub(crate) fn detached(environment: GitEnvironmentPolicy) -> Self {
-        Self {
-            repo: None,
-            native_config: false,
-            remote_name: None,
-            environment,
-            cancelled: None,
-            checkpoint: None,
-        }
+        Self { repo: None, remote_name: None, environment, cancelled: None, checkpoint: None }
     }
 }
 
@@ -323,12 +315,7 @@ fn ssh_command(policy: &SshTransport, context: SshContext<'_, '_>) -> Result<Ssh
 
 fn configuration(context: SshContext<'_, '_>, key: &str) -> Result<Option<String>, Error> {
     if let Some(repo) = context.repo {
-        let policy = if context.native_config {
-            GitEnvironmentPolicy::ScrubInherited
-        } else {
-            context.environment
-        };
-        return configured_pull_value(repo, key, policy);
+        return configured_pull_value(repo, key, context.environment);
     }
     let config =
         git2::Config::open_default().map_err(|error| crate::repository::git_err(SSH, error))?;

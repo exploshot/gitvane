@@ -837,7 +837,10 @@ pub const GIT_STATUS_OPT_NO_REFRESH: git_status_option_t = GIT_STATUS_NO_RELOAD_
 pub const GIT_STATUS_OPT_UPDATE_INDEX: c_uint = 1 << 13;
 #[deprecated(since = "0.19.0", note = "use `GIT_STATUS_INCLUDE_UNREADABLE`")]
 pub const GIT_STATUS_OPT_INCLUDE_UNREADABLE: git_status_option_t = GIT_STATUS_INCLUDE_UNREADABLE;
-#[deprecated(since = "0.19.0", note = "use `GIT_STATUS_INCLUDE_UNREADABLE_AS_UNTRACKED`")]
+#[deprecated(
+    since = "0.19.0",
+    note = "use `GIT_STATUS_INCLUDE_UNREADABLE_AS_UNTRACKED`"
+)]
 pub const GIT_STATUS_OPT_INCLUDE_UNREADABLE_AS_UNTRACKED: git_status_option_t =
     GIT_STATUS_INCLUDE_UNREADABLE_AS_UNTRACKED;
 
@@ -2720,7 +2723,7 @@ extern "C" {
 
     // oid
     pub fn git_oid_from_string(out: *mut git_oid, str: *const c_char, oid_type: git_oid_t)
-    -> c_int;
+        -> c_int;
     pub fn git_oid_from_prefix(
         out: *mut git_oid,
         str: *const c_char,
@@ -3140,7 +3143,7 @@ extern "C" {
     ) -> c_int;
 
     pub fn git_stash_save_options_init(opts: *mut git_stash_save_options, version: c_uint)
-    -> c_int;
+        -> c_int;
 
     pub fn git_stash_save_with_opts(
         out: *mut git_oid,
@@ -3607,7 +3610,7 @@ extern "C" {
         upstream_name: *const c_char,
     ) -> c_int;
     pub fn git_branch_upstream(out: *mut *mut git_reference, branch: *const git_reference)
-    -> c_int;
+        -> c_int;
     pub fn git_branch_upstream_name(
         out: *mut git_buf,
         repo: *mut git_repository,
@@ -3678,7 +3681,7 @@ extern "C" {
     pub fn git_index_entry_stage(entry: *const git_index_entry) -> c_int;
     pub fn git_index_entrycount(entry: *const git_index) -> size_t;
     pub fn git_index_find(at_pos: *mut size_t, index: *mut git_index, path: *const c_char)
-    -> c_int;
+        -> c_int;
     pub fn git_index_find_prefix(
         at_pos: *mut size_t,
         index: *mut git_index,
@@ -4042,7 +4045,7 @@ extern "C" {
 
     // checkout
     pub fn git_checkout_head(repo: *mut git_repository, opts: *const git_checkout_options)
-    -> c_int;
+        -> c_int;
     pub fn git_checkout_index(
         repo: *mut git_repository,
         index: *mut git_index,
@@ -4100,7 +4103,7 @@ extern "C" {
     ) -> c_int;
     pub fn git_merge_file_input_init(opts: *mut git_merge_file_input, version: c_uint) -> c_int;
     pub fn git_merge_file_options_init(opts: *mut git_merge_file_options, version: c_uint)
-    -> c_int;
+        -> c_int;
     pub fn git_repository_state_cleanup(repo: *mut git_repository) -> c_int;
 
     // merge analysis
@@ -4187,7 +4190,7 @@ extern "C" {
 
     #[deprecated(since = "0.19.0", note = "use `git_blame_hunk_byline`")]
     pub fn git_blame_get_hunk_byline(blame: *mut git_blame, lineno: usize)
-    -> *const git_blame_hunk;
+        -> *const git_blame_hunk;
     #[deprecated(since = "0.19.0", note = "use `git_blame_hunk_byindex`")]
     pub fn git_blame_get_hunk_byindex(blame: *mut git_blame, index: u32) -> *const git_blame_hunk;
     pub fn git_blame_hunkcount(blame: *mut git_blame) -> size_t;
@@ -4497,7 +4500,7 @@ extern "C" {
 
     // patch
     pub fn git_patch_from_diff(out: *mut *mut git_patch, diff: *mut git_diff, idx: size_t)
-    -> c_int;
+        -> c_int;
     pub fn git_patch_from_blobs(
         out: *mut *mut git_patch,
         old_blob: *const git_blob,
@@ -4756,7 +4759,7 @@ extern "C" {
     pub fn git_odb_stream_finalize_write(id: *mut git_oid, stream: *mut git_odb_stream) -> c_int;
     pub fn git_odb_stream_free(stream: *mut git_odb_stream);
     pub fn git_odb_foreach(db: *mut git_odb, cb: git_odb_foreach_cb, payload: *mut c_void)
-    -> c_int;
+        -> c_int;
 
     pub fn git_odb_read(
         out: *mut *mut git_odb_object,
@@ -4915,9 +4918,9 @@ extern "C" {
     // cherrypick
     #[deprecated(since = "0.19.0", note = "use `git_cherrypick_options_init`")]
     pub fn git_cherrypick_init_options(opts: *mut git_cherrypick_options, version: c_uint)
-    -> c_int;
+        -> c_int;
     pub fn git_cherrypick_options_init(opts: *mut git_cherrypick_options, version: c_uint)
-    -> c_int;
+        -> c_int;
     pub fn git_cherrypick(
         repo: *mut git_repository,
         commit: *mut git_commit,

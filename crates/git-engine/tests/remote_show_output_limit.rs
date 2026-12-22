@@ -75,9 +75,7 @@ fn remote_show_and_add_have_no_git_process_delegation() {
     }
     let path = repository.workdir().unwrap().to_str().unwrap();
     let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
-    let added =
-        git_engine::add_remote(path, "origin", remote.path().to_str().unwrap(), environment)
-            .unwrap();
+    let added = git_engine::add_remote(path, "origin", remote.path().to_str().unwrap()).unwrap();
     assert_eq!(added.exit_code, 0);
     assert_eq!(repository.remotes().unwrap().len(), 1);
     let shown = git_engine::show_remote(

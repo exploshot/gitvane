@@ -76,15 +76,19 @@ fn rejected(reason: StackRejection) -> Error {
     Error::Stack { reason }
 }
 
-pub fn now_unix_ms() -> shared_errors::Result<i64> {
+pub(crate) fn now_unix_ms_for(operation: &'static str) -> shared_errors::Result<i64> {
     workspace_runtime::unix_millis::now().map_err(|error| match error {
         workspace_runtime::unix_millis::UnixMillisError::Clock(error) => {
-            Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") }
+            Error::Validation { reason: format!("{operation}: {error}") }
         }
         workspace_runtime::unix_millis::UnixMillisError::Overflow(_) => {
             Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() }
         }
     })
+}
+
+pub fn now_unix_ms() -> shared_errors::Result<i64> {
+    now_unix_ms_for(CLOCK_OPERATION)
 }
 
 fn repository_identity(stack: &Stack, identity: &str, command: &str) -> shared_errors::Result<()> {

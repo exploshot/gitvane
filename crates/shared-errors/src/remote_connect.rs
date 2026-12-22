@@ -184,9 +184,6 @@ impl RemoteConnectError {
             _ => false,
         }
     }
-    pub fn staging_failure_detail(&self, host: &str) -> String {
-        self.staging_failure_detail_in(host, &self.phase())
-    }
     pub fn staging_failure_detail_in(&self, host: &str, phase: &RemoteConnectPhase) -> String {
         format!("resource staging on {host} failed in the {phase} phase: {self}")
     }

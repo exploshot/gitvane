@@ -210,13 +210,21 @@ async fn require_current_submission(
     Ok(detail)
 }
 
+pub(super) fn confirmed_receipt_output<T: Serialize>(
+    command: &'static str,
+    receipt: &T,
+    confirmed: bool,
+    detail: &str,
+) -> Result<Output, Failure> {
+    let output = Output::new(command, receipt, format!("{}\n", views::sanitize(detail)))?;
+    if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
+}
+
 pub(super) fn submission_output(
     command: &'static str,
     receipt: shared_types::provider::ProviderReviewReceipt,
 ) -> Result<Output, Failure> {
-    let confirmed = receipt.confirmed;
-    let output = Output::new(command, &receipt, format!("{}\n", views::sanitize(&receipt.detail)))?;
-    if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
+    confirmed_receipt_output(command, &receipt, receipt.confirmed, &receipt.detail)
 }
 
 pub(crate) async fn confirmed_provider_write<T, Fut>(

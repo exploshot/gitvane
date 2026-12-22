@@ -4,10 +4,10 @@ use clap::Args;
 use gitvane_core::provider_commands::run_provider_pull_request_action_impl;
 use gitvane_core::provider_service::merge_options_on_provider;
 use serde::Serialize;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::Error;
 use shared_types::provider::{
-    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
-    ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionRequest,
+    ProviderRepository,
 };
 use shared_types::{
     BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
@@ -24,8 +24,8 @@ use workspace_runtime::transport::TransportOperation;
 use crate::commands::pr::{linked_account, provider_service};
 use crate::commands::review::parse_payload;
 use crate::commands::review_provider::{
-    ProviderWritePreview, confirmation_token, confirmed_provider_write, linked_write_link,
-    require_confirmation, require_current_head,
+    ProviderWritePreview, confirmation_token, confirmed_provider_write, confirmed_receipt_output,
+    linked_write_link, require_confirmation, require_current_head,
 };
 use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output};
@@ -151,15 +151,6 @@ struct PullRequestCheckoutReport {
     head_oid: String,
 }
 
-fn receipt_output(
-    command: &'static str,
-    receipt: ProviderPullRequestActionReceipt,
-) -> Result<Output, Failure> {
-    let confirmed = receipt.confirmed;
-    let output = Output::new(command, &receipt, format!("{}\n", views::sanitize(&receipt.detail)))?;
-    if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
-}
-
 pub async fn run_action(
     local: &Local,
     sql: &Arc<store::SqlStore>,
@@ -211,7 +202,7 @@ pub async fn run_action(
             },
         )
         .await?;
-    receipt_output(names.command, receipt)
+    confirmed_receipt_output(names.command, &receipt, receipt.confirmed, &receipt.detail)
 }
 
 struct CliCheckoutHost<'a> {

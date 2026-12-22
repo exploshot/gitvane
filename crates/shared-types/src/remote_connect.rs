@@ -14,7 +14,6 @@ use shared_errors::SshDirectoryError;
 
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
 pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 3;
-pub const REMOTE_REPOSITORY_EVENT: &str = "remote-repository-event";
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
 pub const HOST_BYTES: usize = 253;
 pub const USER_BYTES: usize = 64;

@@ -139,7 +139,7 @@ pub struct InboxRankingContext {
     pub truncated: bool,
 }
 
-fn invalid(reason: impl Into<String>) -> Error {
+pub(crate) fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
 }
 

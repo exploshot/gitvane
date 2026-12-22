@@ -7,7 +7,7 @@ use shared_types::endpoint::{
 };
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 30;
+pub const SCHEMA_VERSION: u32 = 31;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -60,6 +60,9 @@ pub const ACCOUNT_EMAIL_LOGINS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
 
 pub const OWNERSHIP_GAPS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("ownership_gaps_cache_v1");
+
+pub const REPOSITORY_OPEN_PREVIEW_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("repository_open_preview_cache_v1");
 
 pub const CACHE_ENTRY_BYTES_TABLE: TableDefinition<&[u8], u64> =
     TableDefinition::new("cache_entry_bytes_v1");

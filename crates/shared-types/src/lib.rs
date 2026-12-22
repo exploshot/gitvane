@@ -112,6 +112,7 @@ pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
 pub mod repository_insights;
+pub mod repository_open_preview;
 pub mod repository_unavailable;
 pub use repository_insights::{
     MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning, TicketPosition,

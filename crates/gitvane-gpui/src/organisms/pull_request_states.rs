@@ -21,7 +21,7 @@ pub fn skeleton_rows(rows: usize) -> Div {
     })
 }
 
-pub fn repository_loading_body() -> Div {
+pub fn repository_loading_body(summary: Option<String>) -> Div {
     let palette = theme::palette();
     let pane = |width: Option<f32>, rows: usize| {
         let column = v_flex()
@@ -35,7 +35,7 @@ pub fn repository_loading_body() -> Div {
             None => column.flex_1().min_w_0(),
         }
     };
-    div()
+    let panes = div()
         .debug_selector(|| REPOSITORY_LOADING_SELECTOR.to_owned())
         .flex()
         .flex_1()
@@ -43,7 +43,13 @@ pub fn repository_loading_body() -> Div {
         .gap(px(theme::ISLAND_GAP_PX))
         .child(pane(Some(theme::PANE_NAV_DEFAULT_PX), theme::REPOSITORY_SKELETON_SIDEBAR_ROWS))
         .child(pane(None, theme::REPOSITORY_SKELETON_GRAPH_ROWS))
-        .child(pane(Some(theme::PANE_ASIDE_DEFAULT_PX), theme::PR_DETAIL_SKELETON_LINES))
+        .child(pane(Some(theme::PANE_ASIDE_DEFAULT_PX), theme::PR_DETAIL_SKELETON_LINES));
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap(px(theme::ISLAND_GAP_PX))
+        .children(summary.map(|text| div().text_color(rgb(palette.text_muted)).child(text)))
+        .child(panes)
 }
 
 pub fn pull_request_loading_card() -> Div {

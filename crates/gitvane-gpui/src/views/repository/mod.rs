@@ -339,6 +339,7 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    open_preview: Option<shared_types::repository_open_preview::RepositoryOpenPreview>,
     head_follow: Option<String>,
     history_worktrees: Listing<Vec<Worktree>>,
     reload_everything: bool,
@@ -567,6 +568,7 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            open_preview: None,
             head_follow: None,
             history_worktrees: Listing::Pending,
             reload_everything: false,
@@ -938,6 +940,7 @@ impl RepositoryView {
                 if opening {
                     cx.emit(RepositoryEvent::WorkingTreeChanged);
                 }
+                self.save_open_preview_refs(&data, cx);
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -987,6 +990,28 @@ impl RepositoryView {
             self.load_divergence(cx);
         }
         cx.notify();
+    }
+
+    fn save_open_preview_refs(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
+        let tags = data.tags.listed().cloned();
+        let saving = self.runtime.save_repository_refs_preview(
+            self.path.clone(),
+            data.branches.clone(),
+            data.remotes.clone(),
+            tags,
+        );
+        cx.spawn(async move |_: WeakEntity<Self>, _: &mut AsyncApp| {
+            let _ = saving.await;
+        })
+        .detach();
+    }
+
+    fn save_open_preview_status(&mut self, status: RepositoryStatus, cx: &mut Context<Self>) {
+        let saving = self.runtime.save_repository_status_preview(self.path.clone(), status);
+        cx.spawn(async move |_: WeakEntity<Self>, _: &mut AsyncApp| {
+            let _ = saving.await;
+        })
+        .detach();
     }
 
     fn load_subtrees(&mut self, cx: &mut Context<Self>) {
@@ -1230,6 +1255,42 @@ impl RepositoryView {
             Err(error) => self.report_history_failure(error.to_string(), cx),
         }
         cx.notify();
+    }
+
+    fn load_open_preview(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.repository_open_preview(self.path.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = loading.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_open_preview(outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_open_preview(
+        &mut self,
+        outcome: Result<Option<shared_types::repository_open_preview::RepositoryOpenPreview>>,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        if let Ok(Some(preview)) = outcome {
+            self.open_preview = Some(preview);
+            cx.notify();
+        }
+    }
+
+    fn open_preview_summary(&self) -> Option<String> {
+        let preview = self.open_preview.as_ref()?;
+        let status = preview.status.as_ref()?;
+        let branch = preview
+            .branches
+            .iter()
+            .find(|branch| branch.is_head)
+            .map(|branch| branch.name.as_str());
+        Some(copy::open_preview_summary(branch, status.entries.len()))
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {
@@ -3240,6 +3301,8 @@ impl RepositoryView {
         let previous_head = (target == WorkingTarget::Current)
             .then(|| self.working.head_sha().map(str::to_owned))
             .flatten();
+        let status_for_preview =
+            (target == WorkingTarget::Current).then(|| outcome.as_ref().ok().cloned()).flatten();
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -3266,6 +3329,9 @@ impl RepositoryView {
                     self.expect_head_move(previous_head, cx);
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
+                    if let Some(status) = status_for_preview {
+                        self.save_open_preview_status(status, cx);
+                    }
                 }
                 self.refresh_amend_notices(cx);
             }
@@ -6411,10 +6477,6 @@ async fn open_and_follow(
     cx: &mut AsyncApp,
 ) {
     let saved = saved.await;
-    let (baseline, watching) = match watching {
-        Some((baseline, watching)) => (Some(baseline.await), Some(watching)),
-        None => (None, None),
-    };
     let Some(entity) = view.upgrade() else {
         return;
     };
@@ -6423,9 +6485,10 @@ async fn open_and_follow(
         view.loads.current()
     });
     drop(entity);
-    let Some((baseline, watching)) = baseline.zip(watching) else {
+    let Some((baseline, watching)) = watching else {
         return;
     };
+    let baseline = baseline.await;
     let mut watch = match watching.await {
         Ok(watch) => watch,
         Err(error) => {
@@ -6521,7 +6584,7 @@ impl Render for RepositoryView {
         self.views_menu_open &= compact;
         let body = match &self.state {
             RepositoryState::Ready(_) => self.ready(window, cx),
-            RepositoryState::Loading => repository_loading_body(),
+            RepositoryState::Loading => repository_loading_body(self.open_preview_summary()),
             RepositoryState::Failed(detail) => self.recovery_body(
                 Some(RecoveryNotice {
                     line: copy::REPOSITORY_LOAD_FAILED,

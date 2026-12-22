@@ -218,6 +218,8 @@ mod repository_insights;
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]
 mod repository_leases;
+#[path = "../repository_open_preview.rs"]
+mod repository_open_preview;
 #[path = "../repository_scope.rs"]
 mod repository_scope;
 #[path = "../repository_watch.rs"]

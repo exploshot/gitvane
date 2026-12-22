@@ -28,6 +28,7 @@ impl RepositoryView {
                 push_note(&self.messages, copy::GRAPH_VIEW_LOAD_FAILED, Some(error.to_string()), cx)
             }
         }
+        self.load_open_preview(cx);
         self.reload(cx);
         self.restart_history(cx);
     }

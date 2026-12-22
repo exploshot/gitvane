@@ -1,3 +1,5 @@
+use super::{DETACHED_HEAD, plural};
+
 pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
 pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
@@ -14,6 +16,20 @@ pub fn sidebar_fetch_remote(remote: &str) -> String {
     format!("Fetch {remote}")
 }
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
+
+pub fn open_preview_summary(branch: Option<&str>, dirty_files: usize) -> String {
+    let branch = match branch {
+        Some(branch) => branch,
+        None => DETACHED_HEAD,
+    };
+    let status = if dirty_files == 0 {
+        SIDEBAR_HEAD_CLEAN.to_owned()
+    } else {
+        plural(dirty_files, "changed file", "changed files")
+    };
+    format!("{branch}{DETAIL_SEPARATOR}{status}")
+}
+
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
 pub const SECTION_COUNT_LOADING: &str = "…";

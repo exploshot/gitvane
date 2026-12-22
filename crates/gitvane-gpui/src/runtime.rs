@@ -241,9 +241,6 @@ const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const RUN_HOST_OPERATION: &str = "run_host";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
-const REPOSITORY_OPEN_PREVIEW_READ_OPERATION: &str = "repository_open_preview_read";
-const REPOSITORY_OPEN_PREVIEW_REFS_WRITE_OPERATION: &str = "repository_open_preview_refs_write";
-const REPOSITORY_OPEN_PREVIEW_STATUS_WRITE_OPERATION: &str = "repository_open_preview_status_write";
 const PICTURE_OPERATION: &str = "read_picture";
 static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
@@ -1092,6 +1089,7 @@ impl WatchBaseline {
 
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
+    pub open_summary: Option<shared_types::RepositoryOpenSummary>,
     pub seed_filter: Option<GraphSeedFilter>,
 }
 
@@ -3226,60 +3224,19 @@ impl RepositoryRuntime {
                     .await?;
             Ok(SavedGraphView {
                 pinned_ref: state.as_ref().and_then(|state| state.pinned_ref.clone()),
+                open_summary: state.as_ref().and_then(|state| state.open_summary.clone()),
                 seed_filter: state.and_then(|state| state.graph_seed_filter),
             })
         })
     }
 
-    pub fn repository_open_preview(
+    pub fn set_open_summary(
         &self,
         path: PathBuf,
-    ) -> RuntimeFuture<Option<shared_types::repository_open_preview::RepositoryOpenPreview>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let services = session.read_services();
-            run_blocking(REPOSITORY_OPEN_PREVIEW_READ_OPERATION, move || {
-                workspace_runtime::repository_open_preview::read_repository_open_preview(
-                    &services, &path,
-                )
-            })
-            .await
-        })
-    }
-
-    pub fn save_repository_refs_preview(
-        &self,
-        path: PathBuf,
-        branches: Vec<BranchRef>,
-        remotes: Vec<shared_types::RemoteEntry>,
-        tags: Option<Vec<String>>,
+        summary: shared_types::RepositoryOpenSummary,
     ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let services = session.read_services();
-            run_blocking(REPOSITORY_OPEN_PREVIEW_REFS_WRITE_OPERATION, move || {
-                workspace_runtime::repository_open_preview::update_repository_refs_preview(
-                    &services, &path, branches, remotes, tags,
-                )
-            })
-            .await
-        })
-    }
-
-    pub fn save_repository_status_preview(
-        &self,
-        path: PathBuf,
-        status: RepositoryStatus,
-    ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let services = session.read_services();
-            run_blocking(REPOSITORY_OPEN_PREVIEW_STATUS_WRITE_OPERATION, move || {
-                workspace_runtime::repository_open_preview::update_repository_status_preview(
-                    &services, &path, status,
-                )
-            })
-            .await
+        self.patch_view(path, move |worktree_path| {
+            shared_types::WorktreeViewPatch::open_summary(worktree_path, &summary)
         })
     }
 

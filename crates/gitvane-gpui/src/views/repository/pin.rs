@@ -14,6 +14,8 @@ impl RepositoryView {
     ) {
         match saved {
             Ok(saved) => {
+                self.open_summary_sent = saved.open_summary.clone();
+                self.open_preview = saved.open_summary;
                 if saved.pinned_ref.is_none() {
                     self.load_history_preview(saved.seed_filter.clone(), cx);
                 }
@@ -28,7 +30,6 @@ impl RepositoryView {
                 push_note(&self.messages, copy::GRAPH_VIEW_LOAD_FAILED, Some(error.to_string()), cx)
             }
         }
-        self.load_open_preview(cx);
         self.reload(cx);
         self.restart_history(cx);
     }

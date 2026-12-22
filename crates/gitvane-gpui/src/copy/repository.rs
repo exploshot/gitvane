@@ -30,6 +30,7 @@ pub fn open_preview_summary(branch: Option<&str>, dirty_files: usize) -> String 
     format!("{branch}{DETAIL_SEPARATOR}{status}")
 }
 
+pub const OPEN_SUMMARY_SAVE_FAILED: &str = "Could not save the repository summary";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
 pub const SECTION_COUNT_LOADING: &str = "…";

@@ -92,6 +92,7 @@ fn view_state(path: &Path) -> WorktreeViewState {
             selected_path: Some("src/lib.rs".into()),
         }),
         pinned_ref: Some("refs/heads/main".into()),
+        open_summary: None,
         explorer_sections: [("section:tags".into(), false), ("local:folder:topic/".into(), true)]
             .into(),
         layout: RepositoryPaneLayout {

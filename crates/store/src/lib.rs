@@ -102,7 +102,6 @@ mod preview;
 mod provider_profiles;
 mod pull_request_deferrals;
 mod repository_command_options;
-mod repository_open_preview;
 mod repository_settings;
 mod settings_file;
 pub use settings_file::{
@@ -300,7 +299,6 @@ pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuar
 pub use recovery::{
     CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
 };
-pub use repository_open_preview::{get_repository_open_preview, put_repository_open_preview};
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE,
     CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE,

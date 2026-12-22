@@ -339,7 +339,9 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
-    open_preview: Option<shared_types::repository_open_preview::RepositoryOpenPreview>,
+    open_preview: Option<shared_types::RepositoryOpenSummary>,
+    open_summary_sent: Option<shared_types::RepositoryOpenSummary>,
+    open_summary_save: Rc<RefCell<WriteQueue<shared_types::RepositoryOpenSummary>>>,
     head_follow: Option<String>,
     history_worktrees: Listing<Vec<Worktree>>,
     reload_everything: bool,
@@ -569,6 +571,8 @@ impl RepositoryView {
             reorder_due: false,
             open_deferred: true,
             open_preview: None,
+            open_summary_sent: None,
+            open_summary_save: Rc::default(),
             head_follow: None,
             history_worktrees: Listing::Pending,
             reload_everything: false,
@@ -940,7 +944,6 @@ impl RepositoryView {
                 if opening {
                     cx.emit(RepositoryEvent::WorkingTreeChanged);
                 }
-                self.save_open_preview_refs(&data, cx);
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -992,26 +995,25 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn save_open_preview_refs(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
-        let tags = data.tags.listed().cloned();
-        let saving = self.runtime.save_repository_refs_preview(
-            self.path.clone(),
-            data.branches.clone(),
-            data.remotes.clone(),
-            tags,
+    fn save_open_summary(
+        &mut self,
+        summary: shared_types::RepositoryOpenSummary,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open_summary_sent.as_ref() == Some(&summary) {
+            return;
+        }
+        self.open_summary_sent = Some(summary.clone());
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        WriteQueue::spawn(
+            &self.open_summary_save,
+            summary,
+            copy::OPEN_SUMMARY_SAVE_FAILED,
+            self.messages.clone(),
+            move |summary| runtime.set_open_summary(path.clone(), summary),
+            cx,
         );
-        cx.spawn(async move |_: WeakEntity<Self>, _: &mut AsyncApp| {
-            let _ = saving.await;
-        })
-        .detach();
-    }
-
-    fn save_open_preview_status(&mut self, status: RepositoryStatus, cx: &mut Context<Self>) {
-        let saving = self.runtime.save_repository_status_preview(self.path.clone(), status);
-        cx.spawn(async move |_: WeakEntity<Self>, _: &mut AsyncApp| {
-            let _ = saving.await;
-        })
-        .detach();
     }
 
     fn load_subtrees(&mut self, cx: &mut Context<Self>) {
@@ -1257,40 +1259,9 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_open_preview(&mut self, cx: &mut Context<Self>) {
-        let loading = self.runtime.repository_open_preview(self.path.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_open_preview(outcome, cx));
-            }
-        })
-        .detach();
-    }
-
-    fn apply_open_preview(
-        &mut self,
-        outcome: Result<Option<shared_types::repository_open_preview::RepositoryOpenPreview>>,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(self.state, RepositoryState::Ready(_)) {
-            return;
-        }
-        if let Ok(Some(preview)) = outcome {
-            self.open_preview = Some(preview);
-            cx.notify();
-        }
-    }
-
     fn open_preview_summary(&self) -> Option<String> {
         let preview = self.open_preview.as_ref()?;
-        let status = preview.status.as_ref()?;
-        let branch = preview
-            .branches
-            .iter()
-            .find(|branch| branch.is_head)
-            .map(|branch| branch.name.as_str());
-        Some(copy::open_preview_summary(branch, status.entries.len()))
+        Some(copy::open_preview_summary(preview.branch.as_deref(), preview.changed_files as usize))
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {
@@ -3301,8 +3272,9 @@ impl RepositoryView {
         let previous_head = (target == WorkingTarget::Current)
             .then(|| self.working.head_sha().map(str::to_owned))
             .flatten();
-        let status_for_preview =
-            (target == WorkingTarget::Current).then(|| outcome.as_ref().ok().cloned()).flatten();
+        let summary_for_preview = (target == WorkingTarget::Current)
+            .then(|| outcome.as_ref().ok().map(open_summary_from_status))
+            .flatten();
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -3329,8 +3301,8 @@ impl RepositoryView {
                     self.expect_head_move(previous_head, cx);
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
-                    if let Some(status) = status_for_preview {
-                        self.save_open_preview_status(status, cx);
+                    if let Some(summary) = summary_for_preview {
+                        self.save_open_summary(summary, cx);
                     }
                 }
                 self.refresh_amend_notices(cx);
@@ -6452,6 +6424,13 @@ impl RepositoryView {
                 column.child(bar).child(body).child(handle).child(diff)
             }
         }
+    }
+}
+
+fn open_summary_from_status(status: &RepositoryStatus) -> shared_types::RepositoryOpenSummary {
+    shared_types::RepositoryOpenSummary {
+        branch: (!status.detached).then(|| status.head.clone()).flatten(),
+        changed_files: status.entries.len() as u32,
     }
 }
 

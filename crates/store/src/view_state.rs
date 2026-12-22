@@ -146,6 +146,7 @@ fn empty_view_state(worktree_path: String) -> WorktreeViewState {
         working_row_key: None,
         inspection: None,
         pinned_ref: None,
+        open_summary: None,
         explorer_sections: Default::default(),
         layout: RepositoryPaneLayout {
             explorer_width: DEFAULT_EXPLORER_WIDTH,
@@ -177,6 +178,7 @@ fn merge_view_patch(
         "workingRowKey",
         "inspection",
         "pinnedRef",
+        "openSummary",
     ];
     const LAYOUT_FIELDS: &[&str] = &[
         "explorerWidth",

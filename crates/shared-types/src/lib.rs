@@ -112,7 +112,6 @@ pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
 pub mod repository_insights;
-pub mod repository_open_preview;
 pub mod repository_unavailable;
 pub use repository_insights::{
     MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning, TicketPosition,
@@ -1434,6 +1433,15 @@ pub struct WorktreeViewState {
     #[serde(default, deserialize_with = "deserialize_explorer_sections")]
     pub explorer_sections: std::collections::BTreeMap<String, bool>,
     pub layout: RepositoryPaneLayout,
+    #[serde(default)]
+    pub open_summary: Option<RepositoryOpenSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryOpenSummary {
+    pub branch: Option<String>,
+    pub changed_files: u32,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1446,6 +1454,7 @@ pub struct WorktreeViewPatch {
 const LAYOUT_PATCH_FIELD: &str = "layout";
 const PINNED_REF_PATCH_FIELD: &str = "pinnedRef";
 const GRAPH_SEED_FILTER_PATCH_FIELD: &str = "graphSeedFilter";
+const OPEN_SUMMARY_PATCH_FIELD: &str = "openSummary";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1497,6 +1506,21 @@ impl WorktreeViewPatch {
             worktree_path,
             changes: std::collections::BTreeMap::from([(
                 GRAPH_SEED_FILTER_PATCH_FIELD.to_owned(),
+                value,
+            )]),
+        })
+    }
+
+    pub fn open_summary(
+        worktree_path: String,
+        summary: &RepositoryOpenSummary,
+    ) -> Result<Self, shared_errors::Error> {
+        let value = serde_json::to_value(summary)
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        Ok(Self {
+            worktree_path,
+            changes: std::collections::BTreeMap::from([(
+                OPEN_SUMMARY_PATCH_FIELD.to_owned(),
                 value,
             )]),
         })

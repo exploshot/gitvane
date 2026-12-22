@@ -57,6 +57,9 @@ fn agent_change_is_attributed_and_revertible() -> Result<()> {
     assert!(graph.is_reverted(change.id()));
     let again = graph.revert(&key, None, change.id()).err().and_then(reason);
     assert_eq!(again, Some(TeamDocumentRejection::AlreadyReverted));
+    let second = SignedChange::sign(&key, DOCUMENT, None, Vec::new(), Some(change.id()))?;
+    let replayed = graph.replay(second).err().and_then(reason);
+    assert_eq!(replayed, Some(TeamDocumentRejection::DuplicateRevert));
     Ok(())
 }
 

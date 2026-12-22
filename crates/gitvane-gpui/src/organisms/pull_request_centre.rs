@@ -18,7 +18,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
-    PullRequestRowView, PullRequestStateFilter, SavedAction, collapse_stacks, filter_label,
+    PullRequestRowView, PullRequestStateFilter, SavedAction, StackKey, collapse_stacks,
+    filter_label,
 };
 use crate::molecules::{
     DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
@@ -80,7 +81,7 @@ fn chips(view: &PullRequestCardView, on_action: &SavedHandler) -> Div {
 pub fn browser_groups<'a>(
     view: &'a PullRequestCardView,
     query: &str,
-    collapsed_stacks: &HashSet<String>,
+    collapsed_stacks: &HashSet<StackKey>,
 ) -> Vec<BrowserGroup<'a>> {
     let query = PrListQuery::parse(query);
     view.groups
@@ -88,8 +89,8 @@ pub fn browser_groups<'a>(
         .map(|group| {
             let mut rows: Vec<&PullRequestRowView> =
                 group.rows.iter().filter(|row| query.admits(row)).collect();
-            collapse_stacks(&mut rows, collapsed_stacks);
-            BrowserGroup { caption: Some(group.heading), rows }
+            let stacks = collapse_stacks(&mut rows, Some(group.heading), collapsed_stacks);
+            BrowserGroup { caption: Some(group.heading), rows, stacks }
         })
         .filter(|group| !group.rows.is_empty())
         .collect()

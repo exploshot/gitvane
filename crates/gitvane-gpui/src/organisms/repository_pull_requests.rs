@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div};
@@ -21,7 +21,7 @@ use crate::element_ids::{
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
     OfflineMarks, PrDensity, PrListSort, PullRequestFilter, PullRequestRowView,
-    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody, StackLeads,
     SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
@@ -39,7 +39,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub syncing: bool,
     pub selected: Option<&'a str>,
     pub marked: &'a BTreeSet<u64>,
-    pub collapsed_stacks: &'a HashSet<String>,
+    pub stacks: &'a StackLeads,
     pub local_form: &'a LocalPullRequestForm,
     pub filter: &'a PullRequestFilter,
     pub shown: Vec<&'a PullRequestRowView>,
@@ -58,7 +58,7 @@ fn repository_list(
     let RepositoryPullRequestsView {
         selected,
         marked,
-        collapsed_stacks,
+        stacks,
         filter,
         density,
         scroll,
@@ -70,10 +70,7 @@ fn repository_list(
     let window = scrolled_rows(scroll, rows.len(), row_height_px);
     let shown = rows[window.clone()]
         .iter()
-        .enumerate()
-        .map(|(offset, row)| {
-            let previous = (window.start + offset).checked_sub(1).map(|index| rows[index]);
-            let stack = row.stack_led_after(previous);
+        .map(|row| {
             pull_request_row(
                 row,
                 PullRequestRowOptions {
@@ -87,12 +84,11 @@ fn repository_list(
                         .flat_map(|mark| mark.texts(now_seconds))
                         .collect(),
                     review_pending: offline.get(&row.number).is_some_and(|mark| mark.reviewing),
-                    stack: stack.map(|key| StackDisclosure {
-                        collapsed: collapsed_stacks.contains(&key),
-                        on_toggle: Rc::new(action_click(
+                    stack: StackDisclosure::of(row, stacks, |key| {
+                        Rc::new(action_click(
                             on_action,
                             RepositoryPullRequestsAction::ToggleStack(key),
-                        )),
+                        ))
                     }),
                 },
                 selected == Some(row.key.as_str()) || marked.contains(&row.number),

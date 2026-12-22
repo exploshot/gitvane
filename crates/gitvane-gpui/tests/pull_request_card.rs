@@ -8,7 +8,9 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_core::pull_request_deferrals::deferral_until;
 use gitvane_gpui::atoms::pull_request_state_visual;
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{Deferrals, PullRequestCardState, PullRequestRowView, is_browsable};
+use gitvane_gpui::model::{
+    Deferrals, PullRequestCardState, PullRequestRowView, is_browsable, stack_lead_of,
+};
 use gitvane_gpui::organisms::browser_groups;
 use gitvane_gpui::theme;
 use shared_types::PrQueryState;
@@ -192,18 +194,19 @@ fn a_deferred_pull_request_stays_reachable_without_an_active_filter() {
 
 #[test]
 fn a_collapsed_stack_shows_only_its_first_pull_request_in_the_dashboard() {
-    let rows = ["pr-1", "pr-2", "pr-3"].map(|id| connected_row(id, (id != "pr-3").then_some("s")));
+    let rows = ["pr-1", "pr-2", "pr-3"].map(|id| connected_row(id, (id != "pr-2").then_some("s")));
     let PullRequestCardState::Ready(view) = authored_card(rows.into()) else {
         panic!("card must be ready when accounts exist");
     };
-    let shown = |collapsed: &HashSet<String>| -> Vec<usize> {
-        browser_groups(&view, "", collapsed).iter().map(|group| group.rows.len()).collect()
-    };
     let all = &view.groups[1].rows;
-    let key = all[0].stack_led_after(None).expect("the first stacked row leads its stack");
-    assert!(all[1].stack_led_after(Some(&all[0])).is_none());
-    assert_eq!(shown(&HashSet::new()), [3]);
-    assert_eq!(shown(&HashSet::from([key])), [2]);
+    let open = browser_groups(&view, "", &HashSet::new());
+    assert_eq!((open.len(), open[0].rows.len(), open[0].stacks.len()), (1, 3, 1));
+    let lead = &open[0].stacks[&all[0].key];
+    assert_eq!(lead.followers, [all[2].key.clone()]);
+    let collapsed = browser_groups(&view, "", &HashSet::from([lead.key.clone()]));
+    assert_eq!(collapsed[0].rows.len(), 2);
+    let hidden = &all[2].key;
+    assert_eq!(stack_lead_of(&collapsed[0].stacks, hidden), Some(all[0].key.as_str()));
 }
 
 #[test]

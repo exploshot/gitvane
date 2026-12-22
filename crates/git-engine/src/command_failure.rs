@@ -8,7 +8,7 @@ const OSC_INTRODUCER: char = ']';
 const BELL: char = '\u{7}';
 const STRING_TERMINATOR: char = '\\';
 const CSI_FINAL_BYTES: std::ops::RangeInclusive<char> = '@'..='~';
-pub(crate) const HOOK_OUTPUT_LIMIT_BYTES: u64 = 2048;
+const HOOK_OUTPUT_LIMIT_BYTES: u64 = 2048;
 
 pub(crate) fn classify_git_failure(
     stderr: &str,
@@ -67,17 +67,19 @@ fn skip_escape_sequence(characters: &mut std::str::Chars<'_>) {
     }
 }
 
-pub(crate) fn bounded_hook_output(mut stream: impl std::io::Read) -> std::io::Result<String> {
-    use std::io::Read as _;
+pub(crate) fn bounded_hook_output(mut output: &std::fs::File) -> std::io::Result<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    const HALF: u64 = HOOK_OUTPUT_LIMIT_BYTES / 2;
+    let length = output.seek(SeekFrom::End(0))?;
+    output.rewind()?;
     let mut captured = Vec::new();
-    (&mut stream).take(HOOK_OUTPUT_LIMIT_BYTES).read_to_end(&mut captured)?;
-    let mut text = printable(&String::from_utf8_lossy(&captured)).trim().to_owned();
-    let mut end = text.len().min(HOOK_OUTPUT_LIMIT_BYTES as usize);
-    while !text.is_char_boundary(end) {
-        end -= 1;
+    output.take(HALF).read_to_end(&mut captured)?;
+    if length > HOOK_OUTPUT_LIMIT_BYTES {
+        captured.push(b'\n');
+        output.seek(SeekFrom::Start(length - HALF))?;
     }
-    text.truncate(end);
-    Ok(text)
+    output.take(HALF).read_to_end(&mut captured)?;
+    Ok(printable(&String::from_utf8_lossy(&captured)).trim().to_owned())
 }
 
 pub(crate) fn full_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {

@@ -17,6 +17,7 @@ use gitvane_gpui::element_ids::{
     pull_request_row_selector, review_fixed_row_id, shortcut_row_selector,
 };
 use gitvane_gpui::managed::ManagedBackend;
+use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     LocalPullRequestForm, OfflineMarks, PrDensity, PullRequestCardState, PullRequestFilter,
     RepositoryPullRequestsBody, RepositoryPullRequestsModel,
@@ -150,7 +151,7 @@ fn assert_text_field_bindings_survive(
     let parts = repository_parts(&tokio, Arc::clone(&store), data.path());
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
-    let shell_support::ShellParts { shell, dashboard: _dashboard, messages: _messages, cx: window } =
+    let shell_support::ShellParts { shell, dashboard: _dashboard, messages, cx: window } =
         shell_support::mount_shell(
             &mut cx,
             idle_support::idle_runtime(&tokio),
@@ -172,8 +173,21 @@ fn assert_text_field_bindings_survive(
         window.update(|_, cx| cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID))
     };
     assert_ne!(chord(window), expected);
+    let errors = |window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            messages
+                .read(cx)
+                .entries()
+                .iter()
+                .filter(|entry| entry.severity == MessageSeverity::Error)
+                .map(|entry| (entry.summary.clone(), entry.detail.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = errors(window);
     trigger(&shell, window, &store);
     support::redraw(window);
+    assert_eq!(errors(window), before);
     assert_eq!(chord(window), expected);
     assert!(input_backspace_is_bound(window));
 }

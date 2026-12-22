@@ -381,8 +381,8 @@ fn assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json: bool)
     assert!(population >= 4);
     let hook = fixture.repo.path().join("hooks/reference-transaction");
     let padding = "x".repeat(CLEANUP_HOOK_PADDING_CHARS);
-    let cause = format!("{CLEANUP_HOOK_CAUSE}{padding}");
-    let hook_stdout = format!("{CLEANUP_HOOK_STDOUT}{padding}");
+    let cause = format!("{padding}{CLEANUP_HOOK_CAUSE}");
+    let hook_stdout = format!("{padding}{CLEANUP_HOOK_STDOUT}");
     let script = CLEANUP_HOOK_SCRIPT
         .replace(CLEANUP_HOOK_CAUSE, &cause)
         .replace(CLEANUP_HOOK_STDOUT, &hook_stdout);

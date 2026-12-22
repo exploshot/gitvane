@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{self, ErrorKind, Seek, Write},
+    io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -203,9 +203,8 @@ fn hook_failed(name: &'static str) -> Error {
     }
 }
 
-fn captured_output(mut file: File, name: &'static str) -> Result<String, Error> {
-    file.rewind().map_err(|_| hook_failed(name))?;
-    bounded_hook_output(file).map_err(|_| hook_failed(name))
+fn captured_output(file: File, name: &'static str) -> Result<String, Error> {
+    bounded_hook_output(&file).map_err(|_| hook_failed(name))
 }
 
 fn unread_input(error: std::io::Error, name: &'static str) -> Result<(), Error> {

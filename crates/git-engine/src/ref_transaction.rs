@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::ErrorKind,
+    path::{Path, PathBuf},
 };
 
 use git2::{Error, ErrorCode, Oid, Reflog, Repository, Signature, Transaction};
@@ -20,6 +21,8 @@ const CHANGED: &str = "reference changed while preparing transaction";
 const SYMBOLIC_UPDATE: &str = "expected a direct reference or an absent reference";
 const WORKTREES: &str = "worktrees";
 const HEAD_FILE: &str = "HEAD";
+const GITDIR_FILE: &str = "gitdir";
+const CHECKED_OUT: &str = "find checked out branches";
 const SYMBOLIC_PREFIX: &str = "ref: ";
 const UNLOCKED: &str = "reference must be locked before staging an update";
 
@@ -240,36 +243,60 @@ pub(crate) fn discard_local_check_reference(
 }
 
 fn refuse_checked_out_branch(repo: &Repository, name: &str) -> Result<(), SharedError> {
-    let mut directories = vec![repo.commondir().to_path_buf()];
-    match std::fs::read_dir(repo.commondir().join(WORKTREES)) {
-        Ok(entries) => {
-            for entry in entries {
-                directories.push(entry.map_err(head_error)?.path());
-            }
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(head_error(error)),
+    let Some(branch) = name.strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX) else {
+        return Ok(());
+    };
+    let common = repo.commondir();
+    let main = crate::repository::open_repository_directory(common, CHECKED_OUT)?;
+    if let Some(checkout) = main.workdir() {
+        refuse_checkout_of(common, branch, || Ok(checkout.to_path_buf()))?;
     }
-    let head = format!("{SYMBOLIC_PREFIX}{name}");
-    for directory in directories {
-        match std::fs::read(directory.join(HEAD_FILE)) {
-            Ok(content) if content.trim_ascii_end() == head.as_bytes() => {
-                return Err(SharedError::WorktreeBranchCheckedOut {
-                    branch_name: name.to_owned(),
-                    worktree_path: directory.display().to_string(),
-                });
-            }
-            Ok(_) => {}
-            Err(error)
-                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-            Err(error) => return Err(head_error(error)),
-        }
+    let worktrees = common.join(WORKTREES);
+    let entries = match std::fs::read_dir(&worktrees) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(head_error(&worktrees, error)),
+    };
+    for entry in entries {
+        let admin = entry.map_err(|error| head_error(&worktrees, error))?.path();
+        refuse_checkout_of(&admin, branch, || linked_checkout(&admin))?;
     }
     Ok(())
 }
 
-fn head_error(error: std::io::Error) -> SharedError {
-    git_err(HOOK, Error::from_str(&error.to_string()))
+fn refuse_checkout_of(
+    admin: &Path,
+    branch: &str,
+    checkout: impl FnOnce() -> Result<PathBuf, SharedError>,
+) -> Result<(), SharedError> {
+    let head = admin.join(HEAD_FILE);
+    let checked_out =
+        format!("{SYMBOLIC_PREFIX}{}{branch}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
+    match std::fs::read(&head) {
+        Ok(content) if content.trim_ascii_end() == checked_out.as_bytes() => {
+            Err(SharedError::WorktreeBranchCheckedOut {
+                branch_name: branch.to_owned(),
+                worktree_path: checkout()?.display().to_string(),
+            })
+        }
+        Ok(_) => Ok(()),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(())
+        }
+        Err(error) => Err(head_error(&head, error)),
+    }
+}
+
+fn linked_checkout(admin: &Path) -> Result<PathBuf, SharedError> {
+    let link = admin.join(GITDIR_FILE);
+    let content = std::fs::read_to_string(&link).map_err(|error| head_error(&link, error))?;
+    let mut checkout = admin.join(content.trim_end_matches(['\r', '\n']));
+    checkout.pop();
+    Ok(checkout)
+}
+
+fn head_error(path: &Path, error: std::io::Error) -> SharedError {
+    SharedError::Git { operation: CHECKED_OUT, detail: format!("{}: {error}", path.display()) }
 }
 
 pub(crate) fn delete_branch(

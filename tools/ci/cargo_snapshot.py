@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import subprocess
 import sys
 import tomllib
@@ -746,6 +747,8 @@ def compile_snapshot(arguments):
 
 if __name__ == '__main__':
     try:
+        _, open_files = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (open_files, open_files))
         compile_snapshot(sys.argv[1:])
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f'cargo snapshot: {error}', file=sys.stderr)

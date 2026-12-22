@@ -123,7 +123,7 @@ pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};
-pub use code_search::{CodeSearchReveal, code_search_panel};
+pub use code_search::{CodeSearchOpen, CodeSearchReveal, code_search_panel};
 pub use command_palette::{PickHandler, command_palette, palette_child_index};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{

@@ -712,6 +712,7 @@ pub fn graph_column_handle_id(label: &str) -> SharedString {
 pub const COMMIT_SEARCH_SCOPE_ID: &str = "commit-search-scope";
 pub const CODE_SEARCH_SCOPE_ID: &str = "code-search-scope";
 pub const SEARCH_FIELD_CLEAR_ID_PREFIX: &str = "search-field-clear-";
+pub const CODE_SEARCH_FILES_SCOPE_ID: &str = "code-search-files-scope";
 pub const CODE_SEARCH_HITS_ID: &str = "code-search-hits";
 pub const CODE_SEARCH_PANEL_SELECTOR: &str = "code-search-panel";
 pub const CODE_SEARCH_STATUS_SELECTOR: &str = "code-search-status";
@@ -719,6 +720,10 @@ const CODE_SEARCH_HIT_PREFIX: &str = "code-search-hit-";
 
 pub fn code_search_hit_selector(sha: &str) -> String {
     format!("{CODE_SEARCH_HIT_PREFIX}{sha}")
+}
+
+pub fn code_line_hit_selector(position: usize) -> String {
+    format!("{CODE_SEARCH_HIT_PREFIX}line-{position}")
 }
 
 pub fn code_search_hit_id(sha: &str) -> SharedString {

@@ -1189,7 +1189,7 @@ pub async fn run(
         PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;
             let connection =
-                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
+                linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let sql = Arc::clone(&sql);
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {

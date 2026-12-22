@@ -451,7 +451,7 @@ pub async fn run(
             let request: SubmitReviewDraftRequest = parse_payload(&payload, INVALID_SUBMISSION)?;
             let linked = linked_account(&sql, local).await?;
             let connection =
-                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
+                linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let common = local.admission()?.common().to_path_buf();
             let sql = Arc::clone(&sql);
             let result = local

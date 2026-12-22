@@ -1583,8 +1583,9 @@ impl Local {
         if remote.scheme() != git_engine::RemoteScheme::Https {
             return Ok(helper);
         }
-        Ok(gitvane_core::stack_submission_session::provider_first_source(
+        Ok(gitvane_core::stack_submission_session::linked_repository_source(
             Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
+            self.common_directory.clone(),
             helper,
         ))
     }

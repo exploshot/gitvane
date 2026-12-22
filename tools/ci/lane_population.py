@@ -257,6 +257,7 @@ AARCH64_LINUX_CONSOLIDATED_TESTS = {
 MACOS_CONSOLIDATED_TESTS = {'agents': 621, 'git-engine': 2596, 'shared-types': 543, 'workspace-runtime': 1939, 'gitvane-cli': 1604, 'providers': 1143}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1962}
 ADDITIONAL_TESTS = (
+    ('gitvane-core', 'team_document_replica_iroh', 8),
     ('gitvane-core', 'remote_consent', 20),
     ('gitvane-core', 'issue_intake', 5),
     ('gitvane-core', 'remote_integrations', 2),
@@ -303,6 +304,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1959)
 EXPECTED_NAME_DIGESTS = {
+    'gitvane-core/team_document_replica_iroh': '804eec2c0da043698170d0bb355f5a3dd41d061a8d720069da5e2262805a65d0',
     'gitvane-core/remote_reopen': 'a41588c16aabc0ec3cd143a45c752eb7d53676f253a314ebf19c71099b9df8ad',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
     'agent-mcp': '3fb8af562c4680ab89007b7be57e6fc24871fabf18dd5f5e34b4ca41301917e0',

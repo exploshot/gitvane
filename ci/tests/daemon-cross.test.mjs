@@ -65,7 +65,7 @@ new Function('require', 'exports', compiled)((name) => {
 }, exports)
 
 test('arm64 to x86_64 daemon build serializes native builder, cross builder, runtime, and validator', async () => {
-  const bundle = await new exports.Ci('', 1).daemonBuild(new Directory(context().select('directory')), 'x86_64-unknown-linux-musl')
+  const bundle = await new exports.Ci('', 1).daemonBuild(new Directory(context().select('directory')), 'x86_64-unknown-linux-musl', undefined, '38cdc59638cdc59638cdc59638cdc59638cdc596')
   assert.ok(bundle instanceof Directory)
   assert.ok(queries.length > 0)
   const has = fragment => queries.some(query => query.includes(fragment))
@@ -84,6 +84,7 @@ test('arm64 to x86_64 daemon build serializes native builder, cross builder, run
   assert.ok(has('"zigbuild","--locked","--profile","daemon-release","-p","gitvane-daemon","--bins","--target","' + crossTarget + '"'))
   assert.ok(has('container (platform: "linux/amd64")'))
   assert.ok(has('"--probe"'))
+  assert.ok(has('withEnvVariable (name: "GITVANE_BUILD_COMMIT",value: "38cdc59638"'))
   assert.ok(has('container (platform: "linux/arm64")'))
   assert.ok(has('withDirectory (path: "/staged-bundle"'))
   assert.ok(has('"cp","-R","/staged-bundle","/bundle"'))
@@ -91,4 +92,8 @@ test('arm64 to x86_64 daemon build serializes native builder, cross builder, run
   assert.ok(has('withFile (path: "/verify_daemon_bundle"'))
   assert.ok(has('file (path: "/opt/daemon/verify_daemon_bundle")'))
   assert.ok(queries.every(query => !query.includes('[object Object]')))
+})
+
+test('daemon build refuses malformed commit input', async () => {
+  await assert.rejects(new exports.Ci('', 1).daemonBuild(new Directory(context().select('directory')), 'x86_64-unknown-linux-musl', undefined, 'bad-commit'), /source revision/)
 })

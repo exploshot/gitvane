@@ -2048,10 +2048,7 @@ pub(crate) async fn open_host_client(runtime: &Path, forwarded: bool) -> Result<
                 if !daemon_socket_absent(&socket, &error)? {
                     return Err(daemon_io(SOCKET_CONNECT_OPERATION, &socket, error));
                 }
-                if !forwarded
-                    || error.kind() != ErrorKind::NotFound
-                    || attempt >= HOST_CONNECT_ATTEMPTS
-                {
+                if !forwarded || attempt >= HOST_CONNECT_ATTEMPTS {
                     return Err(daemon_error());
                 }
                 attempt += 1;

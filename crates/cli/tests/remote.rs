@@ -369,3 +369,12 @@ fn remote_show_missing_remote_matches_git_exit_and_error() {
     assert_eq!(actual.stdout, stock.stdout);
     assert_eq!(actual.stderr, stock.stderr);
 }
+
+#[test]
+fn remote_reopen_help_describes_reopening_a_recent_repository() {
+    use clap::CommandFactory;
+    let mut cli = gitvane_cli::Cli::command();
+    let command = cli.find_subcommand_mut("remote-host").unwrap();
+    let reopen = command.find_subcommand_mut("reopen").unwrap();
+    assert_eq!(reopen.get_about().unwrap().to_string(), "Reopen a recent remote repository");
+}

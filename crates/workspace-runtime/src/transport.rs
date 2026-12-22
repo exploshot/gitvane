@@ -129,6 +129,7 @@ pub async fn execute_guarded_transport(
 pub struct TransportAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
+    publication_admission: Arc<RepositoryAdmission>,
     credentials: Arc<dyn git_engine::CredentialSource>,
     vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     data_dir: PathBuf,
@@ -141,7 +142,18 @@ impl TransportAuthority {
         vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
         data_dir: PathBuf,
     ) -> Self {
-        Self { scope, admission, credentials, vault, data_dir }
+        Self {
+            publication_admission: Arc::clone(&admission),
+            scope,
+            admission,
+            credentials,
+            vault,
+            data_dir,
+        }
+    }
+    pub fn with_publication_admission(mut self, admission: Arc<RepositoryAdmission>) -> Self {
+        self.publication_admission = admission;
+        self
     }
 }
 
@@ -166,7 +178,14 @@ where
             &operation,
         )?)?,
     });
-    let TransportAuthority { scope, admission, credentials, vault, data_dir } = authority;
+    let TransportAuthority {
+        scope,
+        admission,
+        publication_admission,
+        credentials,
+        vault,
+        data_dir,
+    } = authority;
     let team_peer = match &operation {
         TransportOperation::TeamDocumentSync { request } => Some(TeamPeer {
             peer: crate::team_document_sync::team_document_peer(
@@ -189,7 +208,7 @@ where
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
-            let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission))
+            let publication = LazyPublication::new(gate.as_ref(), publication_admission)
                 .for_transport(&operation);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;

@@ -84,6 +84,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
+const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
+
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const STATUS_SHORT_HELP: &str = "Print one XY line per changed path, untracked included";

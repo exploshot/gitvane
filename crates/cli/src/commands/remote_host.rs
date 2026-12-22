@@ -157,7 +157,7 @@ pub enum RemoteHostCommand {
         #[command(flatten)]
         connection: ConnectionArgs,
     },
-    #[command(about = "Reopen a recent remote repository, then remove the staged daemon")]
+    #[command(about = "Reopen a recent remote repository")]
     Reopen {
         #[command(flatten)]
         reopen: ReopenArgs,

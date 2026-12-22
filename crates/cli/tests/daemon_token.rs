@@ -182,3 +182,14 @@ fn oversized_daemon_token_is_rejected_without_waiting_for_eof() {
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["code"], "validation");
 }
+
+#[test]
+fn forwarded_refused_socket_is_retried_with_a_bound() {
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::write(runtime.path().join(TOKEN_NAME), vec![71; TOKEN_BYTES]).unwrap();
+    drop(UnixListener::bind(runtime.path().join(SOCKET_NAME)).unwrap());
+    let started = Instant::now();
+    assert_eq!(remote_status_code(runtime.path()), UNAVAILABLE_CODE);
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(8));
+}

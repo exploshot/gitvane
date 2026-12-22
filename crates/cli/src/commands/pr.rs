@@ -1,3 +1,4 @@
+use super::REPOSITORY_PATH_INVALID;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -65,7 +66,6 @@ const SYNC_COMPLETE: &str = "pull request sync completed";
 const INVALID_PAYLOAD: &str = "pull request payload is invalid";
 const ACCOUNT_REQUIRED: &str = "provider account id is required";
 const LINK_LOCAL_INPUT_REQUIRED: &str = "remote URL or local repository ID is required";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a different result";
 const REVIEW_TAB_BIND_COMPLETE: &str = "review tab repository linked\n";
 const REVIEW_TAB_LOCAL_ONLY: &str = "review tab links require a local session";

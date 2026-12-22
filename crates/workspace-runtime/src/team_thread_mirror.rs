@@ -6,8 +6,8 @@ use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use store::{
-    SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
-    migrate_team_document,
+    PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, RecordId, SqlStore,
+    fresh_team_document_peer, list_team_changes, merge_team_snapshot, migrate_team_document,
 };
 use team_docs::{
     ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument, ThreadOrigin, rejected,
@@ -16,15 +16,38 @@ use team_docs::{
 use crate::branch_review::scoped_document_name;
 
 const LEGACY_NAME_SEPARATOR: char = '/';
+const IDENTITY_SEPARATOR: char = '\0';
+const RECORD_NOT_CACHED: &str = "thread document identity record is not in the local cache";
 const SNAPSHOT_HISTORY_DIVISOR: usize = 2;
 const MAX_SNAPSHOT_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
 
-pub fn thread_document_name(key: &PullRequestSnapshotKey) -> String {
+fn not_cached(table: &'static str) -> Error {
+    Error::RecordNotFound { table, detail: RECORD_NOT_CACHED.to_owned() }
+}
+
+fn scoped_thread_name(repository: &str, number: u64) -> String {
     scoped_document_name(
         TeamDocumentKind::PullRequestThreads.document_prefix(),
-        &key.provider_repository_id,
-        &key.number.to_string(),
+        repository,
+        &number.to_string(),
     )
+}
+
+pub async fn thread_document_name(
+    store: &SqlStore,
+    key: &PullRequestSnapshotKey,
+) -> Result<String> {
+    let repository = store
+        .find_provider_repository(RecordId::parse(&key.provider_repository_id)?)
+        .await?
+        .ok_or_else(|| not_cached(PROVIDER_REPOSITORY_TABLE))?;
+    let account = store
+        .find_provider_account(repository.provider_account_id)
+        .await?
+        .ok_or_else(|| not_cached(PROVIDER_ACCOUNT_TABLE))?;
+    let identity =
+        format!("{}{IDENTITY_SEPARATOR}{}", account.host.as_str(), repository.remote_repository_id);
+    Ok(scoped_thread_name(&identity, key.number))
 }
 
 fn legacy_thread_document_name(key: &PullRequestSnapshotKey) -> String {
@@ -76,21 +99,28 @@ fn blocking_failed(_: tokio::task::JoinError) -> Error {
     rejected(TeamDocumentRejection::BlockingTaskFailed)
 }
 
+fn folded(updates: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let document = ThreadDocument::new(fresh_team_document_peer()?)?;
+    for update in updates {
+        document.merge_stored(update)?;
+    }
+    document.snapshot()
+}
+
 pub async fn load_thread_document(
     store: &Arc<SqlStore>,
     key: &PullRequestSnapshotKey,
 ) -> Result<ThreadDocument> {
+    let name = thread_document_name(store, key).await?;
+    let replaced = [
+        scoped_thread_name(&key.provider_repository_id, key.number),
+        legacy_thread_document_name(key),
+    ];
     let store = Arc::clone(store);
-    let name = thread_document_name(key);
-    let legacy = legacy_thread_document_name(key);
     tokio::task::spawn_blocking(move || {
-        migrate_team_document(&store, &legacy, &name, |updates| {
-            let migrated = ThreadDocument::new(fresh_team_document_peer()?)?;
-            for update in updates {
-                migrated.merge_stored(update)?;
-            }
-            migrated.snapshot()
-        })?;
+        for earlier in &replaced {
+            migrate_team_document(&store, earlier, &name, folded)?;
+        }
         let document = ThreadDocument::new(fresh_team_document_peer()?)?;
         for update in list_team_changes(&store, &name)? {
             document.merge_stored(&update)?;
@@ -106,8 +136,8 @@ pub async fn persist_thread_document(
     key: &PullRequestSnapshotKey,
     document: ThreadDocument,
 ) -> Result<()> {
+    let name = thread_document_name(store, key).await?;
     let store = Arc::clone(store);
-    let name = thread_document_name(key);
     tokio::task::spawn_blocking(move || {
         merge_team_snapshot(&store, &name, |stored| {
             for update in stored {

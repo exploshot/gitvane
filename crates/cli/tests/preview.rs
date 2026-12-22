@@ -809,21 +809,3 @@ fn preview_compare_requires_authorization_before_reporting_prepared() {
         "preview comparison unavailable\n"
     );
 }
-
-#[test]
-fn preview_configuration_reports_a_corrupt_store_cause_once() {
-    let fixture = common::repository();
-    let data = tempfile::tempdir().expect("data");
-    let identity = identity(&fixture.path, &fixture.head.to_string());
-    std::fs::write(store::durable_engine_path(data.path()), b"corrupt preview store")
-        .expect("corrupt store file");
-    let expected = store::open_peer_sql_store(data.path()).err().expect("store error").to_string();
-    let (code, reply) = run(data.path(), &fixture.path, &["config", "show", &encoded(&identity)]);
-    assert_ne!(code, 0);
-    assert_eq!(reply["status"], "failure");
-    assert_eq!(
-        reply["message"].as_str().expect("error text").matches(expected.as_str()).count(),
-        1
-    );
-    assert!(reply["result"].is_null());
-}

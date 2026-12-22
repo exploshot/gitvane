@@ -1119,22 +1119,25 @@ fn run_sources(
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
     let sources = if global.repo.is_some() || global.remote.is_some() {
-        None
+        Ok(None)
     } else {
         let mut state = PreviewAdapterState::new(revision_root);
         match state.source_paths(&changed_paths) {
-            Ok((paths, _)) => (!paths.is_empty()).then_some(paths),
-            Err(error) => return Err(error.into()),
+            Ok((paths, _)) => Ok((!paths.is_empty()).then_some(paths)),
+            Err(error) => Err(error),
         }
     };
     let (status, source_paths, text) = match sources {
-        Some(paths) => (PreviewManifestStatus::Ready, paths, READY_TEXT),
-        None => (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT),
+        Ok(Some(paths)) => (PreviewManifestStatus::Ready, paths, READY_TEXT.to_owned()),
+        Ok(None) => (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT.to_owned()),
+        Err(error) => {
+            (PreviewManifestStatus::Unavailable, Vec::new(), format!("{UNAVAILABLE_TEXT}: {error}"))
+        }
     };
     Output::new(
         SOURCES_COMMAND,
         &PreviewManifestResult { operation: SOURCES_COMMAND, status, source_paths },
-        text.to_owned(),
+        text,
     )
 }
 
@@ -1242,21 +1245,28 @@ fn comparison_side(
     identity: PreviewIdentityOutcome,
     service: &PreviewService,
     store: &store::SqlStore,
-) -> shared_errors::Result<PreviewComparisonSide> {
+) -> (PreviewComparisonSide, Option<String>) {
+    let mut cause = None;
     let settings = match &identity {
         PreviewIdentityOutcome::Identity(identity) => {
-            Some(service.settings_outcome(identity.clone())?)
+            match service.settings_outcome(identity.clone()) {
+                Ok(outcome) => Some(outcome),
+                Err(error) => {
+                    cause = Some(error.to_string());
+                    Some(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Storage))
+                }
+            }
         }
         PreviewIdentityOutcome::Unavailable(_) => None,
     };
     let (settings, configuration_sha256) = match settings {
-        Some(PreviewSettingsOutcome::Settings(settings)) => {
-            let digest = settings
-                .proposal
-                .digest()
-                .map_err(|_| Error::Validation { reason: INVALID_LAYERS.to_owned() })?;
-            (Some(PreviewSettingsOutcome::Settings(settings)), Some(digest))
-        }
+        Some(PreviewSettingsOutcome::Settings(settings)) => match settings.proposal.digest() {
+            Ok(digest) => (Some(PreviewSettingsOutcome::Settings(settings)), Some(digest)),
+            Err(error) => {
+                cause.get_or_insert_with(|| format!("{error:?}"));
+                (Some(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration)), None)
+            }
+        },
         other => (other, None),
     };
     let (session, session_id) = match &identity {
@@ -1267,7 +1277,21 @@ fn comparison_side(
                         record.session_id
                     }
                     Ok(_) => None,
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        cause.get_or_insert_with(|| error.to_string());
+                        return (
+                            PreviewComparisonSide {
+                                identity: PreviewIdentityOutcome::Identity(identity.clone()),
+                                settings: settings.clone(),
+                                configuration_sha256,
+                                session: Some(PreviewStartOutcome::Unavailable(
+                                    PreviewUnavailable::Storage,
+                                )),
+                                session_id: None,
+                            },
+                            cause,
+                        );
+                    }
                 };
                 (Some(PreviewStartOutcome::Session(session)), session_id)
             }
@@ -1276,7 +1300,10 @@ fn comparison_side(
                 (Some(PreviewStartOutcome::Unavailable(reason)), None)
             }
             Ok(PreviewSessionOutcome::Absent) => (None, None),
-            Err(error) => return Err(error),
+            Err(error) => {
+                cause.get_or_insert_with(|| error.to_string());
+                (Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)), None)
+            }
         },
         PreviewIdentityOutcome::Unavailable(_) => (None, None),
     };
@@ -1290,7 +1317,7 @@ fn comparison_side(
     } else {
         session
     };
-    Ok(PreviewComparisonSide { identity, settings, configuration_sha256, session, session_id })
+    (PreviewComparisonSide { identity, settings, configuration_sha256, session, session_id }, cause)
 }
 
 fn ready_to_start(side: &PreviewComparisonSide) -> Option<PreviewIdentity> {
@@ -1494,9 +1521,12 @@ async fn prepare_comparison(
             return Ok((unavailable_for(COMPARE, reason)?, None));
         }
     };
+    let (before, before_cause) = comparison_side(identities.before, &peer, &store);
+    let (after, after_cause) = comparison_side(identities.after, &peer, &store);
+    let causes: Vec<String> = [before_cause, after_cause].into_iter().flatten().collect();
     let mut comparison = PreviewComparison {
-        before: comparison_side(identities.before, &peer, &store)?,
-        after: comparison_side(identities.after, &peer, &store)?,
+        before,
+        after,
         on_demand: capacity == PREVIEW_COMPARISON_ON_DEMAND_SESSIONS,
         stale: false,
     };
@@ -1511,7 +1541,7 @@ async fn prepare_comparison(
         {
             requested.session =
                 Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Capacity));
-            return comparison_output(comparison, None);
+            return comparison_output(comparison, None, causes);
         }
     }
     let active_count = active_preview_session_count(&store)?;
@@ -1613,12 +1643,13 @@ async fn prepare_comparison(
     if live.as_ref().is_some_and(|owner| owner.sessions.is_empty()) {
         live = None;
     }
-    comparison_output(comparison, live)
+    comparison_output(comparison, live, causes)
 }
 
 fn comparison_output(
     comparison: PreviewComparison,
     live: Option<LiveComparison>,
+    causes: Vec<String>,
 ) -> Result<(Output, Option<LiveComparison>), Failure> {
     let unavailable = comparison_side_unavailable(&comparison.before)
         || comparison_side_unavailable(&comparison.after);
@@ -1626,6 +1657,8 @@ fn comparison_output(
     let text = if unavailable { COMPARE_UNAVAILABLE } else { COMPARE_PREPARED };
     let output = Output::new(COMPARE, &outcome, text.to_owned())?;
     let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
+    let output =
+        if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) };
     Ok((output, live))
 }
 
@@ -1634,31 +1667,50 @@ async fn probe_session_route(
     global: &GlobalArgs,
     session_id: &str,
     path: &str,
-) -> Result<PreviewRouteSession, Failure> {
+) -> (PreviewRouteSession, Option<String>) {
+    let mut cause = None;
     let availability = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
-        Ok(Some(record)) if selected_repository(global, &record.session.identity)?.is_some() => {
-            let session = PreviewService::peer(Arc::clone(store)).session(record.session.identity);
-            match session? {
-                PreviewSessionOutcome::Session(session)
-                    if session.generation == record.session.generation
-                        && matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
-                        && session.connection
-                            == shared_types::preview::PreviewConnection::Connected =>
-                {
-                    match session.endpoint {
-                        Some(endpoint) => {
-                            providers::preview_route::probe_preview_route(&endpoint, path).await
+        Ok(Some(record)) => match selected_repository(global, &record.session.identity) {
+            Ok(Some(_)) => {
+                let session =
+                    PreviewService::peer(Arc::clone(store)).session(record.session.identity);
+                match session {
+                    Ok(PreviewSessionOutcome::Session(session))
+                        if session.generation == record.session.generation
+                            && matches!(
+                                session.phase,
+                                PreviewPhase::Running | PreviewPhase::Ready
+                            )
+                            && session.connection
+                                == shared_types::preview::PreviewConnection::Connected =>
+                    {
+                        match session.endpoint {
+                            Some(endpoint) => {
+                                providers::preview_route::probe_preview_route(&endpoint, path).await
+                            }
+                            None => PreviewRouteAvailability::Unavailable,
                         }
-                        None => PreviewRouteAvailability::Unavailable,
+                    }
+                    Ok(_) => PreviewRouteAvailability::Unavailable,
+                    Err(error) => {
+                        cause = Some(error.to_string());
+                        PreviewRouteAvailability::Unavailable
                     }
                 }
-                _ => PreviewRouteAvailability::Unavailable,
             }
+            Ok(None) => PreviewRouteAvailability::Unavailable,
+            Err(error) => {
+                cause = Some(error.message());
+                PreviewRouteAvailability::Unavailable
+            }
+        },
+        Ok(None) => PreviewRouteAvailability::Unavailable,
+        Err(error) => {
+            cause = Some(error.to_string());
+            PreviewRouteAvailability::Unavailable
         }
-        Err(error) => return Err(error.into()),
-        _ => PreviewRouteAvailability::Unavailable,
     };
-    Ok(PreviewRouteSession { session_id: session_id.to_owned(), availability })
+    (PreviewRouteSession { session_id: session_id.to_owned(), availability }, cause)
 }
 
 async fn run_route(
@@ -1687,10 +1739,13 @@ async fn run_route(
         git_engine::preview_source_context(&repository_path)
     })?;
     let mut sessions = Vec::new();
+    let mut causes = Vec::new();
     for id in session_ids {
-        sessions.push(probe_session_route(&store, global, id, path).await?);
+        let (session, cause) = probe_session_route(&store, global, id, path).await;
+        sessions.push(session);
+        causes.extend(cause);
     }
-    route_output(path, sessions)
+    route_output(path, sessions, causes)
 }
 
 fn unavailable_route_output(path: &str, session_ids: &[&str]) -> Result<Output, Failure> {
@@ -1703,16 +1758,22 @@ fn unavailable_route_output(path: &str, session_ids: &[&str]) -> Result<Output, 
                 availability: PreviewRouteAvailability::Unavailable,
             })
             .collect(),
+        Vec::new(),
     )
 }
 
-fn route_output(path: &str, sessions: Vec<PreviewRouteSession>) -> Result<Output, Failure> {
+fn route_output(
+    path: &str,
+    sessions: Vec<PreviewRouteSession>,
+    causes: Vec<String>,
+) -> Result<Output, Failure> {
     let unavailable = sessions
         .iter()
         .any(|session| session.availability == PreviewRouteAvailability::Unavailable);
     let report = PreviewRouteReport { path: path.to_owned(), sessions };
     let output = Output::new(ROUTE, &report, format!("{report:?}\n"))?;
-    Ok(if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output })
+    let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
+    Ok(if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) })
 }
 
 async fn run_stop_pair(

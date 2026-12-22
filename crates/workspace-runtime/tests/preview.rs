@@ -784,29 +784,23 @@ fn preview_snapshot_rejects_symlink_to_host_path() {
 fn missing_recovery_repository_preserves_the_error() {
     let data = tempfile::tempdir().expect("app data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
-    let identity = PreviewIdentity {
+    let broken_identity = PreviewIdentity {
         repository_identity: "directory:1:2".to_owned(),
         provider_repository_id: "11111111111111111111111111111111".to_owned(),
         pull_request_id: "22222222222222222222222222222222".to_owned(),
         revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
     };
-    let proposal = proposal();
-    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
-    store
-        .set_preview_authorization(
-            identity.clone(),
-            shared_types::preview::PreviewLocalAuthorization {
-                proposal_sha256: proposal.digest().expect("digest"),
-                secret_refs: Vec::new(),
-                allowed_requirements: Vec::new(),
-            },
-        )
-        .expect("authorize");
-    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    let healthy_identity = PreviewIdentity {
+        repository_identity: "directory:3:4".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "33333333333333333333333333333333".to_owned(),
+        revision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+    };
+    let broken_session = begin_authorized_session(&store, broken_identity.clone());
     store
         .record_preview_workspace(
-            identity.clone(),
-            session.generation,
+            broken_identity.clone(),
+            broken_session.generation,
             "/missing/gitvane/repository/.git".to_owned(),
             "check-0123456789abcdef0123456789abcdef".to_owned(),
             std::env::temp_dir()
@@ -817,12 +811,19 @@ fn missing_recovery_repository_preserves_the_error() {
                 .to_owned(),
         )
         .expect("record");
+    begin_authorized_session(&store, healthy_identity.clone());
     let service = PreviewService::new(Arc::clone(&store));
-    let error = service.session(identity.clone()).expect_err("recovery error");
-    assert!(error.to_string().contains("/missing/gitvane/repository/.git"));
     assert_eq!(
-        store.get_preview_session(identity).expect("load").expect("session").phase,
-        PreviewPhase::Preparing
+        service.session(broken_identity.clone()).expect("broken outcome"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+    );
+    let broken_logs =
+        store.get_preview_session(broken_identity).expect("load").expect("session").logs;
+    assert!(String::from_utf8_lossy(&broken_logs).contains("/missing/gitvane/repository/.git"));
+    assert!(service.session(healthy_identity.clone()).is_ok());
+    assert_eq!(
+        store.get_preview_session(healthy_identity).expect("load").expect("session").phase,
+        PreviewPhase::Stopped
     );
 }
 
@@ -944,6 +945,58 @@ impl PreviewGuest for FakeGuest {
     }
 }
 
+struct RealProcessGuest {
+    child: Mutex<std::process::Child>,
+}
+
+impl RealProcessGuest {
+    fn new() -> Self {
+        let child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("exit 1")
+            .spawn()
+            .expect("spawn guest process");
+        Self { child: Mutex::new(child) }
+    }
+}
+
+impl PreviewGuest for RealProcessGuest {
+    fn endpoint(&self) -> Option<String> {
+        Some(PREVIEW_TEST_ENDPOINT.to_owned())
+    }
+
+    fn bootstrap_url(&self) -> shared_errors::Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn probe_route(&self, _route: &str) -> shared_errors::Result<u16> {
+        Ok(HTTP_PROBE_OK)
+    }
+
+    fn stop(&self) -> PreviewGuestStop {
+        PreviewGuestStop::Stopped
+    }
+
+    fn wait(&self) -> shared_errors::Result<Option<()>> {
+        let mut child =
+            self.child.lock().map_err(|_| Error::Ipc { detail: "guest lock".to_owned() })?;
+        match child.wait() {
+            Ok(status) if status.success() => Ok(Some(())),
+            Ok(_) => Err(Error::MicroVmFailed {
+                stage: shared_errors::MicroVmStage::Stream,
+                session_id: shared_errors::MicroVmSessionId::try_from(VM_SESSION_ID.to_owned())
+                    .map_err(|_| Error::Ipc { detail: "session id".to_owned() })?,
+                cause: None,
+            }),
+            Err(error) => Err(Error::Ipc { detail: error.to_string() }),
+        }
+    }
+
+    fn logs(&self) -> shared_errors::Result<Vec<Vec<u8>>> {
+        Ok(Vec::new())
+    }
+}
+
 struct LaunchGate {
     entered: AtomicBool,
     released: Mutex<bool>,
@@ -977,6 +1030,7 @@ struct PreviewLaunchRecord {
 
 struct FakeLauncher {
     guest: Arc<FakeGuest>,
+    override_guest: Option<Arc<dyn PreviewGuest>>,
     launches: Mutex<Vec<PreviewLaunchRecord>>,
     teardown_after_record: AtomicBool,
     refuse_recovery: AtomicBool,
@@ -989,6 +1043,7 @@ impl FakeLauncher {
     fn new() -> Self {
         Self {
             guest: Arc::new(FakeGuest::new()),
+            override_guest: None,
             launches: Mutex::new(Vec::new()),
             teardown_after_record: AtomicBool::new(false),
             refuse_recovery: AtomicBool::new(false),
@@ -996,6 +1051,10 @@ impl FakeLauncher {
             record_ownership: AtomicBool::new(false),
             gate: None,
         }
+    }
+
+    fn with_guest(guest: Arc<dyn PreviewGuest>) -> Self {
+        Self { override_guest: Some(guest), ..Self::new() }
     }
 }
 
@@ -1065,7 +1124,10 @@ impl PreviewGuestLauncher for FakeLauncher {
                 }],
             });
         }
-        Ok(Arc::clone(&self.guest) as Arc<dyn PreviewGuest>)
+        match &self.override_guest {
+            Some(guest) => Ok(Arc::clone(guest)),
+            None => Ok(Arc::clone(&self.guest) as Arc<dyn PreviewGuest>),
+        }
     }
 
     fn recover(
@@ -1418,6 +1480,22 @@ async fn crashed_preview_fails_and_tears_down_guest_and_snapshot() {
     assert_eq!(failed.failure, Some(shared_types::preview::PreviewFailure::Guest));
     assert!(!snapshot.exists());
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+}
+
+#[tokio::test]
+async fn guest_process_error_on_start_ends_session_failed_and_stops_guest() {
+    let launcher = Arc::new(FakeLauncher::with_guest(Arc::new(RealProcessGuest::new())));
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start");
+    assert!(matches!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::GuestRuntime)));
+    let session = fixture
+        .store
+        .get_preview_session(fixture.identity.clone())
+        .expect("session")
+        .expect("record");
+    assert_eq!(session.phase, PreviewPhase::Failed);
+    assert_eq!(session.failure, Some(shared_types::preview::PreviewFailure::Guest));
+    assert!(!String::from_utf8_lossy(&session.logs).is_empty());
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use syn::visit::Visit;
 
 const MIN_SOURCE_FILES: usize = 40;
-const GATED_CHECKOUT_CALLS: usize = 16;
+const GATED_CHECKOUT_CALLS: usize = 15;
 const CHECKOUT_METHODS: [&str; 3] = ["checkout_tree", "checkout_index", "checkout_head"];
 const CHECKOUT_GATE: &str = "require_unfiltered_checkout";
 const CHECKOUT_GATE_MODULE: &str = "checkout_filters.rs";

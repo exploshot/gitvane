@@ -3,6 +3,7 @@ use shared_errors::Error;
 use shared_types::BranchRenameRequest;
 
 use crate::repository::{git_err, open_repository};
+use crate::sequence_state::refuse_open_sequence;
 use crate::validation::local_branch_name_is_valid;
 
 const RENAME_BRANCH: &str = "rename_branch";
@@ -30,6 +31,7 @@ pub fn rename_branch(repo_path: &str, request: &BranchRenameRequest) -> Result<(
             }
             error => error,
         })?;
+    refuse_open_sequence(&repository)?;
     let mut branch = find_local_branch(&repository, &request.current_name)?
         .ok_or_else(|| refused(&request.current_name, MISSING_BRANCH_DETAIL))?;
     let current_ref = full_reference_name(&branch, &request.current_name)?;

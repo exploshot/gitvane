@@ -1,9 +1,12 @@
-use gitvane_gpui::model::{CardView, IssuePill, ProviderReference};
+use gitvane_gpui::model::{CardView, IssuePill, PillCardBody, ProviderReference};
 use shared_types::provider::{
     ProviderIssue, ProviderKind, ProviderReferenceOutcome, ProviderRequestState,
 };
+
 const UNSAFE_URL: &str = "javascript:alert(1)";
+const SAFE_URL: &str = "https://example.test/acme/widgets/issues/7";
 const KEY: &str = "#7";
+
 fn issue(url: &str) -> ProviderReferenceOutcome {
     ProviderReferenceOutcome::Issue {
         issue: ProviderIssue {
@@ -36,6 +39,15 @@ fn unsafe_addresses_yield_no_card() {
     for reference in refused {
         assert!(CardView::of(&reference, KEY).is_none());
     }
+}
+
+#[test]
+fn a_link_reference_settles_the_pending_lookup_with_a_card() {
+    let card = CardView::of(&ProviderReference::Link(SAFE_URL.to_owned()), KEY).expect("card");
+    let mut pill = IssuePill::default();
+    let generation = pill.begin(KEY).expect("lookup");
+    assert!(pill.resolve(generation, KEY.to_owned(), vec![PillCardBody::Provider(card)]));
+    assert!(pill.ready(KEY).is_some());
 }
 
 #[test]

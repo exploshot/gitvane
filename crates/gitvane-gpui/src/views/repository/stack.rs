@@ -241,7 +241,7 @@ impl RepositoryView {
 
     fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
         let reading = self.runtime.read_stack_imports(self.path.clone());
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_DETECTING_STACK_IMPORTS,
             reading,
             cx,
@@ -337,6 +337,7 @@ impl RepositoryView {
                         let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)
                         });
+                        let retry = retry.tracked(view.jobs.clone(), copy::JOB_LOADING_STACKS);
                         view.report_operation_error_with_action(
                             copy::STACK_LOAD_FAILED,
                             &error,
@@ -358,7 +359,7 @@ impl RepositoryView {
         let (operation_id, branch_name) = target;
         let reading =
             self.runtime.read_conflict_agent(self.path.clone(), operation_id, branch_name);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_CHECKING_CONFLICT_AGENT,
             reading,
             cx,

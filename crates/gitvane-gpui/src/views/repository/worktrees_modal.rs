@@ -1,16 +1,19 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Window};
+use gpui::{AnyElement, App, Context, Keystroke, Window, point, px};
 
 use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
+use crate::atoms::reveal_row;
 use crate::copy;
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_F10, KEY_MENU, KEY_UP};
 use crate::model::{
-    Listing, ManagementTab, WorktreeModalAction, WorktreeModalModel, worktree_entries,
-    worktree_list_rows,
+    Listing, ManagementAction, ManagementTab, PaletteStep, WorktreeEntry, WorktreeListRow,
+    WorktreeModalAction, WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
 use crate::organisms::{WorktreesHandler, WorktreesModal, worktrees_modal};
+use crate::theme;
 
 pub(super) struct WorktreesModalState {
     model: WorktreeModalModel,
@@ -63,6 +66,7 @@ impl RepositoryView {
                 }
                 self.spawn_or_refuse(planned, cx);
             }
+            WorktreeModalAction::OpenSelected => self.open_selected_worktree(cx),
             WorktreeModalAction::Reveal(index) => self.reveal_worktree(index, cx),
             WorktreeModalAction::Manage(action) => self.management_action(action, cx),
         }
@@ -80,7 +84,91 @@ impl RepositoryView {
         }
     }
 
-    fn worktree_entries(&self) -> Vec<crate::model::WorktreeEntry> {
+    pub(super) fn worktrees_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.worktrees_keys_live() {
+            return false;
+        }
+        match keystroke.key.as_str() {
+            KEY_UP => self.step_worktree(PaletteStep::Previous, cx),
+            KEY_DOWN => self.step_worktree(PaletteStep::Next, cx),
+            KEY_ENTER if self.worktrees_modal.modal.focus.is_focused(window) => {
+                self.open_selected_worktree(cx);
+                true
+            }
+            KEY_MENU => self.open_selected_worktree_menu(cx),
+            KEY_F10 if keystroke.modifiers.shift => self.open_selected_worktree_menu(cx),
+            _ => false,
+        }
+    }
+
+    pub(super) fn step_worktree(&mut self, step: PaletteStep, cx: &mut Context<Self>) -> bool {
+        if !self.worktrees_keys_live() {
+            return false;
+        }
+        let entries = self.worktree_entries();
+        let rows = self.worktree_rows(&entries);
+        if let Some(position) = self.worktrees_modal.model.step(step, &rows, &entries) {
+            let scroll = &self.worktrees_modal.modal.scroll;
+            reveal_row(scroll, position, theme::WORKTREES_ROW_HEIGHT_PX);
+        }
+        cx.notify();
+        true
+    }
+
+    fn worktrees_keys_live(&self) -> bool {
+        self.worktrees_modal_open()
+            && self.worktrees_modal.model.create().is_none()
+            && !self.management.has_pending()
+            && !self.context.is_open()
+    }
+
+    fn open_selected_worktree(&mut self, cx: &mut Context<Self>) {
+        if !self.worktrees_keys_live() {
+            return;
+        }
+        let model = &self.worktrees_modal.model;
+        let openable = self
+            .worktree_entries()
+            .into_iter()
+            .find(|entry| model.is_selected(entry) && !entry.registration_only);
+        if let Some(entry) = openable {
+            self.management_action(ManagementAction::OpenWorktree(entry.index), cx);
+        }
+    }
+
+    fn open_selected_worktree_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let entries = self.worktree_entries();
+        let rows = self.worktree_rows(&entries);
+        let model = &self.worktrees_modal.model;
+        let Some((position, entry)) =
+            entries.iter().find(|entry| model.is_selected(entry) && entry.menu).and_then(|entry| {
+                let row = WorktreeListRow::Entry(entry.index);
+                Some((rows.iter().position(|candidate| *candidate == row)?, entry))
+            })
+        else {
+            return false;
+        };
+        let scroll = &self.worktrees_modal.modal.scroll;
+        let below = px((position + 1) as f32 * theme::WORKTREES_ROW_HEIGHT_PX);
+        let at = point(
+            scroll.bounds().left() + px(theme::SPACE_12_PX),
+            scroll.bounds().top() + scroll.offset().y + below,
+        );
+        self.management_action(ManagementAction::WorktreeMenu(entry.index, at), cx);
+        true
+    }
+
+    fn worktree_rows(&self, entries: &[WorktreeEntry]) -> Vec<WorktreeListRow> {
+        let model = &self.worktrees_modal.model;
+        worktree_list_rows(&model.visible(entries), model.filter().is_none())
+    }
+
+    fn worktree_entries(&self) -> Vec<WorktreeEntry> {
         let Some(worktrees) = self.management.worktree_listing() else {
             return Vec::new();
         };
@@ -92,7 +180,7 @@ impl RepositoryView {
         )
     }
 
-    fn worktree_empty_line(&self, entries: &[crate::model::WorktreeEntry]) -> &'static str {
+    fn worktree_empty_line(&self, entries: &[WorktreeEntry]) -> &'static str {
         match self.management.worktree_listing_state() {
             None | Some(Listing::Pending) => copy::WORKTREES_LOADING,
             Some(Listing::Unavailable(_)) => copy::WORKTREES_UNAVAILABLE,
@@ -116,8 +204,7 @@ impl RepositoryView {
         });
         let model = &self.worktrees_modal.model;
         let entries = self.worktree_entries();
-        let visible = model.visible(&entries);
-        let rows = worktree_list_rows(&visible, model.filter().is_none());
+        let rows = self.worktree_rows(&entries);
         let stashes = match &self.state {
             RepositoryState::Ready(data) => data.stashes.as_slice(),
             _ => &[],

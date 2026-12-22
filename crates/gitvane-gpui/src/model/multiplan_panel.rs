@@ -13,6 +13,7 @@ use shared_types::{
 use workspace_runtime::multiplan_actions::QuestionCommand;
 
 use super::multiplan::{find_pr, is_read, missing_pr, read_pill};
+use super::multiplan_edit::building;
 use super::{MultiplanTab, PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -156,7 +157,7 @@ fn links(snapshot: &MultiplanSnapshot, pr: &MultiplanPr, upstream: bool) -> Vec<
         .collect()
 }
 
-fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
+pub(super) fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
     let open = || RepositoryAction::Open(pr.repository.local_path.clone());
     let (label, action) = match &pr.repository_state {
         MultiplanRepositoryState::Available => return None,
@@ -291,7 +292,7 @@ impl MultiplanTab {
         let snapshot = self.snapshot.as_ref()?;
         let pr = snapshot.prs.iter().find(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
         let repository = repository_notice(pr);
-        let locked = self.busy || repository.is_some();
+        let locked = self.busy || repository.is_some() || building(pr);
         let group = |wanted: MultiplanQuestionState| {
             pr_questions(snapshot, pr)
                 .filter(|question| question.state == wanted)

@@ -4,7 +4,7 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::OperationSpan;
 
 use crate::document::{
-    ReplicaDocument, export_since, export_snapshot, export_updates, merge_verified,
+    HeldOperations, ReplicaDocument, export_since, export_snapshot, export_updates, merge_verified,
     mutation_failed, new_doc, sorted_keys, verify_roots,
 };
 use crate::rejected;
@@ -94,6 +94,10 @@ impl ReplicaDocument for ThreadDocument {
 
     fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>> {
         export_since(&self.doc, logged)
+    }
+
+    fn held_operations(&self) -> HeldOperations {
+        HeldOperations::in_document(&self.doc)
     }
 
     fn record_count(&self) -> usize {

@@ -7,7 +7,7 @@ use gitvane_gpui::model::{
     ChangeCounts, WorktreeFailure, WorktreeHealth, WorktreeReadout, worktree_rows,
     worktree_status_targets,
 };
-use gpui::{SharedString, TestAppContext};
+use gpui::{AppContext, SharedString, TestAppContext};
 use shared_errors::Error;
 use shared_types::{RepositoryUnavailableReason, Worktree};
 
@@ -128,6 +128,40 @@ fn a_dismissed_entry_stays_dismissed_until_the_failure_changes_or_the_worktree_r
     messages.update(cx, |messages, cx| messages.dismiss_worktree_status(LINKED, cx));
     report(&first, cx);
     assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
+}
+
+#[gpui::test]
+fn alternating_failures_of_one_worktree_keep_one_current_entry(cx: &mut TestAppContext) {
+    let [first, second] = [git_failure(FIRST_DETAIL), git_failure(SECOND_DETAIL)];
+    let messages = cx.new(|_| MessageCentre::new());
+    let report = |failure: &WorktreeFailure, cx: &mut TestAppContext| {
+        messages.update(cx, |messages, cx| {
+            messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, failure, cx)
+        });
+    };
+    let shown = |cx: &mut TestAppContext| {
+        messages.read_with(cx, |messages, _| {
+            messages
+                .entries()
+                .iter()
+                .map(|entry| (entry.id, entry.detail.clone().expect("failure detail")))
+                .collect::<Vec<_>>()
+        })
+    };
+    for failure in [&first, &second].into_iter().cycle().take(POLLS) {
+        report(failure, cx);
+    }
+    let entries = shown(cx);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].1.contains(SECOND_DETAIL));
+    assert_eq!(messages.read_with(cx, |messages, _| messages.watermark()), 1);
+
+    messages.update(cx, |messages, cx| messages.dismiss_entries(&[entries[0].0], cx));
+    report(&first, cx);
+    report(&second, cx);
+    let entries = shown(cx);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].1.contains(SECOND_DETAIL));
 }
 
 #[test]

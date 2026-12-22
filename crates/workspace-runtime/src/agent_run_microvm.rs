@@ -1,6 +1,5 @@
 use agents::ContainedWorkerBackend;
-use agents::microvm::backend::GuestLayerDisk;
-
+use agents::microvm::backend::{AntigravityDisks, GuestLayerDisk};
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::preview::MicroVmPreviewLauncher;
 use agents::microvm::session::{
@@ -14,14 +13,15 @@ use agents::{
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::guest_manifest::decode_guest_manifest;
-use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{GuestArchitecture, read_bounded_sha256};
+use shared_types::microvm::{SessionDescription, SessionEvent};
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::user_guest_layer::UserLayerBuildStage;
 use std::ffi::OsString;
@@ -92,6 +92,7 @@ const BUILDER_LAYER_FILE: &str = "layer.squashfs";
 const BUILDER_MANIFEST_FILE: &str = "manifest.json";
 const BUILDER_SUCCESS_CODE: i32 = 0;
 const BUILDER_TASK_REF_PREFIX: &str = "user-layer:";
+const ACCOUNT_TASK_REF_PREFIX: &str = "account-sign-in:";
 const BUILDER_FIRST_ATTEMPT: u64 = 0;
 const BUILDER_ACTIVE_ATTEMPT: u64 = 1;
 const BUILDER_FIRST_REVISION: u64 = 0;
@@ -174,6 +175,31 @@ struct BuilderSessionRun<'a> {
     publish: crate::user_layers::UserLayerProgressPublisher,
 }
 
+struct ServiceRun {
+    root: Arc<tempfile::TempDir>,
+    checkout: PathBuf,
+    worktree: git_engine::AgentWorktreeIdentity,
+    record: AgentRunRecord,
+}
+
+pub struct AccountSession {
+    pub session: MicroVmSession,
+    pub events: tokio::sync::mpsc::Receiver<SessionEvent>,
+    store: Arc<SqlStore>,
+    record: AgentRunRecord,
+    _root: Arc<tempfile::TempDir>,
+}
+
+impl AccountSession {
+    pub async fn finish(mut self, succeeded: bool) -> Result<()> {
+        let stopped = self.session.stop(BUILDER_STOP_GRACE).await;
+        let ended = succeeded && stopped.is_ok();
+        let settled = finish_service_run(self.store.as_ref(), &mut self.record, ended).await;
+        stopped?;
+        settled
+    }
+}
+
 pub struct BuiltUserLayerOutput {
     _root: Arc<tempfile::TempDir>,
     pub layer: PathBuf,
@@ -184,30 +210,78 @@ pub struct BuiltUserLayerOutput {
 
 impl BuiltUserLayerOutput {
     pub async fn finish(mut self, succeeded: bool) -> Result<()> {
-        let state = if succeeded { RunState::Completed } else { RunState::Failed };
-        let failure = if succeeded { None } else { Some(RunFailure::RunnerFailed) };
-        advance_builder_run(
-            self.store.as_ref(),
-            &mut self.record,
-            state,
-            RunStepKind::GuestExit,
-            failure,
-        )
-        .await
+        finish_service_run(self.store.as_ref(), &mut self.record, succeeded).await
     }
 }
 
+async fn finish_service_run(
+    store: &SqlStore,
+    record: &mut AgentRunRecord,
+    succeeded: bool,
+) -> Result<()> {
+    let (state, failure) = if succeeded {
+        (RunState::Completed, None)
+    } else {
+        (RunState::Failed, Some(RunFailure::RunnerFailed))
+    };
+    advance_builder_run(store, record, state, RunStepKind::GuestExit, failure).await
+}
+
 impl MicroVmBundle {
-    pub async fn run_user_layer_builder(
+    pub async fn open_account_session(
         self,
         store: Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
-        request: &UserLayerBuildRequest,
-        revision: &str,
-        builder: GuestLayerDisk,
-        publish: crate::user_layers::UserLayerProgressPublisher,
-    ) -> Result<BuiltUserLayerOutput> {
-        request.validate()?;
+        account: AccountId,
+        launcher: GuestLayerDisk,
+        disks: AntigravityDisks,
+    ) -> Result<AccountSession> {
+        let task_ref = format!("{ACCOUNT_TASK_REF_PREFIX}{}", account.as_str());
+        let ServiceRun { root, checkout, worktree, mut record } =
+            self.prepare_service_run(store.as_ref(), RunKind::AccountSignIn, task_ref).await?;
+        let lease = Arc::clone(&root);
+        let started = async {
+            let (spec, services) = self.service_session(
+                &store,
+                gateway,
+                record.run.run_id,
+                (checkout, worktree),
+                |artifacts| artifacts.with_antigravity(launcher, disks).with_artifact_lease(lease),
+            )?;
+            MicroVmSession::start(spec.with_egress_account_id(Some(account)), services).await
+        }
+        .await;
+        let (session, events) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                finish_service_run(store.as_ref(), &mut record, false).await?;
+                return Err(error);
+            }
+        };
+        let running = advance_builder_run(
+            store.as_ref(),
+            &mut record,
+            RunState::Running,
+            RunStepKind::RunnerStart,
+            None,
+        )
+        .await;
+        let opened = AccountSession { session, events, store, record, _root: root };
+        match running {
+            Ok(()) => Ok(opened),
+            Err(error) => {
+                opened.finish(false).await?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn prepare_service_run(
+        &self,
+        store: &SqlStore,
+        kind: RunKind,
+        task_ref: String,
+    ) -> Result<ServiceRun> {
         let root = Arc::new(
             tempfile::tempdir_in(&self.app_data_dir)
                 .map_err(|_| artifact_error(MicroVmRefusal::GuestLayerUnavailable))?,
@@ -216,18 +290,10 @@ impl MicroVmBundle {
         let worktree_id = WorktreeId::generate()?;
         let (checkout, worktree) =
             git_engine::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
-        let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
-        let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
-        let mut record = builder_run_record(run_id, &checkout, &worktree, &request.name)?;
+        let mut record = builder_run_record(run_id, &checkout, &worktree, kind, task_ref)?;
         store.insert_agent_run(record.clone()).await?;
-        advance_builder_run(
-            store.as_ref(),
-            &mut record,
-            RunState::Preparing,
-            RunStepKind::Admission,
-            None,
-        )
-        .await?;
+        advance_builder_run(store, &mut record, RunState::Preparing, RunStepKind::Admission, None)
+            .await?;
         record.run.worktree_id = Some(worktree.worktree_id);
         record.run.worktree_path = Some(
             worktree
@@ -239,42 +305,78 @@ impl MicroVmBundle {
         record.worktree_admin_identity = Some(worktree.admin_identity.clone());
         record.run.disposition = WorktreeDisposition::Active;
         advance_builder_run(
-            store.as_ref(),
+            store,
             &mut record,
             RunState::Preparing,
             RunStepKind::WorktreeCreate,
             None,
         )
         .await?;
+        Ok(ServiceRun { root, checkout, worktree, record })
+    }
+
+    fn service_session(
+        self,
+        store: &Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+        run_id: AgentRunId,
+        (checkout, worktree): (PathBuf, git_engine::AgentWorktreeIdentity),
+        attach: impl FnOnce(SessionArtifacts) -> SessionArtifacts,
+    ) -> Result<(SessionSpec, SessionServices)> {
+        let description = SessionDescription::new(
+            run_id,
+            IsolationClass::MicroVm,
+            self.architecture,
+            self.manifest_digest,
+        )?;
+        let spec = SessionSpec::new(
+            description,
+            RepositoryLeaseFence::new(BUILDER_FENCE)
+                .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?,
+            worktree,
+            checkout,
+            attach(self.artifacts),
+            SessionCapacity::new(self.scratch_root, self.limits),
+            EGRESS_REVISION,
+        )?;
+        let services = SessionServices::new(
+            Arc::new(NativeSessionBackend),
+            Arc::new(SqlSessionRecords::new(Arc::clone(store))),
+            gateway,
+            Arc::new(NativeGuestTransport::new()),
+            Arc::new(SystemSessionClock),
+        )
+        .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
+            Arc::new(NativeGuestTransport::new())
+        }));
+        Ok((spec, services))
+    }
+
+    pub async fn run_user_layer_builder(
+        self,
+        store: Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+        request: &UserLayerBuildRequest,
+        revision: &str,
+        builder: GuestLayerDisk,
+        publish: crate::user_layers::UserLayerProgressPublisher,
+    ) -> Result<BuiltUserLayerOutput> {
+        request.validate()?;
+        let task_ref = format!("{BUILDER_TASK_REF_PREFIX}{}", request.name);
+        let ServiceRun { root, checkout, worktree, mut record } =
+            self.prepare_service_run(store.as_ref(), RunKind::UserLayerBuild, task_ref).await?;
+        let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
+        let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
+        let max_runtime = self.limits.runtime();
+        let lease = Arc::clone(&root);
         let result = async {
-            let lease: Arc<dyn std::any::Any + Send + Sync> = root.clone();
-            let artifacts = self.artifacts.with_layers(vec![builder]).with_artifact_lease(lease);
-            let description = SessionDescription::new(
-                run_id,
-                IsolationClass::MicroVm,
-                self.architecture,
-                self.manifest_digest,
-            )?;
-            let spec = SessionSpec::new(
-                description,
-                RepositoryLeaseFence::new(BUILDER_FENCE)
-                    .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?,
-                worktree,
-                checkout,
-                artifacts,
-                SessionCapacity::new(self.scratch_root, self.limits),
-                EGRESS_REVISION,
-            )?;
-            let services = SessionServices::new(
-                Arc::new(NativeSessionBackend),
-                Arc::new(SqlSessionRecords::new(Arc::clone(&store))),
+            let (spec, services) = self.service_session(
+                &store,
                 gateway,
-                Arc::new(NativeGuestTransport::new()),
-                Arc::new(SystemSessionClock),
-            )
-            .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
-                Arc::new(NativeGuestTransport::new())
-            }));
+                record.run.run_id,
+                (checkout, worktree),
+                |artifacts| artifacts.with_layers(vec![builder]).with_artifact_lease(lease),
+            )?;
             Self::run_builder_session(
                 spec,
                 services,
@@ -283,7 +385,7 @@ impl MicroVmBundle {
                     revision,
                     record: &mut record,
                     store: store.as_ref(),
-                    max_runtime: self.limits.runtime(),
+                    max_runtime,
                     publish: Arc::clone(&publish),
                 },
             )
@@ -291,14 +393,7 @@ impl MicroVmBundle {
         }
         .await;
         if let Err(error) = result {
-            advance_builder_run(
-                store.as_ref(),
-                &mut record,
-                RunState::Failed,
-                RunStepKind::GuestExit,
-                Some(RunFailure::RunnerFailed),
-            )
-            .await?;
+            finish_service_run(store.as_ref(), &mut record, false).await?;
             return Err(error);
         }
         Ok(BuiltUserLayerOutput { _root: root, layer, manifest, store, record })
@@ -351,7 +446,7 @@ impl MicroVmBundle {
                 tokio::select! {
                     result = &mut run => break result,
                     event = events.recv(), if events_open => match event {
-                        Some(shared_types::microvm::SessionEvent::Stdout { .. } | shared_types::microvm::SessionEvent::Stderr { .. }) => {
+                        Some(SessionEvent::Stdout { .. } | SessionEvent::Stderr { .. }) => {
                             crate::user_layers::publish_progress(&publish, &request.name, UserLayerBuildStage::Building, BUILDER_BUILDING_UNITS)?;
                         }
                         Some(_) => {}
@@ -673,7 +768,8 @@ fn builder_run_record(
     run_id: AgentRunId,
     checkout: &Path,
     worktree: &git_engine::AgentWorktreeIdentity,
-    name: &str,
+    kind: RunKind,
+    task_ref: String,
 ) -> Result<AgentRunRecord> {
     let now = builder_now()?;
     let checkout =
@@ -688,7 +784,7 @@ fn builder_run_record(
             ticket_ref: None,
             worktree_id: None,
             worktree_path: None,
-            kind: RunKind::UserLayerBuild,
+            kind,
             state: RunState::Queued,
             required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
@@ -702,7 +798,7 @@ fn builder_run_record(
         },
         resume_session_id: None,
         source_worktree_path: Some(checkout.to_owned()),
-        task_ref: format!("{BUILDER_TASK_REF_PREFIX}{name}"),
+        task_ref,
         input: None,
         worktree_admin_identity: None,
         lease_id: None,

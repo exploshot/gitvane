@@ -162,7 +162,8 @@ pub(super) async fn validated_failure_artifacts(
         Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
             let failure = match failure {
                 existing @ (RunFailure::OutputInvalid { .. }
-                | RunFailure::RunnerHostRejected { .. }) => existing,
+                | RunFailure::RunnerHostRejected { .. }
+                | RunFailure::ModelAccountRefused { .. }) => existing,
                 _ => RunFailure::OutputInvalid { cause },
             };
             Ok((failure, None))

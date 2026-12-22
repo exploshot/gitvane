@@ -23,7 +23,10 @@ pub fn more_jobs(others: usize) -> String {
 pub fn percent_label(percent: u8) -> String {
     format!("{percent}%")
 }
+pub const RUN_HOST_FAILED: &str = "GitVane cannot answer the gv command line";
 pub const JOB_QUIT_DRAIN: &str = "Closing GitVane";
+pub const JOB_COMPACTING_CACHE: &str = "Compacting the cache";
+pub const CACHE_COMPACTION_FAILED: &str = "Could not compact the cache";
 pub const QUIT_DRAIN_FAILED: &str = "GitVane could not finish closing its work";
 pub const QUIT_DEACTIVATE_FAILED: &str = "dashboard deactivation did not complete";
 pub const FORCE_QUIT: &str = "Force quit";

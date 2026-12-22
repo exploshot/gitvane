@@ -153,6 +153,13 @@ impl RunServices {
         now: i64,
     ) -> Result<AgentRunRecord> {
         let stop = self.stop_terminal_guest(current, entry).await?;
+        if let RunnerStopVerdict::Exited(
+            evidence @ RunnerExitEvidence::MicroVm(GuestExit::ModelKeyRefused { .. }),
+        ) = stop.verdict()
+        {
+            self.terminal_failure_transition(current, entry, evidence.run_failure()).await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let invalid_cause = {
             let output = entry.output_slot.value.lock().await;
             match output.as_ref() {
@@ -162,6 +169,23 @@ impl RunServices {
                 _ => None,
             }
         };
+        if invalid_cause.is_none()
+            && matches!(
+                stop.verdict(),
+                RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    code
+                })) if code != SUCCESS_GUEST_EXIT_CODE
+            )
+            && let Some(refusal) = *entry.output_slot.account_refusal.lock().await
+        {
+            self.terminal_failure_transition(
+                current,
+                entry,
+                RunFailure::ModelAccountRefused { refusal },
+            )
+            .await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let artifacts = if invalid_cause.is_none()
             && matches!(
                 stop.verdict(),
@@ -320,10 +344,26 @@ impl RunServices {
                 RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::HostRejected {
                     cause,
                 })) => RunFailure::RunnerHostRejected { cause },
+                RunnerLiveness::Exited(
+                    evidence @ RunnerExitEvidence::MicroVm(GuestExit::ModelKeyRefused { .. }),
+                ) => evidence.run_failure(),
                 _ => failure,
             }
         } else {
             failure
+        };
+        let failure = match *entry.output_slot.account_refusal.lock().await {
+            Some(refusal)
+                if matches!(
+                    failure,
+                    RunFailure::AgentCliExited { .. }
+                        | RunFailure::InboxRelayExited { .. }
+                        | RunFailure::InboxRelayUnavailable
+                ) =>
+            {
+                RunFailure::ModelAccountRefused { refusal }
+            }
+            _ => failure,
         };
         self.retry_terminal_failure_transition(&intent, entry, failure).await?;
         self.store.get_agent_run(intent.run.run_id).await
@@ -623,6 +663,9 @@ impl RunServices {
                     None
                 };
                 if let Some(delivery_id) = pending_delivery {
+                    if run_paid_by_key(&self.store, &record).await? {
+                        return Ok(());
+                    }
                     if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
                         match self
                             .terminal_transition(

@@ -9,10 +9,11 @@ use providers::contract::{
 use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
+use providers::provider_issues::IssueReport;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
-    HttpTransport, ReqwestTransport, SpendCaller, TransportConfig, conditional::ValidatorCapture,
-    pagination::PageCursor,
+    HttpTransport, ReqwestTransport, SpendCaller, TransportConfig, bounded::BoundedFifoMap,
+    conditional::ValidatorCapture, pagination::PageCursor,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::provider::*;
@@ -32,13 +33,15 @@ use crate::provider_adapter::{
     review_permitted, scope_identity, server_clock_seconds, submit_review, write_review_comment,
 };
 use crate::provider_commands::{
-    self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
+    self as core, CommentPageReport, ProviderCommandConnection, ProviderCommandSource,
+    ProviderFuture, profile_scope, report_partial_page,
 };
 use crate::provider_restore::{ProviderRestoreGate, ProviderRestoreOutcome};
 use crate::review_drafts::{ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture};
 use crate::stack_submission::SubmissionConnection;
 
 const MAX_CONNECTIONS: usize = 16;
+const MAX_SETTLED_HEADS: usize = 4_096;
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 const PROVIDER_PROFILE_LIST_TASK_FAILED: &str = "Provider profile listing task failed";
 const PROVIDER_RESTORE_TASK_FAILED: &str = "Provider restoration task failed";
@@ -129,7 +132,16 @@ impl ProviderCommandConnection for Connection {
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, ProviderIssue> {
-        Box::pin(self.adapter.issue(repository, number))
+        self.issue_reporting(repository, number, &|_| Ok(()))
+    }
+
+    fn issue_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        report: &'a IssueReport,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        Box::pin(self.adapter.issue(repository, number, report))
     }
 
     fn reference_issue<'a>(
@@ -190,6 +202,20 @@ impl ProviderCommandConnection for Connection {
         cursor: PageCursor,
     ) -> ProviderFuture<'a, ProviderCommentPage> {
         Box::pin(self.adapter.comments(repository, number, cursor))
+    }
+
+    fn comments_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        pages: &'a CommentPageReport,
+    ) -> ProviderFuture<'a, ProviderCommentPage> {
+        Box::pin(async move {
+            let page = self.adapter.comments_reporting(repository, number, cursor, pages).await?;
+            report_partial_page(&page, pages)?;
+            Ok(page)
+        })
     }
 
     fn checks<'a>(
@@ -413,6 +439,7 @@ pub struct ProviderService {
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     restore_gate: ProviderRestoreGate,
     caller: SpendCaller,
+    settled_heads: tokio::sync::Mutex<BoundedFifoMap<usize>>,
 }
 
 impl ProviderService {
@@ -462,7 +489,16 @@ impl ProviderService {
             fact_refresh,
             restore_gate: ProviderRestoreGate::default(),
             caller,
+            settled_heads: tokio::sync::Mutex::new(BoundedFifoMap::new(MAX_SETTLED_HEADS)?),
         })
+    }
+
+    pub(crate) async fn settled_checks(&self, head: &str) -> Option<usize> {
+        self.settled_heads.lock().await.get(head).copied()
+    }
+
+    pub(crate) async fn note_settled_checks(&self, head: &str, checks: usize) {
+        self.settled_heads.lock().await.insert(head, checks);
     }
 
     pub fn with_dependencies(
@@ -1285,6 +1321,9 @@ pub async fn merge_options_on_provider(
         Adapter::GitHub(adapter) if connection.can_review() && current.can_write => {
             adapter.merge_options(&identity, number, expected_head).await
         }
+        Adapter::Forgejo(adapter) if connection.can_review() && current.can_write => {
+            adapter.merge_options(&identity, number, expected_head).await
+        }
         _ => Ok(ProviderMergeOptions {
             mode: ProviderMergeMode::Blocked,
             methods: Vec::new(),
@@ -1309,6 +1348,7 @@ pub async fn reviewer_candidates_on_provider(
     match &connection.adapter {
         Adapter::GitHub(adapter) => adapter.assignable_reviewers(&identity, query).await,
         Adapter::GitLab(adapter) => adapter.assignable_reviewers(&identity, query).await,
+        Adapter::Forgejo(adapter) => adapter.assignable_reviewers(&identity, query).await,
     }
 }
 

@@ -1,3 +1,7 @@
+use workspace_runtime::flows::{
+    FLOW_AGENT_ANTIGRAVITY, FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX,
+};
+
 use super::SPACED_ARROW;
 
 pub const FLOWS_RAIL_TITLE: &str = "Flows";
@@ -198,6 +202,10 @@ pub const FLOW_VALID: &str = "Valid";
 pub const FLOW_DELETE_STEP: &str = "Delete step";
 pub const FLOW_UNDO: &str = "Undo";
 pub const FLOW_REDO: &str = "Redo";
+pub const FLOW_AUTO_LAYOUT: &str = "Arrange steps";
+pub const FLOW_PROBLEM_SETTINGS: &str = "Settings invalid";
+pub const FLOW_PROBLEM_UNWIRED: &str = "Not connected";
+pub const FLOW_PROBLEM_UNREACHABLE: &str = "Not reachable";
 pub const FLOW_YAML_SHOW: &str = "Edit YAML";
 pub const FLOW_YAML_HIDE: &str = "Show canvas";
 pub const FLOW_YAML_APPLY: &str = "Apply YAML";
@@ -213,6 +221,7 @@ pub const FLOW_DECISION_STALE: &str =
     "The run changed since it was shown, so the decision was not sent";
 pub const FLOW_CREATED_NOT_OPENED: &str =
     "The new flow is in the list; it was not opened over your unsaved edits";
+pub const FLOW_SPENDING_LIMIT: &str = "Spending limit of this flow";
 pub const FLOW_ISOLATION_CHECKING: &str = "Checking agent isolation";
 pub const FLOW_ISOLATION_FAILED: &str = "Agent isolation could not be checked";
 pub const FLOW_ISOLATION_UNAVAILABLE: &str = "Agent isolation is unavailable";
@@ -230,9 +239,17 @@ pub const FLOW_INSPECTOR_LABEL: &str = "Step label";
 pub const FLOW_INSPECTOR_LABEL_PLACEHOLDER: &str = "Name this step";
 pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";
 pub const FLOW_INSPECTOR_ROLE_PLACEHOLDER: &str = "Describe the agent role";
-pub const FLOW_INSPECTOR_PROVIDER: &str = "Provider";
+pub const FLOW_INSPECTOR_PROVIDER: &str = "Agent";
 pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
-pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
+pub fn flow_agent_label(value: &str) -> &str {
+    match value {
+        FLOW_AGENT_AUTOMATIC => "Automatic",
+        FLOW_AGENT_CODEX => "Codex",
+        FLOW_AGENT_CLAUDE => "Claude Code",
+        FLOW_AGENT_ANTIGRAVITY => "Antigravity",
+        model => model,
+    }
+}
 pub const FLOW_INSPECTOR_EDGES_TITLE: &str = "Connections";
 pub const FLOW_EDGE_MISSING_TARGET: &str = "missing step";
 pub const FLOW_INSPECTOR_EDGES_EMPTY: &str = "Drag from an outcome port to connect a step.";

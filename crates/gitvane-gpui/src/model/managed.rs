@@ -1,14 +1,22 @@
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use gitvane_core::antigravity::{
+    ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability,
+};
 use gitvane_core::model_providers::{
-    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
+    ModelKeyService, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
+    ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountCredentialReference, AccountToolKind, LoginEmail};
+use shared_types::account_registry::{
+    AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
+};
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::companion::CompanionCapability;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
@@ -16,14 +24,14 @@ use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
 };
-use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::guest_layers::{self, GuestLayerStatus};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids;
 use crate::model::times::message_label;
-use crate::model::{CommandKind, CommandReport};
+use crate::model::{CommandKind, CommandReport, KeyText};
 use crate::theme;
 
 const TRACKER_ROW_PREFIX: &str = "tracker:";
@@ -36,17 +44,19 @@ pub enum ManagedPage {
     GuestImage,
     UserLayers,
     EngineRemotes,
+    Companion,
     About,
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::GitAccounts,
         Self::TeamSpace,
         Self::ModelProviders,
         Self::GuestImage,
         Self::UserLayers,
         Self::EngineRemotes,
+        Self::Companion,
         Self::About,
     ];
 
@@ -65,60 +75,33 @@ pub enum ManagedCommand {
     RemoveLeftoverCredentials(TrackerConnection),
     BeginRemoveTracker(TrackerConnection),
     BeginEditTracker(TrackerConnection),
-    SetModelEnabled {
-        account: String,
-        enabled: bool,
-        revision: String,
-    },
-    RemoveModel {
-        account: String,
-        revision: String,
-    },
-    RenameModel {
-        account: String,
-        label: String,
-        revision: String,
-    },
-    BeginRenameModel {
-        account: String,
-        label: String,
-        revision: String,
-    },
-    BeginRemoveModel {
-        account: String,
-        label: String,
-        revision: String,
-    },
-    SetModelConcurrency {
-        account: String,
-        cap: usize,
-        revision: String,
-    },
-    ReorderModels {
-        order: Vec<String>,
-        revision: String,
-    },
-    AddModel {
-        tool: AccountToolKind,
-        label: String,
-        credential: AccountCredentialReference,
-        cap: usize,
-    },
+    SetModelEnabled { account: String, enabled: bool, revision: String },
+    RemoveModel { account: String, revision: String },
+    RenameModel { account: String, label: String, revision: String },
+    BeginRenameModel { account: String, label: String, revision: String },
+    BeginRemoveModel { account: String, label: String, revision: String },
+    SetModelConcurrency { account: String, cap: usize, revision: String },
+    ReorderModels { order: Vec<String>, revision: String },
+    AddModel { service: ModelKeyService, label: String, key: KeyText, cap: usize },
+    BeginReplaceModelKey(String),
+    ReplaceModelKey { account: String, key: KeyText },
+    TestModelKey(String),
+    SetModelAutomatic { account: String, automatic_use: bool, revision: String },
+    BeginModelLimit { account: String, limit: RunSpendingLimit, revision: String },
+    SetModelLimit { account: String, limit: RunSpendingLimit, revision: String },
     ConnectModel(AccountToolKind),
-    SignInModel {
-        account: String,
-        tool: AccountToolKind,
-    },
+    SignInModel { account: String, tool: AccountToolKind },
     CancelModelLogin(String),
+    OpenLink(String),
+    BeginModelCode(String),
+    SubmitModelCode { account: String, code: String },
+    SignOutModel(String),
+    DownloadAntigravity,
     SetModelMenu(Option<String>),
     CopyText(String),
     ActivateLayer(String),
     RemoveLayer(String),
-    BuildLayer {
-        name: String,
-        packages: Vec<String>,
-        flake_ref: Option<String>,
-    },
+    BuildLayer { name: String, packages: Vec<String>, flake_ref: Option<String> },
     RefreshLayers,
     FetchGuestLayer(String),
     RemoveGuestLayer(String),
@@ -126,11 +109,13 @@ pub enum ManagedCommand {
     PruneGuestLayers,
     RefreshGuestLayers,
     RefreshStorage,
-    BeginRevokeConsent {
-        key: String,
-        destination: String,
-    },
+    BeginRevokeConsent { key: String, destination: String },
     RevokeConsent(String),
+    PairCompanion,
+    SettleCompanion { device: String, confirmed: bool },
+    AllowCompanion { device: String, capability: CompanionCapability, allowed: bool },
+    BeginRevokeCompanion { device: String, name: String },
+    RevokeCompanion(String),
     Fetch(String),
     Push(String),
 }
@@ -145,10 +130,15 @@ impl ManagedCommand {
             Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS,
             Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS,
             Self::AddModel { .. } => copy::JOB_ADDING_MODEL,
+            Self::ReplaceModelKey { .. } => copy::JOB_REPLACING_MODEL_KEY,
+            Self::TestModelKey(_) => copy::JOB_TESTING_MODEL_KEY,
+            Self::DownloadAntigravity => copy::JOB_DOWNLOADING_ANTIGRAVITY,
+            Self::SignOutModel(_) => copy::JOB_SIGNING_OUT_ANTIGRAVITY,
             Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS,
             Self::RefreshStorage => copy::JOB_REFRESHING_STORAGE,
             Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER,
             Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS,
+            Self::PairCompanion => copy::JOB_PAIRING_COMPANION,
             _ => copy::JOB_CHANGING_MANAGED,
         }
     }
@@ -161,9 +151,17 @@ impl ManagedCommand {
             | Self::BeginRenameModel { account, .. }
             | Self::BeginRemoveModel { account, .. }
             | Self::SetModelConcurrency { account, .. }
+            | Self::SetModelAutomatic { account, .. }
+            | Self::BeginModelLimit { account, .. }
+            | Self::SetModelLimit { account, .. }
+            | Self::ReplaceModelKey { account, .. }
+            | Self::BeginReplaceModelKey(account)
+            | Self::TestModelKey(account)
+            | Self::SignOutModel(account)
             | Self::SignInModel { account, .. } => vec![account.clone()],
             Self::ReorderModels { order, .. } => order.clone(),
             Self::ConnectModel(tool) => vec![copy::tool_name(*tool).to_owned()],
+            Self::DownloadAntigravity => vec![copy::MODEL_ANTIGRAVITY_NAME.to_owned()],
             _ => Vec::new(),
         }
     }
@@ -173,6 +171,20 @@ impl ManagedCommand {
             Self::Fetch(_) => CommandKind::Fetch.failure(error),
             Self::Push(_) => CommandKind::Push.failure(error),
             Self::BuildLayer { .. } => copy::LAYER_BUILD_FAILED,
+            Self::DownloadAntigravity => copy::MODEL_ANTIGRAVITY_DOWNLOAD_FAILED,
+            Self::SignOutModel(_) => copy::MODEL_ANTIGRAVITY_SIGN_OUT_FAILED,
+            Self::SubmitModelCode { .. } => copy::MODEL_ANTIGRAVITY_CODE_FAILED,
+            Self::PairCompanion => copy::COMPANION_PAIRING_FAILED,
+            Self::FetchGuestLayer(name) if name == guest_layers::BASE_LAYER_NAME => {
+                copy::GUEST_IMAGE_FETCH_FAILED
+            }
+            Self::FetchGuestLayer(_) => copy::GUEST_LAYER_FETCH_FAILED,
+            Self::AddModel { .. } | Self::ReplaceModelKey { .. } | Self::TestModelKey(_)
+                if matches!(error, Error::ModelKeyRefused { .. }) =>
+            {
+                copy::MODEL_KEY_TEST_FAILED
+            }
+            _ if matches!(error, Error::ModelKeyRemovalFailed) => copy::MODEL_KEY_KEPT,
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }
@@ -275,6 +287,7 @@ pub struct ManagedRow {
     pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
+    pub code: Option<Arc<Vec<Vec<bool>>>>,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -306,6 +319,7 @@ pub(super) fn row(
         failure: None,
         badge: None,
         hint: None,
+        code: None,
     }
 }
 
@@ -413,27 +427,30 @@ pub struct ModelLogin {
     pub tool: AccountToolKind,
     pub connecting: bool,
     pub terminal_fallback: bool,
+    pub sign_in_url: Option<String>,
 }
 
 struct Tile {
     id: &'static str,
     tool: AccountToolKind,
     description: &'static str,
-    install: &'static str,
 }
 
-const TILES: [Tile; 2] = [
+const TILES: [Tile; 3] = [
     Tile {
         id: element_ids::MODEL_TILE_CLAUDE_ID,
         tool: AccountToolKind::ClaudeCode,
         description: copy::MODEL_CLAUDE_DESCRIPTION,
-        install: copy::MODEL_CLAUDE_INSTALL,
     },
     Tile {
         id: element_ids::MODEL_TILE_CODEX_ID,
         tool: AccountToolKind::Codex,
         description: copy::MODEL_CODEX_DESCRIPTION,
-        install: copy::MODEL_CODEX_INSTALL,
+    },
+    Tile {
+        id: element_ids::MODEL_TILE_ANTIGRAVITY_ID,
+        tool: AccountToolKind::Antigravity,
+        description: copy::MODEL_ANTIGRAVITY_DESCRIPTION,
     },
 ];
 
@@ -441,6 +458,53 @@ fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> boo
     match tool {
         AccountToolKind::ClaudeCode => snapshot.claude_available,
         AccountToolKind::Codex => snapshot.codex_available,
+        AccountToolKind::Antigravity => snapshot.antigravity == AntigravityAvailability::Ready,
+    }
+}
+
+fn terms_action() -> ManagedAction {
+    action(
+        copy::MODEL_ANTIGRAVITY_TERMS,
+        ManagedCommand::OpenLink(ANTIGRAVITY_TERMS_URL.to_owned()),
+    )
+}
+
+fn missing_tool(
+    tool: AccountToolKind,
+    antigravity: AntigravityAvailability,
+) -> (String, Vec<ManagedAction>) {
+    let install = match tool {
+        AccountToolKind::ClaudeCode => copy::MODEL_CLAUDE_INSTALL,
+        AccountToolKind::Codex => copy::MODEL_CODEX_INSTALL,
+        AccountToolKind::Antigravity => {
+            return if antigravity == AntigravityAvailability::GuestImageOutdated {
+                (copy::MODEL_ANTIGRAVITY_IMAGE_OUTDATED.to_owned(), Vec::new())
+            } else {
+                (
+                    copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED.to_owned(),
+                    vec![
+                        action(
+                            copy::MODEL_ANTIGRAVITY_DOWNLOAD,
+                            ManagedCommand::DownloadAntigravity,
+                        ),
+                        terms_action(),
+                    ],
+                )
+            };
+        }
+    };
+    (
+        copy::model_cli_missing(copy::tool_name(tool)),
+        vec![action(copy::MODEL_ACTION_COPY_INSTALL, ManagedCommand::CopyText(install.to_owned()))],
+    )
+}
+
+fn login_state(login: &ModelLogin) -> &'static str {
+    match (login.tool, &login.sign_in_url) {
+        (AccountToolKind::Antigravity, None) => copy::MODEL_ANTIGRAVITY_STARTING,
+        (AccountToolKind::Antigravity, Some(_)) => copy::MODEL_ANTIGRAVITY_WAITING,
+        _ if login.terminal_fallback => copy::MODEL_TERMINAL_WAITING,
+        _ => copy::MODEL_WAITING,
     }
 }
 
@@ -462,6 +526,13 @@ fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<Ma
     {
         actions.extend(copy_login_action(account));
     }
+    if let Some(url) = &login.sign_in_url {
+        actions.push(action(copy::MODEL_ANTIGRAVITY_OPEN, ManagedCommand::OpenLink(url.clone())));
+        actions.push(action(
+            copy::MODEL_ANTIGRAVITY_ENTER_CODE,
+            ManagedCommand::BeginModelCode(login.account_id.clone()),
+        ));
+    }
     actions.push(action(
         copy::MODEL_ACTION_CANCEL,
         ManagedCommand::CancelModelLogin(login.account_id.clone()),
@@ -472,28 +543,20 @@ fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<Ma
 fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile) -> ManagedRow {
     let name = copy::tool_name(tile.tool);
     let connecting = logins.iter().find(|login| login.connecting);
+    let antigravity = tile.tool == AccountToolKind::Antigravity;
+    let found =
+        if antigravity { copy::MODEL_ANTIGRAVITY_READY } else { copy::MODEL_CLI_FOUND }.to_owned();
     let (state, actions) = match (cli_available(snapshot, tile.tool), connecting) {
-        (false, _) => (
-            copy::model_cli_missing(name),
-            vec![action(
-                copy::MODEL_ACTION_COPY_INSTALL,
-                ManagedCommand::CopyText(tile.install.to_owned()),
-            )],
-        ),
-        (true, Some(login)) if login.tool == tile.tool => (
-            if login.terminal_fallback {
-                copy::MODEL_TERMINAL_WAITING
-            } else {
-                copy::MODEL_WAITING
-            }
-            .to_owned(),
-            login_actions(snapshot, login),
-        ),
-        (true, Some(_)) => (copy::MODEL_CLI_FOUND.to_owned(), Vec::new()),
-        (true, None) => (
-            copy::MODEL_CLI_FOUND.to_owned(),
-            vec![action(copy::MODEL_ACTION_CONNECT, ManagedCommand::ConnectModel(tile.tool))],
-        ),
+        (false, _) => missing_tool(tile.tool, snapshot.antigravity),
+        (true, Some(login)) if login.tool == tile.tool => {
+            (login_state(login).to_owned(), login_actions(snapshot, login))
+        }
+        (true, Some(_)) => (found, Vec::new()),
+        (true, None) => {
+            let connect =
+                action(copy::MODEL_ACTION_CONNECT, ManagedCommand::ConnectModel(tile.tool));
+            (found, std::iter::once(connect).chain(antigravity.then(terms_action)).collect())
+        }
     };
     let detail = [tile.description, state.as_str()].join(copy::MODEL_SEPARATOR);
     row(tile.id, name, detail, actions)
@@ -539,9 +602,10 @@ fn model_status(
         (
             ModelProviderAvailability::SignedOut
             | ModelProviderAvailability::Unavailable
-            | ModelProviderAvailability::Unreachable,
+            | ModelProviderAvailability::Unreachable
+            | ModelProviderAvailability::ExperimentalOff,
             _,
-        ) => return Ok(availability_label(account.availability).to_owned()),
+        ) => return Ok(availability_label(account).to_owned()),
         _ => {}
     }
     if let Some(cooling) = &account.cooling {
@@ -553,11 +617,15 @@ fn model_status(
     if account.running > 0 {
         return Ok(copy::model_count(account.running, copy::MODEL_RUNNING));
     }
-    Ok(availability_label(account.availability).to_owned())
+    Ok(availability_label(account).to_owned())
 }
 
-fn lane_label(lane: ModelProviderLane) -> &'static str {
-    match lane {
+fn lane_label(account: &ModelProviderAccount) -> &str {
+    match account.lane {
+        ModelProviderLane::Service => match account.service_url.as_deref() {
+            Some(url) if url != OPENROUTER_SERVICE_URL => url,
+            _ => copy::MODEL_LANE_OPENROUTER,
+        },
         ModelProviderLane::Subscription => copy::MODEL_LANE_SUBSCRIPTION,
         ModelProviderLane::ApiKey => copy::MODEL_LANE_API_KEY,
         ModelProviderLane::Local => copy::MODEL_LANE_LOCAL,
@@ -576,6 +644,7 @@ fn account_actions(
     let revision = snapshot.revision.clone();
     let id = account.id.clone();
     let subscription = matches!(account.lane, ModelProviderLane::Subscription);
+    let personal = account.tool == AccountToolKind::Antigravity;
     let toggle_label = if account.enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE };
     let mut actions = vec![action(
         toggle_label,
@@ -595,12 +664,57 @@ fn account_actions(
                 unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
             }
         };
-        if matches!(account.availability, ModelProviderAvailability::SignedOut) {
-            actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+        if account.enabled || !personal {
+            if matches!(account.availability, ModelProviderAvailability::SignedOut) {
+                actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+            }
+            actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
         }
-        actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
+        if personal && matches!(account.availability, ModelProviderAvailability::SignedIn) {
+            actions.push(action(
+                copy::MODEL_ANTIGRAVITY_SIGN_OUT,
+                ManagedCommand::SignOutModel(id.clone()),
+            ));
+            actions.push(action(
+                copy::MODEL_ANTIGRAVITY_REMOVE_ACCESS,
+                ManagedCommand::OpenLink(ANTIGRAVITY_ACCESS_URL.to_owned()),
+            ));
+        }
     }
     actions.extend(copy_login_action(account));
+    if account.paid_by_key()
+        && !matches!(account.availability, ModelProviderAvailability::ExperimentalOff)
+    {
+        actions.extend([
+            action(copy::MODEL_ACTION_TEST_KEY, ManagedCommand::TestModelKey(id.clone())),
+            action(
+                copy::MODEL_ACTION_REPLACE_KEY,
+                ManagedCommand::BeginReplaceModelKey(id.clone()),
+            ),
+            action(
+                if account.automatic_use {
+                    copy::MODEL_ACTION_ONLY_CHOSEN
+                } else {
+                    copy::MODEL_ACTION_AUTOMATIC
+                },
+                ManagedCommand::SetModelAutomatic {
+                    account: id.clone(),
+                    automatic_use: !account.automatic_use,
+                    revision: revision.clone(),
+                },
+            ),
+        ]);
+        actions.extend(account.run_limit.map(|limit| {
+            action(
+                copy::MODEL_ACTION_LIMIT,
+                ManagedCommand::BeginModelLimit {
+                    account: id.clone(),
+                    limit,
+                    revision: revision.clone(),
+                },
+            )
+        }));
+    }
     actions.push(action(
         copy::MODEL_ACTION_RENAME,
         ManagedCommand::BeginRenameModel {
@@ -622,8 +736,12 @@ fn account_actions(
         )
     };
     actions.extend(reduced.map(|cap| concurrency(copy::MODEL_ACTION_FEWER_RUNS, cap)));
-    actions
-        .push(concurrency(copy::MODEL_ACTION_MORE_RUNS, account.concurrency_cap.saturating_add(1)));
+    if !personal {
+        actions.push(concurrency(
+            copy::MODEL_ACTION_MORE_RUNS,
+            account.concurrency_cap.saturating_add(1),
+        ));
+    }
     let order: Vec<String> = snapshot.accounts.iter().map(|other| other.id.clone()).collect();
     let moved = |from: usize, to: usize| {
         let mut order = order.clone();
@@ -666,11 +784,21 @@ fn account_row(
 ) -> Result<ManagedRow> {
     let login = logins.iter().find(|login| login.account_id == account.id);
     let mut fields = vec![
-        lane_label(account.lane).to_owned(),
+        lane_label(account).to_owned(),
         copy::tool_name(account.tool).to_owned(),
         model_status(snapshot, account, login.is_some())?,
         copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
+    fields.extend(account.model.clone());
+    fields.extend(account.run_limit.map(copy::model_run_limit));
+    if account.paid_by_key() {
+        fields.push(
+            if account.automatic_use { copy::MODEL_AUTOMATIC } else { copy::MODEL_ONLY_CHOSEN }
+                .to_owned(),
+        );
+    }
+    fields.extend(account.key_check.map(|check| check.to_string()));
+    fields.extend(account.key_refusal.map(|refusal| refusal.to_string()));
     let mut failure = None;
     match &account.login_email {
         LoginEmail::Known(email) => fields.push(email.clone()),
@@ -710,8 +838,10 @@ pub fn model_provider_rows(
     Ok(tiles.chain(capacity_rows(snapshot)).chain(accounts).collect())
 }
 
-fn availability_label(availability: ModelProviderAvailability) -> &'static str {
-    match availability {
+fn availability_label(account: &ModelProviderAccount) -> &'static str {
+    match account.availability {
+        ModelProviderAvailability::SignedOut if account.paid_by_key() => copy::MODEL_KEY_NOT_STORED,
+        ModelProviderAvailability::ExperimentalOff => copy::MODEL_EXPERIMENTAL_OFF,
         ModelProviderAvailability::Ready => copy::MODEL_READY,
         ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
         ModelProviderAvailability::SignedOut => copy::MODEL_SIGNED_OUT,
@@ -761,8 +891,8 @@ pub fn about_rows(
     let mut rows: Vec<ManagedRow> = [
         (copy::ABOUT_NAME, name.to_owned()),
         (copy::ABOUT_VERSION, version.to_owned()),
-        (copy::ABOUT_DATA_DIRECTORY, data_dir.display().to_string()),
-        (copy::ABOUT_SETTINGS_FILE, settings_file.display().to_string()),
+        (copy::ABOUT_DATA_DIRECTORY, copy::home_relative(data_dir)),
+        (copy::ABOUT_SETTINGS_FILE, copy::home_relative(settings_file)),
         (copy::ABOUT_SCHEMA, identity.schema_version.to_string()),
         (copy::STORAGE_FILE, identity.file_name.clone()),
         (copy::STORAGE_GRAPH_ROWS, identity.commit_graph_cache_rows.to_string()),
@@ -818,11 +948,12 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
 pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
     let mut rows = copy::GUEST_LAYER_LABELS
         .iter()
-        .map(|(name, label)| {
-            let layer = layers.iter().find(|layer| layer.name == *name).ok_or_else(|| {
-                Error::Validation { reason: copy::labelled(copy::GUEST_LAYER_MISSING, name) }
-            })?;
-            Ok(guest_layer_row(label, layer))
+        .filter_map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
+            Some(layer) => Some(Ok(guest_layer_row(label, layer))),
+            None if *name == guest_layers::ANTIGRAVITY_LAYER_NAME => None,
+            None => Some(Err(Error::Validation {
+                reason: copy::labelled(copy::GUEST_LAYER_MISSING, name),
+            })),
         })
         .collect::<Result<Vec<_>>>()?;
     rows.push(row(

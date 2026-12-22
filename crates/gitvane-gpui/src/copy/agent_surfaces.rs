@@ -24,6 +24,7 @@ pub const AGENT_METRICS_SUCCESS: &str = "Success";
 pub const AGENT_METRICS_TOKENS: &str = "Tokens";
 pub const AGENT_METRICS_COST: &str = "Cost";
 pub const AGENT_METRICS_KINDS: &str = "By agent kind";
+pub const AGENT_METRICS_AGENTS: &str = "By agent and provider";
 pub const AGENT_METRICS_THROUGHPUT: &str = "Runs started per day";
 pub const AGENT_METRICS_ISOLATION: &str = "Isolation";
 pub const AGENT_METRICS_UNAVAILABLE: &str = "Run statistics are unavailable";
@@ -31,6 +32,9 @@ pub const AGENT_METRICS_UNAVAILABLE_DETAIL: &str = "The repository could not be 
 pub const AGENT_METRICS_NO_RUNS: &str = "No runs started yet";
 pub const AGENT_METRICS_NO_KINDS: &str = "No agent runs recorded";
 pub const AGENT_METRICS_COLUMN_KIND: &str = "Kind";
+pub const AGENT_METRICS_COLUMN_AGENT: &str = "Agent";
+pub const AGENT_METRICS_COLUMN_MERGED: &str = "Merged";
+pub const AGENT_METRICS_COLUMN_EDITED: &str = "Edited later";
 pub const AGENT_METRICS_COLUMN_DURATION: &str = "Avg time";
 pub const AGENT_METRICS_DAY_FORMAT: &str = "%b %d";
 pub const AGENT_METRICS_OUT_OF_RANGE: &str = "Out of range";
@@ -40,6 +44,29 @@ pub const AGENT_METRICS_LIFECYCLE: &str = "Lifecycle";
 pub const AGENT_METRICS_STEPS_SUCCEEDED: &str = "Succeeded steps";
 pub const AGENT_METRICS_ARTIFACT_BYTES: &str = "Artifact bytes";
 pub const AGENT_METRICS_SPAN: &str = "Recorded span";
+
+pub const AGENT_MODEL_POOL_FAILED: &str = "Model accounts of the run could not be loaded";
+pub const AGENT_MODEL_POOL_GROUP: &str = "Agent model accounts";
+pub const AGENT_MODEL_POOL_USED: &str = "Model account";
+pub const AGENT_MODEL_POOL_LIMITED: &str = "stopped by a limit";
+pub const AGENT_MODEL_POOL_WINDOW: &str = "Account, last hour";
+pub const AGENT_MODEL_POOL_CAPACITY: &str = "Model slots";
+
+pub fn agent_model_pool_window(account: &str, runs: u32, limits: u32) -> String {
+    format!("{account}, {runs} runs, {limits} limits hit")
+}
+
+pub fn agent_model_pool_capacity(free: u32, cooling: u32) -> String {
+    format!("{free} free, {cooling} cooling down")
+}
+
+pub fn agent_metrics_agent(agent: &str, provider: &str) -> String {
+    format!("{agent}, {provider}")
+}
+
+pub fn agent_metrics_part(part: u64, whole: u64) -> String {
+    format!("{part} of {whole}")
+}
 
 pub fn agent_metrics_window_range(days: usize) -> String {
     format!("Last {days} days")

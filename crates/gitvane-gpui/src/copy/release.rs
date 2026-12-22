@@ -18,9 +18,7 @@ pub const RELEASE_UNAVAILABLE: &str =
 pub const RELEASE_COPIED: &str = "Release notes copied to the clipboard.";
 pub const RELEASE_EXPORTED: &str = "Release notes exported.";
 pub const RELEASE_EXPORT_FAILED: &str = "Could not export release notes";
-pub const RELEASE_OPEN_KEY_FAILED: &str = "Could not open the ticket";
 pub const JOB_EXPORTING_RELEASE: &str = "Exporting release notes";
-pub const JOB_OPENING_TICKET: &str = "Opening ticket";
 pub const JOB_BUILDING_RELEASE: &str = "Building release notes";
 pub const RELEASE_FAILED: &str = "Could not build release notes";
 

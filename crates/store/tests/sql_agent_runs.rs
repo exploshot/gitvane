@@ -526,10 +526,12 @@ fn retention_policy_prunes_terminal_runs_in_bounded_batches() {
     let artifact_path = directory.path().join("agent-artifacts").join(&expired_artifact.id);
     assert!(artifact_path.is_file());
     let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
+    let clock = runtime.block_on(store.agent_run_event_clock()).expect("clock");
     let first = runtime
         .block_on(store.sweep_agent_retention(directory.path(), policy, 40, HISTORY_BATCH_LIMIT))
         .expect("retention sweep");
     assert_eq!(first.removed_runs, HISTORY_BATCH_LIMIT);
+    assert!(runtime.block_on(store.agent_run_event_clock()).expect("clock") > clock);
     assert!(!artifact_path.exists());
     let page = runtime
         .block_on(store.list_agent_runs(REPOSITORY.to_owned(), None, HISTORY_PAGE_LIMIT))

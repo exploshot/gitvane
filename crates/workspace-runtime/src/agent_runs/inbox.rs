@@ -69,6 +69,7 @@ pub(super) async fn mcp_host_resolution(
         RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
             GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
                 | GuestExit::SubscriptionRefreshFailed
+                | GuestExit::ModelKeyRefused { .. }
         ))
     ) {
         return Ok(Some(DoorbellOutcome::RunEnded));
@@ -327,7 +328,7 @@ pub(super) async fn relay_bind_deadline_outcome(
         && matches!(
             handle.inspect_micro_vm().await?,
             RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                GuestExit::SubscriptionRefreshFailed
+                GuestExit::SubscriptionRefreshFailed | GuestExit::ModelKeyRefused { .. }
             ))
         )
     {
@@ -353,6 +354,7 @@ pub(super) async fn terminal_doorbell_outcome(
         RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
             GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
                 | GuestExit::SubscriptionRefreshFailed
+                | GuestExit::ModelKeyRefused { .. }
         ))
     ) {
         return Ok(DoorbellOutcome::RunEnded);

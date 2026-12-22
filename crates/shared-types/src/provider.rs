@@ -1,9 +1,16 @@
 use std::fmt;
 
+use zeroize::Zeroizing;
+
 const GITHUB_LABEL: &str = "github";
 const GITLAB_LABEL: &str = "gitlab";
-const GITHUB_CHANGE_REQUEST_PATH: &[&str] = &["pull"];
-const GITLAB_CHANGE_REQUEST_PATH: &[&str] = &["-", "merge_requests"];
+const FORGEJO_LABEL: &str = "forgejo";
+const GITHUB_PULL_REQUEST_SEGMENT: &str = "pull";
+const GITLAB_MERGE_REQUEST_SEGMENT: &str = "merge_requests";
+const FORGEJO_PULL_REQUEST_SEGMENT: &str = "pulls";
+const GITHUB_CHANGE_REQUEST_PATH: &[&str] = &[GITHUB_PULL_REQUEST_SEGMENT];
+const GITLAB_CHANGE_REQUEST_PATH: &[&str] = &["-", GITLAB_MERGE_REQUEST_SEGMENT];
+const FORGEJO_CHANGE_REQUEST_PATH: &[&str] = &[FORGEJO_PULL_REQUEST_SEGMENT];
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -12,6 +19,7 @@ const GITLAB_CHANGE_REQUEST_PATH: &[&str] = &["-", "merge_requests"];
 pub enum ProviderKind {
     GitHub,
     GitLab,
+    Forgejo,
 }
 
 impl ProviderKind {
@@ -19,6 +27,15 @@ impl ProviderKind {
         match self {
             Self::GitHub => GITHUB_LABEL,
             Self::GitLab => GITLAB_LABEL,
+            Self::Forgejo => FORGEJO_LABEL,
+        }
+    }
+
+    pub fn pull_request_segment(self) -> &'static str {
+        match self {
+            Self::GitHub => GITHUB_PULL_REQUEST_SEGMENT,
+            Self::GitLab => GITLAB_MERGE_REQUEST_SEGMENT,
+            Self::Forgejo => FORGEJO_PULL_REQUEST_SEGMENT,
         }
     }
 
@@ -26,6 +43,7 @@ impl ProviderKind {
         match self {
             Self::GitHub => GITHUB_CHANGE_REQUEST_PATH,
             Self::GitLab => GITLAB_CHANGE_REQUEST_PATH,
+            Self::Forgejo => FORGEJO_CHANGE_REQUEST_PATH,
         }
     }
 }
@@ -53,6 +71,12 @@ pub enum ProviderTokenKind {
     OAuth,
 }
 
+fn secret<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Zeroizing<String>, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(Zeroizing::new)
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConnectRequest {
@@ -60,7 +84,8 @@ pub struct ProviderConnectRequest {
     pub deployment: ProviderDeployment,
     pub api_origin: String,
     pub web_origin: String,
-    pub token: String,
+    #[serde(deserialize_with = "secret")]
+    pub token: Zeroizing<String>,
     pub token_kind: ProviderTokenKind,
     pub proxy: Option<String>,
     pub trusted_root_pem: Option<String>,
@@ -275,7 +300,7 @@ const GITHUB_TRANSITIONS: [ProviderIssueTransition; 3] = [
     ProviderIssueTransition::Close,
     ProviderIssueTransition::CloseNotPlanned,
 ];
-const GITLAB_TRANSITIONS: [ProviderIssueTransition; 2] =
+const OPEN_CLOSE_TRANSITIONS: [ProviderIssueTransition; 2] =
     [ProviderIssueTransition::Reopen, ProviderIssueTransition::Close];
 
 impl ProviderIssueTransition {
@@ -290,7 +315,7 @@ impl ProviderIssueTransition {
     pub fn offered(kind: ProviderKind) -> &'static [Self] {
         match kind {
             ProviderKind::GitHub => &GITHUB_TRANSITIONS,
-            ProviderKind::GitLab => &GITLAB_TRANSITIONS,
+            ProviderKind::GitLab | ProviderKind::Forgejo => &OPEN_CLOSE_TRANSITIONS,
         }
     }
 
@@ -325,7 +350,7 @@ pub struct ProviderChangeRequest {
     pub state: ProviderRequestState,
     pub draft: bool,
     pub author: String,
-    pub source_branch: String,
+    pub source_branch: Option<String>,
     pub target_branch: String,
     pub head_oid: String,
     pub base_oid: Option<String>,
@@ -893,7 +918,8 @@ pub enum ProviderMergeMode {
 
 pub const REVIEWER_CANDIDATE_LIMIT: u32 = 20;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderReviewerCandidate {
     pub login: String,
     pub name: Option<String>,

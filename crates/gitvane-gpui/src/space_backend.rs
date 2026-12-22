@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::space_service::{JoinOffer, RecoveryOffer, SpaceService};
 use shared_errors::{Error, RelaySpaceError, Result};
+use shared_types::SpaceDevice;
 use shared_types::gitvane_account::GitVaneConnectionState;
 use store::SqlStore;
 use team_docs::{AdmissionCode, DeviceId, KeyVault, RecoveryKey, SpaceId, Zeroizing};
@@ -20,6 +22,7 @@ use crate::runtime::{RuntimeFuture, run_on};
 pub struct SpaceBackend {
     handle: Handle,
     service: Arc<SpaceService>,
+    pub(crate) relay: Arc<GitVaneAccountRelay>,
     pub account: Arc<GitVaneAccountService>,
     pub live: Arc<LiveSpaces>,
 }
@@ -42,6 +45,7 @@ pub(crate) struct Next {
     pub(crate) code_failure: Option<(SpaceId, &'static str, String)>,
     pub(crate) left: Option<SpaceId>,
     pub(crate) link: Option<String>,
+    pub(crate) done: Option<(SpaceId, String)>,
 }
 
 impl Next {
@@ -138,6 +142,14 @@ pub(crate) async fn advance(
             service.delete(space).await?;
             Next { left: Some(space), ..Next::default() }
         }
+        (SpaceStep::TakeVersion { space, document, .. }, _) => {
+            let taken = service.take_space_version(space, document).await?;
+            Next { done: Some((space, copy::space_version_taken(&taken))), ..Next::default() }
+        }
+        (SpaceStep::DropTrust { space, device, .. }, _) => {
+            service.drop_removed_trust(space, device).await?;
+            Next::default()
+        }
         (SpaceStep::Link { path, spaces, moves_from, clones }, _) => {
             let space = *chosen(&spaces, choice)?;
             let linking = service.link(space, path.clone(), !clones.is_empty(), moves_from);
@@ -177,6 +189,16 @@ pub(crate) async fn advance(
     })
 }
 
+fn shown_devices(devices: Vec<SpaceDevice>) -> Result<Vec<(DeviceId, SpaceDevice)>> {
+    devices
+        .into_iter()
+        .map(|mut entry| {
+            entry.label = escape_control(&entry.label);
+            Ok((DeviceId::from_hex(&entry.device_id)?, entry))
+        })
+        .collect()
+}
+
 impl SpaceBackend {
     pub fn new(
         handle: Handle,
@@ -187,6 +209,7 @@ impl SpaceBackend {
         Self {
             handle,
             service: Arc::new(SpaceService::new(Arc::clone(&relay), Arc::clone(&store))),
+            relay: Arc::clone(&relay),
             account: Arc::new(GitVaneAccountService::new(relay)),
             live: Arc::new(LiveSpaces::new(store, vault)),
         }
@@ -212,27 +235,51 @@ impl SpaceBackend {
             };
             for stored in service.list().await? {
                 let space = SpaceId::from_hex(&stored.space_id)?;
-                let mut devices = Vec::new();
-                match service.members(space).await {
-                    Ok(status) => {
-                        for mut entry in status.devices {
-                            entry.label = escape_control(&entry.label);
-                            devices.push((DeviceId::from_hex(&entry.device_id)?, entry));
-                        }
+                let devices = match service.members(space).await {
+                    Ok(status) => shown_devices(status.devices)?,
+                    Err(error) => {
+                        overview.failures.push(error);
+                        Vec::new()
                     }
-                    Err(error) => overview.failures.push(error),
-                }
+                };
+                let removed_trusted = match service.removed_trusted(space).await {
+                    Ok(removed) => shown_devices(removed)?,
+                    Err(error) => {
+                        overview.failures.push(error);
+                        Vec::new()
+                    }
+                };
+                let conflicts = match service.conflicts(space).await {
+                    Ok(conflicts) => conflicts,
+                    Err(error) => {
+                        overview.failures.push(error);
+                        Vec::new()
+                    }
+                };
                 overview.spaces.push(SpaceRow {
                     space,
                     admin: stored.role.is_admin(),
                     linked_repositories: stored.linked_repositories,
                     devices,
+                    accounts: BTreeMap::new(),
+                    conflicts,
+                    removed_trusted,
                 });
             }
             if overview.account == GitVaneConnectionState::Connected {
                 overview.device = Some(service.device().await?);
                 match service.account_spaces().await {
                     Ok(listed) => {
+                        let at_relay = overview
+                            .spaces
+                            .iter_mut()
+                            .filter(|row| listed.iter().any(|space| space.id == row.space));
+                        for row in at_relay {
+                            match service.account_names(row.space).await {
+                                Ok(accounts) => row.accounts = accounts,
+                                Err(error) => overview.failures.push(error),
+                            }
+                        }
                         let unknown = |space: &SpaceId| {
                             overview.spaces.iter().all(|stored| stored.space != *space)
                         };

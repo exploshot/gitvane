@@ -7,9 +7,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FLOW_REDO_ID, FLOW_TAB_DESIGNER_ID, FLOW_TAB_RUNS_ID, FLOW_TAB_SIMULATE_ID, FLOW_UNDO_ID,
-    FLOW_WORKSPACE_EMPTY_SELECTOR, FLOW_WORKSPACE_SELECTOR, FLOW_YAML_APPLY_ID, FLOW_YAML_ID,
-    FLOW_YAML_TOGGLE_ID, KEY_C, KEY_D, KEY_V, KEY_Z,
+    FLOW_AUTO_LAYOUT_ID, FLOW_REDO_ID, FLOW_TAB_DESIGNER_ID, FLOW_TAB_RUNS_ID,
+    FLOW_TAB_SIMULATE_ID, FLOW_UNDO_ID, FLOW_WORKSPACE_EMPTY_SELECTOR, FLOW_WORKSPACE_SELECTOR,
+    FLOW_YAML_APPLY_ID, FLOW_YAML_ID, FLOW_YAML_TOGGLE_ID, KEY_C, KEY_D, KEY_V, KEY_Z,
 };
 use crate::model::{CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowTab};
 use crate::molecules::{
@@ -80,6 +80,13 @@ fn history_tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>
             copy::FLOW_REDO,
             model.can_redo(),
             FlowAction::Redo,
+        ))
+        .child(history(
+            FLOW_AUTO_LAYOUT_ID,
+            IconName::ListTree,
+            copy::FLOW_AUTO_LAYOUT,
+            true,
+            FlowAction::AutoLayout,
         ))
 }
 

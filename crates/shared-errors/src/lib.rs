@@ -27,11 +27,15 @@ pub use insight_unavailability::InsightUnavailability;
 pub use local_review::LocalReviewRefusal;
 pub use multiplan::MultiplanRejection;
 pub use settings_edit::SettingsEditRejection;
+mod companion;
+pub use companion::CompanionRejection;
 mod team_document;
 pub use team_document::TeamDocumentRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
+mod model_key;
+pub use model_key::ModelKeyRefusal;
 mod rate_limit_kind;
 pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
@@ -48,10 +52,10 @@ pub use agent_tooling::{
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure, HostFailureCause,
-    HostFailureSource, HostFileType, HostMetadata, HostOperation, HostPredicate,
-    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue,
-    VzErrorDomain, VzOperation,
+    AntigravityDownloadFailure, GuestBootEvent, GuestBootStage, GuestFetchFailure,
+    GuestImageProbeFailure, HostFailureCause, HostFailureSource, HostFileType, HostMetadata,
+    HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
+    MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
@@ -99,9 +103,13 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
-    #[error("libgit2 cannot execute external filters")]
+    #[error(
+        "this operation cannot execute external filters; abort it if it started and run it with git in a terminal"
+    )]
     Libgit2Checkout,
-    #[error("isolated worktrees cannot execute external filters")]
+    #[error(
+        "isolated worktrees cannot execute external filters; do this work in your own checkout"
+    )]
     IsolatedWorktree,
 }
 
@@ -320,6 +328,8 @@ pub enum Error {
     OAuthCallbackUnmatched,
     #[error("validation rejected input: {PAGE_REPEATED_REASON}")]
     ProviderPageRepeated,
+    #[error("validation rejected input: {reason}")]
+    ProviderResponseOversized { reason: String },
     #[error("provider '{provider}' request failed: {PROVIDER_RECONNECT_REASON}")]
     ProviderReconnectRequired { provider: String },
     #[error("provider '{provider}' returned HTTP 404: the requested native stack does not exist")]
@@ -372,6 +382,20 @@ pub enum Error {
     ModelProviderLoginBrowserUnavailable,
     #[error("sign-in browser socket path exceeds the Unix socket path limit")]
     ModelProviderLoginSocketPathTooLong,
+    #[error(
+        "OpenAI API keys are experimental and switched off; start GitVane with EXPERIMENTAL_OPENAI_API_KEY_FEATURE=true to use them"
+    )]
+    OpenAiKeysDisabled,
+    #[error("an API key is one line of printable characters without spaces")]
+    ModelKeyInvalid,
+    #[error("no API key is stored for this account; replace the key")]
+    ModelKeyMissing,
+    #[error("{reason}")]
+    ModelKeyRefused { reason: ModelKeyRefusal },
+    #[error(
+        "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
+    )]
+    ModelKeyRemovalFailed,
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
     #[error("another GitVane process is renewing this model account sign-in; try again")]
@@ -394,6 +418,8 @@ pub enum Error {
     GitVaneInvalidEndpointKey,
     #[error("the GitVane endpoint proof is invalid")]
     GitVaneInvalidEndpointProof,
+    #[error("the GitVane relay refused the time of this computer; set its clock right")]
+    GitVaneClockWrong,
     #[error(
         "the GitVane endpoint key is already in use; revoke the old device on the web, then connect again"
     )]
@@ -462,10 +488,21 @@ pub enum Error {
     AgentRun { reason: AgentRunError },
     #[error("agent run host unavailable: {reason}")]
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
+    #[error("agent run host did not start; its log is {log:?}")]
+    AgentRunHostStart { log: std::path::PathBuf },
+    #[error(
+        "an agent run host of an older GitVane version (process {process}) still has runs; it ends \
+         after them and this version then takes over; 'gv agent stop-host' stops its runs now"
+    )]
+    AgentRunHostOutdated { process: i32, server_version: u16 },
+    #[error("agent run host process {process} is still stopping its runs")]
+    AgentRunHostStop { process: i32 },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
     #[error("multiplan refused: {reason}")]
     Multiplan { reason: MultiplanRejection },
+    #[error("companion request refused: {reason}")]
+    Companion { reason: CompanionRejection },
     #[error("team document refused: {reason}")]
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]
@@ -761,7 +798,9 @@ pub enum Error {
     #[error("store operation '{operation}' on table '{table}' is busy")]
     StoreBusy { operation: &'static str, table: String },
 
-    #[error("store write to keyspace '{keyspace}' expected version {expected}, found {found}")]
+    #[error(
+        "the same data was changed elsewhere at the same time, so nothing was saved; try again"
+    )]
     StoreWriteConflict { keyspace: &'static str, expected: u64, found: u64 },
 
     #[error("pull request snapshot head changed: expected {expected}, found {found}")]
@@ -1033,6 +1072,13 @@ pub enum Error {
         "provider account {connection_id} already has an OAuth credential; disconnect it before signing in again"
     )]
     ProviderAccountInUse { connection_id: String },
+
+    #[error(
+        "guest layer fetch failed: the guest image is missing or no connected GitHub account may \
+         read it (tried {accounts}); connect or reconnect an account with package access \
+         (read:packages) or ask the package owner for access, then retry"
+    )]
+    GuestImageAccessDenied { accounts: String },
 
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },

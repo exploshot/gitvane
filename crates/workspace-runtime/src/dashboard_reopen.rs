@@ -29,6 +29,13 @@ pub trait RemoteReopener: Send + Sync + 'static {
     ) -> DashboardFuture<'_, ReadResult> {
         Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
     }
+    fn index_progress(
+        &self,
+        _endpoint: String,
+        _seen: Option<u64>,
+    ) -> DashboardFuture<'_, Option<u64>> {
+        Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
+    }
     fn mutate(
         &self,
         _endpoint: String,
@@ -146,6 +153,14 @@ impl RemoteReopen {
         lane: JobLane,
     ) -> DashboardFuture<'_, ReadResult> {
         self.reopener.read(endpoint, operation, lane)
+    }
+
+    pub fn index_progress(
+        &self,
+        endpoint: String,
+        seen: Option<u64>,
+    ) -> DashboardFuture<'_, Option<u64>> {
+        self.reopener.index_progress(endpoint, seen)
     }
 
     pub fn mutate(

@@ -1,10 +1,15 @@
-use git2::{ErrorCode, Repository};
+use git2::{Config, ErrorCode, Repository};
 use shared_errors::Error;
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
+
+const LOCAL_CONFIG_FILE: &str = "config";
+const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 
 const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
     "GIT_DIR",
@@ -22,6 +27,7 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
 pub(crate) const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
 const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
@@ -50,6 +56,12 @@ const COMMAND_CONFIG_VARIABLES: [&str; 5] = [
 pub enum GitEnvironmentPolicy {
     ScrubInherited,
     HonourCaller,
+}
+
+pub(crate) fn worktree_git_command() -> Command {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.args(FSMONITOR_DISABLED_ARGS);
+    command
 }
 
 pub(crate) fn select_repository_location(
@@ -121,6 +133,44 @@ pub(crate) fn optional_config<T>(
         Ok(value) => Ok(Some(value)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(crate::repository::git_err(operation, error)),
+    }
+}
+
+pub(crate) fn readable_repo_config(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<Config, Error> {
+    ensure_config_readable(&repo.commondir().join(LOCAL_CONFIG_FILE))?;
+    ensure_discovered_config_readable(Config::find_global, operation)?;
+    ensure_discovered_config_readable(Config::find_xdg, operation)?;
+    ensure_discovered_config_readable(Config::find_system, operation)?;
+    ensure_config_readable(&repo.path().join(WORKTREE_CONFIG_FILE))?;
+    repo.config().map_err(|error| crate::repository::git_err(operation, error))
+}
+
+fn ensure_discovered_config_readable(
+    find: fn() -> Result<std::path::PathBuf, git2::Error>,
+    operation: &'static str,
+) -> Result<(), Error> {
+    match find() {
+        Ok(path) => ensure_config_readable(&path),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(crate::repository::git_err(operation, error)),
+    }
+}
+
+fn ensure_config_readable(path: &Path) -> Result<(), Error> {
+    match std::fs::File::open(path) {
+        Ok(_) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(())
+        }
+        Err(_) => Err(Error::GitConfigurationUnreadable { path: path.to_path_buf() }),
     }
 }
 
@@ -227,7 +277,7 @@ fn wait_until_cancelled(
     }
 }
 
-fn remove_repository_location(command: &mut Command) {
+pub fn remove_repository_location(command: &mut Command) {
     remove_variables(command, &REPOSITORY_LOCATION_VARIABLES);
 }
 

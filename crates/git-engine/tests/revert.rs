@@ -33,6 +33,7 @@ const HOOK_EDIT: &str = "edited by rejecting hook\n";
 const FIRST_MAINLINE: u32 = 1;
 const SINGLE_PARENT: usize = 1;
 const FIRST_PARENT: usize = 0;
+
 fn fixture(name: &str) -> BareRemoteFixture {
     let fixture = BareRemoteFixture::new(name);
     let mut config = fixture.local.config().unwrap();

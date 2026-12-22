@@ -156,11 +156,33 @@ impl RunServices {
             }
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
+                if cli == AgentCli::Antigravity
+                    && let Some(account) = input.account_pin()
+                    && request.input.account_pin().is_none()
+                {
+                    request.input = request.input.with_account_pin(account.clone());
+                }
             }
         } else {
+            let pinned = self.pinned_account(&request.input)?;
+            if request.input.selected_cli().is_none()
+                && let Some(account) = &pinned
+            {
+                request.input = request.input.with_selected_cli(cli_for_tool(account.tool));
+            }
             if let Some(selected) = request.input.selected_cli() {
-                let configured = self.cli_for_run(request.kind, None)?;
-                if selected != configured {
+                let configured = match &pinned {
+                    Some(account) => cli_for_tool(account.tool),
+                    None if selected == AgentCli::Antigravity => selected,
+                    None => self.cli_for_run(request.kind, None)?,
+                };
+                if selected != configured
+                    && self
+                        .store
+                        .get_flow_execution_for_run(request.run_id.to_hex())
+                        .await?
+                        .is_none()
+                {
                     return Err(Error::invalid_agent_run(InvalidRequestSite::SelectedCliMismatch));
                 }
             }
@@ -170,12 +192,18 @@ impl RunServices {
                 request.input = request.input.with_provider_model(self.model_for(cli)?);
             }
             request.input = request.input.with_selected_cli(cli);
+            request.input = self.chosen_antigravity_account(request.input)?;
         }
         if self.micro_vm_runner_attached() && request.input.provider_model().is_none() {
             let cli = self.cli_for_run(request.kind, Some(&request.input))?;
             request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
+        if request.required_isolation != IsolationClass::MicroVm
+            && self.pinned_account(&request.input)?.is_some_and(|account| account.paid_by_key())
+        {
+            return Err(run_error(AgentRunError::AccountCredentialUnavailable));
+        }
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.resolve_run_launch(cli)?;
         if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {
@@ -431,7 +459,7 @@ impl RunServices {
         };
         if let Some(session) = session {
             let resumed = async {
-                let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
+                let Some(command) = lane_launch.as_ref().map(LaneLaunch::command) else {
                     return Err(run_error(AgentRunError::SessionUnavailable {
                         run_id: run.run_id.to_hex(),
                     }));
@@ -447,18 +475,10 @@ impl RunServices {
                 let request = AgentLaunchRequest::new(
                     input,
                     vec![model.clone()],
-                    command
-                        .environment
-                        .iter()
-                        .filter(|(key, _)| key != ANTHROPIC_BASE_URL_KEY)
-                        .cloned()
-                        .collect(),
+                    command.request_environment(),
                 )?;
                 let tool = self.subscription_tool(run.run_id, account_lease.as_ref())?;
-                let driver: Box<dyn AgentCliDriver> = match tool {
-                    AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
-                    AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
-                };
+                let driver = agents::cli_driver_for(tool, &model);
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
                     |error| match error {
                         error @ Error::MicroVmRefused {
@@ -473,7 +493,9 @@ impl RunServices {
             }
             .await;
             match resumed {
-                Ok(command) => lane_launch = Some(LaneLaunch::Subscription(command)),
+                Ok(command) => {
+                    lane_launch = lane_launch.map(|launch| launch.with_command(command));
+                }
                 Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } }) => {
                     self.fail_queued(run.run_id, RunFailure::SessionUnavailable).await?;
                     return Ok(self.store.get_agent_run(run.run_id).await?.run);
@@ -574,7 +596,9 @@ impl RunServices {
             RunKind::Author => AgentRole::Author,
             RunKind::Reviewer => AgentRole::Reviewer,
             RunKind::Conflict => AgentRole::Conflict,
-            RunKind::LocalTask | RunKind::UserLayerBuild => return Ok(false),
+            RunKind::LocalTask | RunKind::UserLayerBuild | RunKind::AccountSignIn => {
+                return Ok(false);
+            }
         });
         Ok(!approvals.iter().any(|tool| template.tools().contains(tool)))
     }

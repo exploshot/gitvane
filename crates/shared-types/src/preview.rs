@@ -1,16 +1,15 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::microvm::valid_egress_host_pattern;
 use crate::repository_configuration::{
     ConfigurationScope, MAX_CONFIGURATION_LAYERS, McpSecretReference, ResolutionContext,
     branch_pattern_matches,
 };
 
 pub const PREVIEW_SCHEMA_VERSION: u16 = 1;
-pub const PREVIEW_ADAPTER_PROTOCOL_VERSION: u16 = 1;
-pub const MAX_PREVIEW_ADAPTER_MESSAGE_BYTES: usize = 8192;
+pub const MAX_PREVIEW_ADAPTER_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_PREVIEW_ADAPTER_INSTANCES: usize = 256;
-pub const MAX_PREVIEW_ADAPTER_ROUTES: usize = 64;
 pub const PREVIEW_OID_BYTES: usize = 40;
 pub const MAX_PREVIEW_ID_BYTES: usize = 256;
 pub const MAX_PREVIEW_PATH_BYTES: usize = 1024;
@@ -19,6 +18,12 @@ pub const MAX_PREVIEW_COMMAND_BYTES: usize = 4096;
 pub const MAX_PREVIEW_CONFIG_BYTES: usize = 64 * 1024;
 pub const MAX_PREVIEW_ARGUMENTS: usize = 64;
 pub const MAX_PREVIEW_REQUIREMENTS: usize = 32;
+pub const MAX_PREVIEW_EGRESS_HOSTS: usize = 16;
+pub const PREVIEW_TOOLCHAIN_REGISTRIES: [(&str, &[&str]); 3] = [
+    ("node", &["registry.npmjs.org", "registry.yarnpkg.com"]),
+    ("python", &["files.pythonhosted.org", "pypi.org"]),
+    ("rust", &["index.crates.io", "static.crates.io"]),
+];
 pub const MAX_PREVIEW_ROUTE_BYTES: usize = 512;
 pub const PREVIEW_DEFAULT_VCPUS: u8 = 2;
 pub const PREVIEW_DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
@@ -70,6 +75,7 @@ pub enum PreviewRejection {
     InvalidPort,
     InvalidRoute,
     InvalidRequirement,
+    InvalidEgressHost,
     Unauthorized,
     StaleRevision,
     InvalidTransition,
@@ -133,13 +139,6 @@ pub enum PreviewAdapterCapability {
     MultipleRoots,
 }
 
-pub const PREVIEW_ADAPTER_HOST_CAPABILITIES: [PreviewAdapterCapability; 4] = [
-    PreviewAdapterCapability::SourceMapping,
-    PreviewAdapterCapability::Focus,
-    PreviewAdapterCapability::Routes,
-    PreviewAdapterCapability::MultipleRoots,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PreviewAdapterBuildMode {
@@ -177,62 +176,6 @@ pub struct PreviewRenderedInstance {
 pub struct PreviewRouteCandidate {
     pub route: String,
     pub source: Option<PreviewSourceLocation>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum PreviewAdapterMessage {
-    Handshake {
-        #[serde(rename = "protocolVersion")]
-        protocol_version: u16,
-        #[serde(rename = "adapterName")]
-        adapter_name: String,
-        #[serde(rename = "adapterVersion")]
-        adapter_version: String,
-        #[serde(rename = "buildMode")]
-        build_mode: PreviewAdapterBuildMode,
-        capabilities: Vec<PreviewAdapterCapability>,
-    },
-    Mounted(PreviewRenderedInstance),
-    Unmounted {
-        #[serde(rename = "instanceId")]
-        instance_id: String,
-    },
-    Reused(PreviewRenderedInstance),
-    Routes {
-        candidates: Vec<PreviewRouteCandidate>,
-    },
-    Error,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum PreviewAdapterHostCommand {
-    Focus {
-        #[serde(rename = "instanceId")]
-        instance_id: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PreviewAdapterEnvelope {
-    pub session_id: String,
-    pub revision: String,
-    pub document_epoch: u64,
-    pub message: PreviewAdapterMessage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,7 +336,51 @@ pub struct PreviewCommand {
     pub args: Vec<String>,
 }
 
+fn command_word(word: &str) -> String {
+    let escaped = word.replace('\\', "\\\\").replace('"', "\\\"");
+    let quoted = |character: char| character.is_whitespace() || character == '\'';
+    if word.is_empty() || word.contains(quoted) { format!("\"{escaped}\"") } else { escaped }
+}
+
 impl PreviewCommand {
+    pub fn parse_line(line: &str) -> Result<Self, PreviewRejection> {
+        let mut words = Vec::new();
+        let mut word: Option<String> = None;
+        let mut quote: Option<char> = None;
+        let mut characters = line.chars();
+        while let Some(character) = characters.next() {
+            match (quote, character) {
+                (Some(open), character) if open == character => quote = None,
+                (None, '"' | '\'') => {
+                    quote = Some(character);
+                    word.get_or_insert_default();
+                }
+                (None | Some('"'), '\\') => {
+                    let escaped = characters.next().ok_or(PreviewRejection::InvalidCommand)?;
+                    word.get_or_insert_default().push(escaped);
+                }
+                (None, space) if space.is_whitespace() => words.extend(word.take()),
+                (_, character) => word.get_or_insert_default().push(character),
+            }
+        }
+        if quote.is_some() {
+            return Err(PreviewRejection::InvalidCommand);
+        }
+        let mut words = words.into_iter().chain(word);
+        let executable = words.next().ok_or(PreviewRejection::InvalidCommand)?;
+        let command = Self { executable, args: words.collect() };
+        command.validate()?;
+        Ok(command)
+    }
+
+    pub fn line(&self) -> String {
+        std::iter::once(&self.executable)
+            .chain(&self.args)
+            .map(|word| command_word(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     pub fn validate(&self) -> Result<(), PreviewRejection> {
         if self.executable.is_empty()
             || self.executable.len() > MAX_PREVIEW_COMMAND_BYTES
@@ -471,6 +458,16 @@ pub struct PreviewProposal {
     pub readiness: PreviewReadiness,
     pub capabilities: PreviewCapabilities,
     pub requirements: Vec<PreviewRequirement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub egress_hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewConfigurationEdit {
+    pub install: Option<PreviewCommand>,
+    pub start: Option<PreviewCommand>,
+    pub port: Option<u16>,
+    pub environment: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -516,6 +513,13 @@ pub fn resolve_preview_proposal(
     layers: &[PreviewProposalLayer],
     context: &ResolutionContext,
 ) -> Result<Option<PreviewProposal>, PreviewRejection> {
+    Ok(applicable_preview_layer(layers, context)?.map(|index| layers[index].proposal.clone()))
+}
+
+pub fn applicable_preview_layer(
+    layers: &[PreviewProposalLayer],
+    context: &ResolutionContext,
+) -> Result<Option<usize>, PreviewRejection> {
     if layers.len() > MAX_CONFIGURATION_LAYERS || context.validate().is_err() {
         return Err(PreviewRejection::InvalidRequirement);
     }
@@ -526,20 +530,17 @@ pub fn resolve_preview_proposal(
             return Err(PreviewRejection::InvalidRequirement);
         }
     }
-    let mut applicable: Vec<&PreviewProposalLayer> = layers
-        .iter()
-        .filter(|layer| match &layer.scope {
-            ConfigurationScope::Repository => true,
-            ConfigurationScope::BranchPattern { pattern } => context
-                .branch_name
-                .as_deref()
-                .is_some_and(|branch| branch_pattern_matches(pattern, branch)),
-            ConfigurationScope::Worktree { worktree_identity } => {
-                context.worktree_identity.as_deref() == Some(worktree_identity.as_str())
-            }
-        })
-        .collect();
-    applicable.sort_by_key(|layer| match &layer.scope {
+    let applicable = layers.iter().enumerate().filter(|(_, layer)| match &layer.scope {
+        ConfigurationScope::Repository => true,
+        ConfigurationScope::BranchPattern { pattern } => context
+            .branch_name
+            .as_deref()
+            .is_some_and(|branch| branch_pattern_matches(pattern, branch)),
+        ConfigurationScope::Worktree { worktree_identity } => {
+            context.worktree_identity.as_deref() == Some(worktree_identity.as_str())
+        }
+    });
+    let most_specific = applicable.max_by_key(|(_, layer)| match &layer.scope {
         ConfigurationScope::Repository => (SPECIFICITY_REPOSITORY, 0, String::new()),
         ConfigurationScope::BranchPattern { pattern } => (
             SPECIFICITY_BRANCH,
@@ -550,10 +551,22 @@ pub fn resolve_preview_proposal(
             (SPECIFICITY_WORKTREE, worktree_identity.len(), worktree_identity.clone())
         }
     });
-    Ok(applicable.last().map(|layer| layer.proposal.clone()))
+    Ok(most_specific.map(|(index, _)| index))
 }
 
 impl PreviewProposal {
+    pub fn unlisted_hosts(&self) -> Vec<String> {
+        self.egress_hosts
+            .iter()
+            .filter(|host| {
+                !PREVIEW_TOOLCHAIN_REGISTRIES
+                    .iter()
+                    .any(|(_, registries)| registries.contains(&host.as_str()))
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn digest(&self) -> Result<String, PreviewRejection> {
         self.validate()?;
         let bytes = serde_json::to_vec(self).map_err(|_| PreviewRejection::InvalidCommand)?;
@@ -586,6 +599,12 @@ impl PreviewProposal {
         self.install.validate()?;
         self.start.validate()?;
         self.readiness.validate()?;
+        if self.egress_hosts.len() > MAX_PREVIEW_EGRESS_HOSTS
+            || !self.egress_hosts.iter().all(|host| valid_egress_host_pattern(host))
+            || !self.egress_hosts.is_sorted_by(|left, right| left < right)
+        {
+            return Err(PreviewRejection::InvalidEgressHost);
+        }
         if self.requirements.len() > MAX_PREVIEW_REQUIREMENTS {
             return Err(PreviewRejection::InvalidRequirement);
         }
@@ -611,9 +630,21 @@ pub struct PreviewLocalAuthorization {
     pub proposal_sha256: String,
     pub secret_refs: Vec<McpSecretReference>,
     pub allowed_requirements: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewApproval {
+    Configuration,
+    Hosts,
 }
 
 impl PreviewLocalAuthorization {
+    pub fn allows_hosts(&self, proposal: &PreviewProposal) -> bool {
+        self.allowed_hosts == proposal.unlisted_hosts()
+    }
+
     pub fn validate(&self, proposal: &PreviewProposal) -> Result<(), PreviewRejection> {
         if self.proposal_sha256.len() != PREVIEW_SHA256_HEX_BYTES
             || !self
@@ -635,6 +666,7 @@ impl PreviewLocalAuthorization {
                 .iter()
                 .enumerate()
                 .any(|(index, reference)| self.secret_refs[..index].contains(reference))
+            || !self.allowed_hosts.is_empty() && !self.allows_hosts(proposal)
             || self.proposal_sha256 != proposal.digest()?
         {
             return Err(PreviewRejection::Unauthorized);
@@ -817,6 +849,18 @@ pub struct PreviewTeardownReport {
 }
 
 impl PreviewSettings {
+    pub fn pending_approval(&self) -> Option<PreviewApproval> {
+        match self
+            .local_authorization
+            .as_ref()
+            .filter(|authorization| authorization.proposal_sha256 == self.proposal_sha256)
+        {
+            None => Some(PreviewApproval::Configuration),
+            Some(authorization) if authorization.allows_hosts(&self.proposal) => None,
+            Some(_) => Some(PreviewApproval::Hosts),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), PreviewRejection> {
         self.identity.validate()?;
         self.proposal.validate()?;

@@ -35,6 +35,7 @@ pub fn hover_key(connection_id: &str, issue_id: &str) -> String {
 pub enum IssueOrigin {
     GitHub,
     GitLab,
+    Forgejo,
     YouTrack,
     Jira,
 }
@@ -53,17 +54,24 @@ impl From<ProviderKind> for IssueOrigin {
         match kind {
             ProviderKind::GitHub => Self::GitHub,
             ProviderKind::GitLab => Self::GitLab,
+            ProviderKind::Forgejo => Self::Forgejo,
         }
     }
 }
 
 impl IssueOrigin {
     fn provider(self) -> bool {
-        matches!(self, Self::GitHub | Self::GitLab)
+        matches!(self, Self::GitHub | Self::GitLab | Self::Forgejo)
     }
 
-    pub const CHOICES: [Option<Self>; 5] =
-        [None, Some(Self::GitHub), Some(Self::GitLab), Some(Self::YouTrack), Some(Self::Jira)];
+    pub const CHOICES: [Option<Self>; 6] = [
+        None,
+        Some(Self::GitHub),
+        Some(Self::GitLab),
+        Some(Self::Forgejo),
+        Some(Self::YouTrack),
+        Some(Self::Jira),
+    ];
 
     pub fn label(choice: Option<Self>) -> &'static str {
         match choice {
@@ -305,6 +313,10 @@ fn provider_transition_label(transition: ProviderIssueTransition) -> &'static st
     }
 }
 
+fn details_complete(issue: &TrackerIssuePreview) -> bool {
+    issue.details.as_ref().is_some_and(|details| details.linked_issues.is_some())
+}
+
 fn assignee(login: &str) -> TrackerAssignee {
     TrackerAssignee { login: login.to_owned(), name: None, avatar: None }
 }
@@ -473,6 +485,7 @@ pub fn source_name(source: IssueOrigin) -> &'static str {
     match source {
         IssueOrigin::GitHub => copy::ISSUES_SOURCE_GITHUB,
         IssueOrigin::GitLab => copy::ISSUES_SOURCE_GITLAB,
+        IssueOrigin::Forgejo => copy::ISSUES_SOURCE_FORGEJO,
         IssueOrigin::YouTrack => copy::ISSUES_SOURCE_YOUTRACK,
         IssueOrigin::Jira => copy::ISSUES_SOURCE_JIRA,
     }
@@ -680,7 +693,7 @@ impl IssuesModel {
         &mut self,
         index: usize,
     ) -> Option<(u64, ProviderRepository, u64)> {
-        if self.visible().get(index)?.details.is_some() {
+        if details_complete(self.visible().get(index)?) {
             return None;
         }
         let (repository, number) = self.provider_target(index)?;
@@ -693,6 +706,19 @@ impl IssuesModel {
         }
         if let Some(repository) = self.provider_repository() {
             self.include_provider_reference(repository, issue);
+        }
+    }
+
+    pub fn apply_provider_comment_page(&mut self, generation: u64, issue: &ProviderIssue) {
+        let complete = match &self.provider {
+            ProviderListing::Linked(linked) => linked
+                .entries
+                .iter()
+                .any(|entry| entry.number == issue.number && details_complete(&entry.preview)),
+            ProviderListing::Unloaded | ProviderListing::Unlinked => false,
+        };
+        if !complete {
+            self.apply_provider_detail(generation, issue);
         }
     }
 

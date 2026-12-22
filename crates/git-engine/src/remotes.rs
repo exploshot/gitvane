@@ -1030,6 +1030,14 @@ pub fn capture_remote_tracking_snapshot(
     }))
 }
 
+pub fn checkout_of_git_directory(git_dir: &str) -> Result<PathBuf, Error> {
+    let repository = open_repository_identity(git_dir)?;
+    Ok(match repository.workdir() {
+        Some(workdir) => workdir.to_path_buf(),
+        None => repository.path().to_path_buf(),
+    })
+}
+
 fn open_repository_identity(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
     let repository =
@@ -2178,7 +2186,7 @@ pub(crate) fn force_push_ref_under_lease(
             session.error(OP_PUSH, err).with_dispatch_phase(DispatchPhase::PostSend)
         })?;
     }
-    session.release().map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
+    session.authenticated().map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
     let rejected = bounded_push_rejections(rejections.take());
     if rejected.is_empty() {
         return Ok(AdvertisedPush::Applied);

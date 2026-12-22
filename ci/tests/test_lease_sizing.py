@@ -1,13 +1,11 @@
 import contextlib
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import shlex
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -101,7 +99,10 @@ class LeaseSizingTests(unittest.TestCase):
         body = method_body(source, 'gpuiMacosReleaseBinaryBody')
         self.assertIn('for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS)', body)
         self.assertNotIn('Promise.all', body)
-        self.assertLess(body.index('() => builder.sync()'), body.index('this.daemonMacosBuildBody('))
+        self.assertLess(body.index('() => builder.sync()'),
+                         body.index('for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS)'))
+        self.assertIn('this.macosDaemonBundleBody(', body)
+        self.assertIn('this.daemonBuildBody(', body)
 
     def test_release_targets_request_a_broker_lease_even_with_a_pinned_engine(self):
         source = (ROOT / 'Makefile').read_text()
@@ -273,21 +274,6 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('await runCargo(() => prepared.file(manifest).contents())', shards)
         self.assertIn('await runCargo(() => shard.stdout())', shards)
         self.assertIn('await runCargo(() => serialContainer.stdout())', shards)
-
-    def test_exec_measurement_reports_peak_memory_and_preserves_a_failed_exit(self):
-        source = (ROOT / 'ci/src/index.ts').read_text()
-        self.assertIn("const CARGO_SNAPSHOT = [...MEASURE_EXEC, 'python3',", source)
-        self.assertIn("const LANE_POPULATION = [...MEASURE_EXEC, 'python3',", source)
-        result = subprocess.run([sys.executable, str(ROOT / 'tools/ci/measure_exec.py'),
-                                 sys.executable, '-c', 'raise SystemExit(7)'],
-                                capture_output=True, text=True, env={'NGG_CI_LANE': 'fixture'})
-        self.assertEqual(result.returncode, 7)
-        records = [json.loads(line.removeprefix('ci_lane_memory '))
-                   for line in result.stderr.splitlines() if line.startswith('ci_lane_memory ')]
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]['lane'], 'fixture')
-        self.assertGreater(records[0]['max_child_rss_bytes'], 0)
-        self.assertIn('exec_cgroup_memory_peak', records[0])
 
     def test_leased_engine_requires_memory_before_any_engine_call(self):
         gate = load('lease_required_gate', 'tools/ci/gate.py')

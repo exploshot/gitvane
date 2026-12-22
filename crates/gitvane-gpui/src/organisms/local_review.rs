@@ -1,4 +1,6 @@
 use crate::molecules::content_layout as layout;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
@@ -26,11 +28,11 @@ use crate::element_ids::{
 use crate::model::{
     AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
     LocalReviewField, LocalReviewTab, LocalReviewView, MergeChoice, ReviewAvailability,
-    ThreadCommentView, ThreadView,
+    ReviewRunsIntent, ThreadCommentView, ThreadView,
 };
 use crate::molecules::{
     CentreTabView, RowContext, centre_tab, empty_state, file_selector, labeled_input,
-    plain_comment_body, tab_track,
+    open_run_control, plain_comment_body, tab_track,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -475,12 +477,20 @@ fn tree(
         }))
 }
 
+fn open_run(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Option<Div> {
+    let handler = Rc::clone(on_action);
+    let on_runs: ActionHandler<ReviewRunsIntent> =
+        Rc::new(move |intent, cx| handler(LocalReviewAction::Runs(intent), cx));
+    open_run_control(view.runs, &on_runs).map(|control| div().flex().justify_end().child(control))
+}
+
 fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) -> Scrollable<Div> {
     pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
         .gap_3()
         .p_3()
         .scroll_y(REVIEW_SIDE_SELECTOR)
+        .children(open_run(view, on_action))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
         .child(field(view, 0, LocalReviewField::Head, on_action))
         .child(field(view, 1, LocalReviewField::Target, on_action))

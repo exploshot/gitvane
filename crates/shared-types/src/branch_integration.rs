@@ -71,6 +71,13 @@ pub struct BranchIntegrationSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IntegrationLeftover {
+    pub worktree_path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum BranchIntegrationOutcome {
     Applied {
@@ -87,6 +94,8 @@ pub enum BranchIntegrationOutcome {
         moved_commit_ids: Vec<String>,
         #[serde(rename = "undoRef")]
         undo_ref: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leftover: Option<IntegrationLeftover>,
     },
     Conflicted {
         operation: BranchIntegrationOperation,
@@ -105,4 +114,13 @@ pub enum BranchIntegrationOutcome {
         #[serde(rename = "resultOid")]
         result_oid: String,
     },
+}
+
+impl BranchIntegrationOutcome {
+    pub fn leftover(&self) -> Option<&IntegrationLeftover> {
+        match self {
+            Self::Applied { leftover, .. } => leftover.as_ref(),
+            Self::Conflicted { .. } | Self::Undone { .. } => None,
+        }
+    }
 }

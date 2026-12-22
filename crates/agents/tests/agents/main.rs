@@ -19,7 +19,6 @@ mod model_lanes;
 #[path = "overlay.rs"]
 mod overlay;
 mod preview_poll;
-mod preview_svelte;
 #[path = "../private/process_identity.rs"]
 mod process_identity;
 #[path = "protocol.rs"]

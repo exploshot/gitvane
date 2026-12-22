@@ -22,6 +22,7 @@ use shared_types::{
 };
 
 use crate::StructuralPolicy;
+use crate::checkout_reservations::lock_common;
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{ValidatedStack, rejected};
 use crate::structural_replay::DroppedEntity;
@@ -279,6 +280,7 @@ struct Session<'a, J: StackOperationJournal + ?Sized> {
     operation: StackOperation,
     journal: &'a mut J,
     pauses: Vec<StackPause>,
+    _reservation: std::fs::File,
 }
 
 struct CommitMoves {
@@ -401,6 +403,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         }));
     }
     let moves = rewritten_moves(&outcomes, |line| Ok(line.original_tip))?;
+    let reservation = lock_common(repository.commondir())?;
     let checkouts = checked_out_branches(context.repo_path, &move_names(&moves))?;
     require_clean_checkouts(&checkouts)?;
     let backups: Vec<(String, Oid)> = outcomes
@@ -458,8 +461,16 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         updated_at_unix_ms: context.now_unix_ms,
     };
     journal.begin(&operation)?;
-    let mut session =
-        Session { context, repository, validated, lines, operation, journal, pauses: Vec::new() };
+    let mut session = Session {
+        context,
+        repository,
+        validated,
+        lines,
+        operation,
+        journal,
+        pauses: Vec::new(),
+        _reservation: reservation,
+    };
     session.transition(StackOperationState::Running)?;
     if let Err(error) = write_backups(&session.repository, operation_id, &backups) {
         return session.fail(error);
@@ -656,6 +667,7 @@ fn clear_abort_residue(
         return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
     }
     let repository = RestackRepository::open(context.repo_path, context.environment)?;
+    let _reservation = lock_common(repository.commondir())?;
     let branch_names: BTreeSet<String> = validated
         .ordered_nodes()
         .iter()
@@ -898,6 +910,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             }));
         }
         let repository = RestackRepository::open(context.repo_path, context.environment)?;
+        let reservation = lock_common(repository.commondir())?;
         require_backups(&repository, operation, resumption)?;
         let mut originals = recorded_tips(validated)?;
         for (branch_name, tip) in originals.iter_mut() {
@@ -914,6 +927,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             operation: operation.clone(),
             journal,
             pauses: Vec::new(),
+            _reservation: reservation,
         };
         session.pauses = match (&operation.state, resumption) {
             (StackOperationState::Paused { pauses }, _) => pauses.clone(),

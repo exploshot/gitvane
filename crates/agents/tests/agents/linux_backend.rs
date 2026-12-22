@@ -1,9 +1,14 @@
 #![cfg(target_os = "linux")]
 
-use agents::microvm::linux::{ChildSetupStep, LinuxSidecars, child_setup_steps};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use agents::microvm::linux::{
+    CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO, CHILD_USER_NAMESPACE_FAILURE_ERRNO,
+    ChildSetupStep, LinuxSidecars, RealLinuxHost, check_apparmor, child_setup_steps,
+    child_spawn_error,
+};
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestArchitecture;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 
 const CLOUD_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-cloud-hypervisor";
 const VIRTIO_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-virtiofsd";
@@ -41,4 +46,69 @@ fn user_owned_read_only_sidecar_is_refused() {
             reason: MicroVmRefusal::SidecarDigestMismatch
         }
     ));
+}
+
+fn refusal<T>(result: Result<T>) -> (MicroVmStage, MicroVmRefusal) {
+    match result {
+        Err(Error::MicroVmRefused { stage, reason }) => (stage, reason),
+        Err(error) => panic!("unexpected error: {error}"),
+        Ok(_) => panic!("isolation was accepted"),
+    }
+}
+
+fn caller_can_trust_root_ownership() -> bool {
+    let uid_map = std::fs::read_to_string("/proc/self/uid_map").expect("caller id map");
+    std::fs::metadata("/proc/self").expect("caller").uid() != 0
+        && uid_map.split_ascii_whitespace().eq(["0", "0", "4294967295"])
+}
+
+#[test]
+fn missing_or_relative_sidecars_are_refused() {
+    let absent = if caller_can_trust_root_ownership() {
+        MicroVmRefusal::MissingSidecar
+    } else {
+        MicroVmRefusal::SidecarDigestMismatch
+    };
+    for (directory, reason) in [
+        ("sidecars", MicroVmRefusal::MissingSidecar),
+        ("/usr", absent),
+        ("/usr/gitvane-missing-sidecars", absent),
+    ] {
+        let result = LinuxSidecars::resolve(Path::new(directory), GuestArchitecture::X86_64);
+        assert_eq!(refusal(result), (MicroVmStage::Artifact, reason), "{directory}");
+    }
+}
+
+#[test]
+fn a_process_outside_the_enforced_parent_profile_is_refused() {
+    let refused = (MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation);
+    assert_eq!(refusal(check_apparmor(&RealLinuxHost)), refused);
+    let unknown = b"changeprofile gitvane-unknown";
+    assert_eq!(refusal(RealLinuxHost.require_apparmor_profile(unknown)), refused);
+}
+
+#[test]
+fn a_child_that_fails_its_isolation_setup_is_a_typed_refusal() {
+    let session = MicroVmSessionId::try_from("a1".repeat(16)).expect("session id");
+    let isolation = (MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation);
+    for (errno, expected) in [
+        (
+            CHILD_SIDECAR_FAILURE_ERRNO,
+            (MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch),
+        ),
+        (CHILD_APPARMOR_FAILURE_ERRNO, isolation),
+        (
+            CHILD_USER_NAMESPACE_FAILURE_ERRNO,
+            (MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied),
+        ),
+        (libc::EACCES, isolation),
+        (libc::EPERM, isolation),
+    ] {
+        let error = std::io::Error::from_raw_os_error(errno);
+        let result = Err::<(), _>(child_spawn_error(&error, MicroVmStage::Boot, &session));
+        assert_eq!(refusal(result), expected, "errno {errno}");
+    }
+    let other = std::io::Error::from_raw_os_error(libc::ENOENT);
+    let error = child_spawn_error(&other, MicroVmStage::Boot, &session);
+    assert!(matches!(error, Error::MicroVmFailed { .. }), "{error}");
 }

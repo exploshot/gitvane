@@ -72,6 +72,7 @@ pub const fn provider_icon_name(kind: ProviderKind) -> IconName {
     match kind {
         ProviderKind::GitHub => IconName::Github,
         ProviderKind::GitLab => IconName::Gitlab,
+        ProviderKind::Forgejo => IconName::Server,
     }
 }
 

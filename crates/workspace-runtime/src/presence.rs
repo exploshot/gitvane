@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use team_docs::{DeviceId, MAX_PRESENCE_PAYLOAD_BYTES, PresenceExchange, PresenceStore};
+
+use crate::space_presence::SpacePresence;
 
 const MILLIS_PER_SECOND: u64 = 1000;
 pub const PRESENCE_MAX_UPDATES_PER_SECOND: u64 = 20;
@@ -12,7 +14,7 @@ pub const PRESENCE_MIN_SEND_INTERVAL: Duration =
 pub const PRESENCE_PEER_TIMEOUT_MS: i64 = 10_000;
 pub const MAX_PRESENCE_TEXT_BYTES: usize = 256;
 const PROGRAMME_DOCUMENT_PREFIX: &str = "multiplan-";
-const PRESENCE_LOCK_POISONED: &str = "presence state lock poisoned";
+pub(crate) const PRESENCE_LOCK_POISONED: &str = "presence state lock poisoned";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "id", deny_unknown_fields)]
@@ -190,6 +192,7 @@ type TrustedDevices = Box<dyn Fn() -> Result<Vec<String>> + Send + Sync>;
 pub struct PresenceHost {
     hub: PresenceHub,
     trusted: TrustedDevices,
+    room: Option<Arc<SpacePresence>>,
 }
 
 impl PresenceHost {
@@ -197,7 +200,11 @@ impl PresenceHost {
         own: DeviceId,
         trusted: impl Fn() -> Result<Vec<String>> + Send + Sync + 'static,
     ) -> Self {
-        Self { hub: PresenceHub::new(own), trusted: Box::new(trusted) }
+        Self { hub: PresenceHub::new(own), trusted: Box::new(trusted), room: None }
+    }
+
+    pub fn with_room(self, room: Option<Arc<SpacePresence>>) -> Self {
+        Self { room, ..self }
     }
 
     pub fn hub(&self) -> &PresenceHub {
@@ -220,6 +227,19 @@ impl PresenceExchange for PresenceHost {
 
     fn receive(&self, document: &str, from: &DeviceId, payload: &[u8]) -> Result<()> {
         self.hub.receive(&(self.trusted)()?, document, from, payload)
+    }
+
+    fn admits(&self, device: &DeviceId) -> Result<bool> {
+        let devices = self.room.as_ref().map(|room| room.devices()).transpose()?;
+        Ok(devices.is_some_and(|devices| devices.contains(device)))
+    }
+
+    fn hear(&self, from: &DeviceId, frame: &[u8]) -> Result<()> {
+        self.room.as_ref().map_or(Ok(()), |room| room.hear(from, frame))
+    }
+
+    fn gone(&self, device: &DeviceId) -> Result<()> {
+        self.room.as_ref().map_or(Ok(()), |room| room.forget(device))
     }
 }
 

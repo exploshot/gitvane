@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use super::SpaceId;
 use super::code::{DeviceCode, validate_label};
-use super::envelope::{Draft, EntryKind, Envelope};
+use super::envelope::{Draft, ENTRY_DOMAIN, EntryKind, Envelope};
 use super::record::{
     KeyUse, MAX_SPACE_DEVICES, Member, MemberId, NONCE_BYTES, Place, RecordClear, RecordId, Slot,
     derived,
@@ -106,7 +106,7 @@ struct Record<'a> {
 
 impl<'a> Record<'a> {
     fn parse(bytes: &'a [u8], space: SpaceId) -> Result<Self> {
-        let envelope = Envelope::parse(bytes, space)?;
+        let envelope = Envelope::parse(bytes, space, ENTRY_DOMAIN)?;
         if envelope.kind != EntryKind::Epoch {
             return Err(malformed());
         }
@@ -186,6 +186,7 @@ fn seal_record(
         push_text(&mut body, &member.label)?;
     }
     Draft {
+        domain: ENTRY_DOMAIN,
         kind: EntryKind::Epoch,
         space: place.space,
         link: place.previous,
@@ -416,8 +417,23 @@ impl SpaceKeys {
             .collect()
     }
 
+    pub fn present_devices(&self) -> impl Iterator<Item = (DeviceId, &str)> {
+        let members = self.head.members.iter();
+        members
+            .filter(|member| member.role != SpaceRole::Recovery)
+            .map(|member| (member.device, member.label.as_str()))
+    }
+
     pub fn role_of(&self, device: DeviceId) -> Option<SpaceRole> {
         self.head.member(device).map(|member| member.role)
+    }
+
+    pub fn was_admin(&self, device: DeviceId) -> bool {
+        self.earlier
+            .iter()
+            .chain([&self.head])
+            .filter_map(|epoch| epoch.member(device))
+            .any(|member| member.role.is_admin())
     }
 
     pub fn status(&self) -> SpaceStatus {
@@ -438,9 +454,9 @@ impl SpaceKeys {
         Ok(if then.is_admin() && now.is_admin() { now } else { SpaceRole::Writer })
     }
 
-    pub(crate) fn update_key(&self, record: RecordId) -> Result<Secret> {
+    pub(crate) fn key_at(&self, record: RecordId, usage: KeyUse) -> Result<Secret> {
         let epoch = self.epoch(record).ok_or_else(|| refuse(RelaySpaceError::UnknownEpoch))?;
-        derived(&epoch.key, KeyUse::Update, self.space, epoch.number)
+        derived(&epoch.key, usage, self.space, epoch.number)
     }
 
     fn epoch(&self, record: RecordId) -> Option<&Epoch> {

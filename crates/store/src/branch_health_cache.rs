@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use redb::ReadableDatabase;
-use redb::{Database, TableHandle};
+use redb::TableHandle;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::BranchClassification;
 
+use crate::StoreHandle;
 use crate::cache_retention::{BRANCH_CLASSIFICATION_CACHE_KIND, digest_key};
 use crate::error::store_err;
 use crate::schema::BRANCH_CLASSIFICATION_CACHE_TABLE;
@@ -25,7 +26,7 @@ fn cache_key(repository_id: &str, material: &[u8]) -> Vec<u8> {
 }
 
 pub fn get_branch_classification_cache(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     materials: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BTreeMap<String, CachedBranch>, Error> {
@@ -47,7 +48,7 @@ pub fn get_branch_classification_cache(
 }
 
 pub fn put_branch_classification_cache(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     rows: &[(&[u8], CachedBranch)],
 ) -> Result<(), Error> {

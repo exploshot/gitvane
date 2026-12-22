@@ -39,6 +39,7 @@ const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count bu
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest or --resolved";
+const MAX_EXPLAINED_VERSIONS: usize = 32;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 pub const ONLINE_BATCH_ROWS: usize = 50;
 const RELEASE_LOOKUP_CONCURRENCY: usize = 8;
@@ -188,6 +189,70 @@ pub fn filter_rows(
     Ok(())
 }
 
+struct IdentitySelector<'a> {
+    name: &'a str,
+    manifest: Option<&'a str>,
+    version: Option<&'a str>,
+}
+
+impl IdentitySelector<'_> {
+    fn selects(&self, identity: &DependencyIdentity, resolved: Option<&str>) -> bool {
+        identity.name == self.name
+            && self.manifest.is_none_or(|path| path == identity.manifest_path)
+            && (self.version.is_none() || self.version == resolved)
+    }
+
+    fn direct(&self, rows: Vec<DependencyInsight>) -> Vec<DependencyIdentity> {
+        rows.into_iter()
+            .filter(|row| {
+                let resolved = row.resolved.as_ref().map(|found| found.version.as_str());
+                self.selects(&row.identity, resolved)
+            })
+            .map(|row| row.identity)
+            .collect()
+    }
+
+    fn locked(&self, nodes: Vec<DependencyNode>) -> Vec<DependencyIdentity> {
+        nodes
+            .into_iter()
+            .filter(|node| self.selects(&node.identity, Some(node.resolved_version.as_str())))
+            .map(|node| node.identity)
+            .collect()
+    }
+}
+
+pub fn locked_identities(
+    direct: Vec<DependencyInsight>,
+    nodes: Vec<DependencyNode>,
+    name: &str,
+    manifest: Option<&str>,
+    version: Option<&str>,
+) -> Result<Vec<DependencyIdentity>> {
+    let selector = IdentitySelector { name, manifest, version };
+    let mut matches: Vec<DependencyIdentity> = nodes
+        .into_iter()
+        .filter(|node| selector.selects(&node.identity, Some(node.resolved_version.as_str())))
+        .map(|node| DependencyIdentity { version: Some(node.resolved_version), ..node.identity })
+        .collect();
+    if matches.is_empty() {
+        matches = selector.direct(direct);
+    }
+    let mut identities: Vec<DependencyIdentity> = Vec::new();
+    for identity in matches {
+        if !identities.contains(&identity) {
+            identities.push(identity);
+        }
+    }
+    if identities.is_empty() {
+        return Err(invalid(DEPENDENCY_NOT_FOUND));
+    }
+    let versions: BTreeSet<_> = identities.iter().map(|identity| &identity.version).collect();
+    if versions.len() > MAX_EXPLAINED_VERSIONS {
+        return Err(invalid(DEPENDENCY_AMBIGUOUS));
+    }
+    Ok(identities)
+}
+
 pub fn resolve_identity(
     direct: Vec<DependencyInsight>,
     nodes: Vec<DependencyNode>,
@@ -195,24 +260,10 @@ pub fn resolve_identity(
     manifest: Option<&str>,
     version: Option<&str>,
 ) -> Result<DependencyIdentity> {
-    let wanted = |identity: &DependencyIdentity, resolved: Option<&str>| {
-        identity.name == name
-            && manifest.is_none_or(|path| path == identity.manifest_path)
-            && (version.is_none() || version == resolved)
-    };
-    let mut matches: Vec<DependencyIdentity> = direct
-        .into_iter()
-        .filter(|row| {
-            wanted(&row.identity, row.resolved.as_ref().map(|found| found.version.as_str()))
-        })
-        .map(|row| row.identity)
-        .collect();
+    let selector = IdentitySelector { name, manifest, version };
+    let mut matches = selector.direct(direct);
     if matches.is_empty() {
-        matches = nodes
-            .into_iter()
-            .filter(|node| wanted(&node.identity, Some(node.resolved_version.as_str())))
-            .map(|node| node.identity)
-            .collect();
+        matches = selector.locked(nodes);
     }
     let identity = matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))?;
     if matches.iter().any(|other| *other != identity) {
@@ -540,10 +591,9 @@ impl From<DependencyInventoryRead> for LoadedRows {
     }
 }
 
-pub async fn matched_inventory<R, F>(
+pub async fn listed_inventory<R, F>(
     read: &R,
     state: &Arc<store::SqlStore>,
-    directory: &Path,
     revision: String,
 ) -> Result<MatchedInventory>
 where
@@ -551,7 +601,16 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let settings = settings_blocking(state).await?;
-    match_revision(read, directory, &settings, revision, true).await
+    list_revision(read, &settings, revision, true).await
+}
+
+pub async fn matched_inventory(
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    listed: MatchedInventory,
+) -> Result<MatchedInventory> {
+    let settings = settings_blocking(state).await?;
+    match_listed(directory, &settings, listed).await
 }
 
 async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
@@ -583,18 +642,44 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    let listed = list_revision(read, settings, revision, with_transitive).await?;
+    match_listed(directory, settings, listed).await
+}
+
+async fn list_revision<R, F>(
+    read: &R,
+    settings: &DependencyInsightSettings,
+    revision: String,
+    with_transitive: bool,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     let typed = DependencyRevision::try_new(revision)?;
     let online = online_scan_available(settings);
     let outcome =
         fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
+    let transitive = match &outcome {
+        DependencyInventoryOutcome::Ready(inventory) if with_transitive => {
+            transitive_rows(&inventory.inventory.nodes)?
+        }
+        _ => Vec::new(),
+    };
+    Ok(MatchedInventory { outcome, transitive, online })
+}
+
+async fn match_listed(
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    listed: MatchedInventory,
+) -> Result<MatchedInventory> {
+    let MatchedInventory { outcome, transitive, online } = listed;
     let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
-        return Ok(MatchedInventory { outcome, transitive: Vec::new(), online });
+        return Ok(MatchedInventory { outcome, transitive, online });
     };
-    let (matchable, rejected) = if with_transitive {
-        transitive_rows(&inventory.inventory.nodes)?
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (matchable, rejected): (Vec<_>, Vec<_>) =
+        transitive.into_iter().partition(dependency_insights::matcher::is_matchable);
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
     let direct = std::mem::take(&mut inventory.direct);
     let (mut transitive, matched) = run_blocking(INVENTORY_OPERATION, move || {
@@ -610,15 +695,12 @@ where
     })
 }
 
-fn transitive_rows(
-    nodes: &[DependencyNode],
-) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    let rows = nodes
+fn transitive_rows(nodes: &[DependencyNode]) -> Result<Vec<DependencyInsight>> {
+    nodes
         .iter()
         .filter(|node| node.relation != DependencyRelation::Direct)
         .map(transitive_insight)
-        .collect::<Result<Vec<_>>>()?;
-    Ok(rows.into_iter().partition(dependency_insights::matcher::is_matchable))
+        .collect()
 }
 
 fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
@@ -659,6 +741,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
     Ok(row)
 }
 
+#[derive(Debug, Clone)]
 pub struct MatchedInventory {
     pub outcome: DependencyInventoryOutcome,
     pub transitive: Vec<DependencyInsight>,
@@ -841,9 +924,9 @@ pub fn match_read_pair(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    let mut corpus =
+    let corpus =
         store::advisory::AdvisoryStore::open_with_budget(directory, settings.corpus_budget_bytes)?;
-    dependency_insights::matcher::match_pair(&mut corpus, base, head, now_millis()?)
+    dependency_insights::matcher::match_pair(&corpus, base, head, now_millis()?)
 }
 
 pub fn report(

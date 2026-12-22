@@ -25,7 +25,7 @@ use workspace_runtime::pull_request_snapshot::{
     CURSOR_OVERLAP_SECONDS, DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture,
     SnapshotMetadata, SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
     read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
-    sync_pull_request_snapshot_reporting,
+    stored_files_at_head, sync_pull_request_snapshot_reporting,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -553,6 +553,10 @@ async fn interrupted_walk_at_a_moved_head_keeps_stored_files_until_the_restarted
             ("src/c.rs".to_owned(), Some(FIRST_HEAD.to_owned())),
         ]
     );
+    for head in [FIRST_HEAD, MOVED_HEAD] {
+        let shown = stored_files_at_head(&store, key.clone(), head.to_owned()).await;
+        assert!(shown.expect("files at head").is_empty(), "{head}");
+    }
     sync_at_head(&store, &key, &FixtureSource::paged(), MOVED_HEAD, SYNCED_AT + 2)
         .await
         .expect("resumed sync");
@@ -565,6 +569,8 @@ async fn interrupted_walk_at_a_moved_head_keeps_stored_files_until_the_restarted
             ("src/d.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
         ]
     );
+    let shown = stored_files_at_head(&store, key, MOVED_HEAD.to_owned()).await.expect("files");
+    assert_eq!(shown.len(), PAGED_MOVED_FILES.len());
 }
 
 #[tokio::test]

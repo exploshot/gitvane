@@ -42,7 +42,11 @@ macro_rules! labelled_enum {
     };
 }
 
-labelled_enum!(StoredProviderKind { GitHub => "github", GitLab => "gitlab" });
+labelled_enum!(StoredProviderKind {
+    GitHub => "github",
+    GitLab => "gitlab",
+    Forgejo => "forgejo",
+});
 
 labelled_enum!(StoredDeployment { Cloud => "cloud", SelfHosted => "self_hosted" });
 

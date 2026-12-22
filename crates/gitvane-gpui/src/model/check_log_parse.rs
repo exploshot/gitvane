@@ -1,3 +1,4 @@
+use chrono::Local;
 use gpui::SharedString;
 use providers::contract::dto::{
     JobLogMarker as Marker, split_job_log_marker, split_job_log_timestamp,
@@ -5,6 +6,7 @@ use providers::contract::dto::{
 use shared_types::provider::ProviderJobLogLine;
 
 use crate::messages::needs_escape;
+use crate::model::times::log_time_label;
 use crate::theme;
 
 const ESCAPE: char = '\u{1b}';
@@ -55,8 +57,6 @@ const ERROR_WORD: &str = "error";
 const WARNING_WORD: &str = "warning";
 const RUNNER_MARKER: &str = "Runner name: '";
 const RUNNER_END: char = '\'';
-const TIMESTAMP_TIME_START: usize = 11;
-const TIMESTAMP_SHOWN_CHARS: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogTone {
@@ -295,12 +295,7 @@ fn style(body: &str, tone: Option<CheckLogTone>) -> Styler {
 
 fn split_timestamp(text: &str) -> (Option<SharedString>, &str) {
     let (timestamp, rest) = split_job_log_timestamp(text);
-    let Some(token) = timestamp else {
-        return (None, rest);
-    };
-    let shown = token.get(TIMESTAMP_TIME_START..).map(|time| {
-        time.trim_end_matches('Z').chars().take(TIMESTAMP_SHOWN_CHARS).collect::<String>()
-    });
+    let shown = timestamp.and_then(|token| log_time_label(token, &Local));
     (shown.map(SharedString::from), rest)
 }
 

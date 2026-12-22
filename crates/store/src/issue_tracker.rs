@@ -222,16 +222,14 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
                 }
                 _ => {}
             }
-            let version = snapshot.version(&TRACKER_CONNECTIONS, &plain_key(&connection_id))?;
             let mut writes = WriteSet::new();
-            durable_blob::put_versioned(
+            durable_blob::put(
                 &mut writes,
                 &TRACKER_CONNECTIONS,
                 &plain_key(&connection_id),
                 &connection_id,
                 &bytes,
                 TRACKER_RECORD_BUDGET_BYTES,
-                version,
             )?;
             Ok((writes, ()))
         })
@@ -327,6 +325,14 @@ impl PinnedRepository {
     }
 }
 
+pub fn list_bound_repository_keys(store: &SqlStore) -> Result<BTreeSet<String>> {
+    let snapshot = store.durable_handle().snapshot()?;
+    stored_bindings(&snapshot, &RecordKey::new())?
+        .iter()
+        .map(|row| Ok(decode_binding(&row.key, &row.payload)?.repository_identity))
+        .collect()
+}
+
 pub fn get_repository_tracker_bindings(
     store: &SqlStore,
     repository_path: &Path,
@@ -399,14 +405,13 @@ pub fn put_repository_tracker_binding(
                 }
             }
             let mut writes = WriteSet::new();
-            durable_blob::put_versioned(
+            durable_blob::put(
                 &mut writes,
                 &TRACKER_BINDINGS,
                 &record_key,
                 &key,
                 &bytes,
                 TRACKER_RECORD_BUDGET_BYTES,
-                existing,
             )?;
             Ok((writes, ()))
         })

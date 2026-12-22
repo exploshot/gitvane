@@ -6,17 +6,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
-use shared_errors::{Error, FlowRejection};
-use shared_types::agent_runtime::validate_agent_run_repository_path;
+use serde::Serialize;
+use shared_errors::{Error, FlowRejection, MicroVmRefusal};
+use shared_types::agent_runtime::{IsolationClass, validate_agent_run_repository_path};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
-    FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition,
+    FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition, FlowRecord,
 };
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_edit;
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_library;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::flow_spending::FlowSpending;
 use workspace_runtime::flows;
 
 use crate::GlobalArgs;
@@ -29,6 +32,11 @@ const FLOW_LIST: &str = "flow.list";
 const FLOW_SHOW: &str = "flow.show";
 const FLOW_VALIDATE: &str = "flow.validate";
 const FLOW_SIMULATE: &str = "flow.simulate";
+const FLOW_PREFLIGHT: &str = "flow.preflight";
+const PREFLIGHT_READY: &str = "ready";
+const PREFLIGHT_DRAFT: &str = "\tdraft";
+const PREFLIGHT_BLOCKED: &str = "blocked";
+const FLOW_SPENDING_LIMIT: &str = "Spending limit of this flow";
 const FLOW_IMPORT: &str = "flow.import";
 const FLOW_EXPORT: &str = "flow.export";
 const FLOW_CREATE: &str = "flow.create";
@@ -128,6 +136,13 @@ pub enum FlowCommand {
         #[arg(long = "choice", help = "Node outcome as NODE=OUTCOME")]
         choices: Vec<String>,
     },
+    #[command(about = "Check whether this repository can isolate the agents of a saved flow")]
+    Preflight {
+        #[arg(help = "Flow identifier")]
+        id: String,
+        #[arg(long, help = "Saved version to check instead of the draft")]
+        version: Option<u32>,
+    },
     #[command(about = "Import flow YAML")]
     Import {
         #[arg(help = FLOW_YAML_PATH_HELP)]
@@ -209,6 +224,8 @@ pub enum FlowEditCommand {
         #[arg(help = "Canvas y position")]
         y: i32,
     },
+    #[command(about = "Arrange all nodes in columns from the trigger")]
+    AutoLayout,
     #[command(about = "Connect a node outcome to a node")]
     Connect {
         #[arg(help = "Source node identifier")]
@@ -238,7 +255,10 @@ pub enum FlowEditCommand {
         node: String,
         #[arg(long, help = "Agent role")]
         role: Option<String>,
-        #[arg(long, help = "Agent provider")]
+        #[arg(
+            long,
+            help = "Agent: auto, codex, claude, antigravity, a gpt- or claude- model, or account:ID for one model account"
+        )]
         provider: Option<String>,
         #[arg(long, help = "Parallel agents")]
         concurrency: Option<u32>,
@@ -409,6 +429,7 @@ fn apply_edit(definition: &mut FlowDefinition, command: FlowEditCommand) -> Resu
         FlowEditCommand::MoveNode { node, x, y } => {
             flow_edit::move_node(definition, &node, FlowPosition { x, y })
         }
+        FlowEditCommand::AutoLayout => flow_edit::auto_layout(definition),
         FlowEditCommand::Connect { from, outcome, to } => {
             flow_edit::connect(definition, FlowEdge { from, outcome, to })
         }
@@ -470,6 +491,57 @@ fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<
     }
     text.push('\n');
     Output::new(command, execution, text)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreflightReport {
+    ready: bool,
+    version: Option<u32>,
+    backend: Option<IsolationClass>,
+    refusal: Option<MicroVmRefusal>,
+    spending: FlowSpending,
+}
+
+async fn preflight(
+    store: Arc<store::SqlStore>,
+    definition: FlowDefinition,
+    version: Option<u32>,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    let target = Target::open(global).await?;
+    let result = async {
+        let local = target.local()?;
+        let runs = review_local::services(local, store, None)?;
+        let checked =
+            run_blocking(FLOW_PREFLIGHT, move || runs.flow_isolation_preflight(&definition))
+                .await?;
+        let report = PreflightReport {
+            ready: checked.ready(),
+            version,
+            backend: checked.backend,
+            refusal: checked.refusal,
+            spending: checked.spending,
+        };
+        let mut text = if report.ready { PREFLIGHT_READY } else { PREFLIGHT_BLOCKED }.to_owned();
+        match version {
+            Some(number) => text.push_str(&format!("\tversion {number}")),
+            None => text.push_str(PREFLIGHT_DRAFT),
+        }
+        if let Some(backend) = report.backend {
+            text.push_str(&format!("\t{backend}"));
+        }
+        if let Some(refusal) = report.refusal {
+            text.push_str(&format!("\t{refusal}"));
+        }
+        if report.spending.agents > 0 {
+            text.push_str(&format!("\t{FLOW_SPENDING_LIMIT}: {}", report.spending));
+        }
+        text.push('\n');
+        Output::new(FLOW_PREFLIGHT, &report, text)
+    }
+    .await;
+    Failure::settle(result, target.close().await)
 }
 
 async fn live_runner(
@@ -534,6 +606,12 @@ async fn run_execution(
             validate_agent_run_repository_path(&package.repository_path)?;
             let runner =
                 runner_for_execution_path(Arc::clone(&store), &package.repository_path).await?;
+            let definition = saved_definition(&id, version).await?;
+            let spending =
+                FlowSpending::of(&definition, &store.load_configured_account_registry()?)?;
+            if spending.agents > 0 {
+                eprintln!("{FLOW_SPENDING_LIMIT}: {spending}");
+            }
             let execution =
                 gitvane_core::flow_start::start_flow(store, runner, id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
@@ -607,7 +685,7 @@ async fn run_remote_execution(
                 (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)
             }
             FlowRunCommand::Start { id, version, package } => {
-                let definition = remote_saved_definition(&id, version).await?;
+                let definition = saved_definition(&id, version).await?;
                 (
                     FlowOperation::Start {
                         flow_id: id,
@@ -694,7 +772,17 @@ async fn remote_list_executions(
     }
 }
 
-async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
+fn record_definition(record: FlowRecord, version: Option<u32>) -> Result<FlowDefinition, Error> {
+    let Some(number) = version else { return Ok(record.draft) };
+    record
+        .versions
+        .into_iter()
+        .find(|entry| entry.number == number)
+        .map(|entry| entry.definition)
+        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))
+}
+
+pub(crate) async fn saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
     let store = connection()?;
     if id == flows::BUILTIN_FLOW_ID {
         flows::ensure_builtin(&store).await?;
@@ -703,12 +791,7 @@ async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefin
     if record.summary.archived {
         return Err(flow_error(FlowRejection::Checkpoint));
     }
-    let selected = record
-        .versions
-        .into_iter()
-        .find(|entry| entry.number == version)
-        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))?;
-    Ok(Box::new(selected.definition))
+    record_definition(record, Some(version)).map(Box::new)
 }
 
 async fn run_remote(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -835,6 +918,10 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
                 .collect::<String>();
             Output::new(FLOW_SIMULATE, &simulation, text)
         }
+        FlowCommand::Preflight { id, version } => {
+            let definition = record_definition(sql.get_flow(id).await?, version)?;
+            preflight(sql, definition, version, global).await
+        }
         FlowCommand::Import { path } => {
             let definition: FlowDefinition =
                 flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
@@ -842,19 +929,8 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_IMPORT, &record, format!("Imported {}\n", record.summary.id))
         }
         FlowCommand::Export { id, version } => {
-            let record = sql.get_flow(id).await?;
-            let definition = match version {
-                Some(number) => {
-                    &record
-                        .versions
-                        .iter()
-                        .find(|entry| entry.number == number)
-                        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))?
-                        .definition
-                }
-                None => &record.draft,
-            };
-            let yaml = flows::export_yaml(definition)?;
+            let definition = record_definition(sql.get_flow(id).await?, version)?;
+            let yaml = flows::export_yaml(&definition)?;
             Output::new(FLOW_EXPORT, &yaml, yaml.clone())
         }
         FlowCommand::Run { command } => run_execution(command, sql).await,

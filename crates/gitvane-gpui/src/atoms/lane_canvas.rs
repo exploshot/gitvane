@@ -184,7 +184,7 @@ pub type Stroke = (Vertex, Vertex, EdgeTone);
 pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
-    let dimmed = faint.opacity(theme::MULTIPLAN_DIMMED_OPACITY);
+    let dimmed = faint.opacity(theme::MULTIPLAN_DIMMED_EDGE_OPACITY);
     let accent = Hsla::from(rgb(palette.accent));
     canvas(
         |area, _, _| area,

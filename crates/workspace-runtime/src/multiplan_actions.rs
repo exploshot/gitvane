@@ -15,9 +15,11 @@ use crate::multiplan::{
     LOCAL_BRANCH_PREFIX, load_and_analyse_multiplan, now_ms, rejected, repository_path,
 };
 use crate::multiplan_imports::current_analysis;
+use crate::multiplan_patch::pr_index;
 use crate::multiplan_questions::{
     LOCAL_DECISION_ACTOR, answer_question, reopen_question, resolve_pr_key, resolve_suggestion,
 };
+use crate::multiplan_selectors::attach;
 
 pub enum QuestionCommand {
     Answer { option_id: String, note: Option<String> },
@@ -369,12 +371,8 @@ pub fn link_pull_request(
     let mut snapshot = store::load_multiplan(store, multiplan_id)?
         .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
     let revision = snapshot.multiplan.revision;
-    let mut matches = snapshot.prs.iter_mut().filter(|pr| pr.key == pr_key);
-    let pr = matches.next().ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
-    if matches.next().is_some() {
-        return Err(rejected(MultiplanRejection::AmbiguousPullRequestKey));
-    }
-    pr.source = MultiplanPrSource::Provider { identity };
+    let index = pr_index(&snapshot, pr_key)?;
+    attach(&mut snapshot, index, identity);
     commit(store, snapshot, revision, now_ms()?)
 }
 

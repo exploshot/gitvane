@@ -4,10 +4,14 @@ use std::time::SystemTime;
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
-use gpui::{Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, Window, div};
+use gpui::{
+    AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
+    Window, div,
+};
 use shared_errors::Error;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderIssue, ProviderReferenceOutcome, ProviderRepository};
 use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
+use tokio::sync::mpsc;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::issue_pill::refusal_line;
@@ -21,7 +25,8 @@ use crate::element_ids::{
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail, near_end,
+    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ProviderReference,
+    failure_detail, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -30,7 +35,7 @@ use crate::organisms::{
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
 use crate::theme;
-use crate::views::open_external;
+use crate::views::{load_when_settled, open_external};
 
 const UNDATED_ISSUE_STAMP: i64 = i64::MIN;
 
@@ -41,6 +46,16 @@ pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, aft
         let offset = handle.offset();
         let y = f32::from(offset.y) + (before as f32 - after as f32) * theme::ROW_H_PX;
         handle.set_offset(gpui::point(offset.x, gpui::px(y.min(0.0))));
+    }
+}
+
+fn referenced_issue(reference: ProviderReference) -> Option<ProviderIssue> {
+    match reference {
+        ProviderReference::Preview(outcome) => match *outcome {
+            ProviderReferenceOutcome::Issue { issue } => Some(issue),
+            ProviderReferenceOutcome::PullRequest { .. } => None,
+        },
+        ProviderReference::Link(_) => None,
     }
 }
 
@@ -98,6 +113,7 @@ impl RepositoryView {
             }
             IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
             IssuesAction::OpenIssue(index) | IssuesAction::SelectIssue(index) => {
+                self.issue_selection_settle = None;
                 self.issue_card.dismiss();
                 self.issues.clear_request();
                 if let Some(target) = self.issues.target(index)
@@ -341,7 +357,7 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
-        self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(Some((repository, kind))) if view.issues.provider_current(generation) => {
                     view.issues.set_provider_origin(kind);
@@ -372,7 +388,7 @@ impl RepositoryView {
         let reading = retry_superseded(move || {
             runtime.provider_issue_page(source.clone(), cursor.clone(), state)
         });
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_PROVIDER_ISSUES,
             reading,
             cx,
@@ -454,7 +470,7 @@ impl RepositoryView {
         let reading = retry_superseded(move || {
             runtime.issue_window(path.clone(), scope, cursor.clone(), depth.clone())
         });
-        self.spawn_tracked(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(listing) => view.apply_issues(generation, listing, appended, cx),
                 Err(error) => {
@@ -560,10 +576,12 @@ impl RepositoryView {
             match number {
                 Some(number) => {
                     let (repository, _) = runtime
-                        .linked_provider(path)
+                        .linked_provider(path.clone())
                         .await?
                         .ok_or(Error::RepositoryProviderNotLinked)?;
-                    let issue = runtime.provider_issue_detail(repository.clone(), number).await?;
+                    let reference = runtime.provider_reference(path, number, false, None).await?;
+                    let issue = referenced_issue(reference)
+                        .ok_or(Error::ProviderIssueIsPullRequest { number })?;
                     Ok((Some((repository, issue)), None))
                 }
                 None => Ok((None, Some(runtime.issue_sources(path, lookup_key).await?))),
@@ -613,9 +631,18 @@ impl RepositoryView {
         else {
             return;
         };
-        let runtime = self.runtime.clone();
-        let reading =
-            retry_superseded(move || runtime.provider_issue_detail(repository.clone(), number));
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
+        let reading = self.runtime.provider_issue_detail(repository, number, pages);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(issue) = arrivals.recv().await {
+                let Some(view) = this.upgrade() else { break };
+                view.update(cx, |view, cx| {
+                    view.issues.apply_provider_comment_page(generation, &issue);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         self.spawn_tracked(
             copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL,
             reading,
@@ -952,6 +979,16 @@ impl RepositoryView {
         }
     }
 
+    fn follow_issue_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.issues.cursor_index()
+            && self.issues.selected().is_some()
+            && self.issues.can_follow_cursor()
+            && self.issues.selected_index() != Some(index)
+        {
+            self.issues_action(IssuesAction::SelectIssue(index), cx);
+        }
+    }
+
     fn issues_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let key =
             match (event.keystroke.modifiers == Default::default(), event.keystroke.key.as_str()) {
@@ -965,12 +1002,12 @@ impl RepositoryView {
                 self.issues.move_cursor(movement);
                 if let Some(index) = self.issues.cursor_index() {
                     reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
-                    if self.issues.selected().is_some()
-                        && self.issues.can_follow_cursor()
-                        && self.issues.selected_index() != Some(index)
-                    {
-                        self.issues_action(IssuesAction::SelectIssue(index), cx);
-                    }
+                    load_when_settled(
+                        self,
+                        |view| &mut view.issue_selection_settle,
+                        Self::follow_issue_cursor,
+                        cx,
+                    );
                 }
                 cx.notify();
             }

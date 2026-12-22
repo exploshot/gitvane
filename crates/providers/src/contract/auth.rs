@@ -20,6 +20,7 @@ const ERASED_BYTE: u8 = 0;
 const BEARER_PREFIX: &str = "Bearer ";
 const MALFORMED_TOKEN: &str = "provider API token is empty or malformed";
 const UNBINDABLE_TOKEN: &str = "provider API token cannot be encoded as a request header";
+const BEARER_REQUIRED: &str = "this provider requires bearer API authentication";
 const CROSS_ORIGIN_CREDENTIAL: &str =
     "refusing to attach a provider credential to a url outside its bound origin";
 
@@ -101,7 +102,7 @@ pub enum AuthScheme {
 impl AuthScheme {
     pub fn default_for(kind: ProviderKind) -> Self {
         match kind {
-            ProviderKind::GitHub => Self::Bearer,
+            ProviderKind::GitHub | ProviderKind::Forgejo => Self::Bearer,
             ProviderKind::GitLab => Self::GitLabPrivateToken,
         }
     }
@@ -122,10 +123,8 @@ impl BoundCredential {
         scheme: AuthScheme,
         token: ApiToken,
     ) -> Result<Self> {
-        if scope.instance().kind() == ProviderKind::GitHub && scheme != AuthScheme::Bearer {
-            return Err(Error::Validation {
-                reason: "GitHub requires bearer API authentication".to_string(),
-            });
+        if scope.instance().kind() != ProviderKind::GitLab && scheme != AuthScheme::Bearer {
+            return Err(Error::Validation { reason: BEARER_REQUIRED.to_owned() });
         }
         if scope.instance().origin() != &origin {
             return Err(Error::Validation { reason: CROSS_ORIGIN_CREDENTIAL.to_owned() });
@@ -168,6 +167,7 @@ impl BoundCredential {
                 Deployment::SelfHosted => Ok(self.origin.ghes_graphql_url()? == *url),
                 Deployment::Cloud => Ok(false),
             },
+            ProviderKind::Forgejo => Ok(false),
         }
     }
 
@@ -225,6 +225,6 @@ pub(crate) fn credential_error(scope: &AccountScope, detail: &str) -> Error {
 pub fn cloud_oauth_grant(kind: ProviderKind) -> ProviderOAuthGrant {
     match kind {
         ProviderKind::GitHub => ProviderOAuthGrant::DeviceCode,
-        ProviderKind::GitLab => ProviderOAuthGrant::AuthorizationCodePkce,
+        ProviderKind::GitLab | ProviderKind::Forgejo => ProviderOAuthGrant::AuthorizationCodePkce,
     }
 }

@@ -112,9 +112,11 @@ pub fn preview_stack_provider_binding_impl(
     }
     let hints: Vec<_> = observations
         .iter()
-        .map(|observation| StackImportBindingHint {
-            branch_name: observation.request.source.ref_name.clone(),
-            change_request_number: observation.request.number,
+        .filter_map(|observation| {
+            Some(StackImportBindingHint {
+                branch_name: observation.request.source.branch_name()?.to_owned(),
+                change_request_number: observation.request.number,
+            })
         })
         .collect();
     let mut candidate = original.clone();

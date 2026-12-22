@@ -9,6 +9,7 @@ use shared_errors::Error;
 use std::{io::IsTerminal, process::ExitCode};
 
 const JSON_FLAG: &str = "--json";
+const VERSION_FLAG: &str = "--version";
 const WARNING_PREFIX: &str = "warning: ";
 const ERROR_PREFIX: &str = "Error: ";
 
@@ -69,7 +70,11 @@ fn prepare() -> Result<(std::path::PathBuf, Option<gitvane_cli::release_lease::R
 {
     let executable = gitvane_cli::release_lease::running_executable()?;
     gitvane_cli::release_lease::launch_current(&executable)?;
-    let _release = gitvane_cli::release_lease::hold_release(&executable)?;
+    let _release = if std::env::args_os().skip(1).eq([VERSION_FLAG]) {
+        None
+    } else {
+        gitvane_cli::release_lease::hold_release(&executable)?
+    };
     gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?;
     Ok((executable, _release))
 }

@@ -21,11 +21,12 @@ use serde::de::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
     GitVaneTool, MAX_TOOL_CALL_ELAPSED_MS, MAX_TOOL_IDENTIFIER_BYTES, MAX_TOOL_PAYLOAD_BYTES,
-    RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolCallRecordInput, ToolDecision,
-    ToolDecisionSource,
+    RunToolGrant, ToolCallAnswerer, ToolCallInput, ToolCallOutput, ToolCallRecord,
+    ToolCallRecordInput, ToolDecision, ToolDecisionSource,
 };
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::borrow::Cow;
@@ -35,11 +36,12 @@ use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
-use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
+use std::time::{Duration, Instant};
+use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call, list_tool_calls};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc, watch};
 use workspace_runtime::agent_tooling::{HOST_TOOL_SERVER, RunTooling, ToolingSource};
+use workspace_runtime::waiting_tool_calls::{CallAnswer, ToolCallPermit, WaitingToolCalls};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const MCP_SERVER_NAME: &str = "gitvane";
@@ -47,12 +49,23 @@ pub const MCP_SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNKNOWN_TOOL: &str = "unknown_tool";
 const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
+const CALL_NOT_ANSWERED: &str = "tool call denied: nobody answered in time. \
+    Every further call of this tool in this run is denied at once.";
+const CALL_DENIED_BY_USER: &str = "tool call denied by the user. \
+    The same call with the same arguments is denied at once in this run.";
 const CALL_REJECTED: &str = "tool result rejected";
 const TOOL_CALL_METHOD: &str = "tools/call";
+const CANCELLED_METHOD: &str = "notifications/cancelled";
 const BATCH_REFUSED: &str = "batch_refused";
 const INBOUND_LINE_REJECTED: &str = "inbound_line_rejected";
 const HELLO_LINE_REJECTED: &str = "hello_line_rejected";
 const INITIAL_AUDIT_ELAPSED_MS: u64 = 0;
+const WAIT_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const TOOL_DESCRIPTION: &str = "GitVane tool";
+const ASKING_TOOL_DESCRIPTION: &str = "GitVane tool. The user has to approve every call; it can \
+    take ten minutes and is denied without an answer, so call it only when the task needs it.";
+const NEEDS_USER_APPROVAL: ToolDecision =
+    ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
 pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;
 
 struct RawMessage {
@@ -313,6 +326,7 @@ fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
         GitVaneTool::CodeGrep => (&["pattern"], &["path"]),
         GitVaneTool::CodeTree => (&[], &["path"]),
         GitVaneTool::BlobRead => (&["blobOid", "path"], &["lineRange"]),
+        GitVaneTool::CodeSearch => (&["query"], &[]),
     };
     let properties = required
         .iter()
@@ -369,17 +383,30 @@ impl<S: ToolingSource> ToolAuthority for RunToolAuthorization<S> {
 
 pub trait ToolAudit: Send + Sync {
     fn append(&self, record: &ToolCallRecord) -> impl Future<Output = Result<()>> + Send;
+
+    fn recorded(
+        &self,
+        run_id: AgentRunId,
+    ) -> impl Future<Output = Result<Vec<ToolCallRecord>>> + Send;
 }
 
 impl ToolAudit for SqlStore {
     async fn append(&self, record: &ToolCallRecord) -> Result<()> {
         append_tool_call(self, record).await
     }
+
+    async fn recorded(&self, run_id: AgentRunId) -> Result<Vec<ToolCallRecord>> {
+        list_tool_calls(self, &run_id).await
+    }
 }
 
 impl ToolAudit for Arc<SqlStore> {
     async fn append(&self, record: &ToolCallRecord) -> Result<()> {
         append_tool_call(self, record).await
+    }
+
+    async fn recorded(&self, run_id: AgentRunId) -> Result<Vec<ToolCallRecord>> {
+        list_tool_calls(self, &run_id).await
     }
 }
 
@@ -389,6 +416,16 @@ pub trait ToolExecutor: Send + Sync {
         grant: &RunToolGrant,
         input: ToolCallInput,
     ) -> impl Future<Output = Result<ToolCallOutput>> + Send;
+
+    fn execute_once(
+        &self,
+        grant: &RunToolGrant,
+        input: ToolCallInput,
+        permit: ToolCallPermit,
+    ) -> impl Future<Output = Result<ToolCallOutput>> + Send {
+        let _ = (grant, input, permit);
+        async { Err(rejected(AgentToolingRejection::Denied)) }
+    }
 
     fn authorize_bus(
         &self,
@@ -422,13 +459,109 @@ pub struct GitVaneToolServer<A, E, U> {
     authority: Arc<A>,
     executor: Arc<E>,
     audit: Arc<U>,
+    waiting: Arc<WaitingToolCalls>,
     authenticator: RelayAuthenticator,
+}
+
+#[derive(Default)]
+struct AskedCalls {
+    used_once: Vec<GitVaneTool>,
+    unanswered: Vec<GitVaneTool>,
+    denied: Vec<ToolCallInput>,
+}
+
+impl AskedCalls {
+    fn refusal(&self, grant: &RunToolGrant, input: &ToolCallInput) -> Option<&'static str> {
+        if self.unanswered.contains(&input.tool()) {
+            Some(CALL_NOT_ANSWERED)
+        } else if self.denied.contains(input) {
+            Some(CALL_DENIED_BY_USER)
+        } else {
+            (!grant.may_ask_for(&self.used_once, input.tool())).then_some(CALL_DENIED)
+        }
+    }
+}
+
+enum UserDecision {
+    Permitted(ToolCallPermit, ToolCallAnswerer),
+    Denied(ToolCallAnswerer),
+    Refused(&'static str),
+}
+
+struct AskingCalls(watch::Sender<Option<Vec<Value>>>);
+
+impl AskingCalls {
+    fn new() -> Self {
+        Self(watch::Sender::new(Some(Vec::new())))
+    }
+
+    fn holds(open: Option<&Vec<Value>>, id: &Value) -> bool {
+        open.is_some_and(|ids| ids.contains(id))
+    }
+
+    fn begin<'a>(&'a self, id: &'a Value) -> AskingCall<'a> {
+        self.0.send_modify(|open| {
+            if let Some(ids) = open {
+                ids.push(id.clone());
+            }
+        });
+        AskingCall { calls: self, id }
+    }
+
+    fn contains(&self, id: &Value) -> bool {
+        Self::holds(self.0.borrow().as_ref(), id)
+    }
+
+    fn give_up(&self, id: &Value) {
+        self.0.send_modify(|open| {
+            if let Some(ids) = open {
+                ids.retain(|held| held != id);
+            }
+        });
+    }
+
+    async fn until(&self, id: &Value, asking: bool) {
+        let mut changes = self.0.subscribe();
+        let ended =
+            changes.wait_for(|open| Self::holds(open.as_ref(), id) == asking).await.is_err();
+        if ended {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+struct AskingCall<'a> {
+    calls: &'a AskingCalls,
+    id: &'a Value,
+}
+
+impl AskingCall<'_> {
+    async fn given_up(&self) {
+        self.calls.until(self.id, false).await;
+    }
+}
+
+impl Drop for AskingCall<'_> {
+    fn drop(&mut self) {
+        self.calls.give_up(self.id);
+    }
+}
+
+struct OpenConnection<'a>(&'a AskingCalls);
+
+impl Drop for OpenConnection<'_> {
+    fn drop(&mut self) {
+        self.0.0.send_replace(None);
+    }
 }
 
 struct RunHandler<A, E, U> {
     authority: Arc<A>,
     executor: Arc<E>,
     audit: Arc<U>,
+    waiting: Arc<WaitingToolCalls>,
+    asked: Mutex<AskedCalls>,
+    asking: AskingCalls,
     grant: RunToolGrant,
     fence: RepositoryLeaseFence,
     sequence: AtomicU64,
@@ -445,11 +578,12 @@ impl Drop for AbortBridge {
 impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static>
     GitVaneToolServer<A, E, U>
 {
-    pub fn new(authority: A, executor: E, audit: U) -> Self {
+    pub fn new(authority: A, executor: E, audit: U, waiting: Arc<WaitingToolCalls>) -> Self {
         Self {
             authority: Arc::new(authority),
             executor: Arc::new(executor),
             audit: Arc::new(audit),
+            waiting,
             authenticator: RelayAuthenticator::new(),
         }
     }
@@ -500,13 +634,23 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         vm_id: MicroVmSessionId,
         nonce: [u8; HOST_NONCE_BYTES],
     ) -> Result<()> {
+        let recorded = self.audit.recorded(grant.run_id()).await?;
+        let last_sequence = recorded.iter().map(ToolCallRecord::sequence).fold(0, u64::max);
+        let used_once = recorded
+            .iter()
+            .filter(|record| record.decision().approved_once())
+            .filter_map(|record| GitVaneTool::from_wire_name(record.tool()))
+            .collect();
         let handler = Arc::new(RunHandler {
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),
             audit: Arc::clone(&self.audit),
+            waiting: Arc::clone(&self.waiting),
+            asked: Mutex::new(AskedCalls { used_once, ..AskedCalls::default() }),
+            asking: AskingCalls::new(),
             grant,
             fence,
-            sequence: AtomicU64::new(0),
+            sequence: AtomicU64::new(last_sequence),
         });
         if let Err(error) = self
             .authenticator
@@ -583,6 +727,7 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
     let request_sender = reader.sender();
     let (response_id_sender, mut response_id_receiver) = mpsc::unbounded_channel();
     let requests = async {
+        let connection = OpenConnection(&handler.asking);
         loop {
             let line = match reader.line().await {
                 Ok(Some(line)) => line,
@@ -643,13 +788,22 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                     serde_json::to_value(&message.id)
                         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
                 ),
-                Ok(ClientJsonRpcMessage::Notification(_))
-                | Ok(ClientJsonRpcMessage::Response(_) | ClientJsonRpcMessage::Error(_)) => None,
+                Ok(ClientJsonRpcMessage::Notification(_)) => {
+                    if let Some(id) = cancelled_request(&line)? {
+                        handler.asking.give_up(&id);
+                    }
+                    None
+                }
+                Ok(ClientJsonRpcMessage::Response(_) | ClientJsonRpcMessage::Error(_)) => None,
                 Err(_) => {
                     handler.audit_malformed(None, &line, true).await?;
                     continue;
                 }
             };
+            if expected_id.as_ref().is_some_and(|id| handler.asking.contains(id)) {
+                handler.audit_malformed(None, &line, false).await?;
+                continue;
+            }
             to_server
                 .write_all(&line)
                 .await
@@ -659,20 +813,27 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                 .await
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
             if let Some(expected_id) = expected_id {
-                loop {
-                    let reply_id = tokio::time::timeout(
-                        std::time::Duration::from_millis(MAX_TOOL_CALL_ELAPSED_MS),
-                        response_id_receiver.recv(),
-                    )
-                    .await
-                    .map_err(|_| rejected(AgentToolingRejection::TimedOut))?
-                    .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
-                    if expected_id == reply_id {
-                        break;
+                let answered = async {
+                    loop {
+                        let reply_id = response_id_receiver
+                            .recv()
+                            .await
+                            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+                        if reply_id == expected_id {
+                            return Ok::<(), Error>(());
+                        }
                     }
+                };
+                let limit = Duration::from_millis(MAX_TOOL_CALL_ELAPSED_MS);
+                tokio::select! {
+                    answered = tokio::time::timeout(limit, answered) => {
+                        answered.map_err(|_| rejected(AgentToolingRejection::TimedOut))??;
+                    }
+                    () = handler.asking.until(&expected_id, true) => {}
                 }
             }
         }
+        drop(connection);
         to_server.shutdown().await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))
     };
     tokio::try_join!(
@@ -680,6 +841,12 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
         forward_responses(from_server, response_sender, response_id_sender)
     )?;
     Ok(())
+}
+
+fn cancelled_request(line: &[u8]) -> Result<Option<Value>> {
+    let message: Value = serde_json::from_slice(line)
+        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+    Ok((message["method"] == CANCELLED_METHOD).then(|| message["params"]["requestId"].clone()))
 }
 
 async fn send_rejection<C: RelayChannel>(
@@ -878,6 +1045,68 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         self.audit.append(&record).await
     }
 
+    async fn decide(&self, tool: GitVaneTool) -> Result<ToolDecision> {
+        let decision = self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await?;
+        if decision == ToolDecision::Allowed && !self.grant.approved_tools().contains(&tool) {
+            return Ok(ToolDecision::Denied { source: ToolDecisionSource::Validation });
+        }
+        Ok(decision)
+    }
+
+    async fn may_ask_for(&self, tool: GitVaneTool) -> bool {
+        self.grant.may_ask_for(&self.asked.lock().await.used_once, tool)
+    }
+
+    async fn refusal(&self, input: &ToolCallInput) -> Option<&'static str> {
+        self.asked.lock().await.refusal(&self.grant, input)
+    }
+
+    async fn ask_user(
+        &self,
+        input: &ToolCallInput,
+        sequence: u64,
+        request_id: &Value,
+    ) -> Result<UserDecision> {
+        let tool = input.tool();
+        if let Some(reason) = self.refusal(input).await {
+            return Ok(UserDecision::Refused(reason));
+        }
+        let mut wait = self.waiting.register(&self.grant, sequence, input)?;
+        let asking = self.asking.begin(request_id);
+        loop {
+            let answer = tokio::select! {
+                biased;
+                () = asking.given_up() => return Ok(UserDecision::Refused(CALL_DENIED)),
+                answer = wait.answer_within(WAIT_CHECK_INTERVAL) => answer?,
+            };
+            match answer {
+                CallAnswer::Approved(permit, by) => {
+                    let mut asked = self.asked.lock().await;
+                    if !self.grant.may_ask_for(&asked.used_once, tool) {
+                        return Ok(UserDecision::Refused(CALL_DENIED));
+                    }
+                    asked.used_once.push(tool);
+                    return Ok(UserDecision::Permitted(permit, by));
+                }
+                CallAnswer::Denied(by) => {
+                    self.asked.lock().await.denied.push(input.clone());
+                    return Ok(UserDecision::Denied(by));
+                }
+                CallAnswer::Unanswered => {
+                    self.asked.lock().await.unanswered.push(tool);
+                    return Ok(UserDecision::Refused(CALL_NOT_ANSWERED));
+                }
+                CallAnswer::Pending => {}
+            }
+            if self.decide(tool).await? != NEEDS_USER_APPROVAL {
+                return Ok(UserDecision::Refused(CALL_DENIED));
+            }
+            if let Some(reason) = self.refusal(input).await {
+                return Ok(UserDecision::Refused(reason));
+            }
+        }
+    }
+
     async fn call(
         &self,
         request: CallToolRequestParams,
@@ -910,9 +1139,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let mut failed_decision = ToolDecision::AuthorizationFailed;
         let outcome: Result<(ToolDecision, CallToolResult)> = async {
             let mut decision = match tool {
-                Some(tool) if valid_payload && self.grant.approved_tools().contains(&tool) => {
-                    self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await?
-                }
+                Some(tool) if valid_payload => self.decide(tool).await?,
                 None if valid_payload && bus_tool.is_some() => {
                     if self
                         .executor
@@ -930,8 +1157,28 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 }
                 _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
             };
+            let input = tool.map(|_| tool_call_input(&request));
+            let mut permit = None;
+            let mut refusal = CALL_DENIED;
+            if decision == NEEDS_USER_APPROVAL
+                && let Some(Ok(input)) = &input
+            {
+                let asking_id = serde_json::to_value(request_id)
+                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                match self.ask_user(input, sequence, &asking_id).await? {
+                    UserDecision::Permitted(once, by) => {
+                        permit = Some(once);
+                        decision = ToolDecision::Answered { by, approved: true };
+                    }
+                    UserDecision::Denied(by) => {
+                        refusal = CALL_DENIED_BY_USER;
+                        decision = ToolDecision::Answered { by, approved: false };
+                    }
+                    UserDecision::Refused(reason) => refusal = reason,
+                }
+            }
             failed_decision = decision;
-            let result = if decision == ToolDecision::Allowed {
+            let result = if decision == ToolDecision::Allowed || decision.approved_once() {
                 if let Some(bus_tool) = bus_tool {
                     let arguments = serde_json::to_value(&request.arguments)
                         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
@@ -968,29 +1215,23 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                         result
                     }
                 } else {
-                    let arguments = match &request.arguments {
-                        Some(arguments) => json!(arguments),
-                        None => json!({}),
-                    };
-                    let input: std::result::Result<ToolCallInput, _> =
-                        serde_json::from_value(json!({"name": name, "arguments": arguments}));
                     match input {
-                        Ok(input) => {
-                            let output =
-                                self.executor.execute(&self.grant, input).await.inspect_err(
-                                    |error| {
-                                        if matches!(
-                                            error,
-                                            Error::AgentTooling {
-                                                reason: AgentToolingRejection::Denied
-                                            }
-                                        ) {
-                                            failed_decision = ToolDecision::Denied {
-                                                source: ToolDecisionSource::Broker,
-                                            };
-                                        }
-                                    },
-                                )?;
+                        Some(Ok(input)) => {
+                            let executed = match permit {
+                                Some(permit) => {
+                                    self.executor.execute_once(&self.grant, input, permit).await
+                                }
+                                None => self.executor.execute(&self.grant, input).await,
+                            };
+                            let output = executed.inspect_err(|error| {
+                                if matches!(
+                                    error,
+                                    Error::AgentTooling { reason: AgentToolingRejection::Denied }
+                                ) {
+                                    failed_decision =
+                                        ToolDecision::Denied { source: ToolDecisionSource::Broker };
+                                }
+                            })?;
                             let encoded = serde_json::to_string(&output)
                                 .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
                             let result = if output.is_error() {
@@ -1008,7 +1249,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                                 result
                             }
                         }
-                        Err(_) => {
+                        Some(Err(_)) | None => {
                             decision =
                                 ToolDecision::Denied { source: ToolDecisionSource::Validation };
                             CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)])
@@ -1016,7 +1257,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                     }
                 }
             } else {
-                CallToolResult::error(vec![ContentBlock::text(CALL_DENIED)])
+                CallToolResult::error(vec![ContentBlock::text(refusal)])
             };
             Ok((decision, result))
         }
@@ -1076,6 +1317,14 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
     }
 }
 
+fn tool_call_input(request: &CallToolRequestParams) -> serde_json::Result<ToolCallInput> {
+    let arguments = match &request.arguments {
+        Some(arguments) => json!(arguments),
+        None => json!({}),
+    };
+    serde_json::from_value(json!({"name": request.name, "arguments": arguments}))
+}
+
 fn valid_tool_name(name: &str) -> bool {
     name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
         && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -1124,15 +1373,14 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         _context: RequestContext<RoleServer>,
     ) -> std::result::Result<ListToolsResult, ErrorData> {
         let mut tools = Vec::new();
-        for tool in self.grant.approved_tools().iter().copied() {
-            let decision = self
-                .authority
-                .authorize(&self.grant, self.fence, tool, now_ms().map_err(mcp_error)?)
-                .await
-                .map_err(mcp_error)?;
-            if decision == ToolDecision::Allowed {
-                tools.push(Tool::new(tool.wire_name(), "GitVane tool", schema(tool)));
-            }
+        for tool in GitVaneTool::ALL {
+            let description = match self.decide(tool).await.map_err(mcp_error)? {
+                ToolDecision::Allowed => TOOL_DESCRIPTION,
+                NEEDS_USER_APPROVAL if self.may_ask_for(tool).await => ASKING_TOOL_DESCRIPTION,
+                ToolDecision::Denied { source: ToolDecisionSource::RunFence } => break,
+                _ => continue,
+            };
+            tools.push(Tool::new(tool.wire_name(), description, schema(tool)));
         }
         for tool in BusMcpTool::ALL {
             if self.executor.authorize_bus(&self.grant, tool).await.map_err(mcp_error)? {

@@ -6,13 +6,37 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
+use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::guest_layer_cache::{
     BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer,
 };
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
 const STAGED_NAME: &str = "layer.squashfs";
+const ACCOUNT_DISK_BYTES: u64 = 4096;
 const CONCURRENT_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[test]
+fn an_account_disk_belongs_to_one_account_and_one_session() {
+    let root = tempfile::tempdir().expect("root");
+    let [first, second] = ["first", "second"].map(|account| root.path().join(account));
+    fs::create_dir(&first).expect("first profile");
+    fs::create_dir(&second).expect("second profile");
+    let disk = AntigravityAccountDisk::lease(&first, ACCOUNT_DISK_BYTES).expect("first disk");
+    disk.record_sign_in().expect("signed in");
+    assert!(matches!(
+        AntigravityAccountDisk::lease(&first, ACCOUNT_DISK_BYTES),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::AccountDiskInUse, .. })
+    ));
+    let other = AntigravityAccountDisk::lease(&second, ACCOUNT_DISK_BYTES).expect("second disk");
+    assert_ne!(disk.path(), other.path());
+    assert!(antigravity_signed_in(&first).expect("first state"));
+    assert!(!antigravity_signed_in(&second).expect("second state"));
+    let removed = disk.path().to_path_buf();
+    disk.delete().expect("sign out");
+    assert!(!removed.exists() && other.path().exists());
+    assert!(!antigravity_signed_in(&first).expect("signed out"));
+}
 
 #[test]
 fn user_layer_removal_respects_run_lease_and_guest_remove_all_preserves_user_layers() {

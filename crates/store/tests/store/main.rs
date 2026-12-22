@@ -3,6 +3,8 @@ mod advisory_store;
 #[cfg(unix)]
 #[path = "../agent_environment_cache.rs"]
 mod agent_environment_cache;
+#[path = "../agent_records_migration.rs"]
+mod agent_records_migration;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]
@@ -17,8 +19,8 @@ mod cache_engine;
 mod cache_roles;
 #[path = "../ci_insights_cache.rs"]
 mod ci_insights_cache;
-#[path = "../code_index_cache.rs"]
-mod code_index_cache;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../commit_graph_cache.rs"]
 mod commit_graph_cache;
 #[path = "../commit_index.rs"]

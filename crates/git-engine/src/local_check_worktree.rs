@@ -70,6 +70,31 @@ pub fn recover_local_check_worktree(
     recover_locked(&repository, name, path)
 }
 
+fn managed_name(name: &str) -> bool {
+    name.strip_prefix(WORKTREE_PREFIX).is_some_and(|suffix| {
+        suffix.len() == RANDOM_BYTES * HEX_DIGITS_PER_BYTE
+            && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+fn prune_abandoned(repository: &Repository) -> Result<(), Error> {
+    let names = repository.worktrees().map_err(|error| git_err(RECOVER_OPERATION, error))?;
+    for name in names.iter() {
+        let name = name.map_err(|error| git_err(RECOVER_OPERATION, error))?;
+        if !managed_name(name) {
+            continue;
+        }
+        let worktree =
+            repository.find_worktree(name).map_err(|error| git_err(RECOVER_OPERATION, error))?;
+        if std::fs::symlink_metadata(worktree.path())
+            .is_err_and(|cause| cause.kind() == std::io::ErrorKind::NotFound)
+        {
+            worktree.prune(None).map_err(|error| git_err(RECOVER_OPERATION, error))?;
+        }
+    }
+    Ok(())
+}
+
 fn recover_locked(repository: &Repository, name: &str, path: &Path) -> Result<(), Error> {
     let root = std::env::temp_dir().join(LOCAL_CHECK_WORKTREE_ROOT_PREFIX);
     let managed_path = path
@@ -77,12 +102,7 @@ fn recover_locked(repository: &Repository, name: &str, path: &Path) -> Result<()
         .and_then(|part| part.to_str())
         .and_then(|part| part.strip_prefix(WORKTREE_PREFIX))
         .is_some_and(|suffix| !suffix.is_empty());
-    if !name.starts_with(WORKTREE_PREFIX)
-        || name.len() != WORKTREE_PREFIX.len() + RANDOM_BYTES * HEX_DIGITS_PER_BYTE
-        || !name[WORKTREE_PREFIX.len()..].bytes().all(|byte| byte.is_ascii_hexdigit())
-        || !managed_path
-        || path.parent() != Some(root.as_path())
-    {
+    if !managed_name(name) || !managed_path || path.parent() != Some(root.as_path()) {
         return Err(Error::Validation { reason: UNSAFE_MANAGED_ROOT.to_owned() });
     }
     match std::fs::symlink_metadata(&root) {
@@ -215,6 +235,9 @@ pub fn create_local_check_worktree(
         detail: error.to_string(),
     })?;
     let _reservation = lock_common(&common_repository_path)?;
+    if let Err(error) = prune_abandoned(&repository) {
+        tracing::warn!(%error, "abandoned check worktrees were not pruned");
+    }
     let result = (|| {
         let branch = crate::ref_transaction::create_branch(
             &repository,

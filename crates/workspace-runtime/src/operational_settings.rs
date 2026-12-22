@@ -5,14 +5,14 @@ use shared_types::durable::{
     DEFAULT_INTERFACE_SCALE_PERCENT, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT,
     MIN_INTERFACE_SCALE_PERCENT,
 };
-use shared_types::{AgentCli, AppSettings};
+use shared_types::{AgentCli, AppSettings, PointerSharing};
 
 pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
     match kind {
         RunKind::Author => Ok(settings.agents.feature_cli),
         RunKind::Reviewer | RunKind::LocalTask => Ok(settings.agents.reviewer_cli),
         RunKind::Conflict => Ok(settings.agents.conflict_cli),
-        RunKind::UserLayerBuild => {
+        RunKind::UserLayerBuild | RunKind::AccountSignIn => {
             Err(Error::invalid_agent_run(InvalidRequestSite::UserLayerBuildCliUnsupported))
         }
     }
@@ -22,6 +22,7 @@ pub fn model_for_cli(settings: &AppSettings, cli: AgentCli) -> Option<ModelField
     match cli {
         AgentCli::Codex => settings.agents.codex_model.clone(),
         AgentCli::ClaudeCode => settings.agents.claude_code_model.clone(),
+        AgentCli::Antigravity => settings.agents.antigravity_model.clone(),
     }
 }
 
@@ -57,6 +58,14 @@ pub fn update_app_settings(
 pub fn remember_feedback_email(store: &store::SqlStore, email: &str) -> Result<AppSettings> {
     update_app_settings(store, |settings| {
         settings.feedback.last_email = email.to_owned();
+        Ok(())
+    })
+}
+
+pub fn answer_pointer_question(store: &store::SqlStore, show: bool) -> Result<AppSettings> {
+    update_app_settings(store, |settings| {
+        settings.presence.show_pointer =
+            if show { PointerSharing::On } else { PointerSharing::Off };
         Ok(())
     })
 }

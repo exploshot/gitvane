@@ -91,6 +91,9 @@ impl RunnerOutputStream {
                         reason: AgentRunError::SubscriptionRefreshFailed,
                     });
                 }
+                RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                    GuestExit::ModelKeyRefused { reason },
+                )) => return Err(Error::ModelKeyRefused { reason }),
                 RunnerLiveness::Exited(exit) => {
                     break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
                 }
@@ -160,6 +163,9 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
             if outcome == GuestExit::SubscriptionRefreshFailed {
                 return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
             }
+            if let GuestExit::ModelKeyRefused { reason } = outcome {
+                return Err(Error::ModelKeyRefused { reason });
+            }
             if outcome == GuestExit::Lost {
                 return Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Stream,
@@ -202,6 +208,9 @@ impl RunnerExitEvidence {
             }
             Self::MicroVm(GuestExit::SubscriptionRefreshFailed) => {
                 RunFailure::SubscriptionRefreshFailed
+            }
+            Self::MicroVm(GuestExit::ModelKeyRefused { reason }) => {
+                RunFailure::ModelAccountRefused { refusal: *reason }
             }
             Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code: *code },
             Self::MicroVm(GuestExit::Failed { stage }) => {
@@ -357,6 +366,10 @@ impl Drop for RunHandle {
 impl RunHandle {
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
+    }
+
+    pub fn cancel(&self) {
+        self.runner.cancel();
     }
 
     pub fn open_host_mcp_channel(
@@ -865,7 +878,9 @@ pub fn apply_run_transition(
         (
             Running,
             RunTransition::Failed(
-                RunFailure::RunnerExitCode { .. } | RunFailure::AgentCliExited { .. },
+                RunFailure::RunnerExitCode { .. }
+                | RunFailure::AgentCliExited { .. }
+                | RunFailure::ModelAccountRefused { .. },
             ),
         ) => (Failed, RunStepKind::GuestExit),
         (Running, RunTransition::RecoveryBlocked(RunFailure::AgentCliExited { .. })) => {

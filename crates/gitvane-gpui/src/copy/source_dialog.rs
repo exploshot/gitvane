@@ -23,6 +23,7 @@ pub const CLONE_HINT_HTTPS: &str = "https URL";
 pub const CLONE_HINT_LOCAL: &str = "local path";
 pub const CLONE_FORGE_GITHUB: &str = "GitHub";
 pub const CLONE_FORGE_GITLAB: &str = "GitLab";
+pub const CLONE_FORGE_FORGEJO: &str = "Forgejo";
 pub const CLONE_HISTORY_FULL: &str = "Full history";
 pub const CLONE_HISTORY_SHALLOW: &str = "Shallow (latest commit)";
 pub const CLONE_BROWSE: &str = "Browse…";
@@ -79,6 +80,13 @@ pub const REMOTE_REPOSITORY_BADGE: &str = "repository";
 pub const REMOTE_DIRECTORY_FAILED: &str = "Could not list the remote directory.";
 pub const JOB_LISTING_HOSTS: &str = "Reading SSH config hosts";
 pub const JOB_LISTING_DIRECTORY: &str = "Listing remote directory";
+pub const JOB_RESOLVING_SSH_USER: &str = "Reading the SSH user";
+pub const REMOTE_USER_FAILED: &str = "Could not read the SSH user for this host.";
+const REMOTE_EFFECTIVE_USER_PREFIX: &str = "SSH user: ";
+
+pub fn remote_effective_user(user: &str) -> String {
+    format!("{REMOTE_EFFECTIVE_USER_PREFIX}{user}")
+}
 
 pub fn clone_hint(forge: &str, transport: &str) -> String {
     format!("{forge} · {transport}")

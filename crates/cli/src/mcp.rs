@@ -1,12 +1,13 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
-use crate::commands::agent::AgentCommand;
-use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
+use crate::commands::agent::{self, AgentCommand, ModelCommand, OWNERS_COMMAND, OwnershipPage};
 use crate::commands::agent_conflict;
+use crate::commands::branch::BranchCommand;
 use crate::commands::git::{
     ConflictPlanCommand, FileCommand, GitCommand, PatchCommand, RebasePlanCommand,
 };
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
+use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
 use crate::{Cli, Command, GlobalArgs, Target, commands};
@@ -96,6 +97,11 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "device.revert",
     "device.trust",
     "device.untrust",
+    "companion.list",
+    "companion.allow",
+    "companion.deny",
+    "companion.revoke",
+    "companion.serve",
     "space.list",
     "space.create",
     "space.device-code",
@@ -109,7 +115,10 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "space.unlink",
     "space.sync",
     "space.delete",
+    "space.take-version",
+    "space.drop-trust",
     "team-document.create",
+    "team-document.rebind",
     "team-document.sync",
     "team-document.sync-peer",
     "team-document.serve",
@@ -117,11 +126,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.thread-post-back",
     "preview.config.authorize",
     "preview.config.approve",
+    "preview.config.edit",
     "preview.compare",
-    "account.model.connect",
-    "account.model.api-key",
-    "account.model.local",
-    "account.model.login",
     "account.provider.connect",
     "account.provider.disconnect",
     "account.provider.oauth.availability",
@@ -130,12 +136,20 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.oauth.callback",
     "account.provider.oauth.poll",
     "account.provider.oauth.cancel",
+    "settings.set",
+    "issue.jira.transition",
+    "issue.jira.comment",
+    "issue.jira.link-pr",
     "issue.tracker.connect",
+    "issue.tracker.add",
+    "issue.tracker.update",
+    "issue.tracker.forget-credentials",
     "issue.tracker.disconnect",
     "issue.tracker.bind",
     "issue.tracker.unbind",
     "issue.tracker.browse",
     "issue.provider.browse",
+    "issue.provider.transition",
     "issue.comment",
     "issue.set",
     "issue.time",
@@ -163,7 +177,35 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.browse",
     "pr.start",
     "pr.create",
+    "flow.approve",
+    "flow.reject",
+    "flow.run.approve",
+    "flow.run.reject",
+    "multiplan.approve",
+    "multiplan.answer",
+    "multiplan.reopen",
+    "multiplan.read",
+    "multiplan.suggestion",
+    "multiplan.agent-questions",
     "multiplan.open-pr",
+    "multiplan.edit.title",
+    "multiplan.edit.plan",
+    "multiplan.edit.link",
+    "multiplan.edit.rename",
+    "multiplan.edit.remove",
+    "multiplan.edit.group",
+    "multiplan.edit.rename-group",
+    "multiplan.edit.remove-group",
+    "multiplan.edit.order",
+    "multiplan.edit.unorder",
+    "multiplan.edit.size",
+    "multiplan.edit.estimate",
+    "multiplan.edit.add-step",
+    "multiplan.edit.rename-step",
+    "multiplan.edit.step-done",
+    "multiplan.edit.move-step",
+    "multiplan.edit.remove-step",
+    "multiplan.edit.undo",
     "pr.merge",
     "pr.enable-auto-merge",
     "pr.disable-auto-merge",
@@ -172,6 +214,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.close",
     "pr.reopen",
     "pr.ready",
+    "pr.draft",
     "pr.rerun-checks",
     "pr.rerun-job",
     "pr.request-reviewers",
@@ -188,7 +231,17 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.outbox-resolve",
     "pr.defer",
     "pr.undefer",
+    "push",
+    "subtree.push",
+    "stack.submit",
+    "stack.submit-recover",
+    "stack.land",
+    "stack.land-recover",
+    "stack.bind-provider",
 ];
+const BRANCH_DELETE_TOOL: &str = "branch.delete";
+const REMOTE_BRANCH_ARGS: [&str; 2] = ["on_remote", "into"];
+const REMOTE_BRANCH_DELETE_REFUSED: &str = "MCP tools cannot delete branches on a remote";
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];
 const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
@@ -204,7 +257,7 @@ const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
     "pr.issue.list",
     "pr.start-check",
 ];
-const LOCAL_TRACKER_TOOLS: &[&str] = &[
+const PATH_KEYED_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
     "issue.tracker.previews",
@@ -214,7 +267,8 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 15] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 20] = [
+    "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
     "agent.env.status",
@@ -225,8 +279,12 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 15] = [
     "agent.lease.repair",
     "agent.bus.mode",
     "agent.bus.release",
+    "agent.bus.mailbox-mode",
+    "agent.bus.release-run",
     "agent.bus.bridge",
     "agent.tool.grant-approve",
+    "agent.tool.waiting",
+    "agent.tool.answer",
     "agent.tool.server",
     "agent.tool.scope",
     "agent.conflict.discard",
@@ -235,15 +293,22 @@ const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.
 const PATH_INSPECTION_TOOLS: [&str; 2] = ["repo.path.canonicalize", "repo.path.probe"];
 const AUTHORIZED_RETENTION_TOOL: &str = "agent.model.retention.set";
 const EXECUTABLE_PARENT_TOOL: &str = "graph";
-const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
+const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.open",
+    "repo.recent.set",
+    "repo.recent.remove",
+    "repo.recent.relocate",
+    "repo.recent.pin",
+    "repo.recent.unpin",
     "repo.store",
-    "repo.grant.list",
-    "repo.grant.revoke",
+    "repo.grant",
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 9] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 12] = [
+    "account.model",
+    "account.gitvane",
+    "agent.run.attach",
     "remote-host.connect",
     "remote-host.reopen",
     "remote.worker.launch",
@@ -641,7 +706,9 @@ fn tool_available(
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!name.starts_with(PREVIEW_TOOL_PREFIX) || global.remote.is_none())
-        && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
+        && (!PATH_KEYED_TRACKER_TOOLS.contains(&name)
+            || global.remote.is_none()
+            || global.ssh_host.is_some())
         && (!LOCAL_WORKDIR_FILE_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
         && (!GRANTED_PROVIDER_TOOLS.contains(&name)
@@ -656,6 +723,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         if (GRANTED_PROVIDER_TOOLS.contains(&tool)
             && (name == PROVIDER_TOKEN_ENV || name == PROVIDER_REMOTE_ID))
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
+            || (tool == BRANCH_DELETE_TOOL && REMOTE_BRANCH_ARGS.contains(&name))
         {
             continue;
         }
@@ -1889,14 +1957,15 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    admit_model_accounts(&command, global).await?;
     if matches!(
         &command,
-        Command::Account { command: AccountCommand::Model { .. } | AccountCommand::Gitvane { .. } }
-    ) {
-        return Err(Error::Validation {
-            reason: "model and GitVane account commands require a local gv session".to_owned(),
-        }
-        .into());
+        Command::Agent { command: AgentCommand::Model { command: ModelCommand::Snapshot } }
+    ) && global.remote.is_none()
+    {
+        let root = crate::data_dir::app_data_dir()?;
+        let store = Arc::new(store::open_peer_sql_store(&root)?);
+        return agent::subscription_snapshot(store, &root).await;
     }
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
@@ -2019,6 +2088,10 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
         argv.push(OsString::from("--grant"));
         argv.push(OsString::from(grant));
     }
+    if let Some(ssh_host) = &global.ssh_host {
+        argv.push(OsString::from("--ssh-host"));
+        argv.push(OsString::from(ssh_host));
+    }
     argv.extend(name.split(TOOL_PATH_SEPARATOR).map(OsString::from));
     argv.extend(arguments.into_iter().map(OsString::from));
     match Cli::try_parse_from(&argv) {
@@ -2043,6 +2116,12 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
             };
             if supplied {
                 return Err(validation(PROVIDER_TOKEN_ENV_REFUSED));
+            }
+            if matches!(
+                &cli.command,
+                Command::Branch { command: BranchCommand::Delete { on_remote: Some(_), .. } }
+            ) {
+                return Err(validation(REMOTE_BRANCH_DELETE_REFUSED));
             }
             if RESOURCE_DIR_TOOLS.contains(&name) {
                 let overridden = match &cli.command {
@@ -2122,7 +2201,10 @@ fn validation(reason: &str) -> Failure {
 }
 
 fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {
-    parsed.repo != server.repo || parsed.remote != server.remote || parsed.grant != server.grant
+    parsed.repo != server.repo
+        || parsed.remote != server.remote
+        || parsed.grant != server.grant
+        || parsed.ssh_host != server.ssh_host
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {

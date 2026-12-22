@@ -27,6 +27,9 @@ use crate::github::{
 };
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
+use crate::provider_issues::{
+    IssueReport, RowsReport, comments_of, gitlab_comment, report_comments,
+};
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
@@ -662,9 +665,10 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
         let issue = self.reference_issue(repository, number).await?;
-        self.issue_with_details(repository, issue).await
+        self.issue_with_details(repository, issue, report).await
     }
 
     pub async fn reference_issue(
@@ -729,46 +733,46 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         mut issue: ProviderIssue,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
         let mut path = self.repository_path(repository)?;
         path.extend(["issues".into(), positive_number(issue.number)?]);
-        let mut notes_path = path.clone();
-        notes_path.push("notes".to_owned());
-        let comments = crate::provider_issues::issue_rows(&self.client, &borrow_path(&notes_path))
-            .await?
-            .iter()
-            .map(crate::provider_issues::gitlab_comment)
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect();
-        let mut links_path = path.clone();
-        links_path.push("links".to_owned());
-        let linked_issues =
-            crate::provider_issues::issue_rows(&self.client, &borrow_path(&links_path))
-                .await?
-                .iter()
+        let arrived = |rows: &[Value]| report_comments(&issue, rows, gitlab_comment, report);
+        let (notes, links, pulls) = tokio::try_join!(
+            self.issue_detail_rows(&path, "notes", &arrived),
+            self.issue_detail_rows(&path, "links", &|_| Ok(())),
+            self.issue_detail_rows(&path, "related_merge_requests", &|_| Ok(())),
+        )?;
+        let complete = notes.complete && links.complete && pulls.complete;
+        let comments = comments_of(&notes.items, gitlab_comment)?;
+        let relations = |rows: &[Value], is_pull| {
+            rows.iter()
                 .map(|row| {
-                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), false)
+                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), is_pull)
                 })
-                .collect::<Result<Vec<_>>>()?;
-        let mut pulls_path = path;
-        pulls_path.push("related_merge_requests".to_owned());
-        let linked_pull_requests =
-            crate::provider_issues::issue_rows(&self.client, &borrow_path(&pulls_path))
-                .await?
-                .iter()
-                .map(|row| {
-                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), true)
-                })
-                .collect::<Result<Vec<_>>>()?;
+                .collect::<Result<Vec<_>>>()
+        };
+        let linked_issues = relations(&links.items, false)?;
+        let linked_pull_requests = relations(&pulls.items, true)?;
         crate::provider_issues::attach_details(
             &mut issue,
             comments,
             linked_issues,
             linked_pull_requests,
+            complete,
         );
         Ok(issue)
+    }
+
+    async fn issue_detail_rows(
+        &self,
+        issue_path: &[String],
+        segment: &str,
+        report: &RowsReport<'_>,
+    ) -> Result<crate::provider_issues::IssueRows> {
+        let mut path = borrow_path(issue_path);
+        path.push(segment);
+        crate::provider_issues::issue_rows_reporting(&self.client, &path, report).await
     }
 
     pub async fn change_request(

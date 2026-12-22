@@ -9,7 +9,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
+    BumpTarget, DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
 };
 
 use super::{DiffSlot, LoadKind, RepositoryState, RepositoryView};
@@ -30,6 +30,7 @@ use crate::organisms::{
 };
 use crate::runtime::{DependencyDetailRequest, ReleaseSource};
 use crate::theme;
+use crate::views::open_external;
 use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
@@ -41,28 +42,25 @@ impl RepositoryView {
         let load = self.history_deps_mut().begin_inventory();
         let generation = load.generation;
         let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
             reading,
             cx,
             move |view, outcome, cx| {
-                let notices = match &outcome {
-                    Ok(MatchedInventory {
-                        outcome: DependencyInventoryOutcome::Ready(read),
-                        ..
-                    }) if view.history_deps().inventory_admits(generation) => {
-                        Some(read_notices(read))
-                    }
-                    _ => None,
-                };
-                let mut rows = None;
+                let mut notices = None;
+                let mut unmatched = None;
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
-                    |model, outcome| {
-                        let (matched, failures) = model.apply_inventory(generation, outcome);
-                        rows = matched;
-                        failures
+                    |model, (shown, listed)| {
+                        if model.inventory_admits(generation) {
+                            if let DependencyInventoryOutcome::Ready(read) = &shown.outcome {
+                                notices = Some(read_notices(read));
+                            }
+                            model.list_inventory(shown);
+                            unmatched = Some(listed);
+                        }
+                        None
                     },
                     move |model| model.fail_inventory(generation),
                     cx,
@@ -75,14 +73,53 @@ impl RepositoryView {
                         cx,
                     );
                 }
-                view.settle_dependency_selection(cx);
-                if let Some(rows) = rows {
-                    view.load_dependency_releases(generation, rows, cx);
+                if let Some(listed) = unmatched {
+                    view.match_dependency_inventory(generation, listed, cx);
                 }
             },
         );
         self.load_dependency_compare(cx);
         self.load_dependency_policies(cx);
+    }
+
+    fn match_dependency_inventory(
+        &mut self,
+        generation: u64,
+        listed: MatchedInventory,
+        cx: &mut Context<Self>,
+    ) {
+        let matching = self.runtime.dependency_matching(listed);
+        self.spawn_loading(
+            copy::JOB_MATCHING_DEPENDENCY_ADVISORIES,
+            matching,
+            cx,
+            move |view, outcome, cx| {
+                let mut rows = None;
+                let mut unresolved = None;
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_MATCHING_FAILED,
+                    |model, matched| {
+                        let (matched, failures) = model.apply_inventory(generation, matched);
+                        rows = matched;
+                        failures
+                    },
+                    |model| {
+                        let admitted = model.inventory_admits(generation);
+                        if admitted {
+                            unresolved = model.fail_matching();
+                        }
+                        admitted
+                    },
+                    cx,
+                );
+                view.report_dependency_failure(unresolved, cx);
+                if let Some(rows) = rows {
+                    view.settle_dependency_selection(cx);
+                    view.load_dependency_releases(generation, rows, cx);
+                }
+            },
+        );
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {
@@ -381,7 +418,7 @@ impl RepositoryView {
         );
     }
 
-    fn plan_dependency_bump(&mut self, cx: &mut Context<Self>) {
+    fn plan_dependency_bump(&mut self, target: BumpTarget, cx: &mut Context<Self>) {
         let model = self.history_deps_mut();
         let (Some(generation), Some(identity)) =
             (model.explore_mut().begin_plan(), model.selected_identity().cloned())
@@ -389,7 +426,7 @@ impl RepositoryView {
             return;
         };
         let head = model.loaded_head().to_owned();
-        let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity);
+        let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity, target);
         self.spawn_tracked(
             copy::JOB_PLANNING_DEPENDENCY_BUMP,
             planning,
@@ -621,7 +658,16 @@ impl RepositoryView {
                 let target = self.history_deps().explore().usage(index);
                 self.open_dependency_file(target, cx);
             }
-            DependencyAction::PlanBump => self.plan_dependency_bump(cx),
+            DependencyAction::OpenAdvisory(index) => open_external(
+                Ok(self.history_deps().advisory_link(index)),
+                copy::DEPENDENCY_ADVISORY_OPEN_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
+            DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
+            DependencyAction::PlanBump => self.plan_dependency_bump(BumpTarget::Latest, cx),
+            DependencyAction::PlanWantedBump => self.plan_dependency_bump(BumpTarget::Wanted, cx),
             DependencyAction::ConfirmBump => self.confirm_dependency_bump(cx),
             DependencyAction::DismissBump => self.history_deps_mut().explore_mut().dismiss_plan(),
             DependencyAction::Scan
@@ -810,7 +856,7 @@ impl RepositoryView {
                         .searches
                         .get(DEPENDENCIES_REF_FILTER_ID)
                         .map(|search| search.state().clone()),
-                    config_available: model.config_available(),
+                    config_refusal: model.config_refusal(),
                 },
                 &handler,
             )

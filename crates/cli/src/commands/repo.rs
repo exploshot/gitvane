@@ -2,9 +2,9 @@ use crate::GlobalArgs;
 use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::agent_tooling::ModelField;
@@ -19,6 +19,7 @@ use shared_types::{
     RepositoryUnavailableReason,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
@@ -36,6 +37,10 @@ const IDENTITY_COMMAND: &str = "repo.identity";
 const STORE_COMMAND: &str = "repo.store";
 const RECENT_LIST_COMMAND: &str = "repo.recent.list";
 const RECENT_SET_COMMAND: &str = "repo.recent.set";
+const RECENT_REMOVE_COMMAND: &str = "repo.recent.remove";
+const RECENT_PIN_COMMAND: &str = "repo.recent.pin";
+const RECENT_UNPIN_COMMAND: &str = "repo.recent.unpin";
+const RECENT_RELOCATE_COMMAND: &str = "repo.recent.relocate";
 const RECENT_ENTRIES_INVALID: &str = "invalid recent repository entries";
 const STATE_COMMAND: &str = "repo.state";
 const WATCH_COMMAND: &str = "repo.watch";
@@ -108,9 +113,7 @@ const WATCH_ERROR: &str = "error";
 const WATCH_MISSING: &str = "unavailable (missing repository)";
 const WATCH_INVALID: &str = "unavailable (invalid repository)";
 const WATCH_PERMISSION: &str = "unavailable (permission denied)";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GRANT_REQUIRED: &str = "a remote repository open needs a grant label";
-const REMOTE_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
@@ -199,6 +202,49 @@ pub enum RecentCommand {
         #[arg(value_parser = crate::parse_text, help = "Recent repositories as a JSON array")]
         entries: String,
     },
+    #[command(about = "Remove one repository from the recent list")]
+    Remove {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+    },
+    #[command(about = "Point a recent repository at the directory it was moved to")]
+    Relocate {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+        #[arg(help = "Directory that holds the repository now")]
+        to: PathBuf,
+    },
+    #[command(about = "Pin a recent repository and print the pinned paths")]
+    Pin {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+    },
+    #[command(about = "Unpin a recent repository and print the pinned paths")]
+    Unpin {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+    },
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct RecentEntryArgs {
+    #[arg(long, value_enum, default_value_t = RecentProfileArg::Release, help = "Recent repository profile to change")]
+    profile: RecentProfileArg,
+    #[arg(value_parser = crate::parse_text, help = "Repository path as gv repo recent list --json prints it")]
+    path: String,
+}
+
+async fn set_pinned(
+    store: &store::SqlStore,
+    entry: RecentEntryArgs,
+    pinned: bool,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let profile = entry.profile.into();
+    store.set_pinned_repository(profile, entry.path, pinned).await?;
+    let pins = store.list_pinned_repositories(profile).await?;
+    let text = pins.iter().map(|path| format!("{}\n", views::sanitize(path))).collect::<String>();
+    Output::new(command, &pins, text)
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -436,6 +482,7 @@ enum SettingsKey {
     AgentsMaxConcurrentAgents,
     AgentsCodexModel,
     AgentsClaudeCodeModel,
+    AgentsAntigravityModel,
     SandboxingIsolationBackend,
     SandboxingNetworkPolicy,
     SandboxingCpuCount,
@@ -447,6 +494,10 @@ enum SettingsKey {
     WorktreeBranchPrefix,
     WorktreePruneStaleOnOpen,
     FeedbackLastEmail,
+    ShowPointer,
+    ShareWeeklyTotals,
+    TeamRelay,
+    TeamRelayUrl,
     SigningFormat,
     SigningKey,
     SigningCommits,
@@ -490,6 +541,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.agents.maxConcurrentAgents", SettingsKey::AgentsMaxConcurrentAgents),
     ("app.agents.codexModel", SettingsKey::AgentsCodexModel),
     ("app.agents.claudeCodeModel", SettingsKey::AgentsClaudeCodeModel),
+    ("app.agents.antigravityModel", SettingsKey::AgentsAntigravityModel),
     ("app.sandboxing.isolationBackend", SettingsKey::SandboxingIsolationBackend),
     ("app.sandboxing.networkPolicy", SettingsKey::SandboxingNetworkPolicy),
     ("app.sandboxing.cpuCount", SettingsKey::SandboxingCpuCount),
@@ -501,6 +553,10 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.worktrees.branchPrefix", SettingsKey::WorktreeBranchPrefix),
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
     ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
+    ("app.presence.showPointer", SettingsKey::ShowPointer),
+    ("app.presence.shareWeeklyTotals", SettingsKey::ShareWeeklyTotals),
+    ("app.presence.relay", SettingsKey::TeamRelay),
+    ("app.presence.relayUrl", SettingsKey::TeamRelayUrl),
     ("signing.format", SettingsKey::SigningFormat),
     ("signing.key", SettingsKey::SigningKey),
     ("signing.commitSign", SettingsKey::SigningCommits),
@@ -617,6 +673,7 @@ impl SettingsKey {
             }
             Self::AgentsCodexModel => setting_value(&settings.app.agents.codex_model),
             Self::AgentsClaudeCodeModel => setting_value(&settings.app.agents.claude_code_model),
+            Self::AgentsAntigravityModel => setting_value(&settings.app.agents.antigravity_model),
             Self::SandboxingIsolationBackend => {
                 setting_value(&settings.app.sandboxing.isolation_backend)
             }
@@ -638,6 +695,10 @@ impl SettingsKey {
                 setting_value(&settings.app.worktrees.prune_stale_on_open)
             }
             Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
+            Self::ShowPointer => setting_value(&settings.app.presence.show_pointer),
+            Self::ShareWeeklyTotals => setting_value(&settings.app.presence.share_weekly_totals),
+            Self::TeamRelay => setting_value(&settings.app.presence.relay),
+            Self::TeamRelayUrl => setting_value(&settings.app.presence.relay_url),
             Self::SigningFormat => setting_value(&settings.signing.global.format),
             Self::SigningKey => setting_value(&settings.signing.global.key),
             Self::SigningCommits => setting_value(&settings.signing.global.commit_sign),
@@ -882,6 +943,7 @@ impl SettingsKey {
             }
             Self::AgentsCodexModel => settings.app.agents.codex_model = model()?,
             Self::AgentsClaudeCodeModel => settings.app.agents.claude_code_model = model()?,
+            Self::AgentsAntigravityModel => settings.app.agents.antigravity_model = model()?,
             Self::SandboxingIsolationBackend => {
                 settings.app.sandboxing.isolation_backend =
                     serde_json::from_value(string()).map_err(|_| invalid())?
@@ -918,6 +980,24 @@ impl SettingsKey {
                     return Err(invalid());
                 }
                 settings.app.feedback.last_email = value.to_owned()
+            }
+            Self::ShareWeeklyTotals => {
+                settings.app.presence.share_weekly_totals = value.parse().map_err(|_| invalid())?
+            }
+            Self::ShowPointer => {
+                settings.app.presence.show_pointer =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::TeamRelay => {
+                settings.app.presence.relay =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::TeamRelayUrl => {
+                settings.app.presence.relay_url = if value == SETTINGS_DEFAULT_VALUE {
+                    String::new()
+                } else {
+                    shared_types::ascii_relay_url(value.to_owned())
+                }
             }
             Self::SigningFormat
             | Self::SigningKey
@@ -997,7 +1077,7 @@ async fn open_remote(path: PathBuf, global: &GlobalArgs) -> Result<Output, Failu
         .ok_or_else(|| Error::Validation { reason: REMOTE_GRANT_REQUIRED.to_owned() })?;
     let repository_path = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REMOTE_PATH_NOT_UTF8.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
         .to_owned();
     let operation = LiveOperation::RegisterRepository {
         label: ProtocolText::try_from(label)?,
@@ -1070,6 +1150,30 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 workspace_runtime::recent_repositories::replace(&store, profile.into(), entries)
                     .await?;
                 Output::new(RECENT_SET_COMMAND, &(), "Recent repositories saved\n".to_owned())
+            }
+            RecentCommand::Remove { entry } => {
+                let removed =
+                    store.remove_recent_repository(entry.profile.into(), entry.path).await?;
+                let text = format!("{}\n", views::sanitize(&removed.path));
+                Output::new(RECENT_REMOVE_COMMAND, &removed, text)
+            }
+            RecentCommand::Relocate { entry, to } => {
+                let canonical = workspace_runtime::dashboard_session::relocate_recent(
+                    &Arc::new(store),
+                    &Arc::new(RepositoryScope::default()),
+                    entry.profile.into(),
+                    &entry.path,
+                    to,
+                )
+                .await?;
+                let text = format!("{}\n", views::sanitize(&canonical.to_string_lossy()));
+                Output::new(RECENT_RELOCATE_COMMAND, &canonical, text)
+            }
+            RecentCommand::Pin { entry } => {
+                set_pinned(&store, entry, true, RECENT_PIN_COMMAND).await
+            }
+            RecentCommand::Unpin { entry } => {
+                set_pinned(&store, entry, false, RECENT_UNPIN_COMMAND).await
             }
         },
         RepoCommand::Open { path } => {

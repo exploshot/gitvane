@@ -32,6 +32,7 @@ const LEGACY_ONLINE_SCAN: &str = "onlineScanEnabled";
 const NETWORK_MODE: &str = "networkMode";
 const NETWORK_MODE_ONLINE: &str = "online";
 const NETWORK_MODE_OFFLINE: &str = "offline";
+const RETIRED_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const LEGACY_RECORD_OPERATION: &str = "legacy_app_settings_upgrade";
 const LEGACY_FLAG_NOT_BOOLEAN: &str = "legacy dependency flag must be a boolean";
 const OLDEST_READABLE_VERSION: i64 = 1;
@@ -266,10 +267,13 @@ pub(crate) fn upgrade_legacy_record(mut record: serde_json::Value) -> Result<ser
     Ok(record)
 }
 
-fn upgrade_network_mode(path: &Path, text: String) -> Result<String> {
+fn upgrade_document(path: &Path, text: String, scope: SettingScope) -> Result<String> {
     let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
         rejection(path, &text, error.span(), error.message().to_owned())
     })?;
+    let retired = scope == SettingScope::Repository
+        && document.as_table_mut().remove(RETIRED_SANDBOX_KEY).is_some();
+    let text = if retired { document.to_string() } else { text };
     let version = document.as_table().get(VERSION_KEY).and_then(Item::as_integer);
     let legacy_file = version
         .is_some_and(|found| (OLDEST_READABLE_VERSION..NETWORK_MODE_FILE_VERSION).contains(&found));
@@ -306,7 +310,7 @@ fn upgrade_network_mode(path: &Path, text: String) -> Result<String> {
 
 pub(crate) fn read<T: DeserializeOwned>(path: &Path, scope: SettingScope) -> Result<Option<T>> {
     let Some(text) = read_text(path)? else { return Ok(None) };
-    let text = upgrade_network_mode(path, text)?;
+    let text = upgrade_document(path, text, scope)?;
     let document = ImDocument::parse(text.as_str())
         .map_err(|error| rejection(path, &text, error.span(), error.message().to_owned()))?;
     let (key, version) = document

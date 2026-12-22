@@ -18,6 +18,23 @@ pub(super) fn complete_egress_refusal(
     }
 }
 
+pub(super) trait EgressPeer: Send + Sync + 'static {
+    fn session_id(&self) -> &MicroVmSessionId;
+    fn nonce(&self) -> &[u8; HOST_NONCE_BYTES];
+    fn egress_revision(&self) -> u64;
+    fn gateway(&self) -> &dyn SessionGateway;
+    fn transport(&self) -> Arc<dyn GuestTransport>;
+    fn egress_send_lock(&self) -> &Mutex<()>;
+    fn next_sequence(&self) -> Result<u64>;
+    fn stopping(&self) -> bool;
+    fn stopped(&self) -> watch::Receiver<bool>;
+    fn emit_egress<'a>(
+        &'a self,
+        decision: GatewayEgressDecision,
+        flow: &'a EgressFlow,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>>;
+}
+
 pub(super) struct EgressFlow {
     pub(super) credits: Semaphore,
     pub(super) cancelled: watch::Sender<bool>,
@@ -82,8 +99,8 @@ pub(super) fn egress_initial_credit(payload: &[u8]) -> Result<usize> {
     Ok(credits)
 }
 
-pub(super) fn accept_egress_control(
-    inner: &Arc<SessionInner>,
+pub(super) fn accept_egress_control<P: EgressPeer>(
+    inner: &Arc<P>,
     flows: &mut BTreeMap<u64, Arc<EgressFlow>>,
     retired_upgrades: &VecDeque<u64>,
     uploads: &mut tokio::task::JoinSet<Result<()>>,
@@ -178,8 +195,8 @@ pub(super) fn accept_egress_control(
     }
 }
 
-pub(super) async fn accept_egress(
-    inner: &Arc<SessionInner>,
+pub(super) async fn accept_egress<P: EgressPeer>(
+    inner: &Arc<P>,
     frame: GuestFrame,
     flow: &EgressFlow,
 ) -> Result<()> {
@@ -196,10 +213,10 @@ pub(super) async fn accept_egress(
             let outcome = tokio::select! {
             biased;
             () = flow.cancelled() => return Ok(()),
-            result = inner.services.gateway.request(
-                inner.description.session_id.clone(),
-                inner.nonce,
-                inner.egress_revision,
+            result = inner.gateway().request(
+                inner.session_id().clone(),
+                *inner.nonce(),
+                inner.egress_revision(),
                 request,
             ) => match result {
                 Ok(outcome) => outcome,
@@ -242,29 +259,32 @@ pub(super) async fn accept_egress(
             verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
         });
     }
-    let refresh_failed = matches!(
-        &outcome.response,
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-    );
+    let run_ending = match &outcome.response {
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            Some(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+        }
+        Err(Error::ModelKeyRefused {
+            reason:
+                reason @ (ModelKeyRefusal::SpendingLimit
+                | ModelKeyRefusal::PriceUnknown
+                | ModelKeyRefusal::InvalidKey
+                | ModelKeyRefusal::NoCredit),
+        }) => Some(Error::ModelKeyRefused { reason: *reason }),
+        _ => None,
+    };
     for decision in outcome.decisions {
         let delivery = inner.emit_egress(decision, flow).await;
         if !matches!(delivery, Ok(true)) {
             let error = match delivery {
-                Ok(_) => failed(MicroVmStage::Egress, &inner.description.session_id),
+                Ok(_) => failed(MicroVmStage::Egress, inner.session_id()),
                 Err(error) => error,
             };
             send_egress_response(inner, request_id, &response_host, Err(error), flow).await?;
-            if refresh_failed {
-                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
-            }
-            return Ok(());
+            return run_ending.map_or(Ok(()), Err);
         }
     }
     send_egress_response(inner, request_id, &response_host, outcome.response, flow).await?;
-    if refresh_failed {
-        return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
-    }
-    Ok(())
+    run_ending.map_or(Ok(()), Err)
 }
 
 pub(super) fn egress_event_host(raw: &str) -> Result<EgressHost> {
@@ -278,8 +298,8 @@ pub(super) fn egress_event_host(raw: &str) -> Result<EgressHost> {
     EgressHost::try_from(host)
 }
 
-pub(super) async fn send_egress_response(
-    inner: &Arc<SessionInner>,
+pub(super) async fn send_egress_response<P: EgressPeer>(
+    inner: &Arc<P>,
     request_id: u64,
     response_host: &EgressHost,
     response: Result<GatewayEgressResponse>,
@@ -304,15 +324,17 @@ pub(super) async fn send_egress_response(
     };
     let (body, stream_length, upgrade_accept) = match body {
         GatewayEgressBody::WebSocket { accept, sender, receiver } => {
-            if status != EGRESS_WEBSOCKET_STATUS
-                || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
-                || !accept
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+            let tunnel = status == EGRESS_TUNNEL_STATUS && accept.is_empty();
+            if !tunnel
+                && (status != EGRESS_WEBSOCKET_STATUS
+                    || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
+                    || !accept
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte)))
             {
                 return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
             }
-            *lock(&flow.duplex, &inner.description.session_id)? = Some(sender);
+            *lock(&flow.duplex, inner.session_id())? = Some(sender);
             (GatewayEgressBody::Streaming(receiver), EGRESS_WEBSOCKET_LENGTH, accept.into_bytes())
         }
         body @ GatewayEgressBody::Chunked(_) => (body, EGRESS_CHUNKED_LENGTH, Vec::new()),
@@ -352,12 +374,12 @@ pub(super) async fn send_egress_response(
                 return Ok(());
             }
             let mut total = 0_usize;
-            let mut stopped = inner.stopped_tx.subscribe();
+            let mut stopped = inner.stopped();
             loop {
-                if inner.stopping.load(Ordering::Acquire) || *stopped.borrow() {
+                if inner.stopping() || *stopped.borrow() {
                     return Ok(());
                 }
-                let Some(permit) = flow.reserve(&inner.description.session_id).await? else {
+                let Some(permit) = flow.reserve(inner.session_id()).await? else {
                     return Ok(());
                 };
                 let message = tokio::select! {
@@ -428,8 +450,8 @@ pub(super) async fn send_egress_response(
     }
 }
 
-pub(super) async fn record_egress_stream_failure(
-    inner: &Arc<SessionInner>,
+pub(super) async fn record_egress_stream_failure<P: EgressPeer>(
+    inner: &Arc<P>,
     host: &EgressHost,
     flow: &EgressFlow,
 ) -> Result<()> {
@@ -445,13 +467,13 @@ pub(super) async fn record_egress_stream_failure(
         .map(|_| ())
 }
 
-pub(super) async fn send_egress_stream_frame(
-    inner: &Arc<SessionInner>,
+pub(super) async fn send_egress_stream_frame<P: EgressPeer>(
+    inner: &Arc<P>,
     request_id: u64,
     payload: Vec<u8>,
     flow: &EgressFlow,
 ) -> Result<bool> {
-    let Some(permit) = flow.reserve(&inner.description.session_id).await? else {
+    let Some(permit) = flow.reserve(inner.session_id()).await? else {
         return Ok(false);
     };
     send_egress_frame(inner, request_id, payload).await?;
@@ -459,13 +481,13 @@ pub(super) async fn send_egress_stream_frame(
     Ok(true)
 }
 
-pub(super) async fn send_egress_frame(
-    inner: &Arc<SessionInner>,
+pub(super) async fn send_egress_frame<P: EgressPeer>(
+    inner: &Arc<P>,
     request_id: u64,
     payload: Vec<u8>,
 ) -> Result<()> {
-    let transport = Arc::clone(&inner.services.transport);
-    let id = inner.description.session_id.clone();
+    let transport = inner.transport();
+    let id = inner.session_id().clone();
     let request_inner = Arc::clone(inner);
     let mut addressed = Vec::with_capacity(EGRESS_REQUEST_ID_BYTES + payload.len());
     addressed.extend_from_slice(&request_id.to_be_bytes());
@@ -474,11 +496,11 @@ pub(super) async fn send_egress_frame(
     tokio::time::timeout(
         EGRESS_WRITE_TIMEOUT,
         tokio::task::spawn_blocking(move || {
-            let _guard = lock(&request_inner.egress_send_lock, &id)?;
+            let _guard = lock(request_inner.egress_send_lock(), &id)?;
             transport.send(GuestFrame::new(
                 GuestChannel::Egress,
                 id,
-                request_inner.nonce,
+                *request_inner.nonce(),
                 request_inner.next_sequence()?,
                 addressed,
                 FrameLimits::default(),

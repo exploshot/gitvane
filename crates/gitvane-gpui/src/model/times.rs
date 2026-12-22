@@ -63,6 +63,15 @@ where
     DateTime::<Utc>::from(at).with_timezone(zone).format(copy::MESSAGE_TIME_FORMAT).to_string()
 }
 
+pub fn log_time_label<Tz: TimeZone>(token: &str, zone: &Tz) -> Option<String>
+where
+    Tz::Offset: Display,
+{
+    DateTime::parse_from_rfc3339(token)
+        .ok()
+        .map(|at| at.with_timezone(zone).format(copy::CHECK_LOG_TIME_FORMAT).to_string())
+}
+
 pub fn local_label(at: DateTime<Utc>) -> String {
     at.with_timezone(&Local).format(copy::FETCHED_FORMAT).to_string()
 }

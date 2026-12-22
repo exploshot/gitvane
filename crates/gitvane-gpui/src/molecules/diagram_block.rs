@@ -1,22 +1,16 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Div, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
-    anchored, deferred, div, px, rgb,
-};
+use gpui::{AnyElement, App, Div, ElementId, IntoElement, RenderOnce, Window, div, px, rgb};
 
-use crate::atoms::{
-    ClickHandler, EdgeTone, IconButtonKind, IconName, ScrollRegion, Stroke, diamond_layer,
-    edge_layer, icon_button, press,
-};
+use crate::atoms::{EdgeTone, ScrollRegion, Stroke, diamond_layer, edge_layer};
 use crate::copy;
 use crate::messages::report_diagram_failure;
 use crate::model::{
     DiagramLayout, DiagramShape, Flowchart, MermaidError, PlacedNode, SequenceDiagram, Vertex,
     gantt_layout, label_size, parse_class_diagram, parse_state_diagram, pie_layout,
 };
-use crate::molecules::{FocusTrap, diagram_source_block, dismissable_overlay};
+use crate::molecules::{FullSizeView, diagram_source_block};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
@@ -143,42 +137,16 @@ struct DiagramView {
 struct Drawing {
     source: String,
     diagram: Option<Rc<DiagramLayout>>,
-    viewer: Option<(FocusHandle, Option<FocusHandle>)>,
 }
 
 impl Drawing {
     fn new(source: &str) -> Self {
-        Self { source: source.to_owned(), diagram: draw(source).map(Rc::new), viewer: None }
+        Self { source: source.to_owned(), diagram: draw(source).map(Rc::new) }
     }
-}
-
-fn close_viewer(state: &gpui::Entity<Drawing>, window: &mut Window, cx: &mut App) {
-    state.update(cx, |drawing, cx| {
-        match drawing.viewer.take().and_then(|(_, previous)| previous) {
-            Some(previous) => window.focus(&previous, cx),
-            None => window.blur(cx),
-        }
-        cx.notify();
-    });
-    window.refresh();
-}
-
-fn corner_button(
-    id: SharedString,
-    icon: IconName,
-    label: &'static str,
-    on_click: Option<ClickHandler>,
-) -> impl IntoElement {
-    div()
-        .absolute()
-        .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-        .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-        .child(icon_button(id, icon, label, IconButtonKind::Compact, on_click))
 }
 
 impl RenderOnce for DiagramView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme::palette();
         let state = window
             .use_keyed_state((self.id.clone(), "drawing"), cx, |_, _| Drawing::new(&self.source));
         if state.read(cx).source != self.source {
@@ -188,78 +156,21 @@ impl RenderOnce for DiagramView {
             report_undrawn(&self.source, cx);
             return diagram_source_block(self.id, &self.source).into_any_element();
         };
-        let open = state.clone();
-        let show = Rc::new(move |window: &mut Window, cx: &mut App| {
-            open.update(cx, |drawing, cx| {
-                let handle = cx.focus_handle();
-                let previous = window.focused(cx);
-                window.focus(&handle, cx);
-                drawing.viewer = Some((handle, previous));
-                cx.notify();
-            });
-        });
-        let open_inline = show.clone();
-        let expand: SharedString = format!("{}-expand", self.id).into();
-        let inline = div()
-            .id((self.id.clone(), "inline-frame"))
-            .relative()
-            .cursor_pointer()
-            .on_click(move |_, window, cx| open_inline(window, cx))
-            .child(
+        let inline = v_flex().scroll_x((self.id.clone(), "inline")).child(canvas(&diagram));
+        let scroll = self.id.clone();
+        FullSizeView {
+            id: self.id,
+            inline: inline.into_any_element(),
+            content: Rc::new(move || {
                 v_flex()
-                    .scroll_x((self.id.clone(), "inline"))
+                    .scroll_xy((scroll.clone(), "viewer-scroll"))
                     .child(canvas(&diagram))
-                    .into_any_element(),
-            )
-            .child(corner_button(
-                expand,
-                IconName::Maximize2,
-                copy::DIAGRAM_EXPAND,
-                press(move |_, window, cx| {
-                    cx.stop_propagation();
-                    show(window, cx);
-                }),
-            ));
-        let Some((focus, _)) = state.read(cx).viewer.clone() else {
-            return inline.into_any_element();
-        };
-        let viewport = window.viewport_size();
-        let inset = px(theme::DIAGRAM_VIEWER_INSET_PX);
-        let dismiss = state.clone();
-        let keyboard = state.clone();
-        let close_id: SharedString = format!("{}-close", self.id).into();
-        let close = state.clone();
-        let panel = v_flex()
-            .relative()
-            .w(viewport.width - inset * 2.0)
-            .h(viewport.height - inset * 2.0)
-            .bg(rgb(palette.surface))
-            .border_1()
-            .border_color(rgb(palette.border))
-            .rounded(px(theme::RADIUS_MD_PX))
-            .child(div().flex_1().min_h_0().child(
-                v_flex().scroll_xy((self.id.clone(), "viewer-scroll")).child(canvas(&diagram)),
-            ))
-            .child(corner_button(
-                close_id,
-                IconName::X,
-                copy::DIAGRAM_CLOSE,
-                press(move |_, window, cx| close_viewer(&close, window, cx)),
-            ));
-        let overlay =
-            dismissable_overlay(panel, move |_, window, cx| close_viewer(&dismiss, window, cx))
-                .relative()
-                .w(viewport.width)
-                .h(viewport.height)
-                .trap_focus(&focus)
-                .on_escape(move |_, window, cx| close_viewer(&keyboard, window, cx));
-        div()
-            .child(inline)
-            .child(
-                deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
-                    .with_priority(theme::DIAGRAM_VIEWER_PRIORITY),
-            )
-            .into_any_element()
+                    .into_any_element()
+            }),
+            opens_on_click: true,
+            inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
+        }
+        .into_any_element()
     }
 }
 

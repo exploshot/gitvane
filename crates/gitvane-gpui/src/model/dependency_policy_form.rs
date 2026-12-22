@@ -193,6 +193,13 @@ pub struct AdvisoryCardView {
     pub band: Option<SeverityBand>,
     pub summary: String,
     pub fixed_in: Vec<String>,
+    pub link: Option<AdvisoryLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisoryLink {
+    pub address: String,
+    pub host: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +210,8 @@ pub struct ChangelogLineView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFactsView {
+    pub manifests: Vec<String>,
+    pub hidden_manifests: usize,
     pub versions: Vec<VersionRowView>,
     pub advisories: Vec<AdvisoryCardView>,
     pub why: Vec<String>,

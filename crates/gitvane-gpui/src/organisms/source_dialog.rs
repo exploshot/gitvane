@@ -182,6 +182,10 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
             .into_any_element(),
     ]
     .into_iter()
+    .chain(
+        form.effective_user()
+            .map(|user| meta_text(copy::remote_effective_user(user)).into_any_element()),
+    )
     .chain(path_browser(form, on_action))
     .chain([
         source_field(form, SourceField::Label, on_action).into_any_element(),

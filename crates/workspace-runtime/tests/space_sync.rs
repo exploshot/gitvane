@@ -17,9 +17,9 @@ use team_docs::{
 use tempfile::TempDir;
 use workspace_runtime::gitvane_account::RelayFuture;
 use workspace_runtime::space_admin::notices;
-use workspace_runtime::space_log::SpaceLog;
+use workspace_runtime::space_log::{Replacement, SpaceLog};
 use workspace_runtime::space_replica::{PullOutcome, SpaceReplica};
-use workspace_runtime::space_sync::{publish, pull};
+use workspace_runtime::space_sync::{PublishOutcome, make_room, publish, pull, take_space_version};
 
 pub(crate) const SPACE: [u8; 16] = [7; 16];
 pub(crate) const REPOSITORY: &str = "repository-one";
@@ -29,9 +29,10 @@ pub(crate) const REMOVED: u8 = 3;
 const CREATED_AT: i64 = 1_700_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stop {
+pub(crate) enum Stop {
     Append,
     ReadAfterAppend,
+    AfterReplace,
 }
 
 #[derive(Default)]
@@ -42,11 +43,27 @@ pub(crate) struct Relay {
     pub(crate) flood: usize,
     lie: Option<(SpaceHash, Option<SpaceHash>)>,
     pub(crate) claims: Vec<QuotaClaim>,
-    stop: Option<Stop>,
+    pub(crate) stop: Option<Stop>,
     pub(crate) full: bool,
+    pub(crate) limit: Option<usize>,
+    pub(crate) foreign: bool,
     pub(crate) answers_left: Option<usize>,
     pub(crate) loses_answer: bool,
     pub(crate) on_put: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Relay {
+    pub(crate) fn stored(&self) -> usize {
+        self.entries.iter().map(|(_, hash)| self.blobs[hash].len()).sum()
+    }
+
+    fn has_room(&self, added: usize) -> Result<()> {
+        if self.limit.is_some_and(|limit| self.stored() + added > limit) {
+            let reason = RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded);
+            return Err(Error::RelaySpace { reason });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -93,12 +110,32 @@ impl MemoryLog {
         self.with(|relay| relay.entries.iter().map(|(_, hash)| *hash).collect())
     }
 
+    pub(crate) async fn overwrite(&self, seqs: &[u64]) {
+        let stored = self.with(|relay| relay.blobs[&relay.entries[0].1].clone());
+        self.swap(stored, seqs).await;
+    }
+
+    async fn swap(&self, entry: Vec<u8>, seqs: &[u64]) {
+        let replacement = Replacement { entry, seqs: seqs.to_vec(), relies_on: Vec::new() };
+        let replaced = self.clone().replace(space(), &replacement, QuotaClaim::Normal).await;
+        replaced.expect("replaced");
+    }
+
     pub(crate) fn arrange(&self, hashes: &[SpaceHash]) {
         self.with(|relay| relay.entries = (1..).zip(hashes.iter().copied()).collect());
     }
 }
 
 impl SpaceLog for MemoryLog {
+    fn checks_relied_entries(&self) -> bool {
+        true
+    }
+
+    fn owns(&mut self, _: SpaceId) -> RelayFuture<'_, bool> {
+        let owned = self.with(|relay| !relay.foreign);
+        Box::pin(async move { Ok(owned) })
+    }
+
     fn entries_after(&mut self, _: SpaceId, after: u64) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
         let page = self.answer(|relay| {
             if relay.stop == Some(Stop::ReadAfterAppend) && !relay.claims.is_empty() {
@@ -149,8 +186,10 @@ impl SpaceLog for MemoryLog {
         let hash = blob_name(bytes);
         let stored = self.answer(|relay| {
             if relay.full && claim == QuotaClaim::Normal {
-                return Err(cut());
+                let reason = RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded);
+                return Err(Error::RelaySpace { reason });
             }
+            relay.has_room(bytes.len())?;
             relay.blobs.insert(hash, bytes.to_vec());
             Ok(hash)
         });
@@ -169,6 +208,44 @@ impl SpaceLog for MemoryLog {
             Ok(next)
         });
         Box::pin(async move { appended })
+    }
+
+    fn replace<'a>(
+        &'a mut self,
+        _: SpaceId,
+        Replacement { entry, seqs, relies_on }: &'a Replacement,
+        _: QuotaClaim,
+    ) -> RelayFuture<'a, u64> {
+        if let Some(meanwhile) = self.with(|relay| relay.on_put.take()) {
+            meanwhile();
+        }
+        let replaced = self.answer(|relay| {
+            let listed = |(seq, _): &(u64, SpaceHash)| seqs.contains(seq);
+            let gone: Vec<_> = relay.entries.iter().copied().filter(listed).collect();
+            let relied = |(seq, _): &&(u64, SpaceHash)| relies_on.contains(seq);
+            if gone.len() != seqs.len()
+                || relay.entries.iter().filter(relied).count() != relies_on.len()
+            {
+                let reason = RelaySpaceError::Relay(RelayRefusal::InvalidSeqs);
+                return Err(Error::RelaySpace { reason });
+            }
+            let freed: usize = gone.iter().map(|(_, hash)| relay.blobs[hash].len()).sum();
+            relay.has_room(entry.len().saturating_sub(freed))?;
+            let next = relay.entries.last().map_or(1, |(seq, _)| seq + 1);
+            relay.entries.retain(|held| !gone.contains(held));
+            for (_, hash) in &gone {
+                relay.blobs.remove(hash);
+            }
+            relay.blobs.insert(blob_name(entry), entry.clone());
+            relay.entries.push((next, blob_name(entry)));
+            relay.full = false;
+            if relay.stop == Some(Stop::AfterReplace) {
+                relay.stop = None;
+                return Err(cut());
+            }
+            Ok(next)
+        });
+        Box::pin(async move { replaced })
     }
 }
 
@@ -316,6 +393,10 @@ impl Device {
         Ok(publish(&mut replica, &mut self.log.clone()).await?.published)
     }
 
+    pub(crate) async fn make_room(&self) -> Result<PublishOutcome> {
+        make_room(&mut self.connect().await, &mut self.log.clone()).await
+    }
+
     pub(crate) fn state(&self, hash: SpaceHash) -> Option<StoredSpaceEntryState> {
         store::list_space_entries(&self.store, &SPACE)
             .expect("entries")
@@ -347,6 +428,53 @@ fn entry_for(team: &Team, document: &DocumentIdentity, form: UpdateForm, thread:
     write_thread(&replica, thread);
     let payload = replica.all_updates().expect("updates");
     SpaceEntry::seal(&team.keys, &identity(OWNER), document, form, &payload).expect("sealed")
+}
+
+#[tokio::test]
+async fn taking_the_space_version_keeps_the_own_copy_in_a_file() {
+    let team = Team::new();
+    let reader = team.device(READER);
+    let identity_of_document = document('a');
+    let name = identity_of_document.name();
+    let version = |thread: &str| {
+        let replica = TeamDocument::<Threads>::new(77).expect("replica");
+        write_thread(&replica, thread);
+        replica
+    };
+    let claimed = store::claim_team_document(&reader.store, &name, REPOSITORY, ForeignOwner::Keep);
+    assert!(claimed.expect("claim"));
+    let own = version("mine");
+    store::merge_team_snapshot(&reader.store, &name, |_| own.snapshot()).expect("saved");
+    let stored = StoredSpaceDocument {
+        name: name.clone(),
+        root: identity_of_document.root().to_owned(),
+        scope: identity_of_document.scope().to_owned(),
+    };
+    store::register_linked_document(&reader.store, REPOSITORY, &stored).expect("registered");
+    let publish_as = |seed: u8, thread: &str| {
+        let payload = version(thread).all_updates().expect("updates");
+        let signer = identity(seed);
+        let form = UpdateForm::Difference;
+        let sealed = SpaceEntry::seal(&team.keys, &signer, &identity_of_document, form, &payload);
+        team.log.add(&sealed.expect("sealed"))
+    };
+    let hash = publish_as(OWNER, "theirs");
+    let forked = publish_as(REMOVED, "forked");
+    reader.pull().await;
+    let refused = StoredSpaceEntryState::Rejected(SpaceRejection::ReusedOperation);
+    assert_eq!(reader.state(hash), Some(refused));
+
+    let mut replica = reader.connect().await;
+    let mut log = team.log.clone();
+    let taken = take_space_version(&mut replica, &mut log, name).await.expect("taken");
+    assert_eq!(reader.threads(), ["theirs"]);
+    assert_eq!(reader.state(hash), Some(StoredSpaceEntryState::Merged));
+    assert_eq!(reader.state(forked), Some(refused));
+    assert_eq!(taken.refused, [identity(REMOVED).device_id()]);
+    let kept = TeamDocument::<Threads>::new(78).expect("replica");
+    kept.merge(&std::fs::read(taken.copy).expect("copy")).expect("merged");
+    let threads = kept.threads().expect("threads");
+    assert_eq!(threads.into_iter().map(|thread| thread.id).collect::<Vec<_>>(), ["mine"]);
 }
 
 #[tokio::test]
@@ -552,4 +680,93 @@ async fn a_record_that_the_list_left_out_or_replaced_once_is_read_later() {
         assert_eq!(reader.state(record), Some(StoredSpaceEntryState::Merged));
         assert_eq!(reader.threads(), ["one"]);
     }
+}
+
+#[tokio::test]
+async fn a_snapshot_replaces_merged_entries_and_keeps_what_another_device_wrote_meanwhile() {
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    for thread in ["one", "two", "three"] {
+        reader.write(thread);
+        assert_eq!(reader.publish().await, 1);
+    }
+    assert_eq!(owner.publish().await, 0);
+    assert_eq!(team.log.hashes().len(), 5);
+
+    let entry = entry_for(&team, &document('a'), UpdateForm::Difference, "meanwhile");
+    let log = team.log.clone();
+    team.log.with(|relay| {
+        relay.loses_answer = true;
+        relay.on_put = Some(Box::new(move || {
+            log.add(&entry);
+        }));
+    });
+    for answers in 0.. {
+        team.log.with(|relay| relay.answers_left = Some(answers));
+        if owner.make_room().await.is_ok() {
+            break;
+        }
+    }
+    team.log.with(|relay| relay.answers_left = None);
+    assert!(team.log.with(|relay| relay.on_put.is_none()));
+    assert!(team.log.hashes().len() <= 4);
+    assert_eq!(owner.threads().len(), 4);
+
+    for device in [&reader, &team.device(REMOVED)] {
+        let pulled = device.pull().await;
+        assert!(!pulled.rewound);
+        assert_eq!(pulled.unsaved_entries, 0);
+        assert_eq!(device.threads(), owner.threads());
+        assert_eq!(device.publish().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_snapshot_that_leaves_out_an_entry_is_noticed_and_the_entry_is_sent_again() {
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    owner.write("one");
+    owner.publish().await;
+    reader.write("two");
+    reader.publish().await;
+    let forged = entry_for(&team, &document('a'), UpdateForm::FullExport, "three");
+    team.log.swap(forged, &[3, 4]).await;
+
+    assert_eq!(reader.pull().await.unsaved_entries, 2);
+    assert_eq!(reader.publish().await, 1);
+    let late = team.device(REMOVED);
+    late.pull().await;
+    assert_eq!(late.threads(), reader.threads());
+    assert_eq!(late.threads().len(), 3);
+}
+
+#[tokio::test]
+async fn an_entry_that_an_admin_removed_without_a_snapshot_is_noticed_and_sent_again() {
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    reader.write("two");
+    reader.publish().await;
+    owner.write("one");
+    owner.publish().await;
+    let mut replica = reader.connect().await;
+    pull(&mut replica, &mut team.log.clone()).await.expect("pull");
+    team.log.overwrite(&[3]).await;
+
+    let pulled = pull(&mut replica, &mut team.log.clone()).await.expect("pull");
+    assert_eq!(pulled.unsaved_entries, 1);
+    assert_eq!(reader.publish().await, 1);
+    let late = team.device(REMOVED);
+    late.pull().await;
+    assert_eq!(late.threads(), reader.threads());
+    assert_eq!(late.threads().len(), 2);
+}
+
+#[tokio::test]
+async fn blobs_that_nobody_can_read_are_removed_from_a_full_space() {
+    let team = Team::new();
+    let noise = [1, 2].map(|byte| team.log.add(&[byte; 4096]));
+    let room = team.device(OWNER).make_room().await.expect("room");
+    assert_eq!(room.replaced, noise.len());
+    assert!(noise.iter().all(|hash| !team.log.hashes().contains(hash)));
+    assert_eq!(team.device(READER).pull().await, PullOutcome::default());
 }

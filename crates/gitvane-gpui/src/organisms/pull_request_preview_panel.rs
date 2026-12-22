@@ -1,23 +1,26 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, div};
+use gpui::{Div, ElementId, SharedString, div, rgb};
+use shared_types::preview::PreviewApproval;
 
 use crate::atoms::{action_click, muted_text, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
-    PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR, PR_PREVIEW_BASE_SUFFIX,
-    PR_PREVIEW_CLOSE_ID, PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID,
-    PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
+    PR_PREVIEW_ALLOW_HOSTS_ID, PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR,
+    PR_PREVIEW_BASE_SUFFIX, PR_PREVIEW_CLOSE_ID, PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID,
+    PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID, PR_PREVIEW_START_ID,
+    PR_PREVIEW_STOP_ID,
 };
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
 use crate::organisms::RepositoryPullRequestsHandler;
+use crate::theme;
 
 pub(super) fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
     rows.iter().map(|row| div().child(muted_text(SharedString::from(row.clone()))))
 }
 
-pub fn pr_preview_panel(
+pub(super) fn preview_controls(
     view: &PreviewPanelView,
     side: PreviewSide,
     on_action: &RepositoryPullRequestsHandler,
@@ -36,8 +39,6 @@ pub fn pr_preview_panel(
         let action = RepositoryPullRequestsAction::Preview(side, action);
         secondary_button(id, label, action_click(on_action, action))
     };
-    let dropped = (view.dropped_log_bytes > 0)
-        .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));
     ruled_section(selector)
         .child(section_title(title))
         .child(
@@ -49,8 +50,26 @@ pub fn pr_preview_panel(
                         PreviewAction::Open(view.number),
                     )
                 }))
-                .children(view.can_approve.then(|| {
-                    control(PR_PREVIEW_APPROVE_ID, copy::PREVIEW_APPROVE, PreviewAction::Approve)
+                .children(view.approval.map(|approval| {
+                    let (id, label) = match approval {
+                        PreviewApproval::Configuration => {
+                            (PR_PREVIEW_APPROVE_ID, copy::PREVIEW_APPROVE)
+                        }
+                        PreviewApproval::Hosts => {
+                            (PR_PREVIEW_ALLOW_HOSTS_ID, copy::PREVIEW_ALLOW_HOSTS)
+                        }
+                    };
+                    control(id, label, PreviewAction::Approve(approval))
+                }))
+                .children(view.can_configure.then(|| {
+                    control(
+                        PR_PREVIEW_CONFIGURE_ID,
+                        copy::PREVIEW_CONFIGURE,
+                        PreviewAction::Configure,
+                    )
+                }))
+                .children(view.can_export.then(|| {
+                    control(PR_PREVIEW_EXPORT_ID, copy::PREVIEW_EXPORT, PreviewAction::Export)
                 }))
                 .children(
                     view.can_start
@@ -59,6 +78,11 @@ pub fn pr_preview_panel(
                 .children(
                     view.can_stop.then(|| {
                         control(PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop)
+                    }),
+                )
+                .children(
+                    view.can_clean.then(|| {
+                        control(PR_PREVIEW_STOP_ID, copy::PREVIEW_CLEAN, PreviewAction::Stop)
                     }),
                 )
                 .children(view.can_refresh.then(|| {
@@ -70,10 +94,25 @@ pub fn pr_preview_panel(
         )
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))
+}
+
+pub fn pr_preview_panel(
+    view: &PreviewPanelView,
+    side: PreviewSide,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let dropped = (view.dropped_log_bytes > 0)
+        .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));
+    preview_controls(view, side, on_action)
         .children(view.endpoint.clone().map(|endpoint| {
             muted_text(SharedString::from(format!("{}{}", copy::PREVIEW_ENDPOINT_PREFIX, endpoint)))
         }))
         .children(lines(&view.commands))
+        .children((!view.unlisted_hosts.is_empty()).then(|| {
+            muted_text(copy::PREVIEW_UNLISTED_HOSTS_WARNING)
+                .text_color(rgb(theme::palette().warning))
+        }))
+        .children(lines(&view.unlisted_hosts))
         .children(lines(&view.logs))
         .children(dropped.map(|line| muted_text(SharedString::from(line))))
 }

@@ -55,7 +55,7 @@ impl AvatarHosts {
                 vec![GITHUB_AVATAR_HOST.to_owned()]
             }
             ProviderKind::GitHub => vec![format!("{GHES_AVATAR_HOST_PREFIX}{connection_host}")],
-            ProviderKind::GitLab => {
+            ProviderKind::GitLab | ProviderKind::Forgejo => {
                 GITLAB_GRAVATAR_HOSTS.iter().map(|host| (*host).to_owned()).collect()
             }
         };

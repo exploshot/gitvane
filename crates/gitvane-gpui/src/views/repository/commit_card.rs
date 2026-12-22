@@ -11,7 +11,7 @@ use crate::model::{
 };
 use crate::molecules::{HovercardActions, IssueClick, IssueHover};
 use crate::theme;
-use crate::views::{CardOpened, drive_hover_card};
+use crate::views::{CardOpened, drive_hover_card, drive_scoped_hover_card};
 
 impl RepositoryView {
     pub(super) fn commit_card_view(&self) -> Option<CommitCardView> {
@@ -53,7 +53,15 @@ impl RepositoryView {
         if !entered {
             self.release_issue_card(pointer, cx);
         }
-        self.hover_card(|view| &mut view.card, sha, entered, pointer, None, cx);
+        drive_scoped_hover_card(
+            self,
+            |view| &mut view.card,
+            sha,
+            (entered, pointer),
+            None,
+            Self::redraw_rows,
+            cx,
+        );
     }
 
     pub(super) fn branch_card_view(&self) -> Option<BranchCardView> {
@@ -73,7 +81,15 @@ impl RepositoryView {
         if entered {
             self.card.dismiss();
         }
-        self.hover_card(|view| &mut view.branch_card, id, entered, pointer, None, cx);
+        drive_scoped_hover_card(
+            self,
+            |view| &mut view.branch_card,
+            id,
+            (entered, pointer),
+            None,
+            Self::redraw_rows,
+            cx,
+        );
     }
 
     pub(super) fn hover_issue_card(
@@ -105,8 +121,12 @@ impl RepositoryView {
         let pill = self.dismiss_issue_card();
         let branch = self.branch_card.dismiss();
         if self.card.dismiss() || pill || branch {
-            self.history_scopes.rows.update(cx, |_, rows| rows.notify());
+            self.redraw_rows(cx);
         }
+    }
+
+    pub(super) fn redraw_rows(&mut self, cx: &mut Context<Self>) {
+        self.history_scopes.rows.update(cx, |_, rows| rows.notify());
     }
 
     pub(super) fn hover_action(

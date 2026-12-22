@@ -376,7 +376,6 @@ fn create_site(
     halt: &Halt,
     cached_tree: Option<Oid>,
 ) -> Result<Materialized, Error> {
-    let _reservation = crate::checkout_reservations::lock_common(repository.commondir())?;
     let base = repository.find_commit(halt.base).map_err(|err| git_err(OPERATION, err))?;
     let transient =
         repository.branch(&site.name, &base, false).map_err(|err| git_err(OPERATION, err))?;
@@ -679,7 +678,6 @@ pub(super) fn remove(
     operation_id: &StackOperationId,
     branch_name: &str,
 ) -> Result<(), Error> {
-    let _reservation = crate::checkout_reservations::lock_common(repository.commondir())?;
     let site = PauseSite::new(worktree_root, operation_id, branch_name);
     match repository.find_worktree(&site.name) {
         Ok(worktree) => {

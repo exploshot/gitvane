@@ -165,10 +165,6 @@ pub const STACK_VERDICT_NEEDS_RESOLUTION: &str = "Needs resolution";
 pub const STACK_VERDICT_JOIN_DIVERGED: &str = "Join tree diverged";
 pub const STACK_VERDICT_BLOCKED: &str = "Blocked by upstream conflict";
 
-pub const STACK_PR_OPEN: &str = "PR open";
-pub const STACK_PR_MERGED: &str = "PR merged";
-pub const STACK_PR_CLOSED: &str = "PR closed";
-pub const STACK_PR_LOCKED: &str = "PR locked";
 pub const STACK_REVIEW_APPROVED: &str = "approved";
 pub const STACK_REVIEW_CHANGES: &str = "changes requested";
 pub const STACK_REVIEW_REQUIRED: &str = "review required";
@@ -354,12 +350,14 @@ pub fn stack_restack_alert(count: usize) -> String {
     }
 }
 
-pub fn stack_ci_count(passed: i64, failed: i64, pending: i64) -> String {
-    let total = passed + failed + pending;
-    match (failed, pending) {
-        (0, 0) => format!("{passed}/{total} passed"),
-        (failed, 0) => format!("{failed}/{total} failed"),
-        _ => format!("{}/{total} running", passed + failed),
+pub fn stack_ci_count(passed: i64, failed: i64, cancelled: Option<i64>, pending: i64) -> String {
+    let settled = cancelled.into_iter().fold(passed + failed, i64::saturating_add);
+    let total = settled + pending;
+    match (failed, cancelled, pending) {
+        (0, None | Some(0), 0) => format!("{passed}/{total} passed"),
+        (0, Some(cancelled), 0) => format!("{cancelled}/{total} cancelled"),
+        (failed, _, 0) => format!("{failed}/{total} failed"),
+        _ => format!("{settled}/{total} running"),
     }
 }
 

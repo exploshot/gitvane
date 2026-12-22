@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -19,6 +19,7 @@ use crate::engine::{
     AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
     RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::sql::agent_run_spending::stage_restart;
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
 
@@ -492,12 +493,19 @@ fn last_step_sequence(snapshot: &Snapshot, run_id: &str) -> Result<u64> {
     positive_u64(step_by_event(snapshot, last.value)?.sequence)
 }
 
-fn stage_step(snapshot: &Snapshot, writes: &mut WriteSet, step: &AgentRunStep) -> Result<()> {
+pub(crate) fn stage_event_clock(snapshot: &Snapshot, writes: &mut WriteSet) -> Result<i64> {
     let clock = snapshot.get(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new())?;
     let (version, last) =
         clock.map_or((RecordVersion::ABSENT, 0), |record| (record.version, record.value));
     let event = last.checked_add(1).ok_or_else(persistence)?;
-    writes.put_if(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new(), version, &event)?;
+    if !writes.stages_put(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new()) {
+        writes.put_if(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new(), version, &event)?;
+    }
+    Ok(event)
+}
+
+fn stage_step(snapshot: &Snapshot, writes: &mut WriteSet, step: &AgentRunStep) -> Result<()> {
+    let event = stage_event_clock(snapshot, writes)?;
     let event_sequence = positive_u64(event)?;
     let mut stored = stored_step(step)?;
     stored.event_sequence = event;
@@ -781,6 +789,7 @@ pub(crate) fn stage_transition(
             Some(_) => return Err(output_unread(&hex)),
             None => {}
         }
+        stage_restart(snapshot, writes, &hex)?;
     }
     let sequence = last_step_sequence(snapshot, &hex)?.checked_add(1).ok_or_else(persistence)?;
     if step.sequence != sequence {
@@ -944,7 +953,10 @@ fn list_queued_in_admission_order(snapshot: &Snapshot) -> Result<Vec<AgentRunRec
     let mut queued = Vec::new();
     for run in all_runs(snapshot)? {
         if run_state_of(&run)? != RunState::Queued
-            || decode::<RunKind>(run.kind.clone())? == RunKind::UserLayerBuild
+            || matches!(
+                decode::<RunKind>(run.kind.clone())?,
+                RunKind::UserLayerBuild | RunKind::AccountSignIn
+            )
         {
             continue;
         }
@@ -1269,6 +1281,30 @@ impl SqlStore {
                 ..TransitionOutputPolicy::NONE
             },
         )
+        .await
+    }
+
+    pub async fn agent_run_event_clock(&self) -> Result<u64> {
+        self.read_runs(|snapshot| {
+            snapshot
+                .get(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new())?
+                .map_or(Ok(0), |record| positive_u64(record.value))
+        })
+        .await
+    }
+
+    pub async fn agent_run_records(
+        &self,
+        repository_ids: BTreeSet<String>,
+    ) -> Result<Vec<Result<AgentRunRecord>>> {
+        self.read_runs(move |snapshot| {
+            repository_ids.iter().try_for_each(|id| validate_repository_id(id))?;
+            Ok(all_runs(snapshot)?
+                .into_iter()
+                .filter(|run| repository_ids.contains(&run.repository_id))
+                .map(run_record)
+                .collect())
+        })
         .await
     }
 

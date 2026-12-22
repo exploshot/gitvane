@@ -18,9 +18,10 @@ use super::pr_qualifiers::{
     KEY_REPO_ID, KEY_REVIEW, KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_STACKED_ON, KEY_TEXT,
     KEY_UPDATED, STATE_VALUES, decompose as atom_of, qualifier,
 };
-use super::{PrFacet, PrListSort, PullRequestStateFilter};
+use super::{PrFacet, PrListSort, PullRequestStateFilter, StackKey};
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 
 pub const SAVED_NAME_MAX_CHARS: usize = 120;
 const OR_KEY: &str = "or";
@@ -45,6 +46,7 @@ pub struct SavedSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedAction {
+    ToggleStack(StackKey),
     ToggleDrafts,
     ClearFilter,
     BeginNaming,
@@ -739,6 +741,25 @@ impl SavedPullRequests {
 
     pub fn focus(&mut self, field: Option<SavedField>) {
         self.focus.set(field);
+    }
+
+    pub fn claims_key(&self, key: &str) -> bool {
+        match self.focused() {
+            Some(SavedField::List) => [KEY_DOWN, KEY_UP, KEY_ENTER, KEY_ESCAPE].contains(&key),
+            field => field.is_some(),
+        }
+    }
+
+    pub fn release_list(&mut self) {
+        if self.focused() == Some(SavedField::List) {
+            self.focus(None);
+        }
+    }
+
+    pub fn reclaim_list(&mut self) {
+        if self.focused().is_none() && !self.rows(SavedKind::View).is_empty() {
+            self.focus(Some(SavedField::List));
+        }
     }
 
     pub fn text(&self, field: SavedField) -> Option<&str> {

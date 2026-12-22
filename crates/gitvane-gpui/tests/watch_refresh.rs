@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use gitvane_gpui::copy::{self, HISTORY_LOAD_FAILED};
 use gitvane_gpui::element_ids::{
-    GRAPH_LIST_SELECTOR, OPERATIONS_BAR_SELECTOR, commit_row_selector, detail_hash_copy_selector,
+    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_SELECTOR, GRAPH_LIST_SELECTOR,
+    OPERATIONS_BAR_SELECTOR, TOAST_HOST_ID, commit_row_selector, detail_hash_copy_selector,
     uncommitted_count_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
@@ -41,6 +42,7 @@ const SCROLL_TO_END_PIXELS: f32 = -1_000_000.0;
 const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
 const MAIN_BRANCH: &str = "main";
 const TRACKED_FILE: &str = "tracked.txt";
+const ADDED_FILE: &str = "added.txt";
 const CONFLICT_BRANCH: &str = "conflicting";
 const REFRESH_BRANCH: &str = "watch-refresh";
 const SELECTED_REVISION: &str = "HEAD~5";
@@ -243,10 +245,14 @@ impl Mounted<'_> {
     }
 
     fn history_failures(&mut self) -> Vec<String> {
+        self.failures(HISTORY_LOAD_FAILED)
+    }
+
+    fn failures(&mut self, summary: &str) -> Vec<String> {
         let entries = self.messages.read_with(&*self.cx, |messages, _| messages.entries().to_vec());
         entries
             .into_iter()
-            .filter(|entry| entry.summary.as_ref() == HISTORY_LOAD_FAILED)
+            .filter(|entry| entry.summary.as_ref() == summary)
             .map(|entry| format!("{:?}", entry.detail))
             .collect()
     }
@@ -329,6 +335,32 @@ fn mount<'a>(
         "repository never became ready",
     );
     mounted
+}
+
+#[test]
+fn a_toast_leaves_the_commit_composer_visible_and_clickable() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.wait_until(
+        |mounted| mounted.present(COMPOSER_OPTIONS_ID.to_owned()),
+        "commit composer never appeared",
+    );
+    mounted.messages.update(mounted.cx, |messages, cx| {
+        messages.push(HISTORY_LOAD_FAILED, None, cx);
+    });
+    mounted.redraw();
+    let toast = support::bounds(mounted.cx, TOAST_HOST_ID.to_owned()).expect("toast");
+    let composer = support::bounds(mounted.cx, COMPOSER_SELECTOR.to_owned()).expect("composer");
+    assert!(toast.size.height > px(0.0));
+    assert!(!toast.intersects(&composer), "{toast:?} {composer:?}");
+    click_support::click(mounted.cx, COMPOSER_OPTIONS_ID.to_owned());
+    mounted.wait_until(
+        |mounted| mounted.present(COMPOSER_PUSH_AFTER_ID.to_owned()),
+        "commit options never opened",
+    );
 }
 
 #[test]

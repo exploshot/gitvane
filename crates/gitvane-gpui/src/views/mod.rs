@@ -9,6 +9,7 @@ mod external_browser;
 mod feedback;
 mod forge_clone;
 mod hover_card;
+mod pane_persistence;
 mod pull_request_commands;
 mod pull_requests;
 mod repository;
@@ -22,7 +23,7 @@ pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView
 pub use app_shell::AppShell;
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
-pub use ci_insights::spawn_ci_insights;
+pub use ci_insights::{load_when_settled, spawn_ci_insights};
 pub use conversation::spawn_conversation;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use external_browser::open_external;
@@ -30,14 +31,14 @@ pub use feedback::FeedbackView;
 pub use forge_clone::{ForgeCloneEvent, ForgeCloneView};
 pub(crate) use hover_card::{
     CardOpened, dependency_card_host, dependency_token_hover, drive_hover_card,
-    spawn_token_releases,
+    drive_scoped_hover_card, spawn_token_releases,
 };
 pub use pull_request_commands::{
     pull_request_command_work, spawn_merge_options, spawn_pull_request_command,
     spawn_reviewer_search,
 };
 pub use pull_requests::{
-    AccountsRestored, AccountsSettingsRequested, LocalPullRequestRequested,
+    AccountsRestored, AccountsSettingsRequested, IssueRequested, LocalPullRequestRequested,
     MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, PullRequestPanel,
     RepositoryActionRequested, ReviewRequested,
 };

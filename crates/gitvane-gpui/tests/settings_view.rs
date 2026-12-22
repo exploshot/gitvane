@@ -3,11 +3,16 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{KEY_ESCAPE, SETTING_CONTROL_TEXT, setting_control_id};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
-use gitvane_gpui::model::{RepositoryTarget, SettingsDestination, SettingsModel, SettingsState};
+use gitvane_gpui::model::{
+    EffectInputs, ManagedPage, ManagedState, RepositoryTarget, SettingsDestination, SettingsModel,
+    SettingsState, live_effect,
+};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{SettingsApplied, SettingsView};
 use gpui::prelude::*;
 use gpui::{TestAppContext, VisualTestContext};
+use shared_types::AgentSettingsStatus;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_id::SettingId;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
@@ -23,6 +28,7 @@ const DENSITY_KEY: &str = "appearance.density";
 const DESCRIPTOR_FLOOR: usize = 30;
 const INVALID_LINE: u32 = 3;
 const INVALID_REASON: &str = "expected a table";
+const SHORTCUT_COUNT: usize = 7;
 
 fn effective() -> EffectiveSettings {
     EffectiveSettings {
@@ -167,6 +173,48 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
             .count()
     });
     assert_eq!(remaining, 0);
+}
+
+fn effect_inputs<'a>(
+    model: &'a SettingsModel,
+    selected: Option<SettingCategory>,
+    managed: Option<(ManagedPage, &'a ManagedState)>,
+    agent_status: Option<&'a AgentSettingsStatus>,
+) -> EffectInputs<'a> {
+    EffectInputs {
+        model,
+        selected,
+        managed,
+        agent_status,
+        repository: None,
+        shortcuts: SHORTCUT_COUNT,
+        saved_tabs: None,
+    }
+}
+
+#[test]
+fn live_effect_sandboxing_reports_the_backend() {
+    let loaded = model(None);
+    let status = AgentSettingsStatus {
+        codex_installed: None,
+        claude_code_installed: None,
+        antigravity_installed: None,
+        effective_backend: Some(IsolationClass::MicroVm),
+        fallback_reason: None,
+        mcp_endpoint_enabled: false,
+        mcp_endpoint_address: None,
+    };
+    let with = live_effect(&effect_inputs(
+        &loaded,
+        Some(SettingCategory::Sandboxing),
+        None,
+        Some(&status),
+    ))
+    .expect("cards");
+    let without =
+        live_effect(&effect_inputs(&loaded, Some(SettingCategory::Sandboxing), None, None))
+            .expect("cards");
+    assert_eq!(with[0].lines.len(), without[0].lines.len() + 1);
 }
 
 #[gpui::test]

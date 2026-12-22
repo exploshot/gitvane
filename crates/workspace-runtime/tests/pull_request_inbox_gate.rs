@@ -36,7 +36,13 @@ impl InboxPageSource for ConcurrentSource {
         _bucket: PrInboxBucket,
         _cursor: Self::Cursor,
     ) -> InboxFetchFuture<'_, Self::Cursor> {
-        Box::pin(async { Ok(InboxFetch::Page(InboxPage { observations: Vec::new(), next: None })) })
+        Box::pin(async {
+            Ok(InboxFetch::Page(InboxPage {
+                observations: Vec::new(),
+                next: None,
+                row_failure: None,
+            }))
+        })
     }
 
     fn verify_next(

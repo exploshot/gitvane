@@ -1,9 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::future::Future;
+use std::hash::Hash;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use providers::contract::{capability::CapabilityOutcome, dto as domain, identity};
+use providers::provider_issues::IssueReport;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     origin::InstanceOrigin,
@@ -49,6 +51,18 @@ pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope
     Ok(scope)
 }
 
+pub type CommentPageReport = dyn Fn(Vec<ProviderReviewComment>) -> Result<(), Error> + Send + Sync;
+
+pub(crate) fn report_partial_page(
+    page: &ProviderCommentPage,
+    pages: &CommentPageReport,
+) -> Result<(), Error> {
+    match page.next_cursor {
+        Some(_) => pages(page.items.clone()),
+        None => Ok(()),
+    }
+}
+
 pub trait ProviderCommandConnection: Send + Sync {
     fn scope(&self) -> &identity::AccountScope;
     fn can_review(&self) -> bool;
@@ -72,6 +86,14 @@ pub trait ProviderCommandConnection: Send + Sync {
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, ProviderIssue>;
+    fn issue_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        _report: &'a IssueReport,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        self.issue(repository, number)
+    }
     fn reference_issue<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -124,6 +146,19 @@ pub trait ProviderCommandConnection: Send + Sync {
         number: u64,
         cursor: PageCursor,
     ) -> ProviderFuture<'a, ProviderCommentPage>;
+    fn comments_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        pages: &'a CommentPageReport,
+    ) -> ProviderFuture<'a, ProviderCommentPage> {
+        Box::pin(async move {
+            let page = self.comments(repository, number, cursor).await?;
+            report_partial_page(&page, pages)?;
+            Ok(page)
+        })
+    }
     fn checks<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -253,7 +288,7 @@ const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number chan
 const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
 const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
-const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
+const PROVIDER_CHECK_ID_INVALID: &str = "Provider check id must be numeric";
 const MAX_PROVIDER_PAGES: usize = 20;
 const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
 const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
@@ -382,7 +417,7 @@ fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
         },
         draft: value.draft,
         author: value.author,
-        source_branch: value.source.ref_name,
+        source_branch: value.source.branch_name().map(str::to_owned),
         target_branch: value.target.ref_name,
         head_oid: value.head_oid,
         base_oid: value.base_oid,
@@ -448,6 +483,18 @@ pub async fn map_provider_repository_and_cache_impl(
 }
 
 pub const RENAMED_REPOSITORY_STATUS_CODES: [u16; 6] = [301, 302, 303, 307, 308, 404];
+const GITHUB_RENAMED_STATUS: u16 = 301;
+
+fn confirms_rename(kind: identity::ProviderKind, error: &Error) -> bool {
+    let Error::ProviderResponse { status_code, .. } = error else {
+        return false;
+    };
+    match kind {
+        identity::ProviderKind::GitLab => RENAMED_REPOSITORY_STATUS_CODES.contains(status_code),
+        identity::ProviderKind::GitHub => *status_code == GITHUB_RENAMED_STATUS,
+        identity::ProviderKind::Forgejo => false,
+    }
+}
 
 pub struct LinkedRepositoryRequest {
     pub connection_id: String,
@@ -473,8 +520,8 @@ fn require_cached_identity(
     }
 }
 
-// see NGG-1642: only a GitLab path miss with a redirect or not-found status,
-// whose stored id still names a project at another path, counts as a rename.
+// see NGG-1642, NGG-4270: a path miss is a rename only when the provider
+// confirms it and the stored id still names a repository at another path.
 pub async fn resolve_repository_by_path_or_remote_id<F, Fut>(
     kind: identity::ProviderKind,
     path_lookup: Result<domain::RepositorySummary, Error>,
@@ -493,13 +540,7 @@ where
         }
         Err(error) => error,
     };
-    let renamed = kind == identity::ProviderKind::GitLab
-        && matches!(
-            &error,
-            Error::ProviderResponse { status_code, .. }
-                if RENAMED_REPOSITORY_STATUS_CODES.contains(status_code)
-        );
-    let Some(cached_remote_id) = cached_remote_id.filter(|_| renamed) else {
+    let Some(cached_remote_id) = cached_remote_id.filter(|_| confirms_rename(kind, &error)) else {
         return Err(error);
     };
     let summary = by_remote_id(identity::RemoteRepositoryId::new(cached_remote_id)?).await?;
@@ -586,7 +627,7 @@ where
     B: FnOnce(identity::RemoteRepositoryId) -> BF,
     BF: Future<Output = Result<domain::RepositorySummary, Error>>,
 {
-    if kind == identity::ProviderKind::GitLab
+    if kind != identity::ProviderKind::Forgejo
         && let Some(remote_id) = remote_id
     {
         if remote_id.is_empty() || !remote_id.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -594,14 +635,15 @@ where
         }
         match by_path().await {
             Ok(summary) => {
+                if kind == identity::ProviderKind::GitHub {
+                    require_cached_identity(Some(remote_id), &summary)?;
+                }
                 return Ok(MappedProviderRepository {
                     repository: mapped_repository(connection_id, locator, summary)?,
                     stale_remote_url: None,
                 });
             }
-            Err(error @ Error::ProviderResponse { status_code, .. })
-                if RENAMED_REPOSITORY_STATUS_CODES.contains(&status_code) =>
-            {
+            Err(error) if confirms_rename(kind, &error) => {
                 let mapped =
                     map_repository_by_remote_id(connection_id, locator, remote_id, by_remote_id)
                         .await?;
@@ -700,10 +742,11 @@ pub async fn get_provider_issue_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
     number: u64,
+    report: &IssueReport,
 ) -> Result<ProviderIssue, Error> {
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
-    connection.issue(&identity, number).await
+    connection.issue_reporting(&identity, number, report).await
 }
 
 pub async fn transition_provider_issue_impl(
@@ -742,7 +785,7 @@ pub async fn get_provider_reference_impl(
                 }
                 return Ok(ProviderReferenceOutcome::Issue { issue });
             }
-            None if connection.scope().instance().kind() == identity::ProviderKind::GitHub => {}
+            None if connection.scope().instance().kind() != identity::ProviderKind::GitLab => {}
             None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),
         }
     }
@@ -802,7 +845,9 @@ async fn reference_checks(
     statuses: bool,
 ) -> Result<ProviderCheckPage, Error> {
     let selection = match (connection.scope().instance().kind(), statuses) {
-        (identity::ProviderKind::GitHub, true) => ReferenceCheckSelection::LatestByContext,
+        (identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo, true) => {
+            ReferenceCheckSelection::LatestByContext
+        }
         (identity::ProviderKind::GitLab, false) => ReferenceCheckSelection::CurrentPipeline,
         _ => ReferenceCheckSelection::All,
     };
@@ -828,20 +873,16 @@ where
         (REFERENCE_FACT_CURSOR_REPEATED, REFERENCE_FACT_PAGE_LIMIT),
     )
     .await?;
-    let mut contexts = HashSet::new();
     let mut items = Vec::new();
     let mut diagnostics = Vec::new();
     for page in pages {
-        items.extend(page.items.into_iter().filter(|item| {
-            selection != ReferenceCheckSelection::LatestByContext
-                || contexts.insert(item.name.clone())
-        }));
+        items.extend(page.items);
         diagnostics.extend(page.diagnostics);
     }
-    let items = if selection == ReferenceCheckSelection::CurrentPipeline {
-        current_pipeline(items)?
-    } else {
-        items
+    let items = match selection {
+        ReferenceCheckSelection::All => items,
+        ReferenceCheckSelection::LatestByContext => latest_by_context(items)?,
+        ReferenceCheckSelection::CurrentPipeline => latest_by(items, |_| ())?,
     };
     Ok(ProviderCheckPage { items, next_cursor: None, diagnostics })
 }
@@ -874,16 +915,37 @@ where
     Err(invalid(exceeded))
 }
 
-fn current_pipeline(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
-    let mut current: Option<(u64, ProviderCheck)> = None;
+pub(crate) fn latest_by_context(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
+    latest_by(items, |item| item.name.clone())
+}
+
+fn latest_by<K: Eq + Hash>(
+    items: Vec<ProviderCheck>,
+    key: impl Fn(&ProviderCheck) -> K,
+) -> Result<Vec<ProviderCheck>, Error> {
+    let mut places = HashMap::new();
+    let mut latest: Vec<ProviderCheck> = Vec::new();
     for item in items {
-        let id = item.id.parse::<u64>().map_err(|_| invalid(PROVIDER_PIPELINE_ID_INVALID))?;
-        match &current {
-            Some((current_id, _)) if *current_id >= id => {}
-            _ => current = Some((id, item)),
+        match places.entry(key(&item)) {
+            Entry::Vacant(place) => {
+                place.insert(latest.len());
+                latest.push(item);
+            }
+            Entry::Occupied(place) => {
+                let kept = latest
+                    .get_mut(*place.get())
+                    .ok_or_else(|| invalid(PROVIDER_CHECK_ID_INVALID))?;
+                if numeric_check_id(&item)? > numeric_check_id(kept)? {
+                    *kept = item;
+                }
+            }
         }
     }
-    Ok(current.into_iter().map(|(_, item)| item).collect())
+    Ok(latest)
+}
+
+fn numeric_check_id(check: &ProviderCheck) -> Result<u64, Error> {
+    check.id.parse::<u64>().map_err(|_| invalid(PROVIDER_CHECK_ID_INVALID))
 }
 
 pub async fn provider_issue_browser_url_impl(
@@ -958,6 +1020,10 @@ impl ReferenceUrls {
         if self.kind != ProviderKind::GitLab {
             return Err(invalid(MERGE_REQUEST_REFERENCE_UNSUPPORTED));
         }
+        self.change_request(number)
+    }
+
+    pub fn change_request(&self, number: u64) -> Result<String, Error> {
         self.resolve(self.kind.change_request_path(), number)
     }
 
@@ -1028,7 +1094,7 @@ pub async fn get_provider_review_impl(
 ) -> Result<ProviderReviewDetail, Error> {
     let (overview, comments) = tokio::join!(
         get_provider_review_overview_impl(source, repository.clone(), number),
-        load_provider_review_comments_impl(source, repository, number),
+        load_provider_review_comments_impl(source, repository, number, &|_| Ok(())),
     );
     let mut detail = overview?;
     match comments {
@@ -1045,10 +1111,11 @@ pub async fn load_provider_review_comments_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
     number: u64,
+    report: &CommentPageReport,
 ) -> Result<ProviderCommentPage, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     let pages = collect_cursor_pages(
-        |cursor| connection.comments(&repository, number, cursor),
+        |cursor| connection.comments_reporting(&repository, number, cursor, report),
         |page| page.next_cursor.clone(),
         MAX_PROVIDER_PAGES,
         (COMMENT_CURSOR_REPEATED, COMMENT_PAGE_LIMIT),
@@ -1148,7 +1215,7 @@ fn ensure_review_request_number(request: &domain::ChangeRequest, number: u64) ->
     if request.number == number { Ok(()) } else { Err(invalid(REVIEW_DETAIL_NUMBER_INVALID)) }
 }
 
-fn empty_check_page() -> ProviderCheckPage {
+pub(crate) fn empty_check_page() -> ProviderCheckPage {
     ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
 }
 
@@ -1201,7 +1268,7 @@ async fn review_status(
         Vec::new()
     } else {
         match connection.scope().instance().kind() {
-            identity::ProviderKind::GitHub => vec![
+            identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo => vec![
                 ProviderReviewAction::Comment,
                 ProviderReviewAction::Approve,
                 ProviderReviewAction::RequestChanges,

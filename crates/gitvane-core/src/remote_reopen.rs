@@ -20,7 +20,9 @@ use shared_types::remote_consent::{
 };
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcResponse};
+use shared_types::remote_protocol::{
+    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcMethod, RpcOperation, RpcResponse,
+};
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
@@ -64,6 +66,7 @@ const TRANSPORT_JOBS_STATE: &str = "remote transport jobs";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
 const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
 const WATCH_RESULT_MISMATCH: &str = "remote watch restart result mismatch";
+const INDEX_RESULT_MISMATCH: &str = "remote index progress result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
@@ -398,6 +401,7 @@ pub struct HeadlessSession {
     daemon_version: String,
     resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
+    closing: Cancellation,
     consent: Arc<dyn DaemonDeploymentConsent>,
     consent_request: RemoteDeploymentConsentRequest,
     outputs: Arc<Mutex<OutputOwner>>,
@@ -485,6 +489,7 @@ impl HeadlessSession {
             resource_bundle_status: connection.resource_bundle_status(),
             consent_request: connection.consent_request().clone(),
             connection: tokio::sync::RwLock::new(Some(connection)),
+            closing: Cancellation::default(),
             consent,
             outputs,
             forwarding,
@@ -572,10 +577,13 @@ impl RemoteSession for HeadlessSession {
                 .ok_or(Error::RemoteSessionUnavailable)?
                 .grant_id()
                 .clone();
+            let abandonable = operation.method() == RpcMethod::RepositoryRead;
             let connection = self.connection.read().await;
-            match connection.as_ref() {
-                Some(connection) => connection.request_grant(grant, operation, cancellation).await,
-                None => Err(Error::RemotePeerClosed),
+            let live = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
+            tokio::select! {
+                biased;
+                () = self.closing.cancelled(), if abandonable => Err(Error::RemotePeerClosed),
+                response = live.request_grant(grant, operation, cancellation) => response,
             }
         })
     }
@@ -600,6 +608,7 @@ impl RemoteSession for HeadlessSession {
         Box::pin(async move {
             self.forwarding.abort();
             self.invalidation_forwarding.abort();
+            self.closing.request();
             match self.connection.write().await.take() {
                 Some(connection) => connection.shutdown().await,
                 None => Ok(()),
@@ -617,7 +626,7 @@ impl RemoteSession for HeadlessSession {
 
     fn add_repository(&self, label: ProtocolText, path: String) -> SessionFuture<'_, String> {
         Box::pin(async move {
-            self.consent.evaluate(&self.consent_request)?;
+            self.consent.still_granted(&self.consent_request)?;
             let connection = self.connection.read().await;
             let connection = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
             let operation = RepositoryOperation::LiveControl(LiveOperation::RegisterRepository {
@@ -1351,6 +1360,21 @@ impl RemoteReopener for SessionRemoteReopener {
             let request = read_request(&operation, lane)?;
             let result = session.request(endpoint, request).await.and_then(settle_response)?;
             settle_read(result, &operation)
+        })
+    }
+
+    fn index_progress(
+        &self,
+        endpoint: String,
+        seen: Option<u64>,
+    ) -> DashboardFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
+            let request = RepositoryOperation::IndexProgress { seen };
+            match session.request(endpoint, request).await.and_then(settle_response)? {
+                RepositoryResult::IndexProgress { generation } => Ok(generation),
+                _ => Err(Error::RemoteTransport { reason: INDEX_RESULT_MISMATCH }),
+            }
         })
     }
 

@@ -3,7 +3,7 @@ use shared_errors::{
     AgentStreamTransition, AgentToolingRejection, CLI_EVENT_DIGEST_BYTES, CliEventDigest, Error,
 };
 
-const EXPECTED_TOOLING_REJECTIONS: usize = 16;
+const EXPECTED_TOOLING_REJECTIONS: usize = 17;
 const SENSITIVE_VALUES: [&str; 3] = ["token=secret", "cli-event-secret", "mcp-payload-secret"];
 
 #[test]
@@ -25,6 +25,7 @@ fn agent_tooling_errors_expose_no_token_cli_event_or_mcp_payload() {
         AgentToolingRejection::StreamRejected { cause: AgentStreamRejection::RecordNotJson },
         AgentToolingRejection::ServerActivationRejected,
         AgentToolingRejection::ServerLaunchRejected,
+        AgentToolingRejection::CallNotWaiting,
     ];
     assert_eq!(reasons.len(), EXPECTED_TOOLING_REJECTIONS);
     assert!(!SENSITIVE_VALUES.is_empty());
@@ -37,7 +38,7 @@ fn agent_tooling_errors_expose_no_token_cli_event_or_mcp_payload() {
     }
 }
 
-const EXPECTED_STREAM_CAUSES: usize = 11;
+const EXPECTED_STREAM_CAUSES: usize = 12;
 const DIGEST_BYTE: u8 = 0xab;
 fn stream_causes() -> Vec<(AgentStreamRejection, &'static str)> {
     vec![
@@ -74,6 +75,7 @@ fn stream_causes() -> Vec<(AgentStreamRejection, &'static str)> {
             "stream ended without a terminal record",
         ),
         (AgentStreamRejection::SessionMissing, "no session"),
+        (AgentStreamRejection::BuiltInTool, "one of its own tools"),
         (AgentStreamRejection::ResumeWithoutLimit, "no account limit is pending"),
         (
             AgentStreamRejection::UnknownEvent {

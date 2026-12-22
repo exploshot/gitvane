@@ -10,7 +10,6 @@ use shared_types::{
 };
 
 use crate::SqlStore;
-use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::durable_blob::{self, DurableBlob, plain_key};
 use crate::engine::{RecordKey, Snapshot, WORKTREE_VIEW_STATE, WriteSet};
 use crate::error::store_err;
@@ -68,6 +67,7 @@ enum RecoverableField {
     InspectionPath,
     InspectionComparison,
     PinnedRef,
+    OpenSummary,
     WorkingComparison,
     WorkingPath,
     WorkingRowKey,
@@ -106,7 +106,7 @@ pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) ->
             }
             let merged = merge_view_patch(state, &changes)?;
             let encoded = encode_view_state(stamp, &key, &merged)?;
-            Ok((persist(snapshot, &key, encoded, rows)?, ()))
+            Ok((persist(&key, encoded, rows)?, ()))
         })
     })
 }
@@ -128,6 +128,7 @@ fn empty_view_state(worktree_path: String) -> WorktreeViewState {
         working_row_key: None,
         inspection: None,
         pinned_ref: None,
+        open_summary: None,
         explorer_sections: Default::default(),
         layout: RepositoryPaneLayout {
             explorer_width: DEFAULT_EXPLORER_WIDTH,
@@ -159,6 +160,7 @@ fn merge_view_patch(
         "workingRowKey",
         "inspection",
         "pinnedRef",
+        "openSummary",
     ];
     const LAYOUT_FIELDS: &[&str] = &[
         "explorerWidth",
@@ -257,7 +259,7 @@ pub fn get_worktree_view_state(
                 Some(Ok(DecodedViewState::Available(state, recovery, stamp))) => {
                     if let Some(reason) = &recovery {
                         let encoded = encode_view_state(stamp, &key, &state)?;
-                        writes = persist(snapshot, &key, encoded, Vec::new())?;
+                        writes = persist(&key, encoded, Vec::new())?;
                         eprintln!("worktree view state recovered: {reason}");
                     }
                     WorktreeViewStateRead { state: Some(*state), recovery }
@@ -321,22 +323,9 @@ fn read_view_state_rows(snapshot: &Snapshot) -> Result<Vec<DurableBlob>, Error> 
     durable_blob::list_truncated(snapshot, &WORKTREE_VIEW_STATE, &RecordKey::new())
 }
 
-fn persist(
-    snapshot: &Snapshot,
-    key: &str,
-    encoded: Vec<u8>,
-    rows: Vec<DurableBlob>,
-) -> Result<WriteSet, Error> {
+fn persist(key: &str, encoded: Vec<u8>, rows: Vec<DurableBlob>) -> Result<WriteSet, Error> {
     let mut writes = WriteSet::new();
-    durable_blob::put_versioned(
-        &mut writes,
-        &WORKTREE_VIEW_STATE,
-        &plain_key(key),
-        key,
-        &encoded,
-        DURABLE_RECORD_BUDGET_BYTES,
-        snapshot.version(&WORKTREE_VIEW_STATE, &plain_key(key))?,
-    )?;
+    durable_blob::put_plain(&mut writes, &WORKTREE_VIEW_STATE, key, &encoded)?;
     let mut population: Vec<DurableBlob> = rows.into_iter().filter(|row| row.key != key).collect();
     population.push(DurableBlob { key: key.to_owned(), payload: encoded });
     evict_beyond_row_limit(&mut writes, population)?;
@@ -627,6 +616,14 @@ fn recover_oversized_view_state(
             JSON_NULL_BYTES,
         );
     }
+    if let Some(summary) = &state.open_summary {
+        add_candidate(
+            &mut regular,
+            RecoverableField::OpenSummary,
+            encoded_len(summary)?,
+            JSON_NULL_BYTES,
+        );
+    }
     if matches!(state.working_comparison, WorktreeInspectionComparison::WorkdirToIndex) {
         add_candidate(
             &mut regular,
@@ -658,6 +655,7 @@ fn recover_oversized_view_state(
         inspection.comparison = WorktreeInspectionComparison::IndexToHead;
     }
     floor.pinned_ref = None;
+    floor.open_summary = None;
     floor.working_comparison = WorktreeInspectionComparison::IndexToHead;
     while VIEW_STATE_FRAMING_BYTES + encoded_len(&(key, &floor))?
         > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES
@@ -745,6 +743,10 @@ fn recover_oversized_view_state(
             RecoverableField::PinnedRef => {
                 state.pinned_ref = None;
                 "pinned_ref"
+            }
+            RecoverableField::OpenSummary => {
+                state.open_summary = None;
+                "open_summary"
             }
             RecoverableField::WorkingComparison => {
                 state.working_comparison = WorktreeInspectionComparison::IndexToHead;

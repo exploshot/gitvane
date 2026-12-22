@@ -54,6 +54,7 @@ pub(crate) enum KeyUse {
     Update,
     Record,
     Commit,
+    Presence,
 }
 
 impl KeyUse {
@@ -62,6 +63,7 @@ impl KeyUse {
             Self::Update => b"update\0",
             Self::Record => b"record\0",
             Self::Commit => b"commit\0",
+            Self::Presence => b"presence\0",
         }
     }
 }

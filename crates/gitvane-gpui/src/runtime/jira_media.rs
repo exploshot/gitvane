@@ -46,6 +46,10 @@ fn frame(image: RgbaImage) -> Arc<RenderImage> {
 }
 
 pub fn decode_image(bytes: Vec<u8>) -> Result<Arc<RenderImage>> {
+    decode_image_within(bytes, DISPLAY_SIDE)
+}
+
+pub(crate) fn decode_image_within(bytes: Vec<u8>, side: u32) -> Result<Arc<RenderImage>> {
     let format = image::guess_format(&bytes).map_err(|_| unavailable())?;
     if bytes.len() > IMAGE_BYTES
         || !matches!(
@@ -68,8 +72,8 @@ pub fn decode_image(bytes: Vec<u8>) -> Result<Arc<RenderImage>> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
     let image = reader.decode().map_err(|_| unavailable())?;
-    let mut pixels = if width.max(height) > DISPLAY_SIDE {
-        image.thumbnail(DISPLAY_SIDE, DISPLAY_SIDE).into_rgba8()
+    let mut pixels = if width.max(height) > side {
+        image.thumbnail(side, side).into_rgba8()
     } else {
         image.into_rgba8()
     };

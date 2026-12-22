@@ -14,8 +14,11 @@ use gitvane_core::dependency_local::{
     summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
-use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
+use gitvane_core::dependency_policy::{
+    UpdateKind, UpdateStatus, compare_versions, is_wanted_update, severity_band,
+};
 use shared_errors::{Error, Result};
+use shared_types::endpoint::secure_web_url;
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
@@ -32,14 +35,14 @@ use super::dependency_compare::{
     DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
     delta_detail,
 };
-use super::dependency_explore::{ExploreData, ExploreState, LocationKind};
+use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroup, FacetGroupView, FacetSubject, FacetValue,
     PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
-    AdvisoryCardView, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField, PolicyTarget,
-    TimelineEntryView, VersionRowView, policy_card,
+    AdvisoryCardView, AdvisoryLink, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField,
+    PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use super::{LoadGate, Notice, invalid};
@@ -49,6 +52,7 @@ use crate::model::insights::day_label;
 use crate::model::times::{epoch_seconds, fetched_label, relative_short};
 
 const MILLIS_PER_SECOND: i64 = 1000;
+const MANIFEST_PREVIEW_COUNT: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyStatus {
@@ -117,7 +121,10 @@ pub enum DependencyAction {
     ToggleTreeNode(usize),
     OpenLocation(LocationKind),
     OpenUsage(usize),
+    OpenAdvisory(usize),
+    ShowManifests,
     PlanBump,
+    PlanWantedBump,
     ConfirmBump,
     DismissBump,
 }
@@ -986,7 +993,18 @@ pub(super) struct NodeFacts {
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
+    declared: Option<String>,
     pub(super) search: String,
+}
+
+fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts) -> ExploreView {
+    let mut view = state.explore.view(matches!(node.relation, DependencyRelation::Direct));
+    view.fix.wanted_offered =
+        facts.declared.as_deref().zip(facts.wanted()).is_some_and(|(declared, wanted)| {
+            Some(wanted) != facts.latest()
+                && is_wanted_update(declared, &node.resolved_version, wanted)
+        });
+    view
 }
 
 fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> {
@@ -1216,6 +1234,7 @@ struct InventoryData {
     facts: Vec<NodeFacts>,
     manifests: Vec<String>,
     online_scan_available: bool,
+    advisories_matched: bool,
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
@@ -1270,7 +1289,7 @@ impl InventoryData {
         view.online = self.online_scan_available;
         view.advisories_status = if state.syncing || state.matching {
             Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
-        } else if self.advisories_offline {
+        } else if self.advisories_offline || !self.advisories_matched {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
@@ -1370,6 +1389,7 @@ struct TabDetail {
 struct InventoryState {
     loads: LoadGate,
     matching: bool,
+    listed: Option<MatchedInventory>,
     policy_loads: LoadGate,
     compares: LoadGate,
     details: LoadGate,
@@ -1383,6 +1403,7 @@ struct InventoryState {
     policies: Vec<DependencyPolicy>,
     cooldown: DependencyCooldown,
     overrides_open: bool,
+    manifests_open: bool,
     syncing: bool,
     cooldown_saving: bool,
     today: i64,
@@ -1573,6 +1594,7 @@ fn node_facts(
         severity: insight.and_then(top_severity),
         release: None,
         findings,
+        declared: insight.map(|insight| insight.declared.raw.clone()),
         search: node.identity.name.to_lowercase(),
     }
 }
@@ -1596,8 +1618,18 @@ fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
             band: severity_band(&finding.severity),
             summary: finding.summary.clone(),
             fixed_in: finding.fixed_versions.clone(),
+            link: advisory_link(finding),
         })
         .collect()
+}
+
+fn advisory_link(finding: &AdvisoryFinding) -> Option<AdvisoryLink> {
+    let secure = || finding.links.iter().filter_map(|link| secure_web_url(link));
+    let url = secure()
+        .find(|url| url.as_str().contains(&finding.identifier.primary))
+        .or_else(|| secure().next())?;
+    let host = url.host_str()?.to_owned();
+    Some(AdvisoryLink { address: url.into(), host })
 }
 
 fn inventory_row_view(
@@ -1851,6 +1883,10 @@ impl DependencyInsightsModel {
         !self.inventory.flat
     }
 
+    pub fn show_manifests(&mut self) {
+        self.inventory.manifests_open = true;
+    }
+
     pub fn toggle_cooldown_overrides(&mut self) {
         self.inventory.overrides_open = !self.inventory.overrides_open;
     }
@@ -2048,8 +2084,9 @@ impl DependencyInsightsModel {
         }
         let mut lines = Vec::new();
         for (group, keys) in groups {
-            let collapsed = matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed)
-                != state.group_toggles.contains(&group);
+            let quiet = group == RiskGroup::UpToDate
+                || (group == RiskGroup::Unassessed && data.advisories_matched);
+            let collapsed = quiet != state.group_toggles.contains(&group);
             lines.push(Line::Group { group, count: keys.len(), collapsed });
             if !collapsed {
                 lines.extend(keys.into_iter().map(Line::Row));
@@ -2108,11 +2145,15 @@ impl DependencyInsightsModel {
     }
 
     pub fn advisory_npm_packages(&self) -> Option<BTreeSet<String>> {
-        self.inventory.data().map(|data| data.advisory_npm_packages.clone())
+        self.inventory
+            .data()
+            .filter(|data| data.advisories_matched)
+            .map(|data| data.advisory_npm_packages.clone())
     }
 
-    pub fn config_available(&self) -> bool {
-        self.inventory.data().is_some()
+    pub fn config_refusal(&self) -> Option<&'static str> {
+        let checked = self.inventory.data().is_some_and(|data| data.advisories_matched);
+        (!checked).then_some(copy::DEPENDENCY_CONFIG_UNCHECKED)
     }
 
     pub fn begin_policies(&mut self) -> u64 {
@@ -2144,11 +2185,27 @@ impl DependencyInsightsModel {
         state.menu = None;
         state.loaded_head = head.clone();
         state.matching = true;
+        state.listed = None;
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
     pub fn inventory_latest(&self) -> Arc<AtomicU64> {
         self.inventory.loads.latest_handle()
+    }
+
+    pub fn list_inventory(&mut self, listed: MatchedInventory) {
+        if matches!(self.inventory.load, InventoryLoad::Ready(_)) {
+            self.inventory.listed = Some(listed);
+        } else {
+            self.show_inventory(listed, false);
+        }
+    }
+
+    pub fn fail_matching(&mut self) -> Option<Vec<String>> {
+        if let Some(listed) = self.inventory.listed.take() {
+            self.show_inventory(listed, false);
+        }
+        self.finish_matching()
     }
 
     pub fn apply_inventory(
@@ -2159,7 +2216,26 @@ impl DependencyInsightsModel {
         if !self.inventory.loads.admits(generation) {
             return (None, None);
         }
-        let MatchedInventory { outcome, transitive, online } = matched;
+        self.inventory.listed = None;
+        let direct = self.show_inventory(matched, true);
+        (direct, self.finish_matching())
+    }
+
+    fn finish_matching(&mut self) -> Option<Vec<String>> {
+        self.inventory.matching = false;
+        self.reorder_compare();
+        self.inventory
+            .explore
+            .take_pending_tree()
+            .and_then(|(generation, data)| self.apply_explore(generation, data))
+    }
+
+    fn show_inventory(
+        &mut self,
+        inventory: MatchedInventory,
+        advisories_matched: bool,
+    ) -> Option<Vec<DependencyInsight>> {
+        let MatchedInventory { outcome, transitive, online } = inventory;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(mut read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
@@ -2201,6 +2277,7 @@ impl DependencyInsightsModel {
                     facts,
                     manifests,
                     online_scan_available: online,
+                    advisories_matched,
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,
@@ -2214,15 +2291,16 @@ impl DependencyInsightsModel {
                 (InventoryLoad::Unavailable(reason), None)
             }
         };
-        self.inventory.matching = false;
         self.inventory.load = load;
-        self.reorder_compare();
-        let failures = self
-            .inventory
-            .explore
-            .take_pending_tree()
-            .and_then(|(generation, data)| self.apply_explore(generation, data));
-        (direct, failures)
+        let moved = self.inventory.selected.as_ref().is_some_and(|selected| {
+            self.selected_node().is_none_or(|(node, _)| node.identity != selected.identity)
+        });
+        if moved {
+            let state = &mut self.inventory;
+            state.reopening = state.selected.take().map(|selected| selected.identity);
+            state.drop_selection();
+        }
+        direct
     }
 
     pub fn inventory_admits(&self, generation: u64) -> bool {
@@ -2313,13 +2391,14 @@ impl DependencyInsightsModel {
         let data = self.inventory.data()?;
         let node = data.nodes.get(key)?;
         let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
-        let loaded = Some(data.loaded.clone());
+        let loaded = data.advisories_matched.then(|| data.loaded.clone());
         let head = data.loaded.revision.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
         let revisions = (state.loads.current(), state.compares.current(), head.clone());
         if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
             state.form = None;
+            state.manifests_open = false;
         }
         let detail = state
             .selected
@@ -2471,7 +2550,26 @@ impl DependencyInsightsModel {
         let timeline = release_timeline(&node.resolved_version, facts);
         let changelog = release_changelog(&node.resolved_version, facts);
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
+        let mut manifests: Vec<String> = self
+            .inventory
+            .data()?
+            .nodes
+            .iter()
+            .filter(|other| {
+                other.identity.ecosystem == node.identity.ecosystem
+                    && other.identity.name == node.identity.name
+            })
+            .map(|other| other.manifest.clone())
+            .collect();
+        manifests.sort();
+        manifests.dedup();
+        let total = manifests.len();
+        if !state.manifests_open {
+            manifests.truncate(MANIFEST_PREVIEW_COUNT);
+        }
         Some(PackageFactsView {
+            hidden_manifests: total - manifests.len(),
+            manifests,
             versions,
             advisories: facts.findings.clone(),
             why,
@@ -2484,8 +2582,12 @@ impl DependencyInsightsModel {
                 .form
                 .as_ref()
                 .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
-            explore: state.explore.view(matches!(node.relation, DependencyRelation::Direct)),
+            explore: explore_view(state, node, facts),
         })
+    }
+
+    pub fn advisory_link(&self, index: usize) -> Option<String> {
+        Some(self.selected_node()?.1.findings.get(index)?.link.as_ref()?.address.clone())
     }
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {

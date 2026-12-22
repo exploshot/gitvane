@@ -16,5 +16,9 @@ on `arc-next-git-gui` and at most drafts a release (tag ref, `publish` input).
   The signer needs a linux/arm64 or linux/amd64 engine (the pinned rcodesign builds).
   Without them the app is ad-hoc signed. `signing.txt` is `adhoc`, `signed` or
   `notarized`; the release job requires `notarized`. The validator checks
-  `Info.plist` fields, executable, icon and signature seal.
+  `Info.plist` fields, executable, `gv`, icon and signature seal.
+  `gv` and `gitvane-structural-helper` lie next to the app executable in
+  `Contents/MacOS`; link `gv` from a directory on `PATH` to use it.
+- The `.deb` carries neither `gv` nor the daemon bundles: Debian already has a
+  package that owns `/usr/bin/gv`, and `gv` needs `gitvane-daemon` to host runs.
 - No AppImage, no DMG; the macOS artifact is `GitVane.app.zip`.

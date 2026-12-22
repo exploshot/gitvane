@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_core::companion::PairingStage;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -42,12 +43,12 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_rows, appearance_draft, category_group,
-    live_effect, page_group, snapshot_usage_rows,
+    ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession, SettingsDestination,
+    SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage, agent_status_rows,
+    appearance_draft, category_group, live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState,
@@ -182,6 +183,7 @@ pub struct SettingsView {
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     account_focus: DialogFocus,
+    model_focus: DialogFocus,
     engine: engine::EngineState,
     layers: layers::LayersState,
     models: model_providers::ModelProvidersState,
@@ -233,6 +235,7 @@ impl SettingsView {
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
+            model_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
             models: model_providers::ModelProvidersState::default(),
@@ -565,7 +568,18 @@ impl SettingsView {
             return;
         }
         if let ManagedCommand::BeginRevokeConsent { key, destination } = &command {
-            self.engine.begin_revoke(key.clone(), destination.clone());
+            self.engine.begin_revoke(
+                ManagementConfirmation::revoke_consent(destination.clone()),
+                ManagedCommand::RevokeConsent(key.clone()),
+            );
+            cx.notify();
+            return;
+        }
+        if let ManagedCommand::BeginRevokeCompanion { device, name } = &command {
+            self.engine.begin_revoke(
+                ManagementConfirmation::revoke_companion(name.clone()),
+                ManagedCommand::RevokeCompanion(device.clone()),
+            );
             cx.notify();
             return;
         }
@@ -602,6 +616,9 @@ impl SettingsView {
                     if command.changes_provider_accounts() {
                         cx.emit(ProviderAccountsChanged);
                     }
+                    if command == ManagedCommand::PairCompanion {
+                        view.follow_companion_pairing(cx);
+                    }
                     if command.builds_layer() {
                         view.layers.form.clear();
                     }
@@ -611,6 +628,10 @@ impl SettingsView {
                 }
                 Err(error) => {
                     view.models.busy.end(&command);
+                    if matches!(error, Error::ModelKeyRemovalFailed) {
+                        view.offer_removal_again(command, &error, cx);
+                        return;
+                    }
                     report_to(
                         &view.messages,
                         copy::MANAGED_MUTATION_GROUP,
@@ -619,11 +640,94 @@ impl SettingsView {
                         command.failure(&error),
                         error.to_string(),
                         cx,
-                    )
+                    );
+                    if matches!(error, Error::ModelKeyRefused { .. }) {
+                        view.reload_models(cx);
+                    }
                 }
             });
         })
         .detach();
+    }
+
+    fn offer_removal_again(
+        &mut self,
+        command: ManagedCommand,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        let summary = command.failure(error);
+        let view = cx.weak_entity();
+        let again = ToastAction::new(copy::MANAGED_RETRY, move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.run_managed(command.clone(), cx));
+            }
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_error_with_action(summary, error, Some(again), cx)
+        });
+    }
+
+    fn follow_companion_pairing(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let followed = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut seen = None;
+            loop {
+                let next = backend.next_companion_pairing(seen).await;
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                seen = view.update(cx, |view, cx| view.show_companion_pairing(next, cx));
+                if seen.is_none() {
+                    return;
+                }
+            }
+        });
+        self.engine.follow_pairing(followed);
+    }
+
+    fn show_companion_pairing(
+        &mut self,
+        next: Result<Option<PairingStage>>,
+        cx: &mut Context<Self>,
+    ) -> Option<PairingStage> {
+        let shown = self.managed_page() == Some(ManagedPage::Companion);
+        if shown {
+            self.load_managed(ManagedPage::Companion, cx);
+        }
+        match next {
+            Ok(stage) => {
+                if let Some(PairingStage::Confirm(phone)) = &stage
+                    && !shown
+                {
+                    let phone = copy::companion_subject(&phone.name, &phone.fingerprint);
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Info,
+                            copy::COMPANION_CONFIRM_TITLE,
+                            Some(phone),
+                            None,
+                            cx,
+                        )
+                    });
+                }
+                stage
+            }
+            Err(error) => {
+                report_to(
+                    &self.messages,
+                    copy::MANAGED_LOAD_GROUP,
+                    MessageKind::SettingsFailed,
+                    Some(copy::page_label(ManagedPage::Companion).to_owned()),
+                    copy::MANAGED_LOAD_FAILED,
+                    error.to_string(),
+                    cx,
+                );
+                None
+            }
+        }
     }
 
     fn show_engine_outcome(&mut self, engine: EngineOutcome, cx: &mut Context<Self>) {
@@ -1490,7 +1594,7 @@ impl SettingsView {
                 None => muted_row(copy::SPACE_UNAVAILABLE),
             }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
-            ManagedPage::EngineRemotes => Some(self.engine_section(cx)),
+            ManagedPage::EngineRemotes | ManagedPage::Companion => Some(self.revoke_section(cx)),
             _ => None,
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
@@ -1759,6 +1863,7 @@ impl Render for SettingsView {
         );
         let page = self.render_page(&page, window, cx);
         let account_modal = self.account_modal(window, cx);
+        let model_modal = self.model_modal(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,
@@ -1788,6 +1893,7 @@ impl Render for SettingsView {
         )
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
         .children(account_modal)
+        .children(model_modal)
         .track_focus(&self.focus)
         .when(self.recording.is_some() || self.editing.is_some(), |view| {
             view.key_context(TAB_OWNER_CONTEXT)

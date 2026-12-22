@@ -22,6 +22,7 @@ use workspace_runtime::agent_run_accounts::initialize_model_pool;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::isolation_backend::MicroVmDetection;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -82,6 +83,7 @@ pub fn locate_installed_worker_backend(
 
 pub fn discover_packaged_resource_directory() -> Result<Option<PathBuf>> {
     let executable = std::env::current_exe()
+        .and_then(|executable| executable.canonicalize())
         .map_err(|error| Error::Ipc { detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}") })?;
     packaged_cli_resource_directory(&executable)
 }
@@ -167,7 +169,7 @@ pub fn packaged_cli_resource_directory(executable: &Path) -> Result<Option<PathB
     }
 }
 
-fn resource_directory_available(directory: &Path) -> Result<bool> {
+pub(crate) fn resource_directory_available(directory: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(directory) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
         Ok(_) => Err(Error::MicroVmRefused {
@@ -202,12 +204,17 @@ pub async fn selected_cli_profile_for_account(
                 && matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
         })
         .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    let profile_root = model_provider_profile_root(app_data_dir);
+    let directory = profile_root.join(profile.directory_name());
     let cli = match profile.tool {
         AccountToolKind::Codex => CODEX_CLI,
         AccountToolKind::ClaudeCode => CLAUDE_CLI,
+        AccountToolKind::Antigravity => {
+            return crate::antigravity::run_disks(app_data_dir, &directory)
+                .await
+                .map(SelectedCliProfile::with_account_disk);
+        }
     };
-    let profile_root = model_provider_profile_root(app_data_dir);
-    let directory = profile_root.join(profile.directory_name());
     let bytes = providers::subscription_auth::prepare_guest_subscription_credential(
         profile.tool,
         &profile_root,
@@ -472,6 +479,7 @@ pub fn build_local_run_services(
         scheduler.clone(),
         Arc::clone(&store),
         bus.clone(),
+        Arc::new(CodeIndexService::new(root.clone())),
     ));
     let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
         .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
@@ -498,37 +506,22 @@ pub fn initialize_run_services(
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let RunServiceIntegrations { mcp_host, bus } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
-    let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
+    initialize_model_pool(&store)?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
-    let mut services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    } else {
-        RunServices::new_isolated(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    }
+    let mut services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler.clone(),
+        leases,
+        shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
+        launch,
+    )?
+    .with_durable_account_lanes(profile_root.clone())
     .with_mcp_host(mcp_host)
     .with_history_root(app_data_dir.to_path_buf())
     .with_live_launch_config();
     if let Some(bus) = bus {
         services = services.with_bus(bus);
-    }
-    if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
-        services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
-    } else {
-        services = services.with_durable_account_lanes(profile_root.clone());
     }
 
     let injected_credentials = services.injected_credentials();

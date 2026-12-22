@@ -1,4 +1,5 @@
 mod attributed;
+mod authored;
 mod document;
 mod identity;
 mod multiplan;
@@ -9,6 +10,7 @@ mod review_threads;
 mod signed_update;
 mod space;
 mod threads;
+mod weekly_totals;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
 pub use identity::{
@@ -18,10 +20,11 @@ use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
 pub use space::{
-    Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, EntryHeader, MAX_ENTRY_BYTES,
-    MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId, RecordChange, RecordId, RecoveryKey, Seat,
-    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin,
-    VerifiedUpdate, refuse,
+    Acceptance, AdmissionCode, Anchor, AnchoredPoint, DeviceCode, DocumentIdentity, EntryHeader,
+    LivePresence, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId,
+    PRESENCE_FRAME_BYTES, PresenceFrame, RecordChange, RecordId, RecoveryKey, Seat, SpaceChange,
+    SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    refuse,
 };
 pub use zeroize::Zeroizing;
 
@@ -31,12 +34,13 @@ use crate::document::{
 };
 
 pub use document::{
-    ContainerShape, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION, Schema, TeamDocument,
-    TeamDocumentKind, open_document, open_replica,
+    ContainerShape, HeldOperations, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION,
+    Schema, TeamDocument, TeamDocumentKind, open_document, open_replica,
 };
 pub use multiplan::{
-    MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS, MAX_PROGRAMME_STEPS,
-    MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument, PROGRAMME_FACTS_INTERVAL_MS, PlanFacts,
+    MAX_PLAN_MINUTES, MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS,
+    MAX_PROGRAMME_STEPS, MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument,
+    PROGRAMME_FACTS_INTERVAL_MS, PROGRAMME_HISTORY_SHARE, PROGRAMME_ROTATION_BYTES, PlanFacts,
     Programme, ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan,
     ProgrammeStatement, ProgrammeStep, ReportedDependency, ReportedFacts, ReportedPlan,
     StateOutcome, dependency_columns,
@@ -52,6 +56,10 @@ pub use threads::{
     MAX_PROVIDER_THREAD_BYTES, PostBackRequest, ProviderMirror, ProviderThread, ThreadComment,
     ThreadDocument, ThreadOrigin, ThreadRecord,
 };
+pub use weekly_totals::{
+    DeviceWeeklyTotal, WEEK_MS, WeeklyRepository, WeeklyTotal, WeeklyTotals, WeeklyTotalsDocument,
+    week_start_ms,
+};
 
 pub const MAX_PRESENCE_PAYLOAD_BYTES: usize = 4096;
 
@@ -61,6 +69,18 @@ pub trait PresenceExchange: Send + Sync + 'static {
     fn reply(&self, document: &str) -> shared_errors::Result<Vec<u8>>;
     fn receive(&self, document: &str, from: &DeviceId, payload: &[u8])
     -> shared_errors::Result<()>;
+
+    fn admits(&self, _device: &DeviceId) -> shared_errors::Result<bool> {
+        Ok(false)
+    }
+
+    fn hear(&self, _from: &DeviceId, _frame: &[u8]) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn gone(&self, _device: &DeviceId) -> shared_errors::Result<()> {
+        Ok(())
+    }
 }
 
 const NODES: &str = "nodes";

@@ -24,6 +24,7 @@ pub mod data_dir;
 pub mod legacy_state;
 mod live_client;
 pub mod mcp;
+mod mcp_model_keys;
 pub mod oauth_session;
 pub mod output;
 mod quote;
@@ -52,11 +53,12 @@ const REPO_HELP: &str = "Repository directory; defaults to discovery from the cu
 const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response per page";
 const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
 const GRANT_HELP: &str = "Label of the daemon repository grant to target";
+const SSH_HOST_HELP: &str = "SSH host, with optional user and port, of the --remote repository, for issue bindings and agent consent";
 const DAEMON_HELP: &str = "Private runtime directory of the live job controller";
 const LOG_COMMAND: &str = "log";
 const LIMIT_FLAG: &str = "--limit";
 const ARGUMENT_SEPARATOR: &str = "--";
-const VALUE_FLAGS: [&str; 4] = ["--repo", "--remote", "--daemon", "--grant"];
+const VALUE_FLAGS: [&str; 5] = ["--repo", "--remote", "--daemon", "--grant", "--ssh-host"];
 const EMPTY_ARGUMENT: &str = "argument must not be empty";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
@@ -114,6 +116,15 @@ pub struct GlobalArgs {
         requires = "remote"
     )]
     pub grant: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "[USER@]HOST[:PORT]",
+        help = SSH_HOST_HELP,
+        value_parser = parse_text,
+        requires = "remote"
+    )]
+    pub ssh_host: Option<String>,
 }
 
 pub fn expand_log_count(arguments: &mut [OsString]) {

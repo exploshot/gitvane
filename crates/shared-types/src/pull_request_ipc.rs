@@ -4,6 +4,7 @@ use crate::team_membership::PrTeamMembershipStatus;
 pub const MAX_PULL_REQUEST_PAGE_SIZE: u32 = 100;
 pub const MIN_PULL_REQUEST_PAGE_SIZE: u32 = 1;
 pub const PULL_REQUEST_LIST_LIMIT: u32 = 2_000;
+pub const MAX_AVATAR_URL_BYTES: usize = 2_048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -80,11 +81,15 @@ pub enum PrSyncSummary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PullRequestDisplay {
     pub draft: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_avatar_url: Option<String>,
     pub head_branch: Option<String>,
     pub base_branch: Option<String>,
     pub ci_rollup: Option<String>,
     pub ci_success_count: Option<i64>,
     pub ci_failure_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ci_cancelled_count: Option<i64>,
     pub ci_pending_count: Option<i64>,
     pub reviewers: Option<Vec<PullRequestReviewerDisplay>>,
     pub assignees: Option<Vec<PullRequestReviewerDisplay>>,
@@ -176,6 +181,7 @@ pub struct PrPageResponse {
     pub page: u32,
     pub limit: u32,
     pub returned: usize,
+    pub has_more: bool,
     // see NGG-320: store cache window exceeded PULL_REQUEST_LIST_LIMIT
     pub truncated: bool,
     pub freshness: PrCacheFreshness,

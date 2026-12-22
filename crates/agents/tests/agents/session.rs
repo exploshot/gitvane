@@ -3526,7 +3526,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
     )
     .expect("launch request");
-    let guest_command = CodexDriver::new(contained_model(), None)
+    let guest_command = CodexDriver::new(contained_model())
         .resume_session(&session_id, &AgentResumeRequest::new(request))
         .await
         .expect("resume command");
@@ -3570,6 +3570,8 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),
+            "-c".to_owned(),
+            "mcp_servers.gitvane.tool_timeout_sec=720".to_owned(),
             "exec".to_owned(),
             "--json".to_owned(),
             "--model".to_owned(),
@@ -5108,6 +5110,8 @@ fn add_live_account(
             concurrency_cap: 1,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
+            automatic_use: false,
+            run_limit: None,
         }),
     )
     .expect("stored account");
@@ -5594,7 +5598,7 @@ fn live_codex_command(account: &AccountId, model: &str, prompt: &str) -> GuestCo
         ],
     )
     .expect("launch request");
-    CodexDriver::new(model, None).guest_launch(&request).expect("codex launch")
+    CodexDriver::new(model).guest_launch(&request).expect("codex launch")
 }
 
 struct LiveCodexRun {

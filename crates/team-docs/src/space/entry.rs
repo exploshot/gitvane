@@ -3,9 +3,9 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
 use shared_types::OperationSpan;
 
-use super::envelope::{Draft, EntryKind, Envelope};
+use super::envelope::{Draft, ENTRY_DOMAIN, EntryKind, Envelope};
 use super::keys::SpaceKeys;
-use super::record::RecordId;
+use super::record::{KeyUse, RecordId};
 use super::secret::SpaceIdentity;
 use super::wire::{Reader, malformed, push_text, refuse, unsupported};
 use super::{MAX_PAYLOAD_BYTES, SpaceId};
@@ -15,6 +15,7 @@ use crate::{NAME_SEPARATOR, TeamDocumentKind};
 const DOCUMENT_NAME_BYTES: usize = 64;
 const MAX_SCOPE_BYTES: usize = 256;
 const PROGRAMME_SEPARATOR: char = ':';
+const GENERATION_SEPARATOR: char = '#';
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
 
@@ -47,6 +48,7 @@ fn kind_tag(kind: TeamDocumentKind) -> Result<u8> {
         TeamDocumentKind::ReviewState => Ok(2),
         TeamDocumentKind::Multiplan => Ok(3),
         TeamDocumentKind::PullRequestThreads => Ok(4),
+        TeamDocumentKind::WeeklyTotals => Ok(5),
         TeamDocumentKind::ReadMarks => Err(refuse(RelaySpaceError::PersonalDocument)),
     }
 }
@@ -84,14 +86,37 @@ impl DocumentIdentity {
         Self::new(root, TeamDocumentKind::Multiplan, &scope)
     }
 
-    pub fn programme_in(&self, space: SpaceId) -> Option<&str> {
-        let (named, id) = self.scope.split_once(PROGRAMME_SEPARATOR)?;
+    pub fn weekly_totals(space: SpaceId, root: &str) -> Result<Self> {
+        Self::new(root, TeamDocumentKind::WeeklyTotals, &space.to_hex())
+    }
+
+    pub fn next_generation(&self, space: SpaceId) -> Option<Self> {
+        let (id, generation) = self.programme_in(space)?;
+        let next = generation.checked_add(1)?;
+        let scope =
+            format!("{}{GENERATION_SEPARATOR}{next}{PROGRAMME_SEPARATOR}{id}", space.to_hex());
+        Self::new(&self.root, self.kind, &scope).ok()
+    }
+
+    pub fn programme_in(&self, space: SpaceId) -> Option<(&str, u32)> {
+        let (place, id) = self.scope.split_once(PROGRAMME_SEPARATOR)?;
+        let (named, generation) = match place.split_once(GENERATION_SEPARATOR) {
+            Some((named, text)) => {
+                let later = |generation: &u32| *generation > 0 && generation.to_string() == text;
+                (named, text.parse::<u32>().ok().filter(later)?)
+            }
+            None => (place, 0),
+        };
         let here = self.kind == TeamDocumentKind::Multiplan && named == space.to_hex();
-        (here && !id.is_empty()).then_some(id)
+        (here && !id.is_empty()).then_some((id, generation))
     }
 
     pub fn belongs_to(&self, space: SpaceId) -> bool {
-        self.kind != TeamDocumentKind::Multiplan || self.programme_in(space).is_some()
+        match self.kind {
+            TeamDocumentKind::Multiplan => self.programme_in(space).is_some(),
+            TeamDocumentKind::WeeklyTotals => self.scope == space.to_hex(),
+            _ => true,
+        }
     }
 
     pub fn root(&self) -> &str {
@@ -211,7 +236,7 @@ pub struct SpaceEntry;
 
 impl SpaceEntry {
     pub fn header(bytes: &[u8], space: SpaceId) -> Result<EntryHeader> {
-        let envelope = Envelope::parse(bytes, space)?;
+        let envelope = Envelope::parse(bytes, space, ENTRY_DOMAIN)?;
         Ok(match envelope.kind {
             EntryKind::Update => EntryHeader::Update { author: envelope.author },
             EntryKind::Epoch => EntryHeader::Record { author: envelope.author },
@@ -239,23 +264,24 @@ impl SpaceEntry {
         plaintext.extend_from_slice(&length.to_be_bytes());
         plaintext.extend_from_slice(payload);
         Draft {
+            domain: ENTRY_DOMAIN,
             kind: EntryKind::Update,
             space: keys.space(),
             link: *keys.head().as_bytes(),
             clear: &[],
             plaintext: &plaintext,
         }
-        .seal(identity.signing(), &keys.update_key(keys.head())?)
+        .seal(identity.signing(), &keys.key_at(keys.head(), KeyUse::Update)?)
     }
 
     pub fn open(bytes: &[u8], keys: &SpaceKeys) -> Result<VerifiedUpdate> {
-        let envelope = Envelope::parse(bytes, keys.space())?;
+        let envelope = Envelope::parse(bytes, keys.space(), ENTRY_DOMAIN)?;
         if envelope.kind != EntryKind::Update {
             return Err(malformed());
         }
         let record = RecordId::from_bytes(envelope.link);
         let role = keys.role_at(record, envelope.author)?;
-        let plaintext = envelope.open(&keys.update_key(record)?)?;
+        let plaintext = envelope.open(&keys.key_at(record, KeyUse::Update)?)?;
         let mut reader = Reader::new(&plaintext);
         let root = reader.text(SHA256_HEX_BYTES)?;
         let kind = kind_of(reader.byte()?)?;

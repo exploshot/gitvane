@@ -5,8 +5,9 @@ use shared_errors::{Error, Result};
 
 use crate::transport::{
     headers::{
-        RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
-        first_numeric_header,
+        HeaderReading, MALFORMED_NUMERIC_HEADER, RATE_LIMIT_LIMIT_HEADERS,
+        RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, first_numeric_header,
+        read_numeric_header,
     },
     origin::InstanceOrigin,
 };
@@ -16,6 +17,10 @@ pub const NEXT_RELATION: &str = "next";
 pub const MAX_LINK_HEADER_BYTES: usize = 8_192;
 pub const MAX_LINK_ENTRIES: usize = 16;
 pub const DEFAULT_PAGE_SIZE: u32 = 100;
+pub const FORGEJO_PAGE_SIZE: u32 = 50;
+pub const FORGEJO_PAGE_SIZE_PARAMETER: &str = "limit";
+const TOTAL_COUNT_HEADER: &str = "x-total-count";
+const PAGE_LENGTH_AS_TOTAL_PATH: &str = "/timeline";
 pub const MAX_PROVIDER_PAGE_NUMBER: u32 = 10_000;
 pub(crate) const FIRST_PROVIDER_PAGE_NUMBER: u32 = 1;
 pub(crate) const PAGE_PARAMETER: &str = "page";
@@ -86,6 +91,32 @@ impl RateLimit {
 
     pub fn exhausted(&self) -> bool {
         self.remaining == Some(0)
+    }
+}
+
+// see NGG-4244: reviews and timelines carry no Link header.
+pub(crate) fn continues_by_count(
+    headers: &HeaderMap,
+    path: &str,
+    current_page: u32,
+    items: usize,
+) -> Result<bool> {
+    if headers.contains_key(LINK_HEADER) || items == 0 {
+        return Ok(false);
+    }
+    Ok(total_count(headers)?.is_some_and(|total| {
+        path.ends_with(PAGE_LENGTH_AS_TOTAL_PATH)
+            || u64::from(current_page).saturating_mul(items as u64) < total
+    }))
+}
+
+pub(crate) fn total_count(headers: &HeaderMap) -> Result<Option<u64>> {
+    match read_numeric_header(headers, TOTAL_COUNT_HEADER) {
+        HeaderReading::Absent => Ok(None),
+        HeaderReading::Malformed => {
+            Err(Error::Validation { reason: MALFORMED_NUMERIC_HEADER.to_owned() })
+        }
+        HeaderReading::Value(total) => Ok(Some(total)),
     }
 }
 

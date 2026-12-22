@@ -24,6 +24,7 @@ pub mod metal_renderer {
 }
 
 mod platform;
+mod web_view;
 mod window;
 mod window_appearance;
 

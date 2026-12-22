@@ -63,14 +63,13 @@ pub fn put_remote_deployment_consent(
                 ));
             }
             let mut writes = WriteSet::new();
-            durable_blob::put_versioned(
+            durable_blob::put(
                 &mut writes,
                 &REMOTE_DEPLOYMENT_CONSENT,
                 &record_key,
                 &key,
                 &value,
                 REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
-                existing,
             )?;
             Ok((writes, ()))
         })

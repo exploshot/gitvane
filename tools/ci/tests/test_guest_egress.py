@@ -2,6 +2,7 @@ import importlib.util
 import http.client
 import io
 import json
+import re
 import socket
 import struct
 import threading
@@ -12,6 +13,7 @@ from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[3] / 'nix' / 'guest-egress.py'
+EGRESS_SOURCE = MODULE_PATH.parents[1] / 'crates' / 'providers' / 'src' / 'egress.rs'
 SPEC = importlib.util.spec_from_file_location('guest_egress', MODULE_PATH)
 assert SPEC is not None
 assert SPEC.loader is not None
@@ -24,6 +26,7 @@ SOCKET_TIMEOUT_SECONDS = 0.05
 ROUTING_DEADLINE_SECONDS = 1
 HTTP_FIXTURE_DEADLINE_SECONDS = 5
 HTTP_OK = 200
+ANTIGRAVITY_HOST_COUNT = 6
 LARGE_REPLY_BYTES = 128 * 1024
 HOST_SEND_BUFFER_BYTES = 4096
 SELECTED_CHATGPT_ACCOUNT = 'acct-subscription'
@@ -42,16 +45,25 @@ class GuestEgressTests(unittest.TestCase):
             addresses.append(address)
             return server_type((address[0], 0), handler)
 
-        with mock.patch.object(module, 'ThreadingHTTPServer', side_effect=server), \
-                mock.patch.object(module.ssl, 'SSLContext', return_value=context), \
-                mock.patch.object(module.os, 'unlink') as unlink, \
-                mock.patch.object(module, 'serve_vsock'):
-            module.serve()
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as held:
+            key, authority_key = (Path(directory) / name for name in ('key.pem', 'ca-key.pem'))
+            key.write_bytes(b'leaf key')
+            authority_key.write_bytes(b'authority key')
+            with mock.patch.object(module, 'ThreadingHTTPServer', side_effect=server), \
+                    mock.patch.object(module.ssl, 'SSLContext', return_value=context), \
+                    mock.patch.object(module, 'TLS_KEY_PATH', str(key)), \
+                    mock.patch.object(module, 'TLS_CA_KEY_PATH', str(authority_key)), \
+                    mock.patch.object(module.os, 'memfd_create', return_value=held.fileno(),
+                                      create=True), \
+                    mock.patch.object(module, 'serve_vsock'):
+                module.serve()
+            context.load_cert_chain.assert_called_once_with(module.TLS_CERT_PATH, str(key))
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            held.seek(0)
+            self.assertEqual(held.read(), b'authority key')
         self.assertEqual(addresses, [(module.HTTP_HOST, module.HTTP_PORT),
                                      (module.HTTP_HOST, module.HTTPS_PORT)])
-        context.load_cert_chain.assert_called_once_with(module.TLS_CERT_PATH, module.TLS_KEY_PATH)
         self.assertEqual(context.wrap_socket.call_args.kwargs, {'server_side': True})
-        unlink.assert_called_once_with(module.TLS_KEY_PATH)
 
     def test_origin_tcp_disconnect_releases_pending_slot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -195,6 +207,135 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(forwarded[0]['method'], 'GET')
                 self.assertEqual(forwarded[0]['url'], 'https://cache.nixos.org/nar/abc.nar.xz')
                 self.assertIn(['accept', 'application/x-nix-nar'], forwarded[0]['headers'])
+
+    def test_registry_tunnel_forwards_only_bare_gets_for_its_host(self):
+        body = b'packument'
+        forwarded = []
+        contexts = []
+
+        def certificate(host):
+            contexts.append(host)
+            context = mock.Mock()
+            context.wrap_socket.side_effect = lambda connection, server_side: connection.dup()
+            return context
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, len(body)) + body)
+
+                def tunnel(authority, method):
+                    with socket.create_connection(server.server_address,
+                                                  HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
+                            client.makefile('rb') as reader:
+                        client.sendall(f'CONNECT {authority} HTTP/1.1\r\n\r\n'.encode())
+                        status = int(reader.readline().split()[1])
+                        if status != HTTP_OK:
+                            return status, b''
+                        self.assertEqual(reader.readline(), b'\r\n')
+                        client.sendall(f'{method} /@scope%2fname?write=true HTTP/1.1\r\n'
+                                       'Host: other.example\r\nAuthorization: Bearer secret\r\n'
+                                       'Content-Length: 0\r\n\r\n'.encode())
+                        response = http.client.HTTPResponse(client, method=method)
+                        response.begin()
+                        return response.status, response.read()
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module.REGISTRY_CERTIFICATES, 'context',
+                                              side_effect=certificate):
+                        self.assertEqual(tunnel('registry.npmjs.org:443', 'GET'), (HTTP_OK, body))
+                        self.assertEqual(tunnel('registry.npmjs.org:443', 'POST')[0],
+                                         module.HTTP_BAD_REQUEST)
+                        for authority in ('registry.npmjs.org:22', '127.0.0.1:443', 'localhost:443',
+                                          'a/b.example:443', 'registry.npmjs.org'):
+                            with self.subTest(authority=authority):
+                                self.assertEqual(tunnel(authority, 'GET')[0], module.HTTP_FORBIDDEN)
+                finally:
+                    server.shutdown()
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        self.assertEqual(contexts, ['registry.npmjs.org'] * 2)
+        self.assertEqual(len(forwarded), 1)
+        self.assertEqual(forwarded[0]['url'],
+                         'https://registry.npmjs.org/@scope%2fname?write=true')
+        self.assertEqual(forwarded[0]['headers'], [])
+        self.assertEqual(forwarded[0]['account_id'], '')
+
+    def test_antigravity_tunnel_passes_only_pinned_hosts_of_its_own_guest(self):
+        forwarded = []
+        inspected = []
+
+        def certificate(host):
+            inspected.append(host)
+            raise OSError(host)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            program = Path(directory) / 'antigravity'
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK,
+                                                                     module.WEBSOCKET_LENGTH))
+
+                def connect(authority):
+                    with socket.create_connection(server.server_address,
+                                                  HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
+                            client.makefile('rb') as reader:
+                        client.sendall(f'CONNECT {authority} HTTP/1.1\r\n\r\n'.encode())
+                        return int(reader.readline().split()[1])
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module, 'ANTIGRAVITY_PROGRAM_PATH', str(program)), \
+                            mock.patch.object(module.REGISTRY_CERTIFICATES, 'context',
+                                              side_effect=certificate):
+                        self.assertNotEqual(connect('oauth2.googleapis.com:443'), HTTP_OK)
+                        program.touch()
+                        self.assertEqual(connect('oauth2.googleapis.com:443'), HTTP_OK)
+                        self.assertNotEqual(connect('storage.googleapis.com:443'), HTTP_OK)
+                        for authority in ('oauth2.googleapis.com:80', '142.250.1.1:443'):
+                            with self.subTest(authority=authority):
+                                self.assertEqual(connect(authority), module.HTTP_FORBIDDEN)
+                finally:
+                    server.shutdown()
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        self.assertEqual(inspected, ['oauth2.googleapis.com', 'storage.googleapis.com'])
+        self.assertEqual(forwarded, [{
+            'account_id': '', 'url': 'https://oauth2.googleapis.com/', 'method': 'CONNECT',
+            'body': [], 'headers': [],
+        }])
+
+    def test_antigravity_hosts_match_the_hosts_the_app_allows(self):
+        source = EGRESS_SOURCE.read_text(encoding='utf-8')
+        listed = [host for name in ('RUN', 'SIGN_IN') for host in re.findall(
+            r'"([^"]+)"', source.split(f'const ANTIGRAVITY_{name}_HOSTS', 1)[1].split('];', 1)[0])]
+        self.assertEqual(len(listed), ANTIGRAVITY_HOST_COUNT)
+        self.assertEqual(sorted(listed), sorted(module.ANTIGRAVITY_HOSTS))
 
     def test_package_cache_route_rejects_invalid_paths_and_post(self):
         cases = (('GET', '/package/cache.nixos.org/../secrets'),

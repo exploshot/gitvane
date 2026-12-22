@@ -13,7 +13,8 @@ query PullRequestInboxProbe($search: String!, $cursor: String, $pageSize: Int!) 
         mergeable
         reviewDecision
         updatedAt
-        statusCheckRollup { state }
+        statusCheckRollup { state contexts {
+          checkRunCountsByState { state count } statusContextCountsByState { state count } } }
         stackEntry { __typename }
         repository { databaseId nameWithOwner isArchived }
       }

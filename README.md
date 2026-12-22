@@ -14,7 +14,7 @@ GitVane is a desktop Git client and pull request review suite, with workspace to
 
 ## Architecture
 
-The Rust workspace contains these 16 members, listed from the workspace manifest:
+The Rust workspace contains these 17 members, listed from the workspace manifest:
 
 | Workspace member | Role |
 | --- | --- |
@@ -23,6 +23,7 @@ The Rust workspace contains these 16 members, listed from the workspace manifest
 | `crates/shared-types` | Shared data transfer types |
 | `crates/git-engine` | Git graph, repository operations, diffs, stacks, and worktrees |
 | `crates/gitvane-core` | Shared provider, pull request, review, stack, and branch workflows |
+| `crates/companion-client` | Client half of the phone companion protocol |
 | `crates/review-analysis` | Review graph analysis and stack reconciliation |
 | `crates/dependency-insights` | Dependency manifest and version analysis |
 | `crates/store` | Local caches and durable application data |
@@ -60,7 +61,7 @@ Build the standalone `gv` executable and its structural merge helper with the Ma
 make build-cli
 ```
 
-Run `make install-cli` to install both executables into `../ngg-tools` for development. Set `CLI_INSTALL_DIR` to select another tool directory.
+Run `make install-cli` to install both executables into `../ngg-tools` for development. Set `CLI_INSTALL_DIR` to select another tool directory. After `make gpui-macos-binary`, `make install-cli-from-app` installs the `gv` of that build without a second build.
 
 `CLI_TARGET` can select `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. GitVane targets macOS and Linux; Windows is not a supported platform.
 

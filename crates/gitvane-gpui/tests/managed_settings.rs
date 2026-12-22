@@ -363,6 +363,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     };
     let rows = repository_engine_rows(Some((Path::new("/work/repo"), &detached)));
     assert_eq!(rows.len(), REPOSITORY_INFO_ROWS + detached.remotes.len());
@@ -403,7 +404,7 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     let Ok(AccountRequest::Provider(request)) = form.request() else {
         panic!("complete provider form");
     };
-    assert_eq!(request.token, "secret-value");
+    assert_eq!(request.token.as_str(), "secret-value");
     assert!(request.proxy.is_none() && request.trusted_root_pem.is_none());
     assert!(AccountField::Token.masked());
     assert_eq!(AccountField::ALL.iter().filter(|field| field.masked()).count(), 1);

@@ -6,8 +6,10 @@ use shared_types::{CommitNode, GraphSeedFilter};
 
 use crate::commit_graph::capture_unfiltered_and_selected_refs;
 use crate::commit_graph::{commit_node, commit_node_from};
+use crate::history_topology::CommitGraphFile;
+use crate::log_walk::{LogOrder, LogRange, LogWalker};
 use crate::repository::{git_err, open_captured_repository};
-use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
+use crate::{CommitGraphRefSnapshot, LogFilter, capture_commit_graph_refs_filtered};
 
 const OPERATION: &str = "stream_commit_history";
 const ID_VERSION: &str = "gitvane-history-kahn-v1";
@@ -23,7 +25,6 @@ const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
 const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
 const FIRST_WINDOW_ROWS: usize = 600;
 const PREVIEW_WINDOW_ROWS: usize = 120;
-const REPLACE_REFS_GLOB: &str = "refs/replace/*";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const STREAM_OPENED_EVENT: &str = "history_stream_opened";
 const PREFIX_BUILT_EVENT: &str = "history_prefix_built";
@@ -565,7 +566,6 @@ where
                     return Err(invalid(OVERSIZED_COMMIT));
                 }
                 let parents = parents_from_bytes(&repository, object.data())?;
-                #[cfg(unix)]
                 if let Some(entry) = metadata.get(&oid)
                     && let Some(expected) = entry.expected_parents
                 {
@@ -721,13 +721,7 @@ pub fn capture_first_window_preview(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     let shallow = snapshot.shallow_boundaries().next().is_some();
-    if shallow
-        || repository
-            .references_glob(REPLACE_REFS_GLOB)
-            .map_err(|error| git_err(PREVIEW_OPERATION, error))?
-            .next()
-            .is_some()
-    {
+    if shallow || crate::history_topology::has_replace_refs(&repository)? {
         return Ok((Vec::new(), snapshot.graph_refs()));
     }
     let mut queued = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
@@ -777,7 +771,6 @@ fn enqueue_preview_commit<'repo>(
     Ok(())
 }
 
-#[cfg(unix)]
 fn first_window<C>(
     repository: &Repository,
     tips: &[Oid],
@@ -788,38 +781,42 @@ where
     C: FnMut() -> Result<(), Error>,
 {
     let started = std::time::Instant::now();
-    if !crate::history_topology::eligible(repository, shallow)?
-        || repository
-            .references_glob(REPLACE_REFS_GLOB)
-            .map_err(|error| git_err(OPERATION, error))?
-            .next()
-            .is_some()
-    {
+    if shallow || tips.is_empty() || crate::history_topology::has_replace_refs(repository)? {
         return Ok(Vec::new());
     }
-    let Some(program) = crate::history_topology::executable()? else { return Ok(Vec::new()) };
-    let setup_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
-    let (order, topology) = crate::history_topology::read_prefix(
+    if CommitGraphFile::open(repository)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter::default();
+    let mut walker = LogWalker::new(
         repository,
-        tips,
-        FIRST_WINDOW_ROWS,
+        &LogRange {
+            positive: &positive,
+            hidden: &[],
+            filter: &filter,
+            order: LogOrder::DatedTopological,
+            skip: 0,
+            count: Some(FIRST_WINDOW_ROWS),
+        },
         checkpoint,
-        &program,
     )?;
-    let topology_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
-    let mut seen = HashSet::with_capacity(order.len());
-    let mut nodes = Vec::with_capacity(order.len());
+    if !walker.reads_commit_graph() {
+        return Ok(Vec::new());
+    }
+    let setup_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
+    let mut seen = HashSet::with_capacity(FIRST_WINDOW_ROWS);
+    let mut nodes = Vec::with_capacity(FIRST_WINDOW_ROWS);
     let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
-    for oid in order {
-        checkpoint()?;
+    while let Some((oid, _, parents)) = walker.next_record(checkpoint)? {
         let (bytes, kind) = odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
         if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
             return Err(invalid(OVERSIZED_COMMIT));
         }
         let node = commit_node(repository, oid)?;
-        let entry = topology.get(&oid).ok_or_else(|| invalid(INVALID_ORDER))?;
-        let parents = entry.parents.iter().map(Oid::to_string).collect::<Vec<_>>();
-        if node.parents != parents || entry.parents.iter().any(|parent| seen.contains(parent)) {
+        if node.parents != parents.iter().map(Oid::to_string).collect::<Vec<_>>()
+            || parents.iter().any(|parent| seen.contains(parent))
+        {
             return Err(invalid(INVALID_ORDER));
         }
         seen.insert(oid);
@@ -830,26 +827,12 @@ where
         tracing::Level::INFO,
         event = PREFIX_BUILT_EVENT,
         rows = nodes.len() as u64,
-        topology_ms,
         setup_ms,
         total_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
     );
     Ok(nodes)
 }
-#[cfg(not(unix))]
-fn first_window<C>(
-    _repository: &Repository,
-    _tips: &[Oid],
-    _shallow: bool,
-    _checkpoint: &mut C,
-) -> Result<Vec<CommitNode>, Error>
-where
-    C: FnMut() -> Result<(), Error>,
-{
-    Ok(Vec::new())
-}
 
-#[cfg(unix)]
 fn accelerated_metadata<C>(
     repository: &Repository,
     tips: &[Oid],
@@ -859,11 +842,11 @@ fn accelerated_metadata<C>(
 where
     C: FnMut() -> Result<(), Error>,
 {
-    if !crate::history_topology::eligible(repository, shallow)? {
+    if shallow {
         return Ok(None);
     }
-    let Some(program) = crate::history_topology::executable()? else { return Ok(None) };
-    let topology = crate::history_topology::read(repository, tips, checkpoint, &program)?;
+    let Some(graph) = CommitGraphFile::open(repository)? else { return Ok(None) };
+    let topology = crate::history_topology::read(repository, &graph, tips, checkpoint)?;
     let mut metadata = HashMap::with_capacity(topology.len());
     for (id, entry) in &topology {
         checkpoint()?;
@@ -887,18 +870,6 @@ where
         }
     }
     Ok(Some(metadata))
-}
-#[cfg(not(unix))]
-fn accelerated_metadata<C>(
-    _repository: &Repository,
-    _tips: &[Oid],
-    _shallow: bool,
-    _checkpoint: &mut C,
-) -> Result<Option<HashMap<Oid, Metadata>>, Error>
-where
-    C: FnMut() -> Result<(), Error>,
-{
-    Ok(None)
 }
 
 fn invalid(reason: &str) -> Error {

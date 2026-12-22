@@ -547,6 +547,11 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Stream, id))?
     }
 
+    pub async fn launch_guest_task(&self, task: &GuestTask) -> Result<()> {
+        let request = task_protocol::encode_request(task)?;
+        self.launch_guest_request(request, GuestStdinMode::Interactive, None).await
+    }
+
     pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
         let request = task_protocol::encode_request(task)?;
         let runtime = task.limits().max_runtime;
@@ -762,6 +767,32 @@ impl MicroVmSession {
                 events: Mutex::new(Some(events)),
             }),
         )
+    }
+
+    pub async fn write_stdin(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > FrameLimits::default().max_payload_bytes() {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+        }
+        let _traffic = self.inner.traffic_lock.lock().await;
+        if self.inner.stdin_closed.load(Ordering::Acquire)
+            || self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
+        }
+        let frame = GuestFrame::new(
+            GuestChannel::Stdio(StdioChannel::Stdin),
+            self.inner.description.session_id.clone(),
+            self.inner.nonce,
+            self.inner.next_sequence()?,
+            bytes.to_vec(),
+            FrameLimits::default(),
+        )?;
+        let transport = Arc::clone(&self.inner.services.transport);
+        let id = self.inner.description.session_id.clone();
+        tokio::task::spawn_blocking(move || transport.send(frame))
+            .await
+            .map_err(|_| failed(MicroVmStage::Stream, &id))?
     }
 
     pub async fn close_stdin(&self) -> Result<()> {
@@ -996,6 +1027,7 @@ impl MicroVmSession {
                             Some(
                                 recorded @ (GuestExit::HostRejected { .. }
                                 | GuestExit::SubscriptionRefreshFailed
+                                | GuestExit::ModelKeyRefused { .. }
                                 | GuestExit::Refused { .. }),
                             ) => recorded.clone(),
                             _ if residue => GuestExit::Failed { stage: MicroVmStage::Stream },

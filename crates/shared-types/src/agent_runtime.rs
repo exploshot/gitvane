@@ -5,7 +5,7 @@ use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use shared_errors::{
     AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, Error, InvalidRequestSite,
-    MicroVmStage, Result,
+    MicroVmStage, ModelKeyRefusal, Result,
 };
 use std::fmt;
 use std::marker::PhantomData;
@@ -224,6 +224,7 @@ pub enum RunKind {
     Reviewer,
     Conflict,
     UserLayerBuild,
+    AccountSignIn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +405,9 @@ pub enum RunFailure {
     SubscriptionRefreshFailed,
     ModelUnavailable,
     ModelRejected,
+    ModelAccountRefused {
+        refusal: ModelKeyRefusal,
+    },
     ToolDenied,
     ToolStaleGrant,
     ToolTimedOut,
@@ -871,7 +875,7 @@ impl AgentRunRequest {
         input: AgentRunInput,
     ) -> Result<Self> {
         validate_agent_run_repository_path(&repository_path)?;
-        if kind == RunKind::UserLayerBuild {
+        if matches!(kind, RunKind::UserLayerBuild | RunKind::AccountSignIn) {
             return Err(Error::invalid_agent_run(InvalidRequestSite::RunKindUnsupported));
         }
         if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {

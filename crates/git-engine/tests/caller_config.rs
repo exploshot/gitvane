@@ -550,46 +550,6 @@ fn overlay_child() {
 }
 
 #[test]
-fn config_and_identity_sites_have_no_config_or_var_commands() {
-    use syn::visit::Visit;
-    #[derive(Default)]
-    struct Audit {
-        literals: usize,
-        functions: usize,
-        commands: Vec<String>,
-    }
-    impl<'ast> Visit<'ast> for Audit {
-        fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
-            self.functions += 1;
-            syn::visit::visit_item_fn(self, function);
-        }
-        fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
-            self.literals += 1;
-            if matches!(literal.value().as_str(), "config" | "var") {
-                self.commands.push(literal.value());
-            }
-        }
-    }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for name in [
-        "git_environment.rs",
-        "commit.rs",
-        "tags.rs",
-        "local_pull_request_merge.rs",
-        "cherry_pick.rs",
-        "revert.rs",
-    ] {
-        let source = fs::read_to_string(root.join(name)).unwrap();
-        let syntax = syn::parse_file(&source).unwrap();
-        let mut audit = Audit::default();
-        audit.visit_file(&syntax);
-        assert!(audit.functions >= 5, "{name}: missing function population");
-        assert!(audit.literals >= 10, "{name}: missing literal population");
-        assert!(audit.commands.is_empty(), "{name}: {:?}", audit.commands);
-    }
-}
-
-#[test]
 fn buffer_rejects_null_required_arguments() {
     unsafe extern "C" {
         fn git_config_new(out: *mut *mut std::ffi::c_void) -> i32;

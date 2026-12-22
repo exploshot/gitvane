@@ -8,9 +8,10 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{
-    Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, TabSize,
-    Textarea, TextareaState,
+    Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, Position,
+    TabSize, Textarea, TextareaState,
 };
+use team_docs::Zeroizing;
 
 use super::pressable::ActionHandler;
 use crate::model::SyntaxLanguage;
@@ -145,7 +146,8 @@ impl Surface {
 struct Shared {
     handlers: RefCell<Handlers>,
     last_caret: Cell<Caret>,
-    edits: RefCell<Vec<(Caret, String)>>,
+    revealed: Cell<Option<u32>>,
+    edits: RefCell<Vec<(Caret, Zeroizing<String>)>>,
 }
 
 struct FieldState {
@@ -154,9 +156,9 @@ struct FieldState {
     _subscriptions: [Subscription; 2],
 }
 
-fn restore_caret(edits: &[(Caret, String)], accepted: &str) -> Option<Caret> {
+fn restore_caret(edits: &[(Caret, Zeroizing<String>)], accepted: &str) -> Option<Caret> {
     let first_rejected =
-        edits.iter().rposition(|(_, value)| value == accepted).map_or(0, |i| i + 1);
+        edits.iter().rposition(|(_, value)| value.as_str() == accepted).map_or(0, |i| i + 1);
     edits.get(first_rejected).map(|(caret, _)| *caret)
 }
 
@@ -171,7 +173,8 @@ fn dispatch(
     let handlers = shared.handlers.borrow().clone();
     match event {
         InputEvent::Change => {
-            shared.edits.borrow_mut().push((shared.last_caret.get(), value.clone()));
+            let edited = Zeroizing::new(value.clone());
+            shared.edits.borrow_mut().push((shared.last_caret.get(), edited));
             (handlers.edit)(value, window, cx);
         }
         InputEvent::PressEnter { .. } => {
@@ -223,6 +226,7 @@ pub struct TextInput {
     masked: bool,
     readonly: bool,
     tab_navigates: bool,
+    reveal_row: Option<u32>,
     selector: Option<&'static str>,
     language: Option<SyntaxLanguage>,
     handlers: Handlers,
@@ -246,6 +250,7 @@ pub fn text_input(
         masked: false,
         readonly: false,
         tab_navigates: false,
+        reveal_row: None,
         selector: None,
         language: None,
         handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
@@ -289,6 +294,11 @@ impl TextInput {
 
     pub fn tab_navigates(mut self) -> Self {
         self.tab_navigates = true;
+        self
+    }
+
+    pub fn reveal_row(mut self, row: Option<u32>) -> Self {
+        self.reveal_row = row;
         self
     }
 
@@ -354,6 +364,7 @@ impl RenderOnce for TextInput {
             let shared = Rc::new(Shared {
                 handlers: RefCell::new(self.handlers.clone()),
                 last_caret: Cell::new(Caret::default()),
+                revealed: Cell::new(None),
                 edits: RefCell::new(Vec::new()),
             });
             let subscriptions = watch(&surface, &shared, window, cx);
@@ -371,6 +382,18 @@ impl RenderOnce for TextInput {
         let restore = restore_caret(&shared.edits.take(), &self.text);
         on_surface!(&surface, state => sync_value(state, &self.text, restore, window, cx));
         shared.last_caret.set(surface.caret(cx));
+        if let Some(row) = self.reveal_row
+            && shared.revealed.replace(Some(row)) != Some(row)
+        {
+            on_surface!(&surface, state => {
+                let state = state.clone();
+                window.on_next_frame(move |window, cx| {
+                    state.update(cx, |state, cx| {
+                        state.set_cursor_position(Position::new(row, 0), window, cx)
+                    });
+                });
+            });
+        }
         let palette = theme::palette();
         let surface_bg = rgb(palette.surface);
         let control = match &surface {

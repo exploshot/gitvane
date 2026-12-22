@@ -16,7 +16,7 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_REMOTE_ITEMS: usize = 22;
+const EXPECTED_REMOTE_ITEMS: usize = 24;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
 const NO_PARENTS: usize = 0;
@@ -87,6 +87,7 @@ fn data() -> RepositoryData {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     }
 }
 
@@ -465,10 +466,7 @@ fn a_folder_delete_waits_for_the_merge_check_and_leaves_unmerged_branches_out() 
     };
     assert_eq!(delete_enabled(&menu), Some(false));
 
-    menu.resolve_unmerged(
-        menu.generation(),
-        Inspection::Ready(vec!["refs/heads/topic/open".to_owned()]),
-    );
+    menu.resolve_unmerged(menu.generation(), Inspection::Ready(vec!["topic/open".to_owned()]));
 
     assert_eq!(delete_enabled(&menu), Some(true));
     match effect(menu.target().expect("folder"), ContextCommand::DeleteFolderBranches, None) {

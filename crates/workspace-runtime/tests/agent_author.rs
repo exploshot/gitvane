@@ -21,12 +21,15 @@ use workspace_runtime::agent_author::AuthorArtifact;
 use workspace_runtime::agent_author::AuthorArtifactUnavailableReason;
 use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_author::AuthorPublishRefusal;
+use workspace_runtime::agent_author::REVISION_AUTHOR_PREFIX;
+use workspace_runtime::agent_author::authored_pull_request;
 use workspace_runtime::agent_author::publish_author_artifact;
 use workspace_runtime::agent_author::publish_author_run;
 
 const REPOSITORY: &str = "/repository";
 const WORKTREE: &str = "/repository/agent";
-
+const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REVISION: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ID: &str = "local-review";
 
 fn record(task_ref: String, state: RunState) -> AgentRunRecord {
@@ -62,6 +65,19 @@ fn record(task_ref: String, state: RunState) -> AgentRunRecord {
         resume_session_id: None,
         ended_at_ms: Some(2),
     }
+}
+
+#[test]
+fn an_author_run_names_the_pull_request_it_wrote() {
+    let new = record(format!("author:{BASE}:Title"), RunState::Completed);
+    let revision =
+        record(format!("{REVISION_AUTHOR_PREFIX}{ID}:{REVISION}:{BASE}"), RunState::Running);
+
+    assert_eq!(
+        authored_pull_request(&new).expect("new task"),
+        Some(format!("local-{}", new.run.run_id))
+    );
+    assert_eq!(authored_pull_request(&revision).expect("revision task"), Some(ID.to_owned()));
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {

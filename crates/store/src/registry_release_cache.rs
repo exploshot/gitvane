@@ -1,9 +1,10 @@
 use redb::ReadableDatabase;
-use redb::{Database, TableHandle};
+use redb::TableHandle;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::ReleaseAvailability;
 
+use crate::StoreHandle;
 use crate::cache_retention::{REGISTRY_RELEASE_CACHE_KIND, digest_key};
 use crate::error::store_err;
 use crate::schema::REGISTRY_RELEASE_CACHE_TABLE;
@@ -22,7 +23,7 @@ fn cache_key(parts: &[&str]) -> Vec<u8> {
 }
 
 pub fn get_registry_release_cache(
-    database: &Database,
+    database: &StoreHandle,
     key_parts: &[&str],
     now_unix: u64,
     max_age_seconds: u64,
@@ -43,7 +44,7 @@ pub fn get_registry_release_cache(
 }
 
 pub fn put_registry_release_cache(
-    database: &Database,
+    database: &StoreHandle,
     key_parts: &[&str],
     now_unix: u64,
     releases: &ReleaseAvailability,

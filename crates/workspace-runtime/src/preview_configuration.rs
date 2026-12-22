@@ -2,15 +2,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
 use serde::{Deserialize, Serialize};
+use serde_saphyr::budget::{Budget, EnforcingPolicy, check_yaml_budget};
 use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use shared_types::preview::{
-    MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
-    PreviewConfigurationDraft, PreviewConfigurationOutcome, PreviewConfigurationSource,
-    PreviewExportOutcome, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
-    PreviewRejection, PreviewRequirement, PreviewUnavailable, resolve_preview_proposal,
-    validate_preview_path,
+    MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PREVIEW_TOOLCHAIN_REGISTRIES,
+    PreviewCapabilities, PreviewCommand, PreviewConfigurationDraft, PreviewConfigurationEdit,
+    PreviewConfigurationOutcome, PreviewConfigurationSource, PreviewExportOutcome, PreviewProposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
+    PreviewUnavailable, applicable_preview_layer, resolve_preview_proposal, validate_preview_path,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
+
+use crate::preview_guest_layers::required_layers;
 
 const CONFIG_YAML: &str = ".gitvane/preview.yaml";
 const CONFIG_YML: &str = ".gitvane/preview.yml";
@@ -78,6 +81,18 @@ enum FileScope {
     Worktree { worktree_identity: String },
 }
 
+impl From<ConfigurationScope> for FileScope {
+    fn from(value: ConfigurationScope) -> Self {
+        match value {
+            ConfigurationScope::Repository => Self::Repository,
+            ConfigurationScope::BranchPattern { pattern } => Self::BranchPattern { pattern },
+            ConfigurationScope::Worktree { worktree_identity } => {
+                Self::Worktree { worktree_identity }
+            }
+        }
+    }
+}
+
 impl From<FileScope> for ConfigurationScope {
     fn from(value: FileScope) -> Self {
         match value {
@@ -93,6 +108,7 @@ impl From<FileScope> for ConfigurationScope {
 struct FileProposal {
     schema_version: u16,
     project_root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<String>,
     toolchain: String,
     install: PreviewCommand,
@@ -100,6 +116,8 @@ struct FileProposal {
     readiness: PreviewReadiness,
     capabilities: PreviewCapabilities,
     requirements: Vec<FileRequirement>,
+    #[serde(default)]
+    egress_hosts: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -107,6 +125,40 @@ struct FileProposal {
 struct FileRequirement {
     name: String,
     seed_data: bool,
+}
+
+impl From<PreviewProposal> for FileProposal {
+    fn from(proposal: PreviewProposal) -> Self {
+        let requirements = proposal.requirements.into_iter();
+        Self {
+            schema_version: proposal.schema_version,
+            project_root: proposal.project_root,
+            image: Some(proposal.image),
+            toolchain: proposal.toolchain,
+            install: proposal.install,
+            start: proposal.start,
+            readiness: proposal.readiness,
+            capabilities: proposal.capabilities,
+            requirements: requirements
+                .map(|requirement| FileRequirement {
+                    name: requirement.name,
+                    seed_data: requirement.seed_data,
+                })
+                .collect(),
+            egress_hosts: proposal.egress_hosts,
+        }
+    }
+}
+
+fn install_hosts(toolchain: &str, named: Vec<String>) -> Vec<String> {
+    PREVIEW_TOOLCHAIN_REGISTRIES
+        .iter()
+        .filter(|(name, _)| *name == toolchain)
+        .flat_map(|(_, hosts)| hosts.iter().map(|host| (*host).to_owned()))
+        .chain(named)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn proposal_from_file(
@@ -121,6 +173,7 @@ fn proposal_from_file(
         schema_version: proposal.schema_version,
         project_root: proposal.project_root,
         image,
+        egress_hosts: install_hosts(&proposal.toolchain, proposal.egress_hosts),
         toolchain: proposal.toolchain,
         install: proposal.install,
         start: proposal.start,
@@ -144,6 +197,10 @@ pub fn parse_preview_yaml(
     managed_image: &dyn Fn(&str) -> Option<String>,
     context: &ResolutionContext,
 ) -> Result<PreviewConfigurationDraft, PreviewRejection> {
+    draft_from_file(read_preview_yaml(yaml)?, managed_image, context)
+}
+
+fn read_preview_yaml(yaml: &str) -> Result<FileConfiguration, PreviewRejection> {
     if yaml.len() > MAX_PREVIEW_CONFIG_BYTES {
         return Err(PreviewRejection::ConfigurationTooLarge);
     }
@@ -173,6 +230,14 @@ pub fn parse_preview_yaml(
     if file.schema_version != PREVIEW_SCHEMA_VERSION {
         return Err(PreviewRejection::UnsupportedVersion);
     }
+    Ok(file)
+}
+
+fn draft_from_file(
+    file: FileConfiguration,
+    managed_image: &dyn Fn(&str) -> Option<String>,
+    context: &ResolutionContext,
+) -> Result<PreviewConfigurationDraft, PreviewRejection> {
     let layers = file
         .layers
         .into_iter()
@@ -195,31 +260,66 @@ pub fn parse_preview_yaml(
 
 pub fn export_preview_yaml(proposal: &PreviewProposal) -> Result<String, PreviewRejection> {
     proposal.validate()?;
-    let file = FileConfiguration {
+    write_preview_yaml(&FileConfiguration {
         schema_version: PREVIEW_SCHEMA_VERSION,
-        layers: vec![FileLayer {
-            scope: FileScope::Repository,
-            proposal: FileProposal {
-                schema_version: proposal.schema_version,
-                project_root: proposal.project_root.clone(),
-                image: Some(proposal.image.clone()),
-                toolchain: proposal.toolchain.clone(),
-                install: proposal.install.clone(),
-                start: proposal.start.clone(),
-                readiness: proposal.readiness.clone(),
-                capabilities: proposal.capabilities.clone(),
-                requirements: proposal
-                    .requirements
-                    .iter()
-                    .map(|requirement| FileRequirement {
-                        name: requirement.name.clone(),
-                        seed_data: requirement.seed_data,
-                    })
-                    .collect(),
-            },
-        }],
+        layers: vec![FileLayer { scope: FileScope::Repository, proposal: proposal.clone().into() }],
+    })
+}
+
+fn write_preview_yaml(file: &FileConfiguration) -> Result<String, PreviewRejection> {
+    serde_saphyr::to_string(file).map_err(|_| PreviewRejection::InvalidConfiguration)
+}
+
+fn edit_preview_yaml(
+    existing: Option<&str>,
+    layers: Vec<PreviewProposalLayer>,
+    edit: PreviewConfigurationEdit,
+    managed_image: &dyn Fn(&str) -> Option<String>,
+    context: &ResolutionContext,
+) -> Result<(String, PreviewConfigurationDraft), PreviewRejection> {
+    let mut file = match existing {
+        Some(yaml) => read_preview_yaml(yaml)?,
+        None => FileConfiguration {
+            schema_version: PREVIEW_SCHEMA_VERSION,
+            layers: layers
+                .into_iter()
+                .map(|layer| {
+                    let mut proposal = FileProposal::from(layer.proposal);
+                    if proposal.image == managed_image(&proposal.toolchain) {
+                        proposal.image = None;
+                    }
+                    FileLayer { scope: layer.scope.into(), proposal }
+                })
+                .collect(),
+        },
     };
-    serde_saphyr::to_string(&file).map_err(|_| PreviewRejection::InvalidConfiguration)
+    let current = draft_from_file(file.clone(), managed_image, context)?;
+    let applicable = applicable_preview_layer(&current.layers, context)?
+        .ok_or(PreviewRejection::InvalidConfiguration)?;
+    let proposal = &mut file.layers[applicable].proposal;
+    if let Some(install) = edit.install {
+        proposal.install = install;
+    }
+    if let Some(start) = edit.start {
+        proposal.start = start;
+    }
+    if let Some(port) = edit.port {
+        proposal.readiness.port = port;
+    }
+    if let Some(environment) = edit.environment {
+        let seeded: BTreeSet<String> = std::mem::take(&mut proposal.requirements)
+            .into_iter()
+            .filter(|requirement| requirement.seed_data)
+            .map(|requirement| requirement.name)
+            .collect();
+        proposal.requirements = environment
+            .into_iter()
+            .map(|name| FileRequirement { seed_data: seeded.contains(&name), name })
+            .collect();
+    }
+    let yaml = write_preview_yaml(&file)?;
+    let draft = parse_preview_yaml(&yaml, managed_image, context)?;
+    Ok((yaml, draft))
 }
 
 fn command(executable: &str, args: &[&str]) -> PreviewCommand {
@@ -371,6 +471,7 @@ fn detect_project(
         readiness: PreviewReadiness { port, route: DEFAULT_ROUTE.to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: true },
         requirements: Vec::new(),
+        egress_hosts: install_hosts(toolchain, Vec::new()),
     };
     proposal.validate()?;
     Ok(Some(proposal))
@@ -448,33 +549,79 @@ pub fn preview_configuration(
             {
                 return Err(PreviewRejection::InvalidConfiguration);
             }
-            match (yaml, yml) {
+            let text = match (yaml, yml) {
                 (Some(_), Some(_)) => return Err(PreviewRejection::InvalidConfiguration),
-                (Some(text), None) | (None, Some(text)) => {
-                    let draft = parse_preview_yaml(&text, managed_image, context)?;
-                    for layer in &draft.layers {
-                        if !reader
-                            .directory_exists(&layer.proposal.project_root)
-                            .map_err(|_| PreviewRejection::ProjectRootUnavailable)?
-                        {
-                            return Err(PreviewRejection::ProjectRootUnavailable);
-                        }
+                (Some(text), None) | (None, Some(text)) => Some(text),
+                (None, None) => git_engine::read_preview_configuration_file(repository_path)?,
+            };
+            if let Some(text) = text {
+                let draft = parse_preview_yaml(&text, managed_image, context)?;
+                for layer in &draft.layers {
+                    if !reader
+                        .directory_exists(&layer.proposal.project_root)
+                        .map_err(|_| PreviewRejection::ProjectRootUnavailable)?
+                    {
+                        return Err(PreviewRejection::ProjectRootUnavailable);
                     }
-                    return Ok(draft);
                 }
-                (None, None) => {}
+                return Ok(draft);
             }
         }
         detect(&reader, managed_image, context)
     })();
+    configuration_outcome(parsed)
+}
+
+pub(crate) fn configuration_has_comments(repository_path: &str) -> Result<bool, PreviewRejection> {
+    let Some(yaml) = git_engine::read_preview_configuration_file(repository_path)? else {
+        return Ok(false);
+    };
+    read_preview_yaml(&yaml)?;
+    let report = check_yaml_budget(&yaml, Budget::default(), EnforcingPolicy::AllContent)
+        .map_err(|_| PreviewRejection::InvalidConfiguration)?;
+    Ok(report.total_comment_bytes > 0)
+}
+
+pub(crate) fn edit_preview_configuration(
+    repository_path: &str,
+    layers: Vec<PreviewProposalLayer>,
+    edit: PreviewConfigurationEdit,
+    managed_image: &dyn Fn(&str) -> Option<String>,
+    context: &ResolutionContext,
+) -> shared_errors::Result<PreviewConfigurationOutcome> {
+    let edited =
+        git_engine::read_preview_configuration_file(repository_path).and_then(|existing| {
+            edit_preview_yaml(existing.as_deref(), layers, edit, managed_image, context)
+        });
+    let (yaml, draft) = match edited {
+        Ok(edited) => edited,
+        Err(rejection) => return Ok(configuration_outcome(Err(rejection))),
+    };
+    required_layers(&draft.proposal)?;
+    let saved =
+        git_engine::save_preview_configuration_file(repository_path, &draft.proposal, &yaml)?;
+    Ok(match saved {
+        PreviewExportOutcome::Exported => PreviewConfigurationOutcome::Draft(Box::new(draft)),
+        PreviewExportOutcome::Rejected(rejection) => {
+            PreviewConfigurationOutcome::Rejected(rejection)
+        }
+        PreviewExportOutcome::Unavailable(reason) => {
+            PreviewConfigurationOutcome::Unavailable(reason)
+        }
+    })
+}
+
+fn configuration_outcome(
+    parsed: Result<PreviewConfigurationDraft, PreviewRejection>,
+) -> PreviewConfigurationOutcome {
     match parsed {
         Ok(draft) => PreviewConfigurationOutcome::Draft(Box::new(draft)),
         Err(PreviewRejection::ProjectRootUnavailable) => {
             PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::ProjectRoot)
         }
-        Err(PreviewRejection::MissingImage) => PreviewConfigurationOutcome::Unavailable(
-            shared_types::preview::PreviewUnavailable::GuestImage,
-        ),
+        Err(PreviewRejection::MissingImage) => {
+            PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::GuestImage)
+        }
         Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
     }
 }

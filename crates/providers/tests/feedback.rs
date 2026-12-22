@@ -198,6 +198,9 @@ fn redaction_covers_secret_keys_and_token_shapes() {
         ("xoxb-abcdefghijklmnop", "xoxb-abcdefghijklmnop"),
         ("abcdefgh.ijklmnop.qrstuvwx", "abcdefgh.ijklmnop.qrstuvwx"),
         ("AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP"),
+        ("DATABASE_URL=postgres://app:eleventhsecret@db/app", "eleventhsecret"),
+        ("-----BEGIN PRIVATE KEY-----\ntwelfthsecret\n-----END PRIVATE KEY-----", "twelfthsecret"),
+        ("-----BEGIN RSA PRIVATE KEY-----\nthirteenthsecret", "thirteenthsecret"),
     ];
     assert!(cases.len() >= 8);
     for (input, secret) in cases {

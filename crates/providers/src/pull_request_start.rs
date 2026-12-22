@@ -1,4 +1,5 @@
 use shared_errors::{Error, PullRequestStartRejection, Result};
+use shared_types::forge_repository::CODEBERG_HOST;
 
 use crate::contract::identity::{Deployment, ProviderKind, RepositoryLocator};
 use crate::transport::origin::InstanceOrigin;
@@ -17,7 +18,7 @@ const SOURCE_BRANCH: &str = "merge_request[source_branch]";
 const TARGET_BRANCH: &str = "merge_request[target_branch]";
 
 pub fn supported_cloud_host(host: &str) -> bool {
-    matches!(host, GITHUB_HOST | GITLAB_HOST)
+    matches!(host, GITHUB_HOST | GITLAB_HOST | CODEBERG_HOST)
 }
 
 fn refused(reason: PullRequestStartRejection) -> Error {
@@ -39,6 +40,7 @@ pub fn new_change_request_url(
     let expected_host = match kind {
         ProviderKind::GitHub => GITHUB_HOST,
         ProviderKind::GitLab => GITLAB_HOST,
+        ProviderKind::Forgejo => CODEBERG_HOST,
     };
     if deployment != Deployment::Cloud
         || origin.host() != expected_host
@@ -59,7 +61,7 @@ pub fn new_change_request_url(
     let full_path = locator.full_path();
     let segments: Vec<&str> = full_path.split('/').collect();
     let url = match kind {
-        ProviderKind::GitHub => {
+        ProviderKind::GitHub | ProviderKind::Forgejo => {
             let mut path = segments;
             path.push(COMPARE);
             let comparison = format!("{base}...{source_branch}");

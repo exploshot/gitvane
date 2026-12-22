@@ -844,8 +844,9 @@ impl VzActor {
         boot_trace.record(BootTraceKind::DevicePlanReady)?;
         let snapshot = snapshot_for_plan(plan)?;
         let snapshot_supported = snapshot.is_some() && supports_save_restore(plan.session_id())?;
-        let template = match snapshot.as_deref() {
-            Some(snapshot) if snapshot_supported => {
+        let template = match (snapshot.as_deref(), plan.snapshot_bar()) {
+            (_, Some(reason)) => TemplateState::Fallback(reason),
+            (Some(snapshot), None) if snapshot_supported => {
                 let key = template_failure_key(plan);
                 let template = template_with_cache(
                     template_failures(),
@@ -856,8 +857,7 @@ impl VzActor {
                 )?;
                 checked_template_setup(plan, snapshot, template)?
             }
-            None => TemplateState::Fallback(SnapshotFallbackReason::RestoredSetup),
-            Some(_) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
+            (_, None) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
         };
         let (template, machine_identifier, identity_lock) =
             select_session_identity(template, snapshot.as_deref(), plan.session_id())?;
@@ -1522,7 +1522,7 @@ impl VzActor {
 }
 
 fn snapshot_for_plan(plan: &DevicePlan) -> Result<Option<PathBuf>> {
-    if plan.restored_setup() {
+    if plan.snapshot_bar().is_some() {
         return Ok(None);
     }
     snapshot_path(plan).map(Some)
@@ -2463,23 +2463,9 @@ fn configure(
             Device::BaseDisk { path, read_only }
             | Device::ScratchDisk { path, read_only }
             | Device::LayerDisk { path, read_only } => {
-                let url = file_url(path, session_id)?;
-                let attachment = unsafe {
-                    VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
-                        VZDiskImageStorageDeviceAttachment::alloc(),
-                        &url,
-                        *read_only,
-                    )
-                }
-                .map_err(|_| failure(MicroVmStage::Mount, session_id))?;
-                let block = unsafe {
-                    VZVirtioBlockDeviceConfiguration::initWithAttachment(
-                        VZVirtioBlockDeviceConfiguration::alloc(),
-                        &attachment,
-                    )
-                };
-                blocks.push(block);
+                blocks.push(disk_block(path, *read_only, session_id)?);
             }
+            Device::AccountDisk { path } => blocks.push(disk_block(path, false, session_id)?),
             Device::Share { host_path, guest_tag, read_only } => {
                 let url = file_url(host_path, session_id)?;
                 let directory = unsafe {
@@ -2531,7 +2517,7 @@ fn configure(
             }
         }
     }
-    if !(2..=5).contains(&blocks.len())
+    if !super::backend::BLOCK_DEVICES.contains(&blocks.len())
         || shares.len() != 1
         || sockets.len() != 1
         || serial.len() != 1
@@ -2585,6 +2571,28 @@ fn configure_platform(
         unsafe { platform.setMachineIdentifier(&identifier) };
     }
     Ok(platform)
+}
+
+fn disk_block(
+    path: &Path,
+    read_only: bool,
+    session_id: &MicroVmSessionId,
+) -> Result<Retained<VZVirtioBlockDeviceConfiguration>> {
+    let url = file_url(path, session_id)?;
+    let attachment = unsafe {
+        VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
+            VZDiskImageStorageDeviceAttachment::alloc(),
+            &url,
+            read_only,
+        )
+    }
+    .map_err(|_| failure(MicroVmStage::Mount, session_id))?;
+    Ok(unsafe {
+        VZVirtioBlockDeviceConfiguration::initWithAttachment(
+            VZVirtioBlockDeviceConfiguration::alloc(),
+            &attachment,
+        )
+    })
 }
 
 fn file_url(path: &Path, session_id: &MicroVmSessionId) -> Result<Retained<NSURL>> {

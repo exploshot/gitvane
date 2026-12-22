@@ -1,12 +1,14 @@
 use crate::ref_transaction::transaction;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Repository, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
+use crate::git_environment::{
+    GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+};
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
     LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
@@ -60,7 +62,6 @@ struct MergeCommit<'a> {
     target_worktree: Option<&'a Path>,
 }
 
-const GIT: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = ":";
@@ -502,7 +503,7 @@ fn git_output(
 ) -> Result<Output, Error> {
     let workdir =
         repository.workdir().ok_or_else(|| validation("local merge requires a worktree"))?;
-    let mut command = Command::new(GIT);
+    let mut command = worktree_git_command();
     command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
     for (key, value) in config {
         command.arg("-c").arg(format!("{key}={value}"));

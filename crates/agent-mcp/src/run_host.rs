@@ -13,8 +13,10 @@ use std::sync::Arc;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{RunTooling, WorkspaceToolingSource};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::waiting_tool_calls::WaitingToolCalls;
 
 pub struct SharedMcpHost {
     tooling: Arc<RunTooling<WorkspaceToolingSource>>,
@@ -22,6 +24,7 @@ pub struct SharedMcpHost {
     scheduler: Arc<GitScheduler>,
     store: Arc<store::SqlStore>,
     bus: Option<BusService>,
+    code_index: Arc<CodeIndexService>,
 }
 
 impl SharedMcpHost {
@@ -31,8 +34,9 @@ impl SharedMcpHost {
         scheduler: GitScheduler,
         store: Arc<store::SqlStore>,
         bus: Option<BusService>,
+        code_index: Arc<CodeIndexService>,
     ) -> Self {
-        Self { tooling, scope, scheduler: Arc::new(scheduler), store, bus }
+        Self { tooling, scope, scheduler: Arc::new(scheduler), store, bus, code_index }
     }
 }
 
@@ -55,12 +59,14 @@ impl RunMcpHost for SharedMcpHost {
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
         relay_exited: Arc<crate::relay::RelayExitSignal>,
+        waiting: Arc<WaitingToolCalls>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let source = WorkspaceToolReadSource::new(
                 Arc::clone(&self.tooling),
                 Arc::clone(&self.scope),
                 Arc::clone(&self.scheduler),
+                Arc::clone(&self.code_index),
             );
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
             let executor = match &self.bus {
@@ -74,6 +80,7 @@ impl RunMcpHost for SharedMcpHost {
                 RunToolAuthorization::new(Arc::clone(&self.tooling), effective),
                 executor,
                 Arc::clone(&self.store),
+                waiting,
             );
             server.serve_with_relay_exit(channel, grant, relay_exited).await
         })

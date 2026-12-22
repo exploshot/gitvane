@@ -13,6 +13,7 @@ use crate::{
     },
     repository::{git_err, open_repository},
     revision::reachable_from_head,
+    sequence_state::repository_operation_in_progress,
     validation::validated_oid,
 };
 
@@ -69,7 +70,9 @@ pub fn preview_drop_commit(
             }
         }
     }
-    if source_has_pending_changes(&repository).map_err(|err| git_err(DROP_PREVIEW, err))? {
+    if source_has_pending_changes(&repository).map_err(|err| git_err(DROP_PREVIEW, err))?
+        || repository_operation_in_progress(&repository)?
+    {
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     Ok(OperationConsequence {

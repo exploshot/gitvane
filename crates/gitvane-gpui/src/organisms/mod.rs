@@ -61,10 +61,13 @@ mod message_list;
 mod modal_overlay;
 mod model_provider_form;
 mod multiplan;
+mod multiplan_edit;
 mod multiplan_panel;
 mod node_canvas;
 mod operations;
+mod presence_overlay;
 mod preview_comparison_panel;
+mod preview_configuration_dialog;
 mod provider_review;
 mod pull_request_browser;
 mod pull_request_centre;
@@ -82,6 +85,7 @@ mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod review_preview_dock;
 mod review_side_pane;
 mod review_submit_dialog;
 mod revision_browser;
@@ -121,7 +125,7 @@ pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};
-pub use code_search::{CodeSearchReveal, code_search_panel};
+pub use code_search::{CodeSearchOpen, CodeSearchReveal, code_search_panel};
 pub use command_palette::{PickHandler, command_palette, palette_child_index};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
@@ -148,8 +152,8 @@ pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
     AgentMarkers, BlameTools, CloseAction, ComposerBuilder, DependencyLens, DiffTools, DiffViewer,
-    FileContent, FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction,
-    ModeAction, ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
+    FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction,
+    ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
@@ -189,24 +193,26 @@ pub use modal_overlay::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
     modal_footer, modal_frame, modal_frame_sized, modal_shell, scrim_modal,
 };
-pub use model_provider_form::model_provider_form;
+pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use node_canvas::{
-    CanvasAction, CanvasHandler, HunkSource, LayerFocus, NodeCanvas, canvas_layers, framed_canvas,
-    node_canvas, pan_zoom_action, visible_cards, wire_layer,
+    CanvasAction, CanvasHandler, CanvasLight, HunkSource, LayerFocus, NodeCanvas, canvas_layers,
+    framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
     ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,
-    paused_rebases, rebase_panel, recovered_sessions,
+    paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
 };
+pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;
+pub use preview_configuration_dialog::preview_configuration_dialog;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
-pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
+pub use pull_request_browser::{BrowserGroup, PullRequestRows, pull_request_browser, reveal_row};
 pub use pull_request_centre::{
-    PullRequestCentreHandlers, PullRequestRows, pull_request_centre, pull_request_list,
+    PullRequestCentreHandlers, browser_groups, pull_request_centre, pull_request_list,
 };
 pub use pull_request_detail::{
     OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
@@ -244,6 +250,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
+pub use review_preview_dock::{PreviewDock, review_preview_dock};
 pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};
 pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};

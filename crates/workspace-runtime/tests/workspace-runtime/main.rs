@@ -4,6 +4,8 @@ mod admitted_reads;
 mod agent_author;
 #[path = "../agent_bus.rs"]
 mod agent_bus;
+#[path = "../agent_deliveries.rs"]
+mod agent_deliveries;
 #[path = "../agent_environment.rs"]
 mod agent_environment;
 #[path = "../agent_history.rs"]
@@ -38,6 +40,8 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../dashboard.rs"]

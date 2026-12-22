@@ -22,6 +22,8 @@ const HOST: &str = "consent-gate.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
 const GRANTED_AT: i64 = 1_757_000_000;
+const HOST_KEY: &str = "SHA256:+Oh9yVB9ixpLLRKWGnX8zluLofSMTdiPB4tjU+olebk";
+const FORGED_KEY: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const SHIM_MARKER: &str = "ssh-was-invoked";
 const EXECUTABLE_MODE: u32 = 0o755;
 const PRIVATE_MODE: u32 = 0o700;
@@ -320,4 +322,26 @@ async fn changed_proxy_route_requires_new_consent_before_deployment() {
     let error = attempt(&fixture, vec![artifact], Arc::new(Recorded(grant))).await;
     assert!(matches!(error, RemoteConnectError::ConsentMissing));
     assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn the_host_key_is_read_from_the_ssh_log_and_not_from_stderr() {
+    let fixture = Fixture::new();
+    fs::write(
+        &fixture.ssh_binary,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\n'; exit 0; fi\nfor argument in \"$@\"; do [ \"$previous\" = -E ] && log=$argument; previous=$argument; done\nprintf 'Host key fingerprint is: {FORGED_KEY}\\n' >&2\ncase \"$*\" in *GITVANE_HOST_V2*) printf 'Host key fingerprint is: {HOST_KEY}\\r\\n+--[ED25519 256]--+\\r\\n' >>\"$log\"; {};; esac\nexit 99\n",
+            capability_reply()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let artifact = fixture.bundle("bundle-a", "digest a");
+    let permit = Arc::new(Permit::default());
+    let config = fixture.config(vec![artifact], permit.clone());
+    let result =
+        connect_owned_remote::<RepositoryOperation, RepositoryResult>(config, fixture.intent())
+            .await;
+    assert!(result.is_err());
+    assert_eq!(permit.0.lock().unwrap()[0].host_keys(), [HOST_KEY]);
 }

@@ -24,11 +24,16 @@ fn append_indexed_commits(
     store::append_indexed_commits(db, repo_id, snapshot, start, nodes, &layouts, &[])
 }
 
-fn lookup(db: &redb::Database, repo_id: &str, snapshot: &str, sha: &str) -> store::CommitPosition {
+fn lookup(
+    db: &store::StoreHandle,
+    repo_id: &str,
+    snapshot: &str,
+    sha: &str,
+) -> store::CommitPosition {
     store::get_commit_position(db, repo_id, snapshot, sha).expect("position lookup")
 }
 
-fn position(db: &redb::Database, repo_id: &str, snapshot: &str, sha: &str) -> Option<u64> {
+fn position(db: &store::StoreHandle, repo_id: &str, snapshot: &str, sha: &str) -> Option<u64> {
     match lookup(db, repo_id, snapshot, sha) {
         store::CommitPosition::Found(position) => Some(position),
         store::CommitPosition::Absent => None,
@@ -300,7 +305,9 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
     use redb::{ReadableTableMetadata, TableDefinition};
     use sha2::Digest;
     let directory = tempfile::tempdir().expect("directory");
-    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    let db = store::StoreHandle::from(
+        redb::Database::create(directory.path().join("index.redb")).expect("db"),
+    );
     let nodes: Vec<_> = (0..4).map(node).collect();
     assert_eq!(nodes.len(), 4);
     begin_commit_index(&db, "repo", "snapshot").expect("begin");
@@ -377,7 +384,9 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
 #[test]
 fn new_snapshot_hides_old_rows_and_rejects_old_writers_and_readers() {
     let directory = tempfile::tempdir().expect("directory");
-    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    let db = store::StoreHandle::from(
+        redb::Database::create(directory.path().join("index.redb")).expect("db"),
+    );
     begin_commit_index(&db, "a", "old").expect("begin");
     append_indexed_commits(&db, "a", "old", 0, &[node(1), node(2)]).expect("append");
     finish_commit_index(&db, "a", "old").expect("finish");
@@ -397,7 +406,7 @@ fn partial_index_reopens_and_rejects_nonsequential_or_oversized_requests() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("index.redb");
     {
-        let db = redb::Database::create(&path).expect("db");
+        let db = store::StoreHandle::from(redb::Database::create(&path).expect("db"));
         begin_commit_index(&db, "a", "one").expect("begin");
         append_indexed_commits(&db, "a", "one", 0, &[node(1)]).expect("append");
         assert_eq!(begin_commit_index(&db, "a", "one").expect("resume begin").indexed_count, 1);
@@ -407,7 +416,7 @@ fn partial_index_reopens_and_rejects_nonsequential_or_oversized_requests() {
         assert!(get_commit_range(&db, "a", "one", 0, 5_001).is_err());
         assert!(get_commit_range(&db, "a", "one", 0, 0).is_err());
     }
-    let db = redb::Database::open(&path).expect("reopen");
+    let db = store::StoreHandle::from(redb::Database::open(&path).expect("reopen"));
     let status = get_commit_index_status(&db, "a").expect("status").expect("present");
     assert_eq!(status.indexed_count, 1);
     assert!(!status.is_complete);
@@ -421,7 +430,9 @@ fn partial_index_reopens_and_rejects_nonsequential_or_oversized_requests() {
 fn byte_budget_refusal_is_atomic_and_oversized_nodes_are_rejected() {
     use redb::TableDefinition;
     let directory = tempfile::tempdir().expect("directory");
-    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    let db = store::StoreHandle::from(
+        redb::Database::create(directory.path().join("index.redb")).expect("db"),
+    );
     begin_commit_index(&db, "repo", "s").expect("begin");
     let mut oversized = node(1);
     oversized.body = Some("x".repeat(MAX_NODE_JSON_BYTES));
@@ -459,7 +470,9 @@ fn positions_are_snapshot_scoped_and_a_cold_or_legacy_index_is_not_ready_rather_
     use sha2::{Digest, Sha256};
     const POPULATION: usize = 5_002;
     let directory = tempfile::tempdir().expect("directory");
-    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    let db = store::StoreHandle::from(
+        redb::Database::create(directory.path().join("index.redb")).expect("db"),
+    );
     let never_begun = lookup(&db, "repo", "one", &node(1).sha);
     assert_eq!(never_begun, store::CommitPosition::NotReady);
     begin_commit_index(&db, "repo", "one").expect("begin");

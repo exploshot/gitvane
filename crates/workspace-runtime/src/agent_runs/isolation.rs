@@ -1,4 +1,7 @@
-use shared_types::flow::{FlowDefinition, FlowNodeType};
+use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
+
+use crate::flow_spending::FlowSpending;
+use crate::flows::FlowAgent;
 
 use super::*;
 
@@ -6,11 +9,12 @@ use super::*;
 pub struct IsolationPreflight {
     pub backend: Option<IsolationClass>,
     pub refusal: Option<MicroVmRefusal>,
+    pub spending: FlowSpending,
 }
 
 impl IsolationPreflight {
     pub fn ready(&self) -> bool {
-        self.backend.is_some()
+        self.backend == Some(IsolationClass::MicroVm)
     }
 }
 
@@ -38,17 +42,76 @@ fn refused(error: Error) -> Result<Selection> {
 }
 
 impl RunServices {
+    pub(crate) fn input_for_agent(
+        &self,
+        kind: RunKind,
+        agent: &FlowAgent,
+        input: AgentRunInput,
+    ) -> Result<AgentRunInput> {
+        let input = agent.select(input);
+        match agent {
+            FlowAgent::Automatic | FlowAgent::Account(_) => self.pin_run_cli(kind, input),
+            FlowAgent::Chosen { .. } => Ok(input),
+        }
+    }
+
+    fn chosen_agent(&self, node: &FlowNode) -> Result<Option<AgentRunInput>> {
+        let Some(value) = node.settings.provider.as_deref() else {
+            return Ok(None);
+        };
+        let agent = FlowAgent::parse(value)?;
+        if agent == FlowAgent::Automatic {
+            return Ok(None);
+        }
+        let input = AgentRunInput::new(BoundedText::new(node.label.clone())?, Vec::new())?;
+        self.input_for_agent(RunKind::Author, &agent, input).map(Some)
+    }
+
     pub fn flow_isolation_preflight(
         &self,
         definition: &FlowDefinition,
     ) -> Result<IsolationPreflight> {
-        for kind in definition.nodes.iter().filter_map(|node| agent_kind(node.kind)) {
-            let (selected, refusal) = self.admit_isolation(kind, None)?;
-            if selected.is_err() {
-                return Ok(IsolationPreflight { backend: None, refusal });
+        let mut preflight = IsolationPreflight {
+            backend: Some(IsolationClass::MicroVm),
+            refusal: None,
+            spending: FlowSpending::of(
+                definition,
+                &self.store.load_configured_account_registry()?,
+            )?,
+        };
+        for node in &definition.nodes {
+            let Some(kind) = agent_kind(node.kind) else {
+                continue;
+            };
+            let chosen = self.chosen_agent(node)?;
+            let (selected, refusal) = self.admit_isolation(kind, chosen.as_ref())?;
+            preflight = IsolationPreflight { backend: selected.ok(), refusal, ..preflight };
+            if !preflight.ready() {
+                break;
             }
         }
-        Ok(IsolationPreflight { backend: Some(IsolationClass::MicroVm), refusal: None })
+        Ok(preflight)
+    }
+
+    pub(crate) fn admit_chosen_agents(&self, definition: &FlowDefinition) -> Result<()> {
+        for node in &definition.nodes {
+            let Some(input) = self.chosen_agent(node)? else {
+                continue;
+            };
+            let cli = self.cli_for_run(RunKind::Author, Some(&input))?;
+            self.effective_isolation_for(RunKind::Author, Some(&input))?;
+            self.resolve_run_launch(cli)?;
+            if self.account_lanes_configured() {
+                let tool = tool_for_cli(cli);
+                let registry = self.store.load_configured_account_registry()?;
+                if !registry.accounts().iter().any(|account| {
+                    account.tool == tool && input.account_pin().is_none_or(|pin| pin == &account.id)
+                }) {
+                    return Err(run_error(AgentRunError::PoolNoAccounts));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
@@ -74,7 +137,6 @@ impl RunServices {
             })
         })?;
         let lifecycle = backend.lifecycle_for(isolation).ok_or_else(persistence)?;
-
         Ok((runner, lifecycle))
     }
 
@@ -122,24 +184,21 @@ impl RunServices {
 
     fn select_isolation(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<Selection> {
         let cli = self.cli_for_run(kind, input)?;
-        let (unavailable, fallback_reason) = match self.select_runner(IsolationClass::MicroVm) {
-            Ok(_) => {
-                return match self.current_launch()?.resolve_guest_run(cli) {
-                    Ok(_) => Ok((Ok(IsolationClass::MicroVm), None)),
-                    Err(error) => refused(error),
-                };
-            }
+        match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => match self.current_launch()?.resolve_guest_run(cli) {
+                Ok(_) => Ok((Ok(IsolationClass::MicroVm), None)),
+                Err(error) => refused(error),
+            },
             Err(error) => match &error {
                 Error::AgentRun {
                     reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
                 } => {
                     let reason = micro_vm_refusal.or(Some(MicroVmRefusal::RunnerUnavailable));
-                    (error, reason)
+                    Ok((Err(error), reason))
                 }
-                _ => return Err(error),
+                _ => Err(error),
             },
-        };
-        Ok((Err(unavailable), fallback_reason))
+        }
     }
 
     fn admit_isolation(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<Selection> {
@@ -214,25 +273,47 @@ impl RunServices {
             .ok_or_else(|| run_error(AgentRunError::ModelRequired))
     }
 
+    pub(super) fn chosen_antigravity_account(&self, input: AgentRunInput) -> Result<AgentRunInput> {
+        if input.selected_cli() != Some(AgentCli::Antigravity) || input.account_pin().is_some() {
+            return Ok(input);
+        }
+        let registry = self.store.load_configured_account_registry()?;
+        let mut accounts = registry
+            .accounts()
+            .iter()
+            .filter(|account| account.enabled && account.tool == AccountToolKind::Antigravity);
+        match (accounts.next(), accounts.next()) {
+            (Some(account), None) => Ok(input.with_account_pin(account.id.clone())),
+            (None, _) => Err(run_error(AgentRunError::PoolNoAccounts)),
+            (Some(_), Some(_)) => Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::AccountChoiceRequired,
+            }),
+        }
+    }
+
     pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
-        let cli = self.cli_for_run(kind, None)?;
+        let pinned = self.pinned_account(&input)?;
+        let cli = match &pinned {
+            Some(account) => cli_for_tool(account.tool),
+            None if input.selected_cli() == Some(AgentCli::Antigravity) => return Ok(input),
+            None => self.cli_for_run(kind, None)?,
+        };
         let input = match input.selected_cli() {
             Some(original) if original != cli => {
-                let pin = match input.account_pin() {
-                    Some(pin) => {
-                        let registry = self.store.load_configured_account_registry()?;
-                        let tool = tool_for_cli(cli);
-                        let bound =
-                            registry.accounts().iter().any(|a| &a.id == pin && a.tool == tool);
-                        bound.then_some(pin)
-                    }
-                    None => None,
-                };
-                without_model(&input, pin)?
+                without_model(&input, pinned.as_ref().map(|account| &account.id))?
             }
             _ => input,
         };
         Ok(input.with_selected_cli(cli))
+    }
+
+    pub(super) fn pinned_account(&self, input: &AgentRunInput) -> Result<Option<AccountProfile>> {
+        let Some(pin) = input.account_pin() else {
+            return Ok(None);
+        };
+        let registry = self.store.load_configured_account_registry()?;
+        Ok(registry.accounts().iter().find(|account| &account.id == pin).cloned())
     }
 
     pub(super) fn validate_micro_vm_model(

@@ -1,3 +1,4 @@
+mod agent_records_migration;
 mod bus_thread_index_migration;
 mod committer;
 mod compaction;
@@ -18,9 +19,11 @@ mod pull_request_conflict_attempts_migration;
 mod pull_request_refresh_facts_migration;
 mod pull_request_snapshot_body_bytes_migration;
 mod pull_request_snapshot_manifest_migration;
+mod read_set;
 mod registry;
 mod repository_settings_migration;
 mod retention;
+mod shared;
 mod snapshot;
 mod table;
 mod team_trusted_devices_migration;
@@ -30,8 +33,8 @@ mod write_set;
 use std::{
     path::Path,
     sync::{Arc, mpsc},
-    thread::JoinHandle,
-    time::Instant,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
@@ -39,6 +42,7 @@ use shared_errors::Error;
 use tokio::sync::watch;
 
 pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
+pub(crate) use self::shared::open_shared;
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
@@ -57,24 +61,27 @@ pub use self::{
         ADVISORY_PACKAGES, ADVISORY_POINTER, ADVISORY_PROVENANCE, ADVISORY_REJECTED,
         AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED,
         AGENT_EGRESS_ALLOWED_OVERFLOW, AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS,
-        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INBOX_WAKES,
-        AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE,
-        AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUN_USAGE,
-        AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_RUNS_BY_GROUP, AGENT_RUNS_BY_SESSION,
-        AGENT_TOOL_CALLS, APP_SETTINGS, AUTHORIZED_REPOSITORIES, BRANCH_REVIEW_ROOTS,
-        BUS_CLOCK_STATE, BUS_DELIVERIES, BUS_DELIVERIES_BY_LEASE_EXPIRY, BUS_DELIVERIES_BY_MESSAGE,
+        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, AGENT_RUN_DELIVERIES, AGENT_RUN_EVENT_CLOCK,
+        AGENT_RUN_INBOX_WAKES, AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY,
+        AGENT_RUN_PROVENANCE, AGENT_RUN_SPENDING, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN,
+        AGENT_RUN_UNREAD_OUTPUT, AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS,
+        AGENT_RUNS_BY_GROUP, AGENT_RUNS_BY_SESSION, AGENT_TOOL_CALLS, APP_SETTINGS,
+        AUTHORIZED_REPOSITORIES, BRANCH_REVIEW_ROOTS, BUS_CLOCK_STATE, BUS_DELIVERIES,
+        BUS_DELIVERIES_BY_LEASE_EXPIRY, BUS_DELIVERIES_BY_MESSAGE,
         BUS_DELIVERIES_BY_RECIPIENT_STATE, BUS_GRANTS, BUS_GRANTS_BY_RECIPIENT, BUS_MAILBOXES,
         BUS_MESSAGES, BUS_MESSAGES_BY_ID, BUS_MESSAGES_BY_IDEMPOTENCY, BUS_MESSAGES_BY_PARENT,
         BUS_MESSAGES_BY_SENT_AT, BUS_MESSAGES_BY_THREAD, BUS_PRINCIPALS, BUS_PRINCIPALS_BY_RUN,
-        BUS_PRINCIPALS_BY_SESSION, BUS_RETENTION_CURSOR, BUS_THREADS, COMMIT_COUNTER,
-        CONDITIONAL_REQUEST_VALIDATORS, CONFLICT_AGENT_DRAFT_BY_OPERATION, CONFLICT_AGENT_DRAFTS,
-        DEPENDENCY_INVENTORY, DEPENDENCY_POLICIES, DRAFT_COMMENT_OWNERS, DRAFT_COMMENTS,
-        DURABLE_ACCOUNT_REGISTRY, FLOW_DEFINITIONS, FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS,
-        FLOW_EXECUTIONS_BY_FLOW, FLOW_EXECUTIONS_BY_MULTIPLAN_PR, FLOW_RUNNING_EXECUTIONS,
-        FLOW_SIMULATIONS, FLOW_VERSIONS, FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER,
-        LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER, LEDGER_MARKS, LOCAL_AGENT_REPORTS_BY_SCOPE,
-        LOCAL_AGENT_REVIEW_REPORTS, LOCAL_AGENT_SUGGESTION_RUNS, LOCAL_CHECK_DEFINITIONS,
-        LOCAL_CHECK_RUNS, LOCAL_PULL_REQUEST_PROJECTION_GENERATION, LOCAL_PULL_REQUEST_PROJECTIONS,
+        BUS_PRINCIPALS_BY_SESSION, BUS_RETENTION_CURSOR, BUS_THREADS, CODE_INDEX_FILES,
+        CODE_INDEX_MANIFESTS, CODE_INDEX_POSTINGS, CODE_INDEX_SEGMENTS, CODE_INDEX_USES,
+        COMMIT_COUNTER, COMPANION_ACTIONS, COMPANION_DEVICES, CONDITIONAL_REQUEST_VALIDATORS,
+        CONFLICT_AGENT_DRAFT_BY_OPERATION, CONFLICT_AGENT_DRAFTS, DEPENDENCY_INVENTORY,
+        DEPENDENCY_POLICIES, DRAFT_COMMENT_OWNERS, DRAFT_COMMENTS, DURABLE_ACCOUNT_REGISTRY,
+        FLOW_DEFINITIONS, FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS, FLOW_EXECUTIONS_BY_FLOW,
+        FLOW_EXECUTIONS_BY_MULTIPLAN_PR, FLOW_RUNNING_EXECUTIONS, FLOW_SIMULATIONS, FLOW_VERSIONS,
+        FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER, LEDGER_ARCHIVED_MARKS,
+        LEDGER_HIGH_WATER, LEDGER_MARKS, LOCAL_AGENT_REPORTS_BY_SCOPE, LOCAL_AGENT_REVIEW_REPORTS,
+        LOCAL_AGENT_SUGGESTION_RUNS, LOCAL_CHECK_DEFINITIONS, LOCAL_CHECK_RUNS,
+        LOCAL_PULL_REQUEST_PROJECTION_GENERATION, LOCAL_PULL_REQUEST_PROJECTIONS,
         LOCAL_TASK_LAUNCH_PROFILE, MCP_APPROVAL_BOUNDARIES, MCP_APPROVAL_POLICY_DIGESTS,
         MCP_APPROVAL_SCOPE, MCP_SERVER_ACTIVATIONS, MCP_TOOL_APPROVALS, MICROVM_RESIDUE,
         MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE, MODEL_POOL_BINDINGS,
@@ -107,8 +114,8 @@ pub use self::{
         STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS, STACK_PLAN_DRAFTS, STACK_PLAN_TITLES,
         STACK_RECORDED_RESOLUTIONS, STACK_RECORDS, STACK_REVISIONS, TEAM_CHANGE_LOG,
         TEAM_DOCUMENT_BINDINGS, TEAM_DOCUMENT_CONTESTS, TEAM_DOCUMENT_PEERS, TEAM_DOCUMENTS,
-        TEAM_PEER_ADDRESSES, TEAM_SPACE_DOCUMENTS, TEAM_SPACE_ENTRIES, TEAM_SPACE_LINKS,
-        TEAM_SPACES, TEAM_TRUSTED_DEVICES, TRACKER_BINDINGS, TRACKER_CONNECTIONS,
+        TEAM_PEER_ADDRESSES, TEAM_REPOSITORY_IDS, TEAM_SPACE_DOCUMENTS, TEAM_SPACE_ENTRIES,
+        TEAM_SPACE_LINKS, TEAM_SPACES, TEAM_TRUSTED_DEVICES, TRACKER_BINDINGS, TRACKER_CONNECTIONS,
         WORKSPACE_SESSION, WORKTREE_VIEW_STATE, WORKTREES, WORKTREES_BY_REPOSITORY,
     },
     retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
@@ -117,7 +124,7 @@ pub use self::{
     write_set::WriteSet,
 };
 use self::{
-    committer::{QueuedWrite, begin_immediate},
+    committer::{QueuedWrite, WriteClaim, begin_immediate},
     foreign_commits::ForeignCommitWatch,
     format::{
         MIGRATION_STEPS, migrate, open_database, record_format_marker, refuse_network_filesystem,
@@ -131,7 +138,8 @@ use self::{
 };
 use crate::error::{store_err, store_failure};
 
-const OPTIMISTIC_ATTEMPTS: usize = 32;
+const OPTIMISTIC_ATTEMPTS: u32 = 32;
+const OPTIMISTIC_PAUSE: Duration = Duration::from_millis(1);
 
 pub struct Engine {
     database: Arc<Database>,
@@ -241,11 +249,14 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| store_failure("submit", ENGINE_SUBJECT, "engine closed"))?;
         self.metrics.enqueued();
-        queue.send(QueuedWrite { set, completion, enqueued: Instant::now() }).map_err(|error| {
-            self.metrics.dequeued();
-            store_err("submit", ENGINE_SUBJECT)(error)
-        })?;
-        Ok(PendingCommit::new(receipt))
+        let claim = WriteClaim::default();
+        queue
+            .send(QueuedWrite { set, completion, enqueued: Instant::now(), claim: claim.clone() })
+            .map_err(|error| {
+                self.metrics.dequeued();
+                store_err("submit", ENGINE_SUBJECT)(error)
+            })?;
+        Ok(PendingCommit::new(receipt, claim))
     }
 
     pub fn metrics(&self) -> MetricsSnapshot {
@@ -280,15 +291,19 @@ impl Engine {
         &self,
         mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T), Error>,
     ) -> Result<T, Error> {
-        let mut remaining = OPTIMISTIC_ATTEMPTS;
+        let mut attempt = 1;
         loop {
-            let (writes, staged) = stage(&self.snapshot()?)?;
+            let snapshot = self.snapshot()?;
+            let (writes, staged) = stage(&snapshot)?;
             if writes.is_empty() {
                 return Ok(staged);
             }
-            match self.submit(writes)?.wait() {
+            match self.submit(writes.depending_on(snapshot.into_reads()?))?.wait() {
                 Ok(_) => return Ok(staged),
-                Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
+                Err(Error::StoreWriteConflict { .. }) if attempt < OPTIMISTIC_ATTEMPTS => {
+                    thread::sleep(OPTIMISTIC_PAUSE * attempt);
+                    attempt += 1;
+                }
                 Err(error) => return Err(error),
             }
         }

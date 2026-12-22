@@ -15,6 +15,7 @@ use super::flow_runs::{DecisionGate, DecisionRequest, FlowRunsModel, FlowTab, Ru
 use super::flow_simulation::FlowSimulationModel;
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use super::node_canvas::Point2;
+use super::run_account::RunAccount;
 use crate::copy;
 
 const FLOW_HISTORY_LIMIT: usize = 100;
@@ -32,11 +33,6 @@ enum IsolationGate {
     Checking,
     Checked(IsolationPreflight),
     Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IsolationFix {
-    PrepareGuest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,11 +87,13 @@ pub enum FlowAction {
     SaveVersion,
     Validate,
     Discard,
-    CycleProvider,
+    SetAgentMenu(bool),
+    PickAgent(String),
     Adjust { stepper: FlowStepper, increase: bool },
     Disconnect { from: String, outcome: String },
     Undo,
     Redo,
+    AutoLayout,
     CopyStep,
     PasteStep,
     DuplicateStep,
@@ -104,7 +102,7 @@ pub enum FlowAction {
     ViewVersionYaml(u32),
     CopyVersion(u32),
     OpenAgentRun(String),
-    FixIsolation(IsolationFix),
+    PrepareGuest,
     DecideRun(DecisionRequest),
     ChooseOutcome { node: String, outcome: &'static str },
     RunSimulation,
@@ -119,11 +117,12 @@ impl FlowAction {
             self,
             Self::Undo
                 | Self::Redo
+                | Self::AutoLayout
                 | Self::AddNode(_)
                 | Self::PasteStep
                 | Self::DuplicateStep
                 | Self::DeleteSelected
-                | Self::CycleProvider
+                | Self::PickAgent(_)
                 | Self::Adjust { .. }
                 | Self::Disconnect { .. }
                 | Self::CopyVersion(_)
@@ -168,6 +167,8 @@ pub struct FlowLibraryModel {
     panes: FlowPanes,
     step: Option<String>,
     more_open: bool,
+    agent_menu: bool,
+    accounts: Vec<RunAccount>,
     repositories: Vec<RepositoryChoice>,
     draft: Option<FlowDefinition>,
     validated: bool,
@@ -667,6 +668,10 @@ impl FlowLibraryModel {
         self.edit(|definition| flow_edits::move_slot(definition, slot, position))
     }
 
+    pub fn auto_layout(&mut self) -> Result<()> {
+        self.edit(flow_edit::auto_layout)
+    }
+
     pub fn connect(&mut self, from: usize, outcome: &str, to: usize) -> Result<()> {
         self.edit(|definition| flow_edits::connect_slots(definition, from, outcome, to))
     }
@@ -675,9 +680,26 @@ impl FlowLibraryModel {
         self.edit(|definition| flow_edit::disconnect(definition, from, outcome))
     }
 
-    pub fn cycle_provider(&mut self) -> Result<()> {
+    pub fn pick_agent(&mut self, provider: String) -> Result<()> {
+        self.agent_menu = false;
         let id = self.step_id()?;
-        self.edit(|definition| flow_edits::cycle_provider(definition, &id))
+        self.edit(|definition| flow_edits::set_provider(definition, &id, provider))
+    }
+
+    pub fn agent_menu(&self) -> bool {
+        self.agent_menu
+    }
+
+    pub fn set_agent_menu(&mut self, open: bool) {
+        self.agent_menu = open;
+    }
+
+    pub fn accounts(&self) -> &[RunAccount] {
+        &self.accounts
+    }
+
+    pub fn set_accounts(&mut self, accounts: Vec<RunAccount>) {
+        self.accounts = accounts;
     }
 
     pub fn adjust(&mut self, stepper: FlowStepper, increase: bool) -> Result<()> {
@@ -847,13 +869,20 @@ impl FlowLibraryModel {
         })
     }
 
-    pub fn isolation_fix(&self) -> Option<IsolationFix> {
+    pub fn spending_notice(&self) -> Option<String> {
         match self.isolation_gate()? {
-            IsolationGate::Checked(preflight) if !preflight.ready() => {
-                Some(IsolationFix::PrepareGuest)
+            IsolationGate::Checked(preflight) if preflight.spending.agents > 0 => {
+                Some(copy::labelled(copy::FLOW_SPENDING_LIMIT, preflight.spending))
             }
             IsolationGate::Checked(_) | IsolationGate::Checking | IsolationGate::Failed => None,
         }
+    }
+
+    pub fn needs_guest(&self) -> bool {
+        matches!(
+            self.isolation_gate(),
+            Some(IsolationGate::Checked(preflight)) if !preflight.ready()
+        )
     }
 
     pub fn preflight_request(&mut self) -> Option<(PathBuf, FlowDefinition)> {

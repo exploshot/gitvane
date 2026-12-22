@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{ReadableDatabase, ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::CiCheckAttempt;
 use shared_types::repository_insights::CI_INSIGHT_MAX_ATTEMPTS;
 
+use crate::StoreHandle;
 use crate::cache_retention::CI_INSIGHTS_CACHE_KIND;
 use crate::error::store_err;
 use crate::schema::CI_INSIGHTS_CACHE_TABLE;
@@ -33,8 +34,26 @@ fn key(repository_id: &str, branch: &str, number: u64) -> Result<Vec<u8>> {
     Ok(digest.finalize().to_vec())
 }
 
+pub fn get_ci_check_attempts(
+    database: &StoreHandle,
+    repository_id: &str,
+    branch: &str,
+    number: u64,
+) -> Result<Vec<CiCheckAttempt>> {
+    let key = key(repository_id, branch, number)?;
+    let read =
+        database.begin_read().map_err(store_err("begin_read", CI_INSIGHTS_CACHE_TABLE.name()))?;
+    let table = read
+        .open_table(CI_INSIGHTS_CACHE_TABLE)
+        .map_err(store_err("open_table", CI_INSIGHTS_CACHE_TABLE.name()))?;
+    match table.get(key.as_slice()).map_err(store_err("get", CI_INSIGHTS_CACHE_TABLE.name()))? {
+        Some(value) => decode(value.value()),
+        None => Ok(Vec::new()),
+    }
+}
+
 pub fn merge_ci_check_attempts(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     branch: &str,
     number: u64,

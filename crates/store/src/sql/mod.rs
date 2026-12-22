@@ -1,11 +1,14 @@
 pub mod agent_egress_host_approvals;
 pub mod agent_history;
 mod agent_run_metrics;
+mod agent_run_outcomes;
+pub(crate) mod agent_run_spending;
 mod agent_run_usage;
 pub mod agent_runs;
 pub mod agent_tooling;
 pub mod branch_review_roots;
 mod bus;
+pub mod companion;
 pub mod conditional_validators;
 mod db_models;
 mod dropped_entity_change;
@@ -50,6 +53,7 @@ pub(crate) mod subjects;
 mod types;
 mod worker;
 
+pub use agent_run_outcomes::AgentRunTool;
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,
@@ -99,9 +103,7 @@ pub use model_account_pool::{
     AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN,
     MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
-pub use open::{
-    GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX, durable_engine_path, sidecar_path,
-};
+pub use open::{durable_engine_path, sidecar_path};
 pub use pool_history_retention::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate as validate_pool_history_retention,
@@ -113,6 +115,7 @@ pub use presets::{
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
+pub use profile_changes::ProfileChangeFeed;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
     find_provider_account_team_refresh, team_organizations,
@@ -136,8 +139,8 @@ pub use pull_request_sync::{
 };
 pub use recent_repositories::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
-    list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
-    set_pinned_repository,
+    list_pinned_repositories, list_recent_repositories, record_recent_repository,
+    remove_recent_repository, replace_recent_repositories, set_pinned_repository,
 };
 pub use records::{
     DraftCommentRecord, LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES,

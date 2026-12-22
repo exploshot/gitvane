@@ -7,8 +7,9 @@ use git_engine::{GitEnvironmentPolicy, checkout_branch, checkout_commit};
 use git2::{FileMode, Oid, Repository, Signature};
 use shared_types::CheckoutRequest;
 
-const PROCESS_FILTER: &str = r#"import sys
+pub(crate) const PROCESS_FILTER: &str = r#"import sys
 from pathlib import Path
+state = Path(__file__).parent
 i, o = sys.stdin.buffer, sys.stdout.buffer
 def section():
     packets = []
@@ -38,7 +39,7 @@ while True:
     headers = section()
     if not headers:
         break
-    with open('.git/filter-requests', 'ab') as log:
+    with open(state / 'filter-requests', 'ab') as log:
         log.write(b''.join(headers))
     if b'command=list_available_blobs\n' in headers:
         for path in pending:
@@ -56,7 +57,7 @@ while True:
             flush()
             continue
         content = pending.pop(path) if path in pending else content.upper()
-        if Path('.git/filter-fail').exists():
+        if (state / 'filter-fail').exists():
             send(b'status=error\n')
             flush()
             continue

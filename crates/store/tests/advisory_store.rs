@@ -94,7 +94,7 @@ fn lookup(
     now: i64,
 ) -> Result<Vec<AdvisoryFinding>> {
     store.update_pointer(now)?;
-    store.lookup(ecosystem, name, now)
+    store.reader(now)?.lookup(ecosystem, name)
 }
 
 #[test]
@@ -120,8 +120,11 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
         )
         .expect("second ecosystem");
     store.update_pointer(FETCHED_AT).expect("publish");
-    let before =
-        store.lookup(Ecosystem::Npm, &package(0, false).name, FETCHED_AT).expect("initial lookup");
+    let before = store
+        .reader(FETCHED_AT)
+        .expect("reader")
+        .lookup(Ecosystem::Npm, &package(0, false).name)
+        .expect("initial lookup");
     assert!(!before.is_empty());
     store
         .replace_ecosystem(
@@ -136,22 +139,25 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
     let mut store = AdvisoryStore::open(dir.path()).expect("restart after crash");
     assert!(matches!(
         store
-            .lookup(Ecosystem::Npm, &package(0, false).name, FETCHED_AT + 1)
+            .reader(FETCHED_AT + 1)
+            .expect("reader")
+            .lookup(Ecosystem::Npm, &package(0, false).name)
             .expect_err("stale pointer"),
         Error::DependencyInsights {
             reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. }
         }
     ));
-    store.update_pointer(FETCHED_AT + 1).expect("recover publication");
-    let after =
-        store.lookup(Ecosystem::Npm, &package(1, false).name, FETCHED_AT + 1).expect("new lookup");
+    let after = lookup(&mut store, Ecosystem::Npm, &package(1, false).name, FETCHED_AT + 1)
+        .expect("new lookup");
     assert!(!after.is_empty());
     assert_eq!(after[0], package(1, false).finding);
     store
         .revalidate_ecosystem(Ecosystem::CratesIo, &revision(SECOND_DIGEST_BYTE), FETCHED_AT + 2)
         .expect("simulate timestamp disagreement");
     store
-        .lookup(Ecosystem::Npm, &package(1, false).name, FETCHED_AT + 2)
+        .reader(FETCHED_AT + 2)
+        .expect("reader")
+        .lookup(Ecosystem::Npm, &package(1, false).name)
         .expect_err("timestamp mismatch");
 }
 
@@ -280,16 +286,15 @@ fn rejected_markers_and_advisories_match_normalized_registry_names() {
             )
             .expect("install corpus");
         corpus_store.update_pointer(FETCHED_AT).expect("pointer");
-        let findings =
-            corpus_store.lookup(ecosystem, equivalent_name, FETCHED_AT).expect("advisory lookup");
+        let mut reader = corpus_store.reader(FETCHED_AT).expect("reader");
+        let findings = reader.lookup(ecosystem, equivalent_name).expect("advisory lookup");
         assert_eq!(findings.len(), 1);
-        let markers = corpus_store
-            .rejected_identifiers(ecosystem, equivalent_name, FETCHED_AT)
-            .expect("marker lookup");
+        let markers =
+            reader.rejected_identifiers(ecosystem, equivalent_name).expect("marker lookup");
         assert_eq!(markers, vec!["OSV-rejected".to_owned()]);
         assert!(
-            corpus_store
-                .rejected_identifiers(ecosystem, unrelated_name, FETCHED_AT)
+            reader
+                .rejected_identifiers(ecosystem, unrelated_name)
                 .expect("unrelated marker lookup")
                 .is_empty()
         );

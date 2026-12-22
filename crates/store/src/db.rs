@@ -1,10 +1,14 @@
+use std::fmt;
 use std::fs::File;
+use std::ops::Deref;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock};
 
 use redb::{Database, ReadableDatabase, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 use crate::schema::{
     ACCOUNT_EMAIL_LOGINS_CACHE_TABLE, AGENT_RUN_STATS_CACHE_TABLE,
     BRANCH_CLASSIFICATION_CACHE_TABLE, CACHE_IDENTITY_TABLE, CI_INSIGHTS_CACHE_TABLE,
@@ -15,7 +19,85 @@ use crate::schema::{
     RETIRED_BRANCH_HEALTH_CACHE_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY,
 };
 
-pub type StoreHandle = Database;
+pub struct StoreHandle {
+    opened: Database,
+    compacted: OnceLock<Database>,
+    writers: RwLock<()>,
+    begun: AtomicU64,
+}
+
+impl StoreHandle {
+    pub fn begin_write(&self) -> Result<WriteTransaction, redb::TransactionError> {
+        self.begin_counted().map(|(write, _)| write)
+    }
+
+    pub fn writes_begun(&self) -> u64 {
+        self.begun.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn begin_counted(&self) -> Result<(WriteTransaction, u64), redb::TransactionError> {
+        let _admitted = self.writers.read().map_err(|_| {
+            redb::TransactionError::Storage(redb::StorageError::Io(std::io::Error::other(
+                WRITER_GATE_POISONED,
+            )))
+        })?;
+        let write = self.current().begin_write()?;
+        Ok((write, self.begun.fetch_add(1, Ordering::AcqRel) + 1))
+    }
+
+    pub(crate) fn is_compacted(&self) -> bool {
+        self.compacted.get().is_some()
+    }
+
+    pub(crate) fn replace_unless_written(
+        &self,
+        since: u64,
+        publish: impl FnOnce() -> Result<Database, Error>,
+    ) -> Result<bool, Error> {
+        let refused = |detail| store_failure(REPLACE_OPERATION, META_TABLE.name(), detail);
+        let _writers_wait = self.writers.write().map_err(|_| refused(WRITER_GATE_POISONED))?;
+        if self.writes_begun() != since {
+            return Ok(false);
+        }
+        self.compacted.set(publish()?).map_err(|_| refused(ALREADY_REPLACED))?;
+        Ok(true)
+    }
+
+    fn current(&self) -> &Database {
+        if let Some(compacted) = self.compacted.get() {
+            return compacted;
+        }
+        &self.opened
+    }
+}
+
+impl From<Database> for StoreHandle {
+    fn from(opened: Database) -> Self {
+        Self {
+            opened,
+            compacted: OnceLock::new(),
+            writers: RwLock::new(()),
+            begun: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Deref for StoreHandle {
+    type Target = Database;
+
+    fn deref(&self) -> &Database {
+        self.current()
+    }
+}
+
+impl fmt::Debug for StoreHandle {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StoreHandle")
+            .field("compacted", &self.is_compacted())
+            .finish_non_exhaustive()
+    }
+}
 
 pub(crate) enum CacheFileStatus {
     Open(StoreHandle),
@@ -24,6 +106,9 @@ pub(crate) enum CacheFileStatus {
     Outdated,
 }
 
+const REPLACE_OPERATION: &str = "replace_cache";
+const WRITER_GATE_POISONED: &str = "a cache writer panicked";
+const ALREADY_REPLACED: &str = "the cache was already compacted";
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -34,17 +119,17 @@ pub fn open_in_memory() -> Result<StoreHandle, Error> {
         .create_with_backend(redb::backends::InMemoryBackend::new())
         .map_err(store_err("create_in_memory", META_TABLE.name()))?;
     ensure_schema_version(&database)?;
-    Ok(database)
+    Ok(database.into())
 }
 
 pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
     let database = Database::create(path).map_err(store_err("create", META_TABLE.name()))?;
     ensure_schema_version(&database)?;
-    Ok(database)
+    Ok(database.into())
 }
 
 pub(crate) fn open_file(file: File) -> Result<StoreHandle, Error> {
-    create_from_file(file).map_err(store_err("open", META_TABLE.name()))
+    create_from_file(file).map(StoreHandle::from).map_err(store_err("open", META_TABLE.name()))
 }
 
 fn create_from_file(file: File) -> Result<Database, redb::DatabaseError> {
@@ -56,11 +141,11 @@ pub(crate) fn try_open_file(file: File) -> Result<CacheFileStatus, Error> {
     match create_from_file(file) {
         Ok(database) => match stored_schema_version(&database)? {
             StoredSchema::Version(found) if found == SCHEMA_VERSION => {
-                Ok(CacheFileStatus::Open(database))
+                Ok(CacheFileStatus::Open(database.into()))
             }
             StoredSchema::Version(_) => Ok(CacheFileStatus::Outdated),
             StoredSchema::Missing if table_count(&database)? == 0 => {
-                Ok(CacheFileStatus::Open(database))
+                Ok(CacheFileStatus::Open(database.into()))
             }
             StoredSchema::Missing => Ok(CacheFileStatus::Outdated),
             StoredSchema::Unreadable => Ok(CacheFileStatus::Invalid),
@@ -224,13 +309,6 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(crate::schema::COMMIT_INDEX_ROW_ORDER)
         .map_err(store_err("open_table", crate::schema::COMMIT_INDEX_ROW_ORDER.name()))?;
-    for table in [crate::schema::CODE_SYMBOLS_CACHE_TABLE, crate::schema::CODE_POSTINGS_CACHE_TABLE]
-    {
-        write_txn.open_table(table).map_err(store_err("open_table", table.name()))?;
-    }
-    write_txn
-        .open_table(crate::schema::CODE_INDEX_RECENCY_TABLE)
-        .map_err(store_err("open_table", crate::schema::CODE_INDEX_RECENCY_TABLE.name()))?;
     crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())

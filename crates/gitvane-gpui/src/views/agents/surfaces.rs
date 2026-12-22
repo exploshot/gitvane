@@ -53,6 +53,7 @@ impl AgentsView {
 
     pub fn show_run(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         self.run_action(AgentRunAction::SetMode(AgentsMode::Runs), cx);
+        self.runs.pin(run_id);
         self.run_action(AgentRunAction::Select(run_id), cx);
     }
 
@@ -101,7 +102,8 @@ impl AgentsView {
             });
             let focus = &self.canvas_focus;
             let selected = self.selected_run_id();
-            let canvas = agent_map(&map, &self.map, selected, focus, &on_canvas, &on_action);
+            let canvas =
+                agent_map(&map, &self.runs, &self.map, selected, focus, &on_canvas, &on_action);
             let console = agent_map_console(
                 &self.runs,
                 now_seconds,

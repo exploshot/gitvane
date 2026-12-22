@@ -4,10 +4,12 @@ use shared_errors::Result;
 use shared_types::multiplan::{
     MultiplanCiStatus, MultiplanDependencyKind, MultiplanPrStatus, MultiplanSize,
 };
+use shared_types::provider::ProviderKind;
 use team_docs::{
     DeviceKey, KeyVault, MultiplanDocument, PlanFacts, ProgrammeDependency, ProgrammeGroup,
     ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReadMarksDocument, ReviewStateDocument,
-    ReviewThreadDocument, ReviewVerdict, StateOutcome,
+    ReviewThreadDocument, ReviewVerdict, StateOutcome, WEEK_MS, WeeklyRepository, WeeklyTotal,
+    WeeklyTotalsDocument, week_start_ms,
 };
 
 const FIRST_PEER: u64 = 1;
@@ -232,5 +234,44 @@ fn pruning_removes_only_the_anchors_the_predicate_selects() -> Result<()> {
         (pruned, heads("t1"), heads("t2")),
         (2, vec!["h2".to_owned()], vec!["h0".to_owned()])
     );
+    Ok(())
+}
+
+#[test]
+fn weekly_totals_add_up_per_device_and_never_shrink_until_withdrawn() -> Result<()> {
+    let first = WeeklyTotalsDocument::named("weekly-totals-one", FIRST_PEER)?;
+    let second = WeeklyTotalsDocument::named("weekly-totals-one", SECOND_PEER)?;
+    let keys = [device(1)?, device(2)?];
+    let total = |week: i64, runs: u64| WeeklyTotal {
+        week_start_ms: week_start_ms(week * WEEK_MS),
+        repository: None,
+        agent: None,
+        runs,
+        finished: runs,
+        completed: runs,
+        duration_ms: 10,
+        delivered: 1,
+        merged: 1,
+        edited: 1,
+        edit_known: 1,
+    };
+    first.state(&keys[0], Some(&[total(2900, 3)]))?;
+    second.state(&keys[1], Some(&[total(2900, 2)]))?;
+    exchange(&first, &second)?;
+    assert_eq!(first.state(&keys[0], Some(&[total(2900, 1)]))?, StateOutcome::Unchanged);
+    first.state(&keys[0], Some(&[total(2901, 5)]))?;
+    let members: BTreeSet<String> = keys.iter().map(|key| key.device_id().to_hex()).collect();
+    let runs = |document: &WeeklyTotalsDocument| -> Result<u64> {
+        Ok(document.totals(&members)?.iter().map(|stated| stated.total.runs).sum())
+    };
+    assert_eq!(runs(&first)?, 10);
+    let overstated = WeeklyTotal { edited: 2, ..total(2901, 5) };
+    assert!(first.state(&keys[0], Some(&[overstated])).is_err());
+    let remote = WeeklyRepository { provider: ProviderKind::GitHub, id: "42".to_owned() };
+    first.state(&keys[0], Some(&[WeeklyTotal { repository: Some(remote), ..total(2901, 5) }]))?;
+    assert_eq!(runs(&first)?, 10);
+    first.state(&keys[0], None)?;
+    exchange(&first, &second)?;
+    assert_eq!(runs(&second)?, 2);
     Ok(())
 }

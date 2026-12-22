@@ -7,6 +7,7 @@ use super::{
         DurabilityClass, Keyspace, MAX_RECORD_BYTES, RECORD_VERSION_BYTES, RecordKey,
         RecordVersion, stored_record,
     },
+    read_set::ReadSet,
     registry::ENGINE_RESERVED,
     table::{EngineTable, stored_version},
 };
@@ -29,6 +30,7 @@ struct StagedWrite {
 pub struct WriteSet {
     writes: Vec<StagedWrite>,
     durability: DurabilityClass,
+    reads: ReadSet,
 }
 
 impl WriteSet {
@@ -98,8 +100,23 @@ impl WriteSet {
             .map(|write| &write.mutation)
     }
 
+    pub(super) fn depending_on(mut self, reads: ReadSet) -> Self {
+        self.reads = reads;
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.writes.is_empty()
+    }
+
+    pub fn staged_bytes(&self) -> u64 {
+        self.writes
+            .iter()
+            .map(|write| match &write.mutation {
+                Mutation::Put(value) => (write.physical_key.len() + value.len()) as u64,
+                Mutation::Delete | Mutation::DeletePrefix => 0,
+            })
+            .sum()
     }
 
     pub fn durability(&self) -> DurabilityClass {
@@ -137,8 +154,12 @@ impl WriteSet {
     pub(super) fn apply(
         &self,
         table: &mut EngineTable<'_>,
+        latest: RecordVersion,
         version: RecordVersion,
     ) -> Result<Result<(), Error>, Error> {
+        if let Err(conflict) = self.reads.check(table, latest)? {
+            return Ok(Err(conflict));
+        }
         for write in &self.writes {
             if let Some(expected) = write.expected {
                 let found = stored_version(&*table, &write.physical_key)?;

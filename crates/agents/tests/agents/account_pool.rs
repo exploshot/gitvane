@@ -3,8 +3,8 @@ mod bus_seed;
 use bus_seed::{BusSeed, StoredModelPoolBinding};
 
 use agents::{
-    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
-    MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
+    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, AccountPreference,
+    CoolingUntil, MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{
@@ -133,6 +133,8 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
             concurrency_cap: CAP,
+            automatic_use: false,
+            run_limit: None,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
         })
@@ -146,6 +148,7 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             tool: profile.tool,
             enabled: true,
             concurrency_cap: CAP,
+            preference: AccountPreference::Included,
             model_families: vec![MODEL_FAMILY.to_owned()],
         })
         .collect();
@@ -222,6 +225,34 @@ fn accounts_times_cap_run_and_next_queues() {
         leases.iter().filter(|item| item.account_id == account_id(SECOND_ACCOUNT)).count(),
         CAP
     );
+}
+
+#[test]
+fn key_accounts_follow_subscriptions_and_stay_out_unless_allowed() {
+    let (registry, mut accounts) = definitions();
+    accounts[0].preference = AccountPreference::Metered;
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let pool = AccountPool::new(&registry, accounts.clone(), clock.clone()).expect("pool");
+    let chosen: Vec<_> = RUN_IDS
+        .into_iter()
+        .map(|id| lease(pool.acquire(&package(id, None, true)).expect("admit")).account_id)
+        .collect();
+    let (first, second) = (account_id(FIRST_ACCOUNT), account_id(SECOND_ACCOUNT));
+    assert_eq!(chosen, [second.clone(), second.clone(), first.clone(), first.clone()]);
+
+    accounts[0].preference = AccountPreference::PinnedOnly;
+    let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    for id in [FIRST_RUN_ID, SECOND_RUN_ID] {
+        let automatic = lease(pool.acquire(&package(id, None, true)).expect("admit"));
+        assert_eq!(automatic.account_id, second);
+    }
+    assert_eq!(
+        pool.acquire(&package(QUEUED_ID, None, true)).expect("queue"),
+        PoolAdmission::Queued
+    );
+    let pinned = pool.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("pinned");
+    assert_eq!(lease(pinned).account_id, first);
 }
 
 #[test]

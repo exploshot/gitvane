@@ -140,11 +140,14 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::EngineRemotes => "Engine and remotes",
+        ManagedPage::Companion => "Phone companion",
         ManagedPage::About => "About and storage",
     }
 }
 pub const MANAGED_TASK_FAILED: &str = "Managed settings task failed";
 pub const JOB_FETCHING_GUEST_LAYER: &str = "Fetching guest layer";
+pub const GUEST_IMAGE_FETCH_FAILED: &str = "The guest image could not be fetched";
+pub const GUEST_LAYER_FETCH_FAILED: &str = "The guest layer could not be fetched";
 pub const JOB_REMOVING_GUEST_LAYER: &str = "Removing guest layer";
 pub const JOB_REMOVING_ALL_GUEST_LAYERS: &str = "Removing all guest layers";
 pub const JOB_PRUNING_GUEST_LAYERS: &str = "Freeing unused guest cache";
@@ -162,12 +165,13 @@ pub const GUEST_LAYER_DETAIL_SEPARATOR: &str = " - ";
 pub const GUEST_LAYER_ALL_ID: &str = "all";
 pub const GUEST_LAYER_ALL_TITLE: &str = "All layers";
 pub const GUEST_LAYER_ALL_DETAIL: &str = "Refresh, free the unused cache or remove every layer";
-pub const GUEST_LAYER_LABELS: [(&str, &str); 5] = [
+pub const GUEST_LAYER_LABELS: [(&str, &str); 6] = [
     (guest_layers::BASE_LAYER_NAME, "Base image"),
     (guest_layers::CODEX_LAYER_NAME, "Codex"),
     (guest_layers::CLAUDE_CODE_LAYER_NAME, "Claude Code"),
     (guest_layers::RUST_TOOLCHAIN_LAYER_NAME, "Rust toolchain"),
     (guest_layers::NIX_BUILDER_LAYER_NAME, "Nix builder"),
+    (guest_layers::ANTIGRAVITY_LAYER_NAME, "Antigravity launcher"),
 ];
 
 pub fn guest_layer_bytes(bytes: u64) -> String {

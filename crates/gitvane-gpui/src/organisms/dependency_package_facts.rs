@@ -5,9 +5,11 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use super::dependency_explore::{dependency_explore_sections, dependency_fix_section};
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
-    ActionHandler, ChipSize, caps_title, meta_text, mono_text, muted_text, outline_chip, ring_dot,
+    ActionHandler, ChipSize, action_click, caps_title, meta_text, mono_text, muted_text,
+    outline_chip, press, pressable, ring_dot,
 };
 use crate::copy;
+use crate::element_ids::dependencies_part_id;
 use crate::model::{
     AdvisoryCardView, ChangelogLineView, DependencyAction, PackageFactsView, TimelineEntryView,
     VersionRowView,
@@ -15,6 +17,9 @@ use crate::model::{
 use crate::molecules::{dependency_policy_card, segmented_control, severity_badge};
 use crate::theme;
 use gpui_base::v_flex;
+
+const DEPENDENCY_ADVISORY_PART: &str = "advisory";
+const DEPENDENCY_MANIFESTS_MORE_ID: &str = "dependencies-manifests-more";
 
 pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
     let palette = theme::palette();
@@ -99,9 +104,13 @@ fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
         .into_any_element()
 }
 
-fn advisory_card(card: &AdvisoryCardView) -> AnyElement {
+fn advisory_card(
+    index: usize,
+    card: &AdvisoryCardView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> AnyElement {
     let palette = theme::palette();
-    layout::column(layout::COMPACT)
+    let body = layout::column(layout::COMPACT)
         .px_2()
         .py_1()
         .rounded(px(theme::RADIUS_MD_PX))
@@ -122,13 +131,43 @@ fn advisory_card(card: &AdvisoryCardView) -> AnyElement {
                 .child(muted_text(copy::DEPENDENCY_ADVISORY_FIXED_IN))
                 .child(mono_text(SharedString::from(card.fixed_in.join(", ")), palette.success))
         }))
-        .into_any_element()
+        .children(card.link.as_ref().map(|link| meta_text(SharedString::from(link.host.clone()))));
+    match &card.link {
+        Some(_) => pressable(
+            body,
+            dependencies_part_id(DEPENDENCY_ADVISORY_PART, index),
+            press(action_click(on_action, DependencyAction::OpenAdvisory(index))),
+        )
+        .into_any_element(),
+        None => body.into_any_element(),
+    }
 }
 
 fn changelog_line(line: &ChangelogLineView) -> AnyElement {
     let palette = theme::palette();
     let color = if line.security { palette.danger } else { palette.text_secondary };
     mono_text(SharedString::from(line.text.clone()), color).into_any_element()
+}
+
+fn manifest_section(
+    facts: &PackageFactsView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<Div> {
+    if facts.manifests.len() <= 1 {
+        return None;
+    }
+    let more = (facts.hidden_manifests > 0).then(|| {
+        pressable(
+            muted_text(copy::dependency_manifests_more(facts.hidden_manifests)),
+            DEPENDENCY_MANIFESTS_MORE_ID,
+            press(action_click(on_action, DependencyAction::ShowManifests)),
+        )
+        .into_any_element()
+    });
+    listed_section(
+        copy::DEPENDENCY_DATA_MANIFESTS,
+        facts.manifests.iter().map(|manifest| line(manifest)).chain(more).collect(),
+    )
 }
 
 fn policy_editor(
@@ -153,6 +192,7 @@ pub fn dependency_package_facts(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     v_flex()
+        .children(manifest_section(facts, on_action))
         .children(listed_section(
             copy::DEPENDENCY_VERSIONS_TITLE,
             facts.versions.iter().map(version_row).collect(),
@@ -163,7 +203,12 @@ pub fn dependency_package_facts(
         ))
         .children(listed_section(
             &copy::dependency_advisories_heading(facts.advisories.len()),
-            facts.advisories.iter().map(advisory_card).collect(),
+            facts
+                .advisories
+                .iter()
+                .enumerate()
+                .map(|(index, card)| advisory_card(index, card, on_action))
+                .collect(),
         ))
         .children(dependency_fix_section(&facts.explore.fix, on_action))
         .children(listed_section(

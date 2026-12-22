@@ -6,6 +6,7 @@ use shared_types::flow::{
 };
 
 use super::flow_edits::flow_kind_label;
+use super::run_account::{RunAccount, agent_name};
 use crate::copy;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,7 +205,7 @@ pub fn edge_target<'a>(definition: &'a FlowDefinition, edge: &FlowEdge) -> Optio
     definition.nodes.iter().find(|candidate| candidate.id == edge.to)
 }
 
-pub fn step_cards(definition: &FlowDefinition) -> Vec<StepCard> {
+pub fn step_cards(definition: &FlowDefinition, accounts: &[RunAccount]) -> Vec<StepCard> {
     definition
         .nodes
         .iter()
@@ -216,7 +217,11 @@ pub fn step_cards(definition: &FlowDefinition) -> Vec<StepCard> {
             kind: flow_kind_label(node.kind),
             node_kind: node.kind,
             role: node.settings.role.clone(),
-            runner: node.settings.provider.clone(),
+            runner: node
+                .settings
+                .provider
+                .as_deref()
+                .map(|provider| agent_name(provider, accounts).to_owned()),
         })
         .collect()
 }

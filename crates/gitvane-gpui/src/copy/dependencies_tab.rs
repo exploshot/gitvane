@@ -1,10 +1,12 @@
 pub const DEPENDENCIES_OPEN: &str = "Dependencies";
 pub const JOB_LOADING_DEPENDENCY_INVENTORY: &str = "Loading dependency inventory";
+pub const JOB_MATCHING_DEPENDENCY_ADVISORIES: &str = "Checking dependencies for advisories";
 pub const JOB_FETCHING_DEPENDENCY_RELEASES: &str = "Fetching dependency releases";
 pub const JOB_LOADING_CACHED_DEPENDENCY_RELEASES: &str = "Loading cached dependency releases";
 pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
+pub const DEPENDENCY_MATCHING_FAILED: &str = "Dependencies could not be checked for advisories";
 pub const DEPENDENCY_LOCKFILE_NOTICE: &str = "Some dependencies were read without their lockfile";
 pub const DEPENDENCY_MANIFEST_NOTICE: &str = "Some manifests could not be read";
 pub const DEPENDENCY_OMISSION_NOTICE: &str = "Some dependencies were not read";
@@ -171,6 +173,8 @@ pub const JOB_WRITING_DEPENDENCY_CONFIG: &str = "Writing project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_FAILED: &str = "Project config preview could not be built";
 pub const DEPENDENCY_CONFIG_WRITE_FAILED: &str = "Project config could not be written";
 pub const DEPENDENCY_CONFIG_OPEN: &str = "Write to project config…";
+pub const DEPENDENCY_CONFIG_UNCHECKED: &str =
+    "Available once the dependencies are checked for advisories";
 pub const DEPENDENCY_CONFIG_TITLE: &str = "Write to project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_PILL: &str = "preview - nothing is written until you confirm";
 pub const DEPENDENCY_CONFIG_REPLACES: &str = "merges into existing file";
@@ -263,7 +267,7 @@ pub fn dependency_age(days: i64) -> String {
 }
 
 pub const DEPENDENCY_LABEL_CLEAR: &str = "No advisories";
-pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Unknown";
+pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Not checked";
 pub const DEPENDENCY_LABEL_UNSUPPORTED: &str = "Unsupported";
 pub const DEPENDENCY_LABEL_STALE: &str = "Stale";
 pub const DEPENDENCY_LABEL_OFFLINE: &str = "Offline";
@@ -350,6 +354,7 @@ pub const DEPENDENCY_USAGE_IMPORTS: &str = "Imports and re-exports";
 pub const DEPENDENCY_USAGE_PATHS: &str = "Path references";
 pub const DEPENDENCY_FIX_TITLE: &str = "Fix";
 pub const DEPENDENCY_FIX_PLAN: &str = "Plan update to latest";
+pub const DEPENDENCY_FIX_PLAN_WANTED: &str = "Plan update to wanted";
 pub const DEPENDENCY_FIX_APPLY: &str = "Apply update";
 pub const DEPENDENCY_PATH_SEPARATOR: &str = " \u{2192} ";
 pub const DEPENDENCY_LOCKFILE_ABSENT: &str =

@@ -26,6 +26,7 @@ const RELEASE_ABOUT: &str = "Release a held bus delivery";
 const BRIDGE_ABOUT: &str = "Bridge a review comment to the bus";
 const MAILBOXES_ABOUT: &str = "List mailboxes for an admitted agent run";
 const MAILBOX_MODE_ABOUT: &str = "Set a run principal's mailbox mode";
+const CONVERSATION_ABOUT: &str = "Show the message threads that involve an agent run";
 const HELD_ABOUT: &str = "List held deliveries for a run principal";
 const RELEASE_RUN_ABOUT: &str = "Release a held delivery for a run principal";
 const RUN_ID_HELP: &str = "Agent run identifier";
@@ -33,6 +34,7 @@ const PRINCIPAL_ID_HELP: &str = "Run mailbox principal identifier";
 const RECIPIENT_HELP: &str = "Run mailbox recipient identifier";
 const RUN_MODE_HELP: &str = "Set the run principal mailbox mode";
 const AFTER_SEQ_HELP: &str = "Continue after this message sequence";
+const BEFORE_SEQ_HELP: &str = "Show the messages before this message sequence";
 const LIMIT_HELP: &str = "Maximum conversation entries in the page";
 const DELIVERY_HELP: &str = "Bus delivery identifier";
 const REQUEST_HELP: &str = "Typed bus send request as JSON";
@@ -59,8 +61,10 @@ const RELEASE_COMMAND: &str = "agent.bus.release";
 const BRIDGE_COMMAND: &str = "agent.bus.bridge";
 const MAILBOXES_COMMAND: &str = "agent.bus.mailboxes";
 const MAILBOX_MODE_COMMAND: &str = "agent.bus.mailbox-mode";
+const CONVERSATION_COMMAND: &str = "agent.bus.conversation";
 const HELD_COMMAND: &str = "agent.bus.held";
 const RELEASE_RUN_COMMAND: &str = "agent.bus.release-run";
+const OLDER_MESSAGES_LABEL: &str = "Older messages exist, continue with --before-seq";
 const PENDING_STATE_LABEL: &str = "Pending";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -139,6 +143,13 @@ pub enum BusCommand {
         #[arg(long, value_enum, help = RUN_MODE_HELP)]
         set: BusMode,
     },
+    #[command(about = CONVERSATION_ABOUT)]
+    Conversation {
+        #[arg(value_parser = crate::parse_text, help = RUN_ID_HELP)]
+        run_id: String,
+        #[arg(long, help = BEFORE_SEQ_HELP)]
+        before_seq: Option<i64>,
+    },
     #[command(about = HELD_ABOUT)]
     Held {
         #[arg(value_parser = crate::parse_text, help = RUN_ID_HELP)]
@@ -167,6 +178,7 @@ impl BusCommand {
             self,
             Self::Mailboxes { .. }
                 | Self::MailboxMode { .. }
+                | Self::Conversation { .. }
                 | Self::Held { .. }
                 | Self::ReleaseRun { .. }
         )
@@ -287,6 +299,17 @@ async fn run_with_services(
             .await?;
             Output::new(MAILBOX_MODE_COMMAND, &mode, format!("{}\t{:?}", field(&principal.0), mode))
         }
+        BusCommand::Conversation { run_id, before_seq } => {
+            let run_id = AgentRunId::try_from(run_id)?;
+            let principals: Vec<_> = run_services(runs)?
+                .get_run_bus_mailboxes(service.clone(), run_id)
+                .await?
+                .into_iter()
+                .map(|mailbox| mailbox.principal_id)
+                .collect();
+            let page = service.gui_run_conversation(run_id, &principals, before_seq).await?;
+            Output::new(CONVERSATION_COMMAND, &page, conversation_text(&page))
+        }
         BusCommand::Held { run_id, recipient, after_seq, limit } => {
             let runs = run_services(runs)?;
             let page = runs
@@ -375,6 +398,15 @@ fn message_text(message: &BusMessage) -> String {
     )
 }
 
+fn conversation_text(page: &BusConversationPage) -> String {
+    let older = page
+        .rows
+        .first()
+        .filter(|_| page.has_more)
+        .map(|oldest| format!("{OLDER_MESSAGES_LABEL} {}", oldest.message.seq));
+    older.into_iter().chain([inbox_text(page)]).collect::<Vec<_>>().join("\n")
+}
+
 fn inbox_text(page: &BusConversationPage) -> String {
     page.rows
         .iter()
@@ -401,7 +433,11 @@ fn inbox_text(page: &BusConversationPage) -> String {
                     .collect::<Vec<_>>()
                     .join(",")
             };
-            format!("{}\t{}", message_text(&entry.message), state)
+            let line = format!("{}\t{}", message_text(&entry.message), state);
+            match &entry.review_ref {
+                Some(review) => format!("{line}\treview={}", field(review)),
+                None => line,
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")

@@ -200,6 +200,7 @@ pub enum git_transaction {}
 pub enum git_mailmap {}
 pub enum git_indexer {}
 pub enum git_filter_list {}
+pub enum git_filter_source {}
 
 git_enum! {
     pub enum git_filter_mode_t {
@@ -209,6 +210,50 @@ git_enum! {
 }
 
 pub const GIT_FILTER_ALLOW_UNSAFE: u32 = 1;
+pub const GIT_FILTER_VERSION: c_uint = 1;
+pub const GIT_FILTER_DRIVER_PRIORITY: c_int = 200;
+
+pub type git_filter_init_fn = Option<extern "C" fn(*mut git_filter) -> c_int>;
+pub type git_filter_shutdown_fn = Option<extern "C" fn(*mut git_filter)>;
+pub type git_filter_check_fn = Option<
+    extern "C" fn(
+        *mut git_filter,
+        *mut *mut c_void,
+        *const git_filter_source,
+        *mut *const c_char,
+    ) -> c_int,
+>;
+pub type git_filter_apply_fn = Option<
+    extern "C" fn(
+        *mut git_filter,
+        *mut *mut c_void,
+        *mut git_buf,
+        *const git_buf,
+        *const git_filter_source,
+    ) -> c_int,
+>;
+pub type git_filter_stream_fn = Option<
+    extern "C" fn(
+        *mut *mut git_writestream,
+        *mut git_filter,
+        *mut *mut c_void,
+        *const git_filter_source,
+        *mut git_writestream,
+    ) -> c_int,
+>;
+pub type git_filter_cleanup_fn = Option<extern "C" fn(*mut git_filter, *mut c_void)>;
+
+#[repr(C)]
+pub struct git_filter {
+    pub version: c_uint,
+    pub attributes: *const c_char,
+    pub initialize: git_filter_init_fn,
+    pub shutdown: git_filter_shutdown_fn,
+    pub check: git_filter_check_fn,
+    pub apply: git_filter_apply_fn,
+    pub stream: git_filter_stream_fn,
+    pub cleanup: git_filter_cleanup_fn,
+}
 
 #[repr(C)]
 pub struct git_revspec {
@@ -3451,6 +3496,16 @@ extern "C" {
         blob: *mut git_blob,
     ) -> c_int;
     pub fn git_filter_list_free(filters: *mut git_filter_list);
+    pub fn git_filter_register(
+        name: *const c_char,
+        filter: *mut git_filter,
+        priority: c_int,
+    ) -> c_int;
+    pub fn git_filter_source_path(source: *const git_filter_source) -> *const c_char;
+    pub fn git_filter_source_mode(source: *const git_filter_source) -> git_filter_mode_t;
+
+    // date
+    pub fn git_date_parse(out: *mut git_time_t, date: *const c_char) -> c_int;
 
     // commit
     pub fn git_commit_author(commit: *const git_commit) -> *const git_signature;

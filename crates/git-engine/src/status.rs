@@ -1,4 +1,3 @@
-use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use git2::{
     ErrorCode, ObjectFormat, ObjectType, Oid, Repository, RepositoryState, Status, StatusOptions,
 };
@@ -8,7 +7,6 @@ use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus}
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use sha1::{Digest, Sha1};
@@ -16,12 +14,12 @@ use sha2::Sha256;
 
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output_cancellable, select_repository_location,
+    worktree_git_command,
 };
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
+use crate::sequence_state::open_sequence;
 
-const GIT_PROGRAM: &str = "git";
-pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
@@ -45,7 +43,6 @@ const STATUS_INDEX_OPERATION: &str = "status_index";
 const STATUS_BLOB_OPERATION: &str = "status_blob";
 const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
-const INDEX_LOCK_FILE: &str = "index.lock";
 const MERGE_HEAD_REF: &str = "MERGE_HEAD";
 const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
 const MAX_MERGE_HEAD_BYTES: u64 =
@@ -141,7 +138,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = repository_status_in(&repo, checkpoint)?;
+    let status = repository_status_in(&repo, None, checkpoint)?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -284,26 +281,32 @@ fn hash_workdir_file(
 }
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, &|| Ok(()))
+    repository_status(repo_path, None, &|| Ok(()))
+}
+
+pub(crate) fn get_worktree_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
+    repository_status(repo_path, Some(UntrackedFilesMode::Normal), &|| Ok(()))
 }
 
 pub fn get_repository_status_with_checkpoint(
     repo_path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, checkpoint)
+    repository_status(repo_path, None, checkpoint)
 }
 
 fn repository_status(
     repo_path: &str,
+    untracked_mode: Option<UntrackedFilesMode>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     let bounded = with_deadline(checkpoint, STATUS_RUN_DEADLINE, STATUSES_OPERATION);
-    with_read_repository(repo_path, |repo| repository_status_in(repo, &bounded))
+    with_read_repository(repo_path, |repo| repository_status_in(repo, untracked_mode, &bounded))
 }
 
 fn repository_status_in(
     repo: &Repository,
+    untracked_mode: Option<UntrackedFilesMode>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     if repo.workdir().is_none() {
@@ -311,7 +314,10 @@ fn repository_status_in(
     }
     let (head, head_sha, detached) = head_info(repo)?;
     let merge_state = merge_state(repo)?;
-    let untracked_mode = untracked_files_mode(repo)?;
+    let untracked_mode = match untracked_mode {
+        Some(mode) => mode,
+        None => untracked_files_mode(repo)?,
+    };
     let entries = cli_status_entries(repo, &untracked_mode, checkpoint)?;
     Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }
@@ -363,24 +369,12 @@ pub fn ignored_worktree_top_level_paths(worktree_path: &str) -> Result<Vec<Strin
     Ok(paths.into_iter().collect())
 }
 
-pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
-    let checkpoint = || Ok(());
-    retry_index_lock(repo_path, &mut SystemIndexLockWait, &checkpoint, || {
-        let mut options = StatusOptions::new();
-        options.include_untracked(false).recurse_untracked_dirs(false).update_index(false);
-        let statuses = match repo.statuses(Some(&mut options)) {
-            Ok(statuses) => statuses,
-            Err(error)
-                if error.code() == git2::ErrorCode::Locked
-                    && repo.path().join(INDEX_LOCK_FILE).exists() =>
-            {
-                return Ok(IndexAttempt::Locked);
-            }
-            Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
-        };
-        Ok(IndexAttempt::Complete(statuses.iter().any(|entry| entry.status() != Status::CURRENT)))
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OpenSequence {
+    HeadMoved,
+    StartMissing,
+    AbortDiscards,
+    AbortKeeps,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +383,7 @@ pub struct InProgressOperations {
     pub rebasing: bool,
     pub cherry_picking: bool,
     pub reverting: bool,
+    pub open_sequence: Option<OpenSequence>,
 }
 
 pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, Error> {
@@ -396,8 +391,9 @@ pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, E
     Ok(InProgressOperations {
         merging: repo.state() == RepositoryState::Merge,
         rebasing: crate::native_rebase::native_rebase_state(&repo),
-        cherry_picking: crate::cherry_pick::is_cherry_pick(&repo),
-        reverting: crate::revert::is_revert(&repo),
+        cherry_picking: crate::cherry_pick::is_cherry_pick(&repo)?,
+        reverting: crate::revert::is_revert(&repo)?,
+        open_sequence: open_sequence(&repo)?,
     })
 }
 
@@ -524,10 +520,10 @@ fn cli_status_entries(
     untracked_mode: &UntrackedFilesMode,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
     command.arg(NO_OPTIONAL_LOCKS);
-    command.args(FSMONITOR_DISABLED_ARGS).args(STATUS_CLI_ARGS).arg(match untracked_mode {
+    command.args(STATUS_CLI_ARGS).arg(match untracked_mode {
         UntrackedFilesMode::No => "--untracked-files=no",
         UntrackedFilesMode::Normal => "--untracked-files=normal",
         UntrackedFilesMode::All => "--untracked-files=all",

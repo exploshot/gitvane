@@ -2219,7 +2219,7 @@ fn dispatch_read(
         ReadOperation::GraphPage { request } => {
             progress(0, None)?;
             let pages = graph_pages(services)?;
-            let page = graph_page(path, &request, pages, environment, &progress_checkpoint)?;
+            let page = graph_page(path, &request, pages, &progress_checkpoint)?;
             let completed = completed_units.get();
             progress(completed, Some(completed))?;
             Ok(ReadResult::GraphPage(page))
@@ -2322,6 +2322,7 @@ fn dispatch_read(
                         hidden,
                         &filter,
                         environment,
+                        &progress_checkpoint,
                     )?)
                 }
             } else if oneline {
@@ -2364,6 +2365,7 @@ fn dispatch_read(
                         hidden,
                         &filter,
                         environment,
+                        &progress_checkpoint,
                     )?)
                 }
             } else {
@@ -2431,7 +2433,6 @@ fn graph_page(
     path: &str,
     request: &GraphPageRequest,
     pages: &Mutex<git_engine::GraphPageStore>,
-    environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
     let mut worker = {
@@ -2439,7 +2440,7 @@ fn graph_page(
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
         pages.detached_desktop_graph_store(request)?
     };
-    let page = worker.desktop_graph_page(path, request, environment, checkpoint)?;
+    let page = worker.desktop_graph_page(path, request, checkpoint)?;
     let mut pages =
         pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
     pages.publish_desktop_graph_page(worker, request, &page)?;

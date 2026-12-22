@@ -3209,9 +3209,11 @@ name = "git-engine"
 version = "0.1.0"
 dependencies = [
  "diesel",
+ "encoding_rs",
  "flate2",
  "getrandom 0.3.4",
  "git2",
+ "jiff",
  "libc",
  "openssl",
  "redb",
@@ -3236,6 +3238,7 @@ dependencies = [
  "tree-sitter-json",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "unicode-width 0.2.2",
  "url",
 ]
 

@@ -2042,7 +2042,7 @@ impl Remote {
         if !run_hosts.contains(&run_host_directory(metadata.common())) {
             return Ok(None);
         }
-        run_host::connect_retiring(metadata.common())
+        run_host::connect_settled(metadata.common())
             .await?
             .filter(|host| Path::new(&host.repository_path) == repository)
             .map(Self::from_run_host)

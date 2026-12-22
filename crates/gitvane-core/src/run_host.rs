@@ -322,7 +322,16 @@ fn private_run_host_directory(common: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(runtime))
 }
 
-pub async fn connect_retiring(common: &Path) -> Result<Option<RunHost>> {
+pub async fn connect_settled(common: &Path) -> Result<Option<RunHost>> {
+    if let Some(host) = connect_or_retire(common).await? {
+        return Ok(Some(host));
+    }
+    let Some(runtime) = private_run_host_directory(common)? else { return Ok(None) };
+    let _lock = start_lock(&runtime).await?;
+    live_or_vacant(common, &runtime, Instant::now() + START_TIMEOUT).await
+}
+
+async fn connect_retiring(common: &Path) -> Result<Option<RunHost>> {
     let contacted = connect(common).await;
     if let Err(Error::AgentRunHostOutdated { server_version, .. }) = &contacted
         && *server_version >= FINISH_SIGNAL_PROTOCOL

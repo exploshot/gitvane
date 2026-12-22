@@ -949,6 +949,7 @@ async fn agent_run_at_owner(
     }
     if let Some(host) = owner.as_ref() {
         match host.agent_run(operation.clone()).await {
+            Ok(AgentRunResult::Log(None)) => {}
             Ok(answered) => return Ok(answered),
             Err(error) if host.client.ended() => {
                 eprintln!("{}", crate::output::terminal_safe_field(&error.to_string()));

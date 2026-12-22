@@ -1,4 +1,8 @@
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use git2::{Oid, Repository};
 use shared_errors::Error;
@@ -151,6 +155,25 @@ pub(super) fn completed_rebase_updates_branch_index_worktree_and_removes_recover
         git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
+    assert_complete(&fixture, &execution, "three\n");
+}
+
+#[test]
+pub(super) fn completed_rebase_under_a_repository_binding_updates_the_source() {
+    let fixture = Fixture::new();
+    let mut plan = fixture.plan.clone();
+    plan.steps.last_mut().unwrap().action = RebaseAction::Drop;
+    let metadata = git_engine::repository_metadata(fixture.path()).unwrap();
+    let execution =
+        git_engine::with_repository_binding(fixture.directory.path(), &metadata, || {
+            git_engine::execute_rebase_plan(
+                fixture.path(),
+                plan,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::StructuralPolicy::Enabled,
+            )
+        })
+        .unwrap();
     assert_complete(&fixture, &execution, "three\n");
 }
 
@@ -507,14 +530,11 @@ fn failure_after_object_copy_preserves_source_and_retains_result() {
     assert_complete(&fixture, &completed, "four\n");
 }
 
-#[test]
-fn ref_publication_failure_after_checkout_retries_retained_result() {
-    let fixture = Fixture::new();
+fn fail_ref_publication(fixture: &Fixture) -> (RebasePause, PathBuf, Vec<u8>) {
     let pause = fixture.pause();
     let sequencer = Repository::open(&pause.sequencer_path).unwrap();
     stage(&sequencer, "edited.txt", "survives publication failure\n");
     drop(sequencer);
-    let old = fixture.repository.head().unwrap().target().unwrap();
     let branch = fixture.repository.head().unwrap().name().unwrap().to_string();
     let log_path = fixture.repository.path().join("logs").join(branch);
     let log = fs::read(&log_path).unwrap();
@@ -528,6 +548,29 @@ fn ref_publication_failure_after_checkout_retries_retained_result() {
         git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
+    (pause, log_path, log)
+}
+
+#[test]
+fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
+    let fixture = Fixture::new();
+    let original = fixture.snapshot();
+    let (pause, _, _) = fail_ref_publication(&fixture);
+    assert!(fixture.directory.path().join("edited.txt").exists());
+
+    let recovery = git_engine::abort_rebase(fixture.path(), pause).unwrap();
+
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Aborted);
+    assert_eq!(fixture.snapshot(), original);
+    assert!(!fixture.directory.path().join("edited.txt").exists());
+    assert!(Repository::open(fixture.path()).unwrap().statuses(None).unwrap().is_empty());
+}
+
+#[test]
+fn ref_publication_failure_after_checkout_retries_retained_result() {
+    let fixture = Fixture::new();
+    let old = fixture.repository.head().unwrap().target().unwrap();
+    let (pause, log_path, log) = fail_ref_publication(&fixture);
     assert_eq!(fixture.repository.head().unwrap().target(), Some(old));
     let state: serde_json::Value = serde_json::from_slice(
         &fs::read(Path::new(&pause.sequencer_path).join(".git/ngg-rebase-session.json")).unwrap(),

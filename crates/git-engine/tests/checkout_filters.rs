@@ -868,6 +868,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
             .unwrap();
         assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
         super::rebase_application::completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs();
+        super::rebase_application::completed_rebase_under_a_repository_binding_updates_the_source();
         super::conflicts::resolve_merge_conflicts_accepts_ours();
         super::stack_restack::apply_moves_every_linear_ref_and_refreshes_a_clean_checkout();
         return;

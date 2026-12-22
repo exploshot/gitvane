@@ -1334,7 +1334,7 @@ impl DiffModel {
         side: DiffSide,
     ) -> Option<SourceSyntax> {
         let lookup = match side {
-            DiffSide::Old => self.old_path_of(path).unwrap_or(path),
+            DiffSide::Old => self.old_path_of(path)?,
             DiffSide::New => path,
         };
         self.sources.cached(language, lookup, side)

@@ -104,6 +104,7 @@ const READER_LANE: usize = 0;
 
 const WORKER_THREAD_NAME: &str = "ngg-sql-store";
 const DISPATCH_OPERATION: &str = "sql_store_dispatch";
+const PROFILE_CHANGES_OPERATION: &str = "sql_profile_changes";
 const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
@@ -211,6 +212,23 @@ pub struct SqlStore {
     issue_cache: OnceLock<Arc<StoreHandle>>,
     #[cfg(feature = "test-support")]
     recent_repository_writes_refused: AtomicBool,
+}
+
+pub struct ProfileChanges {
+    revisions: watch::Receiver<u64>,
+    store: Arc<SqlStore>,
+}
+
+impl ProfileChanges {
+    pub async fn changed(&mut self) -> Result<()> {
+        self.revisions.changed().await.map_err(sql_err(PROFILE_CHANGES_OPERATION, STORE_SUBJECT))
+    }
+}
+
+impl Drop for ProfileChanges {
+    fn drop(&mut self) {
+        self.store.profile_changes.deactivate();
+    }
 }
 
 pub struct ReviewSubmissionGuard {
@@ -1366,6 +1384,11 @@ impl SqlStore {
 
     pub fn profile_changes(&self) -> watch::Receiver<u64> {
         self.profile_changes.changes()
+    }
+
+    pub fn follow_profile_changes(self: &Arc<Self>) -> ProfileChanges {
+        self.profile_changes.activate();
+        ProfileChanges { revisions: self.profile_changes(), store: Arc::clone(self) }
     }
 
     pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {

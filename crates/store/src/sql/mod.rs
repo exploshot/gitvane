@@ -215,7 +215,7 @@ pub use types::{
 };
 pub(crate) use worker::payload_bytes_of;
 pub use worker::{
-    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, ReviewSubmissionGuard,
-    SqlStore, WORKER_QUEUE_CAPACITY, WRITER_BATCH_BYTE_LIMIT, WRITER_BATCH_JOB_LIMIT,
+    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, ProfileChanges,
+    ReviewSubmissionGuard, SqlStore, WORKER_QUEUE_CAPACITY, WRITER_BATCH_BYTE_LIMIT, WRITER_BATCH_JOB_LIMIT,
     contain_job_panic, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
 };

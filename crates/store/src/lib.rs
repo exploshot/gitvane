@@ -367,7 +367,7 @@ pub use sql::{
     ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
     PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
     PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,
-    PullRequestFacts, PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
+    ProfileChanges, PullRequestFacts, PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
     PullRequestInboxPageOutcome, PullRequestInboxPollClaim, PullRequestInboxRow,
     PullRequestInboxState, PullRequestInboxStatus, PullRequestInboxSweep,
     PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome, PullRequestObservation,

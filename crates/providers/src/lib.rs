@@ -48,7 +48,6 @@ pub mod pull_request_start;
 pub mod relay_session;
 mod relay_socket;
 pub mod relay_spaces;
-pub mod relay_watch;
 pub mod release;
 mod retry_after;
 pub mod review_capture;

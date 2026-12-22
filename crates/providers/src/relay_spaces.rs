@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use reqwest::{Method, StatusCode};
 use serde::de::{DeserializeOwned, Error as _};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::text_safety::is_bidi_control;
 use team_docs::{DeviceId, SpaceId};
@@ -18,7 +18,7 @@ const SPACES_PATH: &str = "v1/spaces";
 const INVITE_ACCEPT_PATH: &str = "v1/invites/accept";
 const INVITED_ROLE: &str = "writer";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RelayRole {
     Owner,

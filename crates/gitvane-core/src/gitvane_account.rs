@@ -1,7 +1,9 @@
 use std::env::VarError;
 use std::sync::Arc;
 
+use crate::space_log::{RelaySpaceAccount, SpaceConnection};
 use crate::team_document_endpoint::local_key_vault;
+use git_engine::network_timeouts::NetworkTimeouts;
 use team_docs::KeyVault;
 use tokio::sync::Mutex;
 use workspace_runtime::team_identity::local_device;
@@ -78,6 +80,21 @@ impl GitVaneAccountRelay {
 
     fn configured(&self) -> Result<&ConfiguredRelay> {
         self.configured.as_ref().ok_or(Error::GitVaneAccountUnconfigured)
+    }
+
+    pub(crate) fn vault(&self) -> Result<Arc<dyn KeyVault + Send + Sync>> {
+        Ok(Arc::clone(&self.configured()?.vault))
+    }
+
+    pub(crate) fn space_account(&self) -> Result<RelaySpaceAccount> {
+        let relay = self.configured()?;
+        let credential = relay.store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
+        Ok(RelaySpaceAccount::new(relay.client.clone(), credential.token.clone()))
+    }
+
+    pub(crate) async fn space_connection(&self) -> Result<SpaceConnection> {
+        let limits = NetworkTimeouts::from_overrides(None, None)?;
+        SpaceConnection::open(self.space_account()?, &limits).await
     }
 }
 
@@ -195,13 +212,9 @@ impl AccountRelay for GitVaneAccountRelay {
     }
 
     fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>> {
-        Box::pin(async move {
-            let relay = self.configured()?;
-            let credential = relay.store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
-            let limits = git_engine::network_timeouts::NetworkTimeouts::from_overrides(None, None)?;
-            let session = relay.client.watch(&credential.token, &limits).await?;
-            Ok(Box::new(WatchTransport(session)) as Box<dyn AccountWatch>)
-        })
+        Box::pin(
+            async move { Ok(Box::new(self.space_connection().await?) as Box<dyn AccountWatch>) },
+        )
     }
 
     fn disconnect(&self) -> RelayFuture<'_, ()> {
@@ -221,15 +234,5 @@ impl AccountRelay for GitVaneAccountRelay {
             *relay.bound.lock().await = None;
             Ok(())
         })
-    }
-}
-
-struct WatchTransport(providers::relay_watch::RelayWatch);
-
-impl AccountWatch for WatchTransport {
-    fn next_event(
-        &mut self,
-    ) -> RelayFuture<'_, Option<shared_types::gitvane_account::RelayWatchEvent>> {
-        Box::pin(self.0.next_event())
     }
 }

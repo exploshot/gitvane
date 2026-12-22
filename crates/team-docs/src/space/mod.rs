@@ -6,6 +6,11 @@ mod record;
 mod secret;
 mod wire;
 
+use shared_errors::Result;
+
+use crate::identity::{encode_hex, from_hex};
+use wire::malformed;
+
 pub use code::{AdmissionCode, DeviceCode};
 pub use entry::{
     DocumentIdentity, EntryHeader, SpaceEntry, UpdateForm, UpdateOrigin, VerifiedUpdate,
@@ -28,5 +33,17 @@ impl SpaceId {
 
     pub fn as_bytes(&self) -> &[u8; SPACE_ID_BYTES] {
         &self.0
+    }
+
+    pub fn from_hex(text: &str) -> Result<Self> {
+        from_hex(text)
+            .filter(|bytes| bytes.len() == SPACE_ID_BYTES)
+            .and_then(|bytes| bytes.first_chunk::<SPACE_ID_BYTES>().copied())
+            .map(Self)
+            .ok_or_else(malformed)
+    }
+
+    pub fn to_hex(&self) -> String {
+        encode_hex(&self.0)
     }
 }

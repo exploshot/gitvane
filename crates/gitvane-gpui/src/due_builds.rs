@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use gpui::{App, AsyncApp, Entity};
+use gpui::{App, AppContext, AsyncApp, Entity};
 use shared_errors::Result;
 use workspace_runtime::build_window::DueBuildReport;
 
@@ -18,24 +18,29 @@ pub fn follow_due_builds(
     cx: &App,
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let mut reported = BTreeSet::new();
+        let reported = cx.new(|_| BTreeSet::<String>::new());
         loop {
             cx.background_executor().timer(theme::DUE_BUILD_INTERVAL).await;
-            let outcome = track_routine(
-                &jobs,
-                &messages,
-                copy::JOB_RUNNING_DUE_BUILDS,
-                runtime.run_due_builds(),
-                |_| JobOutcome::Finished,
-                cx,
-            )
-            .await;
-            let failures = failure_lines(outcome);
-            for line in failures.difference(&reported) {
-                let detail = Some(line.clone());
-                deliver_from_task(&messages, copy::MULTIPLAN_DUE_BUILDS_FAILED, detail, cx);
-            }
-            reported = failures;
+            let (runtime, jobs, messages) = (runtime.clone(), jobs.clone(), messages.clone());
+            let reported = reported.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let outcome = track_routine(
+                    &jobs,
+                    &messages,
+                    copy::JOB_RUNNING_DUE_BUILDS,
+                    runtime.run_due_builds(),
+                    |_| JobOutcome::Finished,
+                    cx,
+                )
+                .await;
+                for line in failure_lines(outcome) {
+                    if reported.update(cx, |reported, _| reported.insert(line.clone())) {
+                        let detail = Some(line);
+                        deliver_from_task(&messages, copy::MULTIPLAN_DUE_BUILDS_FAILED, detail, cx);
+                    }
+                }
+            })
+            .detach();
         }
     })
     .detach();
@@ -48,7 +53,14 @@ fn failure_lines(outcome: Result<DueBuildReport>) -> BTreeSet<String> {
                 let error = ensure_build_started(execution).err()?;
                 Some(format!("{}: {error}", execution.package.title))
             });
-            report.failures.iter().map(ToString::to_string).chain(unstarted).collect()
+            let stopped = report.stopped.iter().map(ToString::to_string);
+            report
+                .failures
+                .iter()
+                .map(ToString::to_string)
+                .chain(unstarted)
+                .chain(stopped)
+                .collect()
         }
         Err(error) => BTreeSet::from([error.to_string()]),
     }

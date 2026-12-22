@@ -1321,7 +1321,7 @@ impl RepositoryRuntime {
                 session.store(),
                 &runner_for,
                 &session.repository_scope(),
-                jiff::Timestamp::now(),
+                &jiff::Timestamp::now,
             )
             .await
         })

@@ -3,7 +3,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{FlowExecution, FlowNode};
 use shared_types::multiplan::{
@@ -25,6 +26,7 @@ const REPOSITORY: &str = "11111111111111111111111111111111";
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ALL_DAYS: [i32; 7] = [0, 1, 2, 3, 4, 5, 6];
 const FRIDAY: i32 = 4;
+const FAILING_ATTEMPTS: usize = 6;
 const RUN_OUTCOMES: [&str; 3] = ["completed", "completed", "accepted"];
 
 fn at(text: &str) -> Timestamp {
@@ -192,11 +194,12 @@ impl Fixture {
 
     async fn tick(&self, runner: &Arc<Runner>, instant: &str) -> usize {
         let runner: Arc<dyn FlowNodeRunner> = Arc::clone(runner) as Arc<dyn FlowNodeRunner>;
+        let instant = at(instant);
         let report = run_all_due_builds(
             Arc::clone(&self.store),
             &|_: &str| Ok(Arc::clone(&runner)),
             &self.scope,
-            at(instant),
+            &move || instant,
         )
         .await
         .expect("tick");
@@ -262,22 +265,38 @@ async fn nothing_starts_outside_the_window_and_one_build_starts_inside_it() {
 }
 
 #[tokio::test]
-async fn repeated_ticks_never_start_a_build_twice() {
-    let fixture = Fixture::new(Some(window("UTC", "00:00", None, &ALL_DAYS))).await;
+async fn failing_builds_pause_stop_and_do_not_block_each_other() {
+    let now = Timestamp::now();
+    let start = now
+        .checked_sub(Span::new().hours(1))
+        .expect("instant")
+        .to_zoned(TimeZone::UTC)
+        .strftime("%H:%M")
+        .to_string();
+    let fixture = Fixture::new(Some(window("UTC", &start, Some(&start), &ALL_DAYS))).await;
     let runner = Runner::new(
-        [Err(Error::Flow { reason: FlowRejection::Package })]
-            .into_iter()
-            .chain(RUN_OUTCOMES.into_iter().map(Ok))
+        (0..FAILING_ATTEMPTS)
+            .map(|_| Err(Error::Flow { reason: FlowRejection::Package }))
             .collect(),
     );
-    let started = [
-        fixture.tick(&runner, "2026-06-10T01:00:00Z").await,
-        fixture.tick(&runner, "2026-06-10T01:01:00Z").await,
-        fixture.tick(&runner, "2026-06-10T01:02:00Z").await,
-    ];
-    assert_eq!(started, [1, 1, 0]);
-    assert_eq!(fixture.attempts(FIRST).await, 2);
-    assert_eq!(fixture.attempts(SECOND).await, 0);
+    let mut observed = Vec::new();
+    for minutes in [0, 1, 6, 10, 27, 60] {
+        let instant = now.checked_add(Span::new().minutes(minutes)).expect("instant");
+        let shared: Arc<dyn FlowNodeRunner> = Arc::clone(&runner) as Arc<dyn FlowNodeRunner>;
+        let report = run_all_due_builds(
+            Arc::clone(&fixture.store),
+            &|_: &str| Ok(Arc::clone(&shared)),
+            &fixture.scope,
+            &move || instant,
+        )
+        .await
+        .expect("tick");
+        assert!(report.failures.is_empty());
+        observed.push((report.started.len(), report.stopped.len()));
+    }
+    assert_eq!(observed, [(2, 0), (0, 0), (2, 0), (0, 0), (2, 0), (0, 2)]);
+    assert_eq!(fixture.attempts(FIRST).await, 3);
+    assert_eq!(fixture.attempts(SECOND).await, 3);
 }
 
 #[tokio::test]
@@ -321,7 +340,7 @@ async fn build_window_does_not_restart_approved_content() {
         Arc::clone(&fixture.store),
         &|_| Ok(Arc::clone(&runner)),
         &fixture.scope,
-        at("2026-06-10T01:01:00Z"),
+        &|| at("2026-06-10T01:01:00Z"),
     )
     .await
     .unwrap();

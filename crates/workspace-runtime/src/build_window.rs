@@ -5,14 +5,22 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use shared_errors::{Error, MultiplanRejection, Result};
-use shared_types::flow::FlowExecution;
-use shared_types::multiplan::{MultiplanBuildState, MultiplanBuildWindow, MultiplanPrStatus};
+use shared_types::agent_runtime::{AgentRunId, RunState};
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeState};
+use shared_types::multiplan::{
+    MultiplanBuildState, MultiplanBuildWindow, MultiplanPr, MultiplanPrStatus, MultiplanSnapshot,
+};
 
 use crate::flow_execution::FlowNodeRunner;
 use crate::multiplan;
 use crate::repository_scope::RepositoryScope;
 
 const BUILD_WINDOW_CONCURRENCY: usize = 1;
+const RETRY_PAUSES_MS: [i64; 2] = [5 * 60 * 1000, 20 * 60 * 1000];
+const STOPPED_CANCELLED: &str = "the scheduled build was cancelled and is not restarted";
+const STOPPED_EXHAUSTED: &str = "scheduled attempts failed in the window that opened";
+const STOPPED_RESTART: &str =
+    "start the build from the pull request in the programme to run it again";
 const CLOCK_SEPARATOR: char = ':';
 const CANDIDATE_START_DAYS_BACK: [i64; 2] = [0, 1];
 
@@ -32,10 +40,48 @@ impl fmt::Display for DueBuildFailure {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DueBuildStopReason {
+    Cancelled,
+    Exhausted { opened: Timestamp, cause: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueBuildStop {
+    pub multiplan_id: String,
+    pub pr_id: String,
+    pub title: String,
+    pub reason: DueBuildStopReason,
+}
+
+impl fmt::Display for DueBuildStop {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: ", self.title)?;
+        match &self.reason {
+            DueBuildStopReason::Cancelled => formatter.write_str(STOPPED_CANCELLED)?,
+            DueBuildStopReason::Exhausted { opened, cause } => {
+                let attempts = RETRY_PAUSES_MS.len() + 1;
+                write!(formatter, "{attempts} {STOPPED_EXHAUSTED} {opened}")?;
+                if let Some(cause) = cause {
+                    write!(formatter, " ({cause})")?;
+                }
+            }
+        }
+        write!(formatter, "; {STOPPED_RESTART}")
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct DueBuildReport {
     pub started: Vec<FlowExecution>,
     pub failures: Vec<DueBuildFailure>,
+    pub stopped: Vec<DueBuildStop>,
+}
+
+enum Due {
+    Start,
+    Wait,
+    Stopped(DueBuildStopReason),
 }
 
 fn invalid() -> Error {
@@ -54,9 +100,13 @@ fn local_instant(date: Date, time: Time, zone: &TimeZone) -> Result<Zoned> {
 }
 
 pub fn window_open(window: &MultiplanBuildWindow, now: Timestamp) -> Result<bool> {
+    Ok(window_opened(window, now)?.is_some())
+}
+
+fn window_opened(window: &MultiplanBuildWindow, now: Timestamp) -> Result<Option<Timestamp>> {
     store::validate_multiplan_build_window(window)?;
     if !window.enabled {
-        return Ok(false);
+        return Ok(None);
     }
     let zone = TimeZone::get(&window.zone).map_err(|_| invalid())?;
     let start = clock(&window.local_start)?;
@@ -76,10 +126,10 @@ pub fn window_open(window: &MultiplanBuildWindow, now: Timestamp) -> Result<bool
         let opens = local_instant(start_date, start, &zone)?;
         let closes = local_instant(close_date, close_time, &zone)?;
         if opens <= instant && instant < closes {
-            return Ok(true);
+            return Ok(Some(opens.timestamp()));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub fn window_open_at_ms(window: &MultiplanBuildWindow, now_ms: i64) -> Result<bool> {
@@ -92,7 +142,7 @@ pub async fn run_due_builds<F>(
     runner_for: &F,
     scope: &RepositoryScope,
     multiplan_id: &str,
-    now: Timestamp,
+    clock: &(dyn Fn() -> Timestamp + Sync),
 ) -> Result<DueBuildReport>
 where
     F: Fn(&str) -> Result<Arc<dyn FlowNodeRunner>>,
@@ -103,7 +153,7 @@ where
     let Some(window) = &snapshot.build_window else {
         return Ok(report);
     };
-    if !window_open(window, now)? {
+    if !window_open(window, clock())? {
         return Ok(report);
     }
     let mut slots = BUILD_WINDOW_CONCURRENCY;
@@ -116,10 +166,36 @@ where
         if slots == 0 || running >= BUILD_WINDOW_CONCURRENCY {
             break;
         }
-        let started = start_when_unbuilt(&store, runner_for, scope, &current, &build.pr_id).await;
+        let now = clock();
+        let opened =
+            current.build_window.as_ref().map(|window| window_opened(window, now)).transpose()?;
+        let Some(opened) = opened.flatten() else {
+            break;
+        };
+        let pr = current
+            .prs
+            .iter()
+            .find(|pr| pr.id == build.pr_id)
+            .ok_or(Error::Multiplan { reason: MultiplanRejection::PullRequestNotFound })?;
+        let started = match due(&store, &current, pr, opened, now).await {
+            Ok(Due::Start) => start_unbuilt(&store, runner_for, scope, &current, pr).await,
+            Ok(Due::Wait) => Ok(None),
+            Ok(Due::Stopped(reason)) => {
+                report.stopped.push(DueBuildStop {
+                    multiplan_id: multiplan_id.to_owned(),
+                    pr_id: pr.id.clone(),
+                    title: pr.title.clone(),
+                    reason,
+                });
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        };
         match started {
             Ok(Some(execution)) => {
-                slots -= 1;
+                if holds_slot(execution.state) {
+                    slots -= 1;
+                }
                 report.started.push(execution);
             }
             Ok(None) => {}
@@ -133,31 +209,114 @@ where
     Ok(report)
 }
 
-async fn start_when_unbuilt<F>(
+fn holds_slot(state: FlowExecutionState) -> bool {
+    match state {
+        FlowExecutionState::Running
+        | FlowExecutionState::WaitingReview
+        | FlowExecutionState::WaitingDelivery
+        | FlowExecutionState::WaitingGateRetry
+        | FlowExecutionState::Completed => true,
+        FlowExecutionState::Interrupted
+        | FlowExecutionState::Rejected
+        | FlowExecutionState::Stopped
+        | FlowExecutionState::NeedsAttention
+        | FlowExecutionState::Unavailable => false,
+    }
+}
+
+fn failed_attempt(state: FlowExecutionState) -> bool {
+    matches!(state, FlowExecutionState::Interrupted | FlowExecutionState::Unavailable)
+}
+
+async fn due(
+    store: &store::SqlStore,
+    snapshot: &MultiplanSnapshot,
+    pr: &MultiplanPr,
+    opened: Timestamp,
+    now: Timestamp,
+) -> Result<Due> {
+    let executions =
+        store.list_multiplan_flow_executions(snapshot.multiplan.id.clone(), pr.id.clone()).await?;
+    let failed: Vec<&FlowExecution> = executions
+        .iter()
+        .filter(|execution| {
+            failed_attempt(execution.state)
+                && execution
+                    .package
+                    .multiplan_approval
+                    .as_ref()
+                    .is_some_and(|gate| gate.approved_content_hash == pr.content_hash)
+        })
+        .collect();
+    let Some(latest) = failed.first() else {
+        return Ok(Due::Start);
+    };
+    if cancelled(store, latest).await? {
+        return Ok(Due::Stopped(DueBuildStopReason::Cancelled));
+    }
+    let attempts = failed
+        .iter()
+        .filter(|execution| execution.created_at_ms >= opened.as_millisecond())
+        .count();
+    let Some(last) = attempts.checked_sub(1) else {
+        return Ok(Due::Start);
+    };
+    let Some(pause) = RETRY_PAUSES_MS.get(last) else {
+        let cause = latest
+            .events
+            .iter()
+            .rev()
+            .find(|event| event.state == FlowNodeState::Failed)
+            .and_then(|event| event.outcome.clone());
+        return Ok(Due::Stopped(DueBuildStopReason::Exhausted { opened, cause }));
+    };
+    if now.as_millisecond() < latest.updated_at_ms.saturating_add(*pause) {
+        Ok(Due::Wait)
+    } else {
+        Ok(Due::Start)
+    }
+}
+
+async fn cancelled(store: &store::SqlStore, execution: &FlowExecution) -> Result<bool> {
+    let mut cancelled = false;
+    let run_ids: Vec<String> =
+        execution.nodes.iter().flat_map(FlowNodeExecution::run_ids).cloned().collect();
+    for run_id in run_ids {
+        let record = store.get_agent_run(AgentRunId::try_from(run_id)?).await?;
+        match record.run.state {
+            RunState::Cancelled => cancelled = true,
+            RunState::Failed | RunState::RecoveryBlocked => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(cancelled)
+}
+
+async fn start_unbuilt<F>(
     store: &Arc<store::SqlStore>,
     runner_for: &F,
     scope: &RepositoryScope,
-    snapshot: &shared_types::multiplan::MultiplanSnapshot,
-    pr_id: &str,
+    snapshot: &MultiplanSnapshot,
+    pr: &MultiplanPr,
 ) -> Result<Option<FlowExecution>>
 where
     F: Fn(&str) -> Result<Arc<dyn FlowNodeRunner>>,
 {
     let multiplan_id = &snapshot.multiplan.id;
-    let pr = snapshot
-        .prs
-        .iter()
-        .find(|pr| pr.id == pr_id)
-        .ok_or(Error::Multiplan { reason: MultiplanRejection::PullRequestNotFound })?;
     let built =
         || store.has_multiplan_build(multiplan_id.clone(), pr.id.clone(), pr.content_hash.clone());
     if built().await? {
         return Ok(None);
     }
+    let admitted = |path: &str| -> Result<Arc<dyn FlowNodeRunner>> {
+        let runner = runner_for(path)?;
+        runner.admit_repository(path)?;
+        Ok(runner)
+    };
     let started = multiplan::start_approved_build(
         Arc::clone(store),
         scope,
-        runner_for,
+        admitted,
         multiplan_id,
         &pr.key,
         &pr.repository_id,
@@ -185,17 +344,18 @@ pub async fn run_all_due_builds<F>(
     store: Arc<store::SqlStore>,
     runner_for: &F,
     scope: &RepositoryScope,
-    now: Timestamp,
+    clock: &(dyn Fn() -> Timestamp + Sync),
 ) -> Result<DueBuildReport>
 where
     F: Fn(&str) -> Result<Arc<dyn FlowNodeRunner>>,
 {
     let mut report = DueBuildReport::default();
     for plan in store::list_multiplans(&store)? {
-        match run_due_builds(Arc::clone(&store), runner_for, scope, &plan.id, now).await {
+        match run_due_builds(Arc::clone(&store), runner_for, scope, &plan.id, clock).await {
             Ok(mut outcome) => {
                 report.started.append(&mut outcome.started);
                 report.failures.append(&mut outcome.failures);
+                report.stopped.append(&mut outcome.stopped);
             }
             Err(error) => {
                 report.failures.push(DueBuildFailure { multiplan_id: plan.id, pr_id: None, error })

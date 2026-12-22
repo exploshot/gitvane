@@ -60,7 +60,7 @@ Build the standalone `gv` executable and its structural merge helper with the Ma
 make build-cli
 ```
 
-Run `make install-cli` to install both executables into `../ngg-tools` for development. Set `CLI_INSTALL_DIR` to select another tool directory.
+Run `make install-cli` to install both executables into `../ngg-tools` for development. Set `CLI_INSTALL_DIR` to select another tool directory. After `make gpui-macos-binary`, `make install-cli-from-app` installs the `gv` of that build without a second build.
 
 `CLI_TARGET` can select `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. GitVane targets macOS and Linux; Windows is not a supported platform.
 

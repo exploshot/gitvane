@@ -54,6 +54,7 @@ const ICON_SOURCE_DIRECTORY = 'packaging/icons'
 const LINUX_ICON_SIZES: Record<string, string> = { '32x32': '32x32.png', '128x128': '128x128.png', '256x256': '128x128@2x.png' }
 const GPUI_FEATURES = ['runtime-shaders']
 const GPUI_MACOS_OUTPUT = '/gpui-macos-output'
+const GPUI_CLI_DIRECTORY = 'cli'
 const GPUI_LINUX_TARGET = 'x86_64-unknown-linux-gnu'
 const GPUI_LINUX_OUTPUT = '/gpui-linux-output'
 const GPUI_LINUX_HOST_MISMATCH = 'gpui-linux-release-binary requires an x86_64 Linux engine host'
@@ -289,9 +290,13 @@ function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
 }
 
-function withInstalledGpuiBinaries(builds: string[], directory: string, binaries: string[], format: string, output: string): (container: Container) => Container {
+function withInstalledGpuiBinaries(build: string, directory: string, binaries: string[], format: string, output: string): (container: Container) => Container {
   const install = binaries.flatMap((name) => [`file ${directory}/${name} | grep -E '${format}'`, `install -D -m 0755 ${directory}/${name} ${output}/${name}`])
-  return (container) => container.withExec(['sh', '-ec', [...builds, ...install].join('\n')])
+  return (container) => container.withExec(['sh', '-ec', [build, ...install].join('\n')])
+}
+
+function cliSchemaFromSource(output: string): string {
+  return `sed -En '${CLI_SCHEMA_SOURCE_SED}' ${CLI_SCHEMA_SOURCE} > ${output}/${CLI_SCHEMA_FILE} && test -s ${output}/${CLI_SCHEMA_FILE}`
 }
 
 function withAccountRelayUrl(url: string): (container: Container) => Container {
@@ -1657,13 +1662,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withBuildCommit(buildCommit))
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
-      .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
-      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', CLI_MACOS_TARGET])
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--features', CLI_MACOS_CROSS_FEATURE, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
-      .withExec(['sh', '-ec', `sed -En '${CLI_SCHEMA_SOURCE_SED}' ${CLI_SCHEMA_SOURCE} > /cli-output/${CLI_SCHEMA_FILE} && test -s /cli-output/${CLI_SCHEMA_FILE}`])
+      .withExec(['sh', '-ec', cliSchemaFromSource('/cli-output')])
     return builder.directory('/cli-output')
   }
 
@@ -1733,8 +1737,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
       .with(withDevGuestPins(devGuestPins))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
@@ -1796,15 +1799,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const target = MACOS_EXPERIMENTAL_TARGET
     const architecture = MACOS_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)
-    const features = GPUI_FEATURES.join(',')
+    const features = GPUI_FEATURES.map((feature) => `${GPUI_PACKAGE}/${feature}`).join(',')
     const builder = this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), MACOS_RELEASE_VOLUME)
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withInstalledGpuiBinaries(
-        [
-          `cargo zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --target ${target} --features ${features}`,
-          `cargo zigbuild --locked --${GPUI_PROFILE} -p ${CLI_PACKAGE} --bin ${CLI_BINARY} -p git-engine --bin ${STRUCTURAL_HELPER} --target ${target} --features ${CLI_MACOS_CROSS_FEATURE}`,
-        ],
+        `cargo zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --bin ${GPUI_PACKAGE} -p ${CLI_PACKAGE} --bin ${CLI_BINARY} -p git-engine --bin ${STRUCTURAL_HELPER} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
         `target/${target}/${GPUI_PROFILE}`,
         MACOS_APP_EXECUTABLES,
         `Mach-O 64-bit ${architecture} executable`,
@@ -1819,6 +1819,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
     let packaged = this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
+      .withDirectory(GPUI_CLI_DIRECTORY, builder.withExec(['sh', '-ec', cliSchemaFromSource(GPUI_MACOS_OUTPUT)]).directory(GPUI_MACOS_OUTPUT), { include: [CLI_BINARY, STRUCTURAL_HELPER, CLI_SCHEMA_FILE] })
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
     for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
       const bundle = await (daemonTarget === DAEMON_MACOS_TARGET ? this.daemonMacosBuildBody(source, macosSdk, undefined, sourceRevision) : this.daemonBuildBody(source, daemonTarget, undefined, sourceRevision))
@@ -1843,7 +1844,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .with(withInstalledGpuiBinaries([`cargo build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`], `target/${GPUI_PROFILE}`, [GPUI_PACKAGE], `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
+      .with(withInstalledGpuiBinaries(`cargo build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, `target/${GPUI_PROFILE}`, [GPUI_PACKAGE], `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]

@@ -205,7 +205,7 @@ pub use sql::agent_history::{
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
-pub use sql::branch_review_roots::branch_review_root;
+pub use sql::branch_review_roots::{branch_review_root, reviewed_branches};
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
@@ -226,7 +226,7 @@ pub use sql::team_spaces::{
     MAX_ENTRY_SPANS, MAX_EPOCH_RECORD_BYTES, SpaceHash, SpaceKey, SpaceLogPage, SpacePendingReason,
     SpaceRejection, StoredSpace, StoredSpaceAdminWork, StoredSpaceChange, StoredSpaceDocument,
     StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceLink,
-    StoredSpaceRecord, StoredSpaceSeat, adopt_space, commit_space_page, get_space,
+    StoredSpaceRecord, StoredSpaceSeat, adopt_space, commit_space_page, get_space, get_space_link,
     link_space_repository, list_space_documents, list_space_entries, list_space_links, list_spaces,
     register_linked_document, remove_space, remove_space_entry, rewind_space_cursor,
     unlink_space_repository, update_space,

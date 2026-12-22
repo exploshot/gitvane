@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::memory_key_vault::memory_vault;
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
-use shared_types::{DiffSide, LocalReviewAuthor, QuotaClaim, ReviewAnchor, SpaceRole};
+use shared_types::{DiffSide, LocalReviewAuthor, QuotaClaim, ReviewAnchor};
 use store::{
     ForeignOwner, SpaceHash, SpaceLogPage, SpaceRejection, SqlStore, StoredSpace,
     StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState,
@@ -16,15 +16,16 @@ use team_docs::{
 };
 use tempfile::TempDir;
 use workspace_runtime::gitvane_account::RelayFuture;
+use workspace_runtime::space_admin::notices;
 use workspace_runtime::space_log::SpaceLog;
 use workspace_runtime::space_replica::{PullOutcome, SpaceReplica};
 use workspace_runtime::space_sync::{publish, pull};
 
-const SPACE: [u8; 16] = [7; 16];
-const REPOSITORY: &str = "repository-one";
-const OWNER: u8 = 1;
-const READER: u8 = 2;
-const REMOVED: u8 = 3;
+pub(crate) const SPACE: [u8; 16] = [7; 16];
+pub(crate) const REPOSITORY: &str = "repository-one";
+pub(crate) const OWNER: u8 = 1;
+pub(crate) const READER: u8 = 2;
+pub(crate) const REMOVED: u8 = 3;
 const CREATED_AT: i64 = 1_700_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,26 +35,42 @@ enum Stop {
 }
 
 #[derive(Default)]
-struct Relay {
-    entries: Vec<(u64, SpaceHash)>,
+pub(crate) struct Relay {
+    pub(crate) entries: Vec<(u64, SpaceHash)>,
     blobs: BTreeMap<SpaceHash, Vec<u8>>,
-    claims: Vec<QuotaClaim>,
+    pub(crate) claims: Vec<QuotaClaim>,
     stop: Option<Stop>,
+    pub(crate) full: bool,
+    pub(crate) answers_left: Option<usize>,
+    pub(crate) loses_answer: bool,
+    pub(crate) on_put: Option<Box<dyn FnOnce() + Send>>,
 }
 
 #[derive(Clone, Default)]
-struct MemoryLog(Arc<Mutex<Relay>>);
+pub(crate) struct MemoryLog(Arc<Mutex<Relay>>);
 
-fn cut() -> Error {
+pub(crate) fn cut() -> Error {
     Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Internal) }
 }
 
 impl MemoryLog {
-    fn with<T>(&self, work: impl FnOnce(&mut Relay) -> T) -> T {
+    pub(crate) fn with<T>(&self, work: impl FnOnce(&mut Relay) -> T) -> T {
         work(&mut self.0.lock().expect("relay"))
     }
 
-    fn add(&self, bytes: &[u8]) -> SpaceHash {
+    pub(crate) fn answer<T>(&self, work: impl FnOnce(&mut Relay) -> Result<T>) -> Result<T> {
+        self.with(|relay| {
+            let stops = relay.answers_left == Some(0);
+            relay.answers_left = relay.answers_left.and_then(|left| left.checked_sub(1));
+            if stops && !relay.loses_answer {
+                return Err(cut());
+            }
+            let answer = work(relay)?;
+            if stops { Err(cut()) } else { Ok(answer) }
+        })
+    }
+
+    pub(crate) fn add(&self, bytes: &[u8]) -> SpaceHash {
         self.with(|relay| {
             let hash = *RecordId::of(bytes).as_bytes();
             relay.blobs.insert(hash, bytes.to_vec());
@@ -63,7 +80,7 @@ impl MemoryLog {
         })
     }
 
-    fn hashes(&self) -> Vec<SpaceHash> {
+    pub(crate) fn hashes(&self) -> Vec<SpaceHash> {
         self.with(|relay| relay.entries.iter().map(|(_, hash)| *hash).collect())
     }
 
@@ -74,7 +91,7 @@ impl MemoryLog {
 
 impl SpaceLog for MemoryLog {
     fn entries_after(&mut self, _: SpaceId, after: u64) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
-        let page = self.with(|relay| {
+        let page = self.answer(|relay| {
             if relay.stop == Some(Stop::ReadAfterAppend) && !relay.claims.is_empty() {
                 relay.stop = None;
                 return Err(cut());
@@ -85,7 +102,7 @@ impl SpaceLog for MemoryLog {
     }
 
     fn get(&mut self, _: SpaceId, hash: SpaceHash) -> RelayFuture<'_, Vec<u8>> {
-        let bytes = self.with(|relay| relay.blobs.get(&hash).cloned()).ok_or_else(cut);
+        let bytes = self.answer(|relay| relay.blobs.get(&hash).cloned().ok_or_else(cut));
         Box::pin(async move { bytes })
     }
 
@@ -93,15 +110,24 @@ impl SpaceLog for MemoryLog {
         &'a mut self,
         _: SpaceId,
         bytes: &'a [u8],
-        _: QuotaClaim,
+        claim: QuotaClaim,
     ) -> RelayFuture<'a, SpaceHash> {
+        if let Some(meanwhile) = self.with(|relay| relay.on_put.take()) {
+            meanwhile();
+        }
         let hash = *RecordId::of(bytes).as_bytes();
-        self.with(|relay| relay.blobs.insert(hash, bytes.to_vec()));
-        Box::pin(async move { Ok(hash) })
+        let stored = self.answer(|relay| {
+            if relay.full && claim == QuotaClaim::Normal {
+                return Err(cut());
+            }
+            relay.blobs.insert(hash, bytes.to_vec());
+            Ok(hash)
+        });
+        Box::pin(async move { stored })
     }
 
     fn append(&mut self, _: SpaceId, hash: SpaceHash, claim: QuotaClaim) -> RelayFuture<'_, u64> {
-        let appended = self.with(|relay| {
+        let appended = self.answer(|relay| {
             if relay.stop == Some(Stop::Append) {
                 relay.stop = None;
                 return Err(cut());
@@ -115,30 +141,30 @@ impl SpaceLog for MemoryLog {
     }
 }
 
-fn space() -> SpaceId {
+pub(crate) fn space() -> SpaceId {
     SpaceId::from_bytes(SPACE)
 }
 
-fn identity(seed: u8) -> SpaceIdentity {
+pub(crate) fn identity(seed: u8) -> SpaceIdentity {
     let vault = memory_vault();
     vault.write(&[seed; 32]).expect("seed");
     let key = DeviceKey::load_existing(vault.as_ref()).expect("vault").expect("key");
     SpaceIdentity::of_device(&key).expect("identity")
 }
 
-fn document(root: char) -> DocumentIdentity {
+pub(crate) fn document(root: char) -> DocumentIdentity {
     DocumentIdentity::new(&root.to_string().repeat(40), TeamDocumentKind::Threads, "main")
         .expect("document")
 }
 
-struct Team {
-    log: MemoryLog,
-    keys: SpaceKeys,
+pub(crate) struct Team {
+    pub(crate) log: MemoryLog,
+    pub(crate) keys: SpaceKeys,
     records: Vec<Vec<u8>>,
 }
 
 impl Team {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (keys, genesis) = SpaceKeys::create(space(), &identity(OWNER), "owner").expect("space");
         let mut team = Self { log: MemoryLog::default(), keys, records: Vec::new() };
         team.log.add(&genesis);
@@ -154,14 +180,14 @@ impl Team {
         team
     }
 
-    fn change(&mut self, changes: &[SpaceChange<'_>]) {
+    pub(crate) fn change(&mut self, changes: &[SpaceChange<'_>]) {
         let record = self.keys.propose(&identity(OWNER), changes).expect("record");
         self.keys.accept(&identity(OWNER), &record).expect("accepted");
         self.log.add(&record);
         self.records.push(record);
     }
 
-    fn device(&self, seed: u8) -> Device {
+    pub(crate) fn device(&self, seed: u8) -> Device {
         let directory = tempfile::tempdir().expect("directory");
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         let row = |record: &Vec<u8>| StoredSpaceEntry {
@@ -178,7 +204,8 @@ impl Team {
         let stored = StoredSpace {
             genesis: *self.keys.genesis().as_bytes(),
             head: *self.keys.head().as_bytes(),
-            role: if seed == OWNER { SpaceRole::Admin } else { SpaceRole::Writer },
+            seen: *self.keys.head().as_bytes(),
+            role: self.keys.role_of(identity(seed).device_id()).expect("listed"),
             admin_work: None,
         };
         store::adopt_space(&store, &SPACE, &stored, &rows).expect("space");
@@ -188,9 +215,9 @@ impl Team {
     }
 }
 
-struct Device {
+pub(crate) struct Device {
     _directory: TempDir,
-    store: Arc<SqlStore>,
+    pub(crate) store: Arc<SqlStore>,
     seed: u8,
     log: MemoryLog,
 }
@@ -210,13 +237,16 @@ impl Device {
         replica
     }
 
-    fn write(&self, thread: &str) {
-        let document = document('a');
+    pub(crate) fn write(&self, thread: &str) {
+        self.write_to(&document('a'), thread);
+    }
+
+    fn write_to(&self, document: &DocumentIdentity, thread: &str) {
         let name = document.name();
         let claimed =
             store::claim_team_document(&self.store, &name, REPOSITORY, ForeignOwner::Keep);
         assert!(claimed.expect("claim"));
-        let replica = self.replica(&document);
+        let replica = self.replica(document);
         write_thread(&replica, thread);
         store::merge_team_snapshot(&self.store, &name, |_| replica.snapshot()).expect("saved");
         let stored = StoredSpaceDocument {
@@ -227,7 +257,7 @@ impl Device {
         store::register_linked_document(&self.store, REPOSITORY, &stored).expect("registered");
     }
 
-    fn threads(&self) -> Vec<String> {
+    pub(crate) fn threads(&self) -> Vec<String> {
         self.threads_of(&document('a'))
     }
 
@@ -236,16 +266,16 @@ impl Device {
         threads.into_iter().map(|thread| thread.id).collect()
     }
 
-    async fn connect(&self) -> SpaceReplica {
+    pub(crate) async fn connect(&self) -> SpaceReplica {
         let identity = Arc::new(identity(self.seed));
         SpaceReplica::open(Arc::clone(&self.store), identity, space()).await.expect("replica")
     }
 
-    async fn pull(&self) -> PullOutcome {
+    pub(crate) async fn pull(&self) -> PullOutcome {
         pull(&mut self.connect().await, &mut self.log.clone()).await.expect("pull")
     }
 
-    async fn publish(&self) -> usize {
+    pub(crate) async fn publish(&self) -> usize {
         self.try_publish().await.expect("publish")
     }
 
@@ -254,7 +284,7 @@ impl Device {
         Ok(publish(&mut replica, &mut self.log.clone()).await?.published)
     }
 
-    fn state(&self, hash: SpaceHash) -> Option<StoredSpaceEntryState> {
+    pub(crate) fn state(&self, hash: SpaceHash) -> Option<StoredSpaceEntryState> {
         store::list_space_entries(&self.store, &SPACE)
             .expect("entries")
             .into_iter()
@@ -263,7 +293,7 @@ impl Device {
     }
 }
 
-fn write_thread(replica: &TeamDocument<Threads>, thread: &str) {
+pub(crate) fn write_thread(replica: &TeamDocument<Threads>, thread: &str) {
     let anchor = ReviewAnchor {
         file_path: "src.txt".to_owned(),
         side: DiffSide::New,
@@ -374,9 +404,10 @@ async fn an_entry_of_a_removed_device_that_one_client_had_merged_reaches_the_oth
     reader.pull().await;
     let gone = identity(REMOVED).device_id();
     team.change(&[SpaceChange::RemoveDevice(gone)]);
-    let outcome = owner.pull().await;
-    let [record] = &outcome.accepted_records[..] else { panic!("one record expected") };
-    assert_eq!(record.removed_devices[0].device_id, gone.to_hex());
+    owner.pull().await;
+    let changes = notices(&mut owner.connect().await).await.expect("notices");
+    let [change] = &changes[..] else { panic!("one change expected") };
+    assert_eq!(change.removed[0].device_id, gone.to_hex());
     assert_eq!(
         owner.state(early),
         Some(StoredSpaceEntryState::Rejected(SpaceRejection::UnknownAuthor))
@@ -432,4 +463,42 @@ async fn an_entry_that_ended_the_app_twice_is_skipped() {
         reader.state(entries[1]),
         Some(StoredSpaceEntryState::Rejected(SpaceRejection::Crashed))
     );
+}
+
+#[tokio::test]
+async fn an_entry_that_another_process_merged_is_neither_crashed_nor_held() {
+    let team = Team::new();
+    let (owner, again) = (team.device(OWNER), team.device(OWNER));
+    owner.write("one");
+    owner.publish().await;
+    let entries = store::list_space_entries(&owner.store, &SPACE).expect("entries");
+    let (seq, merged) = entries.last().cloned().expect("published");
+    let crashed = StoredSpaceEntryState::Rejected(SpaceRejection::Crashed);
+    for row in [StoredSpaceEntry { state: crashed, ..merged.clone() }, merged.clone()] {
+        let page = SpaceLogPage { entries: vec![(seq, row)], ..SpaceLogPage::default() };
+        store::commit_space_page(&again.store, &SPACE, &page).expect("row");
+    }
+    assert_eq!(again.state(merged.hash), Some(StoredSpaceEntryState::Merged));
+    again.write("two");
+    assert_eq!(again.publish().await, 1);
+}
+
+#[tokio::test]
+async fn a_document_that_changes_its_repository_during_a_publish_is_not_sent() {
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    let other = DocumentIdentity::new(document('a').root(), TeamDocumentKind::Threads, "other")
+        .expect("document");
+    let names = [document('a').name(), other.name()];
+    owner.write("one");
+    owner.write_to(&other, "two");
+    let store = Arc::clone(&owner.store);
+    let claim = move || {
+        for name in &names {
+            store::claim_team_document(&store, name, "repository-two", ForeignOwner::Replace)
+                .expect("claim");
+        }
+    };
+    team.log.with(|relay| relay.on_put = Some(Box::new(claim)));
+    assert_eq!(owner.publish().await, 1);
 }

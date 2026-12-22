@@ -337,21 +337,50 @@ fn export_parts(doc: &LoroDoc, spans: &[IdSpan], parts: &mut Vec<Vec<u8>>) -> Re
         parts.push(bytes);
         return Ok(());
     }
-    let (first, second) = halves(spans).ok_or_else(|| rejected(TeamDocumentRejection::TooLarge))?;
+    let (first, second) =
+        halves(doc, spans)?.ok_or_else(|| rejected(TeamDocumentRejection::TooLarge))?;
     export_parts(doc, &first, parts)?;
     export_parts(doc, &second, parts)
 }
 
-fn halves(spans: &[IdSpan]) -> Option<(Vec<IdSpan>, Vec<IdSpan>)> {
-    if let [only] = spans {
-        let (start, end) = (only.counter.start, only.counter.end);
-        let middle = start + (end - start) / 2;
-        return (middle > start).then(|| {
-            (vec![IdSpan::new(only.peer, start, middle)], vec![IdSpan::new(only.peer, middle, end)])
-        });
+type Halves = (Vec<IdSpan>, Vec<IdSpan>);
+
+fn halves(doc: &LoroDoc, spans: &[IdSpan]) -> Result<Option<Halves>> {
+    let (mut low, mut high) = (u32::MAX, 0);
+    for span in spans {
+        low = low.min(lamport_at(doc, span.peer, span.counter.start)?);
+        high = high.max(lamport_at(doc, span.peer, span.counter.end - 1)?);
     }
-    let (first, second) = spans.split_at(spans.len() / 2);
-    (!first.is_empty()).then(|| (first.to_vec(), second.to_vec()))
+    if low >= high {
+        let (first, second) = spans.split_at(spans.len() / 2);
+        return Ok((!first.is_empty()).then(|| (first.to_vec(), second.to_vec())));
+    }
+    let middle = low + (high - low) / 2;
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    for span in spans {
+        let (mut cut, mut end) = (span.counter.start, span.counter.end);
+        while cut < end {
+            let at = cut + (end - cut) / 2;
+            if lamport_at(doc, span.peer, at)? <= middle {
+                cut = at + 1;
+            } else {
+                end = at;
+            }
+        }
+        if span.counter.start < cut {
+            first.push(IdSpan::new(span.peer, span.counter.start, cut));
+        }
+        if cut < span.counter.end {
+            second.push(IdSpan::new(span.peer, cut, span.counter.end));
+        }
+    }
+    Ok(Some((first, second)))
+}
+
+fn lamport_at(doc: &LoroDoc, peer: u64, counter: i32) -> Result<u32> {
+    doc.get_change(ID::new(peer, counter))
+        .and_then(|change| change.lamport.checked_add_signed(counter - change.id.counter))
+        .ok_or_else(|| rejected(TeamDocumentRejection::Encode))
 }
 
 pub(crate) fn verify_roots(doc: &LoroDoc, declared: &[&str], boolean_values: bool) -> Result<()> {

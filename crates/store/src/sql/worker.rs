@@ -81,6 +81,7 @@ use crate::sql::stack_records::{
 };
 use crate::sql::store;
 use crate::sql::subjects::STORE_SUBJECT;
+use crate::sql::team_spaces::SpaceKey;
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, StoredProviderKind,
@@ -227,7 +228,7 @@ impl RecoveryWatcher {
     }
 }
 
-pub struct ProviderRepositoryGuard {
+pub struct FileGuard {
     #[cfg(unix)]
     _lock: std::os::fd::OwnedFd,
 }
@@ -397,41 +398,27 @@ fn acquire_flow_execution_decision_lock(
 
 const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
 const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
-const PROVIDER_REPOSITORY_LOCK_SUFFIX: &str = ".lock";
+const SPACE_LOCK_OPERATION: &str = "space_lock";
+const SPACE_LOCK_PREFIX: &str = "-space-";
+const FILE_LOCK_SUFFIX: &str = ".lock";
 #[cfg(not(unix))]
-const PROVIDER_REPOSITORY_LOCK_UNSUPPORTED: &str =
-    "cross-process provider repository locking requires unix";
+const FILE_LOCK_UNSUPPORTED: &str = "cross-process locking requires unix";
 
 #[cfg(unix)]
-fn acquire_provider_repository_guard(
-    path: PathBuf,
-    provider_repository_id: RecordId,
-) -> Result<ProviderRepositoryGuard> {
+fn acquire_file_guard(path: &Path, name: &str, operation: &'static str) -> Result<FileGuard> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
-    let suffix = format!(
-        "{PROVIDER_REPOSITORY_LOCK_PREFIX}{}{PROVIDER_REPOSITORY_LOCK_SUFFIX}",
-        provider_repository_id.as_str()
-    );
-    let lock_path = sidecar_path(&path, &suffix);
+    let lock_path = sidecar_path(path, &format!("{name}{FILE_LOCK_SUFFIX}"));
     crate::secure_fs::create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
-    flock(&lock, FlockOperation::LockExclusive)
-        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
-    Ok(ProviderRepositoryGuard { _lock: lock })
+        .map_err(sql_err(operation, STORE_SUBJECT))?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(sql_err(operation, STORE_SUBJECT))?;
+    Ok(FileGuard { _lock: lock })
 }
 
 #[cfg(not(unix))]
-fn acquire_provider_repository_guard(
-    _path: PathBuf,
-    _provider_repository_id: RecordId,
-) -> Result<ProviderRepositoryGuard> {
-    Err(sql_failure(
-        PROVIDER_REPOSITORY_LOCK_OPERATION,
-        STORE_SUBJECT,
-        PROVIDER_REPOSITORY_LOCK_UNSUPPORTED.to_owned(),
-    ))
+fn acquire_file_guard(_path: &Path, _name: &str, operation: &'static str) -> Result<FileGuard> {
+    Err(sql_failure(operation, STORE_SUBJECT, FILE_LOCK_UNSUPPORTED.to_owned()))
 }
 
 #[cfg(unix)]
@@ -635,15 +622,21 @@ impl SqlStore {
     pub async fn lock_provider_repository(
         &self,
         provider_repository_id: RecordId,
-    ) -> Result<ProviderRepositoryGuard> {
+    ) -> Result<FileGuard> {
+        let name = format!("{PROVIDER_REPOSITORY_LOCK_PREFIX}{}", provider_repository_id.as_str());
+        self.lock_file(name, PROVIDER_REPOSITORY_LOCK_OPERATION).await
+    }
+
+    pub async fn lock_space(&self, space: &SpaceKey) -> Result<FileGuard> {
+        let name = format!("{SPACE_LOCK_PREFIX}{:032x}", u128::from_be_bytes(*space));
+        self.lock_file(name, SPACE_LOCK_OPERATION).await
+    }
+
+    async fn lock_file(&self, name: String, operation: &'static str) -> Result<FileGuard> {
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || {
-            acquire_provider_repository_guard(path, provider_repository_id)
-        })
-        .await
-        .map_err(|error| {
-            sql_failure(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT, error.to_string())
-        })?
+        tokio::task::spawn_blocking(move || acquire_file_guard(&path, &name, operation))
+            .await
+            .map_err(|error| sql_failure(operation, STORE_SUBJECT, error.to_string()))?
     }
 }
 

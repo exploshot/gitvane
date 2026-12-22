@@ -132,14 +132,19 @@ impl ThreadDocument {
     }
 
     fn require_changed_provider_bounds(&self, incoming: &LoroDoc) -> Result<()> {
-        let live = self.doc.get_map(PROVIDER_THREADS);
+        let live = self.doc.get_deep_value();
+        let held = |key: &str| {
+            let LoroValue::Map(roots) = &live else { return None };
+            let Some(LoroValue::Map(records)) = roots.get(PROVIDER_THREADS) else { return None };
+            records.get(key)?.as_string().map(|encoded| encoded.to_string())
+        };
         let mut entries = Vec::new();
         incoming
             .get_map(PROVIDER_THREADS)
             .for_each(|key, value| entries.push((key.to_owned(), text(value))));
         for (key, encoded) in entries {
             let encoded = encoded.ok_or_else(|| rejected(TeamDocumentRejection::Decode))?;
-            if live.get(&key).and_then(text).as_ref() != Some(&encoded) {
+            if held(&key).as_ref() != Some(&encoded) {
                 Self::require_provider_bounds(&encoded)?;
             }
         }

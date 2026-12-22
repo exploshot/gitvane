@@ -228,6 +228,8 @@ mod settings_document;
 mod settings_watch;
 #[path = "../source_registry.rs"]
 mod source_registry;
+#[path = "../space_admin.rs"]
+mod space_admin;
 #[path = "../space_sync.rs"]
 mod space_sync;
 #[path = "../stack_mutation.rs"]

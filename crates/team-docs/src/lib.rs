@@ -17,9 +17,11 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
 pub use space::{
     Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, EntryHeader, MAX_ENTRY_BYTES,
-    MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId, RecordId, RecoveryKey, Seat, SpaceChange,
-    SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId, RecordChange, RecordId, RecoveryKey, Seat,
+    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin,
+    VerifiedUpdate,
 };
+pub use zeroize::Zeroizing;
 
 use crate::document::{
     export_snapshot, export_updates, merge_verified, mutation_failed, new_doc, sorted_keys,

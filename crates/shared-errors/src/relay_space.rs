@@ -98,6 +98,12 @@ pub enum RelaySpaceError {
     ReusedOperation { author: [u8; 32] },
     #[error("space is not stored on this device")]
     NotStored,
+    #[error("reviews of a repository linked to a space are not published to git")]
+    LinkedToSpace,
+    #[error("a device cannot remove itself from a space")]
+    OwnDevice,
+    #[error("space admission code belongs to another relay")]
+    WrongRelay,
     #[error("space work was interrupted and must be opened again")]
     Interrupted,
 }

@@ -1,0 +1,495 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use shared_errors::{Error, RelaySpaceError, Result};
+use shared_types::{QuotaClaim, SpaceRole, SpaceStatus};
+use store::{
+    SqlStore, StoredSpace, StoredSpaceAdminWork, StoredSpaceChange, StoredSpaceEntry,
+    StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceSeat,
+};
+use team_docs::{
+    AdmissionCode, DeviceCode, DeviceId, EntryHeader, RecordChange, RecordId, RecoveryKey, Seat,
+    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, Zeroizing,
+};
+
+use crate::blocking::run_blocking;
+use crate::gitvane_account::RelayFuture;
+use crate::local_review_quality::timestamp;
+use crate::space_log::SpaceLog;
+use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record, refuse};
+use crate::space_sync::{append_record, drain, list_log, send};
+
+const OPERATION: &str = "space_admin";
+const MAX_RECORD_ROUNDS: usize = 8;
+const RECOVERY_LABEL: &str = "recovery code";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessCut {
+    Device(DeviceId),
+    Member(HashSet<DeviceId>),
+}
+
+pub trait SpaceAccount: Send {
+    fn origin(&self) -> &str;
+    fn create_space(&mut self) -> RelayFuture<'_, SpaceId>;
+    fn create_invite(&mut self, space: SpaceId) -> RelayFuture<'_, Zeroizing<String>>;
+    fn accept_invite<'a>(&'a mut self, invite: &'a str) -> RelayFuture<'a, SpaceId>;
+    fn cut_access<'a>(&'a mut self, space: SpaceId, cut: &'a AccessCut) -> RelayFuture<'a, ()>;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Removal {
+    Device(DeviceId),
+    MemberOf(DeviceId),
+}
+
+#[derive(Debug, Default)]
+pub struct AdminOutcome {
+    pub access_refused: Option<Error>,
+    pub held: Vec<String>,
+}
+
+pub struct PastedDevice {
+    code: DeviceCode,
+    pasted_at: RecordId,
+}
+
+impl PastedDevice {
+    pub fn device(&self) -> DeviceId {
+        self.code.device()
+    }
+
+    pub fn label(&self) -> &str {
+        self.code.label()
+    }
+}
+
+pub struct SpaceOffer {
+    keys: SpaceKeys,
+    records: Vec<(u64, StoredSpaceEntry)>,
+}
+
+impl SpaceOffer {
+    pub fn signer(&self) -> DeviceId {
+        self.keys.head_signer()
+    }
+
+    pub fn status(&self) -> SpaceStatus {
+        self.keys.status()
+    }
+}
+
+pub async fn create(
+    store: Arc<SqlStore>,
+    identity: Arc<SpaceIdentity>,
+    label: &str,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+) -> Result<SpaceReplica> {
+    let space = account.create_space().await?;
+    let (keys, genesis) = SpaceKeys::create(space, &identity, label)?;
+    let work = StoredSpaceAdminWork { changes: Vec::new(), record: Some(genesis) };
+    let offer = SpaceOffer { keys, records: Vec::new() };
+    let mut replica = adopt(store, identity, offer, Some(work)).await?;
+    resume(&mut replica, account, log).await?;
+    Ok(replica)
+}
+
+pub async fn paste(replica: &mut SpaceReplica, code: &str) -> Result<PastedDevice> {
+    let code = DeviceCode::decode(code)?;
+    let pasted_at = replica.run(|open| Ok(open.keys.head())).await?;
+    Ok(PastedDevice { code, pasted_at })
+}
+
+pub async fn admit(
+    replica: &mut SpaceReplica,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+    pasted: &PastedDevice,
+    seat: Seat,
+) -> Result<AdmissionCode> {
+    let change = StoredSpaceChange::Admit {
+        device_code: pasted.code.encode()?,
+        seat: match seat {
+            Seat::Owner => StoredSpaceSeat::Owner,
+            Seat::NewMember => StoredSpaceSeat::NewMember,
+            Seat::SameMemberAs(device) => StoredSpaceSeat::SameMemberAs(*device.as_bytes()),
+        },
+        pasted_at: *pasted.pasted_at.as_bytes(),
+    };
+    commit(replica, account, log, change).await?;
+    let space = replica.space();
+    let record = replica.run(|open| Ok(open.keys.head())).await?;
+    let invite = match seat {
+        Seat::NewMember => Some(account.create_invite(space).await?),
+        Seat::Owner | Seat::SameMemberAs(_) => None,
+    };
+    AdmissionCode::new(account.origin(), space, record, invite.as_ref().map(|token| token.as_str()))
+}
+
+pub async fn remove(
+    replica: &mut SpaceReplica,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+    removal: Removal,
+) -> Result<AdminOutcome> {
+    let change = replica.run(move |open| Ok(removal_change(open, removal))).await??;
+    commit(replica, account, log, change).await
+}
+
+pub async fn set_recovery(
+    replica: &mut SpaceReplica,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+    recovery: Option<&RecoveryKey>,
+) -> Result<AdminOutcome> {
+    let code = recovery
+        .map(|key| DeviceCode::new(&SpaceIdentity::of_recovery(key)?, RECOVERY_LABEL)?.encode())
+        .transpose()?;
+    let head = replica.run(|open| Ok(*open.keys.head().as_bytes())).await?;
+    let change = StoredSpaceChange::Recovery(code.map(|code| (code, head)));
+    commit(replica, account, log, change).await
+}
+
+pub async fn join(
+    identity: &SpaceIdentity,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+    code: &AdmissionCode,
+) -> Result<SpaceOffer> {
+    if code.origin() != account.origin() {
+        return Err(refuse(RelaySpaceError::WrongRelay));
+    }
+    let space = code.space();
+    let accepted = match code.invite() {
+        Some(invite) => account.accept_invite(invite).await,
+        None => Ok(space),
+    };
+    if accepted.as_ref().is_ok_and(|accepted| *accepted != space) {
+        return Err(refuse(RelaySpaceError::WrongSpace));
+    }
+    let records = match (logged_records(space, log).await, accepted) {
+        (Err(_), Err(refused)) => return Err(refused),
+        (records, _) => records?,
+    };
+    let bytes = records.iter().filter_map(|(_, row)| accepted_record(row));
+    let keys = SpaceKeys::pinned(space, code.record(), identity, bytes)?;
+    Ok(SpaceOffer { keys, records })
+}
+
+pub async fn unlock(
+    recovery: &SpaceIdentity,
+    log: &mut dyn SpaceLog,
+    space: SpaceId,
+) -> Result<SpaceOffer> {
+    let records = logged_records(space, log).await?;
+    let bytes: Vec<&[u8]> = records.iter().filter_map(|(_, row)| accepted_record(row)).collect();
+    let keys = SpaceKeys::followed(space, recovery, &bytes)?;
+    Ok(SpaceOffer { keys, records })
+}
+
+pub async fn confirm(
+    store: Arc<SqlStore>,
+    identity: Arc<SpaceIdentity>,
+    offer: SpaceOffer,
+) -> Result<SpaceReplica> {
+    adopt(store, identity, offer, None).await
+}
+
+pub async fn recover(
+    store: Arc<SqlStore>,
+    recovery: Arc<SpaceIdentity>,
+    identity: Arc<SpaceIdentity>,
+    label: &str,
+    offer: SpaceOffer,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+) -> Result<SpaceReplica> {
+    if offer.keys.role_of(identity.device_id()).is_some() {
+        return confirm(store, identity, offer).await;
+    }
+    let change = StoredSpaceChange::Admit {
+        device_code: DeviceCode::new(&identity, label)?.encode()?,
+        seat: StoredSpaceSeat::Owner,
+        pasted_at: *offer.keys.head().as_bytes(),
+    };
+    let mut replica = confirm(Arc::clone(&store), recovery, offer).await?;
+    commit(&mut replica, account, log, change).await?;
+    replica
+        .run(|open| {
+            store::update_space(&open.store, open.space.as_bytes(), |space| {
+                space.role = SpaceRole::Admin;
+            })
+        })
+        .await?;
+    SpaceReplica::open(store, identity, replica.space()).await
+}
+
+pub async fn notices(replica: &mut SpaceReplica) -> Result<Vec<RecordChange>> {
+    replica.run(|open| Ok(open.keys.changes_since(RecordId::from_bytes(stored(open)?.seen)))).await
+}
+
+pub async fn mark_seen(replica: &mut SpaceReplica, record: RecordId) -> Result<()> {
+    replica
+        .run(move |open| {
+            if !open.keys.holds(record) {
+                return Err(refuse(RelaySpaceError::UnknownEpoch));
+            }
+            store::update_space(&open.store, open.space.as_bytes(), |space| {
+                space.seen = *record.as_bytes();
+            })
+        })
+        .await
+}
+
+pub async fn resume(
+    replica: &mut SpaceReplica,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+) -> Result<AdminOutcome> {
+    let space = replica.space();
+    let mut outcome = AdminOutcome::default();
+    let Some(cuts) = replica.run(|open| pending_cuts(open)).await? else {
+        return Ok(outcome);
+    };
+    for cut in &cuts {
+        if let Err(refused) = account.cut_access(space, cut).await {
+            outcome.access_refused = Some(refused);
+        }
+    }
+    append_pending(replica, log).await?;
+    if !cuts.is_empty() {
+        outcome.held = send(replica, log, true).await?.held;
+    }
+    replica.run(|open| finish(open)).await?;
+    Ok(outcome)
+}
+
+async fn commit(
+    replica: &mut SpaceReplica,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+    change: StoredSpaceChange,
+) -> Result<AdminOutcome> {
+    let earlier = resume(replica, account, log).await?;
+    let work = StoredSpaceAdminWork { changes: vec![change], record: None };
+    replica.run(move |open| replace_work(open, None, Some(work))).await?;
+    let mut outcome = resume(replica, account, log).await?;
+    outcome.access_refused = outcome.access_refused.or(earlier.access_refused);
+    Ok(outcome)
+}
+
+async fn append_pending(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<()> {
+    for _ in 0..MAX_RECORD_ROUNDS {
+        drain(replica, log).await?;
+        let Some(record) = replica.run(|open| Ok(next_record(open))).await?? else {
+            return Ok(());
+        };
+        append_record(replica.space(), log, &record, QuotaClaim::OwnerReserve).await?;
+    }
+    Err(refuse(RelaySpaceError::Interrupted))
+}
+
+async fn adopt(
+    store: Arc<SqlStore>,
+    identity: Arc<SpaceIdentity>,
+    offer: SpaceOffer,
+    admin_work: Option<StoredSpaceAdminWork>,
+) -> Result<SpaceReplica> {
+    let SpaceOffer { keys, mut records } = offer;
+    let role =
+        keys.role_of(identity.device_id()).ok_or_else(|| refuse(RelaySpaceError::NotAdmitted))?;
+    records.retain(|(_, row)| keys.holds(RecordId::from_bytes(row.hash)));
+    let space = keys.space();
+    let head = *keys.head().as_bytes();
+    let genesis = *keys.genesis().as_bytes();
+    let stored = StoredSpace { genesis, head, seen: head, role, admin_work };
+    let target = Arc::clone(&store);
+    run_blocking(OPERATION, move || {
+        store::adopt_space(&target, space.as_bytes(), &stored, &records)
+    })
+    .await?;
+    SpaceReplica::open(store, identity, space).await
+}
+
+async fn logged_records(
+    space: SpaceId,
+    log: &mut dyn SpaceLog,
+) -> Result<Vec<(u64, StoredSpaceEntry)>> {
+    let seen_at = timestamp()?;
+    let mut records = Vec::new();
+    for (seq, hash) in list_log(space, log).await? {
+        let record = log.get(space, hash).await?;
+        if let Ok(EntryHeader::Record { author }) = SpaceEntry::header(&record, space)
+            && record.len() <= store::MAX_EPOCH_RECORD_BYTES
+        {
+            let row = StoredSpaceEntry {
+                hash,
+                size: u64::try_from(record.len()).map_err(|_| refuse(RelaySpaceError::TooLarge))?,
+                kind: StoredSpaceEntryKind::Epoch { record },
+                document: None,
+                author: *author.as_bytes(),
+                spans: Vec::new(),
+                seen_at,
+                state: StoredSpaceEntryState::Merged,
+            };
+            records.push((seq, row));
+        }
+    }
+    Ok(records)
+}
+
+fn removal_change(open: &OpenSpace, removal: Removal) -> Result<StoredSpaceChange> {
+    let own = open.identity.device_id();
+    let (change, removes_own) = match removal {
+        Removal::Device(device) => {
+            (StoredSpaceChange::RemoveDevice(*device.as_bytes()), device == own)
+        }
+        Removal::MemberOf(device) => {
+            let member = open
+                .keys
+                .member_of(device)
+                .ok_or_else(|| refuse(RelaySpaceError::UnknownDevice))?;
+            (StoredSpaceChange::RemoveMember(member), open.keys.member_of(own) == Some(member))
+        }
+    };
+    if removes_own { Err(refuse(RelaySpaceError::OwnDevice)) } else { Ok(change) }
+}
+
+fn stored(open: &OpenSpace) -> Result<StoredSpace> {
+    store::get_space(&open.store, open.space.as_bytes())?
+        .map(|record| record.space)
+        .ok_or_else(|| refuse(RelaySpaceError::NotStored))
+}
+
+fn replace_work(
+    open: &OpenSpace,
+    held: Option<&StoredSpaceAdminWork>,
+    next: Option<StoredSpaceAdminWork>,
+) -> Result<()> {
+    let mut replaced = false;
+    store::update_space(&open.store, open.space.as_bytes(), |space| {
+        replaced = space.admin_work.as_ref() == held;
+        if replaced {
+            space.admin_work.clone_from(&next);
+        }
+    })?;
+    if replaced { Ok(()) } else { Err(refuse(RelaySpaceError::Interrupted)) }
+}
+
+fn pending_cuts(open: &OpenSpace) -> Result<Option<Vec<AccessCut>>> {
+    let cut = |change: &StoredSpaceChange| match change {
+        StoredSpaceChange::RemoveDevice(device) => {
+            Some(AccessCut::Device(DeviceId::from_bytes(*device)))
+        }
+        StoredSpaceChange::RemoveMember(member) => {
+            Some(AccessCut::Member(open.keys.devices_of(*member)))
+        }
+        StoredSpaceChange::Admit { .. } | StoredSpaceChange::Recovery(_) => None,
+    };
+    Ok(stored(open)?.admin_work.map(|work| work.changes.iter().filter_map(cut).collect()))
+}
+
+fn next_record(open: &OpenSpace) -> Result<Option<Vec<u8>>> {
+    let Some(work) = stored(open)?.admin_work else {
+        return Ok(None);
+    };
+    if let Some(record) = &work.record {
+        let id = RecordId::of(record);
+        if open.recorded(id)? {
+            return Ok(None);
+        }
+        if id == open.keys.head() || open.keys.extends_head(record)? {
+            return Ok(Some(record.clone()));
+        }
+    }
+    let record = match propose(open, &work.changes) {
+        Ok(record) => record,
+        Err(error) => {
+            if is_final(&error) {
+                replace_work(open, Some(&work), None)?;
+            }
+            return Err(error);
+        }
+    };
+    let next = StoredSpaceAdminWork { record: Some(record.clone()), ..work.clone() };
+    replace_work(open, Some(&work), Some(next))?;
+    Ok(Some(record))
+}
+
+fn is_final(error: &Error) -> bool {
+    match error {
+        Error::RelaySpace { reason } => {
+            !matches!(reason, RelaySpaceError::RandomUnavailable | RelaySpaceError::CryptoFailed)
+        }
+        _ => false,
+    }
+}
+
+fn propose(open: &OpenSpace, changes: &[StoredSpaceChange]) -> Result<Vec<u8>> {
+    let codes = changes
+        .iter()
+        .filter_map(|change| match change {
+            StoredSpaceChange::Admit { device_code, .. }
+            | StoredSpaceChange::Recovery(Some((device_code, _))) => {
+                Some(DeviceCode::decode(device_code))
+            }
+            _ => None,
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut codes = codes.iter();
+    let mut code = || codes.next().ok_or_else(|| refuse(RelaySpaceError::Malformed));
+    let changes = changes
+        .iter()
+        .map(|change| {
+            Ok(match change {
+                StoredSpaceChange::Admit { seat, pasted_at, .. } => SpaceChange::Admit {
+                    code: code()?,
+                    seat: match seat {
+                        StoredSpaceSeat::Owner => Seat::Owner,
+                        StoredSpaceSeat::NewMember => Seat::NewMember,
+                        StoredSpaceSeat::SameMemberAs(device) => {
+                            Seat::SameMemberAs(DeviceId::from_bytes(*device))
+                        }
+                    },
+                    pasted_at: RecordId::from_bytes(*pasted_at),
+                },
+                StoredSpaceChange::RemoveDevice(device) => {
+                    SpaceChange::RemoveDevice(DeviceId::from_bytes(*device))
+                }
+                StoredSpaceChange::RemoveMember(member) => SpaceChange::RemoveMember(*member),
+                StoredSpaceChange::Recovery(pasted) => SpaceChange::Recovery(match pasted {
+                    Some((_, pasted_at)) => Some((code()?, RecordId::from_bytes(*pasted_at))),
+                    None => None,
+                }),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    open.keys.propose(&open.identity, &changes)
+}
+
+fn finish(open: &OpenSpace) -> Result<()> {
+    let Some(work) = stored(open)?.admin_work else {
+        return Ok(());
+    };
+    let removed: HashSet<DeviceId> = pending_cuts(open)?
+        .into_iter()
+        .flatten()
+        .flat_map(|cut| match cut {
+            AccessCut::Device(device) => HashSet::from([device]),
+            AccessCut::Member(devices) => devices,
+        })
+        .collect();
+    for (repository, link) in store::list_space_links(&open.store)? {
+        if link.space == *open.space.as_bytes() {
+            for device in &removed {
+                store::untrust_device(&open.store, &repository, &device.to_hex())?;
+            }
+        }
+    }
+    let recorded = match &work.record {
+        Some(record) => open.recorded(RecordId::of(record))?,
+        None => false,
+    };
+    if recorded { replace_work(open, Some(&work), None) } else { Ok(()) }
+}

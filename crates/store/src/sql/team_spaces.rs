@@ -25,6 +25,7 @@ pub type SpaceHash = [u8; 32];
 pub struct StoredSpace {
     pub genesis: SpaceHash,
     pub head: SpaceHash,
+    pub seen: SpaceHash,
     pub role: SpaceRole,
     pub admin_work: Option<StoredSpaceAdminWork>,
 }
@@ -190,26 +191,40 @@ fn rows_in(snapshot: &Snapshot, space: &SpaceKey) -> Result<Vec<(u64, StoredSpac
         .collect()
 }
 
-fn progress(state: StoredSpaceEntryState) -> Option<(bool, u8)> {
+type Rank = (u8, u8);
+
+const SETTLED: Rank = (1, 0);
+
+fn rank(state: StoredSpaceEntryState) -> Option<Rank> {
     match state {
         StoredSpaceEntryState::Rejected(
             SpaceRejection::UnknownAuthor | SpaceRejection::NotAdmin,
-        ) => None,
-        StoredSpaceEntryState::Merged | StoredSpaceEntryState::Rejected(_) => Some((true, 0)),
-        StoredSpaceEntryState::Attempting(attempts) => Some((false, attempts)),
-        StoredSpaceEntryState::Pending(_) | StoredSpaceEntryState::NotLinked => None,
+        )
+        | StoredSpaceEntryState::Pending(_)
+        | StoredSpaceEntryState::NotLinked => None,
+        StoredSpaceEntryState::Attempting(attempts) => Some((0, attempts)),
+        StoredSpaceEntryState::Rejected(_) => Some(SETTLED),
+        StoredSpaceEntryState::Merged => Some((2, 0)),
     }
 }
 
-fn progress_by_hash(
-    rows: &[(u64, StoredSpaceEntry)],
-) -> BTreeMap<SpaceHash, StoredSpaceEntryState> {
-    let mut states: Vec<_> = rows
-        .iter()
-        .filter_map(|(_, row)| progress(row.state).map(|rank| (rank, row.hash, row.state)))
-        .collect();
-    states.sort_by_key(|(rank, ..)| *rank);
-    states.into_iter().map(|(_, hash, state)| (hash, state)).collect()
+fn has_content(row: &StoredSpaceEntry) -> bool {
+    !row.spans.is_empty()
+        || matches!(&row.kind, StoredSpaceEntryKind::Epoch { record } if !record.is_empty())
+}
+
+fn without_content(row: StoredSpaceEntry) -> StoredSpaceEntry {
+    let kind = match row.kind {
+        StoredSpaceEntryKind::Epoch { .. } => StoredSpaceEntryKind::Epoch { record: Vec::new() },
+        kind => kind,
+    };
+    StoredSpaceEntry { kind, spans: Vec::new(), ..row }
+}
+
+fn best_by_hash(rows: &[(u64, StoredSpaceEntry)]) -> BTreeMap<SpaceHash, &StoredSpaceEntry> {
+    let mut best: Vec<&StoredSpaceEntry> = rows.iter().map(|(_, row)| row).collect();
+    best.sort_by_key(|row| (rank(row.state), has_content(row)));
+    best.into_iter().map(|row| (row.hash, row)).collect()
 }
 
 fn require_epoch_kept(
@@ -219,7 +234,7 @@ fn require_epoch_kept(
 ) -> Result<()> {
     let lost = rows.iter().any(|(held, row)| {
         *held == seq
-            && matches!(row.kind, StoredSpaceEntryKind::Epoch { .. })
+            && matches!(&row.kind, StoredSpaceEntryKind::Epoch { record } if !record.is_empty())
             && (row.hash != entry.hash || row.kind != entry.kind)
     });
     if lost {
@@ -342,14 +357,26 @@ pub fn commit_space_page(store: &SqlStore, space: &SpaceKey, page: &SpaceLogPage
             Ok(record)
         })?;
         let rows = rows_in(snapshot, space)?;
-        let known = progress_by_hash(&rows);
+        let known = best_by_hash(&rows);
+        let mut kept: BTreeMap<SpaceHash, u64> = rows
+            .iter()
+            .filter(|(_, row)| has_content(row))
+            .map(|(seq, row)| (row.hash, *seq))
+            .collect();
         for (seq, entry) in &page.entries {
-            require_epoch_kept(&rows, *seq, entry)?;
-            let state = match known.get(&entry.hash) {
-                Some(&settled) if progress(settled) == Some((true, 0)) => settled,
-                _ => entry.state,
+            let settled = known.get(&entry.hash).copied().filter(|held| {
+                rank(held.state) >= Some(SETTLED) && rank(held.state) >= rank(entry.state)
+            });
+            let mut row = match settled {
+                Some(held) => held.clone(),
+                None => entry.clone(),
             };
-            let row = StoredSpaceEntry { state, ..entry.clone() };
+            if row.state != StoredSpaceEntryState::Merged
+                || *kept.entry(entry.hash).or_insert(*seq) != *seq
+            {
+                row = without_content(row);
+            }
+            require_epoch_kept(&rows, *seq, &row)?;
             writes.put(&TEAM_SPACE_ENTRIES, &entry_key(space, *seq), &row)?;
         }
         for document in &page.documents {
@@ -399,9 +426,8 @@ pub fn rewind_space_cursor(
             let generation = next_generation(record.generation)?;
             Ok(StoredSpaceRecord { cursor: 0, generation, ..record })
         })?;
-        let mut rows: Vec<StoredSpaceEntry> =
-            rows_in(snapshot, space)?.into_iter().map(|(_, row)| row).collect();
-        let lost = rows.iter().any(|row| {
+        let rows = rows_in(snapshot, space)?;
+        let lost = rows.iter().any(|(_, row)| {
             matches!(row.kind, StoredSpaceEntryKind::Epoch { .. })
                 && row.state == StoredSpaceEntryState::Merged
                 && !listed.contains(&row.hash)
@@ -413,13 +439,14 @@ pub fn rewind_space_cursor(
                 "accepted epoch record is missing from the log",
             ));
         }
-        rows.sort_by_key(|row| progress(row.state));
-        let held: BTreeMap<SpaceHash, StoredSpaceEntry> =
-            rows.into_iter().map(|row| (row.hash, row)).collect();
+        let held = best_by_hash(&rows);
+        let mut placed = BTreeSet::new();
         writes.delete_prefix(&TEAM_SPACE_ENTRIES, &space_key(space))?;
         for (seq, hash) in log {
             if let Some(row) = held.get(hash) {
-                writes.put(&TEAM_SPACE_ENTRIES, &entry_key(space, *seq), row)?;
+                let row = StoredSpaceEntry::clone(row);
+                let row = if placed.insert(*hash) { row } else { without_content(row) };
+                writes.put(&TEAM_SPACE_ENTRIES, &entry_key(space, *seq), &row)?;
             }
         }
         Ok((writes, ()))
@@ -495,6 +522,14 @@ pub fn link_space_repository(
         writes.put(&TEAM_SPACE_LINKS, &RecordKey::new().text(repository), link)?;
         Ok((writes, ()))
     })
+}
+
+pub fn get_space_link(store: &SqlStore, repository: &str) -> Result<Option<StoredSpaceLink>> {
+    identifier(repository)?;
+    Ok(store
+        .durable()
+        .get(&TEAM_SPACE_LINKS, &RecordKey::new().text(repository))?
+        .map(|record| record.value))
 }
 
 pub fn unlink_space_repository(store: &SqlStore, repository: &str) -> Result<bool> {

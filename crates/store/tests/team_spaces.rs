@@ -11,7 +11,13 @@ const OTHER_SPACE: SpaceKey = [8; 16];
 const DOCUMENT: &str = "branch-review.one";
 
 fn space() -> StoredSpace {
-    StoredSpace { genesis: [1; 32], head: [1; 32], role: SpaceRole::Admin, admin_work: None }
+    StoredSpace {
+        genesis: [1; 32],
+        head: [1; 32],
+        seen: [1; 32],
+        role: SpaceRole::Admin,
+        admin_work: None,
+    }
 }
 
 fn entry(hash: u8) -> StoredSpaceEntry {

@@ -1,8 +1,9 @@
 use crate::jobs::{GitOperationKind, GitScheduler};
 use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use crate::space_link::register_documents;
 use crate::team_document_access::{
-    claim_document, require_claimable_document, require_held_document,
+    claim_document, require_claimable_document, require_held_document, require_unlinked,
 };
 use crate::transport::LazyPublication;
 use git_engine::Converged;
@@ -120,7 +121,16 @@ impl TeamDocumentReplica {
                 } else {
                     require_held_document(&store, &common, &trust_scope, &name)?;
                 }
-                let snapshot = publish_signed(path, &peer_ref_name(peer), &key, &merged)?;
+                register_documents(&store, path, &trust_scope, Some(&name))?;
+                let snapshot = SignedUpdate::seal(&key, &name, &merged.document.snapshot()?)?;
+                if store::get_space_link(&store, &trust_scope)?.is_none() {
+                    git_engine::publish_team_document(
+                        path,
+                        &name,
+                        &peer_ref_name(peer),
+                        &snapshot,
+                    )?;
+                }
                 Ok(Converged { snapshot, skipped })
             },
         )
@@ -235,17 +245,6 @@ impl NamedReplica {
     }
 }
 
-fn publish_signed(
-    path: &str,
-    peer_ref: &str,
-    key: &DeviceKey,
-    replica: &NamedReplica,
-) -> Result<Vec<u8>, Error> {
-    let sealed = SignedUpdate::seal(key, &replica.name, &replica.document.snapshot()?)?;
-    git_engine::publish_team_document(path, &replica.name, peer_ref, &sealed)?;
-    Ok(sealed)
-}
-
 fn merge_local_updates(
     path: &str,
     trust_scope: &str,
@@ -340,7 +339,10 @@ pub(crate) fn synchronise(
     )?;
     fold_local_store(&store, &replica)?;
     claim_document(&store, &request.document, trust_scope, request.take_ownership)?;
-    publish_signed(path, &peer, &key, &replica)?;
+    register_documents(&store, path, trust_scope, Some(&request.document))?;
+    require_unlinked(&store, trust_scope)?;
+    let sealed = SignedUpdate::seal(&key, &request.document, &replica.document.snapshot()?)?;
+    git_engine::publish_team_document(path, &request.document, &peer, &sealed)?;
     git_engine::push_team_document(
         path,
         &request.remote_name,

@@ -1,4 +1,4 @@
-use shared_errors::{Result, TeamDocumentRejection};
+use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
 use store::{DocumentHolding, ForeignOwner, SqlStore};
 use team_docs::{TeamDocumentKind, rejected};
 
@@ -19,6 +19,13 @@ pub(crate) fn require_held_document(
     if held { Ok(()) } else { Err(rejected(TeamDocumentRejection::DocumentMismatch)) }
 }
 
+pub(crate) fn require_unlinked(store: &SqlStore, repository: &str) -> Result<()> {
+    match store::get_space_link(store, repository)? {
+        Some(_) => Err(Error::RelaySpace { reason: RelaySpaceError::LinkedToSpace }),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn require_claimable_document(
     store: &SqlStore,
     document: &str,
@@ -26,7 +33,10 @@ pub(crate) fn require_claimable_document(
     take_ownership: bool,
 ) -> Result<()> {
     if take_ownership {
-        return Ok(());
+        return match store::team_document_repository(store, document)? {
+            Some(holder) if holder != trust_scope => require_unlinked(store, &holder),
+            Some(_) | None => Ok(()),
+        };
     }
     let foreign = match store::team_document_holding(store, document, trust_scope)? {
         DocumentHolding::Held => false,

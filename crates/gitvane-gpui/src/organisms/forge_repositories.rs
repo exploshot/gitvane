@@ -9,11 +9,12 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FORGE_CONNECT_ID, FORGE_EMPTY_SELECTOR, FORGE_LIST_ID, FORGE_MORE_ID, FORGE_SEARCH_ID,
-    forge_account_id, forge_owner_id, forge_row_clone_id, forge_row_id,
+    FORGE_CONNECT_ID, FORGE_EMPTY_SELECTOR, FORGE_LIST_ID, FORGE_MORE_ID, FORGE_RETRY_ID,
+    FORGE_SEARCH_ID, forge_account_id, forge_owner_id, forge_row_clone_id, forge_row_id,
 };
-use crate::model::{ForgeAction, ForgeBrowser};
+use crate::model::{ForgeAction, ForgeBrowser, ForgeListing};
 use crate::molecules::{empty_state, filter_tabs};
+use crate::organisms::skeleton_rows;
 use crate::theme;
 
 pub type ForgeHandler = ActionHandler<ForgeAction>;
@@ -125,17 +126,39 @@ fn rows(
     ))
 }
 
-fn not_connected(on_action: &ForgeHandler) -> Div {
+fn prompt(
+    line: &'static str,
+    id: &'static str,
+    label: &'static str,
+    action: ForgeAction,
+    on_action: &ForgeHandler,
+) -> Div {
     v_flex()
         .items_center()
         .gap_2()
-        .child(empty_state(copy::FORGE_NOT_CONNECTED, None, FORGE_EMPTY_SELECTOR))
-        .child(button(
-            ButtonKind::Primary,
+        .child(empty_state(line, None, FORGE_EMPTY_SELECTOR))
+        .child(button(ButtonKind::Primary, id, label, press(action_click(on_action, action))))
+}
+
+fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
+    match browser.listing() {
+        ForgeListing::Loading => v_flex().child(skeleton_rows(theme::PR_SKELETON_ROWS)),
+        ForgeListing::Failed => prompt(
+            copy::FORGE_NOT_LOADED,
+            FORGE_RETRY_ID,
+            copy::RETRY,
+            ForgeAction::Retry,
+            on_action,
+        ),
+        ForgeListing::Loaded if browser.accounts().is_empty() => prompt(
+            copy::FORGE_NOT_CONNECTED,
             FORGE_CONNECT_ID,
             copy::FORGE_CONNECT,
-            press(action_click(on_action, ForgeAction::Connect)),
-        ))
+            ForgeAction::Connect,
+            on_action,
+        ),
+        ForgeListing::Loaded => empty_state(copy::FORGE_EMPTY, None, FORGE_EMPTY_SELECTOR),
+    }
 }
 
 pub fn forge_repositories(
@@ -145,7 +168,7 @@ pub fn forge_repositories(
     on_action: &ForgeHandler,
 ) -> Div {
     if browser.accounts().is_empty() {
-        return not_connected(on_action);
+        return without_rows(browser, on_action);
     }
     if mode == ForgeRowMode::Connected {
         return v_flex().gap_1().children(browser.accounts().iter().map(|account| {
@@ -153,8 +176,8 @@ pub fn forge_repositories(
         }));
     }
     let owners = browser.owners();
-    let body = if browser.loaded() && browser.rows().is_empty() {
-        empty_state(copy::FORGE_EMPTY, None, FORGE_EMPTY_SELECTOR)
+    let body = if browser.rows().is_empty() {
+        without_rows(browser, on_action).h(px(theme::FORGE_LIST_HEIGHT_PX))
     } else {
         rows(browser, mode, scroll, on_action)
     };

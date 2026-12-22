@@ -48,6 +48,7 @@ pub const FORGE_NEXT_ID: &str = "forge-next";
 pub const FORGE_SKIP_ID: &str = "forge-skip";
 pub const FORGE_BROWSE_ID: &str = "forge-browse";
 pub const FORGE_MORE_ID: &str = "forge-more";
+pub const FORGE_RETRY_ID: &str = "forge-retry";
 pub const FORGE_CLONE_SELECTED_ID: &str = "forge-clone-selected";
 pub const SETTINGS_WIZARD_ID: &str = "settings-wizard";
 pub const SORT_ACTIVITY_ID: &str = "sort-activity";

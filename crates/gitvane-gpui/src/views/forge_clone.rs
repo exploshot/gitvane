@@ -69,14 +69,21 @@ impl ForgeCloneView {
     }
 
     pub fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
+        self.browser.begin_accounts();
         let loading = self.runtime.provider_accounts();
         self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, loading, cx, |view, outcome, cx| {
             match outcome {
-                Ok(accounts) => {
-                    view.browser.set_accounts(accounts);
+                Ok(loaded) => {
+                    for failure in &loaded.unavailable {
+                        view.report(copy::ACCOUNTS_LOAD_FAILED, &failure.error, cx);
+                    }
+                    view.browser.set_accounts(loaded.accounts);
                     view.query(false, cx);
                 }
-                Err(error) => view.report(copy::FORGE_CLONE_INVALID, &error, cx),
+                Err(error) => {
+                    view.browser.fail_accounts();
+                    view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
+                }
             }
         });
     }
@@ -95,14 +102,22 @@ impl ForgeCloneView {
                     move |view, outcome, cx| match outcome {
                         Ok(page) => view.browser.apply(generation, page),
                         Err(error) => {
-                            view.browser.fail(generation);
-                            view.report(copy::FORGE_CLONE_INVALID, &error, cx);
+                            view.browser.fail(generation, more);
+                            view.report(copy::FORGE_LIST_FAILED, &error, cx);
                         }
                     },
                 );
             }
             Ok(None) => {}
-            Err(error) => self.report(copy::FORGE_CLONE_INVALID, &error, cx),
+            Err(error) => self.report(copy::FORGE_LIST_FAILED, &error, cx),
+        }
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.browser.accounts().is_empty() {
+            self.refresh_accounts(cx);
+        } else {
+            self.query(false, cx);
         }
     }
 
@@ -176,6 +191,7 @@ impl ForgeCloneView {
                 self.query(false, cx);
             }
             ForgeAction::LoadMore => self.query(true, cx),
+            ForgeAction::Retry => self.retry(cx),
             ForgeAction::Toggle(index) => self.browser.toggle(index),
             ForgeAction::CloneRow(index) => self.clone_one(index, cx),
             ForgeAction::Connect => cx.emit(ForgeCloneEvent::ConnectAccount),

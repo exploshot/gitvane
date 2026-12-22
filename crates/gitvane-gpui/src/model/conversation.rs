@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderCommentKind, ProviderCommentPage};
+use shared_types::provider::{ProviderCommentKind, ProviderReviewComment};
 
 use super::comment_body::{BodySegment, body_segments};
 use super::times::local_label;
@@ -15,8 +15,10 @@ pub struct ConversationComment {
     pub segments: Arc<[BodySegment]>,
 }
 
-pub fn conversation_comments(page: ProviderCommentPage) -> Result<Vec<ConversationComment>> {
-    page.items
+pub fn conversation_comments(
+    comments: Vec<ProviderReviewComment>,
+) -> Result<Vec<ConversationComment>> {
+    comments
         .into_iter()
         .filter(|comment| {
             comment.kind == Some(ProviderCommentKind::IssueComment)

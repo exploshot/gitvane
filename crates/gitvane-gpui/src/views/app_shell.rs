@@ -1808,8 +1808,14 @@ impl AppShell {
             cx,
             |this, outcome, cx| {
                 this.first_run = match outcome {
-                    Ok(accounts) if accounts.is_empty() => FirstRun::AwaitingRecents,
-                    Ok(_) => FirstRun::Done,
+                    Ok(loaded) => {
+                        let unconnected =
+                            loaded.accounts.is_empty() && loaded.unavailable.is_empty();
+                        for failure in loaded.unavailable {
+                            this.report(copy::ACCOUNTS_LOAD_FAILED, failure.error, cx);
+                        }
+                        if unconnected { FirstRun::AwaitingRecents } else { FirstRun::Done }
+                    }
                     Err(error) => {
                         this.report(copy::ACCOUNTS_LOAD_FAILED, error, cx);
                         FirstRun::Done

@@ -1,7 +1,9 @@
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::CommitNode;
-use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
+use shared_types::provider::{
+    ProviderChangedFile, ProviderCheck, ProviderCommentKind, ProviderReviewComment,
+};
 use shared_types::pull_request_snapshot::{
     DELTA_WIRE_VERSION, SnapshotDelta, SnapshotMark, SnapshotUpsert,
 };
@@ -16,6 +18,7 @@ use store::{
     open_app_sql_store,
 };
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::pull_request_offline::stored_review_comments;
 use workspace_runtime::pull_request_snapshot::{
     CURSOR_OVERLAP_SECONDS, DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture,
     SnapshotMetadata, SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
@@ -602,4 +605,38 @@ async fn push_keeps_older_comments_readable_after_incremental_thread_refresh() {
         *source.thread_marks.lock().expect("thread marks"),
         [None, Some(SYNCED_AT - CURSOR_OVERLAP_SECONDS)]
     );
+}
+
+#[tokio::test]
+async fn stored_comments_read_oldest_first_and_an_unplaced_note_is_conversation() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+    let reply = ProviderReviewComment {
+        path: Some("src/a.rs".to_owned()),
+        created_at: "2026-12-10T00:00:01.000+00:00".to_owned(),
+        ..comment("1")
+    };
+    let bodies = vec![reply, comment("2")];
+    store
+        .commit_snapshot_delta(key, snapshot_delta(FIRST_HEAD, bodies, mark(), false), None)
+        .await
+        .expect("comments");
+    let accounts = store.list_provider_accounts().await.expect("accounts");
+    assert_eq!(accounts.len(), 1);
+    let account = accounts[0].id.as_str();
+
+    let stored = stored_review_comments(&store, account, "99001", PULL_REQUEST_NUMBER)
+        .await
+        .expect("stored comments");
+    let read: Vec<_> = stored.iter().map(|comment| (comment.id.as_str(), comment.kind)).collect();
+    assert_eq!(read, [("2", Some(ProviderCommentKind::IssueComment)), ("1", None)]);
+
+    let uncached = stored_review_comments(&store, account, "unknown", PULL_REQUEST_NUMBER)
+        .await
+        .expect("uncached repository");
+    assert!(uncached.is_empty());
 }

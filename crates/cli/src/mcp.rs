@@ -1,6 +1,5 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
-use crate::commands::agent::AgentCommand;
-use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
+use crate::commands::agent::{self, AgentCommand, ModelCommand, OWNERS_COMMAND, OwnershipPage};
 use crate::commands::agent_conflict;
 use crate::commands::branch::BranchCommand;
 use crate::commands::git::{
@@ -8,6 +7,7 @@ use crate::commands::git::{
 };
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
+use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
 use crate::{Cli, Command, GlobalArgs, Target, commands};
@@ -126,6 +126,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.thread-post-back",
     "preview.config.authorize",
     "preview.config.approve",
+    "preview.config.edit",
     "preview.compare",
     "account.provider.connect",
     "account.provider.disconnect",
@@ -187,6 +188,24 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "multiplan.suggestion",
     "multiplan.agent-questions",
     "multiplan.open-pr",
+    "multiplan.edit.title",
+    "multiplan.edit.plan",
+    "multiplan.edit.link",
+    "multiplan.edit.rename",
+    "multiplan.edit.remove",
+    "multiplan.edit.group",
+    "multiplan.edit.rename-group",
+    "multiplan.edit.remove-group",
+    "multiplan.edit.order",
+    "multiplan.edit.unorder",
+    "multiplan.edit.size",
+    "multiplan.edit.estimate",
+    "multiplan.edit.add-step",
+    "multiplan.edit.rename-step",
+    "multiplan.edit.step-done",
+    "multiplan.edit.move-step",
+    "multiplan.edit.remove-step",
+    "multiplan.edit.undo",
     "pr.merge",
     "pr.enable-auto-merge",
     "pr.disable-auto-merge",
@@ -238,7 +257,7 @@ const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
     "pr.issue.list",
     "pr.start-check",
 ];
-const LOCAL_TRACKER_TOOLS: &[&str] = &[
+const PATH_KEYED_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
     "issue.tracker.previews",
@@ -248,7 +267,7 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 18] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 20] = [
     "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
@@ -264,6 +283,8 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 18] = [
     "agent.bus.release-run",
     "agent.bus.bridge",
     "agent.tool.grant-approve",
+    "agent.tool.waiting",
+    "agent.tool.answer",
     "agent.tool.server",
     "agent.tool.scope",
     "agent.conflict.discard",
@@ -685,7 +706,9 @@ fn tool_available(
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!name.starts_with(PREVIEW_TOOL_PREFIX) || global.remote.is_none())
-        && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
+        && (!PATH_KEYED_TRACKER_TOOLS.contains(&name)
+            || global.remote.is_none()
+            || global.ssh_host.is_some())
         && (!LOCAL_WORKDIR_FILE_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
         && (!GRANTED_PROVIDER_TOOLS.contains(&name)
@@ -1934,6 +1957,16 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    admit_model_accounts(&command, global).await?;
+    if matches!(
+        &command,
+        Command::Agent { command: AgentCommand::Model { command: ModelCommand::Snapshot } }
+    ) && global.remote.is_none()
+    {
+        let root = crate::data_dir::app_data_dir()?;
+        let store = Arc::new(store::open_peer_sql_store(&root)?);
+        return agent::subscription_snapshot(store, &root).await;
+    }
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
         && global.remote.is_some()
@@ -2055,6 +2088,10 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
         argv.push(OsString::from("--grant"));
         argv.push(OsString::from(grant));
     }
+    if let Some(ssh_host) = &global.ssh_host {
+        argv.push(OsString::from("--ssh-host"));
+        argv.push(OsString::from(ssh_host));
+    }
     argv.extend(name.split(TOOL_PATH_SEPARATOR).map(OsString::from));
     argv.extend(arguments.into_iter().map(OsString::from));
     match Cli::try_parse_from(&argv) {
@@ -2164,7 +2201,10 @@ fn validation(reason: &str) -> Failure {
 }
 
 fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {
-    parsed.repo != server.repo || parsed.remote != server.remote || parsed.grant != server.grant
+    parsed.repo != server.repo
+        || parsed.remote != server.remote
+        || parsed.grant != server.grant
+        || parsed.ssh_host != server.ssh_host
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {

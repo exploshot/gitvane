@@ -7,8 +7,8 @@ use git_engine::{
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LocalCheckVerdict,
     LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestId,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
-    create_local_pull_request, merge_local_pull_request, merge_local_pull_request_on_target,
-    open_local_pull_request,
+    create_local_pull_request, merge_local_pull_request,
+    merge_local_pull_request_on_target_with_rendezvous, open_local_pull_request,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use tempfile::TempDir;
@@ -272,6 +272,7 @@ fn commit_named(
 
 #[test]
 fn desktop_merge_resolves_independent_functions_only_when_enabled() {
+    common::configure_real_structural_helper();
     let fixture = Fixture::structural();
     let before_index = fixture.repository.index().expect("index").write_tree().expect("tree");
     let expected = fs::read(
@@ -376,12 +377,13 @@ fn short_target_merges_a_non_checked_out_local_branch() -> Result<(), Box<dyn st
     assert!(worktrees.iter().all(|tree| tree.branch_name.as_deref() != Some(SHORT_BASE_BRANCH)));
     let mut request = fixture.request(LocalMergeStrategy::Merge);
     request.target_branch = SHORT_BASE_BRANCH.to_owned();
-    let oid = merged_oid(merge_local_pull_request_on_target(
+    let oid = merged_oid(merge_local_pull_request_on_target_with_rendezvous(
         fixture.path(),
         &request,
         &fixture.base.to_string(),
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(0),
         git_engine::StructuralPolicy::Disabled,
     )?);
     assert_eq!(fixture.target_oid(), oid);
@@ -436,12 +438,13 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
         .expect("merge first task"),
     );
     let stale = refused(
-        merge_local_pull_request_on_target(
+        merge_local_pull_request_on_target_with_rendezvous(
             fixture.path(),
             &second,
             &fixture.base.to_string(),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("stale target refusal"),
@@ -450,12 +453,13 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
     let red_gate =
         LocalMergeGate { checks: LocalCheckVerdict::Red { failed: vec![CHECK_NAME.to_owned()] } };
     let refused_second = refused(
-        merge_local_pull_request_on_target(
+        merge_local_pull_request_on_target_with_rendezvous(
             fixture.path(),
             &second,
             &first_merge.to_string(),
             &red_gate,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("failed second gate"),
@@ -463,23 +467,25 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
     assert!(matches!(refused_second, LocalMergeRefusal::ChecksRed { .. }));
     assert_eq!(fixture.target_oid(), first_merge);
     let second_merge = merged_oid(
-        merge_local_pull_request_on_target(
+        merge_local_pull_request_on_target_with_rendezvous(
             fixture.path(),
             &second,
             &first_merge.to_string(),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("retry second task"),
     );
     let third_merge = merged_oid(
-        merge_local_pull_request_on_target(
+        merge_local_pull_request_on_target_with_rendezvous(
             fixture.path(),
             &third,
             &second_merge.to_string(),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge third task"),

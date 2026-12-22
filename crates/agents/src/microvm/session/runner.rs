@@ -143,10 +143,6 @@ impl MicroVmBackendHandle for RunnerVmHandle {
         self.session.description().session_id.clone()
     }
 
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
         self.status.clone()
     }
@@ -220,6 +216,14 @@ pub(super) fn environment_setup_task(
     .map_err(|_| Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported })
 }
 
+fn guest_cli(cli: &str) -> Result<(&'static str, &'static str)> {
+    GUEST_CLIS
+        .iter()
+        .find(|(name, _, _)| *name == cli)
+        .map(|(_, program, layer)| (*program, *layer))
+        .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))
+}
+
 pub(super) async fn stop_after_launch_failure(session: &MicroVmSession, primary: Error) -> Error {
     match session.stop(DEFAULT_STOP_GRACE).await {
         Ok(_) => primary,
@@ -284,20 +288,9 @@ impl AgentRunner for MicroVmRunner {
                 None => limits,
             };
             context.input.validate()?;
-            let crate::RunLaunch::Guest(guest_run) = &context.launch else {
-                return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::MissingLaunchProfile));
-            };
+            let guest_run = &context.launch;
             let guest_launch = guest_run.profile.clone();
-            let (guest_program, guest_cli_layer) = match guest_launch.program.as_str() {
-                CODEX_CLI => (CODEX_PROGRAM, CODEX_CLI),
-                CLAUDE_CLI => (CLAUDE_PROGRAM, CLAUDE_CLI_LAYER),
-                _ => {
-                    return Err(refused(
-                        MicroVmStage::Preflight,
-                        MicroVmRefusal::InvalidGuestProtocol,
-                    ));
-                }
-            };
+            let (guest_program, guest_cli_layer) = guest_cli(&guest_launch.program)?;
             let guest_environment = guest_launch
                 .environment_names
                 .iter()
@@ -323,14 +316,6 @@ impl AgentRunner for MicroVmRunner {
                     MicroVmStage::Preflight,
                     MicroVmRefusal::InsufficientIsolation,
                 ));
-            }
-            if matches!(
-                context.lane_launch.as_ref(),
-                Some(LaneLaunch::ApiKey { .. } | LaneLaunch::Local { .. })
-            ) {
-                return Err(Error::AgentTooling {
-                    reason: AgentToolingRejection::ModelUnavailable,
-                });
             }
             let description = SessionDescription::new(
                 context.run_id,
@@ -364,22 +349,15 @@ impl AgentRunner for MicroVmRunner {
             }
             let mut guest_command;
             let mut deferred_profile = None;
+            let mut antigravity = None;
             if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
                 let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
                 let account = context.account_lease.as_ref().map(|lease| lease.account_id.clone());
-                let profile = loader(context.run_id, account).await?;
-                let expected_program = match profile.cli.as_str() {
-                    CODEX_CLI => CODEX_PROGRAM,
-                    CLAUDE_CLI => CLAUDE_PROGRAM,
-                    _ => {
-                        return Err(refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestProtocol,
-                        ));
-                    }
-                };
+                let mut profile = loader(context.run_id, account).await?;
+                let (expected_program, _) = guest_cli(&profile.cli)?;
+                antigravity = profile.antigravity.take();
                 if command.program != expected_program || command.program != guest_program {
                     return Err(refused(
                         MicroVmStage::Preflight,
@@ -390,11 +368,23 @@ impl AgentRunner for MicroVmRunner {
                 append_guest_launch_arguments(&mut command, &guest_launch.arguments)?;
                 append_guest_environment(&mut command, &guest_environment)?;
                 guest_command = command;
-                if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
+                if antigravity.is_some() {
+                    drop(profile);
+                } else if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
                     deferred_profile = Some(profile);
                 } else {
                     spec = spec.with_selected_cli_profile(profile);
                 }
+            } else if let Some(LaneLaunch::ApiKey { command, .. }) = context.lane_launch.as_ref() {
+                if command.program != guest_program {
+                    return Err(refused(
+                        MicroVmStage::Preflight,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+                guest_command = guest_key_command(command)?;
+                append_guest_launch_arguments(&mut guest_command, &guest_launch.arguments)?;
+                append_guest_environment(&mut guest_command, &guest_environment)?;
             } else {
                 let model = context
                     .input
@@ -407,12 +397,12 @@ impl AgentRunner for MicroVmRunner {
                     Vec::new(),
                 )?;
                 let mut command = match guest_launch.program.as_str() {
-                    CODEX_CLI => CodexDriver::new(model, None).guest_launch(&request)?,
+                    CODEX_CLI => CodexDriver::new(model).guest_launch(&request)?,
                     CLAUDE_CLI => ClaudeCodeDriver::new(model).guest_launch(&request)?,
                     _ => {
                         return Err(refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestProtocol,
+                            MicroVmStage::Mount,
+                            MicroVmRefusal::AccountDiskUnavailable,
                         ));
                     }
                 };
@@ -431,23 +421,6 @@ impl AgentRunner for MicroVmRunner {
                         bundle.bytes,
                     )?;
                 ScratchQuota::new(spec.physical_scratch_bytes)?;
-            }
-            if environment.is_none()
-                && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
-            {
-                let fetch = layer_loader.as_ref().ok_or_else(|| {
-                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
-                })?;
-                let layer = fetch(guest_cli_layer).await.map_err(|_| {
-                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
-                })?;
-                if layer.name != guest_cli_layer {
-                    return Err(refused(
-                        MicroVmStage::Artifact,
-                        MicroVmRefusal::GuestLayerUnavailable,
-                    ));
-                }
-                spec.artifacts.layers.push(layer);
             }
             let layer_path = if let Some(environment) = environment.as_ref() {
                 if let Some(prepared) = environment.prepared_key.as_ref() {
@@ -504,21 +477,18 @@ impl AgentRunner for MicroVmRunner {
                     }
                     spec.artifacts.layers.push(layer);
                 }
-                if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
-                    let required = match command.program {
-                        CODEX_PROGRAM => CODEX_CLI,
-                        CLAUDE_PROGRAM => CLAUDE_CLI_LAYER,
-                        _ => {
-                            return Err(Error::AgentRun {
-                                reason: AgentRunError::EnvironmentLayerUnavailable,
-                            });
-                        }
-                    };
-                    if !spec.artifacts.layers.iter().any(|layer| layer.name == required) {
-                        return Err(Error::AgentRun {
-                            reason: AgentRunError::EnvironmentLayerUnavailable,
-                        });
-                    }
+                if let Some(launch) = context.lane_launch.as_ref()
+                    && (launch.command().program != guest_program
+                        || antigravity.is_none()
+                            && !spec
+                                .artifacts
+                                .layers
+                                .iter()
+                                .any(|layer| layer.name == guest_cli_layer))
+                {
+                    return Err(Error::AgentRun {
+                        reason: AgentRunError::EnvironmentLayerUnavailable,
+                    });
                 }
                 environment_layer_path(&spec.artifacts.layers, &environment.toolchain_layers)?
             } else {
@@ -541,6 +511,26 @@ impl AgentRunner for MicroVmRunner {
                         &mounted,
                     )?);
                 }
+            }
+            if (environment.is_none() || antigravity.is_some())
+                && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
+            {
+                let fetch = layer_loader.as_ref().ok_or_else(|| {
+                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
+                })?;
+                let layer = fetch(guest_cli_layer).await.map_err(|error| match error {
+                    Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestImageOutdated, ..
+                    } => error,
+                    _ => refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable),
+                })?;
+                if layer.name != guest_cli_layer {
+                    return Err(refused(
+                        MicroVmStage::Artifact,
+                        MicroVmRefusal::GuestLayerUnavailable,
+                    ));
+                }
+                spec.artifacts.layers.push(layer);
             }
             if let Some(plan) = environment.as_ref() {
                 plan.ensure_setup_cache_capacity(limits.scratch_bytes)?;
@@ -588,6 +578,7 @@ impl AgentRunner for MicroVmRunner {
                 })?;
                 spec = spec.with_restored_environment(Arc::clone(&environment.cache), selected);
             }
+            spec.artifacts.antigravity = antigravity;
             let attempt = context.attempt;
             spec = spec.with_launch_fence(context.launch_fence);
             let (session, events) = MicroVmSession::start(spec, services).await?;
@@ -727,7 +718,7 @@ impl AgentRunner for MicroVmRunner {
                 .filter(|record| record.session.run_id == run_id && record.run_fence == fence.get())
                 .collect();
             if matching.is_empty() {
-                return Ok(Some(RunnerStopProof::process_identity_stopped(run_id, attempt, fence)));
+                return Ok(Some(RunnerStopProof::recovery_stopped(run_id, attempt, fence)));
             }
             let mut residue = Vec::new();
             let mut first_id = None;
@@ -805,7 +796,7 @@ impl AgentRunner for MicroVmRunner {
             }
             if residue.is_empty() {
                 Ok(identity_recorded
-                    .then(|| RunnerStopProof::process_identity_stopped(run_id, attempt, fence)))
+                    .then(|| RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
             } else {
                 let id = first_id.ok_or_else(|| Error::AgentRun {
                     reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },

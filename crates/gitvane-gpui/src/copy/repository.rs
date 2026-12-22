@@ -1,3 +1,5 @@
+use super::{DETACHED_HEAD, plural};
+
 pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
 pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
@@ -14,6 +16,21 @@ pub fn sidebar_fetch_remote(remote: &str) -> String {
     format!("Fetch {remote}")
 }
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
+
+pub fn open_preview_summary(branch: Option<&str>, dirty_files: usize) -> String {
+    let branch = match branch {
+        Some(branch) => branch,
+        None => DETACHED_HEAD,
+    };
+    let status = if dirty_files == 0 {
+        SIDEBAR_HEAD_CLEAN.to_owned()
+    } else {
+        plural(dirty_files, "changed file", "changed files")
+    };
+    format!("{branch}{DETAIL_SEPARATOR}{status}")
+}
+
+pub const OPEN_SUMMARY_SAVE_FAILED: &str = "Could not save the repository summary";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
 pub const SECTION_COUNT_LOADING: &str = "…";
@@ -161,6 +178,14 @@ pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result 
 pub const CODE_SEARCH_TOO_LONG: &str = "Search text is too long";
 pub const CODE_SEARCH_FAILED: &str = "Code history search is unavailable";
 pub const JOB_CODE_SEARCH: &str = "Searching code history";
+pub const CODE_SEARCH_FILES_SCOPE: &str = "Current files (last commit)";
+pub const CODE_SEARCH_FILES_PLACEHOLDER: &str = "Search the code of the last commit";
+pub const CODE_SEARCH_NO_LINES: &str = "No matches in the last commit";
+pub const CODE_SEARCH_INCOMPLETE: &str =
+    "The code index is not complete yet; showing what is found so far";
+pub const CODE_SEARCH_FILES_TRUNCATED: &str = "Showing the best matches only";
+pub const CODE_SEARCH_FILES_FAILED: &str = "Code search is unavailable";
+pub const JOB_FILE_SEARCH: &str = "Searching current files";
 pub const GRAPH_COLUMN_REFS: &str = "Branch / tag";
 pub const GRAPH_COLUMN_GRAPH: &str = "Graph";
 pub const GRAPH_COLUMN_MESSAGE: &str = "Commit message";

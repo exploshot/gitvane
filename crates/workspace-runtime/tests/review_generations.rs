@@ -162,7 +162,7 @@ impl Peer {
     }
 
     fn trust(&self, others: &[&Peer]) {
-        let scope = trust_scope(&self.admission).expect("scope");
+        let scope = trust_scope(&self.store, self.admission.common()).expect("scope");
         for other in others {
             let device = other.replica.key().device_id().to_hex();
             store::trust_device(&self.store, &scope, &device).expect("trusted");
@@ -324,7 +324,7 @@ async fn an_interrupted_move_loses_nothing_and_the_history_goes_only_after_the_t
     let peer = Peer::new();
     let (first, next) = (peer.first(), peer.later(1));
     peer.comment(1, "kept").await;
-    let repository = trust_scope_at(peer.path.to_str().expect("path")).expect("scope");
+    let repository = trust_scope_at(&peer.store, peer.path.to_str().expect("path")).expect("scope");
     let later = DocumentIdentity::review_generation(peer.document.root(), &first, 1, None);
     let opened = opened(&peer.document, &later.expect("generation"));
     let expected = ["silent".to_owned()].into();

@@ -2,7 +2,7 @@ use crate::GlobalArgs;
 use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -72,7 +72,6 @@ const SETTINGS_BRANCH_INTEGRATION_LABEL: &str = "branch integration";
 const SETTINGS_WORKTREES_LABEL: &str = "worktrees";
 const SETTINGS_SIGNING_LABEL: &str = "signing";
 const SETTINGS_STRUCTURAL_MERGE_LABEL: &str = "structural merge";
-const SETTINGS_OS_SANDBOX_AGENTS_LABEL: &str = "OS sandbox agents (weaker isolation)";
 const SETTINGS_ONLINE: &str = "online";
 const SETTINGS_OFFLINE: &str = "offline";
 const SETTINGS_ENABLED: &str = "enabled";
@@ -114,9 +113,7 @@ const WATCH_ERROR: &str = "error";
 const WATCH_MISSING: &str = "unavailable (missing repository)";
 const WATCH_INVALID: &str = "unavailable (invalid repository)";
 const WATCH_PERMISSION: &str = "unavailable (permission denied)";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GRANT_REQUIRED: &str = "a remote repository open needs a grant label";
-const REMOTE_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
@@ -189,22 +186,7 @@ pub enum RepoCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum RecentProfileArg {
-    Release,
-    Development,
-    E2e,
-}
-
-impl From<RecentProfileArg> for RecentRepositoryProfile {
-    fn from(profile: RecentProfileArg) -> Self {
-        match profile {
-            RecentProfileArg::Release => Self::Release,
-            RecentProfileArg::Development => Self::Development,
-            RecentProfileArg::E2e => Self::E2e,
-        }
-    }
-}
+crate::value_enum! { pub enum RecentProfileArg => RecentRepositoryProfile { Release, Development, E2e, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RecentCommand {
@@ -500,6 +482,7 @@ enum SettingsKey {
     AgentsMaxConcurrentAgents,
     AgentsCodexModel,
     AgentsClaudeCodeModel,
+    AgentsAntigravityModel,
     SandboxingIsolationBackend,
     SandboxingNetworkPolicy,
     SandboxingCpuCount,
@@ -512,6 +495,7 @@ enum SettingsKey {
     WorktreePruneStaleOnOpen,
     FeedbackLastEmail,
     ShowPointer,
+    ShareWeeklyTotals,
     TeamRelay,
     TeamRelayUrl,
     SigningFormat,
@@ -557,6 +541,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.agents.maxConcurrentAgents", SettingsKey::AgentsMaxConcurrentAgents),
     ("app.agents.codexModel", SettingsKey::AgentsCodexModel),
     ("app.agents.claudeCodeModel", SettingsKey::AgentsClaudeCodeModel),
+    ("app.agents.antigravityModel", SettingsKey::AgentsAntigravityModel),
     ("app.sandboxing.isolationBackend", SettingsKey::SandboxingIsolationBackend),
     ("app.sandboxing.networkPolicy", SettingsKey::SandboxingNetworkPolicy),
     ("app.sandboxing.cpuCount", SettingsKey::SandboxingCpuCount),
@@ -569,6 +554,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
     ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
     ("app.presence.showPointer", SettingsKey::ShowPointer),
+    ("app.presence.shareWeeklyTotals", SettingsKey::ShareWeeklyTotals),
     ("app.presence.relay", SettingsKey::TeamRelay),
     ("app.presence.relayUrl", SettingsKey::TeamRelayUrl),
     ("signing.format", SettingsKey::SigningFormat),
@@ -581,12 +567,6 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
 
 fn repository_descriptors() -> impl Iterator<Item = &'static SettingDescriptor> {
     SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == SettingScope::Repository)
-}
-
-pub fn settings_key_names() -> impl Iterator<Item = String> {
-    repository_descriptors()
-        .map(|descriptor| format!("{SETTINGS_REPOSITORY_PREFIX}{}", descriptor.id.key()))
-        .chain(SETTINGS_KEYS.iter().map(|(name, _)| (*name).to_owned()))
 }
 
 impl SettingsKey {
@@ -693,6 +673,7 @@ impl SettingsKey {
             }
             Self::AgentsCodexModel => setting_value(&settings.app.agents.codex_model),
             Self::AgentsClaudeCodeModel => setting_value(&settings.app.agents.claude_code_model),
+            Self::AgentsAntigravityModel => setting_value(&settings.app.agents.antigravity_model),
             Self::SandboxingIsolationBackend => {
                 setting_value(&settings.app.sandboxing.isolation_backend)
             }
@@ -715,6 +696,7 @@ impl SettingsKey {
             }
             Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
             Self::ShowPointer => setting_value(&settings.app.presence.show_pointer),
+            Self::ShareWeeklyTotals => setting_value(&settings.app.presence.share_weekly_totals),
             Self::TeamRelay => setting_value(&settings.app.presence.relay),
             Self::TeamRelayUrl => setting_value(&settings.app.presence.relay_url),
             Self::SigningFormat => setting_value(&settings.signing.global.format),
@@ -961,6 +943,7 @@ impl SettingsKey {
             }
             Self::AgentsCodexModel => settings.app.agents.codex_model = model()?,
             Self::AgentsClaudeCodeModel => settings.app.agents.claude_code_model = model()?,
+            Self::AgentsAntigravityModel => settings.app.agents.antigravity_model = model()?,
             Self::SandboxingIsolationBackend => {
                 settings.app.sandboxing.isolation_backend =
                     serde_json::from_value(string()).map_err(|_| invalid())?
@@ -997,6 +980,9 @@ impl SettingsKey {
                     return Err(invalid());
                 }
                 settings.app.feedback.last_email = value.to_owned()
+            }
+            Self::ShareWeeklyTotals => {
+                settings.app.presence.share_weekly_totals = value.parse().map_err(|_| invalid())?
             }
             Self::ShowPointer => {
                 settings.app.presence.show_pointer =
@@ -1091,7 +1077,7 @@ async fn open_remote(path: PathBuf, global: &GlobalArgs) -> Result<Output, Failu
         .ok_or_else(|| Error::Validation { reason: REMOTE_GRANT_REQUIRED.to_owned() })?;
     let repository_path = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REMOTE_PATH_NOT_UTF8.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
         .to_owned();
     let operation = LiveOperation::RegisterRepository {
         label: ProtocolText::try_from(label)?,
@@ -1263,7 +1249,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
 
 fn settings_text(settings: &SettingsScopes) -> String {
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.network_mode.is_online() {
             SETTINGS_ONLINE
@@ -1274,15 +1260,13 @@ fn settings_text(settings: &SettingsScopes) -> String {
         settings.app.worktrees,
         settings.signing.global,
         if settings.repository.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
-        if settings.repository.os_sandbox_agents() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
     )
 }
 
 fn repository_settings_text(settings: &RepositorySettings) -> String {
     format!(
-        "{SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
+        "{SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
         if settings.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
-        if settings.os_sandbox_agents() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
     )
 }
 

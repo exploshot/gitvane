@@ -21,13 +21,11 @@ pub fn preview_preflight(host: &PreviewHostPaths) -> Vec<PreviewUnavailable> {
     ];
     #[cfg(target_os = "linux")]
     {
-        use agents::microvm::linux::{
-            LinuxHost, RealLinuxHost, check_apparmor, check_pidfd_support,
-        };
+        use agents::microvm::linux::{RealLinuxHost, check_apparmor, check_pidfd_support};
         checks.extend([
             (PreviewUnavailable::Kvm, RealLinuxHost.check_kvm()),
             (PreviewUnavailable::UserNamespaces, RealLinuxHost.check_user_namespace()),
-            (PreviewUnavailable::AppArmor, check_apparmor(&RealLinuxHost).map(|_| ())),
+            (PreviewUnavailable::AppArmor, check_apparmor(&RealLinuxHost)),
             (PreviewUnavailable::Isolation, check_pidfd_support()),
         ]);
     }

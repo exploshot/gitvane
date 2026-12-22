@@ -1,14 +1,18 @@
 use shared_errors::Error;
-use shared_types::{JobId, JobPhase, RebaseAction};
+use shared_types::JobId;
+use shared_types::JobPhase;
+use shared_types::RebaseAction;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::repository_scope::{
-    GrantSource, RepositoryScope, RestoredGrant, repository_identity_from_directory,
-};
+use workspace_runtime::jobs::GitOperationKind;
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_scope::GrantSource;
+use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::RestoredGrant;
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const REPLAY_STEP_COUNT: usize = 2;
@@ -43,22 +47,6 @@ fn admission_refuses_an_existing_non_repository_and_an_ungranted_repository() {
     assert!(matches!(
         scope.admit(&repository),
         Err(Error::RepositoryNotInSession { path: Some(path) }) if path == repository
-    ));
-}
-
-#[test]
-fn admission_marks_repository_lost_after_authorization_unavailable() {
-    let root = tempfile::tempdir().expect("temporary root");
-    let checkout = root.path().join("checkout");
-    git2::Repository::init(&checkout).expect("checkout");
-    let scope = RepositoryScope::default();
-    enroll(&scope, &checkout);
-
-    assert!(matches!(
-        scope.admit_with_authorization_checkpoint(&checkout, || {
-            std::fs::remove_dir_all(&checkout).expect("remove authorized repository");
-        }),
-        Err(Error::RepositoryPathUnavailable { path }) if path == checkout
     ));
 }
 
@@ -327,7 +315,7 @@ fn restoration_reports_a_repository_that_can_no_longer_be_opened_as_unavailable(
     assert!(git2::Repository::open(&broken).is_err());
     let scope = RepositoryScope::default();
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &broken).unwrap(),
+        scope.restore_authorized_repository_grant(recorded.as_str(), &broken, || Ok(())).unwrap(),
         RestoredGrant::Unavailable(shared_types::RepositoryUnavailableReason::InvalidRepository)
     );
     assert_eq!(scope.list().unwrap().len(), 0);
@@ -351,16 +339,24 @@ fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance()
     let recorded = repository_identity_from_directory(&original).unwrap();
     let scope = RepositoryScope::default();
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &replacement).unwrap(),
+        scope
+            .restore_authorized_repository_grant(recorded.as_str(), &replacement, || Ok(()))
+            .unwrap(),
         RestoredGrant::IdentityMismatch
     );
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &root.path().join("missing")).unwrap(),
+        scope
+            .restore_authorized_repository_grant(
+                recorded.as_str(),
+                &root.path().join("missing"),
+                || Ok(())
+            )
+            .unwrap(),
         RestoredGrant::Unavailable(shared_types::RepositoryUnavailableReason::Missing)
     );
     assert_eq!(scope.list().unwrap().len(), 0);
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &original).unwrap(),
+        scope.restore_authorized_repository_grant(recorded.as_str(), &original, || Ok(())).unwrap(),
         RestoredGrant::Granted
     );
     assert_eq!(scope.list().unwrap().len(), 1);
@@ -385,7 +381,7 @@ fn linux_rejects_a_device_change_even_when_the_inode_matches() {
         format!("directory:{}:{}", metadata.dev() ^ DIFFERENT_DEVICE_MASK, metadata.ino());
     let scope = RepositoryScope::default();
     assert_eq!(
-        scope.restore_repository_grant(&recorded, &canonical).unwrap(),
+        scope.restore_authorized_repository_grant(&recorded, &canonical, || Ok(())).unwrap(),
         RestoredGrant::IdentityMismatch
     );
     assert!(scope.granted_repository_identities().unwrap().is_empty());
@@ -490,4 +486,50 @@ async fn queued_inode_replacement_refuses_execution() {
 #[tokio::test]
 async fn queued_same_inode_regrant_refuses_execution() {
     queued_change(Change::Regrant).await;
+}
+
+#[cfg(unix)]
+#[test]
+fn a_live_pin_prevents_deleted_directory_inode_reuse_and_fresh_grants_still_work() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    git2::Repository::init(&path).unwrap();
+    let original = repository_identity_from_directory(&path).unwrap();
+    let scope = RepositoryScope::default();
+    scope.grant_repository_identity(original.clone(), &path, GrantSource::UserDialog).unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+    assert!(matches!(
+        scope.admit(&path),
+        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+    ));
+    git2::Repository::init(&path).unwrap();
+    let replacement = repository_identity_from_directory(&path).unwrap();
+    assert_ne!(original, replacement, "the live directory descriptor prevents inode reuse");
+    assert!(!scope.list().unwrap().iter().any(|(identity, _)| identity == &replacement));
+    assert_eq!(scope.list().unwrap().len(), 1);
+    assert!(scope.remove(&original).unwrap().is_some());
+    scope.grant_repository_identity(replacement.clone(), &path, GrantSource::UserDialog).unwrap();
+    assert!(scope.admit(&path).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_identity_cannot_be_pinned_using_a_different_canonical_directory_or_file() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    git2::Repository::init(&first).unwrap();
+    git2::Repository::init(&second).unwrap();
+    let scope = RepositoryScope::default();
+    let first_identity = repository_identity_from_directory(&first).unwrap();
+    assert!(matches!(
+        scope.grant_repository_identity(first_identity.clone(), &second, GrantSource::UserDialog),
+        Err(shared_errors::Error::RepositoryNotInSession { .. })
+    ));
+    let file = root.path().join("file");
+    std::fs::write(&file, "not a directory").unwrap();
+    assert!(
+        scope.grant_repository_identity(first_identity, &file, GrantSource::UserDialog).is_err()
+    );
+    assert_eq!(scope.list().unwrap().len(), 0);
 }

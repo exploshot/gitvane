@@ -17,6 +17,39 @@ const SECOND_MIGRATION_RUN_SEED: u8 = 2;
 const ADMISSION_ORDER_SEEDS: [u8; 3] = [3, 1, 2];
 
 #[tokio::test]
+async fn retired_isolation_labels_load_after_reopen() {
+    use store::engine::{AGENT_RUNS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
+
+    for label in ["directProcess", "osSandbox"] {
+        let directory = scratch();
+        let store = open_app_sql_store(directory.path()).expect("store");
+        let initial = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+        store.insert_agent_run(initial.clone()).await.expect("insert run");
+        let path = store.database_path().to_path_buf();
+        drop(store);
+        let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("engine");
+        let key = RecordKey::new().text(&initial.run.run_id.to_hex());
+        let mut stored = engine
+            .snapshot()
+            .expect("snapshot")
+            .get(&AGENT_RUNS, &key)
+            .expect("read row")
+            .expect("stored run")
+            .value;
+        stored.required_isolation = label.to_owned();
+        stored.actual_isolation = Some(label.to_owned());
+        let mut writes = WriteSet::new();
+        writes.put(&AGENT_RUNS, &key, &stored).expect("stage old isolation");
+        engine.submit(writes).expect("submit").wait().expect("persist");
+        engine.close().expect("close engine");
+        let reopened = open_app_sql_store(directory.path()).expect("reopen");
+        let mut expected = initial;
+        expected.run.actual_isolation = Some(IsolationClass::MicroVm);
+        assert_eq!(reopened.get_agent_run(expected.run.run_id).await.expect("load run"), expected);
+    }
+}
+
+#[tokio::test]
 async fn agent_run_usage_accumulates_and_stays_in_repository() {
     let directory = scratch();
     let store = store::open_app_sql_store(directory.path()).expect("store");
@@ -146,11 +179,9 @@ impl AgentRunRepository {
         after_sequence: Option<u64>,
         limit: u32,
     ) -> shared_errors::Result<Vec<AgentRunStep>> {
-        conn.runtime.block_on(conn.store.list_agent_run_steps(
-            run_id,
-            after_sequence.unwrap_or_default(),
-            limit,
-        ))
+        conn.runtime
+            .block_on(conn.store.get_agent_run_detail(run_id, after_sequence, None, limit))
+            .map(|detail| detail.steps)
     }
 }
 
@@ -327,7 +358,7 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
             worktree_path: None,
             kind: RunKind::LocalTask,
             state: RunState::Queued,
-            required_isolation: IsolationClass::DirectProcess,
+            required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
             attempt: RunAttempt::new(0),
             revision: 0,
@@ -495,10 +526,12 @@ fn retention_policy_prunes_terminal_runs_in_bounded_batches() {
     let artifact_path = directory.path().join("agent-artifacts").join(&expired_artifact.id);
     assert!(artifact_path.is_file());
     let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
+    let clock = runtime.block_on(store.agent_run_event_clock()).expect("clock");
     let first = runtime
         .block_on(store.sweep_agent_retention(directory.path(), policy, 40, HISTORY_BATCH_LIMIT))
         .expect("retention sweep");
     assert_eq!(first.removed_runs, HISTORY_BATCH_LIMIT);
+    assert!(runtime.block_on(store.agent_run_event_clock()).expect("clock") > clock);
     assert!(!artifact_path.exists());
     let page = runtime
         .block_on(store.list_agent_runs(REPOSITORY.to_owned(), None, HISTORY_PAGE_LIMIT))

@@ -577,6 +577,8 @@ fn account(id: &str) -> AccountProfile {
         credential: AccountCredentialReference::ApiKey { handle: TEST_HANDLE.to_owned() },
         enabled: true,
         concurrency_cap: 1,
+        automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     }

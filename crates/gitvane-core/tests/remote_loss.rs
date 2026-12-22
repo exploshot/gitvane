@@ -3,12 +3,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use gitvane_core::remote_loss::{
-    DEFAULT_ROTATION, LOG_FILE_NAME, ProcessEvidence, RemoteLossEvidence, RemoteLossLog,
-    RotationPolicy, TAIL_TEXT_BYTES, classify_loss, loss_tail, rotated,
+    DEFAULT_ROTATION, LOG_FILE_NAME, RemoteLossLog, RotationPolicy, rotated,
 };
-use providers_remote::SshStderrTail;
+use providers_remote::{SshStderrTail, TAIL_TEXT_BYTES, loss_tail};
 use shared_errors::RemoteConnectError;
-use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit};
+use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};
 
 const SESSION_ID: &str = "0123456789abcdef";
 const SMALL_FILE_BYTES: u64 = 4096;
@@ -22,32 +21,14 @@ const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const MODE_BITS: u32 = 0o777;
 
-fn running(text: &str) -> ProcessEvidence {
-    ProcessEvidence {
-        exited: false,
-        exit_code: None,
-        stderr: SshStderrTail { bytes: text.as_bytes().to_vec(), truncated: false },
-    }
-}
-
-fn exited(code: Option<i32>, text: &str) -> ProcessEvidence {
-    ProcessEvidence { exited: true, exit_code: code, ..running(text) }
-}
-
-fn evidence(
-    tunnel: ProcessEvidence,
-    launcher: ProcessEvidence,
-    limit: Option<RemoteLossLimit>,
-) -> RemoteLossEvidence {
-    RemoteLossEvidence { tunnel, launcher, client_limit: limit }
-}
-
 fn cause_with_tail(bytes: usize) -> RemoteLossCause {
-    classify_loss(&evidence(
-        running(""),
-        exited(Some(DAEMON_EXIT_CODE), &"x".repeat(bytes)),
-        Some(RemoteLossLimit::PeerClosed),
-    ))
+    RemoteLossCause {
+        side: RemoteLossSide::Daemon,
+        limit: Some(RemoteLossLimit::PeerClosed),
+        exit_code: Some(DAEMON_EXIT_CODE),
+        tunnel_stderr: None,
+        launcher_stderr: loss_tail(&SshStderrTail { bytes: vec![b'x'; bytes], truncated: false }),
+    }
 }
 
 fn file_bytes(path: &Path) -> u64 {

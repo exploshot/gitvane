@@ -291,6 +291,7 @@ pub type GatewayFuture<'a> =
 pub enum GatewayEgressMethod {
     Get,
     Post,
+    Connect,
 }
 
 #[derive(Deserialize)]
@@ -375,8 +376,6 @@ pub trait GuestTransport: Send + Sync {
     ) -> Result<()>;
 }
 
-pub(super) type WorktreeRevalidator = dyn Fn(&WorktreeShare) -> Result<()> + Send + Sync;
-
 #[derive(Clone)]
 pub struct SessionServices {
     pub(super) backend: Arc<dyn SessionBackend>,
@@ -385,7 +384,6 @@ pub struct SessionServices {
     pub(super) transport: Arc<dyn GuestTransport>,
     pub(super) transport_factory: Option<Arc<dyn Fn() -> Arc<dyn GuestTransport> + Send + Sync>>,
     pub(super) clock: Arc<dyn SessionClock>,
-    pub(super) worktree_revalidator: Arc<WorktreeRevalidator>,
 }
 
 impl SessionServices {
@@ -396,15 +394,7 @@ impl SessionServices {
         transport: Arc<dyn GuestTransport>,
         clock: Arc<dyn SessionClock>,
     ) -> Self {
-        Self {
-            backend,
-            records,
-            gateway,
-            transport,
-            transport_factory: None,
-            clock,
-            worktree_revalidator: Arc::new(WorktreeShare::revalidate),
-        }
+        Self { backend, records, gateway, transport, transport_factory: None, clock }
     }
 
     pub fn with_transport_factory(
@@ -412,15 +402,6 @@ impl SessionServices {
         factory: Arc<dyn Fn() -> Arc<dyn GuestTransport> + Send + Sync>,
     ) -> Self {
         self.transport_factory = Some(factory);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_worktree_revalidator_for_test(
-        mut self,
-        revalidator: Arc<WorktreeRevalidator>,
-    ) -> Self {
-        self.worktree_revalidator = revalidator;
         self
     }
 

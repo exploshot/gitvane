@@ -33,11 +33,11 @@ pub fn link(
     if store::get_space(store, space.as_bytes())?.is_none() {
         return Err(refuse(RelaySpaceError::NotStored));
     }
-    let repository = trust_scope_at(path)?;
+    let repository = trust_scope_at(store, path)?;
     let root = git_engine::first_parent_root(path, HEAD)?;
     let mut outcome = LinkOutcome::default();
     for clone in known_repositories(store)? {
-        match shares_root(&clone, &repository, &root) {
+        match shares_root(store, &clone, &repository, &root) {
             Ok(true) => outcome.same_root.push(clone),
             Ok(false) | Err(Error::RepositoryNotFound { .. }) => {}
             Err(_) => outcome.unknown_root.push(clone),
@@ -56,7 +56,7 @@ pub fn link(
 }
 
 pub fn allow_git_publishing(store: &SqlStore, path: &str) -> Result<()> {
-    store::allow_git_publishing(store, &trust_scope_at(path)?)
+    store::allow_git_publishing(store, &trust_scope_at(store, path)?)
 }
 
 fn known_repositories(store: &SqlStore) -> Result<BTreeSet<String>> {
@@ -68,8 +68,9 @@ fn known_repositories(store: &SqlStore) -> Result<BTreeSet<String>> {
     Ok(paths)
 }
 
-fn shares_root(path: &str, repository: &str, root: &str) -> Result<bool> {
-    Ok(trust_scope_at(path)? != repository && git_engine::first_parent_root(path, HEAD)? == root)
+fn shares_root(store: &SqlStore, path: &str, repository: &str, root: &str) -> Result<bool> {
+    Ok(trust_scope_at(store, path)? != repository
+        && git_engine::first_parent_root(path, HEAD)? == root)
 }
 
 pub(crate) fn register_documents(

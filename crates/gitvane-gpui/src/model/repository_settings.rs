@@ -31,58 +31,42 @@ const JIRA_ISSUE_PATH: &str = "/browse/";
 const MIN_COMMIT_PREFIX: usize = 7;
 const MAX_COMMIT_OID: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepositorySettingsTab {
-    General,
-    Integrations,
-    Agents,
-    Rules,
-    Access,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RepositorySettingsTab {
+        General => (
+            copy::REPO_SETTINGS_TAB_GENERAL,
+            copy::REPO_SETTINGS_DESCRIPTION_GENERAL,
+            copy::REPO_SETTINGS_GROUP_OVERVIEW,
+            element_ids::REPO_SETTINGS_SLUG_GENERAL,
+        ),
+        Integrations => (
+            copy::REPO_SETTINGS_TAB_INTEGRATIONS,
+            copy::REPO_SETTINGS_DESCRIPTION_INTEGRATIONS,
+            copy::REPO_SETTINGS_GROUP_REMOTES,
+            element_ids::REPO_SETTINGS_SLUG_INTEGRATIONS,
+        ),
+        Rules => (
+            copy::REPO_SETTINGS_TAB_RULES,
+            copy::REPO_SETTINGS_DESCRIPTION_RULES,
+            copy::REPO_SETTINGS_TAB_RULES,
+            element_ids::REPO_SETTINGS_SLUG_RULES,
+        ),
+        Access => (
+            copy::REPO_SETTINGS_TAB_ACCESS,
+            copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
+            copy::REPO_SETTINGS_GROUP_GRANTS,
+            element_ids::REPO_SETTINGS_SLUG_ACCESS,
+        ),
+    }
+    label: &'static str = 0;
+    description: &'static str = 1;
+    group_title: &'static str = 2;
+    slug: &'static str = 3;
 }
 
 impl RepositorySettingsTab {
-    pub const ALL: [Self; 5] =
-        [Self::General, Self::Integrations, Self::Agents, Self::Rules, Self::Access];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::General => copy::REPO_SETTINGS_TAB_GENERAL,
-            Self::Integrations => copy::REPO_SETTINGS_TAB_INTEGRATIONS,
-            Self::Agents => copy::REPO_SETTINGS_TAB_AGENTS,
-            Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
-            Self::Access => copy::REPO_SETTINGS_TAB_ACCESS,
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::General => copy::REPO_SETTINGS_DESCRIPTION_GENERAL,
-            Self::Integrations => copy::REPO_SETTINGS_DESCRIPTION_INTEGRATIONS,
-            Self::Agents => copy::REPO_SETTINGS_DESCRIPTION_AGENTS,
-            Self::Rules => copy::REPO_SETTINGS_DESCRIPTION_RULES,
-            Self::Access => copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
-        }
-    }
-
-    pub fn group_title(self) -> &'static str {
-        match self {
-            Self::General => copy::REPO_SETTINGS_GROUP_OVERVIEW,
-            Self::Integrations => copy::REPO_SETTINGS_GROUP_REMOTES,
-            Self::Agents => copy::REPO_SETTINGS_GROUP_SANDBOX,
-            Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
-            Self::Access => copy::REPO_SETTINGS_GROUP_GRANTS,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::General => element_ids::REPO_SETTINGS_SLUG_GENERAL,
-            Self::Integrations => element_ids::REPO_SETTINGS_SLUG_INTEGRATIONS,
-            Self::Agents => element_ids::REPO_SETTINGS_SLUG_AGENTS,
-            Self::Rules => element_ids::REPO_SETTINGS_SLUG_RULES,
-            Self::Access => element_ids::REPO_SETTINGS_SLUG_ACCESS,
-        }
-    }
+    pub const ALL: [Self; 4] = [Self::General, Self::Integrations, Self::Rules, Self::Access];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +75,6 @@ pub enum RepositorySettingsAction {
     Close,
     Authorize,
     ToggleStructuralMerge,
-    ToggleOsSandbox,
     RevokeGrant(String),
     ConfirmRevoke,
     CancelRevoke,
@@ -101,19 +84,13 @@ pub enum RepositorySettingsAction {
     EditTracker(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RevokeRefusal {
-    OpenRepository,
-    Stale,
-}
-
-impl RevokeRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::OpenRepository => copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY,
-            Self::Stale => copy::REPO_SETTINGS_REVOKE_STALE,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RevokeRefusal {
+        OpenRepository => (copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY,),
+        Stale => (copy::REPO_SETTINGS_REVOKE_STALE,),
     }
+    line: &'static str = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,19 +412,9 @@ impl RepositorySettingsModel {
         action: RepositorySettingsAction,
     ) -> Option<RepositorySettingsOperation> {
         let settings = self.settings?;
-        match action {
-            RepositorySettingsAction::ToggleStructuralMerge => {
-                Some(RepositorySettingsOperation::SetStructuralMergeEnabled(
-                    !settings.structural_merge(),
-                ))
-            }
-            RepositorySettingsAction::ToggleOsSandbox => {
-                Some(RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
-                    !settings.os_sandbox_agents(),
-                ))
-            }
-            _ => None,
-        }
+        (action == RepositorySettingsAction::ToggleStructuralMerge).then(|| {
+            RepositorySettingsOperation::SetStructuralMergeEnabled(!settings.structural_merge())
+        })
     }
 
     fn grant(&self, identity: &str) -> Option<&RepositoryGrantRow> {
@@ -529,7 +496,6 @@ impl RepositorySettingsModel {
         Ok(match tab {
             RepositorySettingsTab::General => self.general(context),
             RepositorySettingsTab::Integrations => Some(self.integrations_body(context.remotes)?),
-            RepositorySettingsTab::Agents => self.agents(),
             RepositorySettingsTab::Rules => {
                 Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
             }
@@ -620,24 +586,6 @@ impl RepositorySettingsModel {
     fn unavailable_notice(&self) -> Option<RepositorySettingsBody> {
         self.unavailable
             .then_some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_ENDPOINT_UNAVAILABLE))
-    }
-
-    fn agents(&self) -> Option<RepositorySettingsBody> {
-        let Some(settings) = self.settings else {
-            return self.unavailable_notice();
-        };
-        let enabled = settings.os_sandbox_agents();
-        let state = if enabled {
-            copy::REPO_SETTINGS_AGENTS_ENABLED
-        } else {
-            copy::REPO_SETTINGS_AGENTS_DISABLED
-        };
-        Some(RepositorySettingsBody::Rows(vec![RepositorySettingsRow::toggle(
-            copy::REPO_SETTINGS_AGENTS_SANDBOX,
-            &[state, copy::REPO_SETTINGS_AGENTS_DESCRIPTION].join(copy::DETAIL_SEPARATOR),
-            enabled,
-            RepositorySettingsAction::ToggleOsSandbox,
-        )]))
     }
 
     fn access(&self) -> RepositoryAccessBody {

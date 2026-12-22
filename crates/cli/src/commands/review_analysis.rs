@@ -130,7 +130,6 @@ pub async fn run_with_context(
                     progress: Arc::new(|_| Ok(())),
                     pages: None,
                 },
-                None,
             )
             .await?;
             let text = format!(

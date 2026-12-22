@@ -42,7 +42,8 @@ fn details(dialog: &SpaceDialog, shown: &'static str, own: Option<DeviceId>) -> 
             let moved = moves_from.map(|from| muted_text(copy::space_moves_from(from)));
             let asked = (!clones.is_empty()).then(|| muted_text(copy::SPACE_CLONES_TEXT));
             let paths = clones.iter().map(|path| {
-                mono_text(escape_control(path), theme::palette().text).whitespace_normal()
+                mono_text(escape_control(&copy::home_relative(path)), theme::palette().text)
+                    .whitespace_normal()
             });
             moved.into_iter().chain(asked).chain(paths).collect()
         }

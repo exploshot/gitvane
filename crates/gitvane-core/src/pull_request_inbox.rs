@@ -539,13 +539,6 @@ async fn poll_account<S: PullRequestInboxSource>(
     Ok(AccountPoll { changed, poll_interval, changed_remote_ids, rate_limit_reset })
 }
 
-pub fn rate_limit_wait_seconds(
-    states: &[store::PullRequestInboxState],
-    now: i64,
-) -> Result<u32, Error> {
-    rate_limit_wait(latest_rate_limit_reset(states), now)
-}
-
 fn failure_rate_limit_reset(failure: &store::PullRequestSyncFailure) -> Option<i64> {
     match failure {
         store::PullRequestSyncFailure::RateLimited { reset_at } => *reset_at,
@@ -582,16 +575,6 @@ fn poll_seconds(poll_interval: Option<Duration>) -> Result<u32, Error> {
 }
 
 pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxChangeSink>(
-    store: &store::SqlStore,
-    gate: &PullRequestInboxGate,
-    accounts: &[InboxAccount<S>],
-    sink: &K,
-    clock: &dyn Clock,
-) -> Result<PrInboxPollOutcome, Error> {
-    poll_pull_request_inbox_with_selection(store, gate, accounts, sink, clock, true).await
-}
-
-async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: PrInboxChangeSink>(
     store: &store::SqlStore,
     gate: &PullRequestInboxGate,
     accounts: &[InboxAccount<S>],
@@ -870,15 +853,8 @@ pub async fn poll_pull_request_inbox_service_scoped<K: PrInboxChangeSink>(
         None => 0,
     };
     require_selected_account(scope.as_ref(), accounts.len(), reconnect_count)?;
-    poll_pull_request_inbox_with_selection(
-        store,
-        gate,
-        &accounts,
-        sink,
-        clock,
-        provider_account_id.is_none(),
-    )
-    .await
+    poll_pull_request_inbox_with(store, gate, &accounts, sink, clock, provider_account_id.is_none())
+        .await
 }
 
 pub async fn list_pull_request_inbox_service(

@@ -1,15 +1,36 @@
-use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
+use gitvane_core::model_providers::ModelKeyService;
+use providers::model_keys::ModelSecret;
+use shared_types::account_registry::{
+    OPENROUTER_DEFAULT_MODEL, OPENROUTER_SERVICE_URL, RunSpendingLimit, validate_service_url,
+};
+use team_docs::Zeroizing;
 
 use crate::copy;
 use crate::model::ManagedCommand;
 use crate::theme;
 
+const URL_SEPARATOR: char = '/';
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct KeyText(Zeroizing<String>);
+
+impl KeyText {
+    pub fn secret(&self) -> shared_errors::Result<ModelSecret> {
+        ModelSecret::new(self.0.trim().as_bytes().to_vec())
+    }
+}
+
+impl std::fmt::Debug for KeyText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(copy::MODEL_FIELD_KEY)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelFormAction {
-    Toggle,
+    OpenAdd,
     Edit(ModelField, String),
     CycleLane,
-    CycleTool,
     FewerRuns,
     MoreRuns,
     Submit,
@@ -19,51 +40,89 @@ pub enum ModelFormAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelField {
     Label,
-    Credential,
+    Url,
+    Model,
+    Key,
+    Code,
+    LimitUsd,
+    LimitTokens,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModelLane {
-    ApiKey,
-    Local,
+    #[default]
+    Claude,
+    OpenRouter,
+    Compatible,
+    OpenAi,
+}
+
+impl ModelLane {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => copy::MODEL_LANE_CLAUDE,
+            Self::OpenRouter => copy::MODEL_LANE_OPENROUTER,
+            Self::Compatible => copy::MODEL_LANE_COMPATIBLE,
+            Self::OpenAi => copy::MODEL_LANE_OPENAI,
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Claude => copy::MODEL_CLAUDE_KEY_HELP,
+            Self::OpenRouter => copy::MODEL_OPENROUTER_HELP,
+            Self::Compatible => copy::MODEL_ENDPOINT_HELP,
+            Self::OpenAi => copy::MODEL_OPENAI_KEY_HELP,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFormRefusal {
-    Incomplete(ModelField, ModelLane),
+    Incomplete(ModelField),
     InvalidEndpoint,
+    InvalidLimit(&'static str),
 }
 
 impl ModelFormRefusal {
     pub fn summary(self) -> &'static str {
         match self {
-            Self::Incomplete(..) => copy::MODEL_FORM_INCOMPLETE,
+            Self::Incomplete(_) => copy::MODEL_FORM_INCOMPLETE,
             Self::InvalidEndpoint => copy::MODEL_FORM_ENDPOINT_INVALID,
+            Self::InvalidLimit(_) => copy::MODEL_FORM_LIMIT_INVALID,
         }
     }
 
     pub fn detail(self) -> String {
         match self {
-            Self::Incomplete(field, lane) => copy::account_field_required(field.label(lane)),
+            Self::Incomplete(field) => copy::account_field_required(field.label()),
             Self::InvalidEndpoint => copy::MODEL_ENDPOINT_HELP.to_owned(),
+            Self::InvalidLimit(help) => help.to_owned(),
         }
     }
 }
 
 impl ModelField {
-    pub fn label(self, lane: ModelLane) -> &'static str {
-        match (self, lane) {
-            (Self::Label, _) => copy::MODEL_FIELD_LABEL,
-            (Self::Credential, ModelLane::ApiKey) => copy::MODEL_FIELD_KEYCHAIN,
-            (Self::Credential, ModelLane::Local) => copy::MODEL_FIELD_ENDPOINT,
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Label => copy::MODEL_FIELD_LABEL,
+            Self::Url => copy::MODEL_FIELD_ENDPOINT,
+            Self::Model => copy::MODEL_FIELD_MODEL,
+            Self::Key => copy::MODEL_FIELD_KEY,
+            Self::Code => copy::MODEL_ANTIGRAVITY_CODE,
+            Self::LimitUsd => copy::MODEL_FIELD_LIMIT_USD,
+            Self::LimitTokens => copy::MODEL_FIELD_LIMIT_TOKENS,
         }
     }
 
-    pub fn placeholder(self, lane: ModelLane) -> &'static str {
-        match (self, lane) {
-            (Self::Label, _) => copy::MODEL_FIELD_LABEL_PLACEHOLDER,
-            (Self::Credential, ModelLane::ApiKey) => copy::MODEL_FIELD_KEYCHAIN_PLACEHOLDER,
-            (Self::Credential, ModelLane::Local) => copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER,
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::Label => copy::MODEL_FIELD_LABEL_PLACEHOLDER,
+            Self::Url => copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER,
+            Self::Model => copy::MODEL_FIELD_MODEL_PLACEHOLDER,
+            Self::Key => copy::MODEL_FIELD_KEY_PLACEHOLDER,
+            Self::Code => copy::MODEL_ANTIGRAVITY_CODE,
+            Self::LimitUsd | Self::LimitTokens => copy::MODEL_FIELD_LIMIT_PLACEHOLDER,
         }
     }
 }
@@ -73,8 +132,16 @@ enum Mode {
     #[default]
     Closed,
     Add,
+    ReplaceKey {
+        account: String,
+    },
     Rename {
         account: String,
+        revision: String,
+    },
+    Limit {
+        account: String,
+        limit: RunSpendingLimit,
         revision: String,
     },
     Remove {
@@ -82,15 +149,29 @@ enum Mode {
         label: String,
         revision: String,
     },
+    Code {
+        account: String,
+    },
+}
+
+fn limit_help(limit: RunSpendingLimit) -> &'static str {
+    match limit {
+        RunSpendingLimit::UsdCents(_) => copy::MODEL_LIMIT_USD_HELP,
+        RunSpendingLimit::Tokens(_) => copy::MODEL_LIMIT_TOKENS_HELP,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelForm {
     mode: Mode,
     lane: ModelLane,
-    tool: AccountToolKind,
+    openai_keys: bool,
     label: String,
-    credential: String,
+    url: String,
+    model: String,
+    limit: String,
+    key: KeyText,
+    code: String,
     cap: usize,
 }
 
@@ -98,22 +179,22 @@ impl Default for ModelForm {
     fn default() -> Self {
         Self {
             mode: Mode::Closed,
-            lane: ModelLane::ApiKey,
-            tool: AccountToolKind::Codex,
+            lane: ModelLane::default(),
+            openai_keys: false,
             label: String::new(),
-            credential: String::new(),
+            url: String::new(),
+            model: String::new(),
+            limit: String::new(),
+            key: KeyText::default(),
+            code: String::new(),
             cap: theme::MODEL_MIN_CONCURRENCY,
         }
     }
 }
 
 impl ModelForm {
-    pub fn is_open(&self) -> bool {
-        self.mode != Mode::Closed
-    }
-
-    pub fn renaming(&self) -> bool {
-        matches!(self.mode, Mode::Rename { .. })
+    pub fn entering_code(&self) -> bool {
+        matches!(self.mode, Mode::Code { .. })
     }
 
     pub fn removing(&self) -> Option<&str> {
@@ -123,19 +204,47 @@ impl ModelForm {
         }
     }
 
-    pub fn account_scoped(&self) -> bool {
-        matches!(self.mode, Mode::Rename { .. } | Mode::Remove { .. })
+    pub fn adding(&self) -> bool {
+        self.mode == Mode::Add
     }
 
-    pub fn toggle(&mut self) {
-        *self = match self.mode {
-            Mode::Add => Self::default(),
-            _ => Self { mode: Mode::Add, ..Self::default() },
-        };
+    pub fn dialog(&self) -> Option<(&'static str, &'static str)> {
+        match self.mode {
+            Mode::Closed | Mode::Remove { .. } => None,
+            Mode::Add => Some((copy::MODEL_ADD_TITLE, copy::MODEL_ADD_SUBMIT)),
+            Mode::ReplaceKey { .. } => {
+                Some((copy::MODEL_ACTION_REPLACE_KEY, copy::MODEL_ACTION_REPLACE_KEY))
+            }
+            Mode::Rename { .. } => Some((copy::MODEL_RENAME_TITLE, copy::MODEL_RENAME_SUBMIT)),
+            Mode::Code { .. } => {
+                Some((copy::MODEL_ANTIGRAVITY_ENTER_CODE, copy::MODEL_ANTIGRAVITY_SEND_CODE))
+            }
+            Mode::Limit { .. } => Some((copy::MODEL_ACTION_LIMIT, copy::MODEL_LIMIT_SUBMIT)),
+        }
+    }
+
+    pub fn open_add(&mut self, openai_keys: bool) {
+        *self = Self { mode: Mode::Add, openai_keys, ..Self::default() };
+    }
+
+    pub fn open_replace_key(&mut self, account: String) {
+        *self = Self { mode: Mode::ReplaceKey { account }, ..Self::default() };
     }
 
     pub fn open_rename(&mut self, account: String, label: String, revision: String) {
         *self = Self { mode: Mode::Rename { account, revision }, label, ..Self::default() };
+    }
+
+    pub fn open_code(&mut self, account: String) {
+        *self = Self { mode: Mode::Code { account }, ..Self::default() };
+    }
+
+    pub fn open_limit(&mut self, account: String, limit: RunSpendingLimit, revision: String) {
+        *self = Self {
+            mode: Mode::Limit { account, limit, revision },
+            limit: limit.amount_text(),
+            ..Self::default()
+        };
     }
 
     pub fn open_remove(&mut self, account: String, label: String, revision: String) {
@@ -150,15 +259,13 @@ impl ModelForm {
         self.lane
     }
 
-    pub fn lane_label(&self) -> &'static str {
-        match self.lane {
-            ModelLane::ApiKey => copy::MODEL_LANE_API_KEY,
-            ModelLane::Local => copy::MODEL_LANE_LOCAL,
+    pub fn help(&self) -> Option<&'static str> {
+        match self.mode {
+            Mode::Add => Some(self.lane.help()),
+            Mode::ReplaceKey { .. } => Some(copy::MODEL_REPLACE_HELP),
+            Mode::Limit { limit, .. } => Some(limit_help(limit)),
+            _ => None,
         }
-    }
-
-    pub fn tool_label(&self) -> &'static str {
-        copy::tool_name(self.tool)
     }
 
     pub fn cap(&self) -> usize {
@@ -167,16 +274,15 @@ impl ModelForm {
 
     pub fn cycle_lane(&mut self) {
         self.lane = match self.lane {
-            ModelLane::ApiKey => ModelLane::Local,
-            ModelLane::Local => ModelLane::ApiKey,
+            ModelLane::Claude => ModelLane::OpenRouter,
+            ModelLane::OpenRouter => ModelLane::Compatible,
+            ModelLane::Compatible if self.openai_keys => ModelLane::OpenAi,
+            ModelLane::Compatible | ModelLane::OpenAi => ModelLane::Claude,
         };
-        self.credential.clear();
-    }
-
-    pub fn cycle_tool(&mut self) {
-        self.tool = match self.tool {
-            AccountToolKind::Codex => AccountToolKind::ClaudeCode,
-            AccountToolKind::ClaudeCode => AccountToolKind::Codex,
+        self.key = KeyText::default();
+        self.model = match self.lane {
+            ModelLane::OpenRouter => OPENROUTER_DEFAULT_MODEL.to_owned(),
+            _ => String::new(),
         };
     }
 
@@ -189,72 +295,106 @@ impl ModelForm {
     }
 
     pub fn fields(&self) -> &'static [ModelField] {
-        match self.mode {
-            Mode::Add => &[ModelField::Label, ModelField::Credential],
-            Mode::Rename { .. } => &[ModelField::Label],
-            Mode::Closed | Mode::Remove { .. } => &[],
+        match (&self.mode, self.lane) {
+            (Mode::Add, ModelLane::Claude | ModelLane::OpenAi) => {
+                &[ModelField::Label, ModelField::Key]
+            }
+            (Mode::Add, ModelLane::OpenRouter) => {
+                &[ModelField::Label, ModelField::Model, ModelField::Key]
+            }
+            (Mode::Add, ModelLane::Compatible) => {
+                &[ModelField::Label, ModelField::Url, ModelField::Model, ModelField::Key]
+            }
+            (Mode::ReplaceKey { .. }, _) => &[ModelField::Key],
+            (Mode::Rename { .. }, _) => &[ModelField::Label],
+            (Mode::Code { .. }, _) => &[ModelField::Code],
+            (Mode::Limit { limit: RunSpendingLimit::UsdCents(_), .. }, _) => {
+                &[ModelField::LimitUsd]
+            }
+            (Mode::Limit { limit: RunSpendingLimit::Tokens(_), .. }, _) => {
+                &[ModelField::LimitTokens]
+            }
+            (Mode::Closed | Mode::Remove { .. }, _) => &[],
         }
     }
 
     pub fn text(&self, field: ModelField) -> &str {
         match field {
             ModelField::Label => &self.label,
-            ModelField::Credential => &self.credential,
+            ModelField::Url => &self.url,
+            ModelField::Model => &self.model,
+            ModelField::Key => &self.key.0,
+            ModelField::Code => &self.code,
+            ModelField::LimitUsd | ModelField::LimitTokens => &self.limit,
         }
     }
 
     pub fn set_text(&mut self, field: ModelField, text: String) {
         match field {
             ModelField::Label => self.label = text,
-            ModelField::Credential => self.credential = text,
+            ModelField::Url => self.url = text,
+            ModelField::Model => self.model = text,
+            ModelField::Key => self.key = KeyText(Zeroizing::new(text)),
+            ModelField::Code => self.code = text,
+            ModelField::LimitUsd | ModelField::LimitTokens => self.limit = text,
         }
     }
 
     pub fn submit(&self) -> Result<ManagedCommand, ModelFormRefusal> {
-        if let Mode::Remove { account, revision, .. } = &self.mode {
-            return Ok(ManagedCommand::RemoveModel {
-                account: account.clone(),
-                revision: revision.clone(),
-            });
+        if let Some(missing) =
+            self.fields().iter().find(|field| self.text(**field).trim().is_empty())
+        {
+            return Err(ModelFormRefusal::Incomplete(*missing));
         }
-        let label = self.label.trim();
-        if label.is_empty() {
-            return Err(ModelFormRefusal::Incomplete(ModelField::Label, self.lane));
-        }
-        let credential = self.credential.trim();
+        let label = self.label.trim().to_owned();
         match &self.mode {
-            Mode::Closed | Mode::Remove { .. } => {
-                Err(ModelFormRefusal::Incomplete(ModelField::Label, self.lane))
-            }
-            Mode::Rename { account, revision } => Ok(ManagedCommand::RenameModel {
+            Mode::Closed => Err(ModelFormRefusal::Incomplete(ModelField::Label)),
+            Mode::Code { account } => Ok(ManagedCommand::SubmitModelCode {
                 account: account.clone(),
-                label: label.to_owned(),
+                code: self.code.trim().to_owned(),
+            }),
+            Mode::Remove { account, revision, .. } => Ok(ManagedCommand::RemoveModel {
+                account: account.clone(),
                 revision: revision.clone(),
             }),
-            Mode::Add if credential.is_empty() => {
-                Err(ModelFormRefusal::Incomplete(ModelField::Credential, self.lane))
-            }
+            Mode::Rename { account, revision } => Ok(ManagedCommand::RenameModel {
+                account: account.clone(),
+                label,
+                revision: revision.clone(),
+            }),
+            Mode::Limit { account, limit, revision } => Ok(ManagedCommand::SetModelLimit {
+                account: account.clone(),
+                limit: limit
+                    .parse_amount(&self.limit)
+                    .map_err(|_| ModelFormRefusal::InvalidLimit(limit_help(*limit)))?,
+                revision: revision.clone(),
+            }),
+            Mode::ReplaceKey { account } => Ok(ManagedCommand::ReplaceModelKey {
+                account: account.clone(),
+                key: self.key.clone(),
+            }),
             Mode::Add => Ok(ManagedCommand::AddModel {
-                tool: self.tool,
-                label: label.to_owned(),
-                credential: self.reference(credential)?,
+                service: self.service()?,
+                label,
+                key: self.key.clone(),
                 cap: self.cap,
             }),
         }
     }
 
-    fn reference(&self, credential: &str) -> Result<AccountCredentialReference, ModelFormRefusal> {
+    fn service(&self) -> Result<ModelKeyService, ModelFormRefusal> {
+        let model = self.model.trim().to_owned();
         match self.lane {
-            ModelLane::ApiKey => {
-                Ok(AccountCredentialReference::ApiKey { handle: credential.to_owned() })
+            ModelLane::Claude => Ok(ModelKeyService::Anthropic),
+            ModelLane::OpenAi => Ok(ModelKeyService::OpenAi),
+            ModelLane::OpenRouter => {
+                Ok(ModelKeyService::Compatible { url: OPENROUTER_SERVICE_URL.to_owned(), model })
             }
-            ModelLane::Local
-                if credential.len() > theme::MODEL_ENDPOINT_PREFIX.len()
-                    && credential.starts_with(theme::MODEL_ENDPOINT_PREFIX) =>
-            {
-                Ok(AccountCredentialReference::Endpoint { url: credential.to_owned() })
+            ModelLane::Compatible => {
+                let url = self.url.trim().trim_end_matches(URL_SEPARATOR).to_owned();
+                validate_service_url(&url).map_err(|_| ModelFormRefusal::InvalidEndpoint)?;
+                Ok(ModelKeyService::Compatible { url, model })
             }
-            ModelLane::Local => Err(ModelFormRefusal::InvalidEndpoint),
         }
     }
 }

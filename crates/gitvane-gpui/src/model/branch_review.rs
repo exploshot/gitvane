@@ -7,23 +7,15 @@ use crate::element_ids::{
     BRANCH_REVIEW_SLUG_PATH,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BranchReviewField {
-    Branch,
-    Path,
-    Line,
-    Body,
-}
-
-impl BranchReviewField {
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Branch => BRANCH_REVIEW_SLUG_BRANCH,
-            Self::Path => BRANCH_REVIEW_SLUG_PATH,
-            Self::Line => BRANCH_REVIEW_SLUG_LINE,
-            Self::Body => BRANCH_REVIEW_SLUG_BODY,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum BranchReviewField {
+        Branch => (BRANCH_REVIEW_SLUG_BRANCH,),
+        Path => (BRANCH_REVIEW_SLUG_PATH,),
+        Line => (BRANCH_REVIEW_SLUG_LINE,),
+        Body => (BRANCH_REVIEW_SLUG_BODY,),
     }
+    slug: &'static str = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,23 +38,15 @@ pub enum BranchReviewWrite {
     Verdict(ReviewVerdict),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BranchReviewRefusal {
-    BranchRequired,
-    BodyRequired,
-    ThreadRequired,
-    LineInvalid,
-}
-
-impl BranchReviewRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::BranchRequired => copy::BRANCH_REVIEW_BRANCH_REQUIRED,
-            Self::BodyRequired => copy::BRANCH_REVIEW_BODY_REQUIRED,
-            Self::ThreadRequired => copy::BRANCH_REVIEW_THREAD_REQUIRED,
-            Self::LineInvalid => copy::BRANCH_REVIEW_LINE_INVALID,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum BranchReviewRefusal {
+        BranchRequired => (copy::BRANCH_REVIEW_BRANCH_REQUIRED,),
+        BodyRequired => (copy::BRANCH_REVIEW_BODY_REQUIRED,),
+        ThreadRequired => (copy::BRANCH_REVIEW_THREAD_REQUIRED,),
+        LineInvalid => (copy::BRANCH_REVIEW_LINE_INVALID,),
     }
+    line: &'static str = 0;
 }
 
 #[derive(Debug, Default)]

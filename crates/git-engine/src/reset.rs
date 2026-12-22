@@ -22,7 +22,7 @@ use crate::{
     worktrees::list_worktrees,
 };
 
-pub(crate) const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
+const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 const RESET: &str = "reset_branch";
 const RESET_CONSEQUENCE: &str = "reset_hard_consequence";
 const INVALID_BRANCH: &str = "reset requires a local branch name";

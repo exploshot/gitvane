@@ -299,6 +299,8 @@ impl RepositoryView {
             | DependencyAction::ToggleTreeNode(_)
             | DependencyAction::OpenLocation(_)
             | DependencyAction::OpenUsage(_)
+            | DependencyAction::OpenAdvisory(_)
+            | DependencyAction::ShowManifests
             | DependencyAction::PlanBump
             | DependencyAction::PlanWantedBump
             | DependencyAction::ConfirmBump

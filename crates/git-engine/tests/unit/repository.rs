@@ -1,7 +1,3 @@
-#![cfg(test)]
-
-#[cfg(target_os = "macos")]
-use super::pinned_repository_config_after_pin;
 use super::{
     open_repository, open_repository_directory, open_repository_worktree, repository_directories,
     subprocess_git_directory, with_repository_binding,
@@ -75,8 +71,7 @@ const OBJECT_SWAP_REPLACEMENT: &[u8] = b"replacement content\n";
 const OBJECT_ID_DIRECTORY_HEX_LENGTH: usize = 2;
 #[cfg(unix)]
 const LOCAL_CHECK_PINNED_BLOB: &[u8] = b"pinned cache object";
-#[cfg(unix)]
-const LOCAL_CHECK_NEW_BLOB: &[u8] = b"new cache object";
+
 #[cfg(unix)]
 const LOCAL_CHECK_TEST_REF: &str = "refs/remotes/origin/HEAD";
 #[cfg(unix)]
@@ -138,47 +133,6 @@ fn pinned_input_rejects_unrelated_descriptor_as_worktree() {
     );
 }
 
-#[cfg(target_os = "macos")]
-const PINNED_REMOTE_URL: &str = "https://example.test/admitted.git";
-#[cfg(target_os = "macos")]
-const REPLACEMENT_REMOTE_URL: &str = "https://example.test/replacement.git";
-#[cfg(target_os = "macos")]
-const PINNED_REMOTE_URL_KEY: &str = "remote.origin.url";
-#[cfg(target_os = "macos")]
-const PINNED_INCLUDED_CONFIG: &str = "included.config";
-#[cfg(target_os = "macos")]
-const PINNED_INCLUDED_REMOTE_KEY: &str = "remote.included.url";
-#[cfg(target_os = "macos")]
-const PINNED_REFRESHED_REMOTE_KEY: &str = "remote.refreshed.url";
-
-#[cfg(unix)]
-#[test]
-fn local_check_cache_open_refuses_a_symlink_swap_after_pin() {
-    let root = tempfile::tempdir().expect("cache root");
-    let cache = root.path().join("cache");
-    let displaced = root.path().join("displaced");
-    let outside = root.path().join("outside");
-    git2::Repository::init_bare(&cache).expect("cache repository");
-    git2::Repository::init_bare(&outside).expect("outside repository");
-
-    let result = super::open_local_check_cache_repository_with(&cache, |path| {
-        std::fs::rename(path, &displaced).expect("displace cache repository");
-        std::os::unix::fs::symlink(&outside, path).expect("swap cache path");
-        let opened = git2::Repository::open_bare(path).expect("outside repository opens");
-        assert_eq!(
-            opened.commondir().canonicalize().expect("opened path"),
-            outside.canonicalize().expect("outside path")
-        );
-        Ok(opened)
-    });
-
-    assert!(matches!(
-        result,
-        Err(Error::Repo { operation, .. }) if operation == super::LOCAL_CHECK_CACHE_OPERATION
-    ));
-    assert!(std::fs::symlink_metadata(&cache).expect("cache path").file_type().is_symlink());
-}
-
 #[cfg(unix)]
 #[test]
 fn local_check_cache_metadata_writes_stay_pinned_after_verified_path_swap() {
@@ -210,35 +164,6 @@ fn local_check_cache_metadata_writes_stay_pinned_after_verified_path_swap() {
         Some(LOCAL_CHECK_TEST_URL)
     );
     assert!(redirected.find_remote("origin").is_err());
-}
-
-#[cfg(unix)]
-#[test]
-fn local_check_cache_object_write_refuses_fanout_swap_after_pin() {
-    let root = tempfile::tempdir().expect("cache root");
-    let cache = root.path().join("cache");
-    let repository = git2::Repository::init_bare(&cache).expect("cache repository");
-    let guarded = super::open_local_check_cache_repository(&cache).expect("guarded repository");
-    let oid = git2::Oid::hash_object_ext(
-        git2::ObjectType::Blob,
-        LOCAL_CHECK_NEW_BLOB,
-        repository.object_format(),
-    )
-    .expect("object id");
-    let hex = oid.to_string();
-    let (prefix, suffix) = hex.split_at(OBJECT_ID_DIRECTORY_HEX_LENGTH);
-    let fanout = cache.join("objects").join(prefix);
-    let displaced = cache.join("objects").join("displaced");
-
-    let result =
-        guarded.write_pinned_object_after_pin(git2::ObjectType::Blob, LOCAL_CHECK_NEW_BLOB, || {
-            std::fs::rename(&fanout, &displaced).expect("displace pinned fanout");
-            std::fs::create_dir(&fanout).expect("replacement fanout");
-        });
-
-    assert_repository_metadata_changed(result, "object fanout directory", &fanout);
-    assert!(displaced.join(suffix).is_file());
-    assert!(!fanout.join(suffix).exists());
 }
 
 #[cfg(unix)]
@@ -507,66 +432,4 @@ fn bound_subprocess_reports_unavailable_after_checkout_disappears() {
         Ok(())
     })
     .expect("bound disappearance check");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn pinned_config_keeps_admitted_git_directory_after_path_swap() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let checkout = root.path().join("checkout");
-    let original = git2::Repository::init(&checkout).expect("admitted repository");
-    original.remote("origin", PINNED_REMOTE_URL).expect("admitted remote");
-    let config_path = original.path().join("config");
-    let original_config = std::fs::read_to_string(&config_path).expect("repository config");
-    std::fs::write(
-        &config_path,
-        format!("{original_config}\n[include]\n\tpath = {PINNED_INCLUDED_CONFIG}\n"),
-    )
-    .expect("include directive");
-    std::fs::write(
-        original.path().join(PINNED_INCLUDED_CONFIG),
-        format!("[remote \"included\"]\n\turl = {PINNED_REMOTE_URL}\n"),
-    )
-    .expect("included config");
-    let admitted = repository_directories(&original).expect("admitted metadata");
-    let directory = std::fs::File::open(&checkout).expect("pinned checkout");
-    let parked_gitdir = root.path().join("admitted.git");
-
-    let observed = with_repository_binding(&checkout, &admitted, || {
-        pinned_repository_config_after_pin(
-            &directory,
-            || {
-                std::fs::rename(checkout.join(".git"), &parked_gitdir)
-                    .expect("move admitted Git directory");
-                let replacement =
-                    git2::Repository::init(&checkout).expect("replacement repository");
-                replacement.remote("origin", REPLACEMENT_REMOTE_URL).expect("replacement remote");
-                Ok(())
-            },
-            |config| {
-                assert_eq!(
-                    config.get_string(PINNED_INCLUDED_REMOTE_KEY).expect("included remote"),
-                    PINNED_REMOTE_URL
-                );
-                std::fs::write(
-                    parked_gitdir.join("config"),
-                    format!(
-                        "{original_config}\n[include]\n\tpath = {PINNED_INCLUDED_CONFIG}\n[remote \"refreshed\"]\n\turl = {REPLACEMENT_REMOTE_URL}\n"
-                    ),
-                )
-                .expect("updated config");
-                assert_eq!(
-                    config.get_string(PINNED_REFRESHED_REMOTE_KEY).expect("refreshed remote"),
-                    REPLACEMENT_REMOTE_URL
-                );
-                assert_eq!(
-                    config.get_string(PINNED_INCLUDED_REMOTE_KEY).expect("included remote"),
-                    PINNED_REMOTE_URL
-                );
-                Ok(config.get_string(PINNED_REMOTE_URL_KEY).expect("pinned remote URL"))
-            },
-        )
-    })
-    .expect("pinned configuration");
-    assert_eq!(observed, PINNED_REMOTE_URL);
 }

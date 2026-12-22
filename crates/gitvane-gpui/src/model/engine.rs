@@ -62,7 +62,7 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     let branch_label = branch.map(str::to_owned);
     let mut rows = vec![
         row(REPOSITORY_ROW_ID, copy::ENGINE_REPOSITORY, &name, Vec::new()),
-        row(PATH_ROW_ID, copy::ENGINE_PATH, path.display().to_string(), Vec::new()),
+        row(PATH_ROW_ID, copy::ENGINE_PATH, copy::home_relative(path), Vec::new()),
         row(BRANCH_ROW_ID, copy::ENGINE_BRANCH, &branch_label, Vec::new()),
     ];
     if data.remotes.is_empty() {

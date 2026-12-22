@@ -438,17 +438,17 @@ impl HostFacts {
         if self.ram_bytes == 0 {
             return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
         }
-        for value in [
-            &self.os,
-            &self.architecture,
-            &self.cpu_model,
-            &self.kernel_version,
-            &self.signing_mode,
-            &self.scratch_filesystem,
+        for (value, path_free) in [
+            (&self.os, true),
+            (&self.architecture, true),
+            (&self.cpu_model, false),
+            (&self.kernel_version, true),
+            (&self.signing_mode, true),
+            (&self.scratch_filesystem, true),
         ] {
             if value.is_empty()
                 || value.len() > MAX_HOST_FIELD_LENGTH
-                || value.chars().any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
+                || value.chars().any(|ch| ch.is_control() || path_free && matches!(ch, '/' | '\\'))
             {
                 return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
             }
@@ -1048,8 +1048,6 @@ struct MeasuredBackend {
     marks: SharedMilestones,
     clock: Arc<dyn MeasurementClock>,
     launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
-    #[cfg(target_os = "macos")]
-    failed_trace: Arc<Mutex<Option<BootTraceSnapshot>>>,
 }
 
 impl SessionBackend for MeasuredBackend {
@@ -1069,27 +1067,7 @@ impl SessionBackend for MeasuredBackend {
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         mark(Milestone::Preflight, &self.marks, self.clock.as_ref())?;
-        #[cfg(target_os = "macos")]
-        agents::microvm::backend::macos_take_failed_boot_trace_for_test().map_err(|_| {
-            Error::MicroVmRefused {
-                stage: MicroVmStage::Boot,
-                reason: MicroVmRefusal::InsufficientIsolation,
-            }
-        })?;
         let launched = self.inner.launch(spec, share, scratch);
-        #[cfg(target_os = "macos")]
-        if launched.is_err() {
-            let trace = agents::microvm::backend::macos_take_failed_boot_trace_for_test().map_err(
-                |_| Error::MicroVmRefused {
-                    stage: MicroVmStage::Boot,
-                    reason: MicroVmRefusal::InsufficientIsolation,
-                },
-            )?;
-            *self.failed_trace.lock().map_err(|_| Error::MicroVmRefused {
-                stage: MicroVmStage::Boot,
-                reason: MicroVmRefusal::InsufficientIsolation,
-            })? = trace;
-        }
         let inner = Arc::new(launched?);
         *self.launched.lock().map_err(|_| Error::MicroVmRefused {
             stage: MicroVmStage::Boot,
@@ -1233,7 +1211,6 @@ pub struct MicroVmCycle {
     resource_probe: Arc<Mutex<Option<Arc<dyn ResourceProbe>>>>,
     in_cycle: Arc<Mutex<Option<ResourceSnapshot>>>,
     launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
-    failed_trace: Arc<Mutex<Option<BootTraceSnapshot>>>,
     console_capture: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
@@ -1251,15 +1228,12 @@ impl MicroVmCycle {
         let resource_probe = Arc::new(Mutex::new(None));
         let in_cycle = Arc::new(Mutex::new(None));
         let launched = Arc::new(Mutex::new(None));
-        let failed_trace = Arc::new(Mutex::new(None));
         let services = SessionServices::new(
             Arc::new(MeasuredBackend {
                 inner: backend,
                 marks: Arc::clone(&marks),
                 clock: Arc::clone(&clock),
                 launched: Arc::clone(&launched),
-                #[cfg(target_os = "macos")]
-                failed_trace: Arc::clone(&failed_trace),
             }),
             records,
             gateway,
@@ -1280,7 +1254,6 @@ impl MicroVmCycle {
             resource_probe,
             in_cycle,
             launched,
-            failed_trace,
             console_capture: None,
         }
     }
@@ -1537,10 +1510,14 @@ impl SessionCycle for MicroVmCycle {
                         Err(secondary) => error.with_secondary(secondary),
                     };
                     let failed_trace = self
-                        .failed_trace
+                        .launched
                         .lock()
                         .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
-                        .take();
+                        .as_ref()
+                        .map(|backend| backend.boot_trace())
+                        .transpose()
+                        .map_err(MeasurementError::from)?
+                        .flatten();
                     if let Some(trace) = failed_trace {
                         primary = primary.with_boot_trace(trace);
                     }

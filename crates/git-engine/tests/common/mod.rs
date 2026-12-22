@@ -49,6 +49,13 @@ pub fn scratch_repo_path(name: &str) -> PathBuf {
     root.join(format!("{SCRATCH_PREFIX}-{name}-{}-{timestamp}-{sequence}", process::id()))
 }
 
+const STRUCTURAL_HELPER_EXECUTABLE: &str = env!("CARGO_BIN_EXE_gitvane-structural-helper");
+
+pub fn configure_real_structural_helper() {
+    let helper = PathBuf::from(STRUCTURAL_HELPER_EXECUTABLE);
+    let _ = git_engine::structural_helper::configure_helper_executable(helper);
+}
+
 pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
     let hooks = repo.path().join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();

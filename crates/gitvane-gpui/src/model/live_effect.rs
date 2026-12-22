@@ -2,7 +2,6 @@ use std::path::Path;
 
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
-use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_id::SettingId;
 use shared_types::settings_schema::{CountUnit, NumberUnit, SettingCategory, SettingScope};
 use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
@@ -186,9 +185,6 @@ fn sandbox_lines(inputs: &EffectInputs<'_>) -> Result<Vec<String>> {
         let backend =
             copy::agent_backend_detail(status.effective_backend, status.fallback_reason.as_ref());
         lines.push(copy::labelled(copy::EFFECT_BACKEND, backend));
-        if status.effective_backend == Some(IsolationClass::OsSandbox) {
-            lines.push(copy::labelled(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF));
-        }
     }
     lines.extend(category_lines(inputs.model, SettingCategory::Sandboxing)?);
     Ok(lines)

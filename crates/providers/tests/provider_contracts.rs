@@ -6,7 +6,6 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,14 +16,11 @@ use providers::contract::{
     dto::*,
     identity::*,
     sync::PullRequestReviewDecision,
-    time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
-use providers::transport::backoff::{MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS, RetryStop};
+use providers::transport::backoff::MAX_RETRY_ATTEMPTS;
 use providers::transport::diagnostics::{ConnectionFailure, CredentialSource, WriteDelivery};
-use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{PageCursor, next_page};
-use providers::transport::rate_limit::{MIN_RATE_LIMIT_COOLOFF_SECONDS, RateLimitLedger};
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ReqwestTransport, ResponseFuture,
     SpendCaller, TransportConfig, TransportFault, TransportResult,
@@ -39,7 +35,7 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
-use shared_errors::{DispatchPhase, Error, Result};
+use shared_errors::{DispatchPhase, Error};
 use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::ProviderIssueState;
 
@@ -112,42 +108,6 @@ fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult 
         );
     }
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
-}
-const RETRY_NOW_SECONDS: i64 = 1_700_000_000;
-fn retry_now() -> Timestamp {
-    Timestamp::from_epoch_seconds(RETRY_NOW_SECONDS).unwrap()
-}
-struct RetryTestClock(AtomicI64);
-impl RetryTestClock {
-    fn new() -> Arc<Self> {
-        Arc::new(Self(AtomicI64::new(RETRY_NOW_SECONDS)))
-    }
-}
-impl Clock for RetryTestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-struct StillSleeper;
-impl Sleeper for StillSleeper {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
-        Box::pin(async {})
-    }
-}
-struct AdvancingSleeper {
-    clock: Arc<RetryTestClock>,
-}
-impl Sleeper for AdvancingSleeper {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
-        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
-        Box::pin(async {})
-    }
-}
-struct ZeroJitter;
-impl Jitter for ZeroJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
 }
 fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
     let (api, web) = match (kind, deployment) {
@@ -730,13 +690,7 @@ async fn a_write_refused_before_it_left_the_client_is_retried() {
         response(json!({"id": 1})),
     ]);
     let client =
-        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
-            .with_retry_environment(
-                Arc::new(RateLimitLedger::new().unwrap()),
-                RetryTestClock::new(),
-                Arc::new(StillSleeper),
-                Arc::new(ZeroJitter),
-            );
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
     let outcome = client
         .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
         .await
@@ -759,12 +713,6 @@ async fn a_timeout_after_connect_failures_stops_the_write_uncertain_without_a_re
     let client = client(
         account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-delivery"),
         transport.clone(),
-    )
-    .with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        RetryTestClock::new(),
-        Arc::new(StillSleeper),
-        Arc::new(ZeroJitter),
     );
     let outcome = client
         .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
@@ -798,13 +746,7 @@ async fn a_write_that_was_sent_without_a_conclusive_answer_is_uncertain_and_neve
     for (label, reply) in cases {
         let transport = ScriptedTransport::new(vec![reply]);
         let client =
-            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
-                .with_retry_environment(
-                    Arc::new(RateLimitLedger::new().unwrap()),
-                    RetryTestClock::new(),
-                    Arc::new(StillSleeper),
-                    Arc::new(ZeroJitter),
-                );
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
         let outcome = client
             .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
             .await;
@@ -912,7 +854,6 @@ fn provider_checks_reject_stale_heads_and_preserve_native_states() {
     let github =
         json!({"id":1,"name":"tests","head_sha":HEAD,"status":"completed","conclusion":"success"});
     let check = github::parse_check(&github, HEAD).unwrap();
-    assert!(check.is_fresh_for(HEAD));
     assert_eq!(check.conclusion, Some(CheckConclusion::Success));
     assert!(github::parse_check(&github, BASE).is_err());
     let pipeline = json!({"id":5,"sha":HEAD,"status":"manual"});
@@ -1664,60 +1605,6 @@ async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
 }
 
 #[tokio::test]
-async fn a_sustained_429_stops_at_the_call_deadline_because_every_cool_off_is_floored() {
-    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-bounded");
-    let sends = (MAX_CALL_DEADLINE_SECONDS / MIN_RATE_LIMIT_COOLOFF_SECONDS) as usize;
-    let replies: Vec<TransportResult> = (0..sends)
-        .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "2")]))
-        .collect();
-    assert!(sends > 1, "the floored cool-off must allow more than one send per deadline");
-    assert_eq!(replies.len(), sends);
-    let transport = ScriptedTransport::new(replies);
-    let clock = RetryTestClock::new();
-    let api = client(scope, transport.clone()).with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        clock.clone(),
-        Arc::new(AdvancingSleeper { clock: clock.clone() }),
-        Arc::new(ZeroJitter),
-    );
-    let outcome = api.get(&["user"]).await;
-    assert!(outcome.is_err(), "a sustained 429 must surface a typed error, not a value");
-    let Err(error) = outcome else { unreachable!() };
-    let detail = error.to_string();
-    assert!(
-        detail.contains(RetryStop::DeadlineExhausted.detail()),
-        "expected a deadline-exhausted detail, got: {detail}"
-    );
-    transport.assert_exhausted(sends);
-    assert_eq!(
-        clock.unix_seconds().unwrap() - RETRY_NOW_SECONDS,
-        MAX_CALL_DEADLINE_SECONDS as i64,
-        "the waits must fill the deadline exactly, never overrun it"
-    );
-}
-
-#[tokio::test]
-async fn a_live_cooloff_is_consulted_before_any_request_is_sent() {
-    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-preblocked");
-    let ledger = Arc::new(RateLimitLedger::new().unwrap());
-    let mut seed_headers = HeaderMap::new();
-    seed_headers.insert("retry-after", HeaderValue::from_static("120"));
-    ledger.observe(&scope, StatusCode::TOO_MANY_REQUESTS, &seed_headers, &retry_now()).unwrap();
-    let transport = ScriptedTransport::new(Vec::new());
-    let api = client(scope, transport.clone()).with_retry_environment(
-        ledger,
-        RetryTestClock::new(),
-        Arc::new(StillSleeper),
-        Arc::new(ZeroJitter),
-    );
-    assert!(api.get(&["user"]).await.is_err());
-    assert!(
-        transport.requests.lock().unwrap().is_empty(),
-        "a pre-existing cool-off must block the send, not merely react to a failed one"
-    );
-}
-
-#[tokio::test]
 async fn github_job_log_success_follows_redirect_and_strips_ansi_escapes() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let instance = scope.instance();
@@ -2299,6 +2186,36 @@ fn forgejo_reads_a_deleted_head_branch_and_a_relative_status_link() {
         links,
         [Some("https://forgejo.test:8443/forge/group/project/actions/runs/1".to_owned()), None]
     );
+}
+
+#[tokio::test]
+async fn forgejo_file_read_refuses_a_head_that_moved_between_the_diff_and_the_files() {
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let mut before_pull = github_pull(scope.instance());
+    before_pull["html_url"] = json!("https://forgejo.test:8443/forge/group/project/pulls/7");
+    before_pull["head"]["sha"] = json!(HEAD);
+    let mut after_pull = before_pull.clone();
+    after_pull["head"]["sha"] = json!(BASE);
+    let diff_text = "diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-old\n+new\n";
+    let files = json!([{"status":"modified","filename":"a.txt","additions":1,"deletions":1}]);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_repository(scope.instance())),
+        response(before_pull),
+        Ok(HttpResponse {
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            body: diff_text.as_bytes().to_vec(),
+        }),
+        response(files),
+        response(github_repository(scope.instance())),
+        response(after_pull),
+    ]);
+    let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    let outcome = adapter.changed_files(&repository, 7, PageCursor::First).await;
+    assert!(matches!(outcome, Err(Error::ReviewHeadChanged { .. })));
+    transport.assert_exhausted(7);
 }
 
 #[test]

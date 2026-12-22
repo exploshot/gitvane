@@ -1,12 +1,13 @@
 use crate::agent_author::{
-    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, GitAuthor,
-    author_artifact, parse_author_task, prepare_author_worktree, prepare_reviewer_worktree,
-    publish_author_run,
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, author_artifact,
+    parse_author_task, prepare_author_worktree, prepare_reviewer_worktree, publish_author_run,
 };
 use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
-use crate::agent_run_accounts::{model_family, tool_for_cli, tool_for_cli_id};
+use crate::agent_run_accounts::{
+    cli_for_tool, model_family, run_paid_by_key, tool_for_cli, tool_for_cli_id,
+};
 use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;
@@ -16,15 +17,15 @@ use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use crate::stack_mutation::execute_guarded_stack_mutation;
+use crate::waiting_tool_calls::WaitingToolCalls;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::{McpHostChannel, SelectedCliProfile};
 use agents::{
-    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentEnvironmentCommand,
-    AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
-    CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage,
-    PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream, validate_guest_run_input,
+    AccountLeaseGuard, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunFuture, GuestMcpAdmission, LaneDispatcher, LaneLaunch,
+    PoolAdmission, PoolPackage, PublicationPermit, RunnerControlFrame, RunnerExitEvidence,
+    RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, validate_guest_run_input,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
@@ -41,12 +42,12 @@ use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
-    AgentToolingRejection, ConflictAgentRefusal, Error, InvalidRequestSite, MicroVmRefusal,
-    MicroVmStage, Result,
+    AgentStreamRejection, AgentToolingRejection, ConflictAgentRefusal, Error, InvalidRequestSite,
+    MicroVmRefusal, MicroVmStage, ModelKeyRefusal, Result,
 };
 use shared_types::AgentCli;
 
-use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
@@ -70,7 +71,6 @@ use shared_types::agent_tooling::{
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, GuestExit};
-use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
 };
@@ -80,8 +80,7 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
@@ -181,8 +180,6 @@ const CLI_EVENT_ERROR_MESSAGE_POINTER: &str = "/error/message";
 
 const CLI_EVENT_MESSAGE_FIELD: &str = "message";
 
-const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
-
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -220,12 +217,6 @@ const INBOX_LEASE_FAST_RETRIES: usize = 3;
 
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 
-#[cfg(feature = "test-support")]
-const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
-
-#[cfg(feature = "test-support")]
-const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
-
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
 #[derive(Debug)]
@@ -253,14 +244,6 @@ impl RunStartFence for LocalRunStartFence {
     }
 }
 
-#[cfg(feature = "test-support")]
-pub fn local_run_start_fence_for_test(
-    permit: Arc<RepositoryLocalLeasePermit>,
-    admission: Arc<RepositoryAdmission>,
-) -> Arc<dyn RunStartFence> {
-    Arc::new(LocalRunStartFence { permit, admission })
-}
-
 pub trait RunMcpHost: Send + Sync {
     fn register<'a>(
         &'a self,
@@ -276,6 +259,7 @@ pub trait RunMcpHost: Send + Sync {
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
         relay_exited: Arc<RelayExitSignal>,
+        waiting: Arc<WaitingToolCalls>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 }
 
@@ -301,20 +285,6 @@ pub fn validate_active_server_definitions(
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunProvenance {
-    Local,
-    ThirdParty,
-}
-
-pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<IsolationClass> {
-    Ok(match (kind, provenance) {
-        #[cfg(feature = "test-support")]
-        (RunKind::LocalTask, RunProvenance::Local) => IsolationClass::DirectProcess,
-        _ => IsolationClass::MicroVm,
-    })
-}
-
 struct LiveRun {
     handle: Arc<RunHandle>,
     runner: Arc<dyn AgentRunner>,
@@ -323,7 +293,6 @@ struct LiveRun {
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_id: String,
     kind: RunKind,
-    required_isolation: IsolationClass,
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
     account_package: Option<PoolPackage>,
@@ -346,18 +315,13 @@ struct OutputSlot {
     transport_cause: Arc<AsyncMutex<Option<Vec<u8>>>>,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
+    account_refusal: AsyncMutex<Option<ModelKeyRefusal>>,
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,
     pending_inbox_failure_stop: AtomicBool,
     stop_output: AtomicBool,
     stop_output_notify: Notify,
-}
-
-#[cfg(feature = "test-support")]
-pub struct RunGate {
-    pub reached: Notify,
-    pub release: Notify,
 }
 
 struct RunGrant {
@@ -476,8 +440,6 @@ pub struct RunServices {
     lane_profile_root: Option<PathBuf>,
     durable_account_pool: bool,
     require_account_pool: bool,
-    pool_family: Option<String>,
-    pool_wait_for_cooling: bool,
     admission: Arc<Mutex<()>>,
     reconciled: Arc<AtomicBool>,
     reconcile_lock: Arc<AsyncMutex<()>>,
@@ -493,6 +455,7 @@ pub struct RunServices {
     micro_vm_redetector: Option<Arc<MicroVmRedetector>>,
     redetect_lock: Arc<Mutex<()>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
+    waiting_tool_calls: Arc<WaitingToolCalls>,
     injected_credentials: InjectedCredentials,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -511,24 +474,6 @@ pub struct RunServices {
     history_root: Option<PathBuf>,
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
-    #[cfg(feature = "test-support")]
-    output_before_finish: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    before_store_admission: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    before_inbox_observe: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    before_inbox_stop: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    state_notify: Arc<Notify>,
-    #[cfg(feature = "test-support")]
-    author_settlement_waits: tokio::sync::watch::Sender<Vec<AgentRunId>>,
-    #[cfg(feature = "test-support")]
-    control_requests: tokio::sync::watch::Sender<Vec<AgentRunId>>,
-    #[cfg(feature = "test-support")]
-    author_transition_count: Arc<AtomicUsize>,
-    #[cfg(feature = "test-support")]
-    after_author_transition: Option<(usize, Arc<RunGate>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -583,8 +528,7 @@ async fn retire_limit_error(
         if let Some(mut lease) = entry.account_lease.take() { lease.release() } else { Ok(()) };
     drop(entry);
     services.outputs.lock().await.remove(&run_id);
-    #[cfg(feature = "test-support")]
-    services.state_notify.notify_waiters();
+
     services.queue_notify.notify_one();
     released
 }
@@ -682,8 +626,7 @@ async fn active_run_counts(
                 record.run.state,
                 RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
             ) || record.run.state == RunState::RecoveryBlocked
-                && (record.run.required_isolation != IsolationClass::MicroVm
-                    || unsettled_microvm_runs.contains(&record.run.run_id)))
+                && unsettled_microvm_runs.contains(&record.run.run_id))
                 && record.owner_instance_id.is_some()
             {
                 if !in_flight_admissions.contains(&record.run.run_id) {
@@ -692,9 +635,7 @@ async fn active_run_counts(
                 if repository.is_none()
                     && record.run.repository_id == candidate.repository_id
                     && !(candidate.kind == RunKind::Author
-                        && candidate.required_isolation == IsolationClass::MicroVm
                         && record.run.kind == RunKind::Author
-                        && record.run.required_isolation == IsolationClass::MicroVm
                         && matches!(record.run.state, RunState::Preparing | RunState::Running))
                 {
                     repository = Some(record.run.run_id);
@@ -852,6 +793,9 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
         }
+        Error::ModelKeyRefused { reason } => {
+            RunTransition::Failed(RunFailure::ModelAccountRefused { refusal: *reason })
+        }
         Error::AgentRun { reason: AgentRunError::Persistence } => {
             RunTransition::Failed(RunFailure::Persistence)
         }
@@ -927,9 +871,9 @@ fn is_inbox_recoverable_failure(failure: &RunFailure) -> bool {
 
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
     match reason {
-        AgentToolingRejection::Denied | AgentToolingRejection::RetrievalWithDocumentEdge => {
-            RunFailure::ToolDenied
-        }
+        AgentToolingRejection::Denied
+        | AgentToolingRejection::RetrievalWithDocumentEdge
+        | AgentToolingRejection::CallNotWaiting => RunFailure::ToolDenied,
         AgentToolingRejection::StaleGrant => RunFailure::ToolStaleGrant,
         AgentToolingRejection::TimedOut => RunFailure::ToolTimedOut,
         AgentToolingRejection::Cancelled => RunFailure::ToolCancelled,

@@ -1,28 +1,37 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
+use providers::egress::{PinnedHttpsTransport, SystemResolver};
+use providers::model_keys::{
+    ModelKeyCheck, ModelKeychain, ModelSecret, OsModelKeychain, check_model_key, delete_model_key,
+    model_key_handle, model_key_stored, store_model_key,
+};
 use serde::Serialize;
 use shared_errors::{
     AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal,
-    MicroVmStage, Result,
+    MicroVmStage, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail, RunSpendingLimit,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::{AgentSettingsStatus, IsolationBackendPreference};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use store::antigravity::AntigravityAccountDisk;
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::watch;
-use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
+use tokio::sync::{mpsc, watch};
+pub use workspace_runtime::agent_run_accounts::openai_keys_enabled;
+use workspace_runtime::agent_run_accounts::{
+    account_usable, model_accounts, model_accounts_for_tool,
+};
 pub use workspace_runtime::agent_run_launch::{
     cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
 };
@@ -31,10 +40,14 @@ use workspace_runtime::guest_layers::{
 };
 use workspace_runtime::operational_settings;
 
+use crate::antigravity::{self, AntigravityAvailability, SignIn, SignInControls};
+
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
+const UNKNOWN_ACCOUNT_FIELD: &str = "accounts";
+const KEY_HANDLE_FIELD: &str = "accounts.credential.handle";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
@@ -43,6 +56,7 @@ const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+const LOGIN_CODE_QUEUE: usize = 1;
 const LOGIN_CREDENTIAL_POLL: Duration = Duration::from_secs(1);
 const LOGIN_BROWSER_MESSAGE_TIMEOUT: Duration = Duration::from_secs(3);
 const LOGIN_BROWSER_URL_MAX_BYTES: usize = 8_192;
@@ -67,9 +81,14 @@ const LOCAL_CALLBACK_ORIGIN: &str = "http://localhost:";
 const LOOPBACK_CALLBACK_ORIGIN: &str = "http://127.0.0.1:";
 const DEFAULT_CLAUDE_LABEL: &str = "Claude Code";
 const DEFAULT_CODEX_LABEL: &str = "Codex";
+const DEFAULT_ANTIGRAVITY_LABEL: &str = "Antigravity";
 
 pub fn model_provider_profile_root(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(MODEL_PROVIDER_PROFILE_DIRECTORY)
+}
+
+fn data_directory(profile_root: &Path) -> Result<&Path> {
+    profile_root.parent().ok_or_else(login_error)
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -80,6 +99,7 @@ pub enum ModelProviderAvailability {
     SignedOut,
     Unreachable,
     Unavailable,
+    ExperimentalOff,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -87,6 +107,7 @@ pub enum ModelProviderAvailability {
 pub enum ModelProviderLane {
     Subscription,
     ApiKey,
+    Service,
     Local,
 }
 
@@ -112,6 +133,18 @@ pub struct ModelProviderAccount {
     pub availability: ModelProviderAvailability,
     pub login_command: Option<String>,
     pub login_email: LoginEmail,
+    pub automatic_use: bool,
+    pub run_limit: Option<RunSpendingLimit>,
+    pub service_url: Option<String>,
+    pub model: Option<String>,
+    pub key_check: Option<ModelKeyCheck>,
+    pub key_refusal: Option<ModelKeyRefusal>,
+}
+
+impl ModelProviderAccount {
+    pub fn paid_by_key(&self) -> bool {
+        matches!(self.lane, ModelProviderLane::ApiKey | ModelProviderLane::Service)
+    }
 }
 
 #[derive(Serialize)]
@@ -123,6 +156,7 @@ pub struct ModelProviderSnapshot {
     pub cooling_capacity: usize,
     pub claude_available: bool,
     pub codex_available: bool,
+    pub antigravity: AntigravityAvailability,
 }
 
 struct PreparedSnapshot {
@@ -181,6 +215,7 @@ fn snapshot_from_registry(
                 cooling_capacity: 0,
                 claude_available: tool_available(AccountToolKind::ClaudeCode)?,
                 codex_available: tool_available(AccountToolKind::Codex)?,
+                antigravity: antigravity::availability(data_directory(profile_root)?)?,
             },
             probes: Vec::new(),
         });
@@ -202,6 +237,7 @@ fn snapshot_from_registry(
         let lane = match &profile.credential {
             AccountCredentialReference::SubscriptionProfile => ModelProviderLane::Subscription,
             AccountCredentialReference::ApiKey { .. } => ModelProviderLane::ApiKey,
+            AccountCredentialReference::OpenAiCompatible { .. } => ModelProviderLane::Service,
             AccountCredentialReference::Endpoint { .. } => ModelProviderLane::Local,
         };
         let account = account_view(profile, status, lane, profile_root)?;
@@ -221,6 +257,7 @@ fn snapshot_from_registry(
             cooling_capacity,
             claude_available: tool_available(AccountToolKind::ClaudeCode)?,
             codex_available: tool_available(AccountToolKind::Codex)?,
+            antigravity: antigravity::availability(data_directory(profile_root)?)?,
         },
         probes,
     })
@@ -352,9 +389,79 @@ fn mutate_prepared(
     expected_revision: String,
     mutation: AccountRegistryMutation,
 ) -> Result<PreparedSnapshot> {
+    if let AccountRegistryMutation::Add(profile) = &mutation
+        && let Some(handle) = profile.credential.key_handle()
+    {
+        if handle != model_key_handle(profile.id.as_str()) {
+            return Err(Error::AccountRegistry {
+                reason: AccountRegistryRejection::InvalidCredentialReference {
+                    field: KEY_HANDLE_FIELD,
+                },
+            });
+        }
+        if !account_usable(profile) {
+            return Err(Error::OpenAiKeysDisabled);
+        }
+    }
+    let signed_in_disk = match &mutation {
+        AccountRegistryMutation::Remove(account) => {
+            remove_stored_key(&store, expected_revision.clone(), account)?;
+            antigravity_account_disk(&store, profile_root, account)?
+        }
+        _ => None,
+    };
     let (registry, revision) =
         store.mutate_configured_account_registry(expected_revision, mutation)?;
+    if let Some((disk, profile)) = signed_in_disk
+        && let Err(error) = disk.delete()
+    {
+        return Err(
+            match store
+                .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(profile))
+            {
+                Ok(_) => error,
+                Err(restore) => error.with_cleanup(restore),
+            },
+        );
+    }
     prepare_applied_mutation(store, profile_root, &registry, revision)
+}
+
+fn antigravity_account_disk(
+    store: &SqlStore,
+    profile_root: &Path,
+    account: &AccountId,
+) -> Result<Option<(AntigravityAccountDisk, AccountProfile)>> {
+    let registry = store.load_configured_account_registry()?;
+    let Some(profile) = registry
+        .accounts()
+        .iter()
+        .find(|profile| &profile.id == account && profile.tool == AccountToolKind::Antigravity)
+    else {
+        return Ok(None);
+    };
+    let disk = antigravity::account_disk(&profile_root.join(profile.directory_name()))?;
+    Ok(disk.map(|disk| (disk, profile.clone())))
+}
+
+fn remove_stored_key(store: &SqlStore, revision: String, account: &AccountId) -> Result<()> {
+    store.require_removable_model_account(revision, account.clone())?;
+    key_checks()?.remove(account.as_str());
+    let registry = store.load_configured_account_registry()?;
+    let own = |profile: &&AccountProfile| &profile.id == account;
+    let Some(handle) =
+        registry.accounts().iter().find(own).and_then(|profile| profile.credential.key_handle())
+    else {
+        return Ok(());
+    };
+    let shared = registry
+        .accounts()
+        .iter()
+        .any(|profile| &profile.id != account && profile.credential.key_handle() == Some(handle));
+    if shared {
+        return Ok(());
+    }
+    delete_model_key(handle).map_err(|_| Error::ModelKeyRemovalFailed)
 }
 
 fn prepare_applied_mutation(
@@ -406,7 +513,7 @@ fn account_view(
     let mut login_email = LoginEmail::Absent;
     let mut availability = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
-            match agents::vendor_sign_in(
+            match sign_in_state(
                 profile.tool,
                 profile_root,
                 &profile_root.join(profile.directory_name()),
@@ -419,8 +526,9 @@ fn account_view(
                 Err(_) => ModelProviderAvailability::Unavailable,
             }
         }
-        AccountCredentialReference::ApiKey { handle } => {
-            match providers::model_provider_status::api_key_available(handle) {
+        AccountCredentialReference::ApiKey { handle }
+        | AccountCredentialReference::OpenAiCompatible { handle, .. } => {
+            match model_key_stored(handle) {
                 Ok(true) => ModelProviderAvailability::Ready,
                 Ok(false) => ModelProviderAvailability::SignedOut,
                 Err(_) => ModelProviderAvailability::Unavailable,
@@ -431,8 +539,13 @@ fn account_view(
     if status.is_none() {
         availability = ModelProviderAvailability::Unavailable;
     }
+    if !account_usable(profile) {
+        availability = ModelProviderAvailability::ExperimentalOff;
+    }
     let login_command = match &profile.credential {
-        AccountCredentialReference::SubscriptionProfile => {
+        AccountCredentialReference::SubscriptionProfile
+            if profile.tool != AccountToolKind::Antigravity =>
+        {
             match providers::model_provider_status::terminal_login_command(
                 profile.tool,
                 &profile_root.join(profile.directory_name()),
@@ -446,6 +559,7 @@ fn account_view(
         }
         _ => None,
     };
+    let last_check = key_checks()?.get(profile.id.as_str()).copied();
     Ok(ModelProviderAccount {
         id: profile.id.as_str().to_owned(),
         tool: profile.tool,
@@ -459,6 +573,28 @@ fn account_view(
         availability,
         login_command,
         login_email,
+        automatic_use: profile.automatic_use,
+        run_limit: profile
+            .run_spending_limit()
+            .map_err(|reason| Error::AccountRegistry { reason })?,
+        service_url: profile.credential.service_url(profile.tool).map(str::to_owned),
+        model: profile.credential.endpoint_model().map(str::to_owned),
+        key_check: last_check.and_then(std::result::Result::ok),
+        key_refusal: last_check.and_then(std::result::Result::err),
+    })
+}
+
+fn sign_in_state(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    directory: &Path,
+) -> Result<agents::VendorSignIn> {
+    if tool != AccountToolKind::Antigravity {
+        return agents::vendor_sign_in(tool, profile_root, directory);
+    }
+    Ok(agents::VendorSignIn {
+        signed_in: store::antigravity::antigravity_signed_in(directory)?,
+        email: LoginEmail::Absent,
     })
 }
 
@@ -480,11 +616,15 @@ pub struct ModelProviderLoginStatus {
     pub code: Option<String>,
     pub terminal_command: Option<String>,
     pub terminal_fallback: bool,
+    pub sign_in_url: Option<String>,
+    #[serde(skip)]
+    pub failure: Option<Error>,
 }
 
 struct LoginJob {
     status: ModelProviderLoginStatus,
     cancel: watch::Sender<bool>,
+    codes: mpsc::Sender<String>,
 }
 
 static LOGIN_JOBS: OnceLock<Mutex<HashMap<String, LoginJob>>> = OnceLock::new();
@@ -501,10 +641,13 @@ fn login_lock() -> Result<std::sync::MutexGuard<'static, HashMap<String, LoginJo
     login_jobs().lock().map_err(|_| login_error())
 }
 
-fn login_program(tool: AccountToolKind) -> (&'static str, &'static [&'static str], &'static str) {
+fn login_program(
+    tool: AccountToolKind,
+) -> Result<(&'static str, &'static [&'static str], &'static str)> {
     match tool {
-        AccountToolKind::ClaudeCode => (CLAUDE_PROGRAM, &["auth", "login"], CLAUDE_CONFIG_DIR),
-        AccountToolKind::Codex => (CODEX_PROGRAM, &["login"], CODEX_HOME),
+        AccountToolKind::ClaudeCode => Ok((CLAUDE_PROGRAM, &["auth", "login"], CLAUDE_CONFIG_DIR)),
+        AccountToolKind::Codex => Ok((CODEX_PROGRAM, &["login"], CODEX_HOME)),
+        AccountToolKind::Antigravity => Err(Error::ModelProviderLoginUnavailable),
     }
 }
 
@@ -542,19 +685,23 @@ pub async fn agent_settings_status(
     };
     let (effective_backend, fallback_reason, layers) = match guest_layer_status(data_dir).await {
         Ok(layers) => match scratch_root_refusal(data_dir).await? {
-            Some(reason) => (host_isolation_fallback(), Some(reason), Vec::new()),
+            Some(reason) => (None, Some(reason), Vec::new()),
             None => (Some(preferred), None, layers),
         },
-        Err(error) => {
-            (host_isolation_fallback(), Some(recoverable_guest_refusal(error)?), Vec::new())
+        Err(error) => (None, Some(recoverable_guest_refusal(error)?), Vec::new()),
+    };
+    let antigravity_installed = match effective_backend {
+        Some(IsolationClass::MicroVm) => {
+            Some(antigravity::availability(data_dir)? == AntigravityAvailability::Ready)
         }
+        _ => None,
     };
     let (codex_installed, claude_code_installed) = match effective_backend {
         Some(IsolationClass::MicroVm) => (
             Some(guest_cli_layer_available(CODEX_LAYER_NAME, &layers)?),
             Some(guest_cli_layer_available(CLAUDE_CODE_LAYER_NAME, &layers)?),
         ),
-        Some(IsolationClass::OsSandbox | IsolationClass::DirectProcess) | None => (
+        None => (
             tool_availability_for_settings(AccountToolKind::Codex)?,
             tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
         ),
@@ -562,6 +709,7 @@ pub async fn agent_settings_status(
     Ok(AgentSettingsStatus {
         codex_installed,
         claude_code_installed,
+        antigravity_installed,
         effective_backend,
         fallback_reason,
         mcp_endpoint_enabled: false,
@@ -608,10 +756,12 @@ pub fn agent_setup_gaps(
 ) -> Vec<AgentSetupGap> {
     let provider = registry.accounts().iter().any(|account| {
         account.enabled
-            && matches!(account.tool, AccountToolKind::ClaudeCode | AccountToolKind::Codex)
+            && account_usable(account)
+            && account.tool != AccountToolKind::Antigravity
+            && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
     });
     let guest = status.effective_backend == Some(IsolationClass::MicroVm);
-    let agent = status.codex_installed == Some(true) || status.claude_code_installed == Some(true);
+    let agent = [status.codex_installed, status.claude_code_installed].contains(&Some(true));
     [
         (!provider).then_some(AgentSetupGap::ModelProvider),
         (!guest).then_some(AgentSetupGap::GuestImage),
@@ -620,10 +770,6 @@ pub fn agent_setup_gaps(
     .into_iter()
     .flatten()
     .collect()
-}
-
-fn host_isolation_fallback() -> Option<IsolationClass> {
-    cfg!(any(target_os = "macos", target_os = "linux")).then_some(IsolationClass::OsSandbox)
 }
 
 fn guest_cli_layer_available(name: &str, statuses: &[GuestLayerStatus]) -> Result<bool> {
@@ -636,7 +782,7 @@ fn guest_cli_layer_available(name: &str, statuses: &[GuestLayerStatus]) -> Resul
 }
 
 fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
-    let (program, _, _) = login_program(tool);
+    let (program, _, _) = login_program(tool)?;
     resolve_cli(program)
 }
 
@@ -688,7 +834,7 @@ pub fn login_environment(
     browser_socket: &Path,
     helper: &Path,
 ) -> Result<Vec<(OsString, OsString)>> {
-    let (_, _, config_key) = login_program(tool);
+    let (_, _, config_key) = login_program(tool)?;
     if !executable_file(program) {
         return Err(Error::ModelProviderLoginUnavailable);
     }
@@ -812,6 +958,7 @@ pub fn automatic_login_url(tool: AccountToolKind, raw: &str) -> bool {
                 && local_callback(&url, CODEX_CALLBACK_PATH))
                 || (url.host_str() == Some("chatgpt.com") && url.path() == CODEX_LOGIN_PATH)
         }
+        AccountToolKind::Antigravity => false,
     }
 }
 
@@ -878,6 +1025,7 @@ fn default_label(registry: &AccountRegistry, tool: AccountToolKind) -> String {
     let base = match tool {
         AccountToolKind::ClaudeCode => DEFAULT_CLAUDE_LABEL,
         AccountToolKind::Codex => DEFAULT_CODEX_LABEL,
+        AccountToolKind::Antigravity => DEFAULT_ANTIGRAVITY_LABEL,
     };
     if !registry.accounts().iter().any(|profile| profile.label == base) {
         return base.to_owned();
@@ -902,28 +1050,141 @@ fn new_profile(registry: &AccountRegistry, tool: AccountToolKind) -> Result<Acco
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+        automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: now,
         updated_at_unix_seconds: now,
     })
 }
 
-pub async fn add_other_connection(
+type KeyCheckOutcome = std::result::Result<ModelKeyCheck, ModelKeyRefusal>;
+
+static KEY_CHECKS: Mutex<BTreeMap<String, KeyCheckOutcome>> = Mutex::new(BTreeMap::new());
+
+fn key_checks() -> Result<MutexGuard<'static, BTreeMap<String, KeyCheckOutcome>>> {
+    KEY_CHECKS.lock().map_err(|_| unavailable())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelKeyService {
+    Anthropic,
+    OpenAi,
+    Compatible { url: String, model: String },
+}
+
+pub struct NewKeyAccount {
+    pub service: ModelKeyService,
+    pub label: String,
+    pub secret: ModelSecret,
+    pub concurrency_cap: usize,
+}
+
+pub async fn add_key_account(
     store: Arc<SqlStore>,
     profile_root: &Path,
-    tool: AccountToolKind,
-    label: String,
-    credential: AccountCredentialReference,
-    concurrency_cap: usize,
-) -> Result<ModelProviderSnapshot> {
-    if matches!(&credential, AccountCredentialReference::SubscriptionProfile) {
-        return Err(login_error());
+    account: NewKeyAccount,
+) -> Result<String> {
+    let profile_root = profile_root.to_path_buf();
+    blocking_account_task(move || {
+        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        let tool = match &account.service {
+            ModelKeyService::Anthropic => AccountToolKind::ClaudeCode,
+            ModelKeyService::OpenAi | ModelKeyService::Compatible { .. } => AccountToolKind::Codex,
+        };
+        let mut profile = new_profile(&registry, tool)?;
+        let handle = model_key_handle(profile.id.as_str());
+        profile.label = account.label;
+        profile.concurrency_cap = account.concurrency_cap;
+        profile.credential = match account.service {
+            ModelKeyService::Anthropic | ModelKeyService::OpenAi => {
+                AccountCredentialReference::ApiKey { handle: handle.clone() }
+            }
+            ModelKeyService::Compatible { url, model } => {
+                AccountCredentialReference::OpenAiCompatible {
+                    handle: handle.clone(),
+                    url: url.trim_end_matches('/').to_owned(),
+                    model,
+                }
+            }
+        };
+        profile.validate().map_err(|reason| Error::AccountRegistry { reason })?;
+        let id = profile.id.as_str().to_owned();
+        store_model_key(&handle, &account.secret)?;
+        if let Err(error) =
+            mutate(store, &profile_root, revision, AccountRegistryMutation::Add(profile))
+        {
+            if let Err(cleanup) = delete_model_key(&handle) {
+                eprintln!("model key cleanup failed: {cleanup}");
+            }
+            return Err(error);
+        }
+        Ok(id)
+    })
+    .await
+}
+
+async fn blocking_account_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(task).await.map_err(|_| snapshot_task_failed())?
+}
+
+fn key_profile(store: &SqlStore, account_id: &str) -> Result<(AccountProfile, String)> {
+    let (registry, _) = store.load_configured_account_registry_revision()?;
+    let profile =
+        registry.accounts().iter().find(|profile| profile.id.as_str() == account_id).ok_or_else(
+            || Error::AccountRegistry {
+                reason: AccountRegistryRejection::UnknownAccount {
+                    field: UNKNOWN_ACCOUNT_FIELD,
+                    account: account_id.to_owned(),
+                },
+            },
+        )?;
+    let handle = profile.credential.key_handle().ok_or(Error::ModelKeyMissing)?.to_owned();
+    if !account_usable(profile) {
+        return Err(Error::OpenAiKeysDisabled);
     }
-    let (registry, revision) = store.load_configured_account_registry_revision()?;
-    let mut profile = new_profile(&registry, tool)?;
-    profile.label = label;
-    profile.credential = credential;
-    profile.concurrency_cap = concurrency_cap;
-    mutate_with_probe(store, profile_root, revision, AccountRegistryMutation::Add(profile)).await
+    Ok((profile.clone(), handle))
+}
+
+pub async fn replace_account_key(
+    store: Arc<SqlStore>,
+    account_id: String,
+    secret: ModelSecret,
+) -> Result<()> {
+    blocking_account_task(move || {
+        let (_, handle) = key_profile(&store, &account_id)?;
+        store_model_key(&handle, &secret)?;
+        key_checks()?.remove(&account_id);
+        Ok(())
+    })
+    .await
+}
+
+pub async fn check_account_key(store: Arc<SqlStore>, account_id: String) -> Result<ModelKeyCheck> {
+    let checked = account_id.clone();
+    let (profile, secret) = blocking_account_task(move || {
+        let (profile, handle) = key_profile(&store, &checked)?;
+        Ok((profile, OsModelKeychain.read(&handle)?))
+    })
+    .await?;
+    let check = check_model_key(
+        &profile.credential,
+        profile.tool,
+        secret,
+        &SystemResolver,
+        &PinnedHttpsTransport,
+    )
+    .await;
+    let outcome = match &check {
+        Ok(check) => Some(Ok(*check)),
+        Err(Error::ModelKeyRefused { reason }) => Some(Err(*reason)),
+        Err(_) => None,
+    };
+    if let Some(outcome) = outcome {
+        key_checks()?.insert(account_id, outcome);
+    }
+    check
 }
 
 pub async fn begin_login(
@@ -933,13 +1194,17 @@ pub async fn begin_login(
     existing_id: Option<String>,
     helper: &Path,
 ) -> Result<ModelProviderLoginStatus> {
-    if !tool_available(tool)? {
+    if tool == AccountToolKind::Antigravity {
+        antigravity::require_ready(data_directory(profile_root)?)?;
+    } else if !tool_available(tool)? {
         return Ok(ModelProviderLoginStatus {
             account_id: existing_id,
             phase: ModelProviderLoginPhase::Unavailable,
             code: Some(Error::ModelProviderLoginUnavailable.code().to_owned()),
             terminal_command: None,
             terminal_fallback: false,
+            sign_in_url: None,
+            failure: None,
         });
     }
     let (registry, revision) = store.load_configured_account_registry_revision()?;
@@ -984,7 +1249,11 @@ pub async fn begin_login(
             return Err(error);
         }
     };
-    let command = match providers::model_provider_status::terminal_login_command(tool, &directory) {
+    let command = match tool {
+        AccountToolKind::Antigravity => Ok(None),
+        _ => providers::model_provider_status::terminal_login_command(tool, &directory).map(Some),
+    };
+    let command = match command {
         Ok(command) => command,
         Err(error) => {
             if created {
@@ -1008,23 +1277,30 @@ pub async fn begin_login(
         account_id: Some(account_id.clone()),
         phase: ModelProviderLoginPhase::Running,
         code: None,
-        terminal_command: Some(command),
+        terminal_command: command,
         terminal_fallback: false,
+        sign_in_url: None,
+        failure: None,
     };
     let (cancel, receiver) = watch::channel(false);
+    let (codes, code_receiver) = mpsc::channel(LOGIN_CODE_QUEUE);
     let mut jobs = login_lock()?;
     if jobs.get(&account_id).is_some_and(|job| job.status.phase == ModelProviderLoginPhase::Running)
     {
         return Err(Error::ModelProviderLoginBusy);
     }
     jobs.retain(|_, job| job.status.phase == ModelProviderLoginPhase::Running);
-    jobs.insert(account_id.clone(), LoginJob { status: status.clone(), cancel });
+    jobs.insert(account_id.clone(), LoginJob { status: status.clone(), cancel, codes });
     drop(jobs);
     let profile_root = profile_root.to_path_buf();
     let helper = helper.to_path_buf();
     tokio::spawn(async move {
-        let result =
-            run_login(tool, &profile_root, &directory, &account_id, receiver, &helper).await;
+        let result = if tool == AccountToolKind::Antigravity {
+            let controls = SignInControls { codes: code_receiver, cancel: receiver };
+            run_antigravity_login(&store, &profile_root, &directory, &profile.id, controls).await
+        } else {
+            run_login(tool, &profile_root, &directory, &account_id, receiver, &helper).await
+        };
         let (phase, failure) = match result {
             Ok(LoginExit::SignedIn) => (ModelProviderLoginPhase::SignedIn, None),
             Ok(LoginExit::Cancelled) => (ModelProviderLoginPhase::Cancelled, None),
@@ -1054,7 +1330,9 @@ pub async fn begin_login(
                 if let Some(job) = jobs.get_mut(&account_id) {
                     job.status.terminal_fallback = false;
                     job.status.phase = phase;
-                    job.status.code = failure.map(|error| error.code().to_owned());
+                    job.status.sign_in_url = None;
+                    job.status.code = failure.as_ref().map(|error| error.code().to_owned());
+                    job.status.failure = failure;
                 }
             }
             Err(error) => eprintln!("model provider login status failed: {error}"),
@@ -1069,7 +1347,7 @@ fn remove_incomplete_profile(
     profile_root: &Path,
     directory: &Path,
 ) -> Result<()> {
-    if agents::vendor_sign_in(profile.tool, profile_root, directory)?.signed_in {
+    if sign_in_state(profile.tool, profile_root, directory)?.signed_in {
         return Ok(());
     }
     for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
@@ -1095,6 +1373,9 @@ fn remove_incomplete_profile(
 }
 
 pub fn login_failure(status: &ModelProviderLoginStatus) -> Error {
+    if let Some(error @ Error::MicroVmRefused { .. }) = &status.failure {
+        return error.clone();
+    }
     match status.code.as_deref() {
         Some(code) if code == Error::ModelProviderLoginBrowserUnavailable.code() => {
             Error::ModelProviderLoginBrowserUnavailable
@@ -1122,6 +1403,36 @@ pub fn cancel_login(account_id: &str) -> Result<ModelProviderLoginStatus> {
         job.cancel.send(true).map_err(|_| login_error())?;
     }
     Ok(job.status.clone())
+}
+
+pub fn submit_login_code(account_id: &str, code: &str) -> Result<()> {
+    let code = antigravity::checked_code(code)?;
+    login_lock()?
+        .get(account_id)
+        .filter(|job| job.status.sign_in_url.is_some())
+        .ok_or_else(login_error)?
+        .codes
+        .try_send(code)
+        .map_err(|_| Error::ModelProviderLoginBusy)
+}
+
+async fn run_antigravity_login(
+    store: &Arc<SqlStore>,
+    profile_root: &Path,
+    directory: &Path,
+    account: &AccountId,
+    controls: SignInControls,
+) -> Result<LoginExit> {
+    let data_dir = data_directory(profile_root)?;
+    let sign_in = SignIn::prepare(Arc::clone(store), data_dir, directory, account.clone()).await?;
+    let signed_in = sign_in
+        .run(controls, |url| {
+            let mut jobs = login_lock()?;
+            jobs.get_mut(account.as_str()).ok_or_else(login_error)?.status.sign_in_url = Some(url);
+            Ok(())
+        })
+        .await?;
+    Ok(if signed_in { LoginExit::SignedIn } else { LoginExit::Cancelled })
 }
 
 enum LoginExit {
@@ -1181,7 +1492,7 @@ async fn run_login(
     mut cancel: watch::Receiver<bool>,
     helper: &Path,
 ) -> Result<LoginExit> {
-    let (_, args, _) = login_program(tool);
+    let (_, args, _) = login_program(tool)?;
     let program = tool_executable(tool)?.ok_or(Error::ModelProviderLoginUnavailable)?;
     let mut terminal = TerminalLogin::new(tool, profile_root, profile)?;
     let mut credential_poll = tokio::time::interval(LOGIN_CREDENTIAL_POLL);

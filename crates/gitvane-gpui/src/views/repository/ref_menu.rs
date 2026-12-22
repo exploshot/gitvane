@@ -47,7 +47,7 @@ impl RepositoryView {
                         let mode = theme::palette().hover_lineage;
                         view.graph_hover =
                             target.as_deref().and_then(|sha| view.graph.hover_for(sha, mode));
-                        cx.notify();
+                        view.redraw_rows(cx);
                     }
                 });
             }

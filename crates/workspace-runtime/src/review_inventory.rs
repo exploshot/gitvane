@@ -141,7 +141,7 @@ pub enum ReviewCommitFetchOutcome {
     NoMatchingRemote,
 }
 
-fn matching_remote_name(path: &str, remote_url: &str) -> Result<Option<String>> {
+pub(crate) fn matching_remote_name(path: &str, remote_url: &str) -> Result<Option<String>> {
     let Ok(expected) = RemoteRepositoryKey::parse(remote_url) else {
         return Ok(None);
     };

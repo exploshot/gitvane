@@ -269,14 +269,6 @@ pub(crate) fn detect_tree_renames(diff: &mut Diff<'_>) -> Result<(), Error> {
     diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
 }
 
-pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, false, &|| Ok(()), &|_, _| Ok(()))
-}
-
-pub fn diff_index_to_head(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, true, &|| Ok(()), &|_, _| Ok(()))
-}
-
 fn selectable_diff(
     repo_path: &str,
     staged: bool,
@@ -959,15 +951,6 @@ pub fn select_diff_file(files: Vec<DiffFile>, path: &str) -> Result<DiffFile, Er
             file.old_path.as_deref() == Some(path) || file.new_path.as_deref() == Some(path)
         })
         .ok_or_else(missing_diff_file)
-}
-
-pub fn get_diff_path_with_checkpoint(
-    repo_path: &str,
-    target: &DiffTarget,
-    path: &str,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<DiffFile>, Error> {
-    get_diff_path_whitespace_with_checkpoint(repo_path, target, path, false, checkpoint)
 }
 
 pub fn get_diff_path_whitespace_with_checkpoint(

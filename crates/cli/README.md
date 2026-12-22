@@ -26,7 +26,8 @@ downloads both executables to `dist/cli/<target>/`. No local Cargo build or GUI
 process runs. The command shares the gate lock and preserves the previous
 exported pair if building or exporting fails. Run `make install-cli` to install
 both beside each other in `../ngg-tools`, or set `CLI_INSTALL_DIR` to choose
-another development tool directory.
+another development tool directory. For the host target it starts the new `gv`
+once before it switches to it; if that fails, the installed `gv` stays.
 
 A Linux target builds natively: the engine's own Rust host must equal the
 requested target, so an `aarch64-unknown-linux-gnu` build needs an arm64 engine.
@@ -102,8 +103,10 @@ Run `gv --help` for the current command surface.
 tooling decisions, and conflict proposals through the same shared services as
 the GUI. Standalone conflict dispatch discovers a running daemon for the selected
 repository and returns the daemon-hosted run's typed state. `--remote` and
-`--grant` select a daemon explicitly. An authorized `gv mcp` session
-keeps a shared run host alive for conflict availability and dispatch.
+`--grant` select a daemon explicitly. Issue tracker bindings of a `--remote`
+repository also need `--ssh-host [USER@]HOST[:PORT]`, the host as the app names it. An
+authorized `gv mcp` session keeps a shared run host alive for conflict
+availability and dispatch.
 Automatic VM resource discovery uses only the bundle adjacent to `gv`. Local
 review commands accept an explicit `--resource-dir`. The daemon accepts
 `GITVANE_RESOURCE_DIR` for an explicitly configured guest bundle.

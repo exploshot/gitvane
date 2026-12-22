@@ -16,7 +16,7 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_REMOTE_ITEMS: usize = 22;
+const EXPECTED_REMOTE_ITEMS: usize = 24;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
 const NO_PARENTS: usize = 0;
@@ -105,6 +105,21 @@ fn feature() -> ContextTarget {
 fn tipped_context() -> BranchContext {
     let context = BranchContext::inspecting(None, RefView::default());
     BranchContext {
+        tip: Some(TipCommit {
+            parent_labels: vec!["parent-0".to_owned()],
+            summary: String::new(),
+            body: None,
+            inspection: Inspection::Ready(ContextTargetState {
+                rewrite_reachable: true,
+                interactive_rebase_range: false,
+                replay_blocked: false,
+                has_parent: true,
+                has_older_neighbor: true,
+                branch_merged: None,
+                branch_merge_target: None,
+                branch_checked_out: None,
+            }),
+        }),
         review: ReviewLookup::Open(Box::new(ReviewTarget {
             connection_id: "connection".to_owned(),
             remote_id: "remote".to_owned(),
@@ -124,21 +139,6 @@ fn tipped_context() -> BranchContext {
         })),
         ..context
     }
-    .with_tip(Some(TipCommit {
-        parent_labels: vec!["parent-0".to_owned()],
-        summary: String::new(),
-        body: None,
-        inspection: Inspection::Ready(ContextTargetState {
-            rewrite_reachable: true,
-            interactive_rebase_range: false,
-            replay_blocked: false,
-            has_parent: true,
-            has_older_neighbor: true,
-            branch_merged: None,
-            branch_merge_target: None,
-            branch_checked_out: None,
-        }),
-    }))
 }
 
 fn commit(parents: usize) -> ContextTarget {

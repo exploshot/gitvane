@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use crate::record_seed::SeedStore;
 
 use std::path::Path;
 
@@ -22,7 +23,7 @@ async fn the_database_directory_and_file_stay_private() {
     let scratch_directory = scratch();
     let app_data_dir = scratch_directory.path().join(APP_DATA_CHILD);
     let sql_store = open_app_sql_store(&app_data_dir).expect("sql store");
-    sql_store.upsert_repository(repository()).await.expect("repository written");
+    sql_store.seed_repository(repository()).await.expect("repository written");
 
     let database = durable_engine_path(&app_data_dir);
     assert!(database.is_file());

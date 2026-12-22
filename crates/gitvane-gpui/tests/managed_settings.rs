@@ -1,6 +1,9 @@
 use providers::transport::SpendCaller;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +14,9 @@ use gitvane_core::remote_reopen::{
     RemoteSession, RemoteSessionConnector, SessionFuture, SessionRemoteReopener,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{ACCOUNT_CANCEL_ID, ACCOUNT_CONNECT_SELECTOR, ACCOUNT_OPEN_ID};
+use gitvane_gpui::element_ids::{
+    ACCOUNT_CANCEL_ID, ACCOUNT_CONNECT_SELECTOR, ACCOUNT_OPEN_ID, managed_row_selector,
+};
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
@@ -25,18 +30,14 @@ use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{CredentialStoreUnavailableReason, RemoteConnectError};
-use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
 };
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::settings_schema::SETTING_DESCRIPTORS;
-use shared_types::{
-    AgentSettingsStatus, RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing,
-};
+use shared_types::{RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 use crate::click_support::click;
 use crate::support::bounds;
@@ -50,7 +51,12 @@ const KEY_ESCAPE: &str = "escape";
 const ORIGIN: &str = "origin";
 const MAIN: &str = "main";
 const REPOSITORY_INFO_ROWS: usize = 3;
-const PUSH_OUTCOME_ROWS: usize = 4;
+const PUSH_OUTCOME_IDS: [&str; 4] = [
+    "engine-update-pushed",
+    "engine-update-local",
+    "engine-update-advertised",
+    "engine-update-remote-oid",
+];
 const FETCH_AND_PUSH: usize = 2;
 const GIT_IDENTITY: [&str; 4] =
     ["-c", "user.name=settings-test", "-c", "user.email=settings-test@example.test"];
@@ -105,13 +111,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     )
     .with_engine(engine)
     .with_cache(cache)
-    .with_gitvane_account()
-    .with_agent_status_loader(Arc::new(|_, _| {
-        Box::pin(async { Ok(agent_status(Some(true), Some(false), true)) })
-    }))
-    .with_snapshot_usage_loader(Arc::new(|_, _| {
-        Box::pin(async { Ok(PullRequestSnapshotUsage { store_bytes: 0, sandbox_bytes: None }) })
-    }));
+    .with_gitvane_account();
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     cx.update(gpui_component::init);
@@ -336,10 +336,6 @@ fn assert_push_unavailable(row: &ManagedRow) {
     assert_eq!(reasons, [None, Some(copy::COMMAND_NO_BRANCH_PUSH)]);
 }
 
-fn outcome_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<ManagedRow> {
-    fixture.view.read_with(cx, |view, _| view.engine_outcome().to_vec())
-}
-
 #[test]
 fn engine_rows_disable_push_on_a_detached_head() {
     let remotes = vec![RemoteEntry {
@@ -384,24 +380,18 @@ fn push_runs_through_the_runtime_and_reports_the_outcome(cx: &mut TestAppContext
     fixture.view.update(window_cx, |view, cx| {
         view.run_managed(ManagedCommand::Push(ORIGIN.to_owned()), cx)
     });
-    assert!(settle(window_cx, |cx| !outcome_rows(&fixture, cx).is_empty()));
-    assert_eq!(outcome_rows(&fixture, window_cx).len(), PUSH_OUTCOME_ROWS);
+    assert!(settle(window_cx, |cx| {
+        crate::support::draw(cx);
+        !summaries(&fixture, cx).is_empty()
+            && PUSH_OUTCOME_IDS
+                .iter()
+                .all(|id| crate::support::bounds(cx, managed_row_selector(id)).is_some())
+    }));
     assert_eq!(
         git(&repositories.bare, &["rev-parse", MAIN]),
         git(&repositories.work, &["rev-parse", MAIN])
     );
     assert_eq!(summaries(&fixture, window_cx), vec![copy::push_done(MAIN, ORIGIN)]);
-}
-
-fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> AgentSettingsStatus {
-    AgentSettingsStatus {
-        codex_installed: codex,
-        claude_code_installed: claude,
-        effective_backend: guest.then_some(IsolationClass::MicroVm),
-        fallback_reason: None,
-        mcp_endpoint_enabled: false,
-        mcp_endpoint_address: None,
-    }
 }
 
 const LOCKED_DETAIL: &str = "keychain locked";
@@ -424,7 +414,7 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert_eq!(form.request().err(), Some(AccountField::WebOrigin));
     form.clear_token();
     assert!(form.text(AccountField::Token).is_empty());
-    let placeholders: std::collections::BTreeSet<&str> =
+    let placeholders: BTreeSet<&str> =
         AccountField::ALL.iter().map(|field| field.placeholder()).collect();
     assert_eq!(placeholders.len(), AccountField::ALL.len());
     assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
@@ -436,15 +426,24 @@ fn showing_the_same_repository_again_reads_its_commit_signing_once(cx: &mut Test
     let idle =
         |cx: &mut VisualTestContext| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0;
     assert!(settle(window_cx, idle));
-    let before = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count());
+    let seen = Rc::new(RefCell::new(BTreeSet::new()));
+    let observed = Rc::clone(&seen);
+    window_cx.update(|_, cx| {
+        cx.observe(&fixture.jobs, move |jobs, cx| {
+            let jobs = jobs.read(cx);
+            let reads = jobs.running().chain(jobs.queued());
+            let reads = reads.filter(|job| &*job.label == copy::JOB_LOADING_SIGNING);
+            observed.borrow_mut().extend(reads.map(|job| job.id));
+        })
+        .detach();
+    });
     let repository = fixture.directory.path().to_path_buf();
     fixture.view.update(window_cx, |view, cx| {
         view.set_repository(Some(repository.clone()), cx);
         view.set_repository(Some(repository), cx);
     });
     assert!(settle(window_cx, idle));
-    let started = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count()) - before;
-    assert_eq!(started, 1);
+    assert_eq!(seen.borrow().len(), 1);
 }
 
 fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome> {

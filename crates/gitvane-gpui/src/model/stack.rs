@@ -7,7 +7,7 @@ use gitvane_core::stack_plan::owned_branches;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::{
-    ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal, ForeignStackTool, PrQueryState,
+    ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal, ForeignStackTool,
     PrReviewDecision, RepositoryUnavailableReason, Stack, StackAffectedRef, StackBranchPullRequest,
     StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportOutcome,
     StackImportPreview, StackMembershipChoice, StackMembershipKeep, StackMergeDetection,
@@ -32,7 +32,7 @@ use crate::model::stack_operation::{
 use crate::model::times::relative_long;
 use crate::model::{
     InspectorField, LoadGate, ManagementConfirmation, PullRequestRowView, SidebarKey,
-    cursor_target, short_oid, stack_rails,
+    cursor_target, short_oid, stack_rails, state_pill,
 };
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -100,24 +100,19 @@ pub enum StackAction {
     Cancel,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum StackMode {
-    #[default]
-    Native,
-    Tree,
-    Overview,
+super::enum_metadata! {
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StackMode {
+        #[default]
+        Native => (copy::STACK_MODE_NATIVE,),
+        Tree => (copy::STACK_MODE_TREE,),
+        Overview => (copy::STACK_MODE_OVERVIEW,),
+    }
+    label: &'static str = 0;
 }
 
 impl StackMode {
     pub const ALL: [StackMode; 3] = [Self::Native, Self::Tree, Self::Overview];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Native => copy::STACK_MODE_NATIVE,
-            Self::Tree => copy::STACK_MODE_TREE,
-            Self::Overview => copy::STACK_MODE_OVERVIEW,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,45 +221,26 @@ pub enum StackOutcome {
     Done,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StackRefusal {
-    NoSelection,
-    NoPreview,
-    Rename,
-    NoPause,
-    NoWorktree,
-    UnknownRow,
-    AmbiguousAdopt,
-    NoSubmission,
-    NoUpstream,
-    NoDiff,
-    NoPullRequest,
-    NoAdoptableTip,
-    NoImportable,
-    NoAgentProposal,
-    RestoreRefused(StackRestorePointRefusal),
-}
-
-impl StackRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::NoSelection => copy::STACK_REFUSAL_NO_SELECTION,
-            Self::NoPreview => copy::STACK_REFUSAL_NO_PREVIEW,
-            Self::Rename => copy::STACK_REFUSAL_RENAME,
-            Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
-            Self::NoWorktree => copy::STACK_REFUSAL_NO_WORKTREE,
-            Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
-            Self::AmbiguousAdopt => copy::STACK_REFUSAL_AMBIGUOUS_ADOPT,
-            Self::NoSubmission => copy::STACK_REFUSAL_NO_SUBMISSION,
-            Self::NoUpstream => copy::STACK_REFUSAL_NO_UPSTREAM,
-            Self::NoDiff => copy::STACK_REFUSAL_NO_DIFF,
-            Self::NoPullRequest => copy::STACK_REFUSAL_NO_PR,
-            Self::NoAdoptableTip => copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,
-            Self::NoImportable => copy::STACK_REFUSAL_NO_IMPORTABLE,
-            Self::NoAgentProposal => copy::STACK_REFUSAL_NO_AGENT_PROPOSAL,
-            Self::RestoreRefused(reason) => restore_refusal_label(reason),
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StackRefusal {
+        NoSelection => (copy::STACK_REFUSAL_NO_SELECTION,),
+        NoPreview => (copy::STACK_REFUSAL_NO_PREVIEW,),
+        Rename => (copy::STACK_REFUSAL_RENAME,),
+        NoPause => (copy::STACK_REFUSAL_NO_PAUSE,),
+        NoWorktree => (copy::STACK_REFUSAL_NO_WORKTREE,),
+        UnknownRow => (copy::STACK_REFUSAL_UNKNOWN_ROW,),
+        AmbiguousAdopt => (copy::STACK_REFUSAL_AMBIGUOUS_ADOPT,),
+        NoSubmission => (copy::STACK_REFUSAL_NO_SUBMISSION,),
+        NoUpstream => (copy::STACK_REFUSAL_NO_UPSTREAM,),
+        NoDiff => (copy::STACK_REFUSAL_NO_DIFF,),
+        NoPullRequest => (copy::STACK_REFUSAL_NO_PR,),
+        NoAdoptableTip => (copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,),
+        NoImportable => (copy::STACK_REFUSAL_NO_IMPORTABLE,),
+        NoAgentProposal => (copy::STACK_REFUSAL_NO_AGENT_PROPOSAL,),
+        RestoreRefused(reason: StackRestorePointRefusal) => (restore_refusal_label(reason),),
     }
+    line: &'static str = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -691,15 +667,6 @@ fn unavailable_label(reason: StackBranchUnavailable) -> &'static str {
     }
 }
 
-fn pull_request_label(state: &PrQueryState) -> &'static str {
-    match state {
-        PrQueryState::Open => copy::STACK_PR_OPEN,
-        PrQueryState::Merged => copy::STACK_PR_MERGED,
-        PrQueryState::Closed => copy::STACK_PR_CLOSED,
-        PrQueryState::Locked => copy::STACK_PR_LOCKED,
-    }
-}
-
 pub(super) fn review_label(decision: PrReviewDecision) -> &'static str {
     match decision {
         PrReviewDecision::Approved => copy::STACK_REVIEW_APPROVED,
@@ -757,15 +724,6 @@ fn outcome_tone(outcome: Option<&StackNodeOutcome>) -> BadgeTone {
     }
 }
 
-fn pull_request_tone(state: &PrQueryState) -> BadgeTone {
-    match state {
-        PrQueryState::Open => BadgeTone::Success,
-        PrQueryState::Merged => BadgeTone::Info,
-        PrQueryState::Closed => BadgeTone::Danger,
-        PrQueryState::Locked => BadgeTone::Neutral,
-    }
-}
-
 pub(super) fn review_tone(decision: PrReviewDecision) -> BadgeTone {
     match decision {
         PrReviewDecision::Approved => BadgeTone::Success,
@@ -790,7 +748,8 @@ fn branch_chips(
     let mut chips = vec![chip(state, outcome_tone(outcome))];
     match live_pull_request(summary) {
         Some(request) if node.provider_binding.is_some() => {
-            chips.push(chip(pull_request_label(&request.state), pull_request_tone(&request.state)));
+            let pill = state_pill(&request.state);
+            chips.push(chip(pill.label, pill.tone));
             chips.extend(
                 request
                     .review_decision
@@ -828,18 +787,9 @@ fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> 
     match live_pull_request(summary) {
         Some(request) => chip(
             copy::stack_pull_request_chip(binding.change_request_number),
-            table_pull_request_tone(request),
+            state_pill(&request.state).tone,
         ),
         None => chip(copy::STACK_PR_UNAVAILABLE, BadgeTone::Warning),
-    }
-}
-
-fn table_pull_request_tone(request: &StackBranchPullRequest) -> BadgeTone {
-    let ci_passed =
-        request.ci_status.as_deref().map(CheckOutcome::of) == Some(CheckOutcome::Passed);
-    match request.state {
-        PrQueryState::Open if !ci_passed => BadgeTone::Neutral,
-        _ => pull_request_tone(&request.state),
     }
 }
 

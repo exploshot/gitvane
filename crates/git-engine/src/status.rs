@@ -1,4 +1,3 @@
-use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use git2::{
     ErrorCode, ObjectFormat, ObjectType, Oid, Repository, RepositoryState, Status, StatusOptions,
 };
@@ -44,7 +43,6 @@ const STATUS_INDEX_OPERATION: &str = "status_index";
 const STATUS_BLOB_OPERATION: &str = "status_blob";
 const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
-const INDEX_LOCK_FILE: &str = "index.lock";
 const MERGE_HEAD_REF: &str = "MERGE_HEAD";
 const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
 const MAX_MERGE_HEAD_BYTES: u64 =
@@ -140,7 +138,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = repository_status_in(&repo, checkpoint)?;
+    let status = repository_status_in(&repo, None, checkpoint)?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -283,26 +281,32 @@ fn hash_workdir_file(
 }
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, &|| Ok(()))
+    repository_status(repo_path, None, &|| Ok(()))
+}
+
+pub(crate) fn get_worktree_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
+    repository_status(repo_path, Some(UntrackedFilesMode::Normal), &|| Ok(()))
 }
 
 pub fn get_repository_status_with_checkpoint(
     repo_path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, checkpoint)
+    repository_status(repo_path, None, checkpoint)
 }
 
 fn repository_status(
     repo_path: &str,
+    untracked_mode: Option<UntrackedFilesMode>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     let bounded = with_deadline(checkpoint, STATUS_RUN_DEADLINE, STATUSES_OPERATION);
-    with_read_repository(repo_path, |repo| repository_status_in(repo, &bounded))
+    with_read_repository(repo_path, |repo| repository_status_in(repo, untracked_mode, &bounded))
 }
 
 fn repository_status_in(
     repo: &Repository,
+    untracked_mode: Option<UntrackedFilesMode>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     if repo.workdir().is_none() {
@@ -310,7 +314,10 @@ fn repository_status_in(
     }
     let (head, head_sha, detached) = head_info(repo)?;
     let merge_state = merge_state(repo)?;
-    let untracked_mode = untracked_files_mode(repo)?;
+    let untracked_mode = match untracked_mode {
+        Some(mode) => mode,
+        None => untracked_files_mode(repo)?,
+    };
     let entries = cli_status_entries(repo, &untracked_mode, checkpoint)?;
     Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }
@@ -360,26 +367,6 @@ pub fn ignored_worktree_top_level_paths(worktree_path: &str) -> Result<Vec<Strin
         paths.insert(top_level.to_owned());
     }
     Ok(paths.into_iter().collect())
-}
-
-pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
-    let checkpoint = || Ok(());
-    retry_index_lock(repo_path, &mut SystemIndexLockWait, &checkpoint, || {
-        let mut options = StatusOptions::new();
-        options.include_untracked(false).recurse_untracked_dirs(false).update_index(false);
-        let statuses = match repo.statuses(Some(&mut options)) {
-            Ok(statuses) => statuses,
-            Err(error)
-                if error.code() == git2::ErrorCode::Locked
-                    && repo.path().join(INDEX_LOCK_FILE).exists() =>
-            {
-                return Ok(IndexAttempt::Locked);
-            }
-            Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
-        };
-        Ok(IndexAttempt::Complete(statuses.iter().any(|entry| entry.status() != Status::CURRENT)))
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

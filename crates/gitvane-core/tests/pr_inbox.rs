@@ -5,18 +5,18 @@ use std::sync::Arc;
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestNotice, status_notice};
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::pull_request_inbox::{
-    PR_INBOX_BUCKETS, list_pull_request_inbox_service_scoped, rate_limit_wait_seconds,
+    ConnectionInboxSource, InboxAccount, InboxAccountId, PullRequestInboxGate,
+    list_pull_request_inbox_service_scoped, poll_pull_request_inbox_with,
 };
-use providers::contract::time::SystemClock;
+use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
 use shared_types::pull_request_inbox::{
     MIN_PR_INBOX_LIST_LIMIT, PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket,
     PrInboxFilter, PrInboxListRequest, PrInboxStaleReason,
 };
 use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, PullRequestInboxBucket,
-    PullRequestInboxState, PullRequestInboxStatus, PullRequestSyncFailure, RecordId, SqlStore,
-    StoredDeployment, StoredProviderKind, open_app_sql_store,
+    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, SqlStore, StoredDeployment,
+    StoredProviderKind, open_app_sql_store,
 };
 
 const STORE_DIRECTORY: &str = "app";
@@ -28,7 +28,6 @@ const FIRST_CREDENTIAL: &str = "keychain:github.com/inbox-first";
 const SECOND_CREDENTIAL: &str = "keychain:github.com/inbox-second";
 const FIRST_CONNECTION: &str = "first";
 const WAIT_NOW_SECONDS: i64 = 1_700_000_000;
-const SHORT_RESET_OFFSET_SECONDS: i64 = 90;
 const LONG_RESET_OFFSET_SECONDS: i64 = 1_800;
 
 async fn register_account(
@@ -88,60 +87,29 @@ async fn scoped_service_rejects_account_outside_connected_set() {
     assert!(matches!(result, Err(Error::Validation { .. })));
 }
 
-fn inbox_state(
-    bucket: PullRequestInboxBucket,
-    status: PullRequestInboxStatus,
-    failure: Option<PullRequestSyncFailure>,
-) -> PullRequestInboxState {
-    PullRequestInboxState {
-        provider_account_id: RecordId::generate().expect("account id"),
-        bucket,
-        sweep_generation: 1,
-        status,
-        failure,
-        last_attempt_at: WAIT_NOW_SECONDS,
-        last_complete_at: None,
+struct PollClock;
+
+impl Clock for PollClock {
+    fn unix_seconds(&self) -> shared_errors::Result<i64> {
+        Ok(WAIT_NOW_SECONDS)
     }
 }
 
-fn rate_limited_state(
-    bucket: PullRequestInboxBucket,
-    reset_at: Option<i64>,
-) -> PullRequestInboxState {
-    inbox_state(
-        bucket,
-        PullRequestInboxStatus::Failed,
-        Some(PullRequestSyncFailure::RateLimited { reset_at }),
-    )
-}
+struct InboxSink;
 
-fn expected_wait(offset_seconds: i64) -> u32 {
-    u32::try_from(offset_seconds).expect("wait fits u32")
-}
-
-#[test]
-fn rate_limit_wait_takes_the_latest_reset_across_buckets() {
-    let states = [
-        rate_limited_state(
-            PullRequestInboxBucket::Authored,
-            Some(WAIT_NOW_SECONDS + SHORT_RESET_OFFSET_SECONDS),
-        ),
-        rate_limited_state(
-            PullRequestInboxBucket::ReviewRequested,
-            Some(WAIT_NOW_SECONDS + LONG_RESET_OFFSET_SECONDS),
-        ),
-    ];
-
-    let wait = rate_limit_wait_seconds(&states, WAIT_NOW_SECONDS).expect("wait");
-
-    assert_eq!(states.len(), PR_INBOX_BUCKETS.len());
-    assert_eq!(wait, expected_wait(LONG_RESET_OFFSET_SECONDS));
+impl gitvane_core::pull_request_inbox::PrInboxChangeSink for InboxSink {
+    fn inbox_changed(
+        &self,
+        _: shared_types::pull_request_inbox::PrInboxChangedEvent,
+    ) -> shared_errors::Result<()> {
+        panic!("a rate limited account must not announce inbox changes")
+    }
 }
 
 // see NGG-4175: a rate-limited GraphQL inbox page must not raise a warning,
 // and the next attempt must land at or after the provider's reset time.
-#[test]
-fn rate_limited_inbox_page_is_quiet_and_waits_for_the_reset() {
+#[tokio::test]
+async fn rate_limited_inbox_page_is_quiet_and_waits_for_the_reset() {
     let reset_at = WAIT_NOW_SECONDS + LONG_RESET_OFFSET_SECONDS;
     let status = PrInboxAccountStatus {
         connection_id: FIRST_CONNECTION.to_owned(),
@@ -163,11 +131,33 @@ fn rate_limited_inbox_page_is_quiet_and_waits_for_the_reset() {
         "a rate-limited inbox page must be quiet, never a warning message"
     );
 
-    let states = [rate_limited_state(PullRequestInboxBucket::Authored, Some(reset_at))];
-    let wait = rate_limit_wait_seconds(&states, WAIT_NOW_SECONDS).expect("wait");
+    let directory = tempfile::tempdir().expect("store directory");
+    let store = open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("store");
+    let account_id = register_account(&store, FIRST_REMOTE_ACCOUNT, FIRST_CREDENTIAL).await;
+    let outcome = poll_pull_request_inbox_with(
+        &store,
+        &PullRequestInboxGate::default(),
+        &[InboxAccount::<ConnectionInboxSource> {
+            id: InboxAccountId {
+                connection_id: FIRST_CONNECTION.to_owned(),
+                provider_account_id: account_id,
+            },
+            source: Err(Error::RateLimited {
+                provider: PROVIDER_HOST.to_owned(),
+                kind: shared_errors::RateLimitKind::Primary,
+                detail: "provider rate limit".to_owned(),
+                reset_at: Some(reset_at),
+            }),
+        }],
+        &InboxSink,
+        &PollClock,
+        true,
+    )
+    .await
+    .expect("rate limited poll");
 
     assert!(
-        WAIT_NOW_SECONDS + i64::from(wait) >= reset_at,
+        WAIT_NOW_SECONDS + i64::from(outcome.next_poll_after_seconds) >= reset_at,
         "next attempt must land at or after the provider reset"
     );
 }

@@ -5,8 +5,10 @@ use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::model_pool_history::{
     ModelAccountWindow, ModelPoolBinding, ModelPoolObservability,
 };
-use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
-use shared_types::{AgentRun, RunStepState};
+use shared_types::repository_insights::{
+    AgentToolRunStats, AgentTypeRunStats, RepositoryAgentRunStatsOutcome,
+};
+use shared_types::{AgentCli, AgentRun, RunStepState};
 
 use super::agent_runs::{
     AgentRunsModel, run_kind_label, run_state_label, run_title, sum_reported, usage_totals,
@@ -28,7 +30,7 @@ pub const TILE_LABELS: [&str; 4] = [
     copy::AGENT_METRICS_COST,
 ];
 
-pub type KindRow = [String; 6];
+pub type StatsRow = [String; 6];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Share {
@@ -54,7 +56,8 @@ pub struct RunInspection {
 pub struct MetricsReady {
     pub selected: Option<RunInspection>,
     pub tiles: Vec<StatTile>,
-    pub kinds: Vec<KindRow>,
+    pub kinds: Vec<StatsRow>,
+    pub agents: Vec<StatsRow>,
     pub days: Vec<ShareRow>,
     pub isolation: Vec<ShareRow>,
 }
@@ -81,8 +84,8 @@ fn success_text(completed: u64, finished: u64) -> String {
     }
 }
 
-fn duration_text(stats: &AgentTypeRunStats) -> String {
-    match stats.total_duration_ms.checked_div(stats.measured_duration_count) {
+fn duration_text(total_ms: u64, measured: u64) -> String {
+    match total_ms.checked_div(measured) {
         None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
         Some(millis) => match i64::try_from(millis) {
             Ok(millis) => elapsed_label(millis / MILLIS_PER_SECOND),
@@ -103,14 +106,34 @@ fn cost_text(micros: Option<u64>) -> String {
     copy::or_not_reported(micros, copy::agent_runs_cost_usd)
 }
 
-fn kind_row(stats: &AgentTypeRunStats) -> KindRow {
+fn kind_row(stats: &AgentTypeRunStats) -> StatsRow {
     [
         run_kind_label(stats.kind).to_owned(),
         stats.run_count.to_string(),
         success_text(stats.completed_count, finished(stats)),
-        duration_text(stats),
+        duration_text(stats.total_duration_ms, stats.measured_duration_count),
         tokens_text(sum_reported([stats.input_tokens, stats.output_tokens].into_iter())),
         cost_text(stats.cost_micros_usd),
+    ]
+}
+
+fn agent_row(stats: &AgentToolRunStats) -> StatsRow {
+    let agent = copy::or_not_reported(stats.agent, |agent| {
+        match agent {
+            AgentCli::Codex => copy::MODEL_CODEX_NAME,
+            AgentCli::ClaudeCode => copy::MODEL_CLAUDE_NAME,
+            AgentCli::Antigravity => copy::MODEL_ANTIGRAVITY_NAME,
+        }
+        .to_owned()
+    });
+    let provider = copy::or_not_reported(stats.provider.as_deref(), escape_control);
+    [
+        copy::agent_metrics_agent(&agent, &provider),
+        stats.run_count.to_string(),
+        success_text(stats.completed_count, stats.finished_count),
+        duration_text(stats.total_duration_ms, stats.finished_count),
+        copy::agent_metrics_part(stats.merged_count, stats.delivered_count),
+        copy::agent_metrics_part(stats.edited_count, stats.edit_known_count),
     ]
 }
 
@@ -273,6 +296,7 @@ pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
                     .map(|(label, value)| tile(label, value))
                     .collect(),
                 kinds: rows.iter().map(kind_row).collect(),
+                agents: stats.by_agent.iter().map(agent_row).collect(),
                 days: days(model.runs(), Local::now().date_naive()),
                 isolation: isolation(model.runs()),
             })

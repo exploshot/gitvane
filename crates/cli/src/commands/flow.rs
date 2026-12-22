@@ -19,6 +19,7 @@ use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProg
 use workspace_runtime::flow_library;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::flow_spending::FlowSpending;
 use workspace_runtime::flows;
 
 use crate::GlobalArgs;
@@ -35,6 +36,7 @@ const FLOW_PREFLIGHT: &str = "flow.preflight";
 const PREFLIGHT_READY: &str = "ready";
 const PREFLIGHT_DRAFT: &str = "\tdraft";
 const PREFLIGHT_BLOCKED: &str = "blocked";
+const FLOW_SPENDING_LIMIT: &str = "Spending limit of this flow";
 const FLOW_IMPORT: &str = "flow.import";
 const FLOW_EXPORT: &str = "flow.export";
 const FLOW_CREATE: &str = "flow.create";
@@ -253,7 +255,10 @@ pub enum FlowEditCommand {
         node: String,
         #[arg(long, help = "Agent role")]
         role: Option<String>,
-        #[arg(long, help = "Agent provider")]
+        #[arg(
+            long,
+            help = "Agent: auto, codex, claude, antigravity, a gpt- or claude- model, or account:ID for one model account"
+        )]
         provider: Option<String>,
         #[arg(long, help = "Parallel agents")]
         concurrency: Option<u32>,
@@ -495,7 +500,7 @@ struct PreflightReport {
     version: Option<u32>,
     backend: Option<IsolationClass>,
     refusal: Option<MicroVmRefusal>,
-    sandbox_opt_in: bool,
+    spending: FlowSpending,
 }
 
 async fn preflight(
@@ -508,17 +513,15 @@ async fn preflight(
     let result = async {
         let local = target.local()?;
         let runs = review_local::services(local, store, None)?;
-        let repository = PathBuf::from(target.repository_path()?);
-        let checked = run_blocking(FLOW_PREFLIGHT, move || {
-            runs.flow_isolation_preflight(&repository, &definition)
-        })
-        .await?;
+        let checked =
+            run_blocking(FLOW_PREFLIGHT, move || runs.flow_isolation_preflight(&definition))
+                .await?;
         let report = PreflightReport {
             ready: checked.ready(),
             version,
             backend: checked.backend,
             refusal: checked.refusal,
-            sandbox_opt_in: checked.sandbox_opt_in,
+            spending: checked.spending,
         };
         let mut text = if report.ready { PREFLIGHT_READY } else { PREFLIGHT_BLOCKED }.to_owned();
         match version {
@@ -530,6 +533,9 @@ async fn preflight(
         }
         if let Some(refusal) = report.refusal {
             text.push_str(&format!("\t{refusal}"));
+        }
+        if report.spending.agents > 0 {
+            text.push_str(&format!("\t{FLOW_SPENDING_LIMIT}: {}", report.spending));
         }
         text.push('\n');
         Output::new(FLOW_PREFLIGHT, &report, text)
@@ -600,6 +606,12 @@ async fn run_execution(
             validate_agent_run_repository_path(&package.repository_path)?;
             let runner =
                 runner_for_execution_path(Arc::clone(&store), &package.repository_path).await?;
+            let definition = saved_definition(&id, version).await?;
+            let spending =
+                FlowSpending::of(&definition, &store.load_configured_account_registry()?)?;
+            if spending.agents > 0 {
+                eprintln!("{FLOW_SPENDING_LIMIT}: {spending}");
+            }
             let execution =
                 gitvane_core::flow_start::start_flow(store, runner, id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
@@ -673,7 +685,7 @@ async fn run_remote_execution(
                 (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)
             }
             FlowRunCommand::Start { id, version, package } => {
-                let definition = remote_saved_definition(&id, version).await?;
+                let definition = saved_definition(&id, version).await?;
                 (
                     FlowOperation::Start {
                         flow_id: id,
@@ -770,7 +782,7 @@ fn record_definition(record: FlowRecord, version: Option<u32>) -> Result<FlowDef
         .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))
 }
 
-async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
+pub(crate) async fn saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
     let store = connection()?;
     if id == flows::BUILTIN_FLOW_ID {
         flows::ensure_builtin(&store).await?;

@@ -79,11 +79,10 @@ pub struct SessionArtifacts {
     pub(super) base_disk_bytes: u64,
     pub(super) sidecar_directory: Option<PathBuf>,
     pub(super) sidecar_digest: Option<String>,
-    #[cfg(target_os = "linux")]
-    pub(super) sidecar_owner_policy: crate::microvm::linux::SidecarOwnerPolicy,
     pub(super) runtime_directory: PathBuf,
     pub(super) layers: Vec<GuestLayerDisk>,
     pub(super) user_layer: Option<UserLayerAttachment>,
+    pub(super) antigravity: Option<AntigravityDisks>,
     pub(super) _base_view_lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
     pub(super) _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -155,15 +154,6 @@ pub struct DevicePlanRequest<'a> {
 }
 
 impl SessionArtifacts {
-    #[cfg(all(target_os = "linux", feature = "test-support"))]
-    pub fn with_trusted_sidecar_owner_for_test(
-        mut self,
-        owner_policy: crate::microvm::linux::SidecarOwnerPolicy,
-    ) -> Self {
-        self.sidecar_owner_policy = owner_policy;
-        self
-    }
-
     pub fn with_user_layer(mut self, user_layer: Option<UserLayerAttachment>) -> Self {
         self.user_layer = user_layer;
         self
@@ -172,6 +162,13 @@ impl SessionArtifacts {
     pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Self {
         self.layers = layers;
         self.user_layer = None;
+        self
+    }
+
+    pub fn with_antigravity(mut self, launcher: GuestLayerDisk, disks: AntigravityDisks) -> Self {
+        self.layers = vec![launcher];
+        self.user_layer = None;
+        self.antigravity = Some(disks);
         self
     }
 
@@ -240,7 +237,14 @@ impl SessionArtifacts {
             share,
             resources,
         )?
-        .with_layers(self.layers.clone())?;
+        .with_layers(
+            self.layers
+                .iter()
+                .chain(self.antigravity.as_ref().map(|disks| &disks.program))
+                .cloned()
+                .collect(),
+        )?
+        .with_account_disk(self.antigravity.as_ref().map(|disks| disks.account.clone()))?;
         if read_only_share {
             spec = spec.read_only_share();
         }
@@ -318,11 +322,10 @@ impl SessionArtifacts {
             base_disk_bytes,
             sidecar_directory,
             sidecar_digest,
-            #[cfg(target_os = "linux")]
-            sidecar_owner_policy: crate::microvm::linux::SidecarOwnerPolicy::root(),
             runtime_directory,
             layers: Vec::new(),
             user_layer: None,
+            antigravity: None,
             _base_view_lease: None,
             _artifact_leases: Vec::new(),
         })
@@ -354,9 +357,14 @@ impl SessionArtifacts {
 pub struct SelectedCliProfile {
     pub(super) cli: String,
     pub(super) payload: Vec<u8>,
+    pub(super) antigravity: Option<AntigravityDisks>,
 }
 
 impl SelectedCliProfile {
+    pub fn with_account_disk(disks: AntigravityDisks) -> Self {
+        Self { cli: ANTIGRAVITY_CLI.to_owned(), payload: Vec::new(), antigravity: Some(disks) }
+    }
+
     pub fn new(cli: String, mut payload: Vec<u8>) -> Result<Self> {
         if cli.is_empty()
             || cli.len() > MAX_CLI_ID_BYTES
@@ -373,7 +381,7 @@ impl SelectedCliProfile {
             payload.fill(0);
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
         }
-        Ok(Self { cli, payload })
+        Ok(Self { cli, payload, antigravity: None })
     }
 
     pub fn cli(&self) -> &str {

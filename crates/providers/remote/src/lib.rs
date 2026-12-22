@@ -41,8 +41,6 @@ pub use daemon_artifact::{
     verify_daemon_artifact_bundle,
 };
 pub use resource_bundle::VerifiedResourceBundle;
-#[cfg(feature = "test-support")]
-pub use resource_bundle::{clear_resource_bundle_test_pin, register_resource_bundle_test_pin};
 
 mod ssh_launcher;
 pub use ssh_launcher::{
@@ -81,8 +79,6 @@ pub use ssh_connect::{
 
 mod ssh_capture;
 mod ssh_invocation;
-#[cfg(feature = "test-support")]
-pub use ssh_invocation::{SshInvocationError as TestSshInvocationError, validate_identity};
 mod ssh_spawn;
 
 mod ssh_destination;

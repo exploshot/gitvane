@@ -21,12 +21,6 @@ impl LazyWorkerBackend {
         if let Some(backend) = self.backend.get() {
             return Ok(backend);
         }
-        #[cfg(feature = "test-support")]
-        let configured = match super::test_worker_backend::load(&self.config_directory) {
-            Some(result) => result?,
-            None => super::worker_bundle(&self.config_directory, self.owned)?.worker_backend()?,
-        };
-        #[cfg(not(feature = "test-support"))]
         let configured =
             super::worker_bundle(&self.config_directory, self.owned)?.worker_backend()?;
         Ok(self.backend.get_or_init(|| configured))

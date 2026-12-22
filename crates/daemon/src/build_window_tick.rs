@@ -1,7 +1,10 @@
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::time::Duration;
 
 use daemon_binding::DaemonReadBinding;
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use shared_errors::{AgentRunError, Error, RunHostUnavailableReason};
 
 const TICK_INTERVAL: Duration = Duration::from_secs(30);
@@ -13,19 +16,31 @@ pub(crate) async fn run(binding: DaemonReadBinding) -> Infallible {
     let mut ticker = tokio::time::interval(TICK_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut previous_error = None;
+    let mut reported = BTreeSet::new();
+    let mut ticks = FuturesUnordered::new();
     loop {
-        ticker.tick().await;
-        match binding.run_due_builds(jiff::Timestamp::now()).await {
+        let outcome = tokio::select! {
+            _ = ticker.tick() => {
+                ticks.push(binding.run_due_builds(&jiff::Timestamp::now));
+                continue;
+            }
+            Some(outcome) = ticks.next() => outcome,
+        };
+        match outcome {
             Ok(report) => {
                 previous_error = None;
                 for execution in &report.started {
                     eprintln!("{BUILD_STARTED}: {}", execution.id);
                 }
-                for failure in &report.failures {
-                    if is_isolation_unavailable(&failure.error) {
-                        continue;
+                let failures = report
+                    .failures
+                    .iter()
+                    .filter(|failure| !is_isolation_unavailable(&failure.error))
+                    .map(ToString::to_string);
+                for line in failures.chain(report.stopped.iter().map(ToString::to_string)) {
+                    if reported.insert(line.clone()) {
+                        eprintln!("{BUILD_START_FAILED}: {line}");
                     }
-                    eprintln!("{BUILD_START_FAILED}: {failure}");
                 }
             }
             Err(error) => {

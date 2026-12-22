@@ -641,6 +641,7 @@ async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
         &accounts,
         &NoopInboxSink,
         &providers::contract::time::SystemClock,
+        true,
     )
     .await
     .expect("poll");

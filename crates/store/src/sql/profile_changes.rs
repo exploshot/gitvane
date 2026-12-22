@@ -1,5 +1,3 @@
-#[cfg(feature = "test-support")]
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -23,19 +21,11 @@ const REVISION_EXHAUSTED: &str = "profile change revision exhausted";
 const ENGINE_CLOSED: &str = "profile change engine notifications closed";
 const CONTROL_CLOSED: &str = "profile change watcher control notifications closed";
 const WORKER_PANICKED: &str = "profile change watcher thread panicked";
-#[cfg(feature = "test-support")]
-const INJECTED_FAULT: &str = "profile change watcher injected test fault";
 const INITIAL_REVISION: u64 = 0;
 
 struct Control {
     active: usize,
     stopped: bool,
-}
-
-#[cfg(feature = "test-support")]
-#[derive(Clone)]
-struct Probe {
-    faults: Arc<AtomicU32>,
 }
 
 #[derive(Clone)]
@@ -44,8 +34,6 @@ struct Observer {
     control: watch::Sender<Control>,
     changes: watch::Sender<u64>,
     status: watch::Sender<Result<()>>,
-    #[cfg(feature = "test-support")]
-    probe: Probe,
 }
 
 pub(crate) struct ProfileChangeWatcher {
@@ -95,8 +83,6 @@ impl ProfileChangeWatcher {
                 control: watch::channel(Control { active: 0, stopped: false }).0,
                 changes: watch::channel(INITIAL_REVISION).0,
                 status: watch::channel(Ok(())).0,
-                #[cfg(feature = "test-support")]
-                probe: Probe { faults: Arc::new(AtomicU32::new(0)) },
             },
             worker: Mutex::new(None),
         }
@@ -156,11 +142,6 @@ impl ProfileChangeWatcher {
             handle.join().map_err(|_| failure(WORKER_PANICKED))?;
         }
         stopped
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn fail_next_attempts_for_test(&self, count: u32) {
-        self.observer.probe.faults.store(count, Ordering::Release);
     }
 
     fn start_when_needed(&self) -> Result<()> {
@@ -225,7 +206,6 @@ impl Observer {
     async fn follow(&self, wake: &mut watch::Receiver<Control>) -> Result<()> {
         let mut source = self.subscribe()?;
         loop {
-            self.injected_fault()?;
             source.has_changed().map_err(|_| failure(ENGINE_CLOSED))?;
             source.mark_unchanged();
             self.recover();
@@ -246,24 +226,6 @@ impl Observer {
         self.durable
             .with_engine(|engine| Ok(engine.subscribe()))
             .map_err(|error| failure(&error.to_string()))
-    }
-
-    #[cfg(feature = "test-support")]
-    fn injected_fault(&self) -> Result<()> {
-        if self
-            .probe
-            .faults
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |faults| faults.checked_sub(1))
-            .is_ok()
-        {
-            return Err(failure(INJECTED_FAULT));
-        }
-        Ok(())
-    }
-
-    #[cfg(not(feature = "test-support"))]
-    fn injected_fault(&self) -> Result<()> {
-        Ok(())
     }
 
     fn report(&self, error: shared_errors::Error) {

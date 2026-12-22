@@ -16,7 +16,7 @@ KERNEL = b'kernel'
 BASE_IMAGE = b'hsqsbase'
 LAYER_IMAGE = b'hsqslayer'
 REVISION = 'a' * 40
-EXPECTED_LAYERS = {'codex', 'claude-code', 'rust-toolchain', 'nix-builder'}
+EXPECTED_LAYERS = {'codex', 'claude-code', 'rust-toolchain', 'nix-builder', 'antigravity'}
 KERNEL_CONFIG = {
     architecture: '\n'.join(
         [f'CONFIG_{option}=y' for option in sorted(

@@ -158,17 +158,23 @@ impl ForgejoAdapter {
         let path = extended(&base, &[PULLS_SEGMENT, &positive_number(number)?, "files"]);
         let known =
             if matches!(cursor, PageCursor::First) { None } else { self.known_diff(&path)? };
-        let diff = match known {
-            Some(diff) => diff,
+        let client = self.client();
+        let (diff, before) = match known {
+            Some(diff) => (diff, None),
             None => {
-                let diff = Arc::new(pull_diff(self.client(), &base, number).await?);
-                *self.diff.lock().map_err(|_| wire::invalid(DIFF_CACHE_POISONED))? =
-                    Some((path.clone(), Arc::clone(&diff)));
-                diff
+                let before = self.rest.change_request(repository, number).await?.head_oid;
+                (Arc::new(pull_diff(client, &base, number).await?), Some(before))
             }
         };
-        let client = self.client();
         let mut page = client.page(&borrow_path(&path), &client.page_query(), cursor).await?;
+        if let Some(before) = before {
+            let after = self.rest.change_request(repository, number).await?.head_oid;
+            if before != after {
+                return Err(wire::review_head_changed());
+            }
+            *self.diff.lock().map_err(|_| wire::invalid(DIFF_CACHE_POISONED))? =
+                Some((path.clone(), Arc::clone(&diff)));
+        }
         diff.attach(&mut page.items);
         map_page(page, parse_changed_file)
     }

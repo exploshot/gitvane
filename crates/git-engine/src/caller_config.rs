@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf};
 
-use git2::{Config, ConfigLevel, ErrorCode, Repository};
+use git2::{Config, ConfigLevel, ErrorClass, ErrorCode, Repository};
 use shared_errors::Error;
 
 use super::git_environment::GitEnvironmentPolicy;
@@ -51,9 +51,22 @@ pub(crate) fn load(
     repo: Option<&Repository>,
     policy: GitEnvironmentPolicy,
 ) -> Result<Config, Error> {
+    load_with(repo, policy, "")
+}
+
+pub(crate) fn load_with(
+    repo: Option<&Repository>,
+    policy: GitEnvironmentPolicy,
+    overrides: &str,
+) -> Result<Config, Error> {
     if let Some(repo) = repo {
-        let config = repo.config().map_err(failure)?;
+        let mut config = repo.config().map_err(failure)?;
         if policy == GitEnvironmentPolicy::ScrubInherited {
+            if !overrides.is_empty() {
+                config
+                    .add_buffer_with_repo(overrides, ConfigLevel::App, Some(repo))
+                    .map_err(failure)?;
+            }
             return Ok(config);
         }
         match config.open_level(ConfigLevel::App) {
@@ -120,14 +133,19 @@ pub(crate) fn load(
             }
         }
     }
+    contents.push_str(overrides);
     config.add_buffer_with_repo(&contents, ConfigLevel::App, repo).map_err(failure)?;
     Ok(config)
 }
 
 pub(crate) fn open(path: &str, policy: GitEnvironmentPolicy) -> Result<Repository, Error> {
     let repo = super::repository::open_repository(path)?;
-    repo.set_config(&load(Some(&repo), policy)?).map_err(failure)?;
+    apply(&repo, policy)?;
     Ok(repo)
+}
+
+pub(crate) fn apply(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
+    repo.set_config(&load(Some(repo), policy)?).map_err(failure)
 }
 
 pub(crate) fn signature(
@@ -171,9 +189,18 @@ fn add_file(
             Some(repo) => config.add_file_with_repo(&path, level, false, repo),
             None => config.add_file(&path, level, false),
         }
-        .map_err(failure),
+        .map_err(|error| config_file_error(&path, error)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
         Err(error) => Err(failure(error)),
+    }
+}
+
+fn config_file_error(path: &std::path::Path, error: git2::Error) -> Error {
+    match error.class() {
+        ErrorClass::Os | ErrorClass::Filesystem => {
+            Error::GitConfigurationUnreadable { path: path.to_path_buf() }
+        }
+        _ => failure(error),
     }
 }
 

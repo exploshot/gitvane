@@ -16,13 +16,15 @@ test = false
 
 [[bin]]
 name = "e2e_fixtures"
-path = "src/bin/e2e_fixtures.rs"
+path = "tests/fixtures/e2e_fixtures.rs"
 test = false
 
 [dependencies]
 getrandom = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
+encoding_rs = { workspace = true }
 flate2 = { workspace = true }
+jiff = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tracing = { workspace = true }
@@ -36,6 +38,7 @@ sha1 = { workspace = true }
 rusqlite = { workspace = true }
 diesel = { workspace = true }
 regex = { workspace = true }
+unicode-width = { workspace = true }
 url = { workspace = true }
 tree-sitter = { workspace = true }
 tree-sitter-rust = { workspace = true }

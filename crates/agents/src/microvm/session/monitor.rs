@@ -291,8 +291,7 @@ pub(super) async fn monitor(
                         .as_ref()
                         .cloned()
                         .ok_or_else(|| Error::MicroVmHostRejected { cause: Box::new(HostFailureCause::new(HostOperation::Scan, MicroVmStage::ShareRevalidation, HostPredicate::SharePresent)) })?;
-                    let revalidator = Arc::clone(&scan_inner.services.worktree_revalidator);
-                    revalidator(&share)
+                    share.revalidate()
                 });
             }
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
@@ -403,6 +402,7 @@ pub fn failed_guest_exit(error: &Error, stage: MicroVmStage) -> GuestExit {
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             GuestExit::SubscriptionRefreshFailed
         }
+        Error::ModelKeyRefused { reason } => GuestExit::ModelKeyRefused { reason: *reason },
         _ => {
             GuestExit::HostRejected { cause: Box::new(HostFailureCause::from_error(error, stage)) }
         }

@@ -247,7 +247,11 @@ impl ForgeCloneView {
                 )),
             WizardStep::Destination => layout::column(layout::NORMAL)
                 .child(heading(copy::WIZARD_DESTINATION_TITLE))
-                .child(muted_text(format!("{} {}", copy::FORGE_FOLDER, self.folder)))
+                .child(muted_text(format!(
+                    "{} {}",
+                    copy::FORGE_FOLDER,
+                    copy::home_relative(&self.folder)
+                )))
                 .child(h_flex().child(button(
                     ButtonKind::Secondary,
                     FORGE_BROWSE_ID,

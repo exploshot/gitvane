@@ -43,8 +43,8 @@ use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::shortcuts::{PULL_REQUESTS_LIST_CONTEXT, PullRequestApprove};
 use crate::theme;
 use crate::views::{
-    pull_request_command_work, spawn_ci_insights, spawn_conversation, spawn_merge_options,
-    spawn_pull_request_command, spawn_reviewer_search,
+    load_when_settled, pull_request_command_work, spawn_ci_insights, spawn_conversation,
+    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
 };
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -78,6 +78,7 @@ impl RepositoryView {
                 }
             }
             RepositoryPullRequestsAction::Select(number) => {
+                self.pr_selection_settle = None;
                 if let Some((repository, number)) = self.repository_pull_requests.select(number) {
                     self.load_ci_insights(repository, number, cx);
                 }
@@ -1024,10 +1025,13 @@ impl RepositoryView {
                 self.open_selected_review(cx);
             }
             PullRequestKey::Move(movement) => {
-                if let Some((repository, number)) =
-                    self.repository_pull_requests.select_cursor(movement)
-                {
-                    self.load_ci_insights(repository, number, cx);
+                if self.repository_pull_requests.select_cursor(movement).is_some() {
+                    load_when_settled(
+                        self,
+                        |view| &mut view.pr_selection_settle,
+                        Self::load_selected_details,
+                        cx,
+                    );
                 }
                 self.load_outbox(cx);
             }
@@ -1136,6 +1140,14 @@ impl RepositoryView {
                 }
             },
         );
+    }
+
+    fn load_selected_details(&mut self, cx: &mut Context<Self>) {
+        let model = &self.repository_pull_requests;
+        let selected = model.selected_row().map(|row| row.number);
+        if let Some((repository, number)) = model.repository().cloned().zip(selected) {
+            self.load_ci_insights(repository, number, cx);
+        }
     }
 
     pub(super) fn load_ci_insights(

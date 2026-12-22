@@ -81,59 +81,37 @@ impl IssueOrigin {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueFilter {
-    #[default]
-    Open,
-    Assigned,
-    Mentioned,
+super::enum_metadata! {
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IssueFilter {
+        #[default]
+        Open => (copy::ISSUES_SCOPE_OPEN, IssueScope::Open),
+        Assigned => (copy::ISSUES_SCOPE_ASSIGNED, IssueScope::Assigned),
+        Mentioned => (copy::ISSUES_SCOPE_MENTIONED, IssueScope::Open),
+    }
+    label: &'static str = 0;
+    tracker_scope: IssueScope = 1;
 }
 
 impl IssueFilter {
     pub const CHOICES: [Self; 3] = [Self::Open, Self::Assigned, Self::Mentioned];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Open => copy::ISSUES_SCOPE_OPEN,
-            Self::Assigned => copy::ISSUES_SCOPE_ASSIGNED,
-            Self::Mentioned => copy::ISSUES_SCOPE_MENTIONED,
-        }
-    }
-
-    fn tracker_scope(self) -> IssueScope {
-        match self {
-            Self::Assigned => IssueScope::Assigned,
-            Self::Open | Self::Mentioned => IssueScope::Open,
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueStateFilter {
-    #[default]
-    Open,
-    InProgress,
-    Closed,
+super::enum_metadata! {
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IssueStateFilter {
+        #[default]
+        Open => (copy::ISSUES_FILTER_OPEN, ProviderIssueState::Open),
+        InProgress => (copy::ISSUES_FILTER_IN_PROGRESS, ProviderIssueState::Open),
+        Closed => (copy::ISSUES_FILTER_CLOSED, ProviderIssueState::Closed),
+    }
+    label: &'static str = 0;
+    provider_state: ProviderIssueState = 1;
 }
 
 impl IssueStateFilter {
     const TRACKER: [Self; 2] = [Self::Open, Self::InProgress];
     const PROVIDER: [Self; 3] = [Self::Open, Self::InProgress, Self::Closed];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Open => copy::ISSUES_FILTER_OPEN,
-            Self::InProgress => copy::ISSUES_FILTER_IN_PROGRESS,
-            Self::Closed => copy::ISSUES_FILTER_CLOSED,
-        }
-    }
-
-    fn provider_state(self) -> ProviderIssueState {
-        match self {
-            Self::Closed => ProviderIssueState::Closed,
-            Self::Open | Self::InProgress => ProviderIssueState::Open,
-        }
-    }
 
     fn admits(self, category: TrackerStateCategory) -> bool {
         match self {
@@ -144,24 +122,19 @@ impl IssueStateFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueSort {
-    #[default]
-    Updated,
-    Title,
-    Id,
+super::enum_metadata! {
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IssueSort {
+        #[default]
+        Updated => (copy::ISSUES_SORT_UPDATED,),
+        Title => (copy::ISSUES_SORT_TITLE,),
+        Id => (copy::ISSUES_SORT_LABEL,),
+    }
+    label: &'static str = 0;
 }
 
 impl IssueSort {
     pub const CHOICES: [Self; 3] = [Self::Updated, Self::Title, Self::Id];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Updated => copy::ISSUES_SORT_UPDATED,
-            Self::Title => copy::ISSUES_SORT_TITLE,
-            Self::Id => copy::ISSUES_SORT_LABEL,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,6 +311,10 @@ fn provider_transition_label(transition: ProviderIssueTransition) -> &'static st
         ProviderIssueTransition::Close => copy::ISSUE_TRANSITION_CLOSED,
         ProviderIssueTransition::CloseNotPlanned => copy::ISSUE_TRANSITION_NOT_PLANNED,
     }
+}
+
+fn details_complete(issue: &TrackerIssuePreview) -> bool {
+    issue.details.as_ref().is_some_and(|details| details.linked_issues.is_some())
 }
 
 fn assignee(login: &str) -> TrackerAssignee {
@@ -716,7 +693,7 @@ impl IssuesModel {
         &mut self,
         index: usize,
     ) -> Option<(u64, ProviderRepository, u64)> {
-        if self.visible().get(index)?.details.is_some() {
+        if details_complete(self.visible().get(index)?) {
             return None;
         }
         let (repository, number) = self.provider_target(index)?;
@@ -729,6 +706,19 @@ impl IssuesModel {
         }
         if let Some(repository) = self.provider_repository() {
             self.include_provider_reference(repository, issue);
+        }
+    }
+
+    pub fn apply_provider_comment_page(&mut self, generation: u64, issue: &ProviderIssue) {
+        let complete = match &self.provider {
+            ProviderListing::Linked(linked) => linked
+                .entries
+                .iter()
+                .any(|entry| entry.number == issue.number && details_complete(&entry.preview)),
+            ProviderListing::Unloaded | ProviderListing::Unlinked => false,
+        };
+        if !complete {
+            self.apply_provider_detail(generation, issue);
         }
     }
 

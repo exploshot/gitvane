@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread};
+
 use crate::common;
 use serde_json::{Value, json};
 use shared_types::agent_runtime::{
@@ -7,9 +11,7 @@ use shared_types::agent_runtime::{
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
-use store::{
-    BusFixture, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread, open_app_sql_store,
-};
+use store::open_app_sql_store;
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::BusService;
 const BRIDGE_BODY: &str = "review body";
@@ -34,7 +36,7 @@ const STALE_GENERATION_DELTA: u64 = 1;
 
 fn fixture() -> TempDir {
     let directory = tempfile::tempdir().expect("temporary app data");
-    drop(BusFixture::open(directory.path()).expect("durable database"));
+    drop(BusSeed::open(directory.path()).expect("durable database"));
     directory
 }
 
@@ -84,7 +86,7 @@ fn scoped_run_record(run_id: AgentRunId, repository_id: String) -> store::AgentR
             worktree_path: None,
             kind: RunKind::LocalTask,
             state: RunState::Queued,
-            required_isolation: IsolationClass::DirectProcess,
+            required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
             attempt: RunAttempt::new(0),
             revision: 0,
@@ -137,7 +139,7 @@ async fn scoped_bus_fixture() -> ScopedBusFixture {
         ))
         .await
         .expect("foreign run");
-    let seed = BusFixture::open(&root).expect("bus fixture");
+    let seed = BusSeed::open(&root).expect("bus fixture");
     seed.put_principal(&StoredBusPrincipal::agent_run(&run_id_text, None, SCOPED_RUN_TIMESTAMP))
         .expect("run principal");
     seed.put_mailbox(&StoredBusMailboxRow {
@@ -321,7 +323,7 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
 }
 
 fn seed_note_thread(root: &Path) {
-    let seed = BusFixture::open(root).expect("bus fixture");
+    let seed = BusSeed::open(root).expect("bus fixture");
     seed.put_thread(&StoredBusThread::note(NOTE_THREAD, NOTE_THREAD_CREATED_AT_MS))
         .expect("note thread");
 }

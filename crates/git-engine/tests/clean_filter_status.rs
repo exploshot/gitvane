@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
-use git_engine::{diff_workdir_to_index, get_repository_status};
+use git_engine::{get_diff, get_repository_status};
 use git2::{FileMode, Repository, Signature};
 
 const FILTER_NAME: &str = "upper";
@@ -61,7 +61,10 @@ fn clean_filter_decides_dirtiness_exactly_as_stock_git_reports_it() {
         get_repository_status(path).unwrap().entries.into_iter().map(|entry| entry.path).collect();
     assert_eq!(reported, stock);
 
-    let diffed: BTreeSet<String> =
-        diff_workdir_to_index(path).unwrap().into_iter().filter_map(|file| file.new_path).collect();
+    let diffed: BTreeSet<String> = get_diff(path, &shared_types::DiffTarget::WorkdirToIndex)
+        .unwrap()
+        .into_iter()
+        .filter_map(|file| file.new_path)
+        .collect();
     assert_eq!(diffed, stock);
 }

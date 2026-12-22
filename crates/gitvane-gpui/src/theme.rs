@@ -242,6 +242,10 @@ const DARK: Palette = Palette {
     rem_size_px: BASE_REM_PX,
 };
 
+pub fn palette_of(dark: bool) -> Palette {
+    if dark { DARK } else { LIGHT }
+}
+
 const LIGHT: Palette = Palette {
     is_dark: false,
     background: 0xf5f6f8,
@@ -405,10 +409,6 @@ thread_local! {
 
 pub fn palette() -> Palette {
     CURRENT.with(Cell::get)
-}
-
-pub fn palette_of(dark: bool) -> Palette {
-    if dark { DARK } else { LIGHT }
 }
 
 #[derive(Clone, Copy)]
@@ -850,8 +850,10 @@ pub const MONO_FONT_FAMILY: &str =
 pub const JOB_HISTORY_LIMIT: usize = 32;
 pub const JOB_ROUTINE_VISIBLE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 pub const CODE_INDEX_QUIET_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+pub const CODE_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
 pub const JOB_STARTED_COMPLETED_UNITS: u32 = 0;
 pub const REPO_PR_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
+pub const PR_SELECTION_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const REPO_PR_AUTO_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 pub const REVIEWER_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
@@ -882,8 +884,8 @@ pub const MODEL_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::fro
 pub const MODEL_LOGIN_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 pub const MODEL_MIN_CONCURRENCY: usize =
     shared_types::account_registry::DEFAULT_ACCOUNT_CONCURRENCY_CAP;
-pub const MODEL_ENDPOINT_PREFIX: &str = "https://";
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+pub const DUE_BUILD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;
 pub const CHIP_GAP_PX: f32 = 5.0;
 pub const SIDEBAR_BOTTOM_PADDING_PX: f32 = 24.0;
@@ -1065,8 +1067,10 @@ pub const MULTIPLAN_CARD_WAITS: usize = 2;
 pub const MULTIPLAN_FOCUS_LINKS: usize = 8;
 pub const MULTIPLAN_EDGE_LABEL_MAX_CHARS: usize = 48;
 pub const MULTIPLAN_COLUMN_GAP_PX: f32 = 48.0;
+pub const MULTIPLAN_LABELLED_COLUMN_GAP_PX: f32 = 168.0;
 pub const MULTIPLAN_GRAPH_HEIGHT_PX: f32 = 560.0;
 pub const MULTIPLAN_NEARBY_MAX_HEIGHT_PX: f32 = 320.0;
+pub const MULTIPLAN_REPOSITORIES_MAX_HEIGHT_PX: f32 = 160.0;
 pub const MULTIPLAN_SUMMARY_SCALE: f32 = 1.0;
 pub const MULTIPLAN_QUEUE_WIDTH_PX: f32 = 320.0;
 pub const MULTIPLAN_COLUMN_HEADER_PX: f32 = 24.0;
@@ -1353,7 +1357,7 @@ pub const DEPENDENCY_FACET_SELECTED_BORDER_PERCENT: u32 = 40;
 pub const AGENT_MAP_FRAME_GAP_PX: f32 = 24.0;
 pub const AGENT_MAP_CONSOLE_MAX_HEIGHT_PX: f32 = 420.0;
 pub const AGENT_OWNERSHIP_MAX_HEIGHT_PX: f32 = 200.0;
-pub const AGENT_METRICS_KIND_COLUMN_PX: f32 = 120.0;
+pub const AGENT_METRICS_KIND_COLUMN_PX: f32 = 168.0;
 pub const AGENT_METRICS_NUMBER_COLUMN_PX: f32 = 84.0;
 pub const AGENT_METRICS_DAY_COLUMN_PX: f32 = 96.0;
 pub const AGENT_METRICS_THROUGHPUT_DAYS: usize = 14;

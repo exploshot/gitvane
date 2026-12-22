@@ -27,7 +27,9 @@ BASE_TYPES = guest_image_media.BASE_TYPES
 LAYER_TYPES = guest_image_media.LAYER_TYPES
 CORE_ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
 BUILDER_ARTIFACT = 'nix-builder'
-ARTIFACTS = (*CORE_ARTIFACTS, BUILDER_ARTIFACT)
+ARTIFACTS = (*CORE_ARTIFACTS, BUILDER_ARTIFACT, 'antigravity')
+LAYER_SETS = tuple(set(names) - {'base'} for names in
+                   (CORE_ARTIFACTS, (*CORE_ARTIFACTS, BUILDER_ARTIFACT), ARTIFACTS))
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 CERTIFICATE_IDENTITY = (r'^https://github\.com/exploshot/next-git-gui/'
                         r'\.github/workflows/guest-image\.yml@refs/heads/main$')
@@ -187,11 +189,10 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, manifest
         if manifest.get('arch') != architecture or manifest.get('format') != 'squashfs':
             raise ValueError('guest architecture or format mismatch')
         layers = manifest.get('layers')
-        if not isinstance(layers, list) or len(layers) not in (len(CORE_ARTIFACTS) - 1,
-                                                               len(ARTIFACTS) - 1):
+        if not isinstance(layers, list) or len(layers) not in {len(names) for names in LAYER_SETS}:
             raise ValueError('unexpected guest layer set')
         layer_names = {entry['name'] for entry in layers}
-        if layer_names not in (set(CORE_ARTIFACTS) - {'base'}, set(ARTIFACTS) - {'base'}):
+        if len(layer_names) != len(layers) or layer_names not in LAYER_SETS:
             raise ValueError('unexpected guest layer names')
         if BUILDER_ARTIFACT in layer_names and manifest.get('userLayerDevice') != {
                 'name': 'user', 'device': '/dev/vdg',

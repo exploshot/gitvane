@@ -591,10 +591,9 @@ impl From<DependencyInventoryRead> for LoadedRows {
     }
 }
 
-pub async fn matched_inventory<R, F>(
+pub async fn listed_inventory<R, F>(
     read: &R,
     state: &Arc<store::SqlStore>,
-    directory: &Path,
     revision: String,
 ) -> Result<MatchedInventory>
 where
@@ -602,7 +601,16 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let settings = settings_blocking(state).await?;
-    match_revision(read, directory, &settings, revision, true).await
+    list_revision(read, &settings, revision, true).await
+}
+
+pub async fn matched_inventory(
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    listed: MatchedInventory,
+) -> Result<MatchedInventory> {
+    let settings = settings_blocking(state).await?;
+    match_listed(directory, &settings, listed).await
 }
 
 async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
@@ -634,18 +642,44 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    let listed = list_revision(read, settings, revision, with_transitive).await?;
+    match_listed(directory, settings, listed).await
+}
+
+async fn list_revision<R, F>(
+    read: &R,
+    settings: &DependencyInsightSettings,
+    revision: String,
+    with_transitive: bool,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     let typed = DependencyRevision::try_new(revision)?;
     let online = online_scan_available(settings);
     let outcome =
         fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
+    let transitive = match &outcome {
+        DependencyInventoryOutcome::Ready(inventory) if with_transitive => {
+            transitive_rows(&inventory.inventory.nodes)?
+        }
+        _ => Vec::new(),
+    };
+    Ok(MatchedInventory { outcome, transitive, online })
+}
+
+async fn match_listed(
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    listed: MatchedInventory,
+) -> Result<MatchedInventory> {
+    let MatchedInventory { outcome, transitive, online } = listed;
     let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
-        return Ok(MatchedInventory { outcome, transitive: Vec::new(), online });
+        return Ok(MatchedInventory { outcome, transitive, online });
     };
-    let (matchable, rejected) = if with_transitive {
-        transitive_rows(&inventory.inventory.nodes)?
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (matchable, rejected): (Vec<_>, Vec<_>) =
+        transitive.into_iter().partition(dependency_insights::matcher::is_matchable);
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
     let direct = std::mem::take(&mut inventory.direct);
     let (mut transitive, matched) = run_blocking(INVENTORY_OPERATION, move || {
@@ -661,15 +695,12 @@ where
     })
 }
 
-fn transitive_rows(
-    nodes: &[DependencyNode],
-) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    let rows = nodes
+fn transitive_rows(nodes: &[DependencyNode]) -> Result<Vec<DependencyInsight>> {
+    nodes
         .iter()
         .filter(|node| node.relation != DependencyRelation::Direct)
         .map(transitive_insight)
-        .collect::<Result<Vec<_>>>()?;
-    Ok(rows.into_iter().partition(dependency_insights::matcher::is_matchable))
+        .collect()
 }
 
 fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
@@ -710,6 +741,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
     Ok(row)
 }
 
+#[derive(Debug, Clone)]
 pub struct MatchedInventory {
     pub outcome: DependencyInventoryOutcome,
     pub transitive: Vec<DependencyInsight>,
@@ -892,9 +924,9 @@ pub fn match_read_pair(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    let mut corpus =
+    let corpus =
         store::advisory::AdvisoryStore::open_with_budget(directory, settings.corpus_budget_bytes)?;
-    dependency_insights::matcher::match_pair(&mut corpus, base, head, now_millis()?)
+    dependency_insights::matcher::match_pair(&corpus, base, head, now_millis()?)
 }
 
 pub fn report(

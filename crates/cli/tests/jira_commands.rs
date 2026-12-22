@@ -1,10 +1,11 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use gitvane_cli::commands::issue::{JiraIssueCommand, jira_with_source};
-use gitvane_core::issue_trackers::JiraIssueSource;
+use gitvane_core::issue_trackers::{
+    JiraIssueRead, JiraIssueReadOutcome, JiraIssueSource, jira_read_with_source,
+};
 use providers::jira::{parse_issue_preview, parse_search_results};
-use serde_json::{Value, json};
+use serde_json::Value;
 use shared_errors::Error;
 use shared_types::{TrackerConnection, TrackerIssueOutcome, TrackerIssuePreview, TrackerSource};
 
@@ -67,51 +68,42 @@ impl JiraIssueSource for FixtureJiraSource {
 #[tokio::test]
 async fn jira_list_renders_fixture_success_and_next_page() {
     let source = FixtureJiraSource { expected_jql: LIST_JQL, more: true };
-    let output = jira_with_source(
-        JiraIssueCommand::List {
-            connection_id: CONNECTION_ID.to_owned(),
-            project_key: PROJECT_KEY.to_owned(),
-            offset: 0,
-        },
+    let output = jira_read_with_source(
+        JiraIssueRead::List { project_key: PROJECT_KEY.to_owned(), offset: 0 },
         &source,
     )
     .await
     .expect("list output");
-    assert_eq!(output.command, "issue.jira.list");
-    assert_eq!(output.result["issues"][0]["issueId"], json!(ISSUE_ID));
-    assert_eq!(output.result["hasMore"], json!(true));
-    assert!(output.text.contains("More issues: use --offset 20"));
+    let JiraIssueReadOutcome::Page { issues, offset, has_more } = output else {
+        panic!("expected Jira issue page");
+    };
+    assert!(!issues.is_empty());
+    assert_eq!(issues[0].issue_id, ISSUE_ID);
+    assert_eq!(offset, 0);
+    assert!(has_more);
 }
 
 #[tokio::test]
 async fn jira_show_renders_fixture_success() {
     let source = FixtureJiraSource { expected_jql: JQL, more: false };
-    let output = jira_with_source(
-        JiraIssueCommand::Show {
-            connection_id: CONNECTION_ID.to_owned(),
-            issue_id: ISSUE_ID.to_owned(),
-        },
-        &source,
-    )
-    .await
-    .expect("show output");
-    assert_eq!(output.command, "issue.jira.show");
-    assert_eq!(output.result["kind"], json!("found"));
-    assert_eq!(output.result["issue"]["issueId"], json!(ISSUE_ID));
-    assert!(output.text.contains("Ship the Jira adapter"));
+    let output =
+        jira_read_with_source(JiraIssueRead::Show { issue_id: ISSUE_ID.to_owned() }, &source)
+            .await
+            .expect("show output");
+    let JiraIssueReadOutcome::Issue(TrackerIssueOutcome::Found { issue }) = output else {
+        panic!("expected Jira issue");
+    };
+    assert_eq!(issue.issue_id, ISSUE_ID);
+    assert_eq!(issue.summary, "Ship the Jira adapter");
 }
 
 #[tokio::test]
 async fn jira_show_rejects_invalid_key_before_fetch() {
     let source = FixtureJiraSource { expected_jql: JQL, more: false };
-    let error = jira_with_source(
-        JiraIssueCommand::Show {
-            connection_id: CONNECTION_ID.to_owned(),
-            issue_id: "bad key".to_owned(),
-        },
-        &source,
-    )
-    .await
-    .expect_err("invalid Jira issue key");
-    assert!(matches!(error, gitvane_cli::reply::Failure::Local(Error::Validation { .. })));
+    let error =
+        jira_read_with_source(JiraIssueRead::Show { issue_id: "bad key".to_owned() }, &source)
+            .await
+            .err()
+            .expect("invalid Jira issue key");
+    assert!(matches!(error, Error::Validation { .. }));
 }

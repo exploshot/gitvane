@@ -1,5 +1,5 @@
 use gpui::{
-    App, AsyncApp, Context, WeakEntity, WebViewDocument, WebViewEvent, WebViewHandle,
+    AnyElement, App, AsyncApp, Context, WeakEntity, WebViewDocument, WebViewEvent, WebViewHandle,
     WebViewMessage, WebViewScript, WebViewUnavailable,
 };
 use shared_errors::Result;
@@ -19,9 +19,9 @@ use crate::jobs::{JobOutcome, settle, track};
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
     ComparisonAction, PreviewAction, PreviewComponents, PreviewFile, PreviewModel, PreviewSide,
-    preview_export_result, preview_pair_refusal,
+    preview_export_result, preview_pair_refusal, preview_rejection_line,
 };
-use crate::organisms::PreviewDock;
+use crate::organisms::{PreviewDock, RepositoryPullRequestsHandler, preview_configuration_dialog};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 
@@ -171,6 +171,32 @@ impl RepositoryView {
                     );
                 }
             }
+            PreviewAction::Configure => {
+                if model.begin_configure() {
+                    self.finish_preview(
+                        run,
+                        copy::JOB_READING_PREVIEW_CONFIGURATION,
+                        copy::PREVIEW_CONFIGURE_READ_FAILED,
+                        runtime.preview_configuration_has_comments(path),
+                        PreviewModel::apply_form,
+                        cx,
+                    );
+                }
+            }
+            PreviewAction::Edit(field, text) => model.edit_form(field, text),
+            PreviewAction::CancelEdit => model.cancel_form(),
+            PreviewAction::Save => match model.begin_save() {
+                Some(Ok((identity, edit))) => self.finish_preview(
+                    run,
+                    copy::JOB_CONFIGURING_PREVIEW,
+                    copy::PREVIEW_CONFIGURE_FAILED,
+                    runtime.preview_edit(path, identity, edit),
+                    PreviewModel::apply_open,
+                    cx,
+                ),
+                Some(Err(rejection)) => self.refuse(preview_rejection_line(rejection), cx),
+                None => {}
+            },
             PreviewAction::Start => {
                 if let Some(identity) = model.begin_start() {
                     let left = vec![identity.clone()];
@@ -238,6 +264,13 @@ impl RepositoryView {
         }
         self.settle_preview(side, cx);
         cx.notify();
+    }
+
+    pub fn preview_form(&self, on_action: &RepositoryPullRequestsHandler) -> Option<AnyElement> {
+        PREVIEW_SIDES.into_iter().find_map(|side| {
+            let form = self.repository_pull_requests.preview_side(side).form()?;
+            Some(preview_configuration_dialog(form, side, &self.preview_form_focus, on_action))
+        })
     }
 
     pub fn preview_dock(&self, number: u64) -> Option<PreviewDock> {

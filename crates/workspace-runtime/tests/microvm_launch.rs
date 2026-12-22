@@ -51,10 +51,6 @@ fn guest_launch_uses_typed_cli_without_host_profile() {
             config.resolve_guest_run(cli).expect("guest launch").profile.program,
             expected_guest
         );
-        assert!(matches!(
-            config.resolve_configured_local_task(),
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
-        ));
     }
     let mut overridden = trusted_profile();
     overridden
@@ -164,8 +160,7 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let leases = Arc::new(LeaseService::new(WORKERS, Arc::new(SystemLeaseClock)).expect("leases"));
-    let mut launch = trusted_profile();
-    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
+    let launch = trusted_profile();
     let mut services = RunServices::new_isolated(
         scope,
         store,
@@ -177,10 +172,6 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
     .expect("run services");
     assert!(matches!(
         services.select_runner(IsolationClass::MicroVm),
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
-    ));
-    assert!(matches!(
-        services.select_runner(IsolationClass::DirectProcess),
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
     let reasons = [

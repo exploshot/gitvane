@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use redb::ReadableDatabase;
-use redb::{ReadableTable, TableHandle};
+use redb::{ReadableDatabase, ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::CiCheckAttempt;

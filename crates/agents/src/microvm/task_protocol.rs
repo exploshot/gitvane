@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -15,6 +16,7 @@ use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
 use shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES;
 
+use crate::cli_driver::{ANTIGRAVITY_PROGRAM, antigravity_prompt};
 use crate::conflict_delivery::{self, ConflictBundleFile};
 use crate::{
     GuestCommandSpec, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
@@ -420,7 +422,7 @@ pub fn encode_cli_request(
     output_updates: usize,
     environment_overlay: bool,
 ) -> Result<Vec<u8>> {
-    if !matches!(command.program, CLAUDE_PROGRAM | CODEX_PROGRAM)
+    if !matches!(command.program, CLAUDE_PROGRAM | CODEX_PROGRAM | ANTIGRAVITY_PROGRAM)
         || (command.resume_session.is_some()
             && command.arguments.len() > MAX_WORKER_PROFILE_ARGUMENTS - RESUME_ARGUMENTS)
         || std::str::from_utf8(&command.stdin).is_err()
@@ -444,9 +446,14 @@ pub fn encode_cli_request(
         output_updates,
     };
     let bundle = conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
+    let input = if command.program == ANTIGRAVITY_PROGRAM {
+        Cow::Owned(antigravity_prompt(&command.stdin, bundle.is_some())?)
+    } else {
+        Cow::Borrowed(command.stdin.as_slice())
+    };
     encode_fields(
         &profile,
-        &command.stdin,
+        &input,
         &limits,
         DEFAULT_PROCESS_CAP,
         if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_AGENT_GIT },

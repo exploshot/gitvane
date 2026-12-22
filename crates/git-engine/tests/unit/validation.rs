@@ -67,3 +67,13 @@ fn restack_git_directory_boundary_refuses_lexically_valid_metadata_alias() {
     ));
     assert_eq!(fs::read(target).unwrap(), config_before);
 }
+
+#[test]
+fn canonical_oid_hex_accepts_only_full_lowercase_ascii_hex() {
+    let valid = "a".repeat(super::SHA1_OID_HEX_LEN);
+    assert!(super::is_canonical_oid_hex(&valid));
+    assert!(!super::is_canonical_oid_hex(&valid.to_uppercase()));
+    assert!(!super::is_canonical_oid_hex(&valid[..valid.len() - 1]));
+    assert!(!super::is_canonical_oid_hex(&format!("{}g", &valid[1..])));
+    assert!(!super::is_canonical_oid_hex(&format!("é{}", &valid[2..])));
+}

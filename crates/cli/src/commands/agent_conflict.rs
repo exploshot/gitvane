@@ -168,7 +168,7 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
                             .await;
                         }
                     }
-                    let remote = Remote::discover_for_repository(local.path())
+                    let remote = Remote::discover_for_repository(local.path(), true)
                         .await?
                         .ok_or(Error::RemoteTransport { reason: DAEMON_HOST_MISSING })?;
                     let run = remote
@@ -480,11 +480,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations {
-            mcp_host: host,
-            bus: Some(bus),
-            isolation_probe: None,
-        },
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host: host, bus: Some(bus) },
     )
     .map_err(|_| host_unavailable())?;
     let services = Arc::new(

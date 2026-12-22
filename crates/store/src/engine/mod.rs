@@ -1,3 +1,4 @@
+mod agent_records_migration;
 mod bus_thread_index_migration;
 mod committer;
 mod compaction;
@@ -41,8 +42,6 @@ use shared_errors::Error;
 use tokio::sync::watch;
 
 pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
-#[cfg(feature = "test-support")]
-pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
 pub(crate) use self::shared::open_shared;
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
@@ -62,8 +61,9 @@ pub use self::{
         ADVISORY_PACKAGES, ADVISORY_POINTER, ADVISORY_PROVENANCE, ADVISORY_REJECTED,
         AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED,
         AGENT_EGRESS_ALLOWED_OVERFLOW, AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS,
-        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INBOX_WAKES,
+        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, AGENT_RUN_DELIVERIES, AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INBOX_WAKES,
         AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE,
+        AGENT_RUN_SPENDING,
         AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUN_USAGE,
         AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_RUNS_BY_GROUP, AGENT_RUNS_BY_SESSION,
         AGENT_TOOL_CALLS, APP_SETTINGS, AUTHORIZED_REPOSITORIES, BRANCH_REVIEW_ROOTS,
@@ -114,7 +114,7 @@ pub use self::{
         STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS, STACK_PLAN_DRAFTS, STACK_PLAN_TITLES,
         STACK_RECORDED_RESOLUTIONS, STACK_RECORDS, STACK_REVISIONS, TEAM_CHANGE_LOG,
         TEAM_DOCUMENT_BINDINGS, TEAM_DOCUMENT_CONTESTS, TEAM_DOCUMENT_GENERATIONS,
-        TEAM_DOCUMENT_PEERS, TEAM_DOCUMENTS, TEAM_PEER_ADDRESSES, TEAM_SPACE_DOCUMENTS,
+        TEAM_DOCUMENT_PEERS, TEAM_DOCUMENTS, TEAM_PEER_ADDRESSES, TEAM_REPOSITORY_IDS, TEAM_SPACE_DOCUMENTS,
         TEAM_SPACE_ENTRIES, TEAM_SPACE_LINKS, TEAM_SPACES, TEAM_TRUSTED_DEVICES, TRACKER_BINDINGS,
         TRACKER_CONNECTIONS, WORKSPACE_SESSION, WORKTREE_VIEW_STATE, WORKTREES,
         WORKTREES_BY_REPOSITORY,
@@ -159,17 +159,6 @@ impl Engine {
 
     pub fn open_rebuildable(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
         Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Skip)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn open_at(
-        path: &Path,
-        limits: CommitLimits,
-        target_format: u32,
-        steps: &[MigrationStep],
-        backup: MigrationBackup,
-    ) -> Result<Self, Error> {
-        Self::open_with(path, limits, target_format, steps, backup)
     }
 
     pub fn open_on_backend(

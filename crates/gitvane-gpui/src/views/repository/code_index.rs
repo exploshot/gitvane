@@ -106,6 +106,9 @@ impl RepositoryView {
             Ok(_) if due => self.refresh_code_index(cx),
             Ok(_) => {}
         }
+        if self.code_search.incomplete() {
+            self.run_file_search(false, cx);
+        }
     }
 }
 

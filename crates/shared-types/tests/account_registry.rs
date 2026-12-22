@@ -25,6 +25,8 @@ fn profile(id: &str, tool: AccountToolKind) -> AccountProfile {
         credential: AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+        automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: CREATED_AT,
         updated_at_unix_seconds: UPDATED_AT,
     }
@@ -104,7 +106,18 @@ fn account_ids_accept_only_canonical_lowercase_uuids() {
 
 #[test]
 fn credential_references_never_carry_a_secret_value() {
-    let cases: [(AccountCredentialReference, bool); 8] = [
+    let service = |url: &str| AccountCredentialReference::OpenAiCompatible {
+        handle: HANDLE.to_owned(),
+        url: url.to_owned(),
+        model: "vendor/coder".to_owned(),
+    };
+    let cases = [
+        (service("https://openrouter.ai/api/v1"), true),
+        (service("http://openrouter.ai/api/v1"), false),
+        (service("https://localhost/v1"), false),
+        (service("https://127.0.0.1/v1"), false),
+        (service("https://user@openrouter.ai/v1"), false),
+        (service("https://openrouter.ai/../v1"), false),
         (AccountCredentialReference::SubscriptionProfile, true),
         (AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() }, true),
         (AccountCredentialReference::ApiKey { handle: "sk-live-secret".to_owned() }, false),
@@ -122,7 +135,7 @@ fn credential_references_never_carry_a_secret_value() {
             false,
         ),
     ];
-    assert_eq!(cases.len(), 8);
+    assert_eq!(cases.len(), 14);
     for (credential, accepted) in cases {
         assert_eq!(credential.validate().is_ok(), accepted, "credential {credential:?}");
     }

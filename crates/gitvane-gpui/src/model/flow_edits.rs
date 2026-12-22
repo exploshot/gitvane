@@ -4,7 +4,7 @@ use shared_types::flow::{
 };
 use workspace_runtime::flow_edit;
 use workspace_runtime::flows::{
-    MAX_FLOW_AGENTS, MAX_FLOW_POSITION, MAX_FLOW_RETRIES, MAX_FLOW_STEPS, SUPPORTED_PROVIDERS,
+    MAX_FLOW_AGENTS, MAX_FLOW_POSITION, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
 };
 
 use super::node_canvas::{HALF, Point2};
@@ -13,7 +13,6 @@ use crate::theme;
 
 const MAX_STEPS_INCREMENT: u32 = 10;
 const MIN_STEPPER_VALUE: u32 = 1;
-const FIRST_PROVIDER: usize = 0;
 
 pub const FLOW_NODE_KINDS: [FlowNodeType; 9] = [
     FlowNodeType::PackageReceived,
@@ -137,19 +136,9 @@ pub fn set_role(definition: &mut FlowDefinition, id: &str, role: &str) -> Result
     flow_edit::set_settings(definition, id, settings)
 }
 
-pub fn cycle_provider(definition: &mut FlowDefinition, id: &str) -> Result<()> {
+pub fn set_provider(definition: &mut FlowDefinition, id: &str, provider: String) -> Result<()> {
     let mut settings = node(definition, id)?.settings.clone();
-    let current = settings
-        .provider
-        .as_deref()
-        .map(|current| SUPPORTED_PROVIDERS.iter().position(|provider| *provider == current));
-    let next = match current {
-        Some(Some(index)) => index + 1,
-        Some(None) | None => FIRST_PROVIDER,
-    };
-    let provider =
-        SUPPORTED_PROVIDERS.get(next % SUPPORTED_PROVIDERS.len()).ok_or_else(rejected_settings)?;
-    settings.provider = Some((*provider).to_owned());
+    settings.provider = Some(provider);
     flow_edit::set_settings(definition, id, settings)
 }
 

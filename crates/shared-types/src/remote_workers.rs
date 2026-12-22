@@ -527,8 +527,4 @@ impl WorkerOutputOrder {
         }
         Ok(())
     }
-
-    pub fn active_len(&self) -> usize {
-        self.registered.len()
-    }
 }

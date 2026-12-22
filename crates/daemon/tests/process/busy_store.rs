@@ -1,15 +1,12 @@
 use super::{
-    APP_DATA_DIRECTORY_ENVIRONMENT, DEADLINE, LIFECYCLE_DEADLINE, POLL, Running, daemon_command,
-    gv_remote, setup,
+    APP_DATA_DIRECTORY_ENVIRONMENT, DEADLINE, LIFECYCLE_DEADLINE, POLL, REPLY_FAILURE,
+    REPLY_SUCCESS, RUN_HOST_STARTING_CODE, Running, daemon_command, gv_remote, setup,
 };
 use redb::{ConcurrencyMode, Database};
 use std::io::{BufRead, BufReader};
 
 const READY_LINE: &str = "GitVane daemon ready";
 const BUSY_CODE: &str = "agent_run_host_busy";
-const STARTING_CODE: &str = "agent_run_host_starting";
-const REPLY_FAILURE: &str = "failure";
-const REPLY_SUCCESS: &str = "success";
 const APP_DATA_DIRECTORY: &str = "app-data";
 
 #[tokio::test]
@@ -52,7 +49,7 @@ async fn busy_store_recovers_daemon_run_host_through_remote_requests() {
                 assert_eq!(reply["status"], REPLY_FAILURE, "{reply}");
                 break;
             }
-            assert_eq!(reply["code"], STARTING_CODE, "{reply}");
+            assert_eq!(reply["code"], RUN_HOST_STARTING_CODE, "{reply}");
             tokio::time::sleep(POLL).await;
         }
     })

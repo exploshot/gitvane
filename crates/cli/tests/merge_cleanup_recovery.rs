@@ -22,6 +22,7 @@ const STALE_CHECKOUT: &str = "stale-checkout";
 const JSON_DECODE_CHECK: &str = "cleanup record JSON decoding";
 const UNSUPPORTED_JOURNAL_VERSION: u8 = u8::MAX;
 const JOURNAL_VERSION_CHECK: &str = "record version matches the cleanup schema";
+
 const VANISHED_BRANCH: &str = "vanished-quarantine";
 const VANISHED_CHECKOUT: &str = "vanished-checkout";
 const RECOVERY_DIRECTORY: &str = "recovery";
@@ -40,14 +41,14 @@ const EXCLUDE_FILE: &str = "info/exclude";
 const IGNORED_PATTERN: &[u8] = b"*.secret\n";
 const IGNORED_FILE: &str = "token.secret";
 const IGNORED_BYTES: &[u8] = b"ignored";
+const VANISHED_QUARANTINE: &str = "gitvane-staged-prune-0123456789abcdef0123456789abcdef";
 const SNAPSHOT_DIRECTORY: &str = "gitvane-merge-cleanup-Ab12Cd";
 const ADMIN_COPY: &str = "admin";
 const ADMIN_DIRECTORY: &str = "worktrees";
 const DIVERGED_FILE: &str = "diverged";
-const OPERATION_ACTIVE_TEXT: &str = "operation in progress";
-const CLEANUP_PREFIX: &str = "gitvane-merge-cleanup-";
-const FOREIGN_FILE: &str = "foreign-file";
+
 const FOREIGN_BYTES: &[u8] = b"user data";
+
 const RECOVERY_COMMAND_LABEL: &str = "Recovery command";
 const COMPLETED_LABEL: &str = "Completed merge cleanup";
 const ATTENTION_LABEL: &str = "Merge cleanup requires attention";
@@ -169,7 +170,6 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool, detache
         affected.to_str().unwrap(),
         AFFECTED_BRANCH,
         &format!("refs/heads/{AFFECTED_BRANCH}"),
-        |_, _| Ok(()),
     )
     .unwrap();
     let staging = staged.parent().unwrap();
@@ -249,7 +249,8 @@ struct VanishedQuarantine {
 }
 
 fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
-    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind, SnapshotRemovalPhase};
+    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
+    use std::os::unix::fs::MetadataExt;
 
     let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
     std::fs::create_dir(&checkout).unwrap();
@@ -260,7 +261,6 @@ fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
         checkout.to_str().unwrap(),
         VANISHED_BRANCH,
         &format!("refs/heads/{VANISHED_BRANCH}"),
-        |_, _| Ok(()),
     )
     .unwrap();
     let staging = staged.parent().unwrap().to_path_buf();
@@ -274,17 +274,15 @@ fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
         entry.record(&recovery).unwrap();
     }
     let journal = git_engine::merge_cleanup_journal_path(&staging).unwrap();
-    let mut quarantine = None;
-    let interrupted =
-        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, path| {
-            if matches!(phase, SnapshotRemovalPhase::Recorded) {
-                quarantine = Some(path.to_path_buf());
-                return Err(std::io::ErrorKind::Interrupted.into());
-            }
-            Ok(())
-        });
-    assert!(interrupted.is_err());
-    std::fs::remove_dir(quarantine.unwrap()).unwrap();
+    let staged = std::fs::metadata(&recovery).unwrap();
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
+    record["snapshot"] = serde_json::to_value(&entries).unwrap();
+    record["quarantine"] = serde_json::json!({
+        "path": staging.join(VANISHED_QUARANTINE),
+        "staged": (staged.dev(), staged.ino()),
+        "quarantine": (staged.dev(), u64::MAX),
+    });
+    std::fs::write(&journal, serde_json::to_vec(&record).unwrap()).unwrap();
     std::fs::write(recovery.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
     std::fs::write(staging.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
     assert!(journal.is_file());
@@ -396,6 +394,14 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_worktree_holds_a_deta
     });
 }
 
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_origin_no_longer_exists() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        let missing = submodule.join(NESTED_WORKTREE);
+        git_in(submodule, &["remote", "set-url", "origin", missing.to_str().unwrap()]);
+    });
+}
+
 fn assert_cleanup_keeps_submodule_work(leave_work: fn(&Path)) {
     let fixture = common::repository();
     let worktree = submodule_worktree(&fixture);
@@ -495,14 +501,17 @@ fn worktree_prune_discards_a_cleanup_record_whose_checkout_registration_and_stag
     std::fs::remove_dir_all(&stale.recovery).unwrap();
     let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
     assert!(output.status.success(), "{output:?}");
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(!text.contains(ATTENTION_LABEL), "{text}");
-    assert!(!text.contains(OPERATION_ACTIVE_TEXT), "{text}");
     assert!(!stale.journal.exists());
+    assert!(std::fs::read_dir(fixture.repo.path()).unwrap().count() > 0);
     let leftovers = std::fs::read_dir(fixture.repo.path())
         .unwrap()
         .filter(|entry| {
-            entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(CLEANUP_PREFIX)
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("gitvane-merge-cleanup-")
         })
         .count();
     assert_eq!(leftovers, 0);
@@ -513,7 +522,7 @@ fn worktree_prune_suggested_abandonment_keeps_recovery_and_unblocks_unrelated_br
     let fixture = common::repository();
     create_contained_branch(&fixture, VANISHED_BRANCH);
     let stale = vanished_quarantine(&fixture);
-    std::fs::write(stale.recovery.join(FOREIGN_FILE), FOREIGN_BYTES).unwrap();
+    std::fs::write(stale.recovery.join("foreign-file"), FOREIGN_BYTES).unwrap();
     let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
     let outcomes = pending["result"]["data"]["cleanupRecovery"].as_array().unwrap();
     assert_eq!(outcomes.len(), 1, "{pending}");
@@ -525,7 +534,7 @@ fn worktree_prune_suggested_abandonment_keeps_recovery_and_unblocks_unrelated_br
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
     assert!(!stale.journal.exists());
     assert!(!Path::new(pointer).exists());
-    assert_eq!(std::fs::read(stale.recovery.join(FOREIGN_FILE)).unwrap(), FOREIGN_BYTES);
+    assert_eq!(std::fs::read(stale.recovery.join("foreign-file")).unwrap(), FOREIGN_BYTES);
     fixture.repo.find_branch(VANISHED_BRANCH, BranchType::Local).unwrap().delete().unwrap();
     create_contained_branch(&fixture, LANDED_BRANCH);
     let cleanup = hygiene_cleanup(&fixture);

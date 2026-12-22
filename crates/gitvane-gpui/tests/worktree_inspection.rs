@@ -233,7 +233,6 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
     let lock =
         git(&fixture.linked, &["rev-parse", "--path-format=absolute", "--git-path", "index.lock"]);
     fs::write(lock, "locked").expect("block staging");
-    let first_job = mounted.jobs.read_with(&*mounted.cx, |jobs, _| jobs.started_count());
     let view = mounted
         .shell
         .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned())
@@ -253,8 +252,7 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
         mounted.redraw();
         if mounted.jobs.read_with(&*mounted.cx, |jobs, _| {
             jobs.finished().iter().any(|job| {
-                job.id >= first_job
-                    && job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
+                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
                     && job.outcome == gitvane_gpui::jobs::JobOutcome::Failed
             })
         }) {
@@ -266,8 +264,7 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
         jobs.finished()
             .iter()
             .filter(|job| {
-                job.id >= first_job
-                    && job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
+                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
                     && job.outcome == gitvane_gpui::jobs::JobOutcome::Failed
             })
             .count()
@@ -323,14 +320,12 @@ fn commit_after_switch(push: bool, fail: bool) {
     mounted.wait_for(&working_row_selector(1));
     let jobs = mounted.jobs.clone();
     crate::repository_mount::wait_until(mounted.cx, "initial reads never settled", |window| {
-        jobs.read_with(&*window, |jobs, _| jobs.started_count() > 0 && jobs.active_count() == 0)
+        jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
     });
     mounted.click(element_ids::COMPOSER_SUMMARY_ID);
     mounted.cx.simulate_input("commit from A");
     mounted.redraw();
     if push {
-        mounted.messages.update(mounted.cx, |messages, cx| messages.clear(cx));
-        mounted.redraw();
         mounted.click(element_ids::COMPOSER_OPTIONS_ID);
         mounted.click(element_ids::COMPOSER_PUSH_AFTER_ID);
     }

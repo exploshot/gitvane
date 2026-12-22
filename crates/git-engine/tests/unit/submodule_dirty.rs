@@ -25,15 +25,20 @@ fn restored_mtime_after_same_size_edit_does_not_prove_clean() {
     let before = std::fs::metadata(&path).unwrap();
     assert_eq!(entry.dev, (before.rdev() & u64::from(u32::MAX)) as u32);
     assert!(stat_cache_matches(&entry, &before));
-    std::thread::sleep(Duration::from_millis(2));
-    std::fs::write(&path, b"change").unwrap();
-    File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_times(FileTimes::new().set_modified(old))
-        .unwrap();
-    let after = std::fs::metadata(&path).unwrap();
+    let after = loop {
+        std::fs::write(&path, b"change").unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(old))
+            .unwrap();
+        let after = std::fs::metadata(&path).unwrap();
+        if (after.ctime(), after.ctime_nsec()) != (before.ctime(), before.ctime_nsec()) {
+            break after;
+        }
+        std::thread::yield_now();
+    };
     assert_eq!(after.len(), before.len());
     assert_eq!((after.mtime(), after.mtime_nsec()), (before.mtime(), before.mtime_nsec()));
     assert_ne!((after.ctime(), after.ctime_nsec()), (before.ctime(), before.ctime_nsec()));

@@ -169,6 +169,41 @@ fn a_repeated_provider_cursor_is_reported_once_and_stops_provider_paging() {
 }
 
 #[test]
+fn an_interrupted_provider_issue_load_resumes_and_a_late_page_keeps_the_complete_details() {
+    let mut model = loaded(true);
+    let (listed, _) = model.begin_provider().expect("provider listing");
+    model.apply_provider(listed, provider_batch(&[1], None), false);
+    let index = model.index_of(&hover_key("gh", "#1")).expect("provider row");
+    let (generation, repository, number) =
+        model.begin_provider_detail(index).expect("first detail load");
+    let mut page = provider_batch(&[number], None).expect("page").1.items.remove(0);
+    let details = shared_types::IssueDetails {
+        jira: None,
+        description: None,
+        comments: Some(Vec::new()),
+        linked_issues: None,
+        linked_pull_requests: None,
+        partial: true,
+    };
+    page.details = Some(details.clone());
+    model.apply_provider_comment_page(generation, &page);
+
+    let (resumed, ..) = model.begin_provider_detail(index).expect("partial details load again");
+    assert_eq!(repository.connection_id, "gh");
+    let mut complete = page.clone();
+    complete.details = Some(shared_types::IssueDetails {
+        linked_issues: Some(Vec::new()),
+        linked_pull_requests: Some(Vec::new()),
+        partial: false,
+        ..details
+    });
+    model.apply_provider_detail(resumed, &complete);
+    model.apply_provider_comment_page(resumed, &page);
+
+    assert!(model.begin_provider_detail(index).is_none());
+}
+
+#[test]
 fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprint() {
     use gitvane_gpui::model::triage::{Facet, Filters};
     use store::jira_triage::Snapshot;

@@ -325,6 +325,14 @@ impl PinnedRepository {
     }
 }
 
+pub fn list_bound_repository_keys(store: &SqlStore) -> Result<BTreeSet<String>> {
+    let snapshot = store.durable_handle().snapshot()?;
+    stored_bindings(&snapshot, &RecordKey::new())?
+        .iter()
+        .map(|row| Ok(decode_binding(&row.key, &row.payload)?.repository_identity))
+        .collect()
+}
+
 pub fn get_repository_tracker_bindings(
     store: &SqlStore,
     repository_path: &Path,

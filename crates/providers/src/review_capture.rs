@@ -165,14 +165,6 @@ struct CaptureStart {
 }
 
 impl GithubAdapter {
-    pub async fn capture_review_inventory(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-    ) -> Result<ReviewCaptureOutcome> {
-        self.capture_review_inventory_with_local(repository, number, false).await
-    }
-
     pub async fn capture_review_inventory_with_local(
         &self,
         repository: &RepositoryIdentity,
@@ -217,14 +209,6 @@ impl GithubAdapter {
 }
 
 impl GitlabAdapter {
-    pub async fn capture_review_inventory(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-    ) -> Result<ReviewCaptureOutcome> {
-        self.capture_review_inventory_with_local(repository, number, false).await
-    }
-
     pub async fn capture_review_inventory_with_local(
         &self,
         repository: &RepositoryIdentity,

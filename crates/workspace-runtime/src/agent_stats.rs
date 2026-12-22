@@ -2,12 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use shared_errors::{AgentRunError, Error, Result};
+use shared_types::AgentCli;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, RunKind, RunState, validate_agent_run_repository_path,
 };
 use shared_types::repository_insights::{
-    AgentRunUsage, AgentTypeRunStats, RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome,
+    AgentRunUsage, AgentToolRunStats, AgentTypeRunStats, RepositoryAgentRunStats,
+    RepositoryAgentRunStatsOutcome,
 };
+use store::{AgentRunTool, StoredAgentRunDelivery};
 
 use crate::agent_runs::{RunServices, path_available};
 
@@ -52,6 +55,77 @@ fn add_reported(value: &mut Option<u64>, increment: Option<u64>) -> Result<()> {
     Ok(())
 }
 
+const fn subscription_provider(cli: AgentCli) -> &'static str {
+    match cli {
+        AgentCli::Codex => "openai",
+        AgentCli::ClaudeCode => "anthropic",
+        AgentCli::Antigravity => "google",
+    }
+}
+
+fn elapsed_ms(run: &AgentRun) -> Result<u64> {
+    let elapsed = run.updated_at_ms.checked_sub(run.created_at_ms).ok_or_else(invalid_stats)?;
+    u64::try_from(elapsed).map_err(|_| invalid_stats())
+}
+
+pub(crate) fn tally(
+    rows: &mut Vec<AgentToolRunStats>,
+    tool: AgentRunTool,
+    run: &AgentRun,
+    delivery: Option<&StoredAgentRunDelivery>,
+) -> Result<()> {
+    let AgentRunTool { cli: agent, provider } = tool;
+    let known = rows.iter().position(|row| row.agent == agent && row.provider == provider);
+    let index = match known {
+        Some(index) => index,
+        None => {
+            rows.push(AgentToolRunStats { agent, provider, ..AgentToolRunStats::default() });
+            rows.len() - 1
+        }
+    };
+    let row = &mut rows[index];
+    add(&mut row.run_count, 1)?;
+    if matches!(run.state, RunState::Completed | RunState::Failed | RunState::Cancelled) {
+        add(&mut row.finished_count, 1)?;
+        add(&mut row.completed_count, u64::from(run.state == RunState::Completed))?;
+        add(&mut row.total_duration_ms, elapsed_ms(run)?)?;
+    }
+    if let Some(delivery) = delivery {
+        let merge = delivery.merge();
+        let edited = merge.and_then(|merge| merge.edited);
+        add(&mut row.delivered_count, 1)?;
+        add(&mut row.merged_count, u64::from(merge.is_some()))?;
+        add(&mut row.edited_count, u64::from(edited == Some(true)))?;
+        add(&mut row.edit_known_count, u64::from(edited.is_some()))?;
+    }
+    Ok(())
+}
+
+async fn runs_by_agent(
+    store: &store::SqlStore,
+    repository_id: &str,
+    runs: &[AgentRun],
+) -> Result<Vec<AgentToolRunStats>> {
+    let mut tools = store.list_agent_run_tools(repository_id.to_owned()).await?;
+    let deliveries = store.list_agent_run_deliveries(repository_id.to_owned()).await?;
+    let deliveries: HashMap<&str, &StoredAgentRunDelivery> =
+        deliveries.iter().map(|delivery| (delivery.run_id.as_str(), delivery)).collect();
+    let mut rows = Vec::new();
+    for run in runs {
+        let Some(mut tool) = tools.remove(&run.run_id) else {
+            continue;
+        };
+        let implied = tool.cli.map(|cli| subscription_provider(cli).to_owned());
+        tool.provider = tool.provider.or(implied);
+        let delivery = deliveries.get(run.run_id.to_hex().as_str()).copied();
+        tally(&mut rows, tool, run, delivery)?;
+    }
+    rows.sort_by(|left, right| {
+        (right.run_count, &left.provider).cmp(&(left.run_count, &right.provider))
+    });
+    Ok(rows)
+}
+
 struct StatsAccumulator {
     repository_id: String,
     by_agent_type: [AgentTypeRunStats; AGENT_KINDS.len()],
@@ -79,7 +153,7 @@ impl StatsAccumulator {
         Self { repository_id, by_agent_type }
     }
 
-    fn observe(&mut self, run: AgentRun, usage: Option<AgentRunUsage>) -> Result<()> {
+    fn observe(&mut self, run: &AgentRun, usage: Option<AgentRunUsage>) -> Result<()> {
         run.validate()?;
         if run.repository_id != self.repository_id {
             return Err(invalid_stats());
@@ -115,17 +189,14 @@ impl StatsAccumulator {
                     return Ok(());
                 }
             }
-            let elapsed =
-                run.updated_at_ms.checked_sub(run.created_at_ms).ok_or_else(invalid_stats)?;
-            let duration = u64::try_from(elapsed).map_err(|_| invalid_stats())?;
-            add(&mut stats.total_duration_ms, duration)?;
+            add(&mut stats.total_duration_ms, elapsed_ms(run)?)?;
             add(&mut stats.measured_duration_count, 1)?;
             return Ok(());
         }
         Err(invalid_stats())
     }
 
-    fn finish(self) -> RepositoryAgentRunStats {
+    fn finish(self, by_agent: Vec<AgentToolRunStats>) -> RepositoryAgentRunStats {
         RepositoryAgentRunStats {
             repository_id: self.repository_id,
             by_agent_type: self
@@ -133,6 +204,7 @@ impl StatsAccumulator {
                 .into_iter()
                 .filter(|stats| stats.run_count > 0)
                 .collect(),
+            by_agent,
         }
     }
 }
@@ -169,6 +241,7 @@ pub async fn repository_agent_run_stats(
         Err(error) => return Err(error),
     };
     let usage: HashMap<AgentRunId, AgentRunUsage> = reported.into_iter().collect();
+    let mut runs = Vec::new();
     let mut cursor = None;
     let mut seen = HashSet::new();
     loop {
@@ -189,10 +262,10 @@ pub async fn repository_agent_run_stats(
             Err(error) => return Err(error),
         };
         let (rows, next) = page.into_parts();
-        for run in rows {
-            let reported = usage.get(&run.run_id).copied();
-            stats.observe(run, reported)?;
+        for run in &rows {
+            stats.observe(run, usage.get(&run.run_id).copied())?;
         }
+        runs.extend(rows);
         let Some(next) = next else {
             break;
         };
@@ -206,7 +279,8 @@ pub async fn repository_agent_run_stats(
     }
     match services.admit_path(&repository_path) {
         Ok(current_repository_id) if current_repository_id == stats.repository_id => {
-            Ok(RepositoryAgentRunStatsOutcome::Ready(stats.finish()))
+            let by_agent = runs_by_agent(&services.store, &stats.repository_id, &runs).await?;
+            Ok(RepositoryAgentRunStatsOutcome::Ready(stats.finish(by_agent)))
         }
         Ok(_) => Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable),
         Err(error @ Error::RepositoryNotInSession { .. }) => {

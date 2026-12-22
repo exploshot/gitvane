@@ -1,3 +1,31 @@
+macro_rules! enum_metadata {
+    (
+        $(#[$attribute:meta])* $vis:vis enum $name:ident {
+            $($(#[$variant_attribute:meta])* $variant:ident $(($binding:ident: $field:ty))? => $values:expr),* $(,)?
+        }
+        $($method:ident: $result:ty = $index:tt;)*
+    ) => {
+        $(#[$attribute])*
+        $vis enum $name {
+            $($(#[$variant_attribute])* $variant $(($field))?),*
+        }
+
+        impl $name {
+            fn metadata(self) -> ($($result,)*) {
+                match self {
+                    $(Self::$variant $(($binding))? => $values),*
+                }
+            }
+
+            $(pub fn $method(self) -> $result {
+                self.metadata().$index
+            })*
+        }
+    };
+}
+
+pub(crate) use enum_metadata;
+
 mod account_form;
 pub mod account_watch;
 mod agent_channels;
@@ -98,6 +126,7 @@ mod message_rows;
 mod model_form;
 mod multiplan;
 mod multiplan_approval;
+mod multiplan_edit;
 mod multiplan_panel;
 mod multiplan_scene;
 mod node_canvas;
@@ -136,10 +165,12 @@ mod review_drafts;
 mod review_insight;
 mod review_marks;
 mod review_panes;
+mod review_runs;
 mod reviewer_suggestions;
 mod revised;
 mod revision_browser;
 mod rows;
+mod run_account;
 mod saved_pull_requests;
 mod selection_check;
 mod settings;
@@ -192,14 +223,14 @@ pub use agent_environment::{
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget, MapWorktree, Worktrees};
 pub use agent_metrics::{
-    KindRow, MetricsReady, MetricsView, RunInspection, Share, ShareRow, TILE_LABELS, metrics_view,
+    MetricsReady, MetricsView, RunInspection, Share, ShareRow, StatsRow, TILE_LABELS, metrics_view,
     throughput_window_start_ms,
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
     line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
-    run_title,
+    run_title, tool_call_deadline,
 };
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
 pub use agent_task_draft::{
@@ -223,7 +254,9 @@ pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,
 };
-pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus, commit_range};
+pub use code_search::{
+    CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
+};
 pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,
@@ -304,8 +337,9 @@ pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_sources::{ParsedSources, ReviewRevisions, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
     CAPTURE_KINDS, EMBEDDED_CAPTURE, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind,
-    SyntaxLanguage, TextRun, changed_word_ranges, record_syntax_failure, syntax_emphases,
-    syntax_language, take_syntax_failures, text_emphases, text_runs, word_emphasis,
+    SyntaxLanguage, TextRun, changed_word_ranges, recolor_sourced, record_syntax_failure,
+    sourced_emphases, syntax_emphases, syntax_language, take_syntax_failures, text_emphases,
+    text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
@@ -319,8 +353,8 @@ pub use flow_canvas::{
 };
 pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
-    CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, IsolationFix,
-    flow_state_name, flow_version_label,
+    CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name,
+    flow_version_label,
 };
 pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
@@ -421,7 +455,9 @@ pub use mermaid_sequence::{DiagramLayout, SequenceDiagram, label_size};
 pub use mermaid_state::parse_state_diagram;
 pub use mermaid_style::NodeStyle;
 pub use message_rows::{MessageRow, group_messages, unread_rows};
-pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
+pub use model_form::{
+    KeyText, ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane,
+};
 pub use multiplan::{
     GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanPopover, MultiplanQueue,
@@ -431,6 +467,10 @@ pub use multiplan::{
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
     ensure_build_started, ensure_pull_request_created,
+};
+pub use multiplan_edit::{
+    EditRequest, PlanAction, PlanCardView, PlanChoice, PlanField, PlanInput, PlanMenu, PlanOpen,
+    RepositoryPick, unorder,
 };
 pub use multiplan_panel::{
     AskAction, AskDraft, AskField, MultiplanCheckView, MultiplanDetailState, MultiplanOptionView,
@@ -489,8 +529,9 @@ pub use pull_request_defer::{
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
-    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
-    preview_export_result, preview_pair_refusal,
+    PreviewAction, PreviewField, PreviewForm, PreviewModel, PreviewPanelView, PreviewSide,
+    PreviewTarget, preview_edit_result, preview_export_result, preview_pair_refusal,
+    preview_rejection_line,
 };
 pub use pull_requests::{
     CiCounts, LabelView, MergeShortcutKind, OfflineMark, OfflineMarks, PillView,
@@ -555,6 +596,7 @@ pub use review_insight::{
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
 pub use review_panes::ReviewPanes;
+pub use review_runs::{ReviewRunEntry, ReviewRuns, ReviewRunsIntent};
 pub use reviewer_suggestions::{
     REVIEWER_QUERY_MIN_CHARS, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
     rank_reviewer_suggestions,
@@ -562,6 +604,7 @@ pub use reviewer_suggestions::{
 pub use revised::Revised;
 pub use revision_browser::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
+pub use run_account::{RunAccount, account_name, agent_name, run_accounts};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,
     SavedField, SavedKind, SavedPullRequests, SavedRow, SavedSnapshot, SavedViewEntry, ViewEditor,

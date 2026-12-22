@@ -29,14 +29,6 @@ pub fn is_local_macos_filesystem(kind: &str, local_flag: bool) -> bool {
     local_flag && matches!(kind, "apfs" | "hfs" | "tmpfs")
 }
 
-pub fn require_local_linux_filesystem(kind: u64) -> Result<()> {
-    if is_local_linux_filesystem(kind) { Ok(()) } else { Err(network_mount_refused()) }
-}
-
-pub fn require_local_macos_filesystem(kind: &str, local_flag: bool) -> Result<()> {
-    if is_local_macos_filesystem(kind, local_flag) { Ok(()) } else { Err(network_mount_refused()) }
-}
-
 pub(crate) fn ensure_local_filesystem(path: &Path) -> Result<()> {
     if is_local_filesystem(path).map_err(|_| storage_unavailable())? {
         Ok(())

@@ -3,12 +3,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use gpui::SharedString;
-use shared_errors::{Error, Result};
+use shared_errors::{
+    AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error, Result,
+};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -57,12 +61,15 @@ impl AgentsMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum RunGroup {
-    NeedsYou,
-    Active,
-    Queued,
-    Finished,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum RunGroup {
+        NeedsYou => (copy::AGENT_RUN_GROUP_NEEDS_YOU,),
+        Active => (copy::AGENT_RUN_GROUP_ACTIVE,),
+        Queued => (copy::AGENT_RUN_GROUP_QUEUED,),
+        Finished => (copy::AGENT_RUN_GROUP_FINISHED,),
+    }
+    title: &'static str = 0;
 }
 
 impl RunGroup {
@@ -82,61 +89,32 @@ impl RunGroup {
             RunState::Completed | RunState::Cancelled => Self::Finished,
         }
     }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::NeedsYou => copy::AGENT_RUN_GROUP_NEEDS_YOU,
-            Self::Active => copy::AGENT_RUN_GROUP_ACTIVE,
-            Self::Queued => copy::AGENT_RUN_GROUP_QUEUED,
-            Self::Finished => copy::AGENT_RUN_GROUP_FINISHED,
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunControl {
-    Pause,
-    Resume,
-    CheckInbox,
-    Cancel,
-    RunAgain,
-    Publish,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RunControl {
+        Pause => (copy::AGENT_RUN_CONTROL_PAUSE, copy::JOB_PAUSING_AGENT_RUN, "pause"),
+        Resume => (copy::AGENT_RUN_CONTROL_RESUME, copy::JOB_RESUMING_AGENT_RUN, "resume"),
+        CheckInbox => (
+            copy::AGENT_RUN_CONTROL_CHECK_INBOX,
+            copy::JOB_CHECKING_AGENT_RUN_INBOX,
+            "check-inbox",
+        ),
+        Cancel => (copy::AGENT_RUN_CONTROL_CANCEL, copy::JOB_CANCELLING_AGENT_RUN, "cancel"),
+        RunAgain => (
+            copy::AGENT_RUN_CONTROL_RUN_AGAIN,
+            copy::JOB_STARTING_AGENT_RUN,
+            "run-again",
+        ),
+        Publish => (copy::AGENT_RUN_CONTROL_PUBLISH, copy::JOB_PUBLISHING_AGENT_RUN, "publish"),
+    }
+    label: &'static str = 0;
+    job_label: &'static str = 1;
+    slug: &'static str = 2;
 }
 
 impl RunControl {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Pause => copy::AGENT_RUN_CONTROL_PAUSE,
-            Self::Resume => copy::AGENT_RUN_CONTROL_RESUME,
-            Self::CheckInbox => copy::AGENT_RUN_CONTROL_CHECK_INBOX,
-            Self::Cancel => copy::AGENT_RUN_CONTROL_CANCEL,
-            Self::RunAgain => copy::AGENT_RUN_CONTROL_RUN_AGAIN,
-            Self::Publish => copy::AGENT_RUN_CONTROL_PUBLISH,
-        }
-    }
-
-    pub fn job_label(self) -> &'static str {
-        match self {
-            Self::Pause => copy::JOB_PAUSING_AGENT_RUN,
-            Self::Resume => copy::JOB_RESUMING_AGENT_RUN,
-            Self::CheckInbox => copy::JOB_CHECKING_AGENT_RUN_INBOX,
-            Self::Cancel => copy::JOB_CANCELLING_AGENT_RUN,
-            Self::RunAgain => copy::JOB_STARTING_AGENT_RUN,
-            Self::Publish => copy::JOB_PUBLISHING_AGENT_RUN,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Pause => "pause",
-            Self::Resume => "resume",
-            Self::CheckInbox => "check-inbox",
-            Self::Cancel => "cancel",
-            Self::RunAgain => "run-again",
-            Self::Publish => "publish",
-        }
-    }
-
     pub fn destructive(self) -> bool {
         matches!(self, Self::Cancel)
     }
@@ -203,6 +181,7 @@ pub fn run_kind_label(kind: RunKind) -> &'static str {
         RunKind::Reviewer => copy::AGENT_RUN_KIND_REVIEWER,
         RunKind::Conflict => copy::AGENT_RUN_KIND_CONFLICT,
         RunKind::UserLayerBuild => copy::AGENT_RUN_KIND_USER_LAYER_BUILD,
+        RunKind::AccountSignIn => copy::AGENT_RUN_KIND_ACCOUNT_SIGN_IN,
     }
 }
 
@@ -255,6 +234,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
             copy::AGENT_RUN_FAILURE_MODEL_UNAVAILABLE
         }
         RunFailure::SubscriptionRefreshFailed => copy::AGENT_RUN_FAILURE_SIGN_IN_EXPIRED,
+        RunFailure::ModelAccountRefused { refusal } => return refusal.to_string(),
         RunFailure::ModelRejected => copy::AGENT_RUN_FAILURE_MODEL_REJECTED,
         RunFailure::ToolDenied | RunFailure::ToolStaleGrant => copy::AGENT_RUN_FAILURE_TOOL_DENIED,
         RunFailure::ToolTimedOut | RunFailure::ToolCancelled | RunFailure::ToolLimitExceeded => {
@@ -277,6 +257,18 @@ pub fn failure_line(failure: &RunFailure) -> String {
             );
         }
         RunFailure::OutputUnread => copy::AGENT_RUN_FAILURE_OUTPUT_UNREAD,
+        RunFailure::OutputInvalid { cause }
+            if matches!(
+                &**cause,
+                AgentRunOutputInvalidCause::CliRecordRejected {
+                    rejection: AgentToolingRejection::StreamRejected {
+                        cause: AgentStreamRejection::BuiltInTool
+                    }
+                }
+            ) =>
+        {
+            copy::AGENT_RUN_FAILURE_BUILT_IN_TOOL
+        }
         RunFailure::OutputInvalid { .. } => copy::AGENT_RUN_FAILURE_OUTPUT_INVALID,
         RunFailure::EnvironmentConfigurationInvalid
         | RunFailure::EnvironmentConfigurationVersion => {
@@ -317,32 +309,20 @@ pub fn failure_line(failure: &RunFailure) -> String {
     label.to_owned()
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ConsoleTab {
-    #[default]
-    Output,
-    Artifacts,
-    Egress,
+super::enum_metadata! {
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ConsoleTab {
+        #[default]
+        Output => (copy::AGENT_RUN_TAB_OUTPUT, "output"),
+        Artifacts => (copy::AGENT_RUN_TAB_ARTIFACTS, "artifacts"),
+        Egress => (copy::AGENT_RUN_TAB_EGRESS, "egress"),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 impl ConsoleTab {
     pub const EVERY: [Self; 3] = [Self::Output, Self::Artifacts, Self::Egress];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Output => copy::AGENT_RUN_TAB_OUTPUT,
-            Self::Artifacts => copy::AGENT_RUN_TAB_ARTIFACTS,
-            Self::Egress => copy::AGENT_RUN_TAB_EGRESS,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Output => "output",
-            Self::Artifacts => "artifacts",
-            Self::Egress => "egress",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -481,6 +461,9 @@ pub enum AgentRunAction {
     ClearTaskBase,
     SetTaskBranchMenu(bool),
     PickTaskBranch(String),
+    AnswerToolCall { call_id: String, approve: bool },
+    SetTaskAccountMenu(bool),
+    PickTaskAccount(Option<AccountId>),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
@@ -545,6 +528,7 @@ pub struct RunRow {
     pub state_label: &'static str,
     pub tone: BadgeTone,
     pub completed: bool,
+    pub waiting_calls: usize,
     pub age: String,
 }
 
@@ -559,6 +543,7 @@ pub struct AgentRunsModel {
     mode: AgentsMode,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
+    pinned: Option<AgentRunId>,
     detail: Option<AgentRunDetail>,
     last_sequence: u64,
     reload_cursor: Option<u64>,
@@ -566,6 +551,7 @@ pub struct AgentRunsModel {
     ownership_open: bool,
     console: ConsoleState,
     confirm: Option<(AgentRunId, RunControl)>,
+    waiting_calls: Vec<WaitingToolCall>,
     leases: Vec<AgentWorktreeLease>,
     stats: Option<RepositoryAgentRunStatsOutcome>,
     metrics: HashMap<AgentRunId, (u64, AgentRunMetrics)>,
@@ -586,6 +572,7 @@ impl Default for AgentRunsModel {
             mode: AgentsMode::default(),
             runs: Vec::new(),
             selected: None,
+            pinned: None,
             detail: None,
             last_sequence: 0,
             reload_cursor: None,
@@ -593,6 +580,7 @@ impl Default for AgentRunsModel {
             ownership_open: false,
             console: ConsoleState::default(),
             confirm: None,
+            waiting_calls: Vec::new(),
             leases: Vec::new(),
             stats: None,
             metrics: HashMap::new(),
@@ -601,6 +589,11 @@ impl Default for AgentRunsModel {
             unavailable: None,
         }
     }
+}
+
+pub fn tool_call_deadline(call: &WaitingToolCall, now_seconds: i64) -> String {
+    let left = (call.deadline_ms / MILLIS_PER_SECOND).saturating_sub(now_seconds).max(0);
+    copy::agent_tool_call_deadline(&elapsed_label(left))
 }
 
 fn short_id(run_id: AgentRunId) -> String {
@@ -876,6 +869,12 @@ impl AgentRunsModel {
 
     pub fn apply_page(&mut self, page: AgentRunPage) {
         self.runs = page.into_parts().0;
+        let kept = self
+            .detail
+            .as_ref()
+            .map(|detail| detail.run.clone())
+            .filter(|run| self.pinned == Some(run.run_id) && self.run(run.run_id).is_none());
+        self.runs.extend(kept);
         self.sort();
         self.loaded = true;
         self.unavailable = None;
@@ -885,7 +884,11 @@ impl AgentRunsModel {
             .into_iter()
             .find(|(group, _)| !self.is_folded(*group))
             .and_then(|(_, runs)| runs.first().map(|run| run.run_id));
-        if !listed && let Some(first) = first {
+        let awaited = self.selected.is_some() && self.selected == self.pinned;
+        if !listed
+            && !awaited
+            && let Some(first) = first
+        {
             self.select(first);
         }
         if let Some(cursor) = self.reload_cursor.take() {
@@ -978,6 +981,11 @@ impl AgentRunsModel {
         self.selected = Some(run_id);
     }
 
+    pub fn pin(&mut self, run_id: AgentRunId) {
+        self.pinned = Some(run_id);
+        self.select(run_id);
+    }
+
     pub fn toggle_group(&mut self, group: RunGroup) {
         if !self.folded.remove(&group) {
             self.folded.insert(group);
@@ -1053,7 +1061,41 @@ impl AgentRunsModel {
     }
 
     pub fn group_count(&self, group: RunGroup) -> usize {
-        self.runs.iter().filter(|run| RunGroup::of(run.state) == group).count()
+        self.runs.iter().filter(|run| self.group_of(run) == group).count()
+    }
+
+    pub fn group_of(&self, run: &AgentRun) -> RunGroup {
+        if self.calls_of(run.run_id).next().is_some() {
+            RunGroup::NeedsYou
+        } else {
+            RunGroup::of(run.state)
+        }
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.runs.iter().filter(|run| RunGroup::of(run.state) == RunGroup::Active).count()
+    }
+
+    pub fn waiting_calls(&self) -> &[WaitingToolCall] {
+        &self.waiting_calls
+    }
+
+    pub fn calls_of(&self, run_id: AgentRunId) -> impl Iterator<Item = &WaitingToolCall> {
+        self.waiting_calls.iter().filter(move |call| call.run_id == run_id)
+    }
+
+    pub fn apply_waiting_calls(&mut self, mut calls: Vec<WaitingToolCall>) -> bool {
+        calls.retain(|call| self.run(call.run_id).is_some());
+        let changed = self.waiting_calls != calls;
+        self.waiting_calls = calls;
+        self.visible_fresh.set(self.visible_fresh.get() && !changed);
+        changed
+    }
+
+    pub fn take_waiting_call(&mut self, call_id: &str) -> Option<WaitingToolCall> {
+        let index = self.waiting_calls.iter().position(|call| call.call_id == call_id)?;
+        self.visible_fresh.set(false);
+        Some(self.waiting_calls.remove(index))
     }
 
     pub fn toggle_follow(&mut self) {
@@ -1153,6 +1195,7 @@ impl AgentRunsModel {
                 state_label: run_state_label(run.state),
                 tone: run_state_tone(run.state),
                 completed: run.state == RunState::Completed,
+                waiting_calls: self.calls_of(run.run_id).count(),
                 age: run_started_label(run.updated_at_ms, now_seconds),
             })
             .collect()
@@ -1167,7 +1210,7 @@ impl AgentRunsModel {
                     let indices = (0..self.runs.len())
                         .filter(|index| {
                             let run = &self.runs[*index];
-                            RunGroup::of(run.state) == group && matches_query(run, &needle)
+                            self.group_of(run) == group && matches_query(run, &needle)
                         })
                         .collect::<Vec<_>>();
                     (group, indices)
@@ -1196,7 +1239,7 @@ impl AgentRunsModel {
                 let runs = self
                     .runs
                     .iter()
-                    .filter(|run| RunGroup::of(run.state) == group && matches_query(run, needle));
+                    .filter(|run| self.group_of(run) == group && matches_query(run, needle));
                 (group, runs.collect::<Vec<_>>())
             })
             .filter(|(_, runs)| !runs.is_empty())

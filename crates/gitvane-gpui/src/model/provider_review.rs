@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -59,7 +58,9 @@ use crate::model::{
     ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
     card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
-use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_emphases, syntax_language};
+use crate::model::{
+    Before, Emphasis, SyntaxLanguage, diff_text, recolor_sourced, sourced_emphases, syntax_language,
+};
 use crate::theme;
 
 fn thread_write_unavailable() -> Error {
@@ -159,6 +160,10 @@ impl ReviewThreadComment {
             && self.permitted(|permissions| permissions.minimize)
     }
 
+    pub fn can_bridge(&self) -> bool {
+        self.node_id.is_some() && self.minimized.is_none()
+    }
+
     pub fn is_minimized(&self) -> bool {
         self.minimized.is_some()
     }
@@ -172,6 +177,7 @@ impl ReviewThreadComment {
             || self.can_delete()
             || self.can_dismiss()
             || self.can_minimize()
+            || self.can_bridge()
             || self.is_minimized()
     }
 
@@ -206,6 +212,13 @@ pub struct SuggestionRange<'a> {
 }
 
 impl ReviewThread {
+    pub fn same_thread(&self, other: &Self) -> bool {
+        self.id == other.id
+            && (self.id.is_some()
+                || (self.root_comment_id.is_some()
+                    && self.root_comment_id == other.root_comment_id))
+    }
+
     pub fn started_by_bot(&self) -> bool {
         self.comments.first().is_some_and(|comment| comment.bot)
     }
@@ -696,6 +709,24 @@ impl ProviderReviewModel {
         })
     }
 
+    pub fn agent_bridge_fields(&self, at: CommentRef) -> Result<(String, String, String)> {
+        let comment = self
+            .thread_at(at.thread)?
+            .comments
+            .get(at.comment)
+            .ok_or_else(thread_write_unavailable)?;
+        let comment_id = comment.node_id.clone().ok_or_else(thread_write_unavailable)?;
+        let review_ref = self
+            .target
+            .reference_urls
+            .as_ref()
+            .ok_or_else(|| Error::Validation {
+                reason: copy::REVIEW_REPOSITORY_UNRESOLVED.to_owned(),
+            })?
+            .change_request(self.target.number)?;
+        Ok((review_ref, comment_id, comment.body.to_string()))
+    }
+
     pub fn reply_target(&self, thread: usize) -> Result<ThreadComposeKind> {
         let thread = self.thread_at(thread)?;
         Ok(ThreadComposeKind::Reply {
@@ -810,10 +841,7 @@ impl ProviderReviewModel {
             }
             ThreadWrite::SubmitPending(action) => {
                 let pending = self.pending_review.as_ref().ok_or_else(thread_write_unavailable)?;
-                if self
-                    .request
-                    .as_ref()
-                    .is_none_or(|request| request.head_oid != pending.commit_oid)
+                if self.pending_review_stale()
                     || head.as_deref() != Some(pending.commit_oid.as_str())
                 {
                     return Err(Error::ReviewHeadChanged {
@@ -941,6 +969,12 @@ impl ProviderReviewModel {
                 .for_each(|check| check.state = state);
         }
         self.row = self.build_pull_request_row();
+    }
+
+    pub fn pending_review_stale(&self) -> bool {
+        self.pending_review.as_ref().is_some_and(|pending| {
+            self.request.as_ref().is_none_or(|request| request.head_oid != pending.commit_oid)
+        })
     }
 
     pub fn check_running(&self, job_id: &str) -> bool {
@@ -1296,15 +1330,35 @@ impl ProviderReviewModel {
         Ok(refusals)
     }
 
+    pub fn apply_comment_page(
+        &mut self,
+        generation: u64,
+        comments: &[ProviderReviewComment],
+    ) -> Result<()> {
+        if self.threads_status == ReviewThreadsStatus::Loaded {
+            return Ok(());
+        }
+        let Some((arrived, _)) = self.threads_of(generation, comments) else {
+            return Ok(());
+        };
+        let mut threads = self.threads.clone();
+        for thread in arrived {
+            match threads.iter_mut().find(|known| known.same_thread(&thread)) {
+                Some(known) => *known = thread,
+                None => threads.push(thread),
+            }
+        }
+        threads.sort_by(|left, right| thread_order(left, right));
+        self.set_threads(threads, self.threads_status)
+    }
+
     pub fn apply_stored_comments(
         &mut self,
         generation: u64,
         comments: &[ProviderReviewComment],
     ) -> Result<()> {
         let status = self.threads_status;
-        let awaited = status == ReviewThreadsStatus::Loading
-            || (status == ReviewThreadsStatus::Failed && self.threads.is_empty());
-        if !awaited {
+        if status == ReviewThreadsStatus::Loaded || !self.threads.is_empty() {
             return Ok(());
         }
         match self.threads_of(generation, comments) {
@@ -1325,6 +1379,7 @@ impl ProviderReviewModel {
             self.target.can_write == Some(true),
             &self.target.avatar_origin,
             self.target.reference_urls.as_deref(),
+            &self.diff,
         ))
     }
 
@@ -1342,6 +1397,26 @@ impl ProviderReviewModel {
         self.diff.set_threads(threads.clone());
         self.threads = threads;
         self.threads_status = status;
+    }
+
+    pub fn recolor_threads(&mut self) -> bool {
+        let mut changed = false;
+        let recolored: Vec<Arc<ReviewThread>> = self
+            .threads
+            .iter()
+            .map(|thread| match recolor_thread(thread, &self.diff) {
+                Some(updated) => {
+                    changed = true;
+                    Arc::new(updated)
+                }
+                None => Arc::clone(thread),
+            })
+            .collect();
+        if changed {
+            self.diff.recolor_threads(recolored.clone());
+            self.threads = recolored;
+        }
+        changed
     }
 
     pub fn fail_comments(&mut self, generation: u64) -> bool {
@@ -1885,6 +1960,14 @@ fn thread_comment(
     }
 }
 
+fn thread_order(left: &ReviewThread, right: &ReviewThread) -> Ordering {
+    left.state
+        .cmp(&right.state)
+        .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
+        .then_with(|| left.line.cmp(&right.line))
+        .then_with(|| left.id.cmp(&right.id))
+}
+
 fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
     match (left, right) {
         (Some(left), Some(right)) => natural(left, right),
@@ -1908,12 +1991,26 @@ fn refuse<T>(
     }
 }
 
+fn recolor_thread(thread: &ReviewThread, diff: &DiffModel) -> Option<ReviewThread> {
+    let path = thread.path.as_deref()?;
+    let language = syntax_language(path)?;
+    let hunk = thread.hunk.as_deref()?;
+    let sided: Vec<DiffLine> = hunk.iter().map(HunkLine::to_diff).collect();
+    let sources = [
+        diff.cached_source(language, path, DiffSide::Old),
+        diff.cached_source(language, path, DiffSide::New),
+    ];
+    let hunk_emphases = recolor_sourced(&sided, thread.hunk_emphases.clone(), sources)?;
+    Some(ReviewThread { hunk_emphases, ..thread.clone() })
+}
+
 fn thread_rows(
     comments: &[ProviderReviewComment],
     head_oid: &str,
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
     reference_urls: Option<&ReferenceUrls>,
+    diff: &DiffModel,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut threads: Vec<ReviewThread> = Vec::new();
@@ -1960,9 +2057,18 @@ fn thread_rows(
         let raw_original: Option<Vec<String>> =
             anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
         let language = head.path.as_deref().and_then(syntax_language);
+        let path = head.path.as_deref();
         let hunk_emphases = hunk.as_deref().map_or_else(Vec::new, |lines| {
             let sided: Vec<DiffLine> = lines.iter().map(HunkLine::to_diff).collect();
-            syntax_emphases(language, &sided, |line| Cow::Borrowed(line.content.as_str()))
+            sourced_emphases(
+                language,
+                &sided,
+                |line| diff_text(&line.content),
+                |language, side| {
+                    let path = path?;
+                    diff.cached_source(language, path, side)
+                },
+            )
         });
         threads.push(ReviewThread {
             id: head.thread_id.clone(),
@@ -1994,13 +2100,7 @@ fn thread_rows(
                 .collect(),
         });
     }
-    threads.sort_by(|left, right| {
-        left.state
-            .cmp(&right.state)
-            .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
-            .then_with(|| left.line.cmp(&right.line))
-            .then_with(|| left.id.cmp(&right.id))
-    });
+    threads.sort_by(thread_order);
     (threads.into_iter().map(Arc::new).collect(), refusals)
 }
 

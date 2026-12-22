@@ -21,12 +21,12 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentRunStep,
-    AgentWorktreeOwnershipSnapshot, IsolationClass, RunState,
+    AgentWorktreeOwnershipSnapshot, RunState,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::repository_insights::{AgentToolRunStats, RepositoryAgentRunStatsOutcome};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,10 +59,10 @@ const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte off
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const INJECT_ACCOUNT_REQUIRED: &str = "credential injection requires an account pin in the request";
+const INJECT_ACCOUNT_LOCAL_ONLY: &str = "an Antigravity account runs only on this computer";
 const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
-const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
 const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
@@ -129,6 +129,7 @@ const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
 const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const ACCOUNT_HELP: &str = "Run with this model account instead of the agent from the settings";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
@@ -168,7 +169,7 @@ const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
-const STATS_TOKENS_NOT_REPORTED: &str = "not reported";
+const STATS_NOT_REPORTED: &str = "not reported";
 const STATS_USD_MICROS: u64 = 1_000_000;
 const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
@@ -432,6 +433,8 @@ pub enum RunCommand {
         title: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
         task: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = ACCOUNT_HELP)]
+        account: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -624,7 +627,18 @@ async fn run_local(
     local: &Local,
     json: bool,
 ) -> Result<Output, Failure> {
-    let discovered = match Remote::discover_for_repository(local.path()).await {
+    let wait = !matches!(
+        &command,
+        RunCommand::List { .. }
+            | RunCommand::Show { .. }
+            | RunCommand::Detail { .. }
+            | RunCommand::Attach { .. }
+            | RunCommand::Output { .. }
+            | RunCommand::Replay { .. }
+            | RunCommand::Artifact { .. }
+            | RunCommand::Stats
+    );
+    let discovered = match Remote::discover_for_repository(local.path(), wait).await {
         Ok(Some(remote)) => Ok(Some(remote)),
         Ok(None) => Remote::run_host(local.common_directory()).await,
         Err(error) => Err(error),
@@ -719,7 +733,7 @@ async fn run_local(
         return run_output(CANCEL_COMMAND, &run);
     }
     if reads_lost_run(&command, local, store.as_ref(), &services).await? {
-        match Remote::ensured_run_host(local.common_directory()).await {
+        match Remote::recovered_run_host(local.common_directory()).await {
             Ok(Some(host)) => {
                 return run_remote(command, &Target::Remote(Box::new(host)), source, json).await;
             }
@@ -730,10 +744,13 @@ async fn run_local(
             ),
         }
     }
-    run_with_services_mode(command, local, store, &services, json).await
+    run_with_services(command, local, store, &services, json).await
 }
 
-fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
+pub(crate) fn parse_run_request(
+    request: &str,
+    model: Option<String>,
+) -> Result<AgentRunRequest, Failure> {
     let mut request: AgentRunRequest = parse_payload(request, REQUEST_INVALID)?;
     if let Some(model) = model {
         request.input = request.input.with_provider_model(ModelField::new(model)?);
@@ -756,6 +773,9 @@ async fn local_injected_credential(
         &store, &data_dir, account_id, &transport,
     )
     .await?;
+    if profile.payload().is_empty() {
+        return Err(Error::Validation { reason: INJECT_ACCOUNT_LOCAL_ONLY.to_owned() }.into());
+    }
     Ok(InjectedCredential::from_profile(&profile))
 }
 
@@ -797,7 +817,12 @@ async fn run_remote(
             },
         ),
         RunCommand::Attach { run_id, after_step_sequence } => {
-            return attach(RunSource::Host { target, source }, run_id, after_step_sequence).await;
+            return attach(
+                RunSource::Host { target, source, log_owner: None },
+                run_id,
+                after_step_sequence,
+            )
+            .await;
         }
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
@@ -821,7 +846,8 @@ async fn run_remote(
         RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
-        RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
+        RunCommand::Author { run_id: None, title: Some(title), task: Some(task), account } => {
+            let account = account.map(account_id_value).transpose()?;
             let head = source
                 .read(ReadOperation::Status {})
                 .await?
@@ -830,7 +856,7 @@ async fn run_remote(
                 .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
             (
                 AUTHOR_START_COMMAND,
-                AgentRunOperation::StartAuthor { head, title, instructions: task },
+                AgentRunOperation::StartAuthor { head, title, instructions: task, account },
             )
         }
         RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),
@@ -873,7 +899,7 @@ async fn run_remote(
         AgentRunOperation::Artifact { run_id, .. } => Some(*run_id),
         _ => None,
     };
-    let result = match agent_run_at_owner(target, source, operation).await {
+    let result = match agent_run_at_owner(target, source, operation, &mut None).await {
         Ok(result) => result,
         Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
         Err(error) => return Err(error),
@@ -914,7 +940,9 @@ async fn run_remote(
         AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
         AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
         AgentRunResult::Session(session) => session_output(&session),
-        AgentRunResult::Log(_) => Err(result_mismatch(name)),
+        AgentRunResult::Log(_)
+        | AgentRunResult::WaitingToolCalls(_)
+        | AgentRunResult::ToolCallAnswered => Err(result_mismatch(name)),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
     }
@@ -924,23 +952,46 @@ async fn agent_run_at_owner(
     target: &Target,
     source: &Target,
     operation: AgentRunOperation,
+    owner: &mut Option<Box<run_host::RunHost>>,
 ) -> Result<AgentRunResult, Failure> {
+    if owner.as_ref().is_some_and(|host| host.client.ended()) {
+        *owner = None;
+    }
+    if let Some(host) = owner.as_ref() {
+        match host.agent_run(operation.clone()).await {
+            Ok(AgentRunResult::Log(None)) => {}
+            Ok(answered) => return Ok(answered),
+            Err(error) if host.client.ended() => {
+                eprintln!("{}", crate::output::terminal_safe_field(&error.to_string()));
+            }
+            Err(error) => return Err(error.into()),
+        }
+        *owner = None;
+    }
     let answered = target.agent_run(operation.clone()).await;
     let Target::Local(local) = source else { return answered };
-    let owner = run_host::owner_elsewhere(
+    let elsewhere = run_host::owner_elsewhere(
         local.common_directory(),
         &operation,
         answered.as_ref().map_err(Failure::code),
     )
     .await?;
-    match owner {
-        Some(host) => Ok(host.agent_run(operation).await?),
+    match elsewhere {
+        Some(host) => {
+            let answered = host.agent_run(operation).await;
+            *owner = Some(Box::new(host));
+            Ok(answered?)
+        }
         None => answered,
     }
 }
 
 enum RunSource<'source> {
-    Host { target: &'source Target, source: &'source Target },
+    Host {
+        target: &'source Target,
+        source: &'source Target,
+        log_owner: Option<Box<run_host::RunHost>>,
+    },
     Store(&'source RunServices),
 }
 
@@ -970,15 +1021,15 @@ impl RunSource<'_> {
     }
 
     async fn log(
-        &self,
+        &mut self,
         run_id: AgentRunId,
         after: Option<AgentRunLogCursor>,
     ) -> Result<Option<AgentRunLog>, Failure> {
         match self {
             Self::Store(services) => Ok(services.live_log(run_id, after)?),
-            Self::Host { target, source } => {
+            Self::Host { target, source, log_owner } => {
                 let operation = AgentRunOperation::Log { run_id, after };
-                match agent_run_at_owner(target, source, operation).await? {
+                match agent_run_at_owner(target, source, operation, log_owner).await? {
                     AgentRunResult::Log(log) => Ok(log),
                     _ => Err(result_mismatch(ATTACH_COMMAND)),
                 }
@@ -988,7 +1039,7 @@ impl RunSource<'_> {
 }
 
 async fn attach(
-    source: RunSource<'_>,
+    mut source: RunSource<'_>,
     run_id: String,
     mut after_step_sequence: Option<u64>,
 ) -> Result<Output, Failure> {
@@ -1074,6 +1125,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
                     }
                 )
             })
+            .chain(ready.by_agent.iter().map(agent_tool_line))
             .collect::<Vec<_>>()
             .join("\n"),
         RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
@@ -1083,10 +1135,32 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
     bounded_output(STATS_COMMAND, stats, text)
 }
 
+fn agent_tool_line(row: &AgentToolRunStats) -> String {
+    let agent = row.agent.map(|agent| format!("{agent:?}"));
+    let named = |name: Option<String>| match name {
+        Some(name) => name.escape_debug().to_string(),
+        None => STATS_NOT_REPORTED.to_owned(),
+    };
+    format!(
+        "{}\t{}\t{} runs\t{} finished\t{} completed\t{} ms\t{} in a pull request\t{} merged\t{} edited after the run ({} / {} merged runs known)",
+        named(agent),
+        named(row.provider.clone()),
+        row.run_count,
+        row.finished_count,
+        row.completed_count,
+        row.total_duration_ms,
+        row.delivered_count,
+        row.merged_count,
+        row.edited_count,
+        row.edit_known_count,
+        row.merged_count,
+    )
+}
+
 fn reported_tokens(tokens: Option<u64>) -> String {
     match tokens {
         Some(tokens) => tokens.to_string(),
-        None => STATS_TOKENS_NOT_REPORTED.to_owned(),
+        None => STATS_NOT_REPORTED.to_owned(),
     }
 }
 
@@ -1146,15 +1220,6 @@ pub async fn cancel_headless_queued(
 }
 
 pub async fn run_with_services(
-    command: RunCommand,
-    local: &Local,
-    store: Arc<SqlStore>,
-    services: &RunServices,
-) -> Result<Output, Failure> {
-    run_with_services_mode(command, local, store, services, false).await
-}
-
-async fn run_with_services_mode(
     command: RunCommand,
     local: &Local,
     store: Arc<SqlStore>,
@@ -1355,6 +1420,13 @@ fn remote_unavailable() -> Failure {
     .into()
 }
 
+pub async fn subscription_snapshot(store: Arc<SqlStore>, root: &Path) -> Result<Output, Failure> {
+    let profile_root = model_providers::model_provider_profile_root(root);
+    let mut snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
+    snapshot.accounts.retain(|account| !account.paid_by_key());
+    bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot))
+}
+
 pub async fn model_with_store(
     command: ModelCommand,
     store: Arc<SqlStore>,
@@ -1480,25 +1552,23 @@ fn field(value: &str) -> String {
 }
 
 fn run_line(run: &AgentRun) -> String {
-    let isolation = if run.required_isolation == IsolationClass::OsSandbox
-        || run.actual_isolation == Some(IsolationClass::OsSandbox)
-    {
-        OS_SANDBOX_WEAKER_LABEL
-    } else {
-        ""
-    };
     let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
-        format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
+        let reason = match failure {
+            shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed => {
+                AgentRunError::SubscriptionRefreshFailed.to_string()
+            }
+            other => format!("{other:?}"),
+        };
+        format!("{FAILURE_LABEL}{}", views::sanitize(&reason))
     });
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",
+        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}",
         run.run_id,
         run.kind,
         run.state,
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
         run.disposition,
-        isolation,
         failure,
     )
 }
@@ -1745,6 +1815,12 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             if let Some(reason) = relay_reason {
                 lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
             }
+        }
+        Some(shared_types::agent_runtime::RunFailure::ModelAccountRefused { refusal }) => {
+            lines.push(refusal.to_string());
+        }
+        Some(shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed) => {
+            lines.push(AgentRunError::SubscriptionRefreshFailed.to_string());
         }
         Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
             lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());

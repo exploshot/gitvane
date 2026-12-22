@@ -4,7 +4,6 @@ use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(target_os = "macos")]
 use std::os::fd::AsRawFd;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -438,36 +437,6 @@ impl ScratchLayer {
         let residue = discard_directory(&self.root, &self.session, Some(self.directory.as_ref()));
         released?;
         residue
-    }
-
-    pub fn reclaim_orphans(
-        root: &ScratchRoot,
-        live: &[MicroVmSessionId],
-    ) -> Result<Vec<TeardownResidue>> {
-        let mut residue = Vec::new();
-        let entries =
-            Dir::read_from(root.directory.as_ref()).map_err(|_| failed(MicroVmStage::Reconcile))?;
-        for entry in entries {
-            let entry = entry.map_err(|_| failed(MicroVmStage::Reconcile))?;
-            let name = entry.file_name().to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            let path = root.path.join(std::ffi::OsStr::from_bytes(name));
-            let Ok(name) = std::str::from_utf8(name) else {
-                residue.push(overlay_residue(&path));
-                continue;
-            };
-            let Ok(session) = MicroVmSessionId::try_from(name.to_owned()) else {
-                residue.push(overlay_residue(&path));
-                continue;
-            };
-            if live.contains(&session) {
-                continue;
-            }
-            residue.extend(discard_directory(root, &session, None)?);
-        }
-        Ok(residue)
     }
 
     pub fn reclaim_recorded(

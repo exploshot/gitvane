@@ -1,9 +1,11 @@
+use crate::record_seed::SeedStore;
+
 use crate::common;
 
 use std::sync::Arc;
 
 use clap::Parser;
-use gitvane_cli::commands::pr::{bind_review_tab_repository, resolve_review_tab_repository};
+use gitvane_cli::commands::pr::bind_review_tab_repository;
 use gitvane_cli::{Cli, Reply};
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::transport::origin::InstanceOrigin;
@@ -74,6 +76,18 @@ async fn cache_provider_repository(sql: &store::SqlStore) -> store::RegisteredPu
     .expect("cached provider repository")
 }
 
+fn review_tab_cli(data_dir: &Path, selected: Option<&Path>) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.args(["--json", "pr", "link", "review-tab", CONNECTION_ID, REMOTE_ID]);
+    if let Some(selected) = selected {
+        command.arg("--repo").arg(selected);
+    }
+    command
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
+        .output()
+        .expect("review tab CLI output")
+}
+
 #[tokio::test]
 async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant() {
     let fixture = common::repository();
@@ -82,7 +96,7 @@ async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant
         store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("SQL store"),
     );
     let registered = cache_provider_repository(&sql).await;
-    sql.upsert_provider_repository(store::ProviderRepositoryRecord {
+    sql.seed_provider_repository(store::ProviderRepositoryRecord {
         id: store::RecordId::generate().expect("second repository ID"),
         provider_account_id: registered.account.id,
         remote_repository_id: MISMATCH_REMOTE_ID.to_owned(),
@@ -141,21 +155,19 @@ async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant
         serde_json::to_value(Reply::from_output(&bound)).expect("bind reply"),
         json!({"status": "success", "schemaVersion": 1, "command": "pr.link.bind", "result": true})
     );
-    let ungranted = resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID, None)
-        .await
-        .expect_err("GUI grant required for resolution");
-    assert_eq!(ungranted.class(), ErrorClass::Refused);
-    let selected = resolve_review_tab_repository(
-        &sql,
-        &identity,
-        CONNECTION_ID,
-        REMOTE_ID,
-        Some(&fixture.path),
-    )
-    .await
-    .expect("CLI selected repository resolves without GUI grant");
-    let selected_reply = serde_json::to_value(Reply::from_output(&selected)).expect("CLI reply");
-    assert_eq!(selected_reply["result"]["repoPath"], path);
+    let data_dir = fixture.temp.path().join("app-data");
+    persist_profile(&sql);
+    close_gui_owner(&sql, &data_dir).await;
+    drop(sql);
+    let ungranted = review_tab_cli(&data_dir, None);
+    assert!(!ungranted.status.success());
+    let refused: serde_json::Value = serde_json::from_slice(&ungranted.stdout).expect("refusal");
+    assert_eq!(refused["class"], "refused");
+    let selected = review_tab_cli(&data_dir, Some(&fixture.path));
+    assert!(selected.status.success(), "{}", String::from_utf8_lossy(&selected.stdout));
+    let selected: serde_json::Value = serde_json::from_slice(&selected.stdout).expect("resolution");
+    assert_eq!(selected["result"]["repoPath"], path);
+    let sql = store::open_app_sql_store(&data_dir).expect("GUI store");
     let grant_identity =
         repository_identity_from_directory(&fixture.path).expect("repository identity");
     store::record_authorized_repository(
@@ -165,17 +177,18 @@ async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant
         path,
     )
     .expect("GUI repository grant");
+    close_gui_owner(&sql, &data_dir).await;
+    drop(sql);
     let other = common::repository();
-    let wrong_selection =
-        resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID, Some(&other.path))
-            .await
-            .expect_err("selected repository narrows GUI grants");
-    assert_eq!(wrong_selection.class(), ErrorClass::Refused);
-    let resolved = resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID, None)
-        .await
-        .expect("resolved admitted repository");
-    assert!(resolved.text.contains(path));
-    let reply = serde_json::to_value(Reply::from_output(&resolved)).expect("resolution reply");
+    let wrong_selection = review_tab_cli(&data_dir, Some(&other.path));
+    assert!(!wrong_selection.status.success());
+    let refused: serde_json::Value =
+        serde_json::from_slice(&wrong_selection.stdout).expect("refusal");
+    assert_eq!(refused["class"], "refused");
+    let resolved = review_tab_cli(&data_dir, None);
+    assert!(resolved.status.success(), "{}", String::from_utf8_lossy(&resolved.stdout));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&resolved.stdout).expect("resolution reply");
     assert_eq!(reply["command"], "pr.link.review-tab");
     assert_eq!(reply["result"]["repoPath"], path);
     assert_eq!(reply["result"]["grantRecoveryCount"], 0);
@@ -210,11 +223,16 @@ async fn review_tab_legacy_gui_grant_with_changed_inode_requires_regrant() {
     store::record_authorized_repository(&sql, store::DurableGrantee::Gui, &legacy, path)
         .expect("stale GUI grant");
 
-    let refusal = resolve_review_tab_repository(&sql, &identity(), CONNECTION_ID, REMOTE_ID, None)
-        .await
-        .expect_err("changed inode requires regrant");
-    assert_eq!(refusal.code(), "repository_identity_changed");
-    assert!(refusal.warning().expect("regrant warning").contains("gv repo grant regrant"));
+    let data_dir = fixture.temp.path().join("app-data");
+    persist_profile(&sql);
+    close_gui_owner(&sql, &data_dir).await;
+    drop(sql);
+    let refusal = review_tab_cli(&data_dir, None);
+    assert!(!refusal.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&refusal.stdout).expect("refusal reply");
+    assert_eq!(reply["code"], "repository_identity_changed");
+    assert!(String::from_utf8_lossy(&refusal.stderr).contains("gv repo grant regrant"));
+    let sql = store::open_app_sql_store(&data_dir).expect("GUI store");
     let grants = store::load_authorized_repositories(&sql, store::DurableGrantee::Gui)
         .expect("unchanged grants");
     assert_eq!(grants.grants.len(), 1);

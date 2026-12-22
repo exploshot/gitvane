@@ -56,26 +56,7 @@ pub(super) fn profile_control_payload(prefix: &[u8], cli: &str) -> Vec<u8> {
     payload
 }
 
-pub fn guest_subscription_command(
-    command: &GuestCommandSpec,
-    cli: &str,
-) -> Result<GuestCommandSpec> {
-    let (key, path, allowed): (&str, &str, &[&str]) = match cli {
-        CODEX_CLI => {
-            (CODEX_HOME_KEY, CODEX_GUEST_PROFILE, &[CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY])
-        }
-        CLAUDE_CLI => (
-            CLAUDE_CONFIG_DIR_KEY,
-            CLAUDE_GUEST_PROFILE,
-            &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY],
-        ),
-        _ => {
-            return Err(refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            ));
-        }
-    };
+fn checked_lane_environment(command: &GuestCommandSpec, allowed: &[&str]) -> Result<()> {
     let reference = launch_descriptor(&command.input, &command.stdin)?;
     let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
     let mut expected = allowed.iter().copied().collect::<BTreeSet<_>>();
@@ -96,6 +77,59 @@ pub fn guest_subscription_command(
             MicroVmRefusal::InvalidGuestLaunchEnvironment,
         ));
     }
+    Ok(())
+}
+
+pub(super) fn guest_key_command(command: &GuestCommandSpec) -> Result<GuestCommandSpec> {
+    let invalid =
+        || refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment);
+    let (key, allowed): (&str, &[&str]) = match command.program {
+        CODEX_PROGRAM => (CODEX_ENV_KEY, &[CODEX_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY]),
+        CLAUDE_PROGRAM => {
+            (CLAUDE_ENV_KEY, &[CLAUDE_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY])
+        }
+        _ => return Err(invalid()),
+    };
+    checked_lane_environment(command, allowed)?;
+    if !command
+        .environment
+        .iter()
+        .any(|(name, value)| name == key && value == GUEST_KEY_PLACEHOLDER)
+    {
+        return Err(invalid());
+    }
+    let mut guest = command.clone();
+    guest.environment.retain(|(name, _)| name != GUEST_EGRESS_ACCOUNT_KEY);
+    if command.program == CODEX_PROGRAM {
+        guest
+            .environment
+            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), GUEST_CA_CERTIFICATE.to_owned()));
+    }
+    Ok(guest)
+}
+
+pub fn guest_subscription_command(
+    command: &GuestCommandSpec,
+    cli: &str,
+) -> Result<GuestCommandSpec> {
+    let (key, path, allowed): (&str, &str, &[&str]) = match cli {
+        CODEX_CLI => {
+            (CODEX_HOME_KEY, CODEX_GUEST_PROFILE, &[CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY])
+        }
+        CLAUDE_CLI => (
+            CLAUDE_CONFIG_DIR_KEY,
+            CLAUDE_GUEST_PROFILE,
+            &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY],
+        ),
+        ANTIGRAVITY_CLI => ("", "", &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY]),
+        _ => {
+            return Err(refused(
+                MicroVmStage::Preflight,
+                MicroVmRefusal::InvalidGuestLaunchEnvironment,
+            ));
+        }
+    };
+    checked_lane_environment(command, allowed)?;
     let refresh_account = if cli == CODEX_CLI {
         let account = command
             .environment

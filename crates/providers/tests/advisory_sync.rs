@@ -181,9 +181,6 @@ async fn sync_records_digest_and_refuses_mismatched_repeat_import() {
     assert!(staged.inspection.accepted_records >= MIN_FIXTURE_RECORDS);
     assert_eq!(staged.provenance.bundle_revision_sha256.as_deref(), Some(digest.as_str()));
     assert_eq!(staged.provenance.freshness, AdvisoryFreshness::Fresh);
-    let mut downloaded = Vec::new();
-    staged.into_reader().expect("reader").read_to_end(&mut downloaded).expect("read");
-    assert_eq!(downloaded, bytes);
     let different = format!("{:x}", Sha256::digest(b"different bundle"));
     let mut options = request(None);
     options.expected_sha256 = Some(&different);

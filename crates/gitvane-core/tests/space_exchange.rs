@@ -9,7 +9,6 @@ use providers::gitvane_account::{
     DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
 };
 use providers::oauth::secret::OAuthSecret;
-use providers::transport::ReqwestTransport;
 use serde_json::{Value, json};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError};
 use store::SqlStore;
@@ -27,11 +26,14 @@ use workspace_runtime::repository_scope::{
 use workspace_runtime::space_admin::Removal;
 use workspace_runtime::team_identity::local_device;
 
+#[path = "common/local_transport.rs"]
+mod local_transport;
 #[path = "../../workspace-runtime/tests/common/memory_key_vault.rs"]
 mod memory_key_vault;
 #[path = "common/memory_keychain.rs"]
 mod memory_keychain;
 
+use local_transport::LocalTransport;
 use memory_key_vault::memory_vault;
 use memory_keychain::MemoryKeychain;
 
@@ -257,7 +259,7 @@ impl Profile {
             token: OAuthSecret::new(account).unwrap(),
         };
         credentials.save(&credential).unwrap();
-        let transport = Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap());
+        let transport = Arc::new(LocalTransport::new().unwrap());
         let account = GitVaneAccountRelay::with_key_vault(
             RelayClient::new(transport, origin),
             credentials,

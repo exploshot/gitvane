@@ -328,11 +328,12 @@ fn gui_pull_conflict_restores_original_checkout() {
     let (before, _) = fixture.diverge();
     let original = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
 
-    let result = git_engine::pull_branch_aborting_conflicts(
+    let result = git_engine::pull_branch_aborting_conflicts_with_checkpoint(
         path(&fixture),
         &PullRequest { policy: PullPolicy::Rebase },
         &Credentials::default(),
         &|| false,
+        &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         git_engine::StructuralPolicy::Enabled,
     );

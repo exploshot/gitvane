@@ -1,3 +1,7 @@
+use workspace_runtime::flows::{
+    FLOW_AGENT_ANTIGRAVITY, FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX,
+};
+
 use super::SPACED_ARROW;
 
 pub const FLOWS_RAIL_TITLE: &str = "Flows";
@@ -217,16 +221,12 @@ pub const FLOW_DECISION_STALE: &str =
     "The run changed since it was shown, so the decision was not sent";
 pub const FLOW_CREATED_NOT_OPENED: &str =
     "The new flow is in the list; it was not opened over your unsaved edits";
+pub const FLOW_SPENDING_LIMIT: &str = "Spending limit of this flow";
 pub const FLOW_ISOLATION_CHECKING: &str = "Checking agent isolation";
 pub const FLOW_ISOLATION_FAILED: &str = "Agent isolation could not be checked";
 pub const FLOW_ISOLATION_UNAVAILABLE: &str = "Agent isolation is unavailable";
-pub const FLOW_ISOLATION_NEEDS_OPT_IN: &str =
-    "The microVM is unavailable and OS sandbox fallback is off for this repository";
-pub const FLOW_ISOLATION_ENABLE_SANDBOX: &str = "Enable OS sandbox (weaker isolation)";
 pub const FLOW_ISOLATION_PREPARE_GUEST: &str = "Prepare microVM";
-pub const FLOW_SANDBOX_ENABLE_FAILED: &str = "OS sandbox fallback could not be enabled";
 pub const JOB_CHECKING_ISOLATION: &str = "Checking agent isolation";
-pub const JOB_ENABLING_SANDBOX: &str = "Enabling OS sandbox fallback";
 pub const FLOW_VERSIONS_EMPTY: &str = "No saved versions yet.";
 pub const FLOW_VERSION_YAML: &str = "View YAML";
 pub const FLOW_VERSION_COPY: &str = "Copy to draft";
@@ -239,9 +239,17 @@ pub const FLOW_INSPECTOR_LABEL: &str = "Step label";
 pub const FLOW_INSPECTOR_LABEL_PLACEHOLDER: &str = "Name this step";
 pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";
 pub const FLOW_INSPECTOR_ROLE_PLACEHOLDER: &str = "Describe the agent role";
-pub const FLOW_INSPECTOR_PROVIDER: &str = "Provider";
+pub const FLOW_INSPECTOR_PROVIDER: &str = "Agent";
 pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
-pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
+pub fn flow_agent_label(value: &str) -> &str {
+    match value {
+        FLOW_AGENT_AUTOMATIC => "Automatic",
+        FLOW_AGENT_CODEX => "Codex",
+        FLOW_AGENT_CLAUDE => "Claude Code",
+        FLOW_AGENT_ANTIGRAVITY => "Antigravity",
+        model => model,
+    }
+}
 pub const FLOW_INSPECTOR_EDGES_TITLE: &str = "Connections";
 pub const FLOW_EDGE_MISSING_TARGET: &str = "missing step";
 pub const FLOW_INSPECTOR_EDGES_EMPTY: &str = "Drag from an outcome port to connect a step.";

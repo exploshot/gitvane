@@ -1,10 +1,10 @@
-use gitvane_gpui::model::{MultiplanGraphView, MultiplanLens, MultiplanTab};
+use gitvane_gpui::model::{MultiplanGraphView, MultiplanLens, MultiplanTab, PlanField, PlanOpen};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBoardGroup, MultiplanBucket, MultiplanCiStatus,
-    MultiplanCriticalPath, MultiplanDependency, MultiplanDependencyKind, MultiplanGraphSnapshot,
-    MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRankReason,
-    MultiplanRankedPr, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot,
+    MultiplanCriticalPath, MultiplanDependency, MultiplanDependencyKind, MultiplanEdit,
+    MultiplanGraphSnapshot, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanRankReason, MultiplanRankedPr, MultiplanRepository, MultiplanRepositoryState,
+    MultiplanSize, MultiplanSnapshot,
 };
 
 const API: &str = "acme/api";
@@ -235,4 +235,46 @@ fn nearby_search_discards_hidden_selection_before_adding_visible_pull_requests()
     assert_eq!(tab.nearby_selected_count(), 1);
     assert!(tab.nearby_checked(&visible.id));
     assert!(!tab.nearby_checked(&hidden.id));
+}
+
+#[test]
+fn a_card_offers_only_an_order_without_a_cycle_and_submits_what_was_typed() {
+    let mut analysis = analysis();
+    analysis.snapshot.dependencies = analysis.graph.blocking_edges.clone();
+    let built = analysis.snapshot.prs.iter_mut().find(|pr| pr.id == "w1").unwrap();
+    built.status = MultiplanPrStatus::InProgress;
+    let mut tab = opened(&analysis);
+    let card = tab.plan_card("a2").unwrap();
+    assert_eq!(card.after, [("a1".to_owned(), "a1".to_owned())]);
+    let offered: Vec<String> =
+        tab.order_choices("a2").into_iter().map(|choice| choice.label).collect();
+    assert_eq!(offered, ["w2 · w2", "w3 · w3"]);
+    assert!(tab.is_building("w1") && tab.plan_card("w1").is_none());
+    assert_eq!(card.group, Some(("group".to_owned(), "Group".to_owned())));
+
+    tab.open_plan(PlanOpen::Field(PlanField::Estimate("a2".to_owned()))).unwrap();
+    assert_eq!(tab.plan.text, "10");
+    tab.plan.text = "soon".to_owned();
+    assert!(tab.typed_request().is_err());
+    tab.plan.text = " 45 ".to_owned();
+    let opened_at = analysis.snapshot.multiplan.revision;
+    analysis.snapshot.multiplan.revision += 1;
+    tab.set_analysis(&analysis.clone().into()).unwrap();
+    let edits = vec![MultiplanEdit::SetEstimate { pr: "a2".to_owned(), minutes: Some(45) }];
+    let expected = |revision: i64| (PLAN_ID.to_owned(), edits.clone(), revision);
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at + 1));
+
+    let changed = analysis.snapshot.prs.iter_mut().find(|pr| pr.id == "a2").unwrap();
+    changed.estimated_minutes = Some(20);
+    analysis.snapshot.multiplan.revision += 1;
+    tab.set_analysis(&analysis.clone().into()).unwrap();
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at));
+    assert_eq!(tab.plan.text, " 45 ");
+
+    tab.accept_change();
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at + 2));
+    analysis.snapshot.prs.iter_mut().find(|pr| pr.id == "a2").unwrap().estimated_minutes = Some(30);
+    analysis.snapshot.multiplan.revision += 1;
+    tab.set_analysis(&analysis.into()).unwrap();
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at + 2));
 }

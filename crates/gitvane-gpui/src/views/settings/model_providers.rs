@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gitvane_core::model_providers::{
-    ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure,
+    ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure, openai_keys_enabled,
 };
-use gpui::{AsyncApp, ClipboardItem, Context, Div, WeakEntity};
+use gpui::{AnyElement, AsyncApp, ClipboardItem, Context, Div, WeakEntity, Window};
 use shared_errors::Error;
 use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
@@ -19,9 +19,10 @@ use crate::messages::{MessageKind, deliver_from_task};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
 };
-use crate::organisms::model_provider_form;
+use crate::organisms::{model_provider_dialog, model_provider_form};
 use crate::runtime::RuntimeFuture;
 use crate::theme;
+use crate::views::open_external;
 
 struct LoginEnd {
     outcome: JobOutcome,
@@ -73,21 +74,34 @@ impl ModelProvidersState {
 }
 
 impl SettingsView {
-    pub(super) fn model_providers_section(&self, cx: &mut Context<Self>) -> Div {
+    fn model_form_handler(cx: &mut Context<Self>) -> ActionHandler<ModelFormAction> {
         let entity = cx.entity();
-        let on_action: ActionHandler<ModelFormAction> = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.model_form_action(action, cx))
-        });
-        model_provider_form(&self.models.form, &on_action)
+        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.model_form_action(action, cx)))
+    }
+
+    pub(super) fn model_providers_section(&self, cx: &mut Context<Self>) -> Div {
+        model_provider_form(&self.models.form, &Self::model_form_handler(cx))
+    }
+
+    pub(super) fn model_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let on_action = Self::model_form_handler(cx);
+        let dialog = (self.managed_page() == Some(ManagedPage::ModelProviders))
+            .then(|| model_provider_dialog(&self.models.form, &self.model_focus.trap, &on_action))
+            .flatten();
+        self.model_focus.follow(dialog.is_some(), window, cx);
+        dialog
     }
 
     pub fn model_form_action(&mut self, action: ModelFormAction, cx: &mut Context<Self>) {
         let form = &mut self.models.form;
         match action {
-            ModelFormAction::Toggle => form.toggle(),
+            ModelFormAction::OpenAdd => form.open_add(openai_keys_enabled()),
             ModelFormAction::Edit(field, text) => form.set_text(field, text),
             ModelFormAction::CycleLane => form.cycle_lane(),
-            ModelFormAction::CycleTool => form.cycle_tool(),
             ModelFormAction::FewerRuns => form.fewer_runs(),
             ModelFormAction::MoreRuns => form.more_runs(),
             ModelFormAction::Submit => self.submit_model_form(cx),
@@ -131,6 +145,20 @@ impl SettingsView {
             ManagedCommand::BeginRemoveModel { account, label, revision } => {
                 self.models.form.open_remove(account.clone(), label.clone(), revision.clone());
             }
+            ManagedCommand::BeginModelLimit { account, limit, revision } => {
+                self.models.form.open_limit(account.clone(), *limit, revision.clone());
+            }
+            ManagedCommand::BeginReplaceModelKey(account) => {
+                self.models.form.open_replace_key(account.clone());
+            }
+            ManagedCommand::OpenLink(url) => open_external(
+                Ok(Some(url.clone())),
+                copy::MODEL_LINK_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
+            ManagedCommand::BeginModelCode(account) => self.models.form.open_code(account.clone()),
             ManagedCommand::ConnectModel(tool) => self.begin_model_login(command, *tool, None, cx),
             ManagedCommand::SignInModel { account, tool } => {
                 self.begin_model_login(command, *tool, Some(account.clone()), cx)
@@ -162,7 +190,7 @@ impl SettingsView {
         }
     }
 
-    fn reload_models(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_models(&mut self, cx: &mut Context<Self>) {
         if self.managed_page() == Some(ManagedPage::ModelProviders) {
             self.load_managed(ManagedPage::ModelProviders, cx);
         }
@@ -232,7 +260,7 @@ impl SettingsView {
                 return LoginEnd::quiet(JobOutcome::Cancelled);
             };
             let ended = LoginEnd::of(&status);
-            let seen = Some((status.phase, status.terminal_fallback));
+            let seen = Some((status.phase, status.terminal_fallback, status.sign_in_url.is_some()));
             if ended.is_none() && shown != seen {
                 view.update(cx, |view, cx| view.reload_models(cx));
             }
@@ -263,6 +291,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.models.busy.end(claim);
+        if self.models.form.entering_code() {
+            self.models.form.close();
+        }
         self.finish_model_job(job, end.outcome, cx);
         match end.report {
             Some((summary, detail)) => self.report_model_login(summary, detail, cx),

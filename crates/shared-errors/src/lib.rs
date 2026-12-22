@@ -34,6 +34,8 @@ pub use team_document::TeamDocumentRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
+mod model_key;
+pub use model_key::ModelKeyRefusal;
 mod rate_limit_kind;
 pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
@@ -50,10 +52,10 @@ pub use agent_tooling::{
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure, HostFailureCause,
-    HostFailureSource, HostFileType, HostMetadata, HostOperation, HostPredicate,
-    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue,
-    VzErrorDomain, VzOperation,
+    AntigravityDownloadFailure, GuestBootEvent, GuestBootStage, GuestFetchFailure,
+    GuestImageProbeFailure, HostFailureCause, HostFailureSource, HostFileType, HostMetadata,
+    HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
+    MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
@@ -380,6 +382,20 @@ pub enum Error {
     ModelProviderLoginBrowserUnavailable,
     #[error("sign-in browser socket path exceeds the Unix socket path limit")]
     ModelProviderLoginSocketPathTooLong,
+    #[error(
+        "OpenAI API keys are experimental and switched off; start GitVane with EXPERIMENTAL_OPENAI_API_KEY_FEATURE=true to use them"
+    )]
+    OpenAiKeysDisabled,
+    #[error("an API key is one line of printable characters without spaces")]
+    ModelKeyInvalid,
+    #[error("no API key is stored for this account; replace the key")]
+    ModelKeyMissing,
+    #[error("{reason}")]
+    ModelKeyRefused { reason: ModelKeyRefusal },
+    #[error(
+        "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
+    )]
+    ModelKeyRemovalFailed,
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
     #[error("another GitVane process is renewing this model account sign-in; try again")]
@@ -402,6 +418,8 @@ pub enum Error {
     GitVaneInvalidEndpointKey,
     #[error("the GitVane endpoint proof is invalid")]
     GitVaneInvalidEndpointProof,
+    #[error("the GitVane relay refused the time of this computer; set its clock right")]
+    GitVaneClockWrong,
     #[error(
         "the GitVane endpoint key is already in use; revoke the old device on the web, then connect again"
     )]
@@ -1118,9 +1136,6 @@ pub enum Error {
 
     #[error("job {query_key} waited {seconds}s for a scheduler slot and was abandoned")]
     JobQueueDeadlineExceeded { query_key: String, seconds: u64 },
-
-    #[error("job {query_key} ran longer than {seconds}s and was abandoned")]
-    JobRunDeadlineExceeded { query_key: String, seconds: u64 },
 
     #[error("retired pin failures exceeded capacity {limit}; dropped {dropped}")]
     HistoryPinRetirementOverflow { limit: usize, dropped: usize },

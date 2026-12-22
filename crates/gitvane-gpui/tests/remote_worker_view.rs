@@ -18,7 +18,7 @@ use gitvane_core::remote_workers::{
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     GRAPH_BRANCH_NAME_ID, REPOSITORY_SIDEBAR_SELECTOR, SLUG_BRANCHES, WORKER_INPUT_SELECTOR,
-    WORKER_LAUNCH_SELECTOR, commit_row_selector, toolbar_action_id, uncommitted_row_selector,
+    WORKER_LAUNCH_ID, commit_row_selector, toolbar_action_id, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
@@ -359,14 +359,14 @@ fn launching_through_the_mounted_panel_reaches_the_session() {
     let (mounted, window) = mount(&mut cx, fixture.runtime.clone(), ENDPOINT.into());
     mounted.view.update(window, |view, cx| view.open_workers(cx));
     settle(window, |cx| {
-        support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
+        support::bounds(cx, WORKER_LAUNCH_ID.to_owned()).is_some()
             && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
     click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
     window.simulate_input(TYPED_INPUT);
     settle(window, |cx| {
-        click_support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        click_support::click(cx, WORKER_LAUNCH_ID.to_owned());
         fixture.session.launches.load(Ordering::SeqCst) > 0
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
@@ -533,7 +533,7 @@ fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
     let (mounted, window) = mount(&mut cx, fixture.runtime.clone(), ENDPOINT.into());
     mounted.view.update(window, |view, cx| view.open_workers(cx));
     settle(window, |cx| {
-        support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
+        support::bounds(cx, WORKER_LAUNCH_ID.to_owned()).is_some()
             && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
     });
     click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
@@ -547,7 +547,7 @@ fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
     );
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
     settle(window, |cx| {
-        click_support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        click_support::click(cx, WORKER_LAUNCH_ID.to_owned());
         fixture.session.launches.load(Ordering::SeqCst) > 0
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);

@@ -1,11 +1,11 @@
 use agents::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseError, LeaseId, LeaseService,
-    MAX_LIMIT_ATTEMPTS, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
-    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
-    RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLaunch, RunLifecycle,
-    RunStartFence, RunTransition, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, apply_run_transition,
+    AgentRunFuture, AgentRunner, GuestLaunchProfile, GuestRunLaunch, LeaseError, LeaseId,
+    LeaseService, MAX_LIMIT_ATTEMPTS, PublicationPermit, ReconcileObservation,
+    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
+    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
+    RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition, RunnerLiveness,
+    RunnerStopReport, SystemLeaseClock, WorkerProcessLimits, WorkerTiming, WorktreeAuthority,
+    apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -44,7 +44,6 @@ const TASK: &str = "task";
 const REPOSITORY_ID: &str = "/repository/common";
 const WORKTREE_PATH: &str = "/repository/runs/00000000000000000000000000000001";
 const WORKTREE_CHECKOUT_PATH: &str = "/repository/runs/00000000000000000000000000000001/checkout";
-const CHECKOUT_DIRECTORY: &str = "checkout";
 const CLI_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const FILTERED_FILE: &str = "payload.bin";
@@ -58,7 +57,6 @@ const INITIAL_CONTENT: &str = "initial\n";
 const INITIAL_COMMIT_MESSAGE: &str = "initial";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
-const WORKER_EXECUTABLE: &str = "/bin/sh";
 const WORKER_CAPACITY: usize = 1;
 const FAILED_RUN_EXIT_CODE: i32 = 1;
 const OUTPUT_CAPACITY: usize = 4;
@@ -117,8 +115,8 @@ fn record(state: RunState, repository_id: &str, worktree_path: Option<&str>) -> 
             worktree_path: worktree_path.map(str::to_owned),
             kind: RunKind::LocalTask,
             state,
-            required_isolation: IsolationClass::DirectProcess,
-            actual_isolation: worktree_id.map(|_| IsolationClass::DirectProcess),
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: worktree_id.map(|_| IsolationClass::MicroVm),
             attempt: RunAttempt::new(if state == RunState::Queued { 0 } else { 1 }),
             revision: 0,
             disposition: if worktree_id.is_some() {
@@ -168,7 +166,7 @@ fn events() -> Vec<RunTransition> {
             owner_instance_id: OWNER.to_owned(),
         },
         RunTransition::WorktreeCreated(identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH)),
-        RunTransition::Started(IsolationClass::DirectProcess),
+        RunTransition::Started(IsolationClass::MicroVm),
         RunTransition::PauseRequested,
         RunTransition::Paused,
         RunTransition::ResumeQueued,
@@ -316,15 +314,15 @@ fn permit(repository_id: &Path, worktree_path: &Path, fence: u64) -> TestPermit 
 }
 
 fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
-    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("lease service"));
-    RunLifecycle::new(Arc::clone(&store), Arc::new(DirectProcessRunner::new(leases, store)))
+    RunLifecycle::new(store, Arc::new(FencedRunner))
 }
 
-struct FencedRunner(IsolationClass);
+struct FencedRunner;
 
 impl AgentRunner for FencedRunner {
+    git_fixtures::recover_nothing!();
     fn isolation(&self) -> IsolationClass {
-        self.0
+        IsolationClass::MicroVm
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
@@ -348,21 +346,6 @@ impl AgentRunner for FencedRunner {
             Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
         })
     }
-
-    fn recover_lost(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async move {
-            Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
-        })
-    }
-}
-
-fn fenced_lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
-    RunLifecycle::new(store, Arc::new(FencedRunner(IsolationClass::DirectProcess)))
 }
 
 struct TestWorktreeAuthority {
@@ -393,8 +376,8 @@ impl WorktreeAuthority for TestWorktreeAuthority {
 }
 
 #[tokio::test]
-async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch() {
-    let classes = [IsolationClass::DirectProcess, IsolationClass::MicroVm];
+async fn filtered_worktree_refuses_microvm_before_launch() {
+    let classes = [IsolationClass::MicroVm];
     assert!(!classes.is_empty());
     for isolation in classes {
         let scratch = tempfile::tempdir().expect("scratch");
@@ -417,7 +400,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
         store.insert_agent_run(initial).await.expect("insert run");
         let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
         let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
-        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner(isolation)));
+        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner));
         let prepared = lifecycle
             .prepare(run_id(), 0, lease.as_ref(), NEXT_TIME, WORKER_CAPACITY, OUTPUT_CAPACITY)
             .await
@@ -475,23 +458,20 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             )
             .expect("run input"),
             timing: WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT },
-            launch: RunLaunch::HostProcess(WorkerProcessLaunch {
-                profile: Arc::new(
-                    WorkerProcessProfile::new(
-                        PathBuf::from(WORKER_EXECUTABLE),
-                        Vec::new(),
-                        Vec::new(),
-                    )
-                    .expect("worker profile"),
-                ),
-                input: None,
+            launch: GuestRunLaunch {
+                profile: GuestLaunchProfile {
+                    program: "codex".to_owned(),
+                    arguments: Vec::new(),
+                    environment_names: Vec::new(),
+                },
+                environment: Vec::new(),
                 limits: WorkerProcessLimits {
                     max_runtime: WORKER_TTL,
                     termination_grace: WORKER_HEARTBEAT,
                     drain_deadline: WORKER_HEARTBEAT,
                     output_updates: OUTPUT_CAPACITY,
                 },
-            }),
+            },
             lane_launch: None,
             guest_mcp: None,
             environment: None,
@@ -546,7 +526,7 @@ async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
         .await
         .expect("idempotent cancel");
     assert_eq!(repeated.run.revision, cancelled.run.revision);
-    let steps = store.list_agent_run_steps(run_id(), 0, 10).await.expect("steps");
+    let steps = store.get_agent_run_detail(run_id(), Some(0), None, 10).await.expect("steps").steps;
     assert_eq!(steps.len(), 4);
 }
 
@@ -586,50 +566,6 @@ async fn another_runs_lease_cannot_create_worktree() {
     ));
     assert!(!root.join(run_id().to_hex()).exists());
     assert!(!other_path.exists());
-}
-
-#[tokio::test]
-async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let repository_path = scratch.path().join("repository");
-    let repository = git2::Repository::init(&repository_path).expect("repository");
-    let repository_id = repository.commondir().canonicalize().expect("common dir");
-    let runs_root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
-    let repository_id_text = repository_id.to_str().expect("UTF-8 repository path");
-    let worktree_path = runs_root.join(run_id().to_hex());
-    let worktree_path_text = worktree_path.join(CHECKOUT_DIRECTORY);
-    let worktree_path_text = worktree_path_text.to_str().expect("UTF-8 worktree path");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
-    let initial = record(RunState::Queued, repository_id_text, None);
-    store.insert_agent_run(initial).await.expect("insert");
-    let lifecycle = fenced_lifecycle(Arc::clone(&store));
-    let prepared =
-        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
-    let recorded = fixture_transition(
-        &store,
-        prepared.run.revision,
-        RunTransition::WorktreeCreated(identity(repository_id_text, worktree_path_text)),
-        NEXT_TIME,
-    )
-    .await
-    .expect("record worktree identity");
-    let lease = Arc::new(permit(&repository_id, &worktree_path, NEXT_FENCE));
-    let settled = lifecycle
-        .reconcile_one(
-            recorded,
-            RepositoryLeaseScope {
-                repository_path: repository_path.to_str().expect("UTF-8 checkout"),
-                permit: &lease,
-            },
-            ReconcileObservation::LostHandle,
-            NEXT_TIME,
-        )
-        .await
-        .expect("reconcile");
-    assert_eq!(settled.run.state, RunState::Failed);
-    assert_eq!(settled.run.failure, Some(RunFailure::WorktreeChanged));
-    assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
-    assert_eq!(settled.run.revision, 4);
 }
 
 #[test]

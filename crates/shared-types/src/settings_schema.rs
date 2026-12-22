@@ -275,7 +275,6 @@ const fn count(unit: CountUnit) -> NumberUnit {
 }
 
 pub const STRUCTURAL_MERGE_DEFAULT: bool = true;
-pub const OS_SANDBOX_AGENTS_DEFAULT: bool = false;
 pub const PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT: bool = true;
 pub const FETCH_PRUNE_DEFAULT: bool = false;
 pub const FETCH_TAGS_DEFAULT: bool = true;
@@ -298,6 +297,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ShowPointer, General, choice(&[Ask, On, Off])),
     SettingDescriptor::global(SettingId::TeamRelay, General, choice(&[Account, Own, Off])),
     SettingDescriptor::global(SettingId::TeamRelayUrl, General, Text),
+    SettingDescriptor::global(SettingId::ShareWeeklyTotals, General, Toggle),
     SettingDescriptor::global(SettingId::Density, Appearance, choice(&[Compact, Comfortable, Spacious])),
     SettingDescriptor::global(SettingId::Theme, Appearance, choice(&[System, Light, Dark])),
     SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),
@@ -333,6 +333,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ConflictCli, Agents, choice(CLI_OPTIONS)),
     SettingDescriptor::global(SettingId::CodexModel, Agents, Text),
     SettingDescriptor::global(SettingId::ClaudeCodeModel, Agents, Text),
+    SettingDescriptor::global(SettingId::AntigravityModel, Agents, Text),
     SettingDescriptor::global(SettingId::MaxConcurrentAgents, Agents, number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count(CountUnit::Agents))),
     SettingDescriptor::global(SettingId::IsolationBackend, Sandboxing, choice(&[MicroVm])),
     SettingDescriptor::global(SettingId::NetworkPolicy, Sandboxing, choice(&[Off, Allowlist])),
@@ -345,7 +346,6 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::WorktreeBranchPrefix, Worktrees, Text),
     SettingDescriptor::global(SettingId::PruneStaleOnOpen, Worktrees, Toggle),
     SettingDescriptor::global(SettingId::StructuralMerge, Git, Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
-    SettingDescriptor::global(SettingId::OsSandboxAgents, Sandboxing, Toggle).repository_toggle(OS_SANDBOX_AGENTS_DEFAULT),
     SettingDescriptor::global(SettingId::PullRequestsAutomaticSync, PullRequests, Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
     SettingDescriptor::global(SettingId::FetchPrune, Git, Toggle).repository_toggle(FETCH_PRUNE_DEFAULT),
     SettingDescriptor::global(SettingId::FetchTags, Git, Toggle).repository_toggle(FETCH_TAGS_DEFAULT),

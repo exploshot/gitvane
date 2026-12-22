@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -8,25 +7,22 @@ use providers::contract::{
         AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
         RepositoryIdentity, RepositoryLocator,
     },
-    time::{Clock, SleepFuture, Sleeper, Timestamp},
+    time::Timestamp,
 };
 use providers::github::GithubAdapter;
 use providers::github_conversation::GithubConversationChange;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    conditional::ConditionalFetch, jitter::Jitter, origin::InstanceOrigin, pagination::PageCursor,
-    rate_limit::RateLimitLedger,
+    conditional::ConditionalFetch, origin::InstanceOrigin, pagination::PageCursor,
 };
 use reqwest::{
     Request, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
-use shared_errors::Result;
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
-const NOW_SECONDS: i64 = 1_700_000_000;
 const ETAG: &str = "\"discussions-v1\"";
 const IF_NONE_MATCH: &str = "if-none-match";
 const MERGE_REQUEST_NUMBER: u64 = 7;
@@ -60,30 +56,6 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-struct FixedClock;
-
-impl Clock for FixedClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(NOW_SECONDS)
-    }
-}
-
-struct NoSleep;
-
-impl Sleeper for NoSleep {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
-        Box::pin(async {})
-    }
-}
-
-struct NoJitter;
-
-impl Jitter for NoJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
-}
-
 fn scope() -> AccountScope {
     let instance = ProviderInstance::new(
         ProviderKind::GitLab,
@@ -110,14 +82,7 @@ fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GitlabAda
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            Arc::new(FixedClock),
-            Arc::new(NoSleep),
-            Arc::new(NoJitter),
-        );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
     GitlabAdapter::new(client).unwrap()
 }
 

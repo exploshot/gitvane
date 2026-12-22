@@ -1,3 +1,5 @@
+use crate::bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolCapacitySample};
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,11 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use shared_errors::{AgentHistoryRejection, Error};
 use shared_types::agent_history::{PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus};
 use shared_types::agent_runtime::AgentRunId;
-use store::{AGENT_RETENTION_BATCH_MAX, BusFixture, StoredAgentRun, StoredModelPoolCapacitySample};
+use store::AGENT_RETENTION_BATCH_MAX;
 use tokio::sync::watch;
 use workspace_runtime::agent_history::{
     AGENT_HISTORY_RETENTION_INTERVAL, AGENT_HISTORY_SWEEP_BATCHES_PER_TICK, AgentHistoryService,
-    configure_pool_history_retention,
+    configure_pool_history_retention_and_wait,
 };
 
 const SWEEP_INTERVAL: Duration = Duration::from_millis(10);
@@ -42,7 +44,8 @@ async fn retention_setting_does_not_save_when_app_data_path_is_unavailable() {
         PoolHistoryRetentionSettings { max_terminal_runs: CHANGED_MAX_TERMINAL_RUNS, ..previous };
     let unavailable: shared_errors::Result<PathBuf> =
         Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
-    let result = configure_pool_history_retention(Arc::clone(&store), unavailable, proposed).await;
+    let result =
+        configure_pool_history_retention_and_wait(Arc::clone(&store), unavailable, proposed).await;
     assert!(matches!(
         result,
         Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
@@ -50,15 +53,15 @@ async fn retention_setting_does_not_save_when_app_data_path_is_unavailable() {
     assert_eq!(store.load_pool_history_retention().expect("unchanged setting"), previous);
 }
 
-fn durable_fixture(directory: &Path) -> BusFixture {
-    BusFixture::open(directory).expect("durable fixture")
+fn durable_fixture(directory: &Path) -> BusSeed {
+    BusSeed::open(directory).expect("durable fixture")
 }
 
-fn sample_count(fixture: &BusFixture) -> i64 {
+fn sample_count(fixture: &BusSeed) -> i64 {
     fixture.capacity_samples().expect("sample population").len() as i64
 }
 
-fn run_count(fixture: &BusFixture) -> i64 {
+fn run_count(fixture: &BusSeed) -> i64 {
     fixture.runs().expect("run population").len() as i64
 }
 
@@ -184,7 +187,7 @@ async fn retention_scheduler_applies_changed_configured_policy() {
     assert_eq!(run_count(&fixture), RUN_SEEDS.len() as i64);
     let default = store.load_pool_history_retention().expect("default policy");
     store
-        .set_pool_history_retention(PoolHistoryRetentionSettings {
+        .begin_pool_history_retention_sweep(PoolHistoryRetentionSettings {
             max_terminal_runs: EXPECTED_RETAINED_RUNS as u32,
             ..default
         })

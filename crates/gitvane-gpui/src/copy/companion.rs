@@ -26,6 +26,7 @@ pub const COMPANION_ADDRESSES: &str = "Addresses";
 pub const COMPANION_RELAY: &str = "Relay";
 pub const COMPANION_RELAY_NOT_OFFERED: &str = "The account server offers no relay";
 pub const COMPANION_RELAY_UNREACHABLE: &str = "The account server cannot be reached";
+pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current list of phones";
 pub const COMPANION_NO_RELAY: &str = "none, phones must share a network with this computer";
 pub const COMPANION_LIST_SEPARATOR: &str = ", ";
 pub const COMPANION_PAIR_AGAIN: &str = "New code";
@@ -50,6 +51,9 @@ fn companion_right(capability: CompanionCapability) -> &'static str {
         CompanionCapability::ReadToolOutput => {
             "can read tool results of agent runs, file contents included"
         }
+        CompanionCapability::DecideToolCalls => {
+            "can allow or deny single tool calls of agent runs and read their arguments"
+        }
     }
 }
 
@@ -72,6 +76,8 @@ pub fn companion_action(capability: CompanionCapability, allowed: bool) -> &'sta
         (CompanionCapability::SubmitReviews, true) => "Stop review decisions",
         (CompanionCapability::ReadToolOutput, false) => "Allow tool results",
         (CompanionCapability::ReadToolOutput, true) => "Stop tool results",
+        (CompanionCapability::DecideToolCalls, false) => "Allow deciding tool calls",
+        (CompanionCapability::DecideToolCalls, true) => "Stop deciding tool calls",
     }
 }
 
@@ -87,6 +93,8 @@ pub fn companion_action_title(
         (CompanionCapability::SubmitReviews, Some(false)) => "Phone action: request changes",
         (CompanionCapability::SubmitReviews, _) => "Phone action: approve pull request",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
+        (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",
+        (CompanionCapability::DecideToolCalls, _) => "Phone action: allow tool call once",
     }
 }
 

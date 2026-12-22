@@ -123,4 +123,6 @@ pub enum TeamDocumentRejection {
     GenerationRetired,
     #[error("team document generation ran out of reserved ids for one key's decisions")]
     GenerationLamportsExhausted,
+    #[error("a team document name with this prefix is reserved for synced reviews and plans")]
+    ReservedIdentifier,
 }

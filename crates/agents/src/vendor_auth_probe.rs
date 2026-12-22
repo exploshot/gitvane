@@ -83,10 +83,11 @@ fn open_directory(path: &Path) -> Result<File> {
     Ok(directory)
 }
 
-fn credential_name(tool: AccountToolKind) -> &'static OsStr {
+fn credential_name(tool: AccountToolKind) -> Result<&'static OsStr> {
     match tool {
-        AccountToolKind::Codex => OsStr::new(CODEX_CREDENTIAL_FILE),
-        AccountToolKind::ClaudeCode => OsStr::new(CLAUDE_CREDENTIAL_FILE),
+        AccountToolKind::Codex => Ok(OsStr::new(CODEX_CREDENTIAL_FILE)),
+        AccountToolKind::ClaudeCode => Ok(OsStr::new(CLAUDE_CREDENTIAL_FILE)),
+        AccountToolKind::Antigravity => Err(unavailable()),
     }
 }
 
@@ -315,12 +316,7 @@ fn leftover(name: &[u8], kinds: &[(&str, Leftover)]) -> Option<Leftover> {
         .map(|(_, kind)| *kind)
 }
 
-fn reconcile_leftovers(
-    directory: &File,
-    parent: &Path,
-    kinds: &[(&str, Leftover)],
-    before_removal: &dyn Fn(),
-) -> Result<()> {
+fn reconcile_leftovers(directory: &File, parent: &Path, kinds: &[(&str, Leftover)]) -> Result<()> {
     let mut leftovers = Vec::new();
     for entry in Dir::read_from(directory).map_err(|_| unavailable())? {
         let entry = entry.map_err(|_| unavailable())?;
@@ -332,16 +328,12 @@ fn reconcile_leftovers(
     for (name, kind) in leftovers {
         match kind {
             Leftover::Container => {
-                Staging::open(directory, parent.to_path_buf(), name, before_removal)?
-                    .retire_leftover()?
+                Staging::open(directory, parent.to_path_buf(), name)?.retire_leftover()?
             }
-            Leftover::Legacy => Staging::create(
-                directory,
-                parent.to_path_buf(),
-                STAGING_DIRECTORY_PREFIX,
-                before_removal,
-            )?
-            .retire_legacy(&name)?,
+            Leftover::Legacy => {
+                Staging::create(directory, parent.to_path_buf(), STAGING_DIRECTORY_PREFIX)?
+                    .retire_legacy(&name)?
+            }
         }
     }
     Ok(())
@@ -361,7 +353,6 @@ struct Staging<'a> {
     parent: PathBuf,
     name: OsString,
     handle: File,
-    before_removal: &'a dyn Fn(),
     quarantine: Option<Quarantine>,
 }
 
@@ -371,15 +362,10 @@ struct Quarantine {
 }
 
 impl<'a> Staging<'a> {
-    fn create(
-        directory: &'a File,
-        parent: PathBuf,
-        prefix: &str,
-        before_removal: &'a dyn Fn(),
-    ) -> Result<Staging<'a>> {
+    fn create(directory: &'a File, parent: PathBuf, prefix: &str) -> Result<Staging<'a>> {
         let name = OsString::from(random_name(prefix)?);
         mkdirat(directory, name.as_os_str(), Mode::RWXU).map_err(|_| unavailable())?;
-        match Self::open(directory, parent.clone(), name.clone(), before_removal) {
+        match Self::open(directory, parent.clone(), name.clone()) {
             Ok(staging) => Ok(staging),
             Err(error) => {
                 unlinkat(directory, name.as_os_str(), AtFlags::REMOVEDIR).map_err(|_| {
@@ -390,12 +376,7 @@ impl<'a> Staging<'a> {
         }
     }
 
-    fn open(
-        directory: &'a File,
-        parent: PathBuf,
-        name: OsString,
-        before_removal: &'a dyn Fn(),
-    ) -> Result<Staging<'a>> {
+    fn open(directory: &'a File, parent: PathBuf, name: OsString) -> Result<Staging<'a>> {
         let path = parent.join(&name);
         let handle = File::from(
             openat(directory, name.as_os_str(), DIRECTORY_FLAGS, Mode::empty())
@@ -404,7 +385,7 @@ impl<'a> Staging<'a> {
         handle
             .set_permissions(std::fs::Permissions::from_mode(PRIVATE_STAGING_MODE))
             .map_err(|_| preserved(path, CredentialSettlementCause::Replaced))?;
-        Ok(Staging { directory, parent, name, handle, before_removal, quarantine: None })
+        Ok(Staging { directory, parent, name, handle, quarantine: None })
     }
 
     fn path(&self) -> PathBuf {
@@ -416,12 +397,7 @@ impl<'a> Staging<'a> {
     }
 
     fn reserve_quarantine(&mut self) -> Result<()> {
-        let quarantine = Staging::create(
-            &self.handle,
-            self.path(),
-            QUARANTINE_DIRECTORY_PREFIX,
-            self.before_removal,
-        )?;
+        let quarantine = Staging::create(&self.handle, self.path(), QUARANTINE_DIRECTORY_PREFIX)?;
         self.quarantine = Some(Quarantine { name: quarantine.name, handle: quarantine.handle });
         Ok(())
     }
@@ -454,7 +430,6 @@ impl<'a> Staging<'a> {
     }
 
     fn retire(&self, owned: &[&File]) -> Result<()> {
-        (self.before_removal)();
         let quarantine = self.quarantine.as_ref().ok_or_else(|| {
             preserved(self.staged_path(), CredentialSettlementCause::Unverifiable)
         })?;
@@ -615,7 +590,7 @@ impl<'a> Staging<'a> {
     }
 
     fn retire_leftover(mut self) -> Result<()> {
-        reconcile_leftovers(&self.handle, &self.path(), &STAGING_LEFTOVERS, self.before_removal)?;
+        reconcile_leftovers(&self.handle, &self.path(), &STAGING_LEFTOVERS)?;
         let record = self.staged_record().map_err(|cause| preserved(self.staged_path(), cause))?;
         self.reserve_quarantine()
             .map_err(|_| preserved(self.staged_path(), CredentialSettlementCause::Unremovable))?;
@@ -694,13 +669,6 @@ fn confirm_managed_lock(directory: &File, lock: File) -> Result<File> {
     Ok(lock)
 }
 
-#[cfg(feature = "test-support")]
-fn lock_managed(directory: &File) -> Result<File> {
-    let lock = open_managed_lock(directory)?;
-    flock(&lock, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
-    confirm_managed_lock(directory, lock)
-}
-
 pub struct CodexCredentialLock {
     directory: File,
     profile: PathBuf,
@@ -738,136 +706,60 @@ impl CodexCredentialLock {
         expected: &[u8],
         bytes: &[u8],
     ) -> Result<CredentialPublication> {
-        publish_codex_credential(
-            &self.directory,
-            &self.profile,
-            expected,
-            bytes,
-            |_| Ok(()),
-            CredentialPublicationHooks {
-                before_publish: || {},
-                before_exchange: || {},
-                after_publish: || {},
-                before_removal: || {},
-            },
-        )
-    }
-}
-
-pub struct CredentialPublicationHooks<BeforePublish, BeforeExchange, AfterPublish, BeforeRemoval> {
-    pub before_publish: BeforePublish,
-    pub before_exchange: BeforeExchange,
-    pub after_publish: AfterPublish,
-    pub before_removal: BeforeRemoval,
-}
-
-#[cfg(feature = "test-support")]
-pub fn replace_selected_cli_credential_with_interleaving_for_test(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-    before_publish: impl FnOnce(),
-    after_publish: impl FnOnce(),
-) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_hooks_for_test(
-        tool,
-        profile_root,
-        profile,
-        expected,
-        bytes,
-        CredentialPublicationHooks {
-            before_publish,
-            before_exchange: || {},
-            after_publish,
-            before_removal: || {},
-        },
-    )
-}
-
-#[cfg(feature = "test-support")]
-pub fn replace_selected_cli_credential_with_hooks_for_test(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
-) -> Result<CredentialPublication> {
-    if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
-        return Err(unavailable());
-    }
-    let directory = open_directory(profile)?;
-    publish_codex_credential(&directory, profile, expected, bytes, lock_managed, hooks)
-}
-
-fn publish_codex_credential<Lock>(
-    directory: &File,
-    profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-    lock: impl FnOnce(&File) -> Result<Lock>,
-    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
-) -> Result<CredentialPublication> {
-    validate_credential(bytes)?;
-    let credential = credential_name(AccountToolKind::Codex);
-    let (source, source_bytes) =
-        read_credential_snapshot(directory, credential)?.ok_or_else(unavailable)?;
-    let previous = read_managed_snapshot(directory)?;
-    let current = match &previous {
-        Some(managed) if managed.credential.matches_source(source, &source_bytes) => {
-            managed.credential.refreshed_bytes.as_slice()
-        }
-        Some(_) | None => source_bytes.as_slice(),
-    };
-    if current != expected {
-        return Err(unavailable());
-    }
-    let record = ManagedCredential {
-        source,
-        source_digest: Sha256::digest(&source_bytes).into(),
-        refreshed_bytes: bytes.to_vec(),
-    };
-    let record_bytes = serde_json::to_vec(&record).map_err(|_| unavailable())?;
-    if record_bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
-        return Err(unavailable());
-    }
-    (hooks.before_publish)();
-    let _lock = lock(directory)?;
-    reconcile_leftovers(directory, profile, &PROFILE_LEFTOVERS, &hooks.before_removal)?;
-    let pinned_previous =
-        match (&previous, read_managed_bytes_snapshot(directory, MANAGED_CREDENTIAL_FILE)?) {
-            (None, None) => None,
-            (Some(previous), Some(current))
-                if previous.pinned.matches(current.identity, &current.bytes) =>
-            {
-                Some(current)
+        let directory = &self.directory;
+        let profile = &self.profile;
+        validate_credential(bytes)?;
+        let credential = credential_name(AccountToolKind::Codex)?;
+        let (source, source_bytes) =
+            read_credential_snapshot(directory, credential)?.ok_or_else(unavailable)?;
+        let previous = read_managed_snapshot(directory)?;
+        let current = match &previous {
+            Some(managed) if managed.credential.matches_source(source, &source_bytes) => {
+                managed.credential.refreshed_bytes.as_slice()
             }
-            _ => return Ok(CredentialPublication::ConcurrentWritesPreserved),
+            Some(_) | None => source_bytes.as_slice(),
         };
-    let mut staging = Staging::create(
-        directory,
-        profile.to_path_buf(),
-        STAGING_DIRECTORY_PREFIX,
-        &hooks.before_removal,
-    )?;
-    let staged = staging.stage(&record_bytes)?;
-    (hooks.before_exchange)();
-    match &pinned_previous {
-        Some(previous) => {
-            if staging.exchange().is_err() {
-                staging.settle(&[&staged.file])?;
-                return Err(unavailable());
-            }
-            (hooks.after_publish)();
-            let settled = staging.settle_displaced(previous, &staged)?;
-            if settled != CredentialPublication::Published {
-                return Ok(settled);
-            }
+        if current != expected {
+            return Err(unavailable());
         }
-        None => {
-            match staging.publish_new() {
+        let record = ManagedCredential {
+            source,
+            source_digest: Sha256::digest(&source_bytes).into(),
+            refreshed_bytes: bytes.to_vec(),
+        };
+        let record_bytes = serde_json::to_vec(&record).map_err(|_| unavailable())?;
+        if record_bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
+            return Err(unavailable());
+        }
+
+        reconcile_leftovers(directory, profile, &PROFILE_LEFTOVERS)?;
+        let pinned_previous =
+            match (&previous, read_managed_bytes_snapshot(directory, MANAGED_CREDENTIAL_FILE)?) {
+                (None, None) => None,
+                (Some(previous), Some(current))
+                    if previous.pinned.matches(current.identity, &current.bytes) =>
+                {
+                    Some(current)
+                }
+                _ => return Ok(CredentialPublication::ConcurrentWritesPreserved),
+            };
+        let mut staging =
+            Staging::create(directory, profile.to_path_buf(), STAGING_DIRECTORY_PREFIX)?;
+        let staged = staging.stage(&record_bytes)?;
+
+        match &pinned_previous {
+            Some(previous) => {
+                if staging.exchange().is_err() {
+                    staging.settle(&[&staged.file])?;
+                    return Err(unavailable());
+                }
+
+                let settled = staging.settle_displaced(previous, &staged)?;
+                if settled != CredentialPublication::Published {
+                    return Ok(settled);
+                }
+            }
+            None => match staging.publish_new() {
                 Ok(()) => staging.remove()?,
                 Err(rustix::io::Errno::EXIST) => {
                     staging.settle(&[&staged.file])?;
@@ -877,21 +769,20 @@ fn publish_codex_credential<Lock>(
                     staging.settle(&[&staged.file])?;
                     return Err(unavailable());
                 }
-            }
-            (hooks.after_publish)();
+            },
         }
-    }
-    directory.sync_all().map_err(|_| unavailable())?;
-    let latest = read_managed_bytes_snapshot(directory, MANAGED_CREDENTIAL_FILE)?;
-    if !latest.is_some_and(|latest| staged.matches(latest.identity, &latest.bytes)) {
-        return Ok(CredentialPublication::ConcurrentWritesPreserved);
-    }
-    if read_credential_snapshot(directory, credential)?
-        .is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
-    {
-        Ok(CredentialPublication::Published)
-    } else {
-        Ok(CredentialPublication::ConcurrentLoginRestored)
+        directory.sync_all().map_err(|_| unavailable())?;
+        let latest = read_managed_bytes_snapshot(directory, MANAGED_CREDENTIAL_FILE)?;
+        if !latest.is_some_and(|latest| staged.matches(latest.identity, &latest.bytes)) {
+            return Ok(CredentialPublication::ConcurrentWritesPreserved);
+        }
+        if read_credential_snapshot(directory, credential)?
+            .is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
+        {
+            Ok(CredentialPublication::Published)
+        } else {
+            Ok(CredentialPublication::ConcurrentLoginRestored)
+        }
     }
 }
 
@@ -903,7 +794,8 @@ pub fn codex_login_stamp(profile_root: &Path, profile: &Path) -> Result<Option<C
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    let Some((_, bytes)) = read_file_snapshot(&directory, credential_name(AccountToolKind::Codex))?
+    let Some((_, bytes)) =
+        read_file_snapshot(&directory, credential_name(AccountToolKind::Codex)?)?
     else {
         return Ok(None);
     };
@@ -923,12 +815,11 @@ pub fn read_selected_cli_credential(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    match tool {
-        AccountToolKind::Codex => effective_credential(&directory, credential_name(tool)),
-        AccountToolKind::ClaudeCode => {
-            read_credential_in_directory(&directory, credential_name(tool))?.ok_or_else(unavailable)
-        }
+    let name = credential_name(tool)?;
+    if tool == AccountToolKind::Codex {
+        return effective_credential(&directory, name);
     }
+    read_credential_in_directory(&directory, name)?.ok_or_else(unavailable)
 }
 
 pub struct VendorSignIn {
@@ -1038,12 +929,13 @@ pub fn vendor_sign_in(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    let Some(credential) = read_credential_in_directory(&directory, credential_name(tool))? else {
+    let Some(credential) = read_credential_in_directory(&directory, credential_name(tool)?)? else {
         return Ok(VendorSignIn { signed_in: false, email: LoginEmail::Absent });
     };
     let email = classify(match tool {
         AccountToolKind::Codex => codex_email(&credential),
         AccountToolKind::ClaudeCode => claude_email(&directory),
+        AccountToolKind::Antigravity => return Err(unavailable()),
     });
     Ok(VendorSignIn { signed_in: true, email })
 }

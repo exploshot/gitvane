@@ -423,7 +423,6 @@ pub const MULTIPLAN_TAKE_OFFLINE_ID: &str = "multiplan-take-offline";
 pub const MULTIPLAN_RELEASE_OFFLINE_ID: &str = "multiplan-release-offline";
 pub const MULTIPLAN_ADD_SELECTED_ID: &str = "multiplan-add-selected";
 pub const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
-pub const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-";
 pub const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
 pub const MULTIPLAN_LENS_PREFIX: &str = "multiplan-lens-";
 pub const MULTIPLAN_LENS_ROW_ID: &str = "multiplan-lens-row";
@@ -444,6 +443,33 @@ pub const MULTIPLAN_UNBLOCKS_LINK_PREFIX: &str = "multiplan-unblocks-";
 pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";
 pub const MULTIPLAN_PREVIOUS_ID: &str = "multiplan-previous";
 pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";
+pub const MULTIPLAN_UNDO_ID: &str = "multiplan-undo";
+pub const MULTIPLAN_RENAME_ID: &str = "multiplan-rename";
+pub const MULTIPLAN_EDITOR_SELECTOR: &str = "multiplan-editor";
+pub const MULTIPLAN_FIELD_PREFIX: &str = "multiplan-field-";
+pub const MULTIPLAN_FIELD_SAVE_ID: &str = "multiplan-field-save";
+pub const MULTIPLAN_FIELD_CANCEL_ID: &str = "multiplan-field-cancel";
+pub const MULTIPLAN_PR_RENAME_PREFIX: &str = "multiplan-pr-rename-";
+pub const MULTIPLAN_PR_REMOVE_PREFIX: &str = "multiplan-pr-remove-";
+pub const MULTIPLAN_PR_LINK_PREFIX: &str = "multiplan-pr-link-";
+pub const MULTIPLAN_PR_ORDER_PREFIX: &str = "multiplan-pr-order-";
+pub const MULTIPLAN_PR_UNORDER_PREFIX: &str = "multiplan-pr-unorder-";
+pub const MULTIPLAN_PR_GROUP_PREFIX: &str = "multiplan-pr-group-";
+pub const MULTIPLAN_PR_SIZE_PREFIX: &str = "multiplan-pr-size-";
+pub const MULTIPLAN_PR_ESTIMATE_PREFIX: &str = "multiplan-pr-estimate-";
+pub const MULTIPLAN_CHOICES_ID: &str = "multiplan-choices";
+pub const MULTIPLAN_GROUP_NEW_ID: &str = "multiplan-group-new";
+pub const MULTIPLAN_GROUP_RENAME_ID: &str = "multiplan-group-rename";
+pub const MULTIPLAN_STEP_ADD_ID: &str = "multiplan-step-add";
+pub const MULTIPLAN_STEP_DONE_PREFIX: &str = "multiplan-step-done-";
+pub const MULTIPLAN_STEP_RENAME_PREFIX: &str = "multiplan-step-rename-";
+pub const MULTIPLAN_STEP_UP_PREFIX: &str = "multiplan-step-up-";
+pub const MULTIPLAN_STEP_DOWN_PREFIX: &str = "multiplan-step-down-";
+pub const MULTIPLAN_STEP_REMOVE_PREFIX: &str = "multiplan-step-remove-";
+pub const MULTIPLAN_NEW_PR_TITLE_ID: &str = "multiplan-new-pr-title";
+pub const MULTIPLAN_REPOSITORIES_ID: &str = "multiplan-repositories";
+pub const MULTIPLAN_REPOSITORY_PREFIX: &str = "multiplan-repository-";
+pub const MULTIPLAN_NEW_PR_ID: &str = "multiplan-new-pr";
 
 pub fn prefixed_id(prefix: &str, id: &str) -> SharedString {
     SharedString::from(format!("{prefix}{id}"))
@@ -712,6 +738,7 @@ pub fn graph_column_handle_id(label: &str) -> SharedString {
 pub const COMMIT_SEARCH_SCOPE_ID: &str = "commit-search-scope";
 pub const CODE_SEARCH_SCOPE_ID: &str = "code-search-scope";
 pub const SEARCH_FIELD_CLEAR_ID_PREFIX: &str = "search-field-clear-";
+pub const CODE_SEARCH_FILES_SCOPE_ID: &str = "code-search-files-scope";
 pub const CODE_SEARCH_HITS_ID: &str = "code-search-hits";
 pub const CODE_SEARCH_PANEL_SELECTOR: &str = "code-search-panel";
 pub const CODE_SEARCH_STATUS_SELECTOR: &str = "code-search-status";
@@ -719,6 +746,10 @@ const CODE_SEARCH_HIT_PREFIX: &str = "code-search-hit-";
 
 pub fn code_search_hit_selector(sha: &str) -> String {
     format!("{CODE_SEARCH_HIT_PREFIX}{sha}")
+}
+
+pub fn code_line_hit_selector(position: usize) -> String {
+    format!("{CODE_SEARCH_HIT_PREFIX}line-{position}")
 }
 
 pub fn code_search_hit_id(sha: &str) -> SharedString {
@@ -1375,7 +1406,6 @@ pub const AUTHORIZE_GRANT_ID: &str = "repo-settings-authorize-grant";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
 pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
 pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
-pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
 pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
 const REPO_SETTINGS_TAB_PREFIX: &str = "repo-settings-tab-";
@@ -1537,17 +1567,16 @@ pub const WORKER_LOGS_ID: &str = "remote-worker-logs-scroll";
 pub const WORKER_LOGS_SELECTOR: &str = "remote-worker-logs";
 pub const WORKER_PROFILE_SELECTOR: &str = "remote-worker-profile-control";
 pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
-pub const WORKER_LAUNCH_SELECTOR: &str = WORKER_LAUNCH_ID;
 pub const MODEL_TILE_CLAUDE_ID: &str = "model-tile-claude-code";
 pub const MODEL_TILE_CODEX_ID: &str = "model-tile-codex";
+pub const MODEL_TILE_ANTIGRAVITY_ID: &str = "model-tile-antigravity";
 pub const MODEL_CAPACITY_ID: &str = "model-capacity";
 pub const MODEL_COOLING_CAPACITY_ID: &str = "model-cooling-capacity";
 pub const MODEL_FORM_ID: &str = "model-provider-form";
 const MODEL_FIELD_PREFIX: &str = "model-field-";
 pub const MODEL_ADD_TOGGLE_ID: &str = "model-add-toggle";
 pub const MODEL_ADD_SUBMIT_ID: &str = "model-add-submit";
-pub const MODEL_RENAME_SAVE_ID: &str = "model-rename-save";
-pub const MODEL_RENAME_CANCEL_ID: &str = "model-rename-cancel";
+pub const MODEL_CANCEL_ID: &str = "model-form-cancel";
 pub const MODEL_REMOVE_CONFIRM_ID: &str = "model-remove-confirm";
 pub const MODEL_REMOVE_CANCEL_ID: &str = "model-remove-cancel";
 pub const MODEL_REMOVE_CONFIRM_SELECTOR: &str = "model-remove-confirmation";
@@ -1557,7 +1586,6 @@ pub const MODEL_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: MODEL_REMOVE_CONFIRM_SELECTOR,
 };
 pub const MODEL_LANE_ID: &str = "model-add-lane";
-pub const MODEL_TOOL_ID: &str = "model-add-tool";
 pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
 
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX, &str);
@@ -1607,6 +1635,7 @@ pub const CONTEXT_SLUG_CREATE_ANNOTATED_TAG: &str = "create-annotated-tag";
 pub const CONTEXT_SLUG_EDIT_MESSAGE: &str = "edit-message";
 pub const CONTEXT_SLUG_DROP_COMMIT: &str = "drop-commit";
 pub const CONTEXT_SLUG_MOVE_DOWN: &str = "move-down";
+pub const CONTEXT_SLUG_MOVE_UP: &str = "move-up";
 pub const CONTEXT_SLUG_APPLY_STASH: &str = "apply-stash";
 pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
 pub const CONTEXT_SLUG_DROP_STASH: &str = "drop-stash";
@@ -1625,6 +1654,7 @@ pub const CONTEXT_SLUG_SHOW_REF: &str = "show-ref";
 pub const CONTEXT_SLUG_SOLO_REF: &str = "solo-ref";
 pub const CONTEXT_SLUG_UNSOLO_REF: &str = "unsolo-ref";
 pub const CONTEXT_SLUG_APPLY_PATCH: &str = "apply-patch";
+pub const CONTEXT_SLUG_PASTE_PATCH: &str = "paste-patch";
 pub const CONTEXT_SLUG_START_PULL_REQUEST: &str = "start-pull-request";
 pub const CONTEXT_SLUG_VIEW_PULL_REQUEST: &str = "view-pull-request";
 pub const CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES: &str = "view-pull-request-changes";
@@ -2116,6 +2146,7 @@ pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
 pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
 pub const REVIEW_STACK_CLOSE_ID: &str = "review-stack-close";
 pub const REVIEW_STACK_CHOICE_ID: &str = "review-stack-choice";
+pub const REVIEW_OPEN_RUN_ID: &str = "review-open-run";
 pub const REVIEW_STACK_LINK_ID: &str = "review-stack-link";
 pub const REVIEW_LIST_PREVIOUS_ID: &str = "review-list-previous";
 pub const REVIEW_LIST_NEXT_ID: &str = "review-list-next";
@@ -2127,6 +2158,7 @@ pub const REVIEW_TREE_SCOPE_CLEAR_ID: &str = "review-tree-scope-clear";
 const REVIEW_GROUP_NOTES_PREFIX: &str = "review-group-notes-";
 const REVIEW_GROUP_SECTION_PREFIX: &str = "review-group-section-";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
+const REVIEW_RUN_PREFIX: &str = "review-run-";
 const REVIEW_GROUP_PREFIX: &str = "review-group-";
 const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
@@ -2157,6 +2189,7 @@ const THREAD_CONTROL_CANCEL: &str = "cancel";
 const THREAD_CONTROL_REACT: &str = "react-";
 const THREAD_CONTROL_ADD_REACTION: &str = "add-reaction";
 const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
+const THREAD_CONTROL_SEND_TO_AGENT: &str = "send-to-agent";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
 const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
@@ -2175,43 +2208,26 @@ pub fn diff_thread_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}"))
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum ThreadControl {
-    Expand,
-    Hide,
-    Edit,
-    Apply,
-    Reply,
-    Resolve,
-    Minimize,
-    Delete,
-    DismissReview,
-    Confirm,
-    Cancel,
-    React(usize),
-    AddReaction,
-    Classifier(usize),
-}
-
-impl ThreadControl {
-    fn suffix(self) -> String {
-        match self {
-            Self::Expand => THREAD_CONTROL_EXPAND.to_owned(),
-            Self::Hide => THREAD_CONTROL_HIDE.to_owned(),
-            Self::Edit => THREAD_CONTROL_EDIT.to_owned(),
-            Self::Apply => THREAD_CONTROL_APPLY.to_owned(),
-            Self::Reply => THREAD_CONTROL_REPLY.to_owned(),
-            Self::Resolve => THREAD_CONTROL_RESOLVE.to_owned(),
-            Self::Minimize => THREAD_CONTROL_MINIMIZE.to_owned(),
-            Self::Delete => THREAD_CONTROL_DELETE.to_owned(),
-            Self::DismissReview => THREAD_CONTROL_DISMISS_REVIEW.to_owned(),
-            Self::Confirm => THREAD_CONTROL_CONFIRM.to_owned(),
-            Self::Cancel => THREAD_CONTROL_CANCEL.to_owned(),
-            Self::React(slot) => format!("{THREAD_CONTROL_REACT}{slot}"),
-            Self::AddReaction => THREAD_CONTROL_ADD_REACTION.to_owned(),
-            Self::Classifier(slot) => format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),
-        }
+crate::model::enum_metadata! {
+    #[derive(Debug, Clone, Copy)]
+    pub enum ThreadControl {
+        Expand => (THREAD_CONTROL_EXPAND.to_owned(),),
+        Hide => (THREAD_CONTROL_HIDE.to_owned(),),
+        Edit => (THREAD_CONTROL_EDIT.to_owned(),),
+        Apply => (THREAD_CONTROL_APPLY.to_owned(),),
+        Reply => (THREAD_CONTROL_REPLY.to_owned(),),
+        Resolve => (THREAD_CONTROL_RESOLVE.to_owned(),),
+        Minimize => (THREAD_CONTROL_MINIMIZE.to_owned(),),
+        Delete => (THREAD_CONTROL_DELETE.to_owned(),),
+        DismissReview => (THREAD_CONTROL_DISMISS_REVIEW.to_owned(),),
+        Confirm => (THREAD_CONTROL_CONFIRM.to_owned(),),
+        Cancel => (THREAD_CONTROL_CANCEL.to_owned(),),
+        React(slot: usize) => (format!("{THREAD_CONTROL_REACT}{slot}"),),
+        AddReaction => (THREAD_CONTROL_ADD_REACTION.to_owned(),),
+        Classifier(slot: usize) => (format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),),
+        SendToAgent => (THREAD_CONTROL_SEND_TO_AGENT.to_owned(),),
     }
+    suffix: String = 0;
 }
 
 pub fn thread_control_id(
@@ -2247,6 +2263,7 @@ pub fn review_group_section_id(file: usize, section: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_GROUP_SECTION_PREFIX}{file}-{section}"))
 }
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX, usize);
+prefixed_id!(review_run_id, REVIEW_RUN_PREFIX, usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX, usize);
 prefixed_id!(review_check_log_group_id, REVIEW_CHECK_LOG_GROUP_PREFIX, usize);
 prefixed_id!(review_check_id, REVIEW_CHECK_PREFIX, usize);
@@ -2381,6 +2398,14 @@ pub const PR_PREVIEW_OPEN_ID: &str = "pr-preview-open";
 pub const PR_PREVIEW_APPROVE_ID: &str = "pr-preview-approve";
 pub const PR_PREVIEW_ALLOW_HOSTS_ID: &str = "pr-preview-allow-hosts";
 pub const PR_PREVIEW_EXPORT_ID: &str = "pr-preview-export";
+pub const PR_PREVIEW_CONFIGURE_ID: &str = "pr-preview-configure";
+pub const PR_PREVIEW_FORM_SELECTOR: &str = "pr-preview-form";
+pub const PR_PREVIEW_FORM_START_ID: &str = "pr-preview-form-start";
+pub const PR_PREVIEW_FORM_INSTALL_ID: &str = "pr-preview-form-install";
+pub const PR_PREVIEW_FORM_PORT_ID: &str = "pr-preview-form-port";
+pub const PR_PREVIEW_FORM_ENVIRONMENT_ID: &str = "pr-preview-form-environment";
+pub const PR_PREVIEW_FORM_CANCEL_ID: &str = "pr-preview-form-cancel";
+pub const PR_PREVIEW_FORM_SAVE_ID: &str = "pr-preview-form-save";
 pub const PR_PREVIEW_START_ID: &str = "pr-preview-start";
 pub const PR_PREVIEW_STOP_ID: &str = "pr-preview-stop";
 pub const PR_PREVIEW_REFRESH_ID: &str = "pr-preview-refresh";
@@ -2755,6 +2780,12 @@ pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
 const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX, &str);
+
+const AGENT_TOOL_CALL_ALLOW_PREFIX: &str = "agent-tool-call-allow-";
+const AGENT_TOOL_CALL_DENY_PREFIX: &str = "agent-tool-call-deny-";
+
+prefixed_id!(agent_tool_call_allow_id, AGENT_TOOL_CALL_ALLOW_PREFIX, &str);
+prefixed_id!(agent_tool_call_deny_id, AGENT_TOOL_CALL_DENY_PREFIX, &str);
 pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
 pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
@@ -2775,6 +2806,7 @@ pub const AGENT_TASK_INSTRUCTIONS_ID: &str = "agent-task-instructions";
 pub const AGENT_TASK_BRANCH_ID: &str = "agent-task-branch";
 pub const AGENT_TASK_BASE_ID: &str = "agent-task-base";
 pub const AGENT_TASK_BASE_BRANCH_ID: &str = "agent-task-base-branch";
+pub const AGENT_TASK_ACCOUNT_ID: &str = "agent-task-account";
 pub const AGENT_TASK_HEAD_ID: &str = "agent-task-head";
 pub const AGENT_TASK_START_ID: &str = "agent-task-start";
 pub const AGENT_TASK_BASE_CLEAR_ID: &str = "agent-task-base-clear";
@@ -2900,6 +2932,7 @@ pub const AGENT_METRICS_SUCCESS_SELECTOR: &str = "agent-metrics-success";
 pub const AGENT_METRICS_TOKENS_SELECTOR: &str = "agent-metrics-tokens";
 pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
 pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
+pub const AGENT_METRICS_AGENT_SELECTOR: &str = "agent-metrics-agents";
 pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
 pub const AGENT_METRICS_ISOLATION_SELECTOR: &str = "agent-metrics-isolation";
 pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -14,12 +15,14 @@ use sha2::{Digest, Sha256};
 use shared_errors::{CompanionRejection, Error, Result, RunHostUnavailableReason};
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
+use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDevice, CompanionFile, CompanionOutcome, CompanionReply, CompanionRepository,
-    CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewDecision,
-    CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
-    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
+    CompanionDevice, CompanionDeviceInfo, CompanionFile, CompanionOutcome, CompanionReply,
+    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewComment,
+    CompanionReviewDecision, CompanionReviewFile, CompanionReviewSummary, CompanionRun,
+    CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
+    MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{
@@ -30,7 +33,7 @@ use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{BranchRef, RepositoryStatus, StatusEntry, WorkingTreeStatus, Worktree};
 use store::AgentRunRecord;
 use team_docs::{DeviceId, encode_hex};
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_remote::{AgentRunOperation, RunInstruction};
@@ -41,6 +44,7 @@ use workspace_runtime::dashboard::summarize;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::flow_service::{self, FlowService};
+use workspace_runtime::gitvane_account::AccountRelay;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::reads::ReadOperation;
@@ -48,6 +52,7 @@ use workspace_runtime::repository_operation::RepositoryOperation;
 use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
+use crate::gitvane_account::GitVaneAccountRelay;
 use crate::provider_commands::{
     get_provider_review_overview_impl, load_provider_review_comments_impl,
     submit_provider_review_impl,
@@ -56,12 +61,15 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::pull_requests::map_store_pr_state_to_filter;
 use crate::repository_pull_requests::{RepositorySource, cached_repository, stored_repository};
 use crate::run_host::{self, RunOwner, RunOwners};
+use crate::team_document_endpoint::uses_account_relay;
+use crate::waiting_tool_calls::{
+    HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
+};
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
 const PAIRING_SECRET_BYTES: usize = 32;
 const PAIRING_LIFETIME: Duration = Duration::from_secs(120);
-const MAX_PAIRING_ADDRESSES: usize = 4;
 const MAX_STATUS_PATH_BYTES: usize = 64 * 1024;
 const MAX_STATUS_FILES: usize = 1_000;
 const MAX_REVIEWS: usize = 50;
@@ -78,6 +86,8 @@ const RUN_PAGE: u32 = 50;
 const STEP_PAGE: u32 = 100;
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 const ACTIVITY_INTERVAL_MS: i64 = 60_000;
+const REGISTRATION_INTERVAL: Duration = Duration::from_secs(60);
+const UNSUPPORTED_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const ACTION_SETTLE: Duration = Duration::from_secs(5);
 const ACTION_NOTICES: usize = 32;
 const MAX_ACTIONS_SHOWN: usize = 25;
@@ -88,6 +98,12 @@ const SESSION_ENDED: &str = "companion session ended";
 type Work = BoxFuture<'static, Result<()>>;
 
 pub type RunServicesSource = Arc<dyn Fn() -> Result<Arc<RunServices>> + Send + Sync>;
+
+pub type DeviceRoutesSource = Arc<
+    dyn Fn() -> BoxFuture<'static, Result<(DeviceId, Option<String>, Vec<SocketAddr>)>>
+        + Send
+        + Sync,
+>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingStage {
@@ -174,9 +190,107 @@ pub struct CompanionHost {
     session: Arc<DashboardSession>,
     runs: RunServicesSource,
     providers: Arc<ProviderEnvironment>,
+    routes: DeviceRoutesSource,
     pairing: watch::Sender<Option<Pairing>>,
     acted: broadcast::Sender<CompanionActionRecord>,
     owners: RunOwners,
+    phones_changed: Notify,
+    phone_revoked: AtomicBool,
+    registration_failure: watch::Sender<Option<Arc<Error>>>,
+}
+
+type PhoneList = (String, Vec<DeviceId>);
+
+pub struct PhoneRegistration {
+    store: Arc<store::SqlStore>,
+    account: Arc<GitVaneAccountRelay>,
+    accepted: Option<PhoneList>,
+    unsupported: Option<(PhoneList, Instant)>,
+    removal_due: bool,
+    started: bool,
+}
+
+impl PhoneRegistration {
+    pub fn new(store: Arc<store::SqlStore>, account: Arc<GitVaneAccountRelay>) -> Self {
+        Self {
+            store,
+            account,
+            accepted: None,
+            unsupported: None,
+            removal_due: false,
+            started: false,
+        }
+    }
+
+    pub fn phone_revoked(&mut self) {
+        self.removal_due = true;
+    }
+
+    pub async fn refresh(&mut self) -> Result<()> {
+        let signed_at = now_ms()?;
+        let store = Arc::clone(&self.store);
+        let (used, mut phones) = run_blocking(COMPANION_OPERATION, move || {
+            let paired = store::list_companion_devices(&store)?;
+            let phones = paired.iter().map(|phone| DeviceId::from_hex(&phone.id));
+            Ok((uses_account_relay(&store)?, phones.collect::<Result<Vec<_>>>()?))
+        })
+        .await?;
+        if !used {
+            self.removal_due |= !self.started && !phones.is_empty();
+            phones.clear();
+        }
+        self.started = true;
+        if phones.is_empty() && !self.removal_due {
+            return Ok(());
+        }
+        let account = Arc::clone(&self.account);
+        let signed_in = run_blocking(COMPANION_OPERATION, move || account.local_status()).await?;
+        let Some(computer) = signed_in.device_id else {
+            self.accepted = None;
+            self.removal_due = false;
+            return Ok(());
+        };
+        let mut wanted = (computer, phones);
+        if self.accepted.as_ref() == Some(&wanted) {
+            self.removal_due = !wanted.1.is_empty();
+            return Ok(());
+        }
+        let waits = self
+            .unsupported
+            .as_ref()
+            .is_some_and(|(list, until)| *list == wanted && Instant::now() < *until);
+        if waits && !self.removal_due {
+            return Ok(());
+        }
+        if !wanted.1.is_empty() {
+            match self.account.offers_relay().await {
+                Ok(true) => self.removal_due = true,
+                Ok(false) => {
+                    self.ask_again_later(wanted.clone());
+                    if !self.removal_due {
+                        return Ok(());
+                    }
+                    wanted.1.clear();
+                }
+                Err(error) => {
+                    self.removal_due = true;
+                    return Err(error);
+                }
+            }
+        }
+        if self.account.replace_phones(signed_at, &wanted.1).await? {
+            self.removal_due = !wanted.1.is_empty();
+            self.accepted = Some(wanted);
+        } else {
+            self.removal_due = false;
+            self.ask_again_later(wanted);
+        }
+        Ok(())
+    }
+
+    fn ask_again_later(&mut self, list: PhoneList) {
+        self.unsupported = Some((list, Instant::now() + UNSUPPORTED_INTERVAL));
+    }
 }
 
 impl CompanionHost {
@@ -184,10 +298,53 @@ impl CompanionHost {
         session: Arc<DashboardSession>,
         runs: RunServicesSource,
         providers: Arc<ProviderEnvironment>,
+        routes: DeviceRoutesSource,
     ) -> Self {
         let acted = broadcast::Sender::new(ACTION_NOTICES);
         let pairing = watch::Sender::new(None);
-        Self { session, runs, providers, pairing, acted, owners: RunOwners::default() }
+        let owners = RunOwners::default();
+        Self {
+            session,
+            runs,
+            providers,
+            routes,
+            pairing,
+            acted,
+            owners,
+            phones_changed: Notify::new(),
+            phone_revoked: AtomicBool::new(false),
+            registration_failure: watch::Sender::new(None),
+        }
+    }
+
+    pub async fn keep_phones_registered(&self, account: Arc<GitVaneAccountRelay>) {
+        let mut registration = PhoneRegistration::new(self.session.store(), account);
+        loop {
+            if self.phone_revoked.swap(false, Ordering::AcqRel) {
+                registration.phone_revoked();
+            }
+            let failure = registration.refresh().await.err();
+            if let Some(error) = &failure {
+                tracing::info!(code = error.code(), "phones are not registered at the relay yet");
+            }
+            self.registration_failure.send_replace(failure.map(Arc::new));
+            tokio::select! {
+                () = self.phones_changed.notified() => {}
+                () = tokio::time::sleep(REGISTRATION_INTERVAL) => {}
+            }
+        }
+    }
+
+    pub async fn revoke(&self, device: String) -> Result<()> {
+        let store = self.session.store();
+        run_blocking(COMPANION_OPERATION, move || revoke_companion(&store, &device)).await?;
+        self.phone_revoked.store(true, Ordering::Release);
+        self.phones_changed.notify_one();
+        Ok(())
+    }
+
+    pub fn registration_failure(&self) -> Option<Arc<Error>> {
+        self.registration_failure.borrow().clone()
     }
 
     pub fn acted(&self) -> broadcast::Receiver<CompanionActionRecord> {
@@ -200,11 +357,7 @@ impl CompanionHost {
         relay: Option<String>,
         addresses: Vec<SocketAddr>,
     ) -> Result<PairingLink> {
-        let addresses = addresses
-            .into_iter()
-            .filter(|address| !address.ip().is_loopback())
-            .take(MAX_PAIRING_ADDRESSES)
-            .collect::<Vec<_>>();
+        let addresses = bounded_host_addresses(addresses);
         if relay.is_none() && addresses.is_empty() {
             return Err(rejected(CompanionRejection::NoAddress));
         }
@@ -262,6 +415,7 @@ impl CompanionHost {
                 .await;
         self.close_pairing(device);
         let paired = stored?;
+        self.phones_changed.notify_one();
         tracing::info!(device = %paired.fingerprint, "companion device paired");
         if confirm.send(paired.capabilities.clone()).is_err() {
             tracing::debug!(device = %paired.fingerprint, "companion left before it was confirmed");
@@ -553,6 +707,70 @@ impl CompanionHost {
         Ok(self.require(device)?.capabilities.contains(&CompanionCapability::ReadToolOutput))
     }
 
+    fn live_services(&self) -> Option<Arc<RunServices>> {
+        (self.runs)()
+            .inspect_err(|error| {
+                tracing::warn!(code = error.code(), "runs of this process are unavailable");
+            })
+            .ok()
+    }
+
+    async fn waiting_tool_calls(&self) -> Result<Vec<(HostedToolCall, AgentRun)>> {
+        let mut waiting = match self.live_services() {
+            Some(services) => calls_waiting_here(&services)?,
+            None => Vec::new(),
+        };
+        let mut owners = Vec::new();
+        for repository in self.repositories()? {
+            owners.push(self.owners.shared(&repository.common).await);
+        }
+        waiting.extend(calls_waiting_elsewhere(&owners).await);
+        let mut open = Vec::new();
+        for held in waiting {
+            match self.require_run(held.call.run_id).await {
+                Ok(record) => open.push((held, record.run)),
+                Err(error) => {
+                    tracing::debug!(code = error.code(), "a waiting tool call is not shown");
+                }
+            }
+        }
+        Ok(open)
+    }
+
+    async fn pending_tool_calls(&self, device: &DeviceId) -> Result<CompanionReply> {
+        let phone = self.require(device)?;
+        if !phone.capabilities.contains(&CompanionCapability::DecideToolCalls) {
+            return Err(rejected(CompanionRejection::CapabilityMissing));
+        }
+        let mut calls = Vec::new();
+        for (held, run) in self.waiting_tool_calls().await? {
+            let arguments = self.without_private_data(&run, &held.call.arguments)?;
+            calls.push(tool_call_summary(held.call, &run, arguments));
+        }
+        Ok(CompanionReply::PendingToolCalls { calls })
+    }
+
+    async fn decide_tool_call(
+        &self,
+        call_id: &str,
+        argument_sha256: &str,
+        approve: bool,
+        right: Right,
+        target: &mut String,
+    ) -> Result<Work> {
+        let waiting = self.waiting_tool_calls().await?;
+        if let Some((held, run)) = waiting.iter().find(|(held, _)| held.call.call_id == call_id) {
+            let tool = held.call.tool.wire_name();
+            *target = format!("{}: {tool} {call_id}", run.run_id.to_hex());
+        }
+        let waiting = waiting.into_iter().map(|(held, _)| held).collect();
+        let shown = shown_call(waiting, call_id, argument_sha256)?;
+        Ok(Box::pin(async move {
+            right.require()?;
+            shown.answer(approve, ToolCallAnswerer::Phone).await
+        }))
+    }
+
     async fn watch(
         &self,
         device: &DeviceId,
@@ -560,11 +778,7 @@ impl CompanionHost {
         replies: &mpsc::Sender<CompanionReply>,
     ) -> Result<()> {
         let history = AgentHistoryService::new(self.session.store(), app_data_dir()?);
-        let services = (self.runs)()
-            .inspect_err(|error| {
-                tracing::warn!(code = error.code(), "live run output is unavailable");
-            })
-            .ok();
+        let services = self.live_services();
         let mut live_output = LiveOutput { services, owners: &self.owners, owner: None };
         let (mut shown, mut after, mut read) = (None, None, None);
         let mut in_key_block = false;
@@ -753,7 +967,12 @@ impl CompanionHost {
             };
             let (current, comments) = tokio::try_join!(
                 get_provider_review_overview_impl(provider.as_ref(), repository.clone(), number),
-                load_provider_review_comments_impl(provider.as_ref(), repository.clone(), number),
+                load_provider_review_comments_impl(
+                    provider.as_ref(),
+                    repository.clone(),
+                    number,
+                    &|_| Ok(())
+                ),
             )?;
             if current.request.head_oid != head {
                 return Err(rejected(CompanionRejection::StateChanged));
@@ -789,6 +1008,7 @@ impl CompanionHost {
                     known.map_or_else(|| text(&decision.repository), |held| file_name(&held.path));
                 text(&format!("{repository} #{} {}", decision.number, decision.head))
             }
+            CompanionAction::DecideToolCall { call_id, .. } => text(call_id),
         })
     }
 
@@ -797,6 +1017,7 @@ impl CompanionHost {
         action: CompanionAction,
         right: Right,
         idempotency_key: String,
+        target: &mut String,
     ) -> Result<Work> {
         match action {
             CompanionAction::Decide { execution, revision, approve } => {
@@ -810,6 +1031,9 @@ impl CompanionHost {
             }
             CompanionAction::SubmitReviewDecision(decision) => {
                 self.submit_review(decision, right).await
+            }
+            CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
+                self.decide_tool_call(&call_id, &argument_sha256, approve, right, target).await
             }
         }
     }
@@ -843,7 +1067,7 @@ impl CompanionHost {
             capability: record.capability,
         };
         let key = format!("{COMPANION_OPERATION}-{}-{sequence}", record.device);
-        let work = self.prepare(action, right, key).await;
+        let work = self.prepare(action, right, key, &mut record.target).await;
         let (log, acted) = (self.session.store(), self.acted.clone());
         settle(async move {
             let outcome = match work {
@@ -866,6 +1090,21 @@ impl CompanionHost {
             outcome
         })
         .await
+    }
+
+    async fn device(&self, device: &DeviceId) -> Result<CompanionReply> {
+        let phone = self.require(device)?;
+        let (own, relay, addresses) = (self.routes)().await?;
+        let relay = relay.filter(|relay| valid_relay_scheme(relay));
+        let addresses = bounded_host_addresses(addresses);
+        Ok(CompanionReply::Device {
+            device: CompanionDeviceInfo {
+                host: format!("{HOST_NAME_PREFIX}{}", own.fingerprint()),
+                capabilities: phone.capabilities,
+                relay,
+                addresses,
+            },
+        })
     }
 
     async fn actions(&self, device: String) -> Result<Vec<CompanionActionRecord>> {
@@ -903,6 +1142,8 @@ impl CompanionHost {
                 self.review_summary(&repository, number).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
+            CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
+            CompanionRequest::Device => self.device(&device).await?,
             CompanionRequest::WatchRun { run_id } => {
                 return self.watch(&device, run_id, &replies).await;
             }
@@ -927,11 +1168,6 @@ impl CompanionService for CompanionHost {
             Some(PairingStage::Scan(_)) => CompanionAdmission::Pairing,
             Some(PairingStage::Confirm(_)) | None => CompanionAdmission::Refused,
         })
-    }
-
-    fn idle(&self) -> Result<bool> {
-        Ok(self.pairing().is_none()
-            && store::list_companion_devices(&self.session.store())?.is_empty())
     }
 
     fn answer(
@@ -1168,6 +1404,29 @@ fn step_summary(step: &AgentRunStep) -> CompanionRunStep {
         state: step.state,
         started_at_ms: step.started_at_ms,
         finished_at_ms: step.finished_at_ms,
+    }
+}
+
+fn tool_call_summary(
+    call: WaitingToolCall,
+    run: &AgentRun,
+    arguments: String,
+) -> CompanionToolCall {
+    let replaced = usize::from(arguments != call.arguments);
+    let removed = call.arguments.chars().count().saturating_sub(arguments.chars().count());
+    CompanionToolCall {
+        call_id: call.call_id,
+        repository: repository_id(Path::new(&run.repository_id)),
+        run_id: call.run_id,
+        run_title: run.display_name.as_deref().map(text),
+        fence: call.fence,
+        sequence: call.sequence,
+        tool: call.tool,
+        argument_sha256: call.argument_sha256,
+        arguments,
+        hidden_characters: call.hidden_characters + removed.max(replaced),
+        asked_at_ms: call.asked_at_ms,
+        deadline_ms: call.deadline_ms,
     }
 }
 

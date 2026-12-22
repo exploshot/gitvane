@@ -1,4 +1,5 @@
 mod attributed;
+mod authored;
 mod document;
 mod generation;
 mod identity;
@@ -10,6 +11,7 @@ mod review_threads;
 mod signed_update;
 mod space;
 mod threads;
+mod weekly_totals;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
 pub use identity::{
@@ -40,11 +42,12 @@ pub use generation::{
     REVIEW_ROTATION_BYTES, ReviewCarry, carry_review, give_back_review, has_outgrown_review,
 };
 pub use multiplan::{
-    MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS, MAX_PROGRAMME_STEPS,
-    MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument, PROGRAMME_FACTS_INTERVAL_MS,
-    PROGRAMME_HISTORY_SHARE, PROGRAMME_ROTATION_BYTES, PlanFacts, Programme, ProgrammeDependency,
-    ProgrammeGroup, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ProgrammeStep,
-    ReportedDependency, ReportedFacts, ReportedPlan, StateOutcome, dependency_columns,
+    MAX_PLAN_MINUTES, MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS,
+    MAX_PROGRAMME_STEPS, MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument,
+    PROGRAMME_FACTS_INTERVAL_MS, PROGRAMME_HISTORY_SHARE, PROGRAMME_ROTATION_BYTES, PlanFacts,
+    Programme, ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan,
+    ProgrammeStatement, ProgrammeStep, ReportedDependency, ReportedFacts, ReportedPlan,
+    StateOutcome, dependency_columns,
 };
 pub use presence::PresenceStore;
 pub use read_marks::{ReadMarks, ReadMarksDocument};
@@ -56,6 +59,10 @@ pub use review_threads::{
 pub use threads::{
     MAX_PROVIDER_THREAD_BYTES, PostBackRequest, ProviderMirror, ProviderThread, ThreadComment,
     ThreadDocument, ThreadOrigin, ThreadRecord,
+};
+pub use weekly_totals::{
+    DeviceWeeklyTotal, WEEK_MS, WeeklyRepository, WeeklyTotal, WeeklyTotals, WeeklyTotalsDocument,
+    week_start_ms,
 };
 
 pub const MAX_PRESENCE_PAYLOAD_BYTES: usize = 4096;

@@ -1,14 +1,10 @@
-use std::future::Future;
 use std::time::Duration;
 
-use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccountView, ProviderSignInState, ProviderSignInStatus};
 
 pub const SIGN_IN_POLL_DEFAULT_SECONDS: u32 = 5;
 pub const SIGN_IN_POLL_MINIMUM_SECONDS: u32 = 1;
 pub const SIGN_IN_POLL_MAXIMUM_SECONDS: u32 = 60;
-
-const SIGN_IN_ATTEMPT_MISMATCH: &str = "sign-in status belongs to a different attempt";
 
 pub fn sign_in_poll_delay(status: &ProviderSignInStatus) -> Duration {
     Duration::from_secs(u64::from(
@@ -44,36 +40,5 @@ pub fn sign_in_step(status: &ProviderSignInStatus) -> SignInStep {
             SignInStep::Connected(Box::new(account.clone()))
         }
         _ => SignInStep::Ended,
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum SignInOutcome {
-    Connected(ProviderAccountView),
-    Ended(ProviderSignInStatus),
-}
-
-pub async fn follow_sign_in<F, Fut>(
-    started: ProviderSignInStatus,
-    mut poll: F,
-) -> Result<SignInOutcome>
-where
-    F: FnMut(String) -> Fut,
-    Fut: Future<Output = Result<ProviderSignInStatus>>,
-{
-    let attempt_id = started.attempt_id.clone();
-    let mut status = started;
-    loop {
-        if status.attempt_id != attempt_id {
-            return Err(Error::Validation { reason: SIGN_IN_ATTEMPT_MISMATCH.to_owned() });
-        }
-        match sign_in_step(&status) {
-            SignInStep::Poll(delay) => {
-                tokio::time::sleep(delay).await;
-                status = poll(attempt_id.clone()).await?;
-            }
-            SignInStep::Connected(account) => return Ok(SignInOutcome::Connected(*account)),
-            SignInStep::Ended => return Ok(SignInOutcome::Ended(status)),
-        }
     }
 }

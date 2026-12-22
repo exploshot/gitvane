@@ -65,7 +65,8 @@ fn diff_workdir_to_index_reports_unstaged_changes() {
     write_file(&fixture.path, "b.txt", "new file\n");
 
     let repo_path = fixture.path.to_str().expect("scratch path must be valid utf8");
-    let files = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let files = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+        .expect("diff must parse");
 
     assert_expected_shape(&files);
 
@@ -92,7 +93,8 @@ fn diff_index_to_head_reports_staged_changes() {
     stage(&fixture.repo, "b.txt");
 
     let repo_path = fixture.path.to_str().expect("scratch path must be valid utf8");
-    let files = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
+    let files = git_engine::get_diff(repo_path, &shared_types::DiffTarget::IndexToHead)
+        .expect("diff must parse");
 
     assert_expected_shape(&files);
 }

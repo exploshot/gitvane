@@ -1,3 +1,5 @@
+use crate::raw_records::write_blob;
+
 use std::path::{Path, PathBuf};
 
 use shared_types::{
@@ -13,7 +15,7 @@ const OVERSIZED_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYT
 const EXPLORER_SECTION_RECOVERY_KEY_COUNT: usize = 30;
 const EXPLORER_SECTION_RECOVERY_KEY_BYTES: usize = 900;
 const EXPLORER_SECTION_RECOVERY_PADDING_BYTES: usize = 11 * 1024;
-const SHEDDABLE_FIELDS: [&str; 9] = [
+const SHEDDABLE_FIELDS: [&str; 10] = [
     "search",
     "explorer_query",
     "explorer_sections",
@@ -23,6 +25,7 @@ const SHEDDABLE_FIELDS: [&str; 9] = [
     "graph_reveal.worktree.path",
     "inspection.path",
     "pinned_ref",
+    "open_summary.branch",
 ];
 
 fn oversize_field(state: &mut WorktreeViewState, field: &str, oversized: &str) {
@@ -67,6 +70,12 @@ fn oversize_field(state: &mut WorktreeViewState, field: &str, oversized: &str) {
         }
         "inspection.path" => state.inspection.as_mut().unwrap().path = oversized.into(),
         "pinned_ref" => state.pinned_ref = Some(oversized.into()),
+        "open_summary.branch" => {
+            state.open_summary = Some(shared_types::RepositoryOpenSummary {
+                branch: Some(oversized.into()),
+                changed_files: 1,
+            });
+        }
         _ => panic!("missing oversized field case: {field}"),
     }
 }
@@ -92,6 +101,7 @@ fn view_state(path: &Path) -> WorktreeViewState {
             selected_path: Some("src/lib.rs".into()),
         }),
         pinned_ref: Some("refs/heads/main".into()),
+        open_summary: None,
         explorer_sections: [("section:tags".into(), false), ("local:folder:topic/".into(), true)]
             .into(),
         layout: RepositoryPaneLayout {
@@ -109,13 +119,31 @@ fn sql_store(root: &Path) -> store::SqlStore {
     store::open_app_sql_store(root).unwrap()
 }
 
+fn patch_full_state(sql: &store::SqlStore, state: &WorktreeViewState) {
+    store::patch_worktree_view_state(
+        sql,
+        &WorktreeViewPatch {
+            worktree_path: state.worktree_path.clone(),
+            changes:
+                serde_json::from_value::<std::collections::BTreeMap<String, serde_json::Value>>(
+                    serde_json::to_value(state).unwrap(),
+                )
+                .unwrap()
+                .into_iter()
+                .filter(|(key, _)| key != "worktreePath")
+                .collect(),
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("checkout");
     std::fs::create_dir(&worktree).unwrap();
     let sql = sql_store(root.path());
-    store::put_worktree_view_state(&sql, &view_state(&worktree)).unwrap();
+    patch_full_state(&sql, &view_state(&worktree));
     let patch = WorktreeViewPatch {
         worktree_path: worktree.to_string_lossy().into_owned(),
         changes: [
@@ -157,7 +185,7 @@ fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
 
 fn insert_raw(root: &Path, key: &str, payload: &[u8]) {
     let store = sql_store(root);
-    store::put_raw_durable_blob_for_test(
+    write_blob(
         &store,
         &store::engine::WORKTREE_VIEW_STATE,
         &store::engine::RecordKey::new().text(key),
@@ -188,8 +216,7 @@ fn sqlite_round_trip_keeps_the_canonical_worktree_identity() {
     std::fs::create_dir(&worktree).unwrap();
     let store = sql_store(root.path());
     let saved = view_state(&worktree);
-
-    store::put_worktree_view_state(&store, &saved).unwrap();
+    patch_full_state(&store, &saved);
     let read = store::get_worktree_view_state(&store, &worktree).unwrap();
 
     assert!(read.recovery.is_none());
@@ -254,7 +281,7 @@ fn sqlite_view_state_evicts_oldest_entries_at_the_durable_limit() {
     for index in 0..=store::WORKTREE_VIEW_STATE_ROW_LIMIT {
         let path = root.path().join(format!("checkout-{index}"));
         std::fs::create_dir(&path).unwrap();
-        store::put_worktree_view_state(&store, &view_state(&path)).unwrap();
+        patch_full_state(&store, &view_state(&path));
         paths.push(path);
     }
 
@@ -282,7 +309,7 @@ fn graph_reveal_pin_and_filter_variants_survive_reopen() {
             hidden_refs: vec!["refs/heads/topic".into()],
             solo_ref: Some("refs/heads/main".into()),
         });
-        store::put_worktree_view_state(&sql, &state).unwrap();
+        patch_full_state(&sql, &state);
         let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
         assert_eq!(restored.graph_reveal, reveal);
         assert_eq!(restored.pinned_ref, state.pinned_ref);
@@ -317,6 +344,7 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
         "workingRowKey",
         "inspection",
         "pinnedRef",
+        "openSummary",
         "layout",
     ]);
     assert_eq!(actual, expected);
@@ -347,8 +375,10 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
             Some(shared_errors::Error::ViewStateRecovery { detail, .. }) => detail,
             other => panic!("{field}: expected typed recovery, got {other:?}"),
         };
-        let expected_detail =
-            if field.starts_with("graph_reveal") { "graph_reveal" } else { field };
+        let expected_detail = match field.split_once('.') {
+            Some((parent @ ("graph_reveal" | "open_summary"), _)) => parent,
+            _ => field,
+        };
         assert!(detail.contains(expected_detail), "{field}: {detail}");
         let restored = read.state.unwrap();
         assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width, "{field}");
@@ -373,14 +403,14 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
 
         let mut saved = view_state(&case_worktree);
         saved.search = "later save".into();
-        store::put_worktree_view_state(&sql, &saved).unwrap();
+        patch_full_state(&sql, &saved);
         drop(sql);
         let reopened = sql_store(case_root.path());
         let read = store::get_worktree_view_state(&reopened, &case_worktree).unwrap();
         assert_eq!(read.state.unwrap().search, saved.search, "{field}");
         exercised_sheddable_cases += 1;
     }
-    assert_eq!(exercised_sheddable_cases, 9);
+    assert_eq!(exercised_sheddable_cases, 10);
 }
 
 #[test]
@@ -390,7 +420,7 @@ fn patch_rejects_oversized_merged_state_without_replacing_saved_record() {
     std::fs::create_dir(&worktree).unwrap();
     let sql = sql_store(root.path());
     let saved = view_state(&worktree);
-    store::put_worktree_view_state(&sql, &saved).unwrap();
+    patch_full_state(&sql, &saved);
     let mut oversized_sections: std::collections::BTreeMap<String, bool> = (0..10)
         .map(|index| (format!("remote:origin:{index}:{}", "x".repeat(900)), false))
         .collect();
@@ -425,7 +455,7 @@ fn missing_and_replaced_worktrees_have_distinct_recovery_behavior() {
     let detached = root.path().join("detached");
     std::fs::create_dir(&worktree).unwrap();
     let sql = sql_store(root.path());
-    store::put_worktree_view_state(&sql, &view_state(&worktree)).unwrap();
+    patch_full_state(&sql, &view_state(&worktree));
     std::fs::rename(&worktree, &detached).unwrap();
     let unavailable = store::load_worktree_view_states(&sql).unwrap();
     assert!(unavailable.states.is_empty());

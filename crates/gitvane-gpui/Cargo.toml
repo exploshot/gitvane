@@ -39,6 +39,7 @@ gpui-base = { workspace = true }
 gpui-component = { workspace = true }
 gpui-kit-assets = { workspace = true }
 gpui_platform = { workspace = true }
+jiff = { workspace = true }
 providers = { workspace = true }
 review-analysis = { workspace = true }
 serde = { workspace = true }
@@ -57,5 +58,5 @@ providers-remote = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
-store = { workspace = true, features = ["test-fixtures"] }
+team-docs = { workspace = true }
 

@@ -1,30 +1,35 @@
 #![cfg(unix)]
 
-use agents::{
-    LeaseError, LeaseId, PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend,
-    RepositoryLeaseHolder, RepositoryLeasePermit,
-};
-#[cfg(feature = "lease-test-support")]
+use agents::LeaseError;
+use agents::LeaseId;
+use agents::PublicationPermit;
+use agents::RepositoryLeaseAcquire;
+use agents::RepositoryLeaseBackend;
+use agents::RepositoryLeaseHolder;
+use agents::RepositoryLeasePermit;
 use std::io::BufRead;
-use std::io::{Read, Write};
+use std::io::Read;
+use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
+use std::process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
-use workspace_runtime::repository_scope::{
-    GrantSource, RepositoryScope, repository_identity_from_directory,
-};
+use workspace_runtime::repository_scope::GrantSource;
+use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
-#[cfg(feature = "lease-test-support")]
-use crate::stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
+use crate::stored_devices::CONTROL_HEADER_SIZE;
+use crate::stored_devices::LOCK_SLOT_SIZE;
+use crate::stored_devices::rewrite_stored_devices;
 
-#[cfg(feature = "lease-test-support")]
 type LeaseTestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
-#[cfg(feature = "lease-test-support")]
 fn change_lease_device_records(path: &std::path::Path) -> LeaseTestResult<()> {
     let repository =
         path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
@@ -47,16 +52,6 @@ fn change_lease_device_records(path: &std::path::Path) -> LeaseTestResult<()> {
 }
 const FOREIGN_CONTROL_BYTES: &[u8] = b"foreign replacement";
 const CHILD_PATH: &str = "NGG474_REPOSITORY_LEASE_CHILD_PATH";
-#[cfg(feature = "lease-test-support")]
-const CHILD_PHASE: &str = "NGG474_REPOSITORY_LEASE_PHASE";
-#[cfg(feature = "lease-test-support")]
-const CHILD_ACTION: &str = "NGG474_REPOSITORY_LEASE_ACTION";
-#[cfg(feature = "lease-test-support")]
-const CHILD_ACQUIRE: &str = "acquire";
-#[cfg(feature = "lease-test-support")]
-const CHILD_RELEASE: &str = "release";
-#[cfg(feature = "lease-test-support")]
-const CHILD_BREAK: &str = "break";
 
 struct ChildGuard {
     child: Child,
@@ -121,176 +116,19 @@ fn child(test_name: &str, path: &std::path::Path) -> ChildGuard {
     ChildGuard { child, stdout: None, finished: false }
 }
 
-#[cfg(feature = "lease-test-support")]
-fn phase_name(
-    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
-) -> &'static str {
-    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
-    match phase {
-        BeforeLockCreate => "before-lock-create",
-        LockCreated => "lock-created",
-        NoControlSlotWrittenBeforeFileSync => "no-control-slot",
-        NoControlFileSyncedBeforeDirectorySync => "no-control-file-sync",
-        NoControlWritten => "no-control-written",
-        ControlCreated => "control-created",
-        ControlBoundSlotWrittenBeforeFileSync => "control-bound-slot",
-        ControlBoundFileSyncedBeforeDirectorySync => "control-bound-file-sync",
-        ControlBoundWritten => "control-bound-written",
-        ControlHeaderFrameWrittenBeforeFileSync => "control-frame",
-        ControlWritten => "control-written",
-        EstablishedSlotWrittenBeforeFileSync => "established-slot",
-        EstablishedFileSyncedBeforeDirectorySync => "established-file-sync",
-        EstablishedWritten => "established-written",
-        BeforeInactiveFrameWrite => "before-inactive-frame",
-        InactiveFrameWrittenBeforeFileSync => "inactive-frame",
-        InactiveFrameWritten => "inactive-written",
-        BeforeReleaseFrameWrite => "before-release-frame-write",
-        BeforeReleaseUnlock => "before-release-unlock",
-        BeforeBreakUnlock => "before-break-unlock",
-        RepositoryLockAcquired => "repository-lock-acquired",
-        AfterRunLeaseCheck => "after-run-lease-check",
-    }
-}
-
-#[cfg(feature = "lease-test-support")]
-fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::RepositoryLeaseTestPhase {
-    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
-    match value {
-        "before-lock-create" => BeforeLockCreate,
-        "lock-created" => LockCreated,
-        "no-control-slot" => NoControlSlotWrittenBeforeFileSync,
-        "no-control-file-sync" => NoControlFileSyncedBeforeDirectorySync,
-        "no-control-written" => NoControlWritten,
-        "control-created" => ControlCreated,
-        "control-bound-slot" => ControlBoundSlotWrittenBeforeFileSync,
-        "control-bound-file-sync" => ControlBoundFileSyncedBeforeDirectorySync,
-        "control-bound-written" => ControlBoundWritten,
-        "control-frame" => ControlHeaderFrameWrittenBeforeFileSync,
-        "control-written" => ControlWritten,
-        "established-slot" => EstablishedSlotWrittenBeforeFileSync,
-        "established-file-sync" => EstablishedFileSyncedBeforeDirectorySync,
-        "established-written" => EstablishedWritten,
-        "before-inactive-frame" => BeforeInactiveFrameWrite,
-        "inactive-frame" => InactiveFrameWrittenBeforeFileSync,
-        "inactive-written" => InactiveFrameWritten,
-        "before-release-frame-write" => BeforeReleaseFrameWrite,
-        "before-release-unlock" => BeforeReleaseUnlock,
-        "before-break-unlock" => BeforeBreakUnlock,
-        "repository-lock-acquired" => RepositoryLockAcquired,
-        "after-run-lease-check" => AfterRunLeaseCheck,
-        _ => panic!("unknown phase"),
-    }
-}
-
-#[cfg(feature = "lease-test-support")]
-struct PauseAt(workspace_runtime::repository_leases::RepositoryLeaseTestPhase);
-
-#[cfg(feature = "lease-test-support")]
-impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAt {
-    fn reached(&self, phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {
-        if phase != self.0 {
-            return;
-        }
-        println!("phase:{}", phase_name(phase));
-        std::io::stdout().flush().unwrap();
-        let mut byte = [0];
-        std::io::stdin().read_exact(&mut byte).unwrap();
-    }
-}
-
-#[cfg(feature = "lease-test-support")]
-fn crash_child(
-    path: &std::path::Path,
-    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
-    action: &str,
-) {
-    let scope = Arc::new(RepositoryScope::default());
-    scope
-        .grant_repository_identity(
-            repository_identity_from_directory(path).unwrap(),
-            path,
-            GrantSource::UserDialog,
-        )
-        .unwrap();
-    let backend = lease_backend(scope, path).with_test_hook(Arc::new(PauseAt(phase)));
-    match action {
-        CHILD_ACQUIRE => {
-            let _permit = backend.try_acquire(request(path)).unwrap();
-        }
-        CHILD_RELEASE => {
-            let permit = backend.try_acquire(request(path)).unwrap();
-            permit.release().unwrap();
-        }
-        CHILD_BREAK => {
-            let permit = backend.try_acquire(request(path)).unwrap();
-            backend.break_lease(permit.grant()).unwrap();
-        }
-        _ => panic!("unknown child action"),
-    }
-}
-
-#[cfg(feature = "lease-test-support")]
-fn crash_child_at(
-    test_name: &str,
-    path: &std::path::Path,
-    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
-    action: &str,
-) -> ChildGuard {
-    let child = Command::new(std::env::current_exe().unwrap())
-        .arg(test_name)
-        .arg("--exact")
-        .arg("--nocapture")
-        .env(CHILD_PATH, path)
-        .env(CHILD_PHASE, phase_name(phase))
-        .env(CHILD_ACTION, action)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    ChildGuard { child, stdout: None, finished: false }
-}
-
-#[cfg(feature = "lease-test-support")]
-fn wait_phase(
-    child: &mut ChildGuard,
-    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
-) {
-    let stdout = child.child.stdout.take().unwrap();
-    let mut reader = std::io::BufReader::new(stdout);
-    let mut line = String::new();
-    let expected = format!("phase:{}", phase_name(phase));
-    let deadline = Instant::now() + Duration::from_secs(4);
-    while Instant::now() < deadline {
-        line.clear();
-        if reader.read_line(&mut line).unwrap() > 0 && line.trim() == expected {
-            return;
-        }
-    }
-    panic!("child did not pause at {expected}");
-}
-
-#[cfg(feature = "lease-test-support")]
-fn kill_reap(child: &mut ChildGuard) {
-    child.child.kill().unwrap();
-    child.child.wait().unwrap();
-    child.finished = true;
-}
-
 fn wait_ready(child: &mut ChildGuard) {
     let stdout = child.child.stdout.take().unwrap();
     let mut reader = std::io::BufReader::new(stdout);
     let mut line = String::new();
-    let deadline = Instant::now() + Duration::from_secs(4);
-    while Instant::now() < deadline {
+    while line.trim() != "ready" {
         line.clear();
-        if std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 0
-            && line.trim() == "ready"
-        {
-            child.stdout = Some(reader);
-            return;
-        }
+        assert_ne!(
+            std::io::BufRead::read_line(&mut reader, &mut line).unwrap(),
+            0,
+            "child ended before it published its lease"
+        );
     }
-    panic!("child did not publish its lease");
+    child.stdout = Some(reader);
 }
 
 fn child_hold(path: &std::path::Path) {
@@ -334,7 +172,6 @@ fn request(path: &std::path::Path) -> RepositoryLeaseAcquire {
     .unwrap()
 }
 
-#[cfg(feature = "lease-test-support")]
 fn current_status(
     backend: &RepositoryLocalLeaseBackend,
     path: &std::path::Path,
@@ -351,7 +188,6 @@ fn current_status(
     Ok(current)
 }
 
-#[cfg(feature = "lease-test-support")]
 #[test]
 fn stale_stored_device_is_foreign_and_auto_repairs() -> LeaseTestResult<()> {
     let (_root, scope, path) = setup();
@@ -362,7 +198,7 @@ fn stale_stored_device_is_foreign_and_auto_repairs() -> LeaseTestResult<()> {
 
     let backend = lease_backend(scope, &path);
     assert_eq!(
-        backend.diagnose()?,
+        backend.repair(true)?.diagnosis,
         workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Foreign
     );
     let permit = backend.try_acquire(request(&path))?;
@@ -396,15 +232,10 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     );
     wait_ready(&mut child);
     let contender = lease_backend(scope, &path);
-    let outcomes = [
-        true,
-        matches!(
-            contender.try_acquire(request(&path)),
-            Err(LeaseError::RepositoryLeaseOccupied { .. })
-        ),
-    ];
-    assert_eq!(outcomes.len(), 2);
-    assert!(outcomes.into_iter().filter(|outcome| *outcome).count() == 2);
+    assert!(matches!(
+        contender.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseOccupied { .. })
+    ));
     child.child.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
     let status = child.child.wait().unwrap();
     let mut output = String::new();
@@ -444,7 +275,7 @@ fn separate_scope_recognizes_released_lease_from_another_worktree_without_repair
     let control = common.join("gitvane-lease-control");
     let before = std::fs::metadata(&control).unwrap();
     assert_eq!(
-        backend_b.diagnose().unwrap(),
+        backend_b.repair(true).unwrap().diagnosis,
         workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Healthy
     );
     let repair = backend_b.repair(false).unwrap();
@@ -628,191 +459,133 @@ fn replaced_established_control_refuses_and_preserves_foreign_bytes() {
     assert!(root.path().exists());
 }
 
-#[cfg(feature = "lease-test-support")]
-fn retry_after_crash(
-    scope: Arc<RepositoryScope>,
-    path: &std::path::Path,
-) -> Result<u64, LeaseError> {
-    let deadline = Instant::now() + Duration::from_secs(4);
-    loop {
-        match lease_backend(scope.clone(), path).try_acquire(request(path)) {
+#[test]
+fn initialization_crash_states_recover_or_refuse_without_reset() {
+    let states = [
+        ("absent", true, 1),
+        ("empty-lock", false, 1),
+        ("no-control", true, 1),
+        ("empty-control", false, 1),
+        ("bound", true, 1),
+        ("initial-frame", true, 1),
+        ("established", true, 2),
+    ];
+    for (state, recovers, minimum) in states {
+        let (_root, scope, path) = setup();
+        crate::lease_repair::write_initialization_state(&path, state);
+        let backend = lease_backend(scope, &path);
+        match backend.try_acquire(request(&path)) {
             Ok(permit) => {
-                let fence = permit.grant().record().fence().get();
+                assert!(recovers, "{state}");
+                assert!(permit.grant().record().fence().get() >= minimum, "{state}");
                 permit.release().unwrap();
-                return Ok(fence);
             }
-            Err(LeaseError::RepositoryLeaseOccupied { .. }) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
+            Err(error) => {
+                assert!(!recovers, "{state}: {error}");
+                assert!(matches!(
+                    error,
+                    LeaseError::StateUnavailable
+                        | LeaseError::RepositoryLeaseMalformedControlRecord { .. }
+                ));
+                let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+                let lock = std::fs::read(common.join("gitvane-lease.lock")).unwrap();
+                assert!(matches!(
+                    backend.try_acquire(request(&path)),
+                    Err(LeaseError::StateUnavailable
+                        | LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+                ));
+                assert_eq!(std::fs::read(common.join("gitvane-lease.lock")).unwrap(), lock);
             }
-            Err(error) => return Err(error),
         }
     }
 }
 
-#[cfg(feature = "lease-test-support")]
-fn assert_typed_refusal(error: LeaseError) {
-    assert!(matches!(
-        error,
-        LeaseError::StateUnavailable | LeaseError::RepositoryLeaseMalformedControlRecord { .. }
-    ));
+#[test]
+fn transition_crash_states_advance_without_foreign_reset() {
+    for state in ["before-inactive", "torn-inactive", "inactive", "released", "broken"] {
+        let (_root, scope, path) = setup();
+        let backend = lease_backend(scope, &path);
+        let first = backend.try_acquire(request(&path)).unwrap();
+        let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+        let control = common.join("gitvane-lease-control");
+        let first_fence = first.grant().record().fence().get();
+        first.release().unwrap();
+        let released = std::fs::read(&control).unwrap();
+        let successor = backend.try_acquire(request(&path)).unwrap();
+        let active = std::fs::read(&control).unwrap();
+        let successor_fence = successor.grant().record().fence().get();
+        if state == "broken" {
+            backend.break_lease(successor.grant()).unwrap();
+            drop(successor);
+        } else {
+            successor.release().unwrap();
+            let recovered = match state {
+                "before-inactive" => released,
+                "torn-inactive" => {
+                    let mut torn = released;
+                    let frame = CONTROL_HEADER_SIZE;
+                    let written_prefix = size_of::<u32>()
+                        + serde_json::to_vec(&crate::lease_repair::read_slot(&active, frame))
+                            .unwrap()
+                            .len();
+                    torn[frame..frame + written_prefix]
+                        .copy_from_slice(&active[frame..frame + written_prefix]);
+                    torn
+                }
+                "inactive" => active,
+                "released" => std::fs::read(&control).unwrap(),
+                _ => panic!("unknown transition state"),
+            };
+            std::fs::write(&control, recovered).unwrap();
+        }
+        let recovered = backend.try_acquire(request(&path)).unwrap();
+        assert!(recovered.grant().record().fence().get() > first_fence, "{state}");
+        if matches!(state, "inactive" | "released" | "broken") {
+            assert!(recovered.grant().record().fence().get() > successor_fence, "{state}");
+        }
+        recovered.release().unwrap();
+    }
 }
 
-#[cfg(feature = "lease-test-support")]
-fn kill_at_phase(
-    test_name: &str,
-    path: &std::path::Path,
-    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
-    action: &str,
-) {
-    let mut child = crash_child_at(test_name, path, phase, action);
-    wait_phase(&mut child, phase);
-    kill_reap(&mut child);
-}
-
-#[cfg(feature = "lease-test-support")]
 #[test]
 fn successor_contention_during_establishment_does_not_name_released_predecessor() {
-    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::RepositoryLockAcquired;
-
-    if let (Some(path), Some(phase), Some(action)) = (
-        std::env::var_os(CHILD_PATH),
-        std::env::var_os(CHILD_PHASE),
-        std::env::var_os(CHILD_ACTION),
-    ) {
-        crash_child(
-            std::path::Path::new(&path),
-            phase_from_name(phase.to_str().unwrap()),
-            action.to_str().unwrap(),
-        );
+    const TEST: &str = "repository_leases::successor_contention_during_establishment_does_not_name_released_predecessor";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let path = std::path::Path::new(&path);
+        let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(common.join("gitvane-lease.lock"))
+            .unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+        println!("ready");
+        std::io::stdout().flush().unwrap();
+        let mut release = [0];
+        std::io::stdin().read_exact(&mut release).unwrap();
         return;
     }
-
     let (_root, scope, path) = setup();
-    let predecessor = lease_backend(scope.clone(), &path);
-    predecessor.try_acquire(request(&path)).unwrap().release().unwrap();
-    let mut successor = crash_child_at(
-        "repository_leases::successor_contention_during_establishment_does_not_name_released_predecessor",
-        &path,
-        RepositoryLockAcquired,
-        CHILD_ACQUIRE,
-    );
-    wait_phase(&mut successor, RepositoryLockAcquired);
-    assert!(matches!(
-        lease_backend(scope, &path).try_acquire(request(&path)),
-        Err(LeaseError::Occupied)
-    ));
-    kill_reap(&mut successor);
-}
-
-#[cfg(feature = "lease-test-support")]
-#[test]
-fn self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset() {
-    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
-    if let (Some(path), Some(phase), Some(action)) = (
-        std::env::var_os(CHILD_PATH),
-        std::env::var_os(CHILD_PHASE),
-        std::env::var_os(CHILD_ACTION),
-    ) {
-        crash_child(
-            std::path::Path::new(&path),
-            phase_from_name(phase.to_str().unwrap()),
-            action.to_str().unwrap(),
-        );
-        return;
-    }
-
-    let required_recovery = [
-        BeforeLockCreate,
-        NoControlFileSyncedBeforeDirectorySync,
-        NoControlWritten,
-        ControlBoundFileSyncedBeforeDirectorySync,
-        ControlBoundWritten,
-        ControlWritten,
-        EstablishedWritten,
-    ];
-    let may_refuse = [
-        LockCreated,
-        NoControlSlotWrittenBeforeFileSync,
-        ControlCreated,
-        ControlBoundSlotWrittenBeforeFileSync,
-        ControlHeaderFrameWrittenBeforeFileSync,
-        EstablishedSlotWrittenBeforeFileSync,
-        EstablishedFileSyncedBeforeDirectorySync,
-    ];
-    assert_eq!(required_recovery.len() + may_refuse.len(), 14);
-
-    for phase in required_recovery {
-        let (_root, scope, path) = setup();
-        kill_at_phase(
-            "repository_leases::self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
-            &path,
-            phase,
-            CHILD_ACQUIRE,
-        );
-        let fence = retry_after_crash(scope, &path).unwrap();
-        let minimum = if phase == EstablishedWritten { 2 } else { 1 };
-        assert!(fence >= minimum, "{} reset fence to {fence}", phase_name(phase));
-    }
-
-    for phase in may_refuse {
-        let (_root, scope, path) = setup();
-        kill_at_phase(
-            "repository_leases::self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
-            &path,
-            phase,
-            CHILD_ACQUIRE,
-        );
-        match retry_after_crash(scope.clone(), &path) {
-            Ok(fence) => assert!(fence >= 1, "{} reset fence", phase_name(phase)),
-            Err(error) => {
-                assert_typed_refusal(error);
-                assert_typed_refusal(retry_after_crash(scope, &path).unwrap_err());
-            }
+    let backend = lease_backend(scope, &path);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+    let before = backend.current_record().unwrap().unwrap();
+    assert_eq!(before.status(), agents::RepositoryLeaseStatus::Released);
+    let mut successor = child(TEST, &path);
+    let mut output = std::io::BufReader::new(successor.child.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        assert!(output.read_line(&mut line).unwrap() > 0);
+        if line.trim() == "ready" {
+            break;
         }
     }
-}
-
-#[cfg(feature = "lease-test-support")]
-#[test]
-fn self_exec_transition_crash_matrix_advances_without_foreign_reset() {
-    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
-    if let (Some(path), Some(phase), Some(action)) = (
-        std::env::var_os(CHILD_PATH),
-        std::env::var_os(CHILD_PHASE),
-        std::env::var_os(CHILD_ACTION),
-    ) {
-        crash_child(
-            std::path::Path::new(&path),
-            phase_from_name(phase.to_str().unwrap()),
-            action.to_str().unwrap(),
-        );
-        return;
-    }
-
-    let inactive =
-        [BeforeInactiveFrameWrite, InactiveFrameWrittenBeforeFileSync, InactiveFrameWritten];
-    assert_eq!(inactive.len(), 3);
-    for phase in inactive {
-        let (_root, scope, path) = setup();
-        lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap().release().unwrap();
-        kill_at_phase(
-            "repository_leases::self_exec_transition_crash_matrix_advances_without_foreign_reset",
-            &path,
-            phase,
-            CHILD_ACQUIRE,
-        );
-        assert!(retry_after_crash(scope, &path).unwrap() >= 2, "{} reset fence", phase_name(phase));
-    }
-
-    for (phase, action) in [(BeforeReleaseUnlock, CHILD_RELEASE), (BeforeBreakUnlock, CHILD_BREAK)]
-    {
-        let (_root, scope, path) = setup();
-        kill_at_phase(
-            "repository_leases::self_exec_transition_crash_matrix_advances_without_foreign_reset",
-            &path,
-            phase,
-            action,
-        );
-        assert!(retry_after_crash(scope, &path).unwrap() >= 2, "{} reset fence", phase_name(phase));
-    }
+    assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::Occupied)));
+    assert_eq!(backend.current_record().unwrap().unwrap(), before);
+    successor.child.kill().unwrap();
+    let status = successor.child.wait().unwrap();
+    assert!(!status.success());
+    successor.finished = true;
+    let recovered = backend.try_acquire(request(&path)).unwrap();
+    assert!(recovered.grant().record().fence().get() > before.fence().get());
+    recovered.release().unwrap();
 }

@@ -26,6 +26,7 @@ pub enum SourceState<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum QueueKind {
     PlanNeedsYou,
+    AgentAsks,
     RemoteClosed,
     PathMissing,
     ReviewRequested,
@@ -68,6 +69,7 @@ impl QueueKind {
     pub const fn label(self) -> &'static str {
         match self {
             Self::PlanNeedsYou => copy::QUEUE_LABEL_PLAN,
+            Self::AgentAsks => copy::QUEUE_LABEL_AGENT_ASKS,
             Self::RemoteClosed => copy::QUEUE_LABEL_REMOTE,
             Self::PathMissing => copy::QUEUE_LABEL_MISSING,
             Self::ReviewRequested => copy::QUEUE_LABEL_REVIEW,
@@ -85,14 +87,14 @@ impl QueueKind {
             Self::PathMissing => IconName::CircleX,
             Self::ReviewRequested | Self::ChecksFailing => IconName::GitPullRequest,
             Self::MergeConflicts => IconName::GitMerge,
-            Self::AgentFinished => IconName::Bot,
+            Self::AgentAsks | Self::AgentFinished => IconName::Bot,
             Self::BehindRemote => IconName::Download,
         }
     }
 
     pub const fn tone(self) -> BadgeTone {
         match self {
-            Self::PlanNeedsYou | Self::MergeConflicts => BadgeTone::Warning,
+            Self::PlanNeedsYou | Self::AgentAsks | Self::MergeConflicts => BadgeTone::Warning,
             Self::RemoteClosed | Self::PathMissing | Self::ChecksFailing => BadgeTone::Danger,
             Self::ReviewRequested | Self::BehindRemote => BadgeTone::Info,
             Self::AgentFinished => BadgeTone::Success,
@@ -102,7 +104,7 @@ impl QueueKind {
     pub const fn group(self) -> QueueGroup {
         match self {
             Self::ReviewRequested | Self::ChecksFailing => QueueGroup::Reviews,
-            Self::PlanNeedsYou | Self::AgentFinished => QueueGroup::Plans,
+            Self::PlanNeedsYou | Self::AgentAsks | Self::AgentFinished => QueueGroup::Plans,
             Self::RemoteClosed | Self::PathMissing | Self::MergeConflicts | Self::BehindRemote => {
                 QueueGroup::Sync
             }
@@ -270,14 +272,22 @@ pub fn agent_items(state: &SourceState<Vec<RunRow>>) -> Vec<QueueItem> {
         return Vec::new();
     };
     runs.iter()
-        .filter(|run| run.completed)
-        .map(|run| QueueItem {
-            kind: QueueKind::AgentFinished,
-            text: copy::queue_agent_text(&run.title),
-            source: copy::ACTIVITY_RUNS.to_owned(),
-            age: Some(run.age.clone()),
-            action: copy::QUEUE_ACTION_RUNS.to_owned(),
-            target: QueueTarget::Agents(run.id),
+        .filter_map(|run| {
+            let (kind, text) = if run.waiting_calls > 0 {
+                (QueueKind::AgentAsks, copy::queue_agent_asks_text(&run.title, run.waiting_calls))
+            } else if run.completed {
+                (QueueKind::AgentFinished, copy::queue_agent_text(&run.title))
+            } else {
+                return None;
+            };
+            Some(QueueItem {
+                kind,
+                text,
+                source: copy::ACTIVITY_RUNS.to_owned(),
+                age: Some(run.age.clone()),
+                action: copy::QUEUE_ACTION_RUNS.to_owned(),
+                target: QueueTarget::Agents(run.id),
+            })
         })
         .collect()
 }

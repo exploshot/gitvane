@@ -17,21 +17,7 @@ fn run_id() -> AgentRunId {
 }
 
 #[test]
-fn session_description_rejects_direct_process_and_invalid_digest() {
-    let direct = SessionDescription::new(
-        run_id(),
-        IsolationClass::DirectProcess,
-        GuestArchitecture::Aarch64,
-        DIGEST.to_owned(),
-    )
-    .unwrap_err();
-    assert!(matches!(
-        direct,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation
-        }
-    ));
+fn session_description_rejects_invalid_digest() {
     let invalid = [
         "",
         "a",

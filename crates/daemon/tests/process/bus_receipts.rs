@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use super::profile_writers::{
     READY_MARKER, Writers, collect_outputs, now_micros, p99, record, release_writers, spawn_child,
     wait_until_ready,
@@ -128,7 +130,7 @@ async fn bus_receipt_child() {
         let peer = store::open_peer_sql_store(data).expect("peer store");
         announce_ready_and_wait_for_start();
         for write in 0..REPOSITORY_WRITES {
-            peer.upsert_repository(record(REPOSITORY_PREFIX, write))
+            peer.seed_repository(record(REPOSITORY_PREFIX, write))
                 .await
                 .expect("repository write committed");
         }

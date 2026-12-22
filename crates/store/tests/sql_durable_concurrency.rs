@@ -2,14 +2,18 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Barrier};
 
+use shared_errors::{Error, TeamDocumentRejection};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use store::{
-    list_provider_profiles, open_app_sql_store, open_peer_sql_store, put_provider_profile,
+    append_team_change_after, create_team_document, list_provider_profiles, open_app_sql_store,
+    open_peer_sql_store, put_provider_profile, read_team_log,
 };
 
 const CHILD_ROOT: &str = "NGG472_SQL_DURABLE_CHILD_ROOT";
+const TEAM_DOCUMENT: &str = "stack-edges";
+const HEAD_RACE_ROUNDS: usize = 8;
 
 struct ChildGuard {
     child: Child,
@@ -122,4 +126,39 @@ fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
     assert_eq!(loaded.profiles.len(), 2);
     assert!(loaded.profiles.iter().any(|profile| profile.account.account_id == "9"));
     assert!(loaded.profiles.iter().any(|profile| profile.account.account_id == "10"));
+}
+
+#[test]
+fn two_writers_on_one_team_log_head_append_one_change_and_refuse_the_other() {
+    let root = tempfile::tempdir().unwrap();
+    let first = open_app_sql_store(root.path()).unwrap();
+    let second = open_peer_sql_store(root.path()).unwrap();
+    create_team_document(&first, TEAM_DOCUMENT, "repository", "created", b"created").unwrap();
+    let mut expected = vec![b"created".to_vec()];
+    for round in 0..HEAD_RACE_ROUNDS {
+        let head = read_team_log(&first, TEAM_DOCUMENT).unwrap().head;
+        assert_eq!(read_team_log(&second, TEAM_DOCUMENT).unwrap().head, head);
+        let outcomes = std::thread::scope(|scope| {
+            [(&first, "first"), (&second, "second")]
+                .map(|(store, writer)| {
+                    let change = format!("{writer}-{round}");
+                    scope.spawn(move || {
+                        let bytes = change.as_bytes();
+                        append_team_change_after(store, TEAM_DOCUMENT, &change, bytes, head)
+                            .map(|()| bytes.to_vec())
+                    })
+                })
+                .map(|writer| writer.join().unwrap())
+        });
+        let winner = match outcomes {
+            [Ok(winner), Err(Error::TeamDocument { reason })]
+            | [Err(Error::TeamDocument { reason }), Ok(winner)] => {
+                assert_eq!(reason, TeamDocumentRejection::ChangeLogMoved);
+                winner
+            }
+            other => panic!("one writer must win and one must be refused: {other:?}"),
+        };
+        expected.push(winner);
+        assert_eq!(read_team_log(&second, TEAM_DOCUMENT).unwrap().changes, expected);
+    }
 }

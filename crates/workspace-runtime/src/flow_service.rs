@@ -496,6 +496,19 @@ impl FlowService {
         let mut execution = flow_execution::start(id, version, definition, package, now_ms()?)?;
         if repository_missing {
             flow_execution::unavailable(&mut execution, now_ms()?)?;
+        } else if let Err(refusal) = self.runner.admit_agents(&execution.definition) {
+            if let Some(revision) = expected_multiplan_revision {
+                flow_execution::unavailable_because(&mut execution, &refusal, now_ms()?)?;
+                self.store
+                    .admit_multiplan_flow_execution(
+                        execution,
+                        revision,
+                        synchronize,
+                        flows::validate,
+                    )
+                    .await?;
+            }
+            return Err(refusal);
         }
         execution = match expected_multiplan_revision {
             Some(revision) => {
@@ -858,6 +871,9 @@ impl FlowService {
             Err(error) => return Err(error),
         }
         crate::multiplan::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
+        let run_ids = execution.nodes.iter().flat_map(|node| node.run_ids());
+        let owners = run_ids.chain([&execution.id]).cloned().collect();
+        self.store.restart_spending(owners).await?;
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             expected_revision,

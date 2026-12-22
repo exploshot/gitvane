@@ -32,8 +32,8 @@ const PRUNE_ABOUT: &str = "Remove unreferenced cached guest layers";
 const REMOVE_ABOUT: &str = "Remove installed guest layers";
 const USER_REMOVE_COMMAND: &str = "layer.user-remove";
 const USER_REMOVE_ABOUT: &str = "Remove a local user guest layer";
-const GUEST_LAYER_NAMES: [&str; 5] =
-    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
+const GUEST_LAYER_NAMES: [&str; 6] =
+    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder", "antigravity"];
 const NAME_HELP: &str = "Guest layer name";
 const ALL_HELP: &str = "Fetch the base and every optional guest layer";
 const REMOVE_ALL_HELP: &str = "Remove the base and every optional guest layer";

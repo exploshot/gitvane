@@ -172,15 +172,18 @@ impl Inbox {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Facet {
-    Project,
-    Type,
-    Status,
-    Assignee,
-    Priority,
-    Label,
-    Sprint,
+super::enum_metadata! {
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    pub enum Facet {
+        Project => ("project",),
+        Type => ("issuetype",),
+        Status => ("status",),
+        Assignee => ("assignee",),
+        Priority => ("priority",),
+        Label => ("labels",),
+        Sprint => ("sprint",),
+    }
+    key: &'static str = 0;
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -255,18 +258,6 @@ impl Facet {
             choices.into_iter().map(|(clause, label)| Criterion { label, clause }).collect();
         items.sort_by(|a, b| a.label.cmp(&b.label));
         items
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::Project => "project",
-            Self::Type => "issuetype",
-            Self::Status => "status",
-            Self::Priority => "priority",
-            Self::Assignee => "assignee",
-            Self::Label => "labels",
-            Self::Sprint => "sprint",
-        }
     }
 }
 

@@ -132,41 +132,19 @@ pub enum FileStats {
     Absent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusCode {
-    Added,
-    Modified,
-    Deleted,
-    Renamed,
-    Copied,
-    Untracked,
-    Conflicted,
-}
-
-impl StatusCode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Added => copy::STATUS_ADDED,
-            Self::Modified => copy::STATUS_MODIFIED,
-            Self::Deleted => copy::STATUS_DELETED,
-            Self::Renamed => copy::STATUS_RENAMED,
-            Self::Copied => copy::COMMIT_CARD_COPIED,
-            Self::Untracked => copy::GROUP_UNTRACKED,
-            Self::Conflicted => copy::STATUS_CONFLICTED,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StatusCode {
+        Added => (copy::STATUS_ADDED, copy::STATUS_LETTER_ADDED),
+        Modified => (copy::STATUS_MODIFIED, copy::STATUS_LETTER_MODIFIED),
+        Deleted => (copy::STATUS_DELETED, copy::STATUS_LETTER_DELETED),
+        Renamed => (copy::STATUS_RENAMED, copy::STATUS_LETTER_RENAMED),
+        Copied => (copy::COMMIT_CARD_COPIED, copy::STATUS_LETTER_COPIED),
+        Untracked => (copy::GROUP_UNTRACKED, copy::STATUS_LETTER_UNTRACKED),
+        Conflicted => (copy::STATUS_CONFLICTED, copy::STATUS_LETTER_CONFLICTED),
     }
-
-    pub fn letter(self) -> &'static str {
-        match self {
-            Self::Added => copy::STATUS_LETTER_ADDED,
-            Self::Modified => copy::STATUS_LETTER_MODIFIED,
-            Self::Deleted => copy::STATUS_LETTER_DELETED,
-            Self::Renamed => copy::STATUS_LETTER_RENAMED,
-            Self::Copied => copy::STATUS_LETTER_COPIED,
-            Self::Untracked => copy::STATUS_LETTER_UNTRACKED,
-            Self::Conflicted => copy::STATUS_LETTER_CONFLICTED,
-        }
-    }
+    label: &'static str = 0;
+    letter: &'static str = 1;
 }
 
 impl From<DiffFileStatus> for StatusCode {
@@ -246,29 +224,18 @@ pub struct FileEntry {
     pub stats_reason: Option<SharedString>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unavailable {
-    Commit,
-    OutsideWindow,
-    Repository(RepositoryUnavailableReason),
-}
-
-impl Unavailable {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::Commit => copy::DETAIL_COMMIT_MISSING,
-            Self::OutsideWindow => copy::DETAIL_OUTSIDE_WINDOW,
-            Self::Repository(_) => copy::REPOSITORY_UNAVAILABLE,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Unavailable {
+        Commit => (copy::DETAIL_COMMIT_MISSING, copy::DETAIL_COMMIT_MISSING_LINE),
+        OutsideWindow => (copy::DETAIL_OUTSIDE_WINDOW, copy::DETAIL_OUTSIDE_WINDOW_LINE),
+        Repository(reason: RepositoryUnavailableReason) => (
+            copy::REPOSITORY_UNAVAILABLE,
+            super::repository::unavailable_line(reason),
+        ),
     }
-
-    pub fn detail(self) -> &'static str {
-        match self {
-            Self::Commit => copy::DETAIL_COMMIT_MISSING_LINE,
-            Self::OutsideWindow => copy::DETAIL_OUTSIDE_WINDOW_LINE,
-            Self::Repository(reason) => super::repository::unavailable_line(reason),
-        }
-    }
+    line: &'static str = 0;
+    detail: &'static str = 1;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

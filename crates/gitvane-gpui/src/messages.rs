@@ -7,16 +7,17 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
 
-use crate::atoms::{ScrollRegion, press, text_action};
+use crate::atoms::{ScrollRegion, press_if, text_action};
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
-use crate::jobs::{is_endpoint_unsupported, is_superseded};
+use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
 use crate::model::{SyntaxFailure, WorktreeFailure, companion_action_line, take_syntax_failures};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
@@ -250,31 +251,19 @@ fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
     key.group == path && key.kind == MessageKind::WorktreeStatusFailed
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MessageSeverity {
-    Error,
-    Warning,
-    Info,
+crate::model::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MessageSeverity {
+        Error => ("error", ToastKind::Error),
+        Warning => ("warning", ToastKind::Warning),
+        Info => ("info", ToastKind::Success),
+    }
+    slug: &'static str = 0;
+    toast_kind: ToastKind = 1;
 }
 
 impl MessageSeverity {
     pub const ALL: [Self; 3] = [Self::Error, Self::Warning, Self::Info];
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-        }
-    }
-
-    pub fn toast_kind(self) -> ToastKind {
-        match self {
-            Self::Error => ToastKind::Error,
-            Self::Warning => ToastKind::Warning,
-            Self::Info => ToastKind::Success,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,23 +312,38 @@ pub struct ToastAction {
     label: &'static str,
     handler: ToastHandler,
     dismissed: Option<DismissHandler>,
+    job: Option<(Entity<BackgroundJobs>, &'static str)>,
 }
 
 impl ToastAction {
     pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label, handler: Rc::new(handler), dismissed: None }
+        Self { label, handler: Rc::new(handler), dismissed: None, job: None }
     }
 
     pub fn when_dismissed(self, handler: impl Fn(&mut App) + 'static) -> Self {
         Self { dismissed: Some(Rc::new(handler)), ..self }
     }
 
+    pub fn tracked(self, jobs: Entity<BackgroundJobs>, job: &'static str) -> Self {
+        Self { job: Some((jobs, job)), ..self }
+    }
+
+    pub fn busy(&self, cx: &App) -> bool {
+        self.job.as_ref().is_some_and(|(jobs, job)| jobs.read(cx).holds_any(&[job]))
+    }
+
     pub fn label(&self) -> &'static str {
         self.label
     }
 
+    pub fn shown_label(&self, cx: &App) -> &'static str {
+        if self.busy(cx) { copy::ACTION_RUNNING } else { self.label }
+    }
+
     pub fn run(&self, window: &mut Window, cx: &mut App) {
-        (self.handler)(window, cx);
+        if !self.busy(cx) {
+            (self.handler)(window, cx);
+        }
     }
 }
 
@@ -374,6 +378,7 @@ struct Toast {
     details: Option<SharedString>,
     kind: ToastKind,
     action: Option<ToastAction>,
+    settling: Option<Rc<Subscription>>,
     remaining: Duration,
     started_at: Option<Instant>,
     generation: u64,
@@ -392,6 +397,7 @@ impl Toast {
             details: None,
             kind,
             action: None,
+            settling: None,
             remaining: toast_lifetime(kind),
             started_at: None,
             generation: 0,
@@ -439,10 +445,6 @@ impl MessageCentre {
 
     pub fn watermark(&self) -> u64 {
         self.next_id
-    }
-
-    pub fn toast_summaries(&self) -> Vec<SharedString> {
-        self.toasts.iter().map(|toast| toast.summary.clone()).collect()
     }
 
     fn show(&mut self, mut toast: Toast, cx: &mut Context<Self>) {
@@ -1077,6 +1079,35 @@ impl MessageCentre {
         cx.notify();
     }
 
+    fn run_toast_action(
+        &mut self,
+        id: u64,
+        action: &ToastAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if action.busy(cx) {
+            return;
+        }
+        let Some((jobs, job)) = action.job.clone() else {
+            action.run(window, cx);
+            return self.dismiss_toast(id, cx);
+        };
+        let before = jobs.read(cx).started_count();
+        action.run(window, cx);
+        let settling = cx.observe(&jobs, move |this, jobs, cx| {
+            let jobs = jobs.read(cx);
+            if jobs.started_count() > before && !jobs.holds_any(&[job]) {
+                this.dismiss_toast(id, cx);
+            } else {
+                cx.notify();
+            }
+        });
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.settling = Some(Rc::new(settling));
+        }
+    }
+
     fn toast_element(
         toast: Toast,
         details_max_height_px: f32,
@@ -1084,14 +1115,16 @@ impl MessageCentre {
     ) -> AnyElement {
         let id = toast.id;
         let action = toast.action.map(|action| {
-            let handler = action.handler.clone();
+            let (label, busy) = (action.shown_label(cx), action.busy(cx));
             text_action(
                 (TOAST_ACTION_ID, id as usize),
-                action.label,
-                press(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    handler(window, cx);
-                    this.dismiss_toast(id, cx);
-                })),
+                label,
+                press_if(
+                    !busy,
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.run_toast_action(id, &action, window, cx);
+                    }),
+                ),
             )
             .debug_selector(move || toast_action_selector(id))
         });
@@ -1136,9 +1169,6 @@ impl Render for MessageCentre {
         div()
             .id(TOAST_HOST_ID)
             .debug_selector(|| TOAST_HOST_ID.to_owned())
-            .absolute()
-            .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
-            .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
             .when(!toasts.is_empty(), InteractiveElement::occlude)
             .child(

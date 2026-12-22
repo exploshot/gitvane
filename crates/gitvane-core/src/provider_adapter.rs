@@ -34,6 +34,7 @@ use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{
     OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
 };
+use providers::provider_issues::IssueReport;
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
 use providers::token_scope::TokenWriteAccess;
@@ -60,8 +61,11 @@ use shared_types::provider::{
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
+use workspace_runtime::agent_deliveries::{UNSETTLED_DELIVERIES, settle_linked_deliveries};
 
-use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
+use crate::provider_commands::{
+    CommentPageReport, mapped_repository, profile_scope, repository_identity,
+};
 use crate::pull_request_sync::{
     self, IncrementalSyncPasses, PullRequestPageSource, SyncProgress, SyncProgressSender,
 };
@@ -228,11 +232,12 @@ impl Adapter {
         &self,
         repository: &identity::RepositoryIdentity,
         number: u64,
+        report: &IssueReport,
     ) -> Result<ProviderIssue, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.issue(repository, number).await,
-            Self::GitLab(adapter) => adapter.issue(repository, number).await,
-            Self::Forgejo(adapter) => adapter.rest().issue(repository, number).await,
+            Self::GitHub(adapter) => adapter.issue(repository, number, report).await,
+            Self::GitLab(adapter) => adapter.issue(repository, number, report).await,
+            Self::Forgejo(adapter) => adapter.rest().issue(repository, number, report).await,
         }
     }
 
@@ -331,9 +336,8 @@ impl Adapter {
         remote_id: &identity::RemoteRepositoryId,
     ) -> Result<domain::RepositorySummary, Error> {
         match self {
-            Self::GitHub(_) | Self::Forgejo(_) => {
-                Err(invalid("this provider's repositories are looked up by path"))
-            }
+            Self::GitHub(adapter) => adapter.repository_by_remote_id(remote_id).await,
+            Self::Forgejo(_) => Err(invalid("this provider's repositories are looked up by path")),
             Self::GitLab(adapter) => {
                 adapter.repository_by_remote_id_within_token_scope(remote_id).await
             }
@@ -509,14 +513,6 @@ impl Adapter {
             Self::GitLab(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
             Self::Forgejo(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
         }
-    }
-
-    pub async fn capture_review_inventory(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-    ) -> Result<ReviewCaptureOutcome, Error> {
-        self.capture_review_inventory_with_local(repository, number, false).await
     }
 
     pub async fn capture_review_inventory_with_local(
@@ -743,6 +739,21 @@ impl Adapter {
                 github_page(adapter.conversation(repository, number).await?)
             }
         }
+    }
+
+    pub async fn comments_reporting(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        pages: &CommentPageReport,
+    ) -> Result<ProviderCommentPage, Error> {
+        let Self::GitHub(adapter) = self else {
+            return self.comments(repository, number, cursor).await;
+        };
+        require_single_page(&cursor)?;
+        let report = |threads: &[GithubReviewThread]| pages(thread_dtos(threads)?);
+        github_page(adapter.conversation_reporting(repository, number, &report).await?)
     }
 
     async fn conversation(
@@ -1009,6 +1020,15 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
         patch: value.patch,
         blob_oid: value.blob_oid,
     }
+}
+
+fn thread_dtos(threads: &[GithubReviewThread]) -> Result<Vec<ProviderReviewComment>, Error> {
+    conversation_dtos(GithubConversation {
+        threads: threads.to_vec(),
+        reviews: Vec::new(),
+        pending_review: None,
+        issue_comments: Vec::new(),
+    })
 }
 
 fn conversation_dtos(
@@ -2891,8 +2911,20 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
         refresh_facts,
     );
     let source = &source;
-    sync_pull_requests_with_progress(store, &scope, source, source, clock, progress, refresh_facts)
-        .await
+    let summary = sync_pull_requests_with_progress(
+        store,
+        &scope,
+        source,
+        source,
+        clock,
+        progress,
+        refresh_facts,
+    )
+    .await?;
+    if let Err(error) = settle_linked_deliveries(store, scope.provider_repository_id).await {
+        tracing::warn!(%error, "{UNSETTLED_DELIVERIES}");
+    }
+    Ok(summary)
 }
 
 fn require_single_page(cursor: &PageCursor) -> Result<(), Error> {

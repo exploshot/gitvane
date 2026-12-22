@@ -103,7 +103,7 @@ fn grant_row(
     settings_row_frame(
         repo_settings_row_id(index),
         [
-            section_title(grant.path.clone())
+            section_title(copy::home_relative(&grant.path))
                 .font_family(theme::MONO_FONT_FAMILY)
                 .into_any_element(),
             layout::inline(layout::NORMAL)

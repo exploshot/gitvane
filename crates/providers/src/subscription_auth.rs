@@ -415,8 +415,10 @@ pub async fn prepare_guest_subscription_credential(
     directory: &Path,
     transport: &Arc<dyn HttpTransport>,
 ) -> Result<Vec<u8>> {
-    if tool != AccountToolKind::Codex {
-        return prepare_claude_credential(profile_root, directory);
+    match tool {
+        AccountToolKind::Codex => {}
+        AccountToolKind::ClaudeCode => return prepare_claude_credential(profile_root, directory),
+        AccountToolKind::Antigravity => return Err(Error::ModelProviderLoginUnavailable),
     }
     let mut current = CodexCredential::read(profile_root, directory)?;
     let mut refreshed = false;

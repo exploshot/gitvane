@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,7 +9,13 @@ use shared_errors::{Error, ErrorClass, LocalReviewRefusal};
 use shared_types::review_draft_ipc::{
     SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
+use shared_types::{
+    LocalPullRequestRecord, LocalPullRequestState, LocalRepositoryIdentity, LocalReviewThread,
+    LocalReviewThreadListOutcome,
+};
+use workspace_runtime::agent_author::{PullRequestRef, runs_behind_pull_request};
 use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 use workspace_runtime::local_review_threads::ReviewThreads;
 
 use crate::GlobalArgs;
@@ -20,7 +27,7 @@ use crate::commands::review_provider::{self, ProviderReviewCommand};
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 
 const DRAFT_COMMAND: &str = "review.draft";
@@ -48,7 +55,6 @@ const COMMENT_COMPLETE: &str = "local review comment saved";
 const FILE_LINE_REQUIRED: &str = "file and line must be supplied together";
 const REVIEW_REF_TABLE: &str = "local reviews";
 const REVIEW_MISSING: &str = "local review was not found";
-const REVIEW_PATH_INVALID: &str = "repository path is not UTF-8";
 const REVIEW_CLOCK_INVALID: &str = "system clock cannot represent review comment time";
 const REVIEW_TIME_OPERATION: &str = "local_review_comment_time";
 const ID_HELP: &str = "Identifier of the local review";
@@ -85,19 +91,19 @@ struct LocalReviewRecord {
     revision_oid: String,
 }
 
-impl From<git_engine::LocalPullRequest> for LocalReviewRecord {
-    fn from(value: git_engine::LocalPullRequest) -> Self {
+impl From<LocalPullRequestRecord> for LocalReviewRecord {
+    fn from(value: LocalPullRequestRecord) -> Self {
         Self {
             id: value.id.as_str().to_owned(),
             title: value.title,
             state: match value.state {
-                git_engine::LocalPullRequestState::Open => "open",
-                git_engine::LocalPullRequestState::Merged => "merged",
+                LocalPullRequestState::Open => "open",
+                LocalPullRequestState::Closed => "merged",
             },
-            base_oid: value.base_oid,
-            head_oid: value.head_oid,
+            base_oid: value.base_oid.as_str().to_owned(),
+            head_oid: value.head_oid.as_str().to_owned(),
             revision: value.revision,
-            revision_oid: value.revision_oid,
+            revision_oid: value.revision_oid.as_str().to_owned(),
         }
     }
 }
@@ -107,7 +113,11 @@ impl From<git_engine::LocalPullRequest> for LocalReviewRecord {
 struct LocalReviewDetail {
     #[serde(flatten)]
     record: LocalReviewRecord,
-    threads: Vec<git_engine::LocalReviewThread>,
+    threads: Vec<LocalReviewThread>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    agent_runs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unreadable_agent_runs: Option<usize>,
 }
 
 #[derive(serde::Serialize)]
@@ -119,8 +129,12 @@ enum LocalReviewResult {
     Comment(LocalReviewDetail),
 }
 
-fn review_path(path: &std::path::Path) -> Result<&str, Error> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: REVIEW_PATH_INVALID.to_owned() })
+fn review_path(path: &Path) -> Result<&str, Error> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+}
+
+fn local_record(path: &str, value: &git_engine::LocalPullRequest) -> LocalReviewRecord {
+    local_review_quality::record(LocalRepositoryIdentity::new(path), value).into()
 }
 
 fn read_refusal(reason: impl Into<LocalReviewRefusal>) -> Error {
@@ -130,22 +144,24 @@ fn read_refusal(reason: impl Into<LocalReviewRefusal>) -> Error {
 fn open_review(
     store: &store::SqlStore,
     path: &str,
-    id: &git_engine::LocalPullRequestId,
+    id: &shared_types::LocalPullRequestId,
 ) -> Result<LocalReviewDetail, Error> {
-    let record = match git_engine::open_local_pull_request(path, id)? {
-        git_engine::OpenLocalPullRequestOutcome::Found(value) => LocalReviewRecord::from(value),
-        git_engine::OpenLocalPullRequestOutcome::Missing => {
-            return Err(Error::RecordNotFound {
-                table: REVIEW_REF_TABLE,
-                detail: REVIEW_MISSING.to_owned(),
-            });
-        }
-        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
-            return Err(read_refusal(&reason));
-        }
-    };
-    let threads = ReviewThreads::open(store, path, id)?.engine_threads()?;
-    Ok(LocalReviewDetail { record, threads })
+    match local_review_quality::read_snapshot(Path::new(path), store, id)? {
+        LocalReviewSnapshotRead::Found { record, threads } => match threads {
+            LocalReviewThreadListOutcome::Listed { result } => Ok(LocalReviewDetail {
+                record: (*record).into(),
+                threads: result.threads,
+                agent_runs: Vec::new(),
+                unreadable_agent_runs: None,
+            }),
+            LocalReviewThreadListOutcome::Refused { reason } => Err(read_refusal(&reason)),
+        },
+        LocalReviewSnapshotRead::Missing => Err(Error::RecordNotFound {
+            table: REVIEW_REF_TABLE,
+            detail: REVIEW_MISSING.to_owned(),
+        }),
+        LocalReviewSnapshotRead::Unreadable { cause } => Err(read_refusal(cause)),
+    }
 }
 
 fn detail_text(detail: &LocalReviewDetail) -> String {
@@ -159,6 +175,10 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
         format!("head\t{}", views::sanitize(&detail.record.head_oid)),
         format!("revision\t{}", views::sanitize(&detail.record.revision_oid)),
     ];
+    lines.extend(detail.agent_runs.iter().map(|run_id| format!("run\t{run_id}")));
+    if let Some(count) = detail.unreadable_agent_runs {
+        lines.push(format!("unreadable runs skipped\t{count}"));
+    }
     for thread in &detail.threads {
         lines.push(format!("thread\t{}", views::sanitize(&thread.id)));
         for comment in &thread.comments {
@@ -301,13 +321,14 @@ pub async fn run(
             let created = local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
+                    let path = review_path(&canonical)?;
                     match git_engine::create_local_pull_request(
-                        review_path(&canonical)?,
+                        path,
                         &request,
                         git_engine::GitEnvironmentPolicy::HonourCaller,
                     )? {
                         git_engine::CreateLocalPullRequestOutcome::Created(value) => {
-                            Ok(LocalReviewRecord::from(value))
+                            Ok(local_record(path, &value))
                         }
                         git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
                             Err(read_refusal(&reason))
@@ -322,10 +343,10 @@ pub async fn run(
             )
         }
         ReviewCommand::List => {
-            let path = review_path(local.path())?;
+            let path = local.repository_path()?;
             let records = gitvane_core::repository_pull_requests::local_pull_request_records(path)?
-                .into_iter()
-                .map(LocalReviewRecord::from)
+                .iter()
+                .map(|value| local_record(path, value))
                 .collect::<Vec<_>>();
             let text = records
                 .iter()
@@ -337,9 +358,21 @@ pub async fn run(
             Output::new(LIST_COMMAND, &LocalReviewResult::List(records), text)
         }
         ReviewCommand::Show { id } => {
-            let id = git_engine::LocalPullRequestId::parse(&id)?;
+            let id = shared_types::LocalPullRequestId::new(id);
             let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
-            let detail = open_review(&sql, review_path(local.path())?, &id)?;
+            let path = local.repository_path()?;
+            let mut detail = open_review(&sql, path, &id)?;
+            if let Some(found) = runs_behind_pull_request(
+                &sql,
+                path.to_owned(),
+                PullRequestRef::Local(id.as_str().to_owned()),
+                None,
+            )
+            .await?
+            {
+                detail.agent_runs = found.runs.iter().map(|run| run.run_id.to_hex()).collect();
+                detail.unreadable_agent_runs = (found.unreadable > 0).then_some(found.unreadable);
+            }
             let text = detail_text(&detail);
             Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
         }
@@ -408,6 +441,7 @@ pub async fn run(
                     };
                     match result {
                         shared_types::LocalReviewThreadMutationOutcome::Updated { .. } => {
+                            let id = shared_types::LocalPullRequestId::new(id.as_str());
                             open_review(&sql, path, &id)
                         }
                         shared_types::LocalReviewThreadMutationOutcome::Refused { reason } => {

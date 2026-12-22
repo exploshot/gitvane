@@ -41,6 +41,7 @@ pub mod ls_files;
 pub mod ls_tree;
 pub mod merge;
 pub mod multiplan;
+pub mod multiplan_edit;
 pub mod pr;
 pub mod pr_action;
 pub mod pr_create;

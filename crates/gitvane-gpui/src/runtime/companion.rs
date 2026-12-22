@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use gitvane_core::companion::{CompanionHost, PairingStage, revoke_companion};
+use gitvane_core::companion::{CompanionHost, DeviceRoutesSource, PairingStage};
+use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::companion_iroh::CompanionService;
 use providers::team_document_iroh::TeamDocumentEndpoint;
@@ -32,7 +33,16 @@ impl CompanionRuntime {
         let store = session.store();
         let (runs, owner) = (Arc::clone(&repositories.run_services), Arc::clone(&session));
         let runs = Arc::new(move || resolve_run_services(&runs, &owner));
-        let host = CompanionHost::new(session, runs, providers);
+        let routes_source = Arc::clone(&documents);
+        let routes: DeviceRoutesSource = Arc::new(move || {
+            let documents = Arc::clone(&routes_source);
+            Box::pin(async move {
+                let (endpoint, own) = documents.endpoint().await?;
+                let (relay, addresses) = endpoint.companion_routes().await;
+                Ok((own, relay, addresses))
+            })
+        });
+        let host = CompanionHost::new(session, runs, providers, routes);
         Self { store, documents, host: Arc::new(host) }
     }
 
@@ -40,17 +50,14 @@ impl CompanionRuntime {
         self.host.acted()
     }
 
-    async fn accept(&self, endpoint: &TeamDocumentEndpoint) {
-        let service: Arc<dyn CompanionService> = Arc::<CompanionHost>::clone(&self.host);
-        endpoint.accept_companions(service).await;
+    pub(crate) fn keep_phones_registered(&self, account: Arc<GitVaneAccountRelay>) {
+        let host = Arc::clone(&self.host);
+        tokio::spawn(async move { host.keep_phones_registered(account).await });
     }
 
-    async fn rest(&self) {
-        if let Some(endpoint) = self.documents.opened().await
-            && let Err(error) = endpoint.rest_companions().await
-        {
-            tracing::warn!(code = error.code(), "companion listener failed");
-        }
+    fn accept(&self, endpoint: &TeamDocumentEndpoint) {
+        let service: Arc<dyn CompanionService> = Arc::<CompanionHost>::clone(&self.host);
+        endpoint.accept_companions(service);
     }
 
     async fn devices(&self) -> Result<Vec<CompanionDevice>> {
@@ -61,7 +68,7 @@ impl CompanionRuntime {
     pub async fn resume(&self) -> Result<()> {
         if !self.devices().await?.is_empty() {
             let (endpoint, _) = self.documents.endpoint().await?;
-            self.accept(&endpoint).await;
+            self.accept(&endpoint);
         }
         Ok(())
     }
@@ -75,16 +82,12 @@ impl CompanionRuntime {
         let (endpoint, own) = self.documents.endpoint().await?;
         let (relay, addresses) = endpoint.companion_routes().await;
         self.host.open_pairing(&own, relay, addresses)?;
-        self.accept(&endpoint).await;
+        self.accept(&endpoint);
         Ok(())
     }
 
     pub async fn next_pairing(&self, seen: Option<PairingStage>) -> Option<PairingStage> {
-        let next = self.host.next_pairing(seen.as_ref()).await;
-        if next.is_none() {
-            self.rest().await;
-        }
-        next
+        self.host.next_pairing(seen.as_ref()).await
     }
 
     pub async fn settle(&self, device: &str, confirmed: bool) -> Result<()> {
@@ -95,10 +98,7 @@ impl CompanionRuntime {
     }
 
     pub async fn revoke(&self, device: String) -> Result<()> {
-        let store = Arc::clone(&self.store);
-        run_blocking(COMPANION_OPERATION, move || revoke_companion(&store, &device)).await?;
-        self.rest().await;
-        Ok(())
+        self.host.revoke(device).await
     }
 
     pub async fn readout(&self) -> Result<CompanionReadout> {
@@ -111,6 +111,7 @@ impl CompanionRuntime {
             pairing: self.host.pairing(),
             devices: self.devices().await?,
             endpoint: self.documents.opened().await.map(|endpoint| endpoint.status()),
+            registration_failure: self.host.registration_failure(),
         })
     }
 }

@@ -1,26 +1,30 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
 
-use gitvane_core::provider_adapter::Adapter;
-use gitvane_core::provider_service::{Connection, ProviderService};
+mod provider_service_support;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{
     ensure_stored_review_link_available, project_review_file, resolve_review_pull_request_id,
 };
-use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance},
-};
-use providers::github::GithubAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
+    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
 };
 use reqwest::{Request, StatusCode};
+use serde_json::json;
 use shared_errors::Error;
 use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
     WorkspaceReview,
-    provider::{ProviderKind, ProviderRepository},
+    provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository,
+        ProviderTokenKind,
+    },
 };
 use workspace_runtime::repository_scope::RepositoryScope;
 const STORE_DIRECTORY: &str = "app";
@@ -28,9 +32,10 @@ const CACHE_DIRECTORY: &str = "cache";
 const MISSING_CHECKOUT: &str = "/unavailable/review-checkout";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const TIMESTAMP: &str = "2026-12-01T10:00:00Z";
 const HOST: &str = "github.com";
-const API_ORIGIN: &str = "https://api.github.com";
-const WEB_ORIGIN: &str = "https://github.com";
+const API_ORIGIN: &str = "https://api.github.com:443";
+const WEB_ORIGIN: &str = "https://github.com:443";
 const REMOTE_ID: &str = "42";
 const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1001";
@@ -43,17 +48,180 @@ struct MissingRepositoryHttp {
 }
 
 impl HttpTransport for MissingRepositoryHttp {
-    fn send(&self, _request: Request) -> ResponseFuture<'_> {
-        self.requests.fetch_add(1, Ordering::SeqCst);
-        let status = self.status;
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let (status, body) = if request.url().path() == "/user" {
+            (
+                StatusCode::OK,
+                serde_json::to_vec(&serde_json::json!({
+                    "id": REMOTE_ACCOUNT_ID.parse::<u64>().expect("account id"),
+                    "login": "fixture",
+                }))
+                .expect("account response"),
+            )
+        } else {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+            (self.status, b"{}".to_vec())
+        };
         Box::pin(async move {
+            Ok(HttpResponse { status, headers: reqwest::header::HeaderMap::new(), body })
+        })
+    }
+}
+
+async fn connected_service(
+    directory: &std::path::Path,
+    transport: Arc<dyn HttpTransport>,
+) -> (ProviderService, store::StoreHandle) {
+    let sql =
+        Arc::new(store::open_app_sql_store(&directory.join(STORE_DIRECTORY)).expect("sql store"));
+    let service = provider_service_support::restored(
+        sql,
+        &ProviderProfile {
+            account: ProviderAccount {
+                connection_id: CONNECTION_ID.to_owned(),
+                kind: ProviderKind::GitHub,
+                deployment: ProviderDeployment::Cloud,
+                account_id: REMOTE_ACCOUNT_ID.to_owned(),
+                login: "fixture".to_owned(),
+                api_origin: API_ORIGIN.to_owned(),
+                web_origin: WEB_ORIGIN.to_owned(),
+                server_version: None,
+            },
+            token_kind: ProviderTokenKind::PersonalAccess,
+            proxy: None,
+            trusted_root_pem: None,
+            oauth: None,
+        },
+        transport,
+        SpendCaller::ManualRefresh,
+    )
+    .await;
+    let (cache, _) =
+        store::open_cache_store(&directory.join(CACHE_DIRECTORY), &store::CacheInstance::gui())
+            .expect("cache store");
+    (service, cache)
+}
+
+async fn collected(
+    service: &ProviderService,
+    cache: &store::StoreHandle,
+) -> shared_errors::Result<CiInsights> {
+    let repository = ProviderRepository {
+        connection_id: CONNECTION_ID.to_owned(),
+        remote_id: REMOTE_ID.to_owned(),
+        full_path: FULL_PATH.to_owned(),
+        web_url: String::new(),
+        can_write: false,
+    };
+    gitvane_core::ci_insights::collect(service, cache, repository, 7).await
+}
+
+#[derive(Clone, Copy)]
+struct PullRequestStage {
+    head: &'static str,
+    run_readable: bool,
+}
+
+struct CheckedPullRequestHttp {
+    requested: Mutex<Vec<String>>,
+    stage: Mutex<PullRequestStage>,
+}
+
+impl CheckedPullRequestHttp {
+    fn at(stage: PullRequestStage) -> Arc<Self> {
+        Arc::new(Self { requested: Mutex::new(Vec::new()), stage: Mutex::new(stage) })
+    }
+
+    fn reads_of(&self, oid: &str) -> usize {
+        let requested = self.requested.lock().expect("request log");
+        requested.iter().filter(|path| path.contains(oid)).count()
+    }
+}
+
+impl HttpTransport for CheckedPullRequestHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let path = request.url().path().to_owned();
+        self.requested.lock().expect("request log").push(path.clone());
+        let stage = *self.stage.lock().expect("stage");
+        Box::pin(async move {
+            let repository = json!({"id": 42, "full_name": FULL_PATH, "fork": false,
+                "html_url": "https://github.com/fixture/repository"});
+            let branch =
+                |name: &str, oid: &str| json!({"ref": name, "sha": oid, "repo": repository});
+            let head = if path.contains(BASE_OID) { BASE_OID } else { HEAD_OID };
+            let body = if path == "/user" {
+                json!({"id": REMOTE_ACCOUNT_ID.parse::<u64>().expect("account id"),
+                    "login": "fixture"})
+            } else if path.ends_with("/pulls/7") {
+                json!({"id": 900, "number": 7, "title": "title", "body": "", "state": "open",
+                    "user": {"login": "ada"}, "head": branch("topic", stage.head),
+                    "base": branch("main", BASE_OID), "created_at": TIMESTAMP,
+                    "updated_at": TIMESTAMP,
+                    "html_url": "https://github.com/fixture/repository/pull/7"})
+            } else if path.ends_with("/pulls/7/commits") {
+                let pushed = [BASE_OID, HEAD_OID].into_iter();
+                let listed = pushed.take(if stage.head == BASE_OID { 1 } else { 2 });
+                json!(listed.map(|oid| json!({"sha": oid})).collect::<Vec<_>>())
+            } else if path.ends_with("/actions/runs/5") && stage.run_readable {
+                json!({"name": "ci", "run_number": 3, "run_attempt": 1})
+            } else if path.ends_with("/check-runs") {
+                let id = if head == BASE_OID { 1 } else { 2 };
+                json!({"total_count": 1, "check_runs": [{"id": id, "name": "build",
+                    "head_sha": head, "status": "completed", "conclusion": "success",
+                    "started_at": TIMESTAMP, "completed_at": TIMESTAMP,
+                    "app": {"slug": "github-actions"}, "details_url":
+                        format!("https://github.com/{FULL_PATH}/actions/runs/5/job/{id}")}]})
+            } else if path.ends_with("/statuses") {
+                json!([])
+            } else {
+                repository
+            };
             Ok(HttpResponse {
-                status,
+                status: StatusCode::OK,
                 headers: reqwest::header::HeaderMap::new(),
-                body: b"{}".to_vec(),
+                body: serde_json::to_vec(&body).expect("fixture body"),
             })
         })
     }
+}
+
+#[tokio::test]
+async fn ci_insights_read_the_finished_checks_of_an_older_commit_once() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let transport =
+        CheckedPullRequestHttp::at(PullRequestStage { head: HEAD_OID, run_readable: true });
+    let (service, cache) = connected_service(directory.path(), transport.clone()).await;
+
+    let first = collected(&service, &cache).await.expect("first report");
+    assert!(matches!(first, CiInsights::Ready(_)), "{first:?}");
+    let (older, current) = (transport.reads_of(BASE_OID), transport.reads_of(HEAD_OID));
+    assert!(older >= 1 && current >= 1);
+
+    let second = collected(&service, &cache).await.expect("second report");
+    assert_eq!(second, first);
+    assert_eq!(transport.reads_of(BASE_OID), older);
+    assert_eq!(transport.reads_of(HEAD_OID), current * 2);
+}
+
+#[tokio::test]
+async fn ci_insights_reread_an_older_commit_until_one_clean_read_after_the_next_push() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let transport =
+        CheckedPullRequestHttp::at(PullRequestStage { head: BASE_OID, run_readable: false });
+    let (service, cache) = connected_service(directory.path(), transport.clone()).await;
+    let mut reads = Vec::new();
+    for (head, run_readable) in
+        [(BASE_OID, false), (HEAD_OID, false), (HEAD_OID, true), (HEAD_OID, true)]
+    {
+        *transport.stage.lock().expect("stage") = PullRequestStage { head, run_readable };
+        let before = transport.reads_of(BASE_OID);
+        let report = collected(&service, &cache).await.expect("report");
+        let CiInsights::Ready(report) = report else { panic!("{report:?}") };
+        assert_eq!(report.diagnostics.is_empty(), run_readable);
+        reads.push(transport.reads_of(BASE_OID) - before);
+    }
+    assert!(reads[..3].iter().all(|count| *count >= 1), "{reads:?}");
+    assert_eq!(reads[3], 0);
 }
 
 #[tokio::test]
@@ -62,68 +230,9 @@ async fn ci_insights_deleted_provider_repository_is_unavailable() {
     assert!(cases.len() >= 2);
     for (status, missing) in cases {
         let directory = tempfile::tempdir().expect("store directory");
-        let sql = Arc::new(
-            store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
-        );
-        let service =
-            ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)
-                .expect("provider service");
-        let kind = providers::contract::identity::ProviderKind::GitHub;
-        let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
-        let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
-        let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
-        let scope =
-            AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("remote account"));
-        let credential = BoundCredential::new(
-            scope,
-            api,
-            AuthScheme::default_for(kind),
-            ApiToken::new("fixture-token").expect("token"),
-        )
-        .expect("bound credential");
         let transport = Arc::new(MissingRepositoryHttp { status, requests: AtomicUsize::new(0) });
-        let adapter = Adapter::GitHub(Box::new(
-            GithubAdapter::new(
-                ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh)
-                    .expect("client"),
-            )
-            .expect("adapter"),
-        ));
-        let connection = Arc::new(Connection::new(
-            shared_types::provider::ProviderAccount {
-                connection_id: CONNECTION_ID.to_owned(),
-                kind: ProviderKind::GitHub,
-                deployment: shared_types::provider::ProviderDeployment::Cloud,
-                account_id: REMOTE_ACCOUNT_ID.to_owned(),
-                login: "fixture".to_owned(),
-                api_origin: API_ORIGIN.to_owned(),
-                web_origin: WEB_ORIGIN.to_owned(),
-                server_version: None,
-            },
-            adapter,
-            true,
-        ));
-        service
-            .install_test_connection(connection, store::RecordId::generate().expect("account id"))
-            .await;
-        let (cache, _) = store::open_cache_store(
-            &directory.path().join(CACHE_DIRECTORY),
-            &store::CacheInstance::gui(),
-        )
-        .expect("cache store");
-        let report = gitvane_core::ci_insights::collect(
-            &service,
-            &cache,
-            ProviderRepository {
-                connection_id: CONNECTION_ID.to_owned(),
-                remote_id: REMOTE_ID.to_owned(),
-                full_path: FULL_PATH.to_owned(),
-                web_url: String::new(),
-                can_write: false,
-            },
-            7,
-        )
-        .await;
+        let (service, cache) = connected_service(directory.path(), transport.clone()).await;
+        let report = collected(&service, &cache).await;
         assert!(transport.requests.load(Ordering::SeqCst) >= 1);
         if missing {
             assert!(matches!(
@@ -221,7 +330,7 @@ async fn linked_repository_fixture()
         display_name: FULL_PATH.to_owned(),
         full_path: FULL_PATH.to_owned(),
     };
-    store.upsert_provider_repository(repository.clone()).await.expect("repository stored");
+    store.seed_provider_repository(repository.clone()).await.expect("repository stored");
     let checkout = directory.path().join("checkout");
     git2::Repository::init(&checkout).expect("local repository");
     let git_dir = git_engine::repository_identity(checkout.to_str().expect("checkout path"))
@@ -236,7 +345,7 @@ async fn linked_repository_fixture()
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    store.seed_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
     (directory, store, repository_id, git_dir)
 }

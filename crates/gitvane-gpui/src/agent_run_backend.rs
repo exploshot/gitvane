@@ -4,10 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::submit_agent_run;
+use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
 };
-use gitvane_core::run_host;
+use gitvane_core::run_host::{self, RunOwner, RunOwners};
+use gitvane_core::waiting_tool_calls::{
+    HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
+};
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
@@ -15,7 +19,8 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallAnswerer,
+    WaitingToolCall,
 };
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -26,7 +31,7 @@ use shared_types::{
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{
-    AuthorPublishOutcome, author_run_request, review_run_request,
+    AuthorPublishOutcome, RunBrief, author_run_request, review_run_request,
 };
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService};
 use workspace_runtime::agent_environment::{
@@ -42,7 +47,8 @@ use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
-    ExtraBusPages, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, throughput_window_start_ms,
+    ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, run_accounts,
+    throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
 
@@ -137,13 +143,20 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn accounts(&self) -> RuntimeFuture<Vec<RunAccount>> {
+        self.with_blocking(|store, data_dir| {
+            let registry = store.load_configured_account_registry()?;
+            Ok(run_accounts(&registry, antigravity::availability(data_dir)?))
+        })
+    }
+
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
             let repository = path
                 .to_str()
                 .map(str::to_owned)
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            let TaskSubmission { title, instructions, review, base_branch } = submission;
+            let TaskSubmission { title, instructions, review, base_branch, account } = submission;
             let head = match base_branch {
                 Some(name) => engine
                     .session
@@ -158,6 +171,8 @@ impl AgentRunBackend {
                 None => engine.head_oid(path).await?,
             };
             let services = engine.agent_run_services()?;
+            let brief =
+                RunBrief { title: &title, instructions: &instructions, account: account.as_ref() };
             let request = match review {
                 Some(target) => {
                     review_run_request(
@@ -166,12 +181,11 @@ impl AgentRunBackend {
                         &repository,
                         &head,
                         &target,
-                        &title,
-                        &instructions,
+                        brief,
                     )
                     .await?
                 }
-                None => author_run_request(&services, &repository, &head, &title, &instructions)?,
+                None => author_run_request(&services, &repository, &head, brief)?,
             };
             submit_agent_run(&services, request).await
         })
@@ -343,6 +357,38 @@ impl AgentRunBackend {
     ) -> RuntimeFuture<RunToolGrant> {
         self.with_tooling(move |tooling| async move {
             tooling.approve_run_tool_grant(&path, run_id, &tools).await
+        })
+    }
+
+    pub fn waiting_tool_calls(
+        &self,
+        path: PathBuf,
+        owner: Option<Arc<RunOwner>>,
+    ) -> RuntimeFuture<(Arc<RunOwner>, Vec<HostedToolCall>)> {
+        self.with_engine(move |engine| async move {
+            let common = engine.session.granted_common(&path)?;
+            let owner = match owner {
+                Some(owner) => owner,
+                None => RunOwners::default().shared(&common).await,
+            };
+            let mut waiting = calls_waiting_here(&engine.agent_run_services()?)?;
+            waiting.extend(calls_waiting_elsewhere(std::slice::from_ref(&owner)).await);
+            Ok((owner, waiting))
+        })
+    }
+
+    pub fn answer_tool_call(
+        &self,
+        path: PathBuf,
+        owner: Option<Arc<RunOwner>>,
+        call: WaitingToolCall,
+        approve: bool,
+    ) -> RuntimeFuture<()> {
+        let backend = self.clone();
+        run_on(&self.handle, async move {
+            let (_, waiting) = backend.waiting_tool_calls(path, owner).await?;
+            let shown = shown_call(waiting, &call.call_id, &call.argument_sha256)?;
+            shown.answer(approve, ToolCallAnswerer::App).await
         })
     }
 

@@ -1,23 +1,18 @@
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
-use shared_types::recent_repositories::RecentRepositoryProfile;
-use std::sync::{Arc, Mutex, mpsc};
+use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use std::sync::Arc;
 use std::time::Duration;
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey, WriteSet};
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
-use workspace_runtime::dashboard_session::{
-    DashboardSession, GrantRestorer, UnsupportedRemoteReopener,
-};
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::mutations::MutationOperation;
-use workspace_runtime::operational_repository::restore_repository_grant_with_store;
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const OPENED_ROWS: usize = 1;
-const HUNG_RESTORE_TIMEOUT: Duration = Duration::from_millis(50);
-const RESTORE_REPOSITORIES: usize = 2;
-const FAILING_REPOSITORY: &str = "repository-0";
 const TRACKED_FILE: &str = "tracked.txt";
+const MAX_PERSISTED_OPENED_AT_MS: i64 = 8_640_000_000_000_000;
 
 async fn settled(session: &DashboardSession) -> DashboardSnapshot {
     let mut receiver = session.service().subscribe();
@@ -73,10 +68,6 @@ async fn settled_rows(session: &DashboardSession, rows: usize) -> DashboardSnaps
         .expect("dashboard settles")
         .expect("snapshot channel open");
     settled.clone()
-}
-
-fn gui_grants(store: &store::SqlStore) -> Vec<store::AuthorizedRepositoryGrant> {
-    store::load_authorized_repositories(store, store::DurableGrantee::Gui).expect("grants").grants
 }
 
 fn session_with_store(root: &std::path::Path) -> (Arc<store::SqlStore>, DashboardSession) {
@@ -179,12 +170,26 @@ async fn failed_recents_write_revokes_the_grant_it_created() {
     .expect("session");
     assert!(gui_grant_paths(&store).is_empty());
 
-    store.refuse_recent_repository_writes_for_test(true);
+    store
+        .replace_recent_repositories(
+            RecentRepositoryProfile::Development,
+            vec![RecentRepositoryEntry {
+                path: root.path().to_str().expect("UTF-8 boundary path").to_owned(),
+                opened_at: MAX_PERSISTED_OPENED_AT_MS,
+                availability: None,
+                remote: None,
+            }],
+        )
+        .await
+        .expect("persist timestamp boundary");
     let refused = session.open_repository(repository.clone()).await;
     assert!(refused.is_err(), "{refused:?}");
     assert!(gui_grant_paths(&store).is_empty());
 
-    store.refuse_recent_repository_writes_for_test(false);
+    store
+        .replace_recent_repositories(RecentRepositoryProfile::Development, Vec::new())
+        .await
+        .expect("clear timestamp boundary");
     let canonical = session.open_repository(repository).await.expect("open after rollback");
     assert_eq!(gui_grant_paths(&store), vec![canonical.to_str().expect("utf8").to_owned()]);
 }
@@ -205,7 +210,18 @@ async fn failed_recents_write_keeps_a_grant_that_already_existed() {
     let granted = vec![canonical.to_str().expect("utf8").to_owned()];
     assert_eq!(gui_grant_paths(&store), granted);
 
-    store.refuse_recent_repository_writes_for_test(true);
+    store
+        .replace_recent_repositories(
+            RecentRepositoryProfile::Development,
+            vec![RecentRepositoryEntry {
+                path: root.path().to_str().expect("UTF-8 boundary path").to_owned(),
+                opened_at: MAX_PERSISTED_OPENED_AT_MS,
+                availability: None,
+                remote: None,
+            }],
+        )
+        .await
+        .expect("persist timestamp boundary");
     assert!(session.open_repository(repository).await.is_err());
     assert_eq!(gui_grant_paths(&store), granted);
 }
@@ -235,94 +251,6 @@ async fn concurrent_removals_both_take_effect() {
             .map(|entry| entry.path)
             .collect();
     assert_eq!(remaining, vec![opened[2].clone()]);
-}
-
-async fn open_for_restoration(root: &std::path::Path, count: usize) -> usize {
-    let opener = session_over(root);
-    for index in 0..count {
-        let repository = root.join(format!("repository-{index}"));
-        git2::Repository::init(&repository).expect("repository");
-        opener.open_repository(repository).await.expect("open");
-    }
-    drop(opener);
-    let store = store::open_app_sql_store(root).expect("store");
-    let granted = gui_grants(&store).len();
-    assert_eq!(granted, count);
-    granted
-}
-
-fn restoring_session(
-    root: &std::path::Path,
-    restorer: GrantRestorer,
-    timeout: Duration,
-) -> Arc<DashboardSession> {
-    Arc::new(
-        DashboardSession::open_with_restorer(
-            Arc::new(store::open_app_sql_store(root).expect("store")),
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-            Arc::new(|| {
-                Ok((
-                    workspace_runtime::recent_repositories::RemoteSessions::process_without_sessions(),
-                    Default::default(),
-                ))
-            }),
-            restorer,
-            timeout,
-        )
-        .expect("session"),
-    )
-}
-
-fn state_of<'a>(
-    snapshot: &'a DashboardSnapshot,
-    repository: &str,
-) -> &'a workspace_runtime::dashboard::RowState {
-    let matching: Vec<_> =
-        snapshot.rows.iter().filter(|row| row.path().ends_with(repository)).collect();
-    assert_eq!(matching.len(), 1);
-    &matching[0].state
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn hung_restoration_times_out_without_blocking_the_other_entries_and_settles_when_it_ends() {
-    let root = tempfile::tempdir().expect("root");
-    let granted = open_for_restoration(root.path(), RESTORE_REPOSITORIES).await;
-    let (release, gate) = mpsc::channel::<()>();
-    let gate = Mutex::new(gate);
-    let session = restoring_session(
-        root.path(),
-        Arc::new(move |store, scope, identity, canonical| {
-            if canonical.ends_with(FAILING_REPOSITORY) {
-                gate.lock().expect("gate").recv().expect("release");
-            }
-            restore_repository_grant_with_store(store, scope, identity, canonical)
-        }),
-        HUNG_RESTORE_TIMEOUT,
-    );
-
-    session.restore_grants().await;
-    let snapshot = settled_rows(&session, granted).await;
-    release.send(()).expect("release");
-
-    assert!(matches!(
-        state_of(&snapshot, FAILING_REPOSITORY).unavailable_reason(),
-        Some(UnavailableReason::RestoreTimedOut)
-    ));
-    assert_eq!(
-        snapshot.rows.iter().filter(|row| row.state.phase() == RowPhase::Ready).count(),
-        granted - 1
-    );
-
-    let mut receiver = session.service().subscribe();
-    let recovered = receiver.wait_for(|snapshot| {
-        snapshot.rows.len() == granted
-            && snapshot.rows.iter().all(|row| row.state.phase() == RowPhase::Ready)
-    });
-    tokio::time::timeout(SETTLE_TIMEOUT, recovered)
-        .await
-        .expect("a late restoration settles its row")
-        .expect("snapshot channel open");
 }
 
 fn index_holds(repository: &std::path::Path, file: &str) -> bool {

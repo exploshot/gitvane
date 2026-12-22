@@ -138,25 +138,6 @@ pub fn merge_local_pull_request(
     )
 }
 
-pub fn merge_local_pull_request_on_target(
-    repo_path: &str,
-    request: &MergeLocalPullRequestRequest,
-    expected_target_oid: &str,
-    gate: &LocalMergeGate,
-    environment: GitEnvironmentPolicy,
-    policy: crate::StructuralPolicy,
-) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_on_target_with_rendezvous(
-        repo_path,
-        request,
-        expected_target_oid,
-        gate,
-        environment,
-        || Ok(0),
-        policy,
-    )
-}
-
 pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
     repo_path: &str,
     request: &MergeLocalPullRequestRequest,

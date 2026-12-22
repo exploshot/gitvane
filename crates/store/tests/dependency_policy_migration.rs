@@ -1,10 +1,9 @@
+use crate::engine_format;
 use redb::{Database, TableDefinition};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{DependencyCooldown, DependencyPolicyState, Ecosystem, PolicyKind, PolicyScope};
-use store::engine::{
-    DEFAULT_COMMIT_LIMITS, DEPENDENCY_POLICIES, Engine, MigrationBackup, RecordKey,
-};
+use store::engine::{DEFAULT_COMMIT_LIMITS, DEPENDENCY_POLICIES, Engine, RecordKey};
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const PREVIOUS_ENGINE_FORMAT: u32 = 3;
@@ -66,16 +65,7 @@ fn legacy(
 fn migrate(policies: Vec<LegacyPolicy>) -> Result<DependencyPolicyState, Error> {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("engine.redb");
-    Engine::open_at(
-        &path,
-        DEFAULT_COMMIT_LIMITS,
-        PREVIOUS_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Skip,
-    )
-    .expect("create previous engine")
-    .close()
-    .expect("close");
+    engine_format::set_format(&path, PREVIOUS_ENGINE_FORMAT);
     let payload =
         postcard::to_allocvec(&LegacyState { policies, cooldown: DependencyCooldown::default() })
             .expect("encode legacy");

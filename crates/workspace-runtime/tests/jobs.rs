@@ -54,7 +54,8 @@ async fn job_registry_restricts_progress_and_cancellation_to_the_owning_reposito
 
 #[tokio::test]
 async fn cancellation_before_registration_never_executes_or_takes_a_permit() {
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 1, ..SchedulerLimits::default() }).unwrap();
     let id = job("cancel-before-register");
     let progress = scheduler
         .cancel(&JobCancelRequest {
@@ -76,8 +77,11 @@ async fn cancellation_before_registration_never_executes_or_takes_a_permit() {
         .await;
     assert!(matches!(result, Err(Error::JobCancelled { .. })));
     assert!(!executed.load(Ordering::Acquire));
-    assert_eq!(scheduler.admitted_count(), 0);
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
+    scheduler
+        .run(GitOperationKind::Read, None, Some(job("permit-reuse")), |_| Ok(()))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -201,11 +205,9 @@ async fn background_admission_reserves_capacity_for_interactive_work() {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(scheduler.admitted_count(), 1);
     release_first.send(()).unwrap();
     first.await.unwrap().unwrap();
     tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap().unwrap();
-    assert_eq!(scheduler.admitted_count(), 0);
 }
 
 type HeldRead = (
@@ -704,11 +706,13 @@ async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on
         })
         .unwrap();
     assert!(matches!(progress.phase, JobPhase::Cancelled { .. }));
-    assert_eq!(scheduler.admitted_count(), 1);
     release.send(()).unwrap();
     assert!(matches!(pending.await.unwrap(), Err(Error::JobCancelled { .. })));
-    assert_eq!(scheduler.admitted_count(), 0);
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
+    scheduler
+        .run(GitOperationKind::Read, None, Some(job("permit-reuse")), |_| Ok(()))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

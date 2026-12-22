@@ -142,24 +142,7 @@ pub enum ProviderReviewCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ReviewSectionArg {
-    Files,
-    Comments,
-    Checks,
-    Statuses,
-}
-
-impl From<ReviewSectionArg> for ProviderReviewSection {
-    fn from(value: ReviewSectionArg) -> Self {
-        match value {
-            ReviewSectionArg::Files => Self::Files,
-            ReviewSectionArg::Comments => Self::Comments,
-            ReviewSectionArg::Checks => Self::Checks,
-            ReviewSectionArg::Statuses => Self::Statuses,
-        }
-    }
-}
+crate::value_enum! { pub enum ReviewSectionArg => ProviderReviewSection { Files, Comments, Checks, Statuses, } }
 
 impl ProviderReviewCommand {
     pub fn detached(&self) -> bool {

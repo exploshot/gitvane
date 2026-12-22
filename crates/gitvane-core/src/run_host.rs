@@ -3,6 +3,7 @@ use crate::conflict_host::HostLock;
 use crate::live_jobs::connection_failure;
 use crate::remote_connections::packaged_daemon_artifact_base;
 use crate::remote_routing::{mismatch, settle_response};
+use crate::waiting_tool_calls::HostedToolCall;
 use providers_remote::{
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, RemoteClient, TransportLimits,
     verify_daemon_artifact_bundle,
@@ -38,7 +39,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::daemon_runtime::{
     CONFIG_NAME, CONFIG_VERSION, DISCOVERY_TIMEOUT, FINISH_SIGNAL, FINISH_SIGNAL_PROTOCOL,
     RUN_HOST_LOCK_EXTENSION, RUNTIME_DIRECTORY_ENV, RuntimeBase, RuntimeFault,
-    SERVE_LOCAL_ARGUMENT, SOCKET_NAME, SocketProbe, TOKEN_BYTES, TOKEN_NAME,
+    SERVE_LOCAL_ARGUMENT, SOCKET_NAME, SocketProbe, TOKEN_BYTES, TOKEN_NAME, held_by_local_daemon,
     private_runtime_directory, probe_socket, run_host_companion, run_host_directory, runtime_base,
     runtime_candidates,
 };
@@ -321,8 +322,8 @@ fn private_run_host_directory(common: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(runtime))
 }
 
-pub async fn connect_settled(common: &Path) -> Result<Option<RunHost>> {
-    if let Some(host) = connect_or_retire(common).await? {
+pub async fn connect_settled(common: &Path, wait: bool) -> Result<Option<RunHost>> {
+    if let Some(host) = connect_retired(common, wait).await? {
         return Ok(Some(host));
     }
     let Some(runtime) = private_run_host_directory(common)? else { return Ok(None) };
@@ -330,10 +331,21 @@ pub async fn connect_settled(common: &Path) -> Result<Option<RunHost>> {
     live_or_vacant(common, &runtime, Instant::now() + START_TIMEOUT).await
 }
 
+async fn connect_retiring(common: &Path) -> Result<Option<RunHost>> {
+    let contacted = connect(common).await;
+    if let Err(Error::AgentRunHostOutdated { server_version, .. }) = &contacted
+        && *server_version >= FINISH_SIGNAL_PROTOCOL
+        && let Err(error) = signal_host(&run_host_directory(common), FINISH_SIGNAL).await
+    {
+        tracing::warn!(code = error.code(), "an outdated run host could not be told to finish");
+    }
+    contacted
+}
+
 pub async fn find(common: &Path) -> Result<Option<RunHost>> {
     match configured_host(common).await? {
         Some(host) => Ok(Some(host)),
-        None => connect(common).await,
+        None => connect_retiring(common).await,
     }
 }
 
@@ -352,7 +364,7 @@ pub async fn owner_elsewhere(
             Err(code),
         ) if code == occupied => connect(common).await,
         (AgentRunOperation::Log { .. }, Ok(AgentRunResult::Log(None))) => {
-            match connect(common).await {
+            match connect_retiring(common).await {
                 Err(Error::AgentRunHostOutdated { .. }) => Ok(None),
                 contacted => contacted,
             }
@@ -387,7 +399,7 @@ impl OwnerLink {
         if self.host.is_none() {
             let found = match self.kind {
                 OwnerKind::Configured => configured_host(common).await?,
-                OwnerKind::Separate => connect(common).await?,
+                OwnerKind::Separate => connect_retiring(common).await?,
             };
             self.host = found.map(Arc::new);
             self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
@@ -426,23 +438,47 @@ impl OwnerLink {
         }
     }
 
+    async fn ask(
+        &mut self,
+        common: &Path,
+        operation: AgentRunOperation,
+    ) -> Result<Option<(Arc<RunHost>, AgentRunResult)>> {
+        if Instant::now() >= self.search_at {
+            self.search(common).await?;
+        }
+        let Some(host) = self.host.clone() else { return Ok(None) };
+        let answered = tokio::time::timeout(OWNER_LOG_TIMEOUT, host.agent_run(operation))
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)??;
+        Ok(Some((host, answered)))
+    }
+
+    fn search_later(&mut self) {
+        self.host = None;
+        self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+    }
+
     async fn log(
         &mut self,
         common: &Path,
         run_id: AgentRunId,
         after: Option<AgentRunLogCursor>,
     ) -> Result<Option<AgentRunLog>> {
-        if Instant::now() >= self.search_at {
-            self.search(common).await?;
+        match self.ask(common, AgentRunOperation::Log { run_id, after }).await? {
+            Some((_, AgentRunResult::Log(log))) => Ok(log),
+            Some(_) => Err(mismatch()),
+            None => Ok(None),
         }
-        let Some(host) = &self.host else { return Ok(None) };
-        let asked = host.agent_run(AgentRunOperation::Log { run_id, after });
-        match tokio::time::timeout(OWNER_LOG_TIMEOUT, asked)
-            .await
-            .map_err(|_| Error::RemoteSessionUnavailable)??
-        {
-            AgentRunResult::Log(log) => Ok(log),
-            _ => Err(mismatch()),
+    }
+
+    async fn waiting_tool_calls(&mut self, common: &Path) -> Result<Vec<HostedToolCall>> {
+        match self.ask(common, AgentRunOperation::WaitingToolCalls).await? {
+            Some((host, AgentRunResult::WaitingToolCalls(calls))) => Ok(calls
+                .into_iter()
+                .map(|call| HostedToolCall::elsewhere(call, Arc::clone(&host)))
+                .collect()),
+            Some(_) => Err(mismatch()),
+            None => Ok(Vec::new()),
         }
     }
 }
@@ -480,12 +516,32 @@ impl RunOwner {
                 Ok(log) => return log,
                 Err(error) => {
                     tracing::warn!(code = error.code(), "live output of a run host is unavailable");
-                    link.host = None;
-                    link.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+                    link.search_later();
                 }
             }
         }
         None
+    }
+
+    pub async fn waiting_tool_calls(&self) -> Result<Vec<HostedToolCall>> {
+        let mut links = tokio::time::timeout(OWNER_TURN_TIMEOUT, self.links.lock())
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)?;
+        let mut waiting = Vec::new();
+        let mut held_back = None;
+        for link in links.iter_mut() {
+            match link.waiting_tool_calls(&self.common).await {
+                Ok(calls) => waiting.extend(calls),
+                Err(error) => {
+                    link.search_later();
+                    held_back.get_or_insert(error);
+                }
+            }
+        }
+        match held_back {
+            Some(error) if waiting.is_empty() => Err(error),
+            _ => Ok(waiting),
+        }
     }
 }
 
@@ -594,6 +650,9 @@ async fn configured_host(common: &Path) -> Result<Option<RunHost>> {
                         .is_ok_and(|metadata| metadata.common() == common)
                 });
                 if let Some(repository) = served {
+                    if !held_by_local_daemon(&runtime).map_err(RuntimeFault::into_error)? {
+                        continue;
+                    }
                     let grant = repository.grant_id.clone();
                     let repository_path = repository.repository_path.clone();
                     return Ok(Some(RunHost { client, grant, repository_path }));
@@ -689,13 +748,12 @@ async fn wait_until_gone(runtime: &Path, limit: Duration) -> Result<bool> {
     }
 }
 
-async fn connect_or_retire(common: &Path) -> Result<Option<RunHost>> {
-    match connect(common).await {
+async fn connect_retired(common: &Path, wait: bool) -> Result<Option<RunHost>> {
+    match connect_retiring(common).await {
         Err(Error::AgentRunHostOutdated { server_version, .. })
-            if server_version >= FINISH_SIGNAL_PROTOCOL =>
+            if wait && server_version >= FINISH_SIGNAL_PROTOCOL =>
         {
             let runtime = run_host_directory(common);
-            signal_host(&runtime, FINISH_SIGNAL).await?;
             wait_until_gone(&runtime, FINISH_GRACE).await?;
             connect(common).await
         }
@@ -723,9 +781,17 @@ pub async fn ensure_after_outdated(
 }
 
 pub async fn ensure(common: &Path) -> Result<Option<RunHost>> {
+    ensure_with_retirement(common, true).await
+}
+
+pub async fn recover(common: &Path) -> Result<Option<RunHost>> {
+    ensure_with_retirement(common, false).await
+}
+
+async fn ensure_with_retirement(common: &Path, wait: bool) -> Result<Option<RunHost>> {
     let found = match configured_host(common).await? {
         Some(host) => Some(host),
-        None => connect_or_retire(common).await?,
+        None => connect_retired(common, wait).await?,
     };
     let deadline = Instant::now() + START_TIMEOUT;
     if let Some(host) = found {

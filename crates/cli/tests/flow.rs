@@ -438,7 +438,7 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
         )
         .expect("execution fixture");
         execution.state = state;
-        sql.create_flow_execution(execution).await.expect("save execution");
+        sql.admit_flow_execution(execution, false, |_| Ok(())).await.expect("save execution");
     }
     let saved = sql
         .list_flow_executions(workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned())

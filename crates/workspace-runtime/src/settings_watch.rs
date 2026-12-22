@@ -28,7 +28,6 @@ pub struct Sourced<T> {
 pub struct EffectiveSettings {
     pub app: AppSettings,
     pub structural_merge: Sourced<bool>,
-    pub os_sandbox_agents: Sourced<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,10 +64,6 @@ pub fn effective(store: &SqlStore, common: Option<&Path>) -> Result<EffectiveSet
     Ok(EffectiveSettings {
         app,
         structural_merge: sourced(repository.structural_merge_enabled, defaults.structural_merge()),
-        os_sandbox_agents: sourced(
-            repository.os_sandbox_agents_enabled,
-            defaults.os_sandbox_agents(),
-        ),
     })
 }
 

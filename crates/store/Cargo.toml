@@ -11,8 +11,6 @@ path = "src/lib.rs"
 
 [features]
 default = []
-test-support = []
-test-fixtures = []
 multiwriter-soak = []
 
 [dependencies]
@@ -30,6 +28,8 @@ notify = { workspace = true }
 url = { workspace = true }
 getrandom = { workspace = true, features = ["std"] }
 libc = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "net"] }
 toml = { workspace = true }
@@ -39,7 +39,6 @@ toml_edit = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
-store = { path = ".", features = ["test-fixtures", "test-support"] }
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

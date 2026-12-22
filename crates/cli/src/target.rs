@@ -1,33 +1,42 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
-use crate::reply::{Failure, expect_read, expect_variant, result_mismatch};
+use crate::reply::{Failure, expect_read, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
+use gitvane_core::remote_consent::{ConsentEnvironment, DeploymentConsentService};
 use gitvane_core::remote_routing::settle_read;
 use gitvane_core::run_host::{self, RunHost, client_hello, read_token};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
-use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_errors::{Error, RemoteConnectError, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
-use shared_types::parse_repository_endpoint;
+use shared_types::endpoint::REMOTE_SCHEME;
 use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
+use shared_types::remote_connect::SSH_CONFIG_PORT;
+use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RequestId, RpcOperation, RpcRequest,
     RpcResponse,
 };
+use shared_types::remote_workers::WorkerControlOperation;
+use shared_types::repository_insights::{OwnershipGaps, RepositoryActivity};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
 };
+use shared_types::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
+use std::collections::HashMap;
 use std::io::{ErrorKind, IsTerminal};
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UnixStream;
+use tokio::sync::watch;
 use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
@@ -38,6 +47,7 @@ use workspace_runtime::{
         SOCKET_CONNECT_OPERATION, SOCKET_NAME, SocketProbe, TOKEN_NAME, explicit_runtime,
         probe_socket, run_host_directory, runtime_base, runtime_candidates, socket_absent,
     },
+    file_hotspots::FileHotspots,
     flow_remote::{FlowOperation, FlowResult},
     graph_cache::GraphCacheService,
     history_index::HistoryIndexService,
@@ -46,6 +56,7 @@ use workspace_runtime::{
         named_job_for_request, named_job_for_scope,
     },
     lease_gate::LeaseMutationAdmission,
+    live_control::LiveOperation,
     local_check_remote::{LocalCheckOperation, LocalCheckResult},
     mutations::{
         MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
@@ -69,8 +80,13 @@ const LEASE_CAPACITY: usize = 1;
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
+const FORWARDED_START_REFUSED: &str = "gv starts an agent over a forwarded --remote socket only with a consent for that computer: grant it with `gv remote-host consent grant` and pass --ssh-host [USER@]HOST[:PORT]";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
+const SSH_HOST_REQUIRED: &str = "issue tracker commands on a remote repository require --ssh-host";
+const SSH_USER_SEPARATOR: char = '@';
+const SSH_HOST_INVALID: &str = "--ssh-host takes a host with an optional user and port";
+const HOST_ONLY_PATH: &str = "/";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
 const REMOTE_INVALIDATION_STATE: &str = "remote invalidation state is unavailable";
@@ -93,7 +109,7 @@ const LOCAL_REMOTE: &str = ".";
 const DEFAULT_FETCH_REMOTE: &str = "origin";
 const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+pub(crate) const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
 const PATH_ARGUMENT_HOLDS_SEVERAL: &str =
     "path argument contains whitespace and cannot be read; pass each path as its own argument";
@@ -107,7 +123,7 @@ const HISTORY_FILTER_UNSUPPORTED: &str =
     "remote history snapshot reads do not support --solo-ref or --hidden-ref";
 const HISTORY_SERVICE_MISSING: &str = "local history index service is unavailable";
 const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
-const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
+const HISTORY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 const DIFF_PROGRESS_POLL: Duration = Duration::from_millis(25);
 const DIFF_QUERY_OPERATION: &str = "get_diff";
 const DIFF_PROGRESS_LABEL: &str = "Diff progress";
@@ -163,6 +179,12 @@ pub struct Remote {
     recovery_failed: AtomicBool,
     grant: RemoteGrantId,
     repository_path: String,
+    origin: Origin,
+}
+
+enum Origin {
+    ThisComputer,
+    Forwarded { ssh_host: Option<String> },
 }
 
 pub struct TransportResponse {
@@ -267,9 +289,9 @@ impl Target {
             (Some(_), Some(_), Some(_)) => {
                 Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into())
             }
-            (Some(runtime), Some(label), None) => {
-                Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
-            }
+            (Some(runtime), Some(label), None) => Ok(Self::Remote(Box::new(
+                Box::pin(Remote::open(runtime, label, global.ssh_host.as_deref())).await?,
+            ))),
             (_, _, lease) => {
                 let (repository, invocation_directory, display_directory) =
                     repository_directory(global)?;
@@ -298,6 +320,18 @@ impl Target {
         match self {
             Self::Local(local) => local.repository_path(),
             Self::Remote(remote) => Ok(&remote.repository_path),
+        }
+    }
+
+    pub fn tracker_repository(&self, ssh_host: Option<&str>) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => Ok(local.repository_path()?.to_owned()),
+            Self::Remote(remote) => {
+                let ssh_host = ssh_host
+                    .ok_or_else(|| Error::Validation { reason: SSH_HOST_REQUIRED.to_owned() })?;
+                let (_, host) = split_ssh_user(ssh_host);
+                Ok(remote_tracker_repository(host, &remote.repository_path)?)
+            }
         }
     }
 
@@ -656,18 +690,82 @@ impl Target {
         operation: ReadOperation,
         seed_filter: Option<shared_types::GraphSeedFilter>,
     ) -> Result<ReadResult, Failure> {
-        match self {
-            Self::Local(local) => local.indexed_read(operation, seed_filter).await,
-            Self::Remote(_) => {
-                if seed_filter.is_some() {
-                    return Err(Error::Validation {
-                        reason: HISTORY_FILTER_UNSUPPORTED.to_owned(),
-                    }
-                    .into());
+        operation.validate_indexed_history()?;
+        if matches!(
+            &operation,
+            ReadOperation::CurrentFileHotspots { .. }
+                | ReadOperation::CurrentOwnershipGaps { .. }
+                | ReadOperation::RepositoryActivity { .. }
+        ) {
+            let mut changes = self.index_changes()?;
+            loop {
+                let result = self.read(operation.clone()).await?;
+                if !awaits_history(&result) {
+                    return Ok(result);
                 }
-                self.read(operation).await
+                changes.changed_within(HISTORY_RETRY_INTERVAL).await?;
             }
         }
+        let local = match self {
+            Self::Local(local) => local,
+            Self::Remote(_) if seed_filter.is_some() => {
+                return Err(
+                    Error::Validation { reason: HISTORY_FILTER_UNSUPPORTED.to_owned() }.into()
+                );
+            }
+            Self::Remote(_) => return self.read(operation).await,
+        };
+        let snapshot = match &operation {
+            ReadOperation::CommitIndexProgress { snapshot } => {
+                return local.host_index_progress(snapshot, seed_filter.as_ref()).await;
+            }
+            ReadOperation::CommitIndexStatus { .. } => {
+                expect_read!(self.read(operation).await?, CommitIndexStatus(started), READ_COMMAND);
+                return Ok(ReadResult::CommitIndexStatus(
+                    self.wait_history(&started.snapshot).await?,
+                ));
+            }
+            ReadOperation::CommitRange { snapshot, .. }
+            | ReadOperation::CommitPosition { snapshot, .. }
+            | ReadOperation::FileHotspots { snapshot, .. }
+            | ReadOperation::GraphDateMap { snapshot }
+            | ReadOperation::GraphDateSelection { snapshot, .. }
+            | ReadOperation::GraphHeatRange { snapshot, .. } => snapshot,
+            _ => return Err(result_mismatch(READ_COMMAND)),
+        };
+        let started = self
+            .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
+            .await?;
+        expect_read!(started, CommitIndexStatus(started), READ_COMMAND);
+        if started.snapshot != *snapshot {
+            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
+        }
+        self.wait_history(snapshot).await?;
+        self.read(operation).await
+    }
+
+    pub async fn wait_history(
+        &self,
+        snapshot: &str,
+    ) -> Result<shared_types::HistoryIndexStatus, Failure> {
+        let mut changes = self.index_changes()?;
+        loop {
+            let result = self
+                .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
+                .await?;
+            expect_read!(result, CommitIndexProgress(progress), READ_COMMAND);
+            if progress.is_complete {
+                return Ok(progress);
+            }
+            changes.changed_within(HISTORY_RETRY_INTERVAL).await?;
+        }
+    }
+
+    pub fn index_changes(&self) -> Result<IndexChanges<'_>, Error> {
+        Ok(match self {
+            Self::Local(local) => IndexChanges::Local(local.history_index()?.subscribe_progress()),
+            Self::Remote(remote) => IndexChanges::Remote { remote, seen: None },
+        })
     }
 
     pub async fn agent_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
@@ -913,12 +1011,7 @@ impl Target {
     pub async fn close(self) -> Result<(), shared_errors::Error> {
         match self {
             Self::Local(local) => {
-                let history = local
-                    .services
-                    .history_index
-                    .as_ref()
-                    .ok_or_else(|| Error::Ipc { detail: HISTORY_SERVICE_MISSING.to_owned() })?;
-                let history = Arc::clone(history);
+                let history = Arc::clone(local.history_index()?);
                 tokio::task::spawn_blocking(move || history.shutdown()).await.map_err(|error| {
                     Error::Repo {
                         operation: HISTORY_SHUTDOWN_OPERATION,
@@ -930,6 +1023,49 @@ impl Target {
             Self::Remote(remote) => remote.close().await,
         }
     }
+}
+
+pub enum IndexChanges<'a> {
+    Local(watch::Receiver<HashMap<String, u64>>),
+    Remote { remote: &'a Remote, seen: Option<u64> },
+}
+
+impl IndexChanges<'_> {
+    pub async fn changed(&mut self) -> Result<(), Failure> {
+        match self {
+            Self::Local(changes) => {
+                changes.changed().await.map_err(|_| Error::HistoryIndexServiceStopped.into())
+            }
+            Self::Remote { remote, seen } => {
+                let operation = RepositoryOperation::IndexProgress { seen: *seen };
+                let RepositoryResult::IndexProgress { generation } =
+                    remote.request(operation).await?
+                else {
+                    return Err(result_mismatch(READ_COMMAND));
+                };
+                *seen = generation;
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn changed_within(&mut self, budget: Duration) -> Result<(), Failure> {
+        match tokio::time::timeout(budget, self.changed()).await {
+            Ok(outcome) => outcome,
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+fn awaits_history(result: &ReadResult) -> bool {
+    matches!(
+        result,
+        ReadResult::FileHotspots(FileHotspots::IndexBuilding | FileHotspots::SnapshotReplaced)
+            | ReadResult::OwnershipGaps(
+                OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced
+            )
+            | ReadResult::RepositoryActivity(RepositoryActivity::Building)
+    )
 }
 
 pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnavailable> {
@@ -1005,6 +1141,19 @@ fn normalized_remote_pathspec(value: &str) -> String {
     match value.strip_prefix(CURRENT_DIRECTORY_PREFIX) {
         Some(rest) if !rest.is_empty() => rest.to_owned(),
         _ => value.to_owned(),
+    }
+}
+
+pub fn remote_tracker_repository(ssh_host: &str, path: &str) -> shared_errors::Result<String> {
+    match parse_repository_endpoint(&format!("{REMOTE_SCHEME}://{ssh_host}{HOST_ONLY_PATH}"))? {
+        RepositoryEndpoint::Remote { host, port, path: rest } if rest == HOST_ONLY_PATH => {
+            repository_endpoint_uri(&RepositoryEndpoint::Remote {
+                host,
+                port,
+                path: path.to_owned(),
+            })
+        }
+        _ => Err(Error::Validation { reason: SSH_HOST_INVALID.to_owned() }),
     }
 }
 
@@ -1360,104 +1509,43 @@ impl Local {
         }
     }
 
-    async fn indexed_read(
-        &self,
-        operation: ReadOperation,
-        seed_filter: Option<shared_types::GraphSeedFilter>,
-    ) -> Result<ReadResult, Failure> {
-        operation.validate_indexed_history()?;
-        if let ReadOperation::CommitIndexProgress { snapshot } = &operation {
-            let repository = self
-                .path
-                .to_str()
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: self.path.clone() })?;
-            let admission = self.admission()?;
-            let captured = git_engine::capture_commit_history_snapshot(
-                repository,
-                seed_filter.as_ref(),
-                || self.scope.validate_repository_admission(&admission),
-            )?;
-            if captured.identity() != snapshot {
-                return Err(
-                    Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into()
-                );
-            }
-            let data_dir = data_dir::app_data_dir()?;
-            let host = HostClient::discover(data_dir)
-                .await
-                .map_err(|_| history_progress_unavailable())?
-                .ok_or_else(history_progress_unavailable)?;
-            let result = host.read(self.path.clone(), operation.clone()).await.map_err(
-                |error| match error {
-                    HostDispatchError::Unavailable(_) => history_progress_unavailable(),
-                    HostDispatchError::Failure(failure) => host_failure(failure),
-                },
-            )?;
-            result.validate_indexed_history(&operation)?;
-            return Ok(result);
-        }
-        if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {
-            expect_read!(self.read(operation).await?, CommitIndexStatus(started), READ_COMMAND);
-            let completed = self.wait_history(&started.snapshot).await?;
-            return Ok(ReadResult::CommitIndexStatus(completed));
-        }
-        if matches!(
-            &operation,
-            ReadOperation::CurrentFileHotspots { .. } | ReadOperation::CurrentOwnershipGaps { .. }
-        ) {
-            loop {
-                let result = self.read(operation.clone()).await?;
-                if matches!(
-                    &result,
-                    ReadResult::FileHotspots(
-                        workspace_runtime::file_hotspots::FileHotspots::IndexBuilding
-                            | workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced
-                    ) | ReadResult::OwnershipGaps(
-                        shared_types::repository_insights::OwnershipGaps::IndexBuilding
-                            | shared_types::repository_insights::OwnershipGaps::SnapshotReplaced
-                    )
-                ) {
-                    tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
-                    continue;
-                }
-                return Ok(result);
-            }
-        }
-        expect_variant!(
-            &operation,
-            (ReadOperation::CommitRange { snapshot, .. }
-                | ReadOperation::CommitPosition { snapshot, .. }
-                | ReadOperation::FileHotspots { snapshot, .. }
-                | ReadOperation::GraphDateMap { snapshot }
-                | ReadOperation::GraphDateSelection { snapshot, .. }
-                | ReadOperation::GraphHeatRange { snapshot, .. }),
-            READ_COMMAND
-        );
-        let started = self
-            .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
-            .await?;
-        expect_read!(started, CommitIndexStatus(started), READ_COMMAND);
-        if started.snapshot != *snapshot {
-            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
-        }
-        self.wait_history(snapshot).await?;
-        self.read(operation).await
+    fn history_index(&self) -> Result<&Arc<HistoryIndexService>, Error> {
+        self.services
+            .history_index
+            .as_ref()
+            .ok_or_else(|| Error::Ipc { detail: HISTORY_SERVICE_MISSING.to_owned() })
     }
 
-    async fn wait_history(
+    async fn host_index_progress(
         &self,
         snapshot: &str,
-    ) -> Result<shared_types::HistoryIndexStatus, Failure> {
-        loop {
-            let result = self
-                .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
-                .await?;
-            expect_read!(result, CommitIndexProgress(progress), READ_COMMAND);
-            if progress.is_complete {
-                return Ok(progress);
-            }
-            tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
+        seed_filter: Option<&shared_types::GraphSeedFilter>,
+    ) -> Result<ReadResult, Failure> {
+        let repository = self
+            .path
+            .to_str()
+            .ok_or_else(|| Error::RepositoryPathUnavailable { path: self.path.clone() })?;
+        let admission = self.admission()?;
+        let captured =
+            git_engine::capture_commit_history_snapshot(repository, seed_filter, || {
+                self.scope.validate_repository_admission(&admission)
+            })?;
+        if captured.identity() != snapshot {
+            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
         }
+        let data_dir = data_dir::app_data_dir()?;
+        let host = HostClient::discover(data_dir)
+            .await
+            .map_err(|_| history_progress_unavailable())?
+            .ok_or_else(history_progress_unavailable)?;
+        let operation = ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() };
+        let result =
+            host.read(self.path.clone(), operation.clone()).await.map_err(|error| match error {
+                HostDispatchError::Unavailable(_) => history_progress_unavailable(),
+                HostDispatchError::Failure(failure) => host_failure(failure),
+            })?;
+        result.validate_indexed_history(&operation)?;
+        Ok(result)
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
@@ -1789,28 +1877,32 @@ impl Remote {
         }
     }
 
-    pub async fn discover_for_repository(repository: &Path) -> Result<Option<Self>, Failure> {
-        Self::discover_for_repository_at(repository, None).await
+    pub async fn discover_for_repository(
+        repository: &Path,
+        wait: bool,
+    ) -> Result<Option<Self>, Failure> {
+        Self::discover_for_repository_checked(repository, None, false, wait).await
     }
 
     async fn discover_for_repository_at(
         repository: &Path,
         runtime: Option<&Path>,
     ) -> Result<Option<Self>, Failure> {
-        Self::discover_for_repository_checked(repository, runtime, false).await
+        Self::discover_for_repository_checked(repository, runtime, false, true).await
     }
 
     async fn discover_for_repository_with_lease_guard(
         repository: &Path,
         runtime: Option<&Path>,
     ) -> Result<Option<Self>, Failure> {
-        Self::discover_for_repository_checked(repository, runtime, true).await
+        Self::discover_for_repository_checked(repository, runtime, true, true).await
     }
 
     async fn discover_for_repository_checked(
         repository: &Path,
         runtime: Option<&Path>,
         guard_lease_state: bool,
+        wait: bool,
     ) -> Result<Option<Self>, Failure> {
         let explicit = explicit_runtime(runtime);
         let (candidates, run_hosts) = match explicit.as_ref() {
@@ -1917,7 +2009,10 @@ impl Remote {
                 .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
             match (matches.next(), matches.next()) {
                 (Some((grant, repository_path)), None) if selected.is_none() => {
-                    selected = Some(Self::new(client, grant, repository_path)?);
+                    selected = Some(
+                        Self::new(client, grant, repository_path)?
+                            .reached_through(&runtime, None)?,
+                    );
                 }
                 (Some(_), Some(_)) => {
                     return Err(Error::RepositoryNotInSession { path: None }.into());
@@ -1932,7 +2027,7 @@ impl Remote {
             }
         }
         if selected.is_none() && !run_hosts.is_empty() {
-            selected = Self::own_run_host(repository, &run_hosts).await?;
+            selected = Self::own_run_host(repository, &run_hosts, wait).await?;
         }
         if selected.is_none() && stale_owner {
             return Err(Error::AgentLeaseOwnerStale.into());
@@ -1943,6 +2038,7 @@ impl Remote {
     async fn own_run_host(
         repository: &Path,
         run_hosts: &[PathBuf],
+        wait: bool,
     ) -> Result<Option<Self>, Failure> {
         let path = repository
             .to_str()
@@ -1951,7 +2047,7 @@ impl Remote {
         if !run_hosts.contains(&run_host_directory(metadata.common())) {
             return Ok(None);
         }
-        run_host::connect_settled(metadata.common())
+        run_host::connect_settled(metadata.common(), wait)
             .await?
             .filter(|host| Path::new(&host.repository_path) == repository)
             .map(Self::from_run_host)
@@ -1979,11 +2075,15 @@ impl Remote {
         run_host::ensure(common).await?.map(Self::from_run_host).transpose()
     }
 
+    pub async fn recovered_run_host(common: &Path) -> Result<Option<Self>, Failure> {
+        run_host::recover(common).await?.map(Self::from_run_host).transpose()
+    }
+
     fn from_run_host(host: RunHost) -> Result<Self, Failure> {
         Self::new(host.client, host.grant, host.repository_path)
     }
 
-    async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
+    async fn open(runtime: &Path, label: &str, ssh_host: Option<&str>) -> Result<Self, Failure> {
         let client = open_host_client(runtime, true).await?;
         let mut matches = client
             .repository_grants()
@@ -1994,7 +2094,18 @@ impl Remote {
         let (Some((grant, repository_path)), None) = (matches.next(), matches.next()) else {
             return Err(Error::RepositoryNotInSession { path: None }.into());
         };
-        Self::new(client, grant, repository_path)
+        Self::new(client, grant, repository_path)?.reached_through(runtime, ssh_host)
+    }
+
+    fn reached_through(self, runtime: &Path, ssh_host: Option<&str>) -> Result<Self, Failure> {
+        let local =
+            daemon_runtime::held_by_local_daemon(runtime).map_err(RuntimeFault::into_error)?;
+        let origin = if local {
+            Origin::ThisComputer
+        } else {
+            Origin::Forwarded { ssh_host: ssh_host.map(str::to_owned) }
+        };
+        Ok(Self { origin, ..self })
     }
 
     fn new(
@@ -2011,6 +2122,7 @@ impl Remote {
             recovery_failed: AtomicBool::new(false),
             grant,
             repository_path,
+            origin: Origin::ThisComputer,
         })
     }
 
@@ -2058,11 +2170,40 @@ impl Remote {
         }
     }
 
-    async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
-        let result =
-            Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
-        self.recover_after_response().await;
-        Ok(result)
+    async fn authorize_start(&self, operation: &RepositoryOperation) -> Result<(), Failure> {
+        let Origin::Forwarded { ssh_host } = &self.origin else {
+            return Ok(());
+        };
+        if !starts_agent(operation) {
+            return Ok(());
+        }
+        let Some(ssh_host) = ssh_host else {
+            return Err(forwarded_start_refusal(&RemoteConnectError::ConsentMissing));
+        };
+        let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+        let consent =
+            DeploymentConsentService::new(database, Vec::new(), None, store::DurableGrantee::Cli);
+        let environment = ConsentEnvironment::discover()?;
+        Box::pin(consent.standing_consent(
+            ssh_target(ssh_host)?,
+            self.client.welcome().daemon_version.as_str(),
+            &environment,
+        ))
+        .await
+        .map_err(|refusal| forwarded_start_refusal(&refusal))
+    }
+
+    fn request(
+        &self,
+        operation: RepositoryOperation,
+    ) -> Pin<Box<impl Future<Output = Result<RepositoryResult, Failure>>>> {
+        Box::pin(async move {
+            self.authorize_start(&operation).await?;
+            let result =
+                Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
+            self.recover_after_response().await;
+            Ok(result)
+        })
     }
 
     async fn request_with_id(
@@ -2070,6 +2211,7 @@ impl Remote {
         operation: RepositoryOperation,
         sender: tokio::sync::oneshot::Sender<RequestId>,
     ) -> Result<RepositoryResult, Failure> {
+        self.authorize_start(&operation).await?;
         let result = Self::settle_response(
             self.client.request_with_id(self.grant.clone(), operation, sender).await,
         )?;
@@ -2103,6 +2245,129 @@ impl Remote {
             RpcResponse::Success(success) => Ok(success.result),
             RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
         }
+    }
+}
+
+fn forwarded_start_refusal(refusal: &RemoteConnectError) -> Failure {
+    let (code, class) = refusal.typed_code_class();
+    Failure::Remote { code, class, message: format!("{refusal}; {FORWARDED_START_REFUSED}") }
+}
+
+fn split_ssh_user(ssh_host: &str) -> (Option<&str>, &str) {
+    match ssh_host.rsplit_once(SSH_USER_SEPARATOR) {
+        Some((user, host)) => (Some(user), host),
+        None => (None, ssh_host),
+    }
+}
+
+fn ssh_target(ssh_host: &str) -> shared_errors::Result<RemoteDeploymentTarget> {
+    let (user, host) = split_ssh_user(ssh_host);
+    let endpoint = remote_tracker_repository(host, HOST_ONLY_PATH)?;
+    let RepositoryEndpoint::Remote { host, port, .. } = parse_repository_endpoint(&endpoint)?
+    else {
+        return Err(Error::Validation { reason: SSH_HOST_INVALID.to_owned() });
+    };
+    let port = match port {
+        Some(port) => port,
+        None => SSH_CONFIG_PORT,
+    };
+    RemoteDeploymentTarget::new(host, user.map(str::to_owned), port)
+        .map_err(|error| Error::Validation { reason: error.to_string() })
+}
+
+fn starts_agent(operation: &RepositoryOperation) -> bool {
+    match operation {
+        RepositoryOperation::AgentRun(operation) => run_starts_agent(operation),
+        RepositoryOperation::Flow(operation) => flow_starts_agent(operation),
+        RepositoryOperation::LiveControl(operation) => live_starts_agent(operation),
+        RepositoryOperation::ConflictDispatch { .. }
+        | RepositoryOperation::WorkerControl(WorkerControlOperation::Launch { .. }) => true,
+        #[cfg(unix)]
+        RepositoryOperation::HostClone(_) => false,
+        RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
+        | RepositoryOperation::Read(_)
+        | RepositoryOperation::ReadInLane { .. }
+        | RepositoryOperation::Settings(_)
+        | RepositoryOperation::PreviewMapping
+        | RepositoryOperation::RestartWatch
+        | RepositoryOperation::IndexProgress { .. }
+        | RepositoryOperation::JobProgress(_)
+        | RepositoryOperation::JobCancel(_)
+        | RepositoryOperation::Mutation(_)
+        | RepositoryOperation::Transport(_)
+        | RepositoryOperation::LeaseControl(_)
+        | RepositoryOperation::LocalCheck(_)
+        | RepositoryOperation::PullRequestSnapshot(_) => false,
+    }
+}
+
+fn run_starts_agent(operation: &AgentRunOperation) -> bool {
+    match operation {
+        AgentRunOperation::Start(_)
+        | AgentRunOperation::StartInjected { .. }
+        | AgentRunOperation::StartAuthor { .. }
+        | AgentRunOperation::Resume { .. }
+        | AgentRunOperation::Steer { .. } => true,
+        AgentRunOperation::Show { .. }
+        | AgentRunOperation::Detail { .. }
+        | AgentRunOperation::ReadOutput { .. }
+        | AgentRunOperation::List { .. }
+        | AgentRunOperation::Stats
+        | AgentRunOperation::Replay { .. }
+        | AgentRunOperation::Artifact { .. }
+        | AgentRunOperation::Author { .. }
+        | AgentRunOperation::Publish { .. }
+        | AgentRunOperation::Session { .. }
+        | AgentRunOperation::Log { .. }
+        | AgentRunOperation::WaitingToolCalls
+        | AgentRunOperation::AnswerToolCall(_)
+        | AgentRunOperation::Owners { .. }
+        | AgentRunOperation::OwnerField { .. }
+        | AgentRunOperation::Pause { .. }
+        | AgentRunOperation::Cancel { .. } => false,
+    }
+}
+
+fn flow_starts_agent(operation: &FlowOperation) -> bool {
+    match operation {
+        FlowOperation::Start { .. }
+        | FlowOperation::Approve { .. }
+        | FlowOperation::Reject { .. }
+        | FlowOperation::Resume { .. } => true,
+        FlowOperation::Get { .. }
+        | FlowOperation::List { .. }
+        | FlowOperation::ForRun { .. }
+        | FlowOperation::Stop { .. } => false,
+    }
+}
+
+fn live_starts_agent(operation: &LiveOperation) -> bool {
+    match operation {
+        LiveOperation::Flow { operation, .. } => flow_starts_agent(operation),
+        LiveOperation::LaunchWorker { .. } => true,
+        LiveOperation::StartLocal { .. }
+        | LiveOperation::StartRemote { .. }
+        | LiveOperation::CloneProgress { .. }
+        | LiveOperation::CancelClone { .. }
+        | LiveOperation::WorkerProfiles { .. }
+        | LiveOperation::WorkerBlocked { .. }
+        | LiveOperation::WorkerOutput { .. }
+        | LiveOperation::AcknowledgeWorkerOutput { .. }
+        | LiveOperation::LayerStatus
+        | LiveOperation::LayerFetch { .. }
+        | LiveOperation::LayerImportBegin { .. }
+        | LiveOperation::LayerImportChunk { .. }
+        | LiveOperation::LayerImportCommit { .. }
+        | LiveOperation::LayerImportAbort { .. }
+        | LiveOperation::LayerRemove { .. }
+        | LiveOperation::LayerPrune
+        | LiveOperation::UserLayerStatus
+        | LiveOperation::UserLayerBuild { .. }
+        | LiveOperation::UserLayerActivate { .. }
+        | LiveOperation::UserLayerRemove { .. }
+        | LiveOperation::RegisterRepository { .. }
+        | LiveOperation::ReleaseRepository { .. }
+        | LiveOperation::EngineCommit { .. } => false,
     }
 }
 

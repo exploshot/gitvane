@@ -28,22 +28,6 @@ const ORDER_KEY_PREFIX: &str = "sidebar-order";
 const HIDDEN_KEY_PREFIX: &str = "sidebar-hidden";
 const KEY_SEPARATOR: &str = ":";
 
-impl RefSectionKind {
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::RemoteHost => "section-remote-host",
-            Self::Branches => "section-branches",
-            Self::Remotes => "section-remotes",
-            Self::Tags => "section-tags",
-            Self::Stashes => "section-stashes",
-            Self::Worktrees => "section-worktrees",
-            Self::Submodules => "section-submodules",
-            Self::Subtrees => "section-subtrees",
-            Self::PullRequests => "section-pull-requests",
-        }
-    }
-}
-
 fn order_key(position: usize, kind: RefSectionKind) -> String {
     format!("{ORDER_KEY_PREFIX}{KEY_SEPARATOR}{position}{KEY_SEPARATOR}{}", kind.slug())
 }

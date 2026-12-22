@@ -1,3 +1,24 @@
+use std::sync::LazyLock;
+
+const HOME_VARIABLE: &str = "HOME";
+const HOME_MARK: char = '~';
+
+static HOME: LazyLock<Option<std::path::PathBuf>> =
+    LazyLock::new(|| std::env::var_os(HOME_VARIABLE).map(std::path::PathBuf::from));
+
+pub fn home_relative(path: impl AsRef<std::path::Path>) -> String {
+    let path = path.as_ref();
+    let below = HOME
+        .as_deref()
+        .filter(|home| home.parent().is_some())
+        .and_then(|home| path.strip_prefix(home).ok());
+    match below {
+        Some(rest) if rest.as_os_str().is_empty() => HOME_MARK.to_string(),
+        Some(rest) => format!("{HOME_MARK}{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 pub fn labelled(label: impl std::fmt::Display, value: impl std::fmt::Display) -> String {
     format!("{label}: {value}")
 }

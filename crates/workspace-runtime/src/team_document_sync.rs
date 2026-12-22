@@ -79,7 +79,7 @@ impl TeamDocumentReplica {
         let name = document.clone();
         let data_dir = self.data_dir.clone();
         let key = Arc::clone(&self.key);
-        let trust_scope = crate::team_identity::trust_scope(&self.admission)?;
+        let common_directory = self.admission.common().to_path_buf();
         run_publication_job(
             Arc::clone(&self.scope),
             Arc::clone(&self.admission),
@@ -89,6 +89,7 @@ impl TeamDocumentReplica {
             move |path, checkpoint| {
                 checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
                 let store = store::open_peer_sql_store(&data_dir)?;
+                let trust_scope = crate::team_identity::trust_scope(&store, &common_directory)?;
                 let trusted = crate::team_identity::trusted_device_set(&store, &trust_scope)?;
                 if !trusted.contains(&requester) {
                     return Err(Error::TeamDocument {
@@ -345,7 +346,6 @@ pub(crate) fn fold_local_store(
 
 pub(crate) struct LocalPeer<'a> {
     pub(crate) peer_id: u64,
-    pub(crate) trust_scope: &'a str,
     pub(crate) common: &'a str,
     pub(crate) data_dir: &'a Path,
     pub(crate) vault: &'a dyn team_docs::KeyVault,
@@ -359,9 +359,10 @@ pub(crate) fn synchronise(
     checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
-    let LocalPeer { peer_id, trust_scope, common, data_dir, vault } = local;
+    let LocalPeer { peer_id, common, data_dir, vault } = local;
     checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
     let store = store::open_peer_sql_store(data_dir)?;
+    let trust_scope = &crate::team_identity::trust_scope(&store, Path::new(common))?;
     let key = crate::team_identity::local_device_key(&store, vault, trust_scope)?;
     let trusted = crate::team_identity::trusted_device_set(&store, trust_scope)?;
     NamedReplica::open(&request.document, peer_id)?;
@@ -464,7 +465,7 @@ impl PeerDocumentReplica {
         vault: &dyn team_docs::KeyVault,
     ) -> Result<Self, Error> {
         let store = store::open_peer_sql_store(&data_dir)?;
-        let trust_scope = crate::team_identity::trust_scope(&admission)?;
+        let trust_scope = crate::team_identity::trust_scope(&store, admission.common())?;
         let key = crate::team_identity::local_device_key(&store, vault, &trust_scope)?;
         let key = Arc::new(key);
         let template = TeamDocumentReplica {

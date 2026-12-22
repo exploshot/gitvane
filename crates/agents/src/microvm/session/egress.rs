@@ -259,10 +259,19 @@ pub(super) async fn accept_egress<P: EgressPeer>(
             verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
         });
     }
-    let refresh_failed = matches!(
-        &outcome.response,
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-    );
+    let run_ending = match &outcome.response {
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            Some(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+        }
+        Err(Error::ModelKeyRefused {
+            reason:
+                reason @ (ModelKeyRefusal::SpendingLimit
+                | ModelKeyRefusal::PriceUnknown
+                | ModelKeyRefusal::InvalidKey
+                | ModelKeyRefusal::NoCredit),
+        }) => Some(Error::ModelKeyRefused { reason: *reason }),
+        _ => None,
+    };
     for decision in outcome.decisions {
         let delivery = inner.emit_egress(decision, flow).await;
         if !matches!(delivery, Ok(true)) {
@@ -271,17 +280,11 @@ pub(super) async fn accept_egress<P: EgressPeer>(
                 Err(error) => error,
             };
             send_egress_response(inner, request_id, &response_host, Err(error), flow).await?;
-            if refresh_failed {
-                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
-            }
-            return Ok(());
+            return run_ending.map_or(Ok(()), Err);
         }
     }
     send_egress_response(inner, request_id, &response_host, outcome.response, flow).await?;
-    if refresh_failed {
-        return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
-    }
-    Ok(())
+    run_ending.map_or(Ok(()), Err)
 }
 
 pub(super) fn egress_event_host(raw: &str) -> Result<EgressHost> {
@@ -321,11 +324,13 @@ pub(super) async fn send_egress_response<P: EgressPeer>(
     };
     let (body, stream_length, upgrade_accept) = match body {
         GatewayEgressBody::WebSocket { accept, sender, receiver } => {
-            if status != EGRESS_WEBSOCKET_STATUS
-                || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
-                || !accept
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+            let tunnel = status == EGRESS_TUNNEL_STATUS && accept.is_empty();
+            if !tunnel
+                && (status != EGRESS_WEBSOCKET_STATUS
+                    || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
+                    || !accept
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte)))
             {
                 return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
             }

@@ -11,6 +11,14 @@ pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
+pub fn review_count_loading_more(count: usize) -> String {
+    format!("{count}+")
+}
+
+pub fn review_tab_hint(label: &str, count: &str) -> String {
+    format!("{label} ({count})")
+}
+
 pub fn review_threads_step_hint(next: &[SharedString], previous: &[SharedString]) -> String {
     let join = |tokens: &[SharedString]| {
         tokens.iter().map(SharedString::as_str).collect::<Vec<_>>().join(" ")
@@ -119,6 +127,19 @@ pub const JOB_RESOLVING_PREVIEW_TAB: &str = "Finding the repository tab";
 pub const JOB_LOADING_REVIEW_COMMENTS: &str = "Loading pull request comments";
 pub const JOB_LOADING_REVIEW_REPOSITORY: &str = "Finding the linked repository";
 pub const JOB_LOADING_REVIEW_STACK: &str = "Loading the review stack";
+pub const REVIEW_OPEN_RUN: &str = "Open run";
+pub const JOB_LOADING_REVIEW_RUNS: &str = "Finding the agent runs of this pull request";
+pub const REVIEW_RUNS_LOAD_FAILED: &str = "Could not find the agent runs of this pull request";
+pub const REVIEW_RUN_OPEN_FAILED: &str = "Could not open the agent run";
+pub const REVIEW_RUN_REPOSITORY_CLOSED: &str = "Open the repository of this run first";
+
+pub fn review_runs_unreadable(count: usize) -> String {
+    format!("Agent runs that could not be read and are not offered: {count}")
+}
+
+pub fn review_run_label(title: &str, state: &str) -> String {
+    format!("{title} \u{b7} {state}")
+}
 
 pub fn review_thread_location(path: &str, line: Option<u64>) -> String {
     match line {
@@ -144,6 +165,8 @@ pub fn review_confidence(percent: u8) -> String {
 }
 pub const JOB_LOADING_CHECK_LOG: &str = "Loading the check log";
 pub const REVIEW_CHECK_LOG_FAILED: &str = "Could not load the check log";
+pub const REVIEW_CHECK_LOG_QUERY_TOO_LONG: &str = "The search text is too long for the check log";
+pub const CHECK_LOG_TIME_FORMAT: &str = "%H:%M:%S%.3f";
 pub const REVIEW_CHECK_LOG_CLOSE: &str = "Close check details";
 pub const REVIEW_CHECK_NO_LOG: &str = "No job log is available for this check";
 pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR: &str = "Previous error";
@@ -281,6 +304,10 @@ pub const THREAD_WRITE_BUSY: &str = "That comment is already being updated";
 pub const THREAD_WRITE_UNCONFIRMED: &str = "The provider did not confirm the comment update";
 pub const THREAD_WRITE_UNAVAILABLE: &str = "The comment cannot be changed from this view";
 pub const JOB_WRITING_REVIEW_COMMENT: &str = "Updating the review comment";
+pub const THREAD_SEND_TO_AGENT: &str = "Add to agent messages";
+pub const JOB_BRIDGING_REVIEW_COMMENT: &str = "Adding the comment to the agent messages";
+pub const REVIEW_AGENT_BRIDGE_FAILED: &str = "Could not add the comment to the agent messages";
+pub const REVIEW_AGENT_BRIDGE_SENT: &str = "Added the comment to the agent messages";
 
 pub fn reaction_emoji(reaction: ProviderReaction) -> &'static str {
     match reaction {

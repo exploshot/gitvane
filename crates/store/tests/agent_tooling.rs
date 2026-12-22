@@ -1,3 +1,5 @@
+use crate::raw_records::write_blob;
+
 use crate::sql_support::scratch;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -10,7 +12,7 @@ use shared_types::agent_tooling::{McpServerActivation, ModelProvenance, ToolCall
 use shared_types::repository_configuration::{ConfigurationScope, SCOPE_KEY_SEPARATOR};
 use store::{
     AgentRunRecord, append_tool_call, list_server_activations, list_tool_calls, open_app_sql_store,
-    put_model_provenance, put_raw_durable_blob_for_test, set_server_activation,
+    put_model_provenance, set_server_activation,
 };
 
 const REPOSITORY_IDENTITY: &str = "directory:1:2";
@@ -86,7 +88,7 @@ fn run_record() -> AgentRunRecord {
             worktree_path: None,
             kind: RunKind::LocalTask,
             state: RunState::Queued,
-            required_isolation: IsolationClass::DirectProcess,
+            required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
             attempt: RunAttempt::new(0),
             revision: 0,
@@ -205,7 +207,7 @@ fn activated_servers_and_repository_configuration_are_loaded_for_admission() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let key = configuration_key();
-    put_raw_durable_blob_for_test(
+    write_blob(
         &store,
         &store::engine::REPOSITORY_CONFIGURATION,
         &store::engine::RecordKey::new().text(REPOSITORY_IDENTITY).text(&key),

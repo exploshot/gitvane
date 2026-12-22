@@ -7,6 +7,13 @@ use gitvane_cli::{
     mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_REQUEST_ID_BYTES, MCP_OUTPUT_BUDGET_BYTES},
 };
 use serde_json::{Value, json};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
+use shared_types::flow::{FlowNodeType, FlowPackage};
+use shared_types::{
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
+};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -1019,8 +1026,13 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.launch-profile.clear",
         "account.model.connect",
         "account.model.api-key",
-        "account.model.local",
+        "account.model.replace-key",
+        "account.model.test",
+        "account.model.automatic",
+        "account.model.limit",
         "account.model.login",
+        "account.model.sign-out",
+        "account.model.download-antigravity",
         "account.model.remove",
         "account.model.rename",
         "account.model.enable",
@@ -1143,6 +1155,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.bus.release-run",
         "agent.bus.bridge",
         "agent.tool.grant-approve",
+        "agent.tool.waiting",
+        "agent.tool.answer",
         "agent.tool.server",
         "agent.tool.scope",
         "agent.conflict.discard",
@@ -1187,6 +1201,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "review.analysis.start",
         "preview.compare",
         "preview.config.approve",
+        "preview.config.edit",
         "preview.config.authorize",
         "flow.approve",
         "flow.reject",
@@ -1199,6 +1214,24 @@ fn initialize_and_list_match_the_clap_tree() {
         "multiplan.suggestion",
         "multiplan.agent-questions",
         "multiplan.open-pr",
+        "multiplan.edit.title",
+        "multiplan.edit.plan",
+        "multiplan.edit.link",
+        "multiplan.edit.rename",
+        "multiplan.edit.remove",
+        "multiplan.edit.group",
+        "multiplan.edit.rename-group",
+        "multiplan.edit.remove-group",
+        "multiplan.edit.order",
+        "multiplan.edit.unorder",
+        "multiplan.edit.size",
+        "multiplan.edit.estimate",
+        "multiplan.edit.add-step",
+        "multiplan.edit.rename-step",
+        "multiplan.edit.step-done",
+        "multiplan.edit.move-step",
+        "multiplan.edit.remove-step",
+        "multiplan.edit.undo",
         "push",
         "subtree.push",
         "stack.submit",
@@ -1233,6 +1266,7 @@ fn initialize_and_list_match_the_clap_tree() {
     for (id, command) in [
         (3, json!(["branch", "delete", "--on-remote", "origin", "topic"])),
         (4, json!(["flow", "run", "approve", "execution", "--revision", "1"])),
+        (5, json!(["agent", "tool", "answer", "0123456789abcdef", "approve"])),
     ] {
         let refused = server.send(&json!({
             "jsonrpc": "2.0", "id": id, "method": "tools/call",
@@ -1378,6 +1412,55 @@ fn retention_set_mcp_requires_operator_authorization_and_preserves_settings_on_r
     );
     assert_eq!(applied["result"]["isError"], false, "{applied}");
     assert_eq!(store.load_pool_history_retention_outcome().unwrap().settings, changed);
+}
+
+#[test]
+fn an_mcp_client_cannot_start_a_run_with_an_account_paid_by_key() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("key-account-mcp-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let account = AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned()).unwrap();
+    let (_, revision) = store.load_configured_account_registry_revision().unwrap();
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::Add(AccountProfile {
+                id: account.clone(),
+                tool: AccountToolKind::ClaudeCode,
+                label: "Paid".to_owned(),
+                credential: AccountCredentialReference::ApiKey {
+                    handle: "keychain:mcp-test".to_owned(),
+                },
+                enabled: true,
+                concurrency_cap: 1,
+                automatic_use: true,
+                run_limit: None,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .unwrap();
+    let input = AgentRunInput::new(BoundedText::new("Review".to_owned()).unwrap(), Vec::new())
+        .unwrap()
+        .with_account_pin(account);
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([1; 16]),
+        fixture.path.to_str().unwrap().to_owned(),
+        RunKind::Reviewer,
+        "task".to_owned(),
+        IsolationClass::MicroVm,
+        input,
+    )
+    .unwrap();
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let refused = call_tool(
+        &mut server,
+        4357,
+        "agent.run.start",
+        json!({"request": serde_json::to_string(&request).unwrap()}),
+    );
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_eq!(refused["result"]["structuredContent"]["code"], "model_key_refused", "{refused}");
 }
 
 #[test]
@@ -1835,4 +1918,59 @@ fn mcp_lease_take_refuses_a_nested_lease_take() {
         assert!(message.contains("must not nest"), "{message}");
     }
     assert_no_lease(&fixture.path);
+}
+
+#[tokio::test]
+async fn mcp_refuses_to_start_or_resume_a_flow_that_runs_antigravity() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("antigravity-flow-data");
+    let sql = store::open_app_sql_store(&root).expect("flow store");
+    let mut definition = workspace_runtime::flows::built_in_definition();
+    definition.id = "antigravity-flow".to_owned();
+    let node = definition
+        .nodes
+        .iter_mut()
+        .find(|node| node.kind == FlowNodeType::AgentsRun)
+        .expect("agent step");
+    node.settings.provider = Some(workspace_runtime::flows::FLOW_AGENT_ANTIGRAVITY.to_owned());
+    sql.create_flow(definition.clone()).await.expect("flow");
+    workspace_runtime::flow_library::save_version(&sql, definition.id.clone())
+        .await
+        .expect("version");
+    let execution_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let package = FlowPackage {
+        repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+        title: "Antigravity".to_owned(),
+        brief: "Review the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+        multiplan_approval: None,
+    };
+    let execution = workspace_runtime::flow_execution::start(
+        execution_id.clone(),
+        1,
+        definition.clone(),
+        package.clone(),
+        1,
+    )
+    .expect("execution");
+    sql.admit_flow_execution(execution, false, |_| Ok(())).await.expect("saved execution");
+    sql.close().await.expect("closed store");
+    drop(sql);
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let package = serde_json::to_string(&package).expect("package");
+    let start = json!({"id": definition.id, "version": 1, "package": package});
+    let resume = json!({"id": execution_id, "revision": 0});
+    for (id, name, arguments) in [
+        (4350, "flow.start", start.clone()),
+        (4351, "flow.run.start", start),
+        (4352, "flow.run.resume", resume),
+    ] {
+        let reply = call_tool(&mut server, id, name, arguments);
+        let envelope = &reply["result"]["structuredContent"];
+        assert_failure(envelope, "validation", "invalid_input");
+        let message = envelope["message"].as_str().expect("message");
+        assert!(message.contains("cannot choose Antigravity"), "{name}: {reply}");
+    }
 }

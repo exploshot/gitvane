@@ -43,6 +43,11 @@ fn truncated(text: &str) -> String {
     }
 }
 
+fn labelled_gap_px(column: usize, widened: &BTreeSet<usize>) -> f32 {
+    let extra = theme::MULTIPLAN_LABELLED_COLUMN_GAP_PX - theme::MULTIPLAN_COLUMN_GAP_PX;
+    widened.range(..column).count() as f32 * extra
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultiplanLens {
     All,
@@ -89,11 +94,13 @@ impl MultiplanScene {
         let mut column = 0;
         let mut previous_step: Option<usize> = None;
         let mut bands: BTreeMap<String, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
+        let mut slot_column = vec![0usize; visible.len()];
         for (slot, (step, pr)) in visible.iter().enumerate() {
             if previous_step.is_some_and(|previous| previous != *step) {
                 column += 1;
             }
             previous_step = Some(*step);
+            slot_column[slot] = column;
             bands
                 .entry(repository_label(pr).name)
                 .or_default()
@@ -116,7 +123,7 @@ impl MultiplanScene {
             band_base += rows + theme::MULTIPLAN_BAND_GAP_ROWS;
         }
         placed.sort_by_key(|(slot, _)| *slot);
-        let rects: Vec<Rect> = placed.into_iter().map(|(_, rect)| rect).collect();
+        let base_rects: Vec<Rect> = placed.into_iter().map(|(_, rect)| rect).collect();
         let slot: HashMap<&str, usize> =
             visible.iter().enumerate().map(|(slot, (_, pr))| (pr.id.as_str(), slot)).collect();
         let prs: HashMap<&str, &MultiplanPr> =
@@ -144,6 +151,21 @@ impl MultiplanScene {
                 ))
             })
             .unzip();
+        let widened: BTreeSet<usize> = ends
+            .iter()
+            .flat_map(|(from, to)| {
+                let (left, right) = (slot_column[*from], slot_column[*to]);
+                left.min(right)..left.max(right)
+            })
+            .collect();
+        let rects: Vec<Rect> = base_rects
+            .iter()
+            .enumerate()
+            .map(|(slot, rect)| Rect {
+                x: rect.x + labelled_gap_px(slot_column[slot], &widened),
+                ..*rect
+            })
+            .collect();
         let mut hulls: BTreeMap<String, Rect> = BTreeMap::new();
         for ((_, pr), rect) in visible.iter().zip(&rects) {
             hulls

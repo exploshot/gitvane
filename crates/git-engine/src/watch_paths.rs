@@ -6,6 +6,7 @@ use shared_errors::Error;
 
 use crate::change_token::{CONFIG_ENTRIES, REF_ENTRIES, WORKTREE_ENTRIES};
 use crate::repository::{git_err, open_repository};
+use crate::worktrees::REMOVAL_STAGING_PREFIX;
 
 const LOCK_SUFFIX: &str = ".lock";
 const INDEX_LOCK_FILE_NAME: &str = "index.lock";
@@ -236,7 +237,15 @@ fn is_read_artifact(relative: &Path) -> bool {
 }
 
 fn is_bulk_git_store(relative: &Path) -> bool {
-    BULK_GIT_STORES.iter().any(|store| relative.starts_with(store) && relative != Path::new(store))
+    let staged_removal = relative
+        .components()
+        .next()
+        .and_then(|first| first.as_os_str().to_str())
+        .is_some_and(|name| name.starts_with(REMOVAL_STAGING_PREFIX));
+    staged_removal
+        || BULK_GIT_STORES
+            .iter()
+            .any(|store| relative.starts_with(store) && relative != Path::new(store))
 }
 
 fn is_git_state_path(relative: &Path) -> bool {

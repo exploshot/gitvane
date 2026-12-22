@@ -17,15 +17,6 @@ pub enum BoundedChangedRanges {
     Truncated,
 }
 
-pub fn changed_ranges(worktree_path: &str, base_ref: &str) -> Result<WorktreeChangedRanges, Error> {
-    match changed_ranges_bounded(worktree_path, base_ref, usize::MAX)? {
-        BoundedChangedRanges::Complete { files, .. } => Ok(files),
-        BoundedChangedRanges::Truncated => {
-            Err(Error::Diff { detail: DIFF_BUDGET_OVERFLOW.to_owned() })
-        }
-    }
-}
-
 pub fn changed_ranges_bounded(
     worktree_path: &str,
     base_ref: &str,

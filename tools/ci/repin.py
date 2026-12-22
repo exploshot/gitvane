@@ -31,13 +31,14 @@ TRIPLE_OS = 2
 TRIPLE_ENV = 3
 APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
-PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'MACOS_FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
+PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 REQUIRED_ADDITIONAL_TARGETS = (
     ('gitvane-core', 'jira_triage'),
     ('gitvane-core', 'review_analysis'),
     ('review-analysis', 'ordering'),
     ('agents', 'conflict_delivery'),
     ('store', 'owned_remote_data'),
+    ('companion-client', 'host_session'),
 )
 
 
@@ -303,14 +304,7 @@ def digest(names, package, added=()):
     return hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
 
 
-def dev_features(crate):
-    manifest = tomllib.loads((crate / 'Cargo.toml').read_text())
-    package = manifest['package']['name']
-    dependency = manifest.get('dev-dependencies', {}).get(package, {})
-    return set(dependency.get('features', ()))
-
-
-def consolidated_inputs(package, target):
+def consolidated_source(package, target):
     if package == 'gitvane-cli':
         crate = ROOT / 'crates/cli'
     else:
@@ -320,7 +314,7 @@ def consolidated_inputs(package, target):
     else:
         directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp'}.get(package, package)
         source = crate / 'tests' / directory / 'main.rs'
-    return source, dev_features(crate)
+    return source
 
 
 def checked_names(names, label):
@@ -331,32 +325,23 @@ def checked_names(names, label):
     return names
 
 
-def checked_macos_names(source, features, label):
-    names = target_tests(source, 'aarch64-apple-darwin', features)
+def checked_macos_names(source, label):
+    names = target_tests(source, 'aarch64-apple-darwin')
     if not names or len(set(names)) != len(names):
         raise ValueError(f'{label}/macos: empty or duplicate test names')
     return names
 
 
-def feature_inputs(lane):
-    package, target, feature, _ = lane.FEATURE_TESTS
-    source, features = consolidated_inputs(package, target)
-    return source, features | {feature}
-
-
 def test_runs(lane):
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
-        source, features = consolidated_inputs(package, target)
-        yield (package, target, None, None), package, source, features
+        source = consolidated_source(package, target)
+        yield (package, target, None), package, source
     for package, target, _ in lane.ADDITIONAL_TESTS:
-        yield (package, target, None, None), f'{package}/{target}', additional_source(package, target), None
-    package, target, feature, _ = lane.FEATURE_TESTS
-    source, features = feature_inputs(lane)
-    yield (package, target, feature, None), f'{package}+{feature}', source, features
+        yield (package, target, None), f'{package}/{target}', additional_source(package, target)
 
 
 def run_names(lane):
-    return {key: checked_names(source_tests(source, features), label) for key, label, source, features in test_runs(lane)}
+    return {key: checked_names(source_tests(source), label) for key, label, source in test_runs(lane)}
 
 
 def populate(lane, names_by_key):
@@ -367,28 +352,20 @@ def populate(lane, names_by_key):
     macos_digests = {}
     all_names = {}
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
-        source, features = consolidated_inputs(package, target)
-        names = names_by_key[(package, target, None, None)]
+        source = consolidated_source(package, target)
+        names = names_by_key[(package, target, None)]
         added = lane.ADDED_TEST_NAMES.get(package, ())
         consolidated[package] = (target, len(names))
         digests[package] = digest(names, package, added)
         all_names[package] = names
-        macos_names = checked_macos_names(source, features, package)
+        macos_names = checked_macos_names(source, package)
         if sorted(macos_names) != sorted(names):
             macos_consolidated[package] = len(macos_names)
             macos_digests[package] = digest(macos_names, package, added)
     for package, target, _ in lane.ADDITIONAL_TESTS:
-        names = names_by_key[(package, target, None, None)]
+        names = names_by_key[(package, target, None)]
         additional.append((package, target, len(names)))
         digests[f'{package}/{target}'] = digest(names, package)
-    package, target, feature, _ = lane.FEATURE_TESTS
-    feature_names = names_by_key[(package, target, feature, None)]
-    added = lane.ADDED_TEST_NAMES.get(package, ())
-    feature_tests = (package, target, feature, len(feature_names))
-    digests[f'{package}+{feature}'] = digest(feature_names, package, added)
-    macos_feature_names = checked_macos_names(*feature_inputs(lane), f'{package}+{feature}')
-    macos_feature_tests = {(package, feature): len(macos_feature_names)}
-    macos_digests[f'{package}+{feature}'] = digest(macos_feature_names, package, added)
     filtered = {}
     for package, (skip, _) in lane.FILTERED_TESTS.items():
         names = [name for name in all_names[package] if skip not in name]
@@ -402,7 +379,7 @@ def populate(lane, names_by_key):
     python_names = sorted(node.name for path in paths for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'))
     if not python_names:
         raise ValueError('tools/ci/tests: empty population')
-    return consolidated, macos_consolidated, tuple(additional), feature_tests, macos_feature_tests, digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
+    return consolidated, macos_consolidated, tuple(additional), digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
 
 
 def named_assignment(source, name):
@@ -546,8 +523,8 @@ def ci_target_pins(source):
     return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)
 
 
-def aarch64_names(source, features):
-    names = target_tests(source, AARCH64_LINUX_TRIPLE, features)
+def aarch64_names(source):
+    names = target_tests(source, AARCH64_LINUX_TRIPLE)
     if not names:
         raise ValueError(f'{source}: empty aarch64 linux population')
     if len(set(names)) != len(names):
@@ -561,19 +538,19 @@ def additional_source(package, target):
 
 
 def aarch64_agent_key(lane):
-    return (AARCH64_AGENT_PACKAGE, lane.CONSOLIDATED_TESTS[AARCH64_AGENT_PACKAGE][0], None, None)
+    return (AARCH64_AGENT_PACKAGE, lane.CONSOLIDATED_TESTS[AARCH64_AGENT_PACKAGE][0], None)
 
 
 def aarch64_populations(lane, names_by_key):
     populations = {}
-    for key, _, source, features in test_runs(lane):
-        names = aarch64_names(source, features)
+    for key, _, source in test_runs(lane):
+        names = aarch64_names(source)
         if key == aarch64_agent_key(lane) or sorted(names) != sorted(names_by_key[key]):
             populations[key] = names
     for package, (skip, _) in lane.FILTERED_TESTS.items():
-        key = (package, lane.CONSOLIDATED_TESTS[package][0], None, None)
+        key = (package, lane.CONSOLIDATED_TESTS[package][0], None)
         if key in populations:
-            populations[(*key[:3], skip)] = [name for name in populations[key] if skip not in name]
+            populations[(*key[:2], skip)] = [name for name in populations[key] if skip not in name]
     return populations
 
 
@@ -584,11 +561,11 @@ def run_inventory(lane, package, target):
 def aarch64_lane_pins(source, lane, populations):
     counts = {key: len(names) for key, names in populations.items()}
     digests = {}
-    for (package, target, features, skip), names in populations.items():
+    for (package, target, skip), names in populations.items():
         if skip is None:
             inventory = run_inventory(lane, package, target)
             added = lane.ADDED_TEST_NAMES.get(package, ()) if inventory == package else ()
-            digests[inventory if features is None else f'{inventory}+{features}'] = digest(names, package, added)
+            digests[inventory] = digest(names, package, added)
     source = set_assignment(source, AARCH64_LANE_COUNT_PIN, counts)
     return set_assignment(source, AARCH64_LANE_DIGEST_PIN, digests)
 

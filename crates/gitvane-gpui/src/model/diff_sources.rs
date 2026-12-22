@@ -102,6 +102,20 @@ impl SourceColors {
         self.review = Some(review);
     }
 
+    pub(super) fn cached(
+        &self,
+        language: SyntaxLanguage,
+        path: &str,
+        side: DiffSide,
+    ) -> Option<SourceSyntax> {
+        let review = self.review.as_ref()?;
+        let identity = match side {
+            DiffSide::Old => format!("{}...{}:{path}", review.base.as_ref()?, review.head),
+            DiffSide::New => format!("{}:{path}", review.head),
+        };
+        self.held.peek(&format!("{language}:{identity}")).flatten()
+    }
+
     pub(super) fn pending(
         &mut self,
         files: &[impl AsRef<DiffFile>],

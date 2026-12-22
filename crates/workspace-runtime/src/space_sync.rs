@@ -11,6 +11,7 @@ use crate::space_compaction::compact;
 use crate::space_log::SpaceLog;
 use crate::space_programmes::{local_programmes, state_programmes};
 use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica, TakenVersion};
+use crate::space_weekly_totals::{local_totals, state_weekly_totals};
 
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_ENTRIES: usize = 100;
@@ -97,6 +98,9 @@ pub(crate) async fn send(
         if reviews.opened {
             drain(replica, log).await?;
         }
+        let totals = local_totals(&store, space).await?;
+        let unstated = replica.run(move |open| state_weekly_totals(open, totals)).await?;
+        outcome.held.extend(unstated);
     }
     for document in replica.run(|open| open.owned_documents()).await? {
         let name = document.name();

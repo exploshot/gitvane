@@ -90,8 +90,7 @@ impl RemoteWatchQueue {
         let sequence = state.sequence;
         if state.events.len() == MAX_PENDING_INVALIDATIONS {
             state.events.clear();
-            state.events.push_back(RemoteInvalidation::ResyncRequired { sequence });
-            state.closed = true;
+            state.events.push_back(RemoteInvalidation::Changed { sequence, ref_changes: None });
         } else {
             state.events.push_back(RemoteInvalidation::Changed { sequence, ref_changes });
         }
@@ -166,14 +165,14 @@ impl RemoteWatchQueue {
         binding: &RemoteWatchBinding,
         previous_sequence: u64,
     ) -> Result<RemoteInvalidation> {
-        let event = self.next_coalesced(binding).await?;
-        match event {
-            RemoteInvalidation::Changed { sequence, .. }
-                if previous_sequence.checked_add(1) != Some(sequence) =>
-            {
-                Ok(RemoteInvalidation::ResyncRequired { sequence })
+        match self.next_coalesced(binding).await? {
+            RemoteInvalidation::Changed { ref_changes, .. } => {
+                let sequence = previous_sequence
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("remote watch sequence exhausted"))?;
+                Ok(RemoteInvalidation::Changed { sequence, ref_changes })
             }
-            event => Ok(event),
+            resync => Ok(resync),
         }
     }
 

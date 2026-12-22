@@ -1,0 +1,121 @@
+import Foundation
+
+struct RunReference: Hashable, Identifiable {
+    let repository: String
+    let run: CompanionRun
+
+    var id: String { run.id }
+}
+
+struct ReviewReference: Hashable {
+    let repository: String
+    let number: UInt64
+}
+
+struct HostSnapshot: Codable {
+    var takenAt: Date?
+    var repositories: [CompanionRepository] = []
+    var approvals: [CompanionApproval] = []
+    var runs: [String: [CompanionRun]] = [:]
+    var statuses: [String: CompanionStatus] = [:]
+    var reviews: [String: [CompanionReview]] = [:]
+
+    private static let failuresShownFor: TimeInterval = 24 * 60 * 60
+
+    var allRuns: [RunReference] {
+        runs.flatMap { repository, runs in runs.map { RunReference(repository: repository, run: $0) } }
+            .sorted { $0.run.updatedAtMs > $1.run.updatedAtMs }
+    }
+
+    var waitingRuns: [RunReference] { allRuns.filter { $0.run.state.group == .waiting } }
+    var activeRuns: [RunReference] { allRuns.filter { $0.run.state.group == .active } }
+
+    var failedRuns: [RunReference] {
+        let since = Date.now.addingTimeInterval(-Self.failuresShownFor)
+        return allRuns.filter {
+            $0.run.state.group == .failed && Date(milliseconds: $0.run.updatedAtMs) > since
+        }
+    }
+
+    var needsAnswer: Int { approvals.count + waitingRuns.count + failedRuns.count }
+
+    func repositoryName(_ id: String) -> String {
+        HostText.line(repositories.first { $0.id == id }?.name ?? String(localized: .repositoryUnnamed))
+    }
+
+    func run(_ id: String) -> CompanionRun? {
+        runs.values.lazy.joined().first { $0.id == id }
+    }
+
+    mutating func replace(_ run: CompanionRun) {
+        for (repository, held) in runs {
+            if let index = held.firstIndex(where: { $0.id == run.id }) {
+                runs[repository]?[index] = run
+            }
+        }
+    }
+
+    mutating func keepOnlyKnownRepositories() {
+        let known = Set(repositories.map(\.id))
+        runs = runs.filter { known.contains($0.key) }
+        statuses = statuses.filter { known.contains($0.key) }
+        reviews = reviews.filter { known.contains($0.key) }
+    }
+}
+
+enum RunGroup {
+    case waiting
+    case active
+    case failed
+    case finished
+}
+
+extension RunState {
+    var group: RunGroup {
+        switch self {
+        case .idle, .waitingForAccount, .paused: .waiting
+        case .queued, .preparing, .running, .pausing, .cancelling: .active
+        case .failed, .recoveryBlocked: .failed
+        case .completed, .cancelled: .finished
+        }
+    }
+
+    var hasEnded: Bool { group == .failed || group == .finished }
+}
+
+struct SnapshotFiles {
+    let folder: URL
+
+    static var standard: Self {
+        Self(folder: .applicationSupportDirectory.appending(path: "last-known"))
+    }
+
+    private func file(_ computer: Computer) -> URL {
+        folder.appending(path: computer.id).appendingPathExtension("json")
+    }
+
+    func read(_ computer: Computer) -> HostSnapshot {
+        do {
+            return try JSONDecoder().decode(HostSnapshot.self, from: Data(contentsOf: file(computer)))
+        } catch {
+            return HostSnapshot()
+        }
+    }
+
+    func write(_ snapshot: HostSnapshot, of computer: Computer) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var excluded = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try excluded.setResourceValues(values)
+        try JSONEncoder().encode(snapshot)
+            .write(to: file(computer), options: [.atomic, .completeFileProtection])
+    }
+
+    func remove(_ computer: Computer) throws {
+        let file = file(computer)
+        if FileManager.default.fileExists(atPath: file.path()) {
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+}

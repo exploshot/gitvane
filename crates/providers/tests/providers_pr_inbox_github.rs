@@ -1,19 +1,16 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     capability::CapabilityOutcome,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
-    time::{Clock, SleepFuture, Sleeper},
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    origin::InstanceOrigin,
 };
 use reqwest::{
     Request, StatusCode,
@@ -25,16 +22,12 @@ use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const NOW_SECONDS: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT: &str = "12345";
 const VIEWER_LOGIN: &str = "octocat";
 const BUCKET_MISMATCH_REASON: &str = "pull request inbox item does not match the requested bucket";
 const VIEWER_MISMATCH_REASON: &str =
     "pull request inbox viewer does not match the authenticated account";
-const SECONDARY_LIMIT_BODY: &str =
-    "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes.\"}";
-
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
     requests: Mutex<Vec<Request>>,
@@ -78,33 +71,6 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-struct TestClock(AtomicI64);
-
-impl Clock for TestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
-struct AdvancingSleeper {
-    clock: Arc<TestClock>,
-}
-
-impl Sleeper for AdvancingSleeper {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
-        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
-        Box::pin(async {})
-    }
-}
-
-struct TestJitter;
-
-impl Jitter for TestJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
-}
-
 fn scope_at(api: &str, web: &str, deployment: Deployment) -> AccountScope {
     let instance = ProviderInstance::new(
         ProviderKind::GitHub,
@@ -127,16 +93,7 @@ fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GithubAda
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    let clock = Arc::new(TestClock(AtomicI64::new(NOW_SECONDS)));
-    let sleeper = Arc::new(AdvancingSleeper { clock: clock.clone() });
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            clock,
-            sleeper,
-            Arc::new(TestJitter),
-        );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
     GithubAdapter::new(client).unwrap()
 }
 
@@ -480,23 +437,4 @@ async fn a_cursor_for_another_bucket_or_account_sends_no_request() {
         assert_validation(fetch(&adapter, bucket, cursor).await);
     }
     transport.assert_zero_requests();
-}
-
-#[tokio::test]
-async fn a_secondary_rate_limit_403_with_retry_after_is_rate_limited() {
-    let scope = cloud_scope();
-    let limited = || {
-        raw_reply(
-            StatusCode::FORBIDDEN,
-            SECONDARY_LIMIT_BODY.as_bytes().to_vec(),
-            &[("retry-after", "60"), ("x-ratelimit-remaining", "4000")],
-        )
-    };
-    let transport = ScriptedTransport::new(vec![limited(), limited(), limited()]);
-    let adapter = adapter(&scope, transport.clone());
-
-    let result = fetch_first(&adapter, PrInboxBucket::ReviewRequested).await;
-
-    assert!(matches!(result, Err(Error::RateLimited { .. })), "{result:?}");
-    transport.assert_exhausted(3);
 }

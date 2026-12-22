@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use crate::common;
 
 use std::process::Command;
@@ -380,7 +382,7 @@ async fn linked_submission_fixture() -> LinkedSubmissionFixture {
         display_name: "first".to_owned(),
         full_path: "owner/first".to_owned(),
     };
-    sql.upsert_provider_repository(first.clone()).await.expect("first repository");
+    sql.seed_provider_repository(first.clone()).await.expect("first repository");
     let common = local.admission().expect("admission").common().to_path_buf();
     let repository = store::RepositoryRecord {
         id: local_id,
@@ -581,7 +583,7 @@ async fn gv_provider_submit_rechecks_the_link_after_provider_read() {
         display_name: "second".to_owned(),
         full_path: "owner/second".to_owned(),
     };
-    fixture.sql.upsert_provider_repository(second.clone()).await.expect("second repository");
+    fixture.sql.seed_provider_repository(second.clone()).await.expect("second repository");
     let repository = fixture
         .sql
         .find_repository(fixture.link.local_repository_id.clone())
@@ -752,7 +754,7 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     let oid = store::CommitOid::parse(&fixture.head.to_string()).unwrap();
     let common = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     runtime.block_on(async {
-        sql.upsert_repository(store::RepositoryRecord {
+        sql.seed_repository(store::RepositoryRecord {
             id: local_id.clone(),
             canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),
             display_name: "fixture".to_owned(),
@@ -773,7 +775,7 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
         })
         .await
         .unwrap();
-        sql.upsert_provider_repository(store::ProviderRepositoryRecord {
+        sql.seed_provider_repository(store::ProviderRepositoryRecord {
             id: repository_id.clone(),
             provider_account_id: account_id,
             remote_repository_id: "42".to_owned(),

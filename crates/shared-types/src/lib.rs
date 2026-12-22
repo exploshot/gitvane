@@ -5,7 +5,7 @@ pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 pub use account_registry::{
     ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
     AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind,
-    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
+    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection, canonical_forge_host,
 };
 
 pub mod agent_bus;
@@ -97,9 +97,6 @@ pub mod remote_workers;
 #[cfg(unix)]
 pub mod resource_trust;
 mod validated_string;
-#[cfg(test)]
-#[path = "../tests/unit/validation_helpers.rs"]
-mod validation_helpers_tests;
 
 pub mod endpoint;
 pub mod history_purge;
@@ -1433,6 +1430,15 @@ pub struct WorktreeViewState {
     #[serde(default, deserialize_with = "deserialize_explorer_sections")]
     pub explorer_sections: std::collections::BTreeMap<String, bool>,
     pub layout: RepositoryPaneLayout,
+    #[serde(default)]
+    pub open_summary: Option<RepositoryOpenSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryOpenSummary {
+    pub branch: Option<String>,
+    pub changed_files: u32,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1445,6 +1451,7 @@ pub struct WorktreeViewPatch {
 const LAYOUT_PATCH_FIELD: &str = "layout";
 const PINNED_REF_PATCH_FIELD: &str = "pinnedRef";
 const GRAPH_SEED_FILTER_PATCH_FIELD: &str = "graphSeedFilter";
+const OPEN_SUMMARY_PATCH_FIELD: &str = "openSummary";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1496,6 +1503,21 @@ impl WorktreeViewPatch {
             worktree_path,
             changes: std::collections::BTreeMap::from([(
                 GRAPH_SEED_FILTER_PATCH_FIELD.to_owned(),
+                value,
+            )]),
+        })
+    }
+
+    pub fn open_summary(
+        worktree_path: String,
+        summary: &RepositoryOpenSummary,
+    ) -> Result<Self, shared_errors::Error> {
+        let value = serde_json::to_value(summary)
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        Ok(Self {
+            worktree_path,
+            changes: std::collections::BTreeMap::from([(
+                OPEN_SUMMARY_PATCH_FIELD.to_owned(),
                 value,
             )]),
         })

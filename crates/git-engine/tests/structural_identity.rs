@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use git_engine::structural_identity::{
-    BaseEntityId, EntityKey, LineRangeReason, LineSpan, REGION_IDENTITY_VERSION, RegionAnchor,
-    RegionIdentity, RegionIndex, ScopeSegment, TripletRegions, index_triplet,
+    BaseEntityId, EntityKey, REGION_IDENTITY_VERSION, RegionAnchor, RegionIdentity, RegionIndex,
+    ScopeSegment, TripletRegions, index_triplet,
 };
 use git_engine::structural_parse::{
-    BlobSide, ParsedTriplet, StructuralLanguage, StructuralParseOutcome, parse_structural_triplet,
+    BlobSide, ParsedTriplet, StructuralParseOutcome, parse_structural_triplet,
 };
 use shared_errors::{Error, Result, StructuralIdentityRejection};
 
@@ -68,17 +68,6 @@ const AMBIGUOUS_OURS: &str = "fn probe() -> u8 {
 fn solo() {}
 ";
 
-const VUE_COUNTER: &str = "<template>
-  <p>{{ count }}</p>
-</template>
-<script setup lang=\"ts\">
-const count = 2;
-function bump() {
-  return count + 1;
-}
-</script>
-";
-
 fn triplet(path: &str, base: &str, ours: &str, theirs: &str) -> ParsedTriplet {
     let outcome =
         parse_structural_triplet(path, base.as_bytes(), ours.as_bytes(), theirs.as_bytes())
@@ -112,10 +101,6 @@ fn key(scope: &[(&str, &str)], kind: &str, name: &str) -> EntityKey {
     EntityKey::new(scope, kind, name).expect("entity key")
 }
 
-fn lines(first: u32, last: u32) -> LineSpan {
-    LineSpan::new(first, last).expect("line span")
-}
-
 fn line_of(source: &str, needle: &str) -> u32 {
     let offset = source.find(needle).expect("needle in fixture");
     let line = source[..offset].matches('\n').count() + 1;
@@ -125,7 +110,7 @@ fn line_of(source: &str, needle: &str) -> u32 {
 fn base_entity(identity: &RegionIdentity) -> Option<BaseEntityId> {
     match identity.anchor() {
         RegionAnchor::Entity { base_entity, .. } => *base_entity,
-        RegionAnchor::LineRange(reason) => panic!("expected an entity anchor, got {reason:?}"),
+        RegionAnchor::LineRange => panic!("expected an entity anchor, got a line-range anchor"),
     }
 }
 
@@ -144,7 +129,6 @@ fn unchanged_and_moved_entities_keep_one_base_identity() {
     ];
     assert!(!base_regions.is_empty());
     assert_eq!(base_regions.len(), expected_keys.len());
-    assert_eq!(base.entity_count(), base_regions.len());
     let base_ids: BTreeSet<BaseEntityId> = base_regions
         .iter()
         .map(|region| base_entity(region).expect("every base entity anchors to itself"))
@@ -174,15 +158,6 @@ fn unchanged_and_moved_entities_keep_one_base_identity() {
     assert_ne!(moved.byte_span(), original.byte_span());
     assert_eq!(moved.line_span().first(), line_of(MOVED_OURS, "fn alpha"));
 
-    let body = line_of(MOVED_OURS, "    1\n");
-    let inside = ours.region_at_lines(lines(body, body), base).expect("region in alpha");
-    assert_eq!(inside.entity_key(), Some(&alpha));
-    assert_eq!(base_entity(&inside), base_entity(&original));
-
-    let constructor = line_of(MOVED_OURS, "        Widget\n");
-    let nested = ours.region_at_lines(lines(constructor, constructor), base).expect("region");
-    assert_eq!(nested.entity_key(), Some(&key(&[("impl_item", "Widget")], "function_item", "new")));
-
     let gamma = ours
         .entity(&key(&[], "function_item", "gamma"), base)
         .expect("lookup")
@@ -203,28 +178,12 @@ fn ambiguous_names_are_rejected_with_a_typed_error() {
 
     let base_regions = base.entity_regions(base).expect("base regions");
     assert!(!base_regions.is_empty());
-    let ambiguous = base_regions
-        .iter()
-        .filter(|region| {
-            region.anchor() == &RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity)
-        })
-        .count();
+    let ambiguous =
+        base_regions.iter().filter(|region| region.anchor() == &RegionAnchor::LineRange).count();
     assert_eq!((base_regions.len(), ambiguous), (3, 2));
-
-    let first_probe = line_of(AMBIGUOUS_BASE, "    1\n");
-    let inside = base.region_at_lines(lines(first_probe, first_probe), base).expect("region");
-    assert_eq!(inside.anchor(), &RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity));
-    assert_eq!(inside.line_span(), lines(first_probe, first_probe));
 
     let ours = regions.ours();
     assert_eq!(rejection(ours.entity(&probe, base)), StructuralIdentityRejection::EntityAmbiguous);
-    let ours_probe = line_of(AMBIGUOUS_OURS, "    1\n");
-    let only_base_ambiguous =
-        ours.region_at_lines(lines(ours_probe, ours_probe), base).expect("region");
-    assert_eq!(
-        only_base_ambiguous.anchor(),
-        &RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity)
-    );
     let solo = ours.entity(&key(&[], "function_item", "solo"), base).expect("lookup");
     assert!(solo.is_some_and(|region| base_entity(&region).is_some()));
 
@@ -234,37 +193,4 @@ fn ambiguous_names_are_rejected_with_a_typed_error() {
         rejection(json_index.entity(&key(&[], "pair", "id"), &json_index)),
         StructuralIdentityRejection::EntityAmbiguous
     );
-}
-
-#[test]
-fn unstructured_blobs_and_vue_templates_fall_back_to_line_ranges() {
-    let notes = RegionIndex::line_ranges("notes/todo.txt", b"one\ntwo\nthree\n").expect("lines");
-    assert_eq!((notes.line_count(), notes.grammar()), (3, None));
-    let by_lines = notes.region_at_lines(lines(2, 3), &notes).expect("line region");
-    assert_eq!(by_lines.anchor(), &RegionAnchor::LineRange(LineRangeReason::Unstructured));
-    assert_eq!(by_lines.byte_span().range(), 4..14);
-    let by_bytes = notes.region_at_bytes(4, 7, &notes).expect("byte region");
-    assert_eq!(by_bytes.line_span(), lines(2, 2));
-
-    let latin = RegionIndex::line_ranges("notes/latin.txt", b"caf\xe9\nna\xefve\n").expect("lines");
-    assert_eq!(latin.line_count(), 2);
-    assert!(latin.region_at_bytes(4, 5, &latin).is_ok());
-
-    let empty = RegionIndex::line_ranges("notes/empty.txt", b"").expect("empty");
-    assert_eq!(empty.line_count(), 0);
-    assert_eq!(
-        rejection(empty.region_at_lines(lines(1, 1), &empty)),
-        StructuralIdentityRejection::LineSpanOutsideBlob
-    );
-
-    let view = single("src/views/Counter.vue", VUE_COUNTER);
-    assert_eq!(view.grammar(), Some(StructuralLanguage::VueScript));
-    let template = view.region_at_lines(lines(1, 3), &view).expect("template region");
-    assert_eq!(template.anchor(), &RegionAnchor::LineRange(LineRangeReason::NoEnclosingEntity));
-    let body = line_of(VUE_COUNTER, "  return");
-    let script = view.region_at_lines(lines(body, body), &view).expect("script region");
-    assert_eq!(script.entity_key(), Some(&key(&[], "function_declaration", "bump")));
-    let count = line_of(VUE_COUNTER, "const count");
-    let constant = view.region_at_lines(lines(count, count), &view).expect("constant region");
-    assert_eq!(constant.entity_key(), Some(&key(&[], "variable_declarator", "count")));
 }

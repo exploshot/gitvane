@@ -1,5 +1,12 @@
-use gitvane_core::conflict_agent::{reconcile_dispatched_draft, submit_checked};
+use gitvane_core::antigravity::AntigravityAvailability;
+use gitvane_core::conflict_agent::{
+    eligible_conflict_lane, reconcile_dispatched_draft, submit_checked,
+};
+use gitvane_core::model_providers::{
+    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
+};
 use shared_errors::{ConflictAgentRefusal, Error};
+use shared_types::account_registry::{AccountToolKind, LoginEmail};
 use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::agent_tooling::SHA1_OID_HEX_BYTES;
 use shared_types::{
@@ -114,4 +121,59 @@ fn draft_bundle() -> ConflictAgentBundle {
         }],
     )
     .expect("sealed bundle")
+}
+
+fn lane_account(
+    id: &str,
+    lane: ModelProviderLane,
+    availability: ModelProviderAvailability,
+    automatic_use: bool,
+) -> ModelProviderAccount {
+    ModelProviderAccount {
+        id: id.to_owned(),
+        tool: AccountToolKind::ClaudeCode,
+        label: id.to_owned(),
+        lane,
+        enabled: true,
+        concurrency_cap: 1,
+        model_families: vec!["claude".to_owned()],
+        running: 0,
+        cooling: None,
+        availability,
+        login_command: None,
+        login_email: LoginEmail::Absent,
+        automatic_use,
+        run_limit: None,
+        service_url: None,
+        model: None,
+        key_check: None,
+        key_refusal: None,
+    }
+}
+
+#[test]
+fn the_conflict_agent_uses_a_key_account_only_when_automatic_use_is_on() {
+    let chosen = |subscription, automatic_use| {
+        let snapshot = ModelProviderSnapshot {
+            revision: String::new(),
+            accounts: vec![
+                lane_account(
+                    "key",
+                    ModelProviderLane::ApiKey,
+                    ModelProviderAvailability::Ready,
+                    automatic_use,
+                ),
+                lane_account("subscription", ModelProviderLane::Subscription, subscription, false),
+            ],
+            available_capacity: 0,
+            cooling_capacity: 0,
+            claude_available: true,
+            codex_available: false,
+            antigravity: AntigravityAvailability::Ready,
+        };
+        eligible_conflict_lane(&snapshot, "claude").map(|lane| lane.account_id)
+    };
+    assert_eq!(chosen(ModelProviderAvailability::SignedOut, false), None);
+    assert_eq!(chosen(ModelProviderAvailability::SignedOut, true).as_deref(), Some("key"));
+    assert_eq!(chosen(ModelProviderAvailability::Ready, true).as_deref(), Some("subscription"));
 }

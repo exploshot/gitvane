@@ -770,10 +770,6 @@ pub fn list_remote_url_views(repo_path: &str) -> Result<RemoteUrlViews, Error> {
     remotes_in_config(&config)
 }
 
-pub fn list_remotes_pinned(directory: &std::fs::File) -> Result<Vec<RemoteEntry>, Error> {
-    Ok(list_remote_url_views_pinned(directory)?.effective)
-}
-
 pub fn list_remote_url_views_pinned(directory: &std::fs::File) -> Result<RemoteUrlViews, Error> {
     #[cfg(target_os = "macos")]
     return crate::repository::with_pinned_repository_config(directory, remotes_in_config);
@@ -1032,6 +1028,14 @@ pub fn capture_remote_tracking_snapshot(
         source_branch: source_branch.to_owned(),
         observed_oid: oid.to_string(),
     }))
+}
+
+pub fn checkout_of_git_directory(git_dir: &str) -> Result<PathBuf, Error> {
+    let repository = open_repository_identity(git_dir)?;
+    Ok(match repository.workdir() {
+        Some(workdir) => workdir.to_path_buf(),
+        None => repository.path().to_path_buf(),
+    })
 }
 
 fn open_repository_identity(repo_path: &str) -> Result<Repository, Error> {

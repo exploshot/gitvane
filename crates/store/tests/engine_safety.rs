@@ -1,4 +1,5 @@
-use redb::{Database, ReadableDatabase, StorageBackend, Table, TableDefinition};
+use crate::engine_format;
+use redb::{Database, StorageBackend, TableDefinition};
 use shared_errors::Error;
 use std::{
     fs::File,
@@ -11,13 +12,11 @@ use std::{
     },
 };
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, MigrationBackup,
-    MigrationStep, PROBE_SYNCED, RecordKey, RecordVersion, WriteSet, backup_path,
+    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, REPOSITORY_SETTINGS,
+    RecordKey, RecordVersion, STACK_PLAN_TITLES, WriteSet, backup_path, stored_engine_format,
 };
 
 const NEXT_FORMAT: u32 = ENGINE_FORMAT + 1;
-const MARKER_KEY: &[u8] = b"migrated";
-const MARKER_VALUE: &[u8] = b"yes";
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const OVERSIZED_EXPORT_FORMAT: u32 = 99;
 const RECORD_COUNT: u64 = 3;
@@ -32,34 +31,12 @@ fn engine_file(directory: &tempfile::TempDir) -> PathBuf {
 
 fn put(engine: &Engine, key: &RecordKey, value: &str) -> RecordVersion {
     let mut set = WriteSet::new();
-    set.put(&PROBE_SYNCED, key, &value.to_owned()).expect("stage");
+    set.put(&STACK_PLAN_TITLES, key, &value.to_owned()).expect("stage");
     engine.submit(set).expect("submit").wait().expect("commit")
 }
 
 fn read(engine: &Engine, key: &RecordKey) -> Option<String> {
-    engine.snapshot().expect("snapshot").get(&PROBE_SYNCED, key).expect("get").map(|r| r.value)
-}
-
-fn add_marker(table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(), Error> {
-    table.insert(MARKER_KEY, MARKER_VALUE).expect("insert");
-    Ok(())
-}
-
-fn applied_step(_table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(), Error> {
-    Ok(())
-}
-
-fn refuse_step(_table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(), Error> {
-    Err(Error::Migration { version_found: ENGINE_FORMAT, version_expected: NEXT_FORMAT })
-}
-
-fn steps_ending_with(format: u32, last: MigrationStep) -> Vec<MigrationStep> {
-    let inert = usize::try_from(format - 2).expect("format fits usize");
-    std::iter::repeat_n(applied_step as MigrationStep, inert).chain([last]).collect()
-}
-
-fn open_at(path: &Path, format: u32, steps: &[MigrationStep]) -> Result<Engine, Error> {
-    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, steps, MigrationBackup::Retain)
+    engine.snapshot().expect("snapshot").get(&STACK_PLAN_TITLES, key).expect("get").map(|r| r.value)
 }
 
 fn backup_files(directory: &tempfile::TempDir) -> usize {
@@ -77,7 +54,7 @@ fn backup_files(directory: &tempfile::TempDir) -> usize {
 fn newer_format_is_refused_without_writing() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
-    open_at(&path, NEXT_FORMAT, &[]).expect("create newer").close().expect("close");
+    engine_format::set_format(&path, NEXT_FORMAT);
     let before = std::fs::read(&path).expect("read file");
     let refused = Engine::open(&path, DEFAULT_COMMIT_LIMITS);
     assert!(matches!(
@@ -95,54 +72,68 @@ fn migration_backs_up_then_advances_the_format() {
     let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open");
     put(&engine, &key, "before");
     engine.close().expect("close");
-    let migrated =
-        open_at(&path, NEXT_FORMAT, &steps_ending_with(NEXT_FORMAT, add_marker)).expect("migrate");
+    engine_format::set_format(&path, ENGINE_FORMAT - 1);
+    let migrated = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("migrate");
     assert_eq!(read(&migrated, &key).as_deref(), Some("before"));
     migrated.close().expect("close");
+    assert_eq!(stored_engine_format(&path).expect("format"), Some(ENGINE_FORMAT));
     let backup = backup_path(&path);
     assert!(backup.exists());
-    let restored = Engine::open(&backup, DEFAULT_COMMIT_LIMITS).expect("backup opens at v1");
+    assert_eq!(stored_engine_format(&backup).expect("backup format"), Some(ENGINE_FORMAT - 1));
+    let restored = Engine::open(&backup, DEFAULT_COMMIT_LIMITS).expect("backup migrates");
     assert_eq!(read(&restored, &key).as_deref(), Some("before"));
     restored.close().expect("close");
-    open_at(&path, NEXT_FORMAT, &[]).expect("already migrated").close().expect("close");
-    let raw = Database::builder().open(&path).expect("raw open");
-    let table = raw.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
-    assert!(table.get(MARKER_KEY).expect("get").is_some());
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("already migrated").close().expect("close");
 }
 
 #[test]
 fn successive_durable_migrations_keep_exactly_one_backup() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
-    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
-    open_at(&path, NEXT_FORMAT, &steps_ending_with(NEXT_FORMAT, add_marker))
-        .expect("first")
-        .close()
-        .expect("close");
+    engine_format::set_format(&path, ENGINE_FORMAT - 2);
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("first").close().expect("close");
     assert_eq!(backup_files(&directory), 1);
-    open_at(&path, NEXT_FORMAT + 1, &steps_ending_with(NEXT_FORMAT + 1, applied_step))
-        .expect("second")
-        .close()
-        .expect("close");
+    engine_format::set_format(&path, ENGINE_FORMAT - 1);
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("second").close().expect("close");
     assert_eq!(backup_files(&directory), 1);
+    assert_eq!(
+        stored_engine_format(&backup_path(&path)).expect("backup format"),
+        Some(ENGINE_FORMAT - 1)
+    );
 }
 
 #[test]
 fn failed_migration_keeps_the_old_format_and_the_backup() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
-    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
-    let refused = open_at(&path, NEXT_FORMAT, &steps_ending_with(NEXT_FORMAT, refuse_step));
+    const LEGACY_FORMAT: u32 = 1;
+    engine_format::set_format(&path, LEGACY_FORMAT);
+    {
+        let database = Database::open(&path).expect("raw open");
+        let write = database.begin_write().expect("raw write");
+        let key =
+            [REPOSITORY_SETTINGS.prefix().bytes, RecordKey::new().text("malformed").as_bytes()]
+                .concat();
+        let malformed = [0_u64.to_be_bytes().as_slice(), &[1, 0xff]].concat();
+        write
+            .open_table(RAW_RECORDS)
+            .expect("raw table")
+            .insert(key.as_slice(), malformed.as_slice())
+            .expect("malformed record");
+        write.commit().expect("raw commit");
+    }
+    let refused = Engine::open(&path, DEFAULT_COMMIT_LIMITS);
     assert!(
-        matches!(
-            refused,
-            Err(Error::Migration { version_found: ENGINE_FORMAT, version_expected: NEXT_FORMAT })
-        ),
+        matches!(refused, Err(Error::Store { operation: "decode", .. })),
         "{:?}",
         refused.err()
     );
     assert!(backup_path(&path).exists());
-    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("still v1").close().expect("close");
+    assert_eq!(stored_engine_format(&path).expect("old format"), Some(LEGACY_FORMAT));
+    assert_eq!(
+        stored_engine_format(&backup_path(&path)).expect("backup format"),
+        Some(LEGACY_FORMAT)
+    );
 }
 
 const FOREIGN_COMMIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -178,17 +169,16 @@ async fn a_commit_from_another_handle_advances_the_subscribed_counter() {
 fn migration_refuses_while_another_handle_is_open() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
-    let holder = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open");
-    let peer = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("probe admits a peer");
-    peer.close().expect("close peer");
-    let refused = open_at(&path, NEXT_FORMAT, &steps_ending_with(NEXT_FORMAT, add_marker));
+    engine_format::set_format(&path, ENGINE_FORMAT - 1);
+    let holder = Database::builder()
+        .set_concurrency_mode(redb::ConcurrencyMode::MultiWriter)
+        .open(&path)
+        .expect("raw holder");
+    let refused = Engine::open(&path, DEFAULT_COMMIT_LIMITS);
     assert!(matches!(refused, Err(Error::StoreBusy { .. })), "{:?}", refused.err());
     assert!(!backup_path(&path).exists());
     holder.close().expect("close");
-    open_at(&path, NEXT_FORMAT, &steps_ending_with(NEXT_FORMAT, add_marker))
-        .expect("migrate once alone")
-        .close()
-        .expect("close");
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("migrate once alone").close().expect("close");
 }
 
 #[test]
@@ -307,7 +297,8 @@ fn fault_keeps_acknowledged_writes(kind: io::ErrorKind, writes: bool, syncs: boo
     fail_writes.store(writes, Ordering::SeqCst);
     fail_syncs.store(syncs, Ordering::SeqCst);
     let mut set = WriteSet::new();
-    set.put(&PROBE_SYNCED, &RecordKey::new().text("doomed"), &"lost".to_owned()).expect("stage");
+    set.put(&STACK_PLAN_TITLES, &RecordKey::new().text("doomed"), &"lost".to_owned())
+        .expect("stage");
     let outcome = engine.submit(set).expect("submit").wait();
     assert!(matches!(outcome, Err(Error::Store { .. })), "{outcome:?}");
     fail_writes.store(false, Ordering::SeqCst);
@@ -315,7 +306,7 @@ fn fault_keeps_acknowledged_writes(kind: io::ErrorKind, writes: bool, syncs: boo
     let record = engine
         .snapshot()
         .expect("snapshot")
-        .get(&PROBE_SYNCED, &acknowledged)
+        .get(&STACK_PLAN_TITLES, &acknowledged)
         .expect("get")
         .expect("acknowledged write survives");
     assert_eq!((record.version, record.value.as_str()), (version, "safe"));

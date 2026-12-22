@@ -9,37 +9,24 @@ pub enum LayerAction {
     Refresh,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayerField {
-    Name,
-    Packages,
-    Flake,
-}
-
-impl LayerField {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Name => copy::LAYER_NAME,
-            Self::Packages => copy::LAYER_PACKAGES,
-            Self::Flake => copy::LAYER_FLAKE,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum LayerField {
+        Name => (copy::LAYER_NAME, copy::LAYER_NAME_PLACEHOLDER, None),
+        Packages => (
+            copy::LAYER_PACKAGES,
+            copy::LAYER_PACKAGES_PLACEHOLDER,
+            Some(copy::LAYER_PACKAGES_HINT),
+        ),
+        Flake => (
+            copy::LAYER_FLAKE,
+            copy::LAYER_FLAKE_PLACEHOLDER,
+            Some(copy::LAYER_FLAKE_HINT),
+        ),
     }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Name => copy::LAYER_NAME_PLACEHOLDER,
-            Self::Packages => copy::LAYER_PACKAGES_PLACEHOLDER,
-            Self::Flake => copy::LAYER_FLAKE_PLACEHOLDER,
-        }
-    }
-
-    pub fn hint(self) -> Option<&'static str> {
-        match self {
-            Self::Name => None,
-            Self::Packages => Some(copy::LAYER_PACKAGES_HINT),
-            Self::Flake => Some(copy::LAYER_FLAKE_HINT),
-        }
-    }
+    label: &'static str = 0;
+    placeholder: &'static str = 1;
+    hint: Option<&'static str> = 2;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

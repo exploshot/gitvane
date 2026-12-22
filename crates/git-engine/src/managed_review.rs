@@ -278,7 +278,6 @@ pub struct ManagedReviewTransferProgress {
 pub struct ManagedReviewControl {
     cancelled: Arc<AtomicBool>,
     deadline: Instant,
-    checkpoint: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
     progress: Arc<Mutex<ManagedReviewTransferProgress>>,
     protected: Arc<BTreeSet<ManagedReviewKey>>,
     sandbox_bytes: u64,
@@ -291,26 +290,12 @@ impl Default for ManagedReviewControl {
 impl ManagedReviewControl {
     pub fn new() -> Self {
         Self {
-            checkpoint: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Instant::now() + FETCH_DEADLINE,
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
             protected: Arc::default(),
             sandbox_bytes: MAX_SANDBOX_BYTES,
         }
-    }
-    pub fn with_deadline(deadline: Instant) -> Self {
-        Self {
-            checkpoint: None,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            deadline: deadline.min(Instant::now() + FETCH_DEADLINE),
-            progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
-            protected: Arc::default(),
-            sandbox_bytes: MAX_SANDBOX_BYTES,
-        }
-    }
-    pub fn with_checkpoint(checkpoint: Arc<dyn Fn() -> Result<()> + Send + Sync>) -> Self {
-        Self { checkpoint: Some(checkpoint), ..Self::new() }
     }
     pub fn with_protected(self, protected: BTreeSet<ManagedReviewKey>) -> Self {
         Self { protected: Arc::new(protected), ..self }
@@ -322,9 +307,6 @@ impl ManagedReviewControl {
         self.cancelled.store(true, Ordering::Release);
     }
     pub fn check(&self) -> Result<()> {
-        if let Some(checkpoint) = &self.checkpoint {
-            checkpoint()?;
-        }
         if self.cancelled.load(Ordering::Acquire) {
             return Err(refused(Rejection::Interrupted));
         }
@@ -420,16 +402,8 @@ struct DiskUsage {
     bytes: u64,
     entries: usize,
 }
-#[cfg(debug_assertions)]
-thread_local! {
-    static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
-}
 
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
-    #[cfg(debug_assertions)]
-    if depth == 0 {
-        FULL_SCAN_COUNT.with(|count| count.set(count.get() + 1));
-    }
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
@@ -489,10 +463,6 @@ fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
     let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(directory, 0, &mut usage, false)?;
     Ok(usage)
-}
-#[cfg(debug_assertions)]
-pub fn managed_review_full_scan_count() -> usize {
-    FULL_SCAN_COUNT.with(Cell::get)
 }
 pub fn remove_managed_review_repository(
     root: &ManagedReviewRoot,
@@ -617,27 +587,6 @@ pub fn ensure_managed_review_repository(
     credentials: &dyn CredentialSource,
     control: &ManagedReviewControl,
 ) -> Result<ManagedReviewLease> {
-    ensure_with_driver(root, request, control, &|repo, wanted, control| {
-        fetch(repo, request, credentials, wanted, control)
-    })
-}
-
-type FetchDriver<'a> = dyn Fn(&Repository, &[Oid], &ManagedReviewControl) -> Result<()> + 'a;
-#[cfg(debug_assertions)]
-pub fn ensure_managed_review_repository_with_driver(
-    root: &ManagedReviewRoot,
-    request: &ManagedReviewRequest,
-    control: &ManagedReviewControl,
-    driver: &FetchDriver<'_>,
-) -> Result<ManagedReviewLease> {
-    ensure_with_driver(root, request, control, driver)
-}
-fn ensure_with_driver(
-    root: &ManagedReviewRoot,
-    request: &ManagedReviewRequest,
-    control: &ManagedReviewControl,
-    driver: &FetchDriver<'_>,
-) -> Result<ManagedReviewLease> {
     request.kind()?;
     control.check()?;
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
@@ -676,10 +625,11 @@ fn ensure_with_driver(
     let generation = state.generation;
     state.running = true;
     drop(state);
-    let outcome = match catch_unwind(AssertUnwindSafe(|| prepare(root, request, control, driver))) {
-        Ok(outcome) => outcome,
-        Err(_) => Err(refused(Rejection::PreparationPanicked)),
-    };
+    let outcome =
+        match catch_unwind(AssertUnwindSafe(|| prepare(root, request, control, credentials))) {
+            Ok(outcome) => outcome,
+            Err(_) => Err(refused(Rejection::PreparationPanicked)),
+        };
     let mut state = flight.state.lock().map_err(storage)?;
     state.running = false;
     if let Err(error) = &outcome {
@@ -697,7 +647,7 @@ fn prepare(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,
-    driver: &FetchDriver<'_>,
+    credentials: &dyn CredentialSource,
 ) -> Result<ManagedReviewLease> {
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
     let stage_name = format!("{}{STAGING_SUFFIX}", request.key.remote_id());
@@ -774,7 +724,13 @@ fn prepare(
                 .sandbox_bytes
                 .checked_sub(usage(&stage)?.bytes)
                 .ok_or_else(|| budget(Budget::DiskBytes))?;
-            driver(&staged, &missing, &growth.clone().with_sandbox_quota(remaining))?;
+            fetch(
+                &staged,
+                request,
+                credentials,
+                &missing,
+                &growth.clone().with_sandbox_quota(remaining),
+            )?;
         }
         control.check()?;
         verify_pair(&staged, request, control)?;
@@ -1300,25 +1256,6 @@ fn account_copied_object(
     Ok(())
 }
 
-#[cfg(debug_assertions)]
-pub fn managed_review_copy_commit_with_budget(
-    from: &Repository,
-    to: &Repository,
-    oid: Oid,
-    current_bytes: u64,
-    limit_bytes: u64,
-) -> Result<u64> {
-    let mut usage = DiskUsage { bytes: current_bytes, entries: 0 };
-    copy_commit(
-        from,
-        to,
-        oid,
-        &ManagedReviewControl::new().with_sandbox_quota(limit_bytes),
-        &mut usage,
-    )?;
-    Ok(usage.bytes)
-}
-
 fn install_verified_pack(
     from: &Repository,
     to: &Repository,
@@ -1667,15 +1604,10 @@ fn matching_fallback_refs(
     Ok(refs)
 }
 
-#[cfg(debug_assertions)]
-pub fn managed_review_matching_fallback_refs(
-    request: &ManagedReviewRequest,
-    wanted: &[Oid],
-    advertised: &[(String, Oid)],
-) -> Result<Vec<String>> {
-    matching_fallback_refs(request, wanted, advertised)
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/managed_review_mutations.rs"]
 mod mutation_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/managed_review_recovery.rs"]
+mod recovery_tests;

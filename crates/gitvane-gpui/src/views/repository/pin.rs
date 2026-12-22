@@ -14,6 +14,8 @@ impl RepositoryView {
     ) {
         match saved {
             Ok(saved) => {
+                self.open_summary_sent = saved.open_summary.clone();
+                self.open_preview = saved.open_summary;
                 if saved.pinned_ref.is_none() {
                     self.load_history_preview(saved.seed_filter.clone(), cx);
                 }

@@ -91,15 +91,6 @@ impl IssueClient {
         Ok(Self { token, client, origin })
     }
 
-    pub fn with_client(token: ApiToken, client: Client) -> Result<Self> {
-        let origin = Url::parse(YOUTRACK_ORIGIN).map_err(|_| failure(CONNECTION_FAILED))?;
-        Self::with_client_and_origin(token, client, origin)
-    }
-
-    pub fn with_client_and_origin(token: ApiToken, client: Client, origin: Url) -> Result<Self> {
-        Ok(Self { token, client, origin: normalized_origin(origin)? })
-    }
-
     pub async fn issue_preview(&self, issue_id: &str) -> Result<IssuePreviewDto> {
         valid_issue_id(issue_id)?;
         let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(CONNECTION_FAILED))?;

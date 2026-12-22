@@ -454,6 +454,7 @@ pub enum IpcAgentToolingRefusal {
     StreamRejected,
     ServerActivationRejected,
     ServerLaunchRejected,
+    CallNotWaiting,
 }
 
 impl IpcAgentToolingRefusal {
@@ -475,6 +476,7 @@ impl IpcAgentToolingRefusal {
             Self::StreamRejected => "agent_tooling_stream_rejected",
             Self::ServerActivationRejected => "agent_tooling_server_activation_rejected",
             Self::ServerLaunchRejected => "agent_tooling_server_launch_rejected",
+            Self::CallNotWaiting => "agent_tooling_call_not_waiting",
         }
     }
 }
@@ -504,6 +506,7 @@ impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
             shared_errors::AgentToolingRejection::ServerLaunchRejected => {
                 Self::ServerLaunchRejected
             }
+            shared_errors::AgentToolingRejection::CallNotWaiting => Self::CallNotWaiting,
         }
     }
 }

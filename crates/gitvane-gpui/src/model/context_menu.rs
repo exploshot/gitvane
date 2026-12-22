@@ -24,7 +24,9 @@ use super::{
 };
 use crate::copy;
 use crate::element_ids as ids;
-use crate::shortcuts::{MOVE_COMMIT_DOWN_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
+use crate::shortcuts::{
+    MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID,
+};
 use ContextCommand as C;
 
 const REMOTE_NAME_SEPARATOR: &str = "/";
@@ -40,6 +42,8 @@ const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TA
 const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
 const COMPARE_STAGES: &[&str] = &[copy::PROMPT_COMPARE_TARGET];
 const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
+const PASTE_PATCH_STAGES: &[&str] = &[copy::PROMPT_PASTE_PATCH];
+const PATCH_TEXT_NEWLINE: &str = "\n";
 const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
 
@@ -152,10 +156,6 @@ impl BranchContext {
 
     pub fn with_worktree(self, worktree: Option<BranchWorktree>) -> Self {
         Self { worktree, ..self }
-    }
-
-    pub fn with_tip(self, tip: Option<TipCommit>) -> Self {
-        Self { tip, ..self }
     }
 }
 
@@ -270,89 +270,119 @@ pub struct FolderDeletion {
     pub unmerged: Inspection<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContextCommand {
-    Checkout,
-    CheckoutCommit,
-    Merge,
-    MergeFastForwardOnly,
-    Rebase,
-    Rename,
-    Delete,
-    DeleteRemote,
-    DeleteTag,
-    SetUpstream,
-    Push,
-    Pull,
-    CreateTag,
-    CreateAnnotatedTag,
-    CreateWorktree,
-    EditMessage,
-    DropCommit,
-    MoveDown,
-    CreateBranch,
-    CopyName,
-    CopySha,
-    Revert,
-    ResetCurrent,
-    ResetSoft,
-    ResetMixed,
-    ResetHard,
-    ApplyStash,
-    PopStash,
-    DropStash,
-    OpenDiff,
-    CopyPath,
-    OpenDefault,
-    RevealFile,
-    PurgeHistory,
-    OpenIssue,
-    StartWork,
-    CopyKey,
-    SelectCommit,
-    CherryPick,
-    RebaseFromHere,
-    CompareWorkdir,
-    PinToLeft,
-    UnpinFromLeft,
-    HideRef,
-    ShowRef,
-    SoloRef,
-    UnsoloRef,
-    ApplyPatch,
-    StartPullRequest,
-    ViewPullRequest,
-    ViewPullRequestChanges,
-    OpenPullRequestInBrowser,
-    CreatePatch,
-    InspectWorktree,
-    OpenWorktreeTab,
-    RemoveWorktree,
-    RemoveWorktreeWithBranch,
-    LockWorktree,
-    UnlockWorktree,
-    CompareWorktree,
-    RunAgentHere,
-    StageFile,
-    UnstageFile,
-    RestoreFile,
-    IgnoreFile,
-    OpenSettings,
-    OpenRelease,
-    ExpandAllFolders,
-    CollapseAllFolders,
-    CopyFolderPrefix,
-    DeleteFolderBranches,
-    DeleteFolderRemoteBranches,
-    FetchRemote,
-    CopyRemoteUrl,
-    EditRemote,
-    RemoveRemote,
-    SavedEdit,
-    SavedMoveUp,
-    SavedMoveDown,
-    SavedDelete,
-    ToggleSection(RefSectionKind),
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ContextCommand {
+        Checkout => (copy::MENU_CHECKOUT, ids::CONTEXT_SLUG_CHECKOUT),
+        CheckoutCommit => (copy::MENU_CHECKOUT_COMMIT, ids::CONTEXT_SLUG_CHECKOUT_COMMIT),
+        Merge => (copy::MENU_MERGE_INTO_CURRENT, ids::CONTEXT_SLUG_MERGE),
+        MergeFastForwardOnly => (
+            copy::MENU_MERGE_FAST_FORWARD_ONLY,
+            ids::CONTEXT_SLUG_MERGE_FAST_FORWARD_ONLY,
+        ),
+        Rebase => (copy::MENU_REBASE_CURRENT_ONTO, ids::CONTEXT_SLUG_REBASE),
+        Rename => (copy::MENU_RENAME_BRANCH, ids::CONTEXT_SLUG_RENAME),
+        Delete => (copy::MENU_DELETE_BRANCH, ids::CONTEXT_SLUG_DELETE),
+        DeleteRemote => (copy::MENU_DELETE_REMOTE_BRANCH, ids::CONTEXT_SLUG_DELETE_REMOTE),
+        DeleteTag => (copy::MENU_DELETE_TAG, ids::CONTEXT_SLUG_DELETE_TAG),
+        SetUpstream => (copy::MENU_SET_UPSTREAM, ids::CONTEXT_SLUG_SET_UPSTREAM),
+        Push => (copy::MENU_PUSH, ids::CONTEXT_SLUG_PUSH),
+        Pull => (copy::MENU_PULL, ids::CONTEXT_SLUG_PULL),
+        CreateTag => (copy::MENU_CREATE_TAG, ids::CONTEXT_SLUG_CREATE_TAG),
+        CreateAnnotatedTag => (
+            copy::MENU_CREATE_ANNOTATED_TAG,
+            ids::CONTEXT_SLUG_CREATE_ANNOTATED_TAG,
+        ),
+        CreateWorktree => (copy::MENU_CREATE_WORKTREE, ids::CONTEXT_SLUG_CREATE_WORKTREE),
+        EditMessage => (copy::MENU_EDIT_MESSAGE, ids::CONTEXT_SLUG_EDIT_MESSAGE),
+        DropCommit => (copy::MENU_DROP_COMMIT, ids::CONTEXT_SLUG_DROP_COMMIT),
+        MoveDown => (copy::MENU_MOVE_DOWN, ids::CONTEXT_SLUG_MOVE_DOWN),
+        MoveUp => (copy::MENU_MOVE_UP, ids::CONTEXT_SLUG_MOVE_UP),
+        CreateBranch => (copy::MENU_CREATE_BRANCH, ids::CONTEXT_SLUG_CREATE_BRANCH),
+        CopyName => (copy::MENU_COPY_NAME, ids::CONTEXT_SLUG_COPY_NAME),
+        CopySha => (copy::MENU_COPY_SHA, ids::CONTEXT_SLUG_COPY_SHA),
+        Revert => (copy::MENU_REVERT, ids::CONTEXT_SLUG_REVERT),
+        ResetCurrent => (copy::MENU_RESET_CURRENT, ids::CONTEXT_SLUG_RESET_CURRENT),
+        ResetSoft => (copy::MENU_RESET_SOFT, ids::CONTEXT_SLUG_RESET_SOFT),
+        ResetMixed => (copy::MENU_RESET_MIXED, ids::CONTEXT_SLUG_RESET_MIXED),
+        ResetHard => (copy::MENU_RESET_HARD, ids::CONTEXT_SLUG_RESET_HARD),
+        ApplyStash => (copy::MENU_APPLY_STASH, ids::CONTEXT_SLUG_APPLY_STASH),
+        PopStash => (copy::MENU_POP_STASH, ids::CONTEXT_SLUG_POP_STASH),
+        DropStash => (copy::MENU_DROP_STASH, ids::CONTEXT_SLUG_DROP_STASH),
+        OpenDiff => (copy::MENU_OPEN_DIFF, ids::CONTEXT_SLUG_OPEN_DIFF),
+        CopyPath => (copy::MENU_COPY_PATH, ids::CONTEXT_SLUG_COPY_PATH),
+        OpenDefault => (copy::MENU_OPEN_DEFAULT, ids::CONTEXT_SLUG_OPEN_DEFAULT),
+        RevealFile => (copy::MENU_REVEAL_FILE, ids::CONTEXT_SLUG_REVEAL_FILE),
+        PurgeHistory => (copy::MENU_PURGE_HISTORY, ids::CONTEXT_SLUG_PURGE_HISTORY),
+        OpenIssue => (copy::MENU_OPEN_ISSUE, ids::CONTEXT_SLUG_OPEN_ISSUE),
+        StartWork => (copy::ISSUE_START_WORK, ids::CONTEXT_SLUG_START_WORK),
+        CopyKey => (copy::MENU_COPY_KEY, ids::CONTEXT_SLUG_COPY_KEY),
+        SelectCommit => (copy::MENU_SELECT_COMMIT, ids::CONTEXT_SLUG_SELECT_COMMIT),
+        CherryPick => (copy::OPS_CHERRY_PICK, ids::CONTEXT_SLUG_CHERRY_PICK),
+        RebaseFromHere => (copy::MENU_REBASE_FROM_HERE, ids::CONTEXT_SLUG_REBASE_FROM_HERE),
+        CompareWorkdir => (copy::MENU_COMPARE_WORKDIR, ids::CONTEXT_SLUG_COMPARE_WORKDIR),
+        PinToLeft => (copy::MENU_PIN_TO_LEFT, ids::CONTEXT_SLUG_PIN_TO_LEFT),
+        UnpinFromLeft => (copy::MENU_UNPIN_FROM_LEFT, ids::CONTEXT_SLUG_UNPIN_FROM_LEFT),
+        HideRef => (copy::MENU_HIDE_REF, ids::CONTEXT_SLUG_HIDE_REF),
+        ShowRef => (copy::MENU_SHOW_REF, ids::CONTEXT_SLUG_SHOW_REF),
+        SoloRef => (copy::MENU_SOLO_REF, ids::CONTEXT_SLUG_SOLO_REF),
+        UnsoloRef => (copy::MENU_UNSOLO_REF, ids::CONTEXT_SLUG_UNSOLO_REF),
+        ApplyPatch => (copy::MENU_APPLY_PATCH, ids::CONTEXT_SLUG_APPLY_PATCH),
+        PastePatch => (copy::MENU_PASTE_PATCH, ids::CONTEXT_SLUG_PASTE_PATCH),
+        StartPullRequest => (copy::MENU_START_PULL_REQUEST, ids::CONTEXT_SLUG_START_PULL_REQUEST),
+        ViewPullRequest => (copy::MENU_VIEW_PULL_REQUEST, ids::CONTEXT_SLUG_VIEW_PULL_REQUEST),
+        ViewPullRequestChanges => (
+            copy::MENU_VIEW_PULL_REQUEST_CHANGES,
+            ids::CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES,
+        ),
+        OpenPullRequestInBrowser => (
+            copy::MENU_OPEN_PULL_REQUEST_IN_BROWSER,
+            ids::CONTEXT_SLUG_OPEN_PULL_REQUEST_IN_BROWSER,
+        ),
+        CreatePatch => (copy::MENU_CREATE_PATCH, ids::CONTEXT_SLUG_CREATE_PATCH),
+        InspectWorktree => (copy::MENU_INSPECT_WORKTREE, ids::CONTEXT_SLUG_INSPECT_WORKTREE),
+        OpenWorktreeTab => (copy::MENU_OPEN_WORKTREE_TAB, ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB),
+        RemoveWorktree => (copy::MENU_REMOVE_WORKTREE, ids::CONTEXT_SLUG_REMOVE_WORKTREE),
+        RemoveWorktreeWithBranch => (
+            copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
+            ids::CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH,
+        ),
+        LockWorktree => (copy::WORKTREE_LOCK, ids::CONTEXT_SLUG_LOCK_WORKTREE),
+        UnlockWorktree => (copy::WORKTREE_UNLOCK, ids::CONTEXT_SLUG_UNLOCK_WORKTREE),
+        CompareWorktree => (copy::MENU_COMPARE_WORKTREE, ids::CONTEXT_SLUG_COMPARE_WORKTREE),
+        RunAgentHere => (copy::MENU_RUN_AGENT_HERE, ids::CONTEXT_SLUG_RUN_AGENT_HERE),
+        StageFile => (copy::MENU_STAGE_FILE, ids::CONTEXT_SLUG_STAGE_FILE),
+        UnstageFile => (copy::MENU_UNSTAGE_FILE, ids::CONTEXT_SLUG_UNSTAGE_FILE),
+        RestoreFile => (copy::MENU_RESTORE_FILE, ids::CONTEXT_SLUG_RESTORE_FILE),
+        IgnoreFile => (copy::MENU_IGNORE_FILE, ids::CONTEXT_SLUG_IGNORE_FILE),
+        OpenSettings => (copy::REPOSITORY_SETTINGS, ids::CONTEXT_SLUG_OPEN_SETTINGS),
+        OpenRelease => (copy::PALETTE_ACTION_RELEASE, ids::CONTEXT_SLUG_OPEN_RELEASE),
+        ExpandAllFolders => (copy::MENU_EXPAND_ALL_FOLDERS, ids::CONTEXT_SLUG_EXPAND_ALL_FOLDERS),
+        CollapseAllFolders => (
+            copy::MENU_COLLAPSE_ALL_FOLDERS,
+            ids::CONTEXT_SLUG_COLLAPSE_ALL_FOLDERS,
+        ),
+        CopyFolderPrefix => (copy::MENU_COPY_FOLDER_PREFIX, ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX),
+        DeleteFolderBranches => (
+            copy::MENU_DELETE_FOLDER_BRANCHES,
+            ids::CONTEXT_SLUG_DELETE_FOLDER_BRANCHES,
+        ),
+        DeleteFolderRemoteBranches => (
+            copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES,
+            ids::CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES,
+        ),
+        FetchRemote => (copy::MENU_FETCH_REMOTE, ids::CONTEXT_SLUG_FETCH_REMOTE),
+        CopyRemoteUrl => (copy::MENU_COPY_REMOTE_URL, ids::CONTEXT_SLUG_COPY_REMOTE_URL),
+        EditRemote => (copy::MENU_EDIT_REMOTE, ids::CONTEXT_SLUG_EDIT_REMOTE),
+        RemoveRemote => (copy::MENU_REMOVE_REMOTE, ids::CONTEXT_SLUG_REMOVE_REMOTE),
+        SavedEdit => (copy::SAVED_EDIT, ids::CONTEXT_SLUG_SAVED_EDIT),
+        SavedMoveUp => (copy::MODEL_ACTION_MOVE_UP, ids::CONTEXT_SLUG_SAVED_MOVE_UP),
+        SavedMoveDown => (copy::MODEL_ACTION_MOVE_DOWN, ids::CONTEXT_SLUG_SAVED_MOVE_DOWN),
+        SavedDelete => (copy::SAVED_DELETE, ids::CONTEXT_SLUG_SAVED_DELETE),
+        ToggleSection(kind: RefSectionKind) => (kind.title(), kind.slug()),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 impl ContextCommand {
@@ -363,183 +393,12 @@ impl ContextCommand {
         )
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Checkout => copy::MENU_CHECKOUT,
-            Self::CheckoutCommit => copy::MENU_CHECKOUT_COMMIT,
-            Self::Merge => copy::MENU_MERGE_INTO_CURRENT,
-            Self::MergeFastForwardOnly => copy::MENU_MERGE_FAST_FORWARD_ONLY,
-            Self::Rebase => copy::MENU_REBASE_CURRENT_ONTO,
-            Self::Rename => copy::MENU_RENAME_BRANCH,
-            Self::Delete => copy::MENU_DELETE_BRANCH,
-            Self::DeleteRemote => copy::MENU_DELETE_REMOTE_BRANCH,
-            Self::DeleteTag => copy::MENU_DELETE_TAG,
-            Self::SetUpstream => copy::MENU_SET_UPSTREAM,
-            Self::Push => copy::MENU_PUSH,
-            Self::Pull => copy::MENU_PULL,
-            Self::CreateTag => copy::MENU_CREATE_TAG,
-            Self::CreateAnnotatedTag => copy::MENU_CREATE_ANNOTATED_TAG,
-            Self::CreateWorktree => copy::MENU_CREATE_WORKTREE,
-            Self::EditMessage => copy::MENU_EDIT_MESSAGE,
-            Self::DropCommit => copy::MENU_DROP_COMMIT,
-            Self::MoveDown => copy::MENU_MOVE_DOWN,
-            Self::CreateBranch => copy::MENU_CREATE_BRANCH,
-            Self::CopyName => copy::MENU_COPY_NAME,
-            Self::CopySha => copy::MENU_COPY_SHA,
-            Self::Revert => copy::MENU_REVERT,
-            Self::ResetCurrent => copy::MENU_RESET_CURRENT,
-            Self::ResetSoft => copy::MENU_RESET_SOFT,
-            Self::ResetMixed => copy::MENU_RESET_MIXED,
-            Self::ResetHard => copy::MENU_RESET_HARD,
-            Self::ApplyStash => copy::MENU_APPLY_STASH,
-            Self::PopStash => copy::MENU_POP_STASH,
-            Self::DropStash => copy::MENU_DROP_STASH,
-            Self::OpenDiff => copy::MENU_OPEN_DIFF,
-            Self::CopyPath => copy::MENU_COPY_PATH,
-            Self::OpenDefault => copy::MENU_OPEN_DEFAULT,
-            Self::RevealFile => copy::MENU_REVEAL_FILE,
-            Self::PurgeHistory => copy::MENU_PURGE_HISTORY,
-            Self::OpenIssue => copy::MENU_OPEN_ISSUE,
-            Self::StartWork => copy::ISSUE_START_WORK,
-            Self::CopyKey => copy::MENU_COPY_KEY,
-            Self::SelectCommit => copy::MENU_SELECT_COMMIT,
-            Self::CherryPick => copy::OPS_CHERRY_PICK,
-            Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
-            Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
-            Self::PinToLeft => copy::MENU_PIN_TO_LEFT,
-            Self::UnpinFromLeft => copy::MENU_UNPIN_FROM_LEFT,
-            Self::HideRef => copy::MENU_HIDE_REF,
-            Self::ShowRef => copy::MENU_SHOW_REF,
-            Self::SoloRef => copy::MENU_SOLO_REF,
-            Self::UnsoloRef => copy::MENU_UNSOLO_REF,
-            Self::ApplyPatch => copy::MENU_APPLY_PATCH,
-            Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
-            Self::ViewPullRequest => copy::MENU_VIEW_PULL_REQUEST,
-            Self::ViewPullRequestChanges => copy::MENU_VIEW_PULL_REQUEST_CHANGES,
-            Self::OpenPullRequestInBrowser => copy::MENU_OPEN_PULL_REQUEST_IN_BROWSER,
-            Self::CreatePatch => copy::MENU_CREATE_PATCH,
-            Self::InspectWorktree => copy::MENU_INSPECT_WORKTREE,
-            Self::OpenWorktreeTab => copy::MENU_OPEN_WORKTREE_TAB,
-            Self::RemoveWorktree => copy::MENU_REMOVE_WORKTREE,
-            Self::RemoveWorktreeWithBranch => copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
-            Self::LockWorktree => copy::WORKTREE_LOCK,
-            Self::UnlockWorktree => copy::WORKTREE_UNLOCK,
-            Self::CompareWorktree => copy::MENU_COMPARE_WORKTREE,
-            Self::RunAgentHere => copy::MENU_RUN_AGENT_HERE,
-            Self::StageFile => copy::MENU_STAGE_FILE,
-            Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
-            Self::RestoreFile => copy::MENU_RESTORE_FILE,
-            Self::IgnoreFile => copy::MENU_IGNORE_FILE,
-            Self::OpenSettings => copy::REPOSITORY_SETTINGS,
-            Self::OpenRelease => copy::PALETTE_ACTION_RELEASE,
-            Self::ExpandAllFolders => copy::MENU_EXPAND_ALL_FOLDERS,
-            Self::CollapseAllFolders => copy::MENU_COLLAPSE_ALL_FOLDERS,
-            Self::CopyFolderPrefix => copy::MENU_COPY_FOLDER_PREFIX,
-            Self::DeleteFolderBranches => copy::MENU_DELETE_FOLDER_BRANCHES,
-            Self::DeleteFolderRemoteBranches => copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES,
-            Self::FetchRemote => copy::MENU_FETCH_REMOTE,
-            Self::CopyRemoteUrl => copy::MENU_COPY_REMOTE_URL,
-            Self::EditRemote => copy::MENU_EDIT_REMOTE,
-            Self::SavedEdit => copy::SAVED_EDIT,
-            Self::SavedMoveUp => copy::MODEL_ACTION_MOVE_UP,
-            Self::SavedMoveDown => copy::MODEL_ACTION_MOVE_DOWN,
-            Self::SavedDelete => copy::SAVED_DELETE,
-            Self::RemoveRemote => copy::MENU_REMOVE_REMOTE,
-            Self::ToggleSection(kind) => kind.title(),
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Checkout => ids::CONTEXT_SLUG_CHECKOUT,
-            Self::CheckoutCommit => ids::CONTEXT_SLUG_CHECKOUT_COMMIT,
-            Self::Merge => ids::CONTEXT_SLUG_MERGE,
-            Self::MergeFastForwardOnly => ids::CONTEXT_SLUG_MERGE_FAST_FORWARD_ONLY,
-            Self::Rebase => ids::CONTEXT_SLUG_REBASE,
-            Self::Rename => ids::CONTEXT_SLUG_RENAME,
-            Self::Delete => ids::CONTEXT_SLUG_DELETE,
-            Self::DeleteRemote => ids::CONTEXT_SLUG_DELETE_REMOTE,
-            Self::DeleteTag => ids::CONTEXT_SLUG_DELETE_TAG,
-            Self::SetUpstream => ids::CONTEXT_SLUG_SET_UPSTREAM,
-            Self::Push => ids::CONTEXT_SLUG_PUSH,
-            Self::Pull => ids::CONTEXT_SLUG_PULL,
-            Self::CreateTag => ids::CONTEXT_SLUG_CREATE_TAG,
-            Self::CreateAnnotatedTag => ids::CONTEXT_SLUG_CREATE_ANNOTATED_TAG,
-            Self::CreateWorktree => ids::CONTEXT_SLUG_CREATE_WORKTREE,
-            Self::EditMessage => ids::CONTEXT_SLUG_EDIT_MESSAGE,
-            Self::DropCommit => ids::CONTEXT_SLUG_DROP_COMMIT,
-            Self::MoveDown => ids::CONTEXT_SLUG_MOVE_DOWN,
-            Self::CreateBranch => ids::CONTEXT_SLUG_CREATE_BRANCH,
-            Self::CopyName => ids::CONTEXT_SLUG_COPY_NAME,
-            Self::CopySha => ids::CONTEXT_SLUG_COPY_SHA,
-            Self::Revert => ids::CONTEXT_SLUG_REVERT,
-            Self::ResetCurrent => ids::CONTEXT_SLUG_RESET_CURRENT,
-            Self::ResetSoft => ids::CONTEXT_SLUG_RESET_SOFT,
-            Self::ResetMixed => ids::CONTEXT_SLUG_RESET_MIXED,
-            Self::ResetHard => ids::CONTEXT_SLUG_RESET_HARD,
-            Self::ApplyStash => ids::CONTEXT_SLUG_APPLY_STASH,
-            Self::PopStash => ids::CONTEXT_SLUG_POP_STASH,
-            Self::DropStash => ids::CONTEXT_SLUG_DROP_STASH,
-            Self::OpenDiff => ids::CONTEXT_SLUG_OPEN_DIFF,
-            Self::CopyPath => ids::CONTEXT_SLUG_COPY_PATH,
-            Self::OpenDefault => ids::CONTEXT_SLUG_OPEN_DEFAULT,
-            Self::RevealFile => ids::CONTEXT_SLUG_REVEAL_FILE,
-            Self::PurgeHistory => ids::CONTEXT_SLUG_PURGE_HISTORY,
-            Self::OpenIssue => ids::CONTEXT_SLUG_OPEN_ISSUE,
-            Self::StartWork => ids::CONTEXT_SLUG_START_WORK,
-            Self::CopyKey => ids::CONTEXT_SLUG_COPY_KEY,
-            Self::SelectCommit => ids::CONTEXT_SLUG_SELECT_COMMIT,
-            Self::CherryPick => ids::CONTEXT_SLUG_CHERRY_PICK,
-            Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
-            Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
-            Self::PinToLeft => ids::CONTEXT_SLUG_PIN_TO_LEFT,
-            Self::UnpinFromLeft => ids::CONTEXT_SLUG_UNPIN_FROM_LEFT,
-            Self::HideRef => ids::CONTEXT_SLUG_HIDE_REF,
-            Self::ShowRef => ids::CONTEXT_SLUG_SHOW_REF,
-            Self::SoloRef => ids::CONTEXT_SLUG_SOLO_REF,
-            Self::UnsoloRef => ids::CONTEXT_SLUG_UNSOLO_REF,
-            Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
-            Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
-            Self::ViewPullRequest => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST,
-            Self::ViewPullRequestChanges => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES,
-            Self::OpenPullRequestInBrowser => ids::CONTEXT_SLUG_OPEN_PULL_REQUEST_IN_BROWSER,
-            Self::CreatePatch => ids::CONTEXT_SLUG_CREATE_PATCH,
-            Self::InspectWorktree => ids::CONTEXT_SLUG_INSPECT_WORKTREE,
-            Self::OpenWorktreeTab => ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB,
-            Self::RemoveWorktree => ids::CONTEXT_SLUG_REMOVE_WORKTREE,
-            Self::RemoveWorktreeWithBranch => ids::CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH,
-            Self::LockWorktree => ids::CONTEXT_SLUG_LOCK_WORKTREE,
-            Self::UnlockWorktree => ids::CONTEXT_SLUG_UNLOCK_WORKTREE,
-            Self::CompareWorktree => ids::CONTEXT_SLUG_COMPARE_WORKTREE,
-            Self::RunAgentHere => ids::CONTEXT_SLUG_RUN_AGENT_HERE,
-            Self::StageFile => ids::CONTEXT_SLUG_STAGE_FILE,
-            Self::UnstageFile => ids::CONTEXT_SLUG_UNSTAGE_FILE,
-            Self::RestoreFile => ids::CONTEXT_SLUG_RESTORE_FILE,
-            Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
-            Self::OpenSettings => ids::CONTEXT_SLUG_OPEN_SETTINGS,
-            Self::OpenRelease => ids::CONTEXT_SLUG_OPEN_RELEASE,
-            Self::ExpandAllFolders => ids::CONTEXT_SLUG_EXPAND_ALL_FOLDERS,
-            Self::CollapseAllFolders => ids::CONTEXT_SLUG_COLLAPSE_ALL_FOLDERS,
-            Self::CopyFolderPrefix => ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX,
-            Self::DeleteFolderBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_BRANCHES,
-            Self::DeleteFolderRemoteBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES,
-            Self::FetchRemote => ids::CONTEXT_SLUG_FETCH_REMOTE,
-            Self::CopyRemoteUrl => ids::CONTEXT_SLUG_COPY_REMOTE_URL,
-            Self::EditRemote => ids::CONTEXT_SLUG_EDIT_REMOTE,
-            Self::SavedEdit => ids::CONTEXT_SLUG_SAVED_EDIT,
-            Self::SavedMoveUp => ids::CONTEXT_SLUG_SAVED_MOVE_UP,
-            Self::SavedMoveDown => ids::CONTEXT_SLUG_SAVED_MOVE_DOWN,
-            Self::SavedDelete => ids::CONTEXT_SLUG_SAVED_DELETE,
-            Self::RemoveRemote => ids::CONTEXT_SLUG_REMOVE_REMOTE,
-            Self::ToggleSection(kind) => kind.slug(),
-        }
-    }
-
     pub fn shortcut_id(self) -> Option<&'static str> {
         match self {
             Self::StageFile => Some(STAGE_SELECTED_ID),
             Self::UnstageFile => Some(UNSTAGE_SELECTED_ID),
             Self::MoveDown => Some(MOVE_COMMIT_DOWN_ID),
+            Self::MoveUp => Some(MOVE_COMMIT_UP_ID),
             _ => None,
         }
     }
@@ -606,6 +465,7 @@ impl ContextCommand {
             Self::CreateAnnotatedTag => ANNOTATED_TAG_STAGES,
             Self::CreateWorktree => WORKTREE_STAGES,
             Self::EditMessage => EDIT_MESSAGE_STAGES,
+            Self::PastePatch => PASTE_PATCH_STAGES,
             Self::SetUpstream => UPSTREAM_STAGES,
             Self::CompareWorktree => COMPARE_STAGES,
             _ => NAME_STAGES,
@@ -624,7 +484,7 @@ impl ContextCommand {
                 Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
             }
             Self::CreateWorktree => Some((copy::JOB_CONTEXT_WORKTREE, copy::WORKTREE_ADD_FAILED)),
-            Self::EditMessage | Self::DropCommit | Self::MoveDown => {
+            Self::EditMessage | Self::DropCommit | Self::MoveUp | Self::MoveDown => {
                 Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
             }
             Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
@@ -757,7 +617,8 @@ const REF_VIEW_GROUP: Group = &[
 ];
 const TAG_GROUP: Group = &[C::CreateTag, C::CreateAnnotatedTag];
 const COPY_SHA_GROUP: Group = &[C::CopySha];
-const TIP_HISTORY_GROUP: Group = &[C::EditMessage, C::MoveDown, C::Revert, C::DropCommit];
+const TIP_HISTORY_GROUP: Group =
+    &[C::EditMessage, C::MoveUp, C::MoveDown, C::Revert, C::DropCommit];
 const RESET_MODES: &[ContextCommand] = &[C::ResetSoft, C::ResetMixed, C::ResetHard];
 const BRANCH_GROUPS: &[Group] = &[
     &[
@@ -781,6 +642,7 @@ const BRANCH_GROUPS: &[Group] = &[
         C::ViewPullRequestChanges,
         C::OpenPullRequestInBrowser,
         C::ApplyPatch,
+        C::PastePatch,
         C::Rename,
         C::RemoveWorktreeWithBranch,
         C::Delete,
@@ -799,6 +661,7 @@ const REMOTE_GROUPS: &[Group] = &[
         C::ViewPullRequestChanges,
         C::OpenPullRequestInBrowser,
         C::ApplyPatch,
+        C::PastePatch,
         C::DeleteRemote,
     ],
     COPY_SHA_GROUP,
@@ -820,9 +683,11 @@ const COMMIT_GROUPS: &[Group] = &[
         C::CherryPick,
         C::Revert,
         C::DropCommit,
+        C::MoveUp,
         C::MoveDown,
         C::RebaseFromHere,
         C::ApplyPatch,
+        C::PastePatch,
         C::CreatePatch,
     ],
     &[C::StartPullRequest],
@@ -917,9 +782,16 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         _ if command.is_review() => {
             target.ref_context().is_some_and(|(_, context)| context.review == ReviewLookup::Absent)
         }
-        (_, C::EditMessage | C::Revert | C::DropCommit | C::MoveDown | C::ApplyPatch) => {
-            target.ref_context().is_some_and(|(_, context)| context.tip.is_none())
-        }
+        (
+            _,
+            C::EditMessage
+            | C::Revert
+            | C::DropCommit
+            | C::MoveUp
+            | C::MoveDown
+            | C::ApplyPatch
+            | C::PastePatch,
+        ) => target.ref_context().is_some_and(|(_, context)| context.tip.is_none()),
         (ContextTarget::Folder { deletion, .. }, C::DeleteFolderBranches) => {
             deletion.as_ref().is_none_or(|deletion| deletion.remote.is_some())
         }
@@ -998,6 +870,7 @@ fn blocked(
             | C::CherryPick
             | C::Revert
             | C::DropCommit
+            | C::MoveUp
             | C::MoveDown
             | C::RebaseFromHere,
         ) => {
@@ -1012,6 +885,10 @@ fn blocked(
                 }
                 C::Revert => needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
                 C::DropCommit => linear(parents, head, inspection),
+                C::MoveUp => linear(parents, head, inspection).or(needs(
+                    head.is_some_and(|head| head.target_sha != tip.sha),
+                    copy::MENU_REASON_NO_NEWER_NEIGHBOR,
+                )),
                 C::MoveDown => linear(parents, head, inspection).or(inspection.check(|state| {
                     needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
                 })),
@@ -1400,6 +1277,18 @@ fn effect_on_mainline(
                 },
             )
         }
+        (_, C::MoveUp) => {
+            let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            plan(
+                command,
+                MutationOperation::HistoryEdit {
+                    edit: HistoryEdit::Move {
+                        commit_oid: tip.sha.to_owned(),
+                        direction: CommitMoveDirection::Newer,
+                    },
+                },
+            )
+        }
         (_, C::MoveDown) => {
             let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
             plan(
@@ -1483,8 +1372,12 @@ pub fn submit(
     command: ContextCommand,
     answers: &[String],
 ) -> Result<ContextEffect, OperationRefusal> {
-    let name = answers.first().map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
-    let name = name.ok_or(OperationRefusal::EmptyName)?;
+    let given = answers.first().filter(|answer| !answer.trim().is_empty());
+    let given = given.ok_or(OperationRefusal::EmptyName)?;
+    if command == C::PastePatch {
+        return Ok(ContextEffect::Plan(apply_patch_plan(format!("{given}{PATCH_TEXT_NEWLINE}"))));
+    }
+    let name = given.trim();
     let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let operation = match (target, command) {
         (ContextTarget::Worktree { path, .. }, C::CompareWorktree) => {
@@ -1813,7 +1706,9 @@ impl ContextMenu {
     }
 
     pub fn multiline_prompt(&self) -> bool {
-        self.prompt().is_some_and(|(command, _)| command == ContextCommand::EditMessage)
+        self.prompt().is_some_and(|(command, _)| {
+            matches!(command, ContextCommand::EditMessage | ContextCommand::PastePatch)
+        })
     }
 
     pub fn prompt(&self) -> Option<(ContextCommand, Option<&str>)> {
@@ -1943,7 +1838,10 @@ impl ContextMenu {
             _ => OperationRefusal::EmptyName,
         };
         let text = prompt.text.as_deref().filter(|text| !text.trim().is_empty()).ok_or(blank)?;
-        let answer = text.trim().to_owned();
+        let answer = match command {
+            ContextCommand::PastePatch => text.to_owned(),
+            _ => text.trim().to_owned(),
+        };
         let mut answers = prompt.answers.clone();
         answers.push(answer);
         if answers.len() < command.prompt_stages().len() {

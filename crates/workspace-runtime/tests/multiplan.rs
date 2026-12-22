@@ -1,20 +1,25 @@
+use crate::record_seed::SeedStore;
+
 use std::sync::Arc;
 
 use shared_errors::{Error, MultiplanRejection};
-use shared_types::flow::{FlowExecution, FlowPackage, MultiplanFlowApproval};
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage, MultiplanFlowApproval};
 use shared_types::multiplan::{
     Multiplan, MultiplanApproval, MultiplanApprovalState, MultiplanApprovedDecision,
-    MultiplanBucket, MultiplanBuildState, MultiplanBuildWindow, MultiplanCiStatus,
-    MultiplanDecision, MultiplanDependency, MultiplanDependencyKind, MultiplanGroup, MultiplanPr,
-    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionOption,
-    MultiplanQuestionSource, MultiplanQuestionState, MultiplanRepository, MultiplanRepositoryState,
-    MultiplanSize, MultiplanSnapshot, MultiplanStandingState, ProviderPrIdentity,
+    MultiplanAskRequest, MultiplanBucket, MultiplanBuildState, MultiplanBuildWindow,
+    MultiplanCiStatus, MultiplanDecision, MultiplanDependency, MultiplanDependencyKind,
+    MultiplanEdit, MultiplanGroup, MultiplanPatchOp, MultiplanPr, MultiplanPrSource,
+    MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource,
+    MultiplanQuestionState, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
+    MultiplanSnapshot, MultiplanStandingState, ProviderPrIdentity,
 };
 use workspace_runtime::multiplan::{
     analyse_multiplan, approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
     mint_build_local_pr_id, multiplan_build_local_pr_id, multiplan_local_pr_id, queued_builds,
     ready_build_package, require_flow_merge_identity, standings,
 };
+use workspace_runtime::multiplan_edit::edit;
+use workspace_runtime::multiplan_questions::ask_question;
 use workspace_runtime::space_programmes::{PlanReport, ProgrammeAuthor, SharedProgramme};
 
 const MULTIPLAN_ID: &str = "multiplan-1";
@@ -391,7 +396,7 @@ async fn build_fixture() -> BuildFixture {
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(repository).await.expect("repository record");
+    store.seed_repository(repository).await.expect("repository record");
     let mut snapshot = fixture();
     snapshot.prs.remove(0);
     snapshot.multiplan.repository_ids = vec![REPOSITORY_ID.to_owned()];
@@ -439,9 +444,20 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     fixture
         .store
-        .create_multiplan_flow_execution(execution, snapshot.multiplan.revision)
+        .admit_multiplan_flow_execution(execution, snapshot.multiplan.revision, false, |_| Ok(()))
         .await
         .expect("claim")
+}
+
+async fn stop_build(fixture: &BuildFixture, execution: &FlowExecution) {
+    let mut stopped = execution.clone();
+    stopped.revision += 1;
+    stopped.state = FlowExecutionState::Stopped;
+    fixture
+        .store
+        .update_multiplan_flow_execution(stopped, execution.revision, MultiplanPrStatus::NotStarted)
+        .await
+        .expect("stop");
 }
 
 #[tokio::test]
@@ -456,6 +472,7 @@ async fn alternate_author_publication_cannot_bypass_current_or_stale_multiplan_a
             .await,
         Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
     ));
+    stop_build(&fixture, &execution).await;
     let mut snapshot =
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("load").expect("multiplan");
     assert_eq!(snapshot.prs.len(), 1);
@@ -472,6 +489,61 @@ async fn alternate_author_publication_cannot_bypass_current_or_stale_multiplan_a
 }
 
 #[tokio::test]
+async fn a_building_pull_request_and_its_order_change_only_after_the_build() {
+    let fixture = build_fixture().await;
+    let execution = recorded_build(&fixture).await;
+    let store = &fixture.store;
+    let snapshot = store::load_multiplan(store, MULTIPLAN_ID).expect("load").expect("multiplan");
+    let mut revision = snapshot.multiplan.revision;
+    let plan = MultiplanEdit::PlanPr {
+        title: "Docs".to_owned(),
+        repository_id: snapshot.prs[0].repository_id.clone(),
+        branch: None,
+    };
+    let order = MultiplanEdit::Patch(MultiplanPatchOp::AddDependency {
+        from_pr_key: SECOND_KEY.to_owned(),
+        to_pr_key: "docs".to_owned(),
+        kind: MultiplanDependencyKind::MergeFirst,
+    });
+    let rename = |pr: &str| MultiplanEdit::RenamePr { pr: pr.to_owned(), title: "New".to_owned() };
+    for other in [plan, rename("docs")] {
+        let edited = edit(store, MULTIPLAN_ID, vec![other], revision, 5).await.expect("edit");
+        revision = edited.snapshot.multiplan.revision;
+    }
+    let question = MultiplanAskRequest {
+        multiplan_id: MULTIPLAN_ID.to_owned(),
+        pr_id: Some(SECOND_ID.to_owned()),
+        prompt: "Which path?".to_owned(),
+        options: vec!["Ship".to_owned(), "Wait".to_owned()],
+        recommended_option_index: None,
+        recommendation_note: None,
+        required: false,
+        expected_revision: revision,
+    };
+    let refusals = [
+        edit(store, MULTIPLAN_ID, vec![order.clone()], revision, 6).await.map(drop),
+        edit(store, MULTIPLAN_ID, vec![rename(SECOND_KEY)], revision, 6).await.map(drop),
+        ask_question(store, question, 6).map(drop),
+    ];
+    for refusal in refusals {
+        let Err(Error::Multiplan { reason: MultiplanRejection::PullRequestBuilding { pr_key } }) =
+            refusal
+        else {
+            panic!("a building pull request was changed");
+        };
+        assert_eq!(pr_key, SECOND_KEY);
+    }
+
+    stop_build(&fixture, &execution).await;
+    let stopped = store::load_multiplan(store, MULTIPLAN_ID).expect("load").expect("multiplan");
+    let ordered = edit(store, MULTIPLAN_ID, vec![order], stopped.multiplan.revision, 7)
+        .await
+        .expect("order after the build");
+    let approval = approval_state(&ordered.snapshot, SECOND_ID).expect("approval");
+    assert_eq!(approval, MultiplanApprovalState::Changed);
+}
+
+#[tokio::test]
 async fn manual_merge_requires_the_artifacts_original_hash_and_target() {
     let fixture = build_fixture().await;
     let execution = recorded_build(&fixture).await;
@@ -485,6 +557,7 @@ async fn manual_merge_requires_the_artifacts_original_hash_and_target() {
         merge_guard(&fixture.store, &fixture.path, &id, "refs/heads/other").await,
         Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
     ));
+    stop_build(&fixture, &execution).await;
     let mut snapshot =
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     assert_eq!(snapshot.prs.len(), 1);

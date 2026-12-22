@@ -31,6 +31,20 @@ pub fn skipped_entry_text(entry: &git_engine::SkippedTeamDocumentRef) -> String 
     }
 }
 
+fn overridden_relay() -> Result<Option<String>> {
+    match std::env::var(TEAM_RELAY_URL_ENV) {
+        Ok(url) => Ok(Some(url)),
+        Err(VarError::NotPresent) => Ok(None),
+        Err(VarError::NotUnicode(_)) => {
+            Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() })
+        }
+    }
+}
+
+pub(crate) fn uses_account_relay(store: &SqlStore) -> Result<bool> {
+    Ok(overridden_relay()?.is_none() && app_settings(store)?.presence.relay == TeamRelay::Account)
+}
+
 pub fn choose_team_relay(
     overridden: Option<String>,
     settings: &PresenceSettings,
@@ -55,13 +69,7 @@ pub async fn bind_team_endpoint(
     store: Arc<SqlStore>,
     baked_account_url: Option<&'static str>,
 ) -> Result<(TeamDocumentEndpoint, Arc<PresenceHost>)> {
-    let overridden = match std::env::var(TEAM_RELAY_URL_ENV) {
-        Ok(url) => Some(url),
-        Err(VarError::NotPresent) => None,
-        Err(VarError::NotUnicode(_)) => {
-            return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
-        }
-    };
+    let overridden = overridden_relay()?;
     let chosen = run_blocking(RELAY_CHOICE_OPERATION, move || {
         let settings = app_settings(&store)?;
         let offered = overridden.is_none() && settings.presence.relay == TeamRelay::Account;

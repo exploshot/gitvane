@@ -27,7 +27,9 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::probe_cache::ProbeCache;
-use crate::provider_issues::checked_issue_url;
+use crate::provider_issues::{
+    IssueReport, checked_issue_url, comments_of, github_comment, report_comments,
+};
 use crate::transport::{
     ApiClient, GuardedPage,
     conditional::ConditionalFetch,
@@ -416,6 +418,20 @@ impl GithubAdapter {
         parse_repository(&self.client.get(&["repos", owner, name]).await?, self.scope().instance())
     }
 
+    pub async fn repository_by_remote_id(
+        &self,
+        remote_id: &RemoteRepositoryId,
+    ) -> Result<RepositorySummary> {
+        let summary = parse_repository(
+            &self.client.get(&["repositories", remote_id.as_str()]).await?,
+            self.scope().instance(),
+        )?;
+        if summary.remote_id != *remote_id {
+            return Err(wire::rejected("repository identity changed"));
+        }
+        Ok(summary)
+    }
+
     pub(crate) async fn repository_path(
         &self,
         repository: &RepositoryIdentity,
@@ -510,14 +526,14 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<Option<ProviderIssue>> {
-        self.read_issue(repository, number, false).await
+        self.read_issue(repository, number, None).await
     }
 
     async fn read_issue(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
-        with_details: bool,
+        details: Option<&IssueReport>,
     ) -> Result<Option<ProviderIssue>> {
         let mut path = self.repository_path(repository).await?;
         let (owner, name) = repository.locator().require_flat()?;
@@ -530,10 +546,10 @@ impl GithubAdapter {
             repository.locator(),
         )?;
         match issue {
-            Some(issue) if issue.number == number && with_details => {
-                self.issue_with_details(&path, issue).await.map(Some)
-            }
-            Some(issue) if issue.number == number => Ok(Some(issue)),
+            Some(issue) if issue.number == number => match details {
+                Some(report) => self.issue_with_details(&path, issue, report).await.map(Some),
+                None => Ok(Some(issue)),
+            },
             Some(_) => Err(wire::rejected("issue number")),
             None => {
                 if wire::count(&value, "number")? != number {
@@ -574,8 +590,9 @@ impl GithubAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
-        self.read_issue(repository, number, true)
+        self.read_issue(repository, number, Some(report))
             .await?
             .ok_or(Error::ProviderIssueIsPullRequest { number })
     }
@@ -621,23 +638,19 @@ impl GithubAdapter {
         &self,
         issue_path: &[String],
         mut issue: ProviderIssue,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
-        let comments = crate::provider_issues::comment_rows(
-            &self.client,
-            &borrow_path(&[issue_path, &[GITHUB_COMMENTS_SEGMENT.to_owned()]].concat()),
-        )
-        .await?;
-        let timeline = crate::provider_issues::issue_rows(
-            &self.client,
-            &borrow_path(&[issue_path, &[GITHUB_TIMELINE_SEGMENT.to_owned()]].concat()),
-        )
-        .await?;
+        let mut comments_path = borrow_path(issue_path);
+        comments_path.push(GITHUB_COMMENTS_SEGMENT);
+        let mut timeline_path = borrow_path(issue_path);
+        timeline_path.push(GITHUB_TIMELINE_SEGMENT);
+        let arrived = |rows: &[Value]| report_comments(&issue, rows, github_comment, report);
+        let (comments, timeline) = tokio::try_join!(
+            crate::provider_issues::comment_rows(&self.client, &comments_path, &arrived),
+            crate::provider_issues::issue_rows(&self.client, &timeline_path),
+        )?;
         let complete = comments.complete && timeline.complete;
-        let comments = comments
-            .items
-            .iter()
-            .map(crate::provider_issues::github_comment)
-            .collect::<Result<Vec<_>>>()?;
+        let comments = comments_of(&comments.items, github_comment)?;
         let mut linked_issues = Vec::new();
         let mut linked_pull_requests = Vec::new();
         for event in &timeline.items {

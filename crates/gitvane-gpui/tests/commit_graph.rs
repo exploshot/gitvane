@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_gpui::model::{
-    ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphHover,
-    GraphModel, GraphRefAction, GraphRow, GraphStatus, PageEffect, PageRequest, WorktreeReadout,
-    WorktreeRowView, worktree_rows, worktree_status_targets,
+    ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, FindScope,
+    GraphHover, GraphModel, GraphRefAction, GraphRow, GraphStatus, PageEffect, PageRequest,
+    WorktreeReadout, WorktreeRowView, worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{Dimming, edge_points, lane_x};
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -16,6 +16,7 @@ use shared_types::{
     GraphPage, HistorySearchHit, HistorySearchOutcome, RefKind, Signature, Worktree,
     WorktreeUnavailableReason,
 };
+use workspace_runtime::code_index::{CodeSearchHit, CodeSearchReport};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::graph_rows::{GraphRows, RailSegment, RailStyle, RowRail};
 
@@ -123,6 +124,37 @@ fn code_search_results_map_to_a_status_and_stale_runs_are_dropped() {
     let failure = Error::Validation { reason: "broken".to_owned() };
     assert!(matches!(search.apply(second, Err(failure)), CodeSearchEffect::Failed(_)));
     assert_eq!(search.status(), CodeSearchStatus::Failed);
+}
+
+fn found_at(path: &str) -> CodeSearchReport {
+    CodeSearchReport {
+        hits: vec![CodeSearchHit {
+            blob_oid: path.to_owned(),
+            path: path.to_owned(),
+            first_line: 4,
+            last_line: 5,
+            score: 1.0,
+            text: "other\n    let needle = 1;".to_owned(),
+            text_truncated: false,
+        }],
+        truncated: false,
+        complete: true,
+    }
+}
+
+#[test]
+fn an_older_current_file_answer_never_replaces_a_newer_one() {
+    let mut search = CodeSearchModel::default();
+    search.set_scope(FindScope::Files);
+    let older = search.begin_files("need").unwrap();
+    let newer = search.begin_files("needle").unwrap();
+    let applied = search.apply_files(newer, "needle", Ok(found_at("new.rs")));
+    assert_eq!(applied, CodeSearchEffect::Applied);
+    let late = search.apply_files(older, "need", Ok(found_at("old.rs")));
+    assert_eq!(late, CodeSearchEffect::Stale);
+    let shown: Vec<(&str, u32)> =
+        search.files().iter().map(|found| (found.path.as_str(), found.line)).collect();
+    assert_eq!(shown, [("new.rs", 5)]);
 }
 
 fn expired() -> Error {

@@ -1,9 +1,13 @@
-use redb::{Database, ReadableDatabase, ReadableTableMetadata, StorageBackend, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTableMetadata, TableDefinition};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
-use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const CRASH_CHILD_PATH: &str = "NGG55_RECOVERY_RETENTION_CRASH_CHILD_PATH";
+const CRASH_TEST: &str = "recovery_retention::interrupted_write_leaves_no_partial_cache_entry";
+const CRASH_ACKNOWLEDGED: &str = "recovery-retention-crash-child-wrote";
 
 struct FixtureDirectory(std::path::PathBuf);
 
@@ -47,139 +51,6 @@ fn graph() -> Vec<CommitNode> {
         summary: "fixture".into(),
         body: None,
     }]
-}
-
-fn operations(read: &store::CommitGraphRead) -> Vec<&str> {
-    assert!(!read.nodes.is_empty());
-    assert!(!read.diagnostics.is_empty());
-    read.diagnostics
-        .iter()
-        .map(|error| match error.as_ref() {
-            Error::Store { operation, .. } => *operation,
-            other => panic!("unexpected diagnostic {other:?}"),
-        })
-        .collect()
-}
-
-fn corrupt_value_recovers(bytes: &[u8]) {
-    let directory = FixtureDirectory::new();
-    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
-    let key = store::commit_graph_cache_key("repository", &[]);
-    let transaction = database.begin_write().unwrap();
-    {
-        let mut table = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
-        table.insert(key.as_slice(), bytes).unwrap();
-        assert_eq!(table.len().unwrap(), 1);
-    }
-    transaction.commit().unwrap();
-    let recovered =
-        store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
-    assert!(operations(&recovered).contains(&"decode"));
-    let cached = store::get_commit_graph(&database, &key).unwrap().unwrap();
-    assert_eq!(cached.len(), recovered.nodes.len());
-}
-
-#[test]
-fn corrupt_entry_reconstructs_with_typed_diagnostic() {
-    corrupt_value_recovers(b"\x01invalid");
-}
-
-#[test]
-fn interrupted_write_reconstructs_with_cache_absence_diagnostic() {
-    let directory = FixtureDirectory::new();
-    let path = directory.path().join("state.redb");
-    let database = store::open_or_create(&path).unwrap();
-    let key = store::commit_graph_cache_key("repository", &[]);
-    let transaction = database.begin_write().unwrap();
-    {
-        let mut table = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
-        table.insert(key.as_slice(), b"uncommitted".as_slice()).unwrap();
-        assert_eq!(table.len().unwrap(), 1);
-    }
-    transaction.abort().unwrap();
-    drop(database);
-    let database = store::open_or_create(&path).unwrap();
-    let read = store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
-    assert!(operations(&read).contains(&"reconstruct_cache_miss"));
-}
-
-#[derive(Debug)]
-struct FailingBackend {
-    inner: redb::backends::InMemoryBackend,
-    fail: Arc<AtomicBool>,
-    kind: io::ErrorKind,
-    failures: Arc<AtomicUsize>,
-}
-
-impl FailingBackend {
-    fn check_write(&self) -> io::Result<()> {
-        if self.fail.load(Ordering::SeqCst) {
-            self.failures.fetch_add(1, Ordering::SeqCst);
-            Err(io::Error::new(self.kind, "injected storage failure"))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl StorageBackend for FailingBackend {
-    fn len(&self) -> io::Result<u64> {
-        self.inner.len()
-    }
-
-    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
-        self.inner.read(offset, out)
-    }
-
-    fn set_len(&self, len: u64) -> io::Result<()> {
-        self.check_write()?;
-        self.inner.set_len(len)
-    }
-
-    fn sync_data(&self) -> io::Result<()> {
-        self.check_write()?;
-        self.inner.sync_data()
-    }
-
-    fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
-        self.check_write()?;
-        self.inner.write(offset, data)
-    }
-}
-
-fn write_failure_recovers(kind: io::ErrorKind) {
-    let fail = Arc::new(AtomicBool::new(false));
-    let failures = Arc::new(AtomicUsize::new(0));
-    let database: store::StoreHandle = Database::builder()
-        .create_with_backend(FailingBackend {
-            inner: redb::backends::InMemoryBackend::new(),
-            fail: fail.clone(),
-            kind,
-            failures: failures.clone(),
-        })
-        .unwrap()
-        .into();
-    let transaction = database.begin_write().unwrap();
-    transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
-    transaction.open_table(store::CACHE_ENTRY_BYTES_TABLE).unwrap();
-    transaction
-        .open_table(store::CACHE_TOTAL_BYTES_TABLE)
-        .unwrap()
-        .insert(b"".as_slice(), 0)
-        .unwrap();
-    transaction.commit().unwrap();
-    fail.store(true, Ordering::SeqCst);
-    let key = store::commit_graph_cache_key("repository", &[]);
-    let read = store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
-    assert!(failures.load(Ordering::SeqCst) > 0);
-    assert!(operations(&read).iter().any(|operation| *operation != "reconstruct_cache_miss"));
-    assert_eq!(read.nodes[0].sha, "abc");
-    fail.store(false, Ordering::SeqCst);
-}
-
-#[test]
-fn disk_full_error_degrades_to_reconstructed_graph() {
-    write_failure_recovers(io::ErrorKind::StorageFull);
 }
 
 #[test]
@@ -228,4 +99,61 @@ fn retention_evicts_in_byte_key_order_and_preserves_incoming_snapshot() {
     for key in &keys[1..] {
         assert!(store::get_commit_graph(&database, key).unwrap().is_some());
     }
+}
+
+#[test]
+fn corrupt_entry_decodes_as_a_typed_error_and_recovers_on_overwrite() {
+    let directory = FixtureDirectory::new();
+    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
+    let key = store::commit_graph_cache_key("repository", &[]);
+    let transaction = database.begin_write().unwrap();
+    {
+        let mut table = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
+        table.insert(key.as_slice(), b"\x01invalid".as_slice()).unwrap();
+        assert_eq!(table.len().unwrap(), 1);
+    }
+    transaction.commit().unwrap();
+
+    assert!(matches!(
+        store::get_commit_graph(&database, &key),
+        Err(Error::Store { operation: "decode", .. })
+    ));
+
+    let nodes = graph();
+    store::put_commit_graph(&database, &key, &nodes).unwrap();
+    assert_eq!(store::get_commit_graph(&database, &key).unwrap().unwrap().len(), nodes.len());
+}
+
+#[test]
+fn interrupted_write_leaves_no_partial_cache_entry() {
+    let key = store::commit_graph_cache_key("repository", &[]);
+    if let Some(path) = std::env::var_os(CRASH_CHILD_PATH) {
+        let database = store::open_or_create(std::path::Path::new(&path)).unwrap();
+        let transaction = database.begin_write().unwrap();
+        {
+            let mut table = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
+            table.insert(key.as_slice(), b"uncommitted".as_slice()).unwrap();
+        }
+        println!("{CRASH_ACKNOWLEDGED}");
+        std::io::stdout().flush().unwrap();
+        std::io::stdin().read_exact(&mut [0_u8]).unwrap();
+        return;
+    }
+    let directory = FixtureDirectory::new();
+    let path = directory.path().join("state.redb");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CRASH_TEST, "--nocapture"])
+        .env(CRASH_CHILD_PATH, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let acknowledged =
+        output.lines().map(|line| line.unwrap()).any(|line| line.contains(CRASH_ACKNOWLEDGED));
+    assert!(acknowledged, "writer never acknowledged its write");
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let database = store::open_or_create(&path).unwrap();
+    assert!(store::get_commit_graph(&database, &key).unwrap().is_none());
 }

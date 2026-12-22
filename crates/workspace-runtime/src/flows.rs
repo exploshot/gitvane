@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use shared_errors::{Error, FlowRejection, Result};
+use shared_types::AgentCli;
+use shared_types::account_registry::AccountId;
+use shared_types::agent_runtime::AgentRunInput;
+use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
     FlowSimulation, FlowSimulationEvent,
@@ -22,7 +26,6 @@ pub const MAX_FLOW_POSITION: i32 = 6_000;
 pub const BUILTIN_FLOW_ID: &str = "implement-review-deliver";
 pub const BUILTIN_FLOW_NAME: &str = "Implement, review & deliver";
 pub const BUILTIN_FLOW_VERSION: u32 = 1;
-const DEFAULT_PROVIDER: &str = "auto";
 const DEFAULT_ROLE: &str = "From task plan";
 const ISOLATED_WORKSPACE: &str = "isolated";
 const BUILTIN_MAX_PARALLEL_AGENTS: u32 = 3;
@@ -32,7 +35,58 @@ pub const FLOW_NODE_WIDTH: i32 = 168;
 const BUILTIN_WIRE_ROOM: i32 = 128;
 pub(crate) const BUILTIN_COLUMN_PITCH: i32 = FLOW_NODE_WIDTH + BUILTIN_WIRE_ROOM;
 pub(crate) const BUILTIN_ORIGIN_X: i32 = 40;
-pub const SUPPORTED_PROVIDERS: [&str; 5] = ["auto", "codex", "antigravity", "openrouter", "dsh"];
+pub const FLOW_AGENT_AUTOMATIC: &str = "auto";
+pub const FLOW_AGENT_CODEX: &str = "codex";
+pub const FLOW_AGENT_CLAUDE: &str = "claude";
+pub const FLOW_AGENT_ANTIGRAVITY: &str = "antigravity";
+pub const FLOW_AGENT_CHOICES: [&str; 4] =
+    [FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CODEX, FLOW_AGENT_CLAUDE, FLOW_AGENT_ANTIGRAVITY];
+const ACCOUNT_PREFIX: &str = "account:";
+const CODEX_MODEL_PREFIX: &str = "gpt-";
+const CLAUDE_MODEL_PREFIX: &str = "claude-";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowAgent {
+    Automatic,
+    Chosen { cli: AgentCli, model: Option<ModelField> },
+    Account(AccountId),
+}
+
+impl FlowAgent {
+    pub fn account_value(account: &AccountId) -> String {
+        format!("{ACCOUNT_PREFIX}{account}")
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        if let Some(account) = value.strip_prefix(ACCOUNT_PREFIX) {
+            return AccountId::try_from(account.to_owned())
+                .map(Self::Account)
+                .map_err(|_| rejected(FlowRejection::UnknownAgent));
+        }
+        let (cli, model) = match value {
+            FLOW_AGENT_AUTOMATIC => return Ok(Self::Automatic),
+            FLOW_AGENT_CODEX => (AgentCli::Codex, None),
+            FLOW_AGENT_CLAUDE => (AgentCli::ClaudeCode, None),
+            FLOW_AGENT_ANTIGRAVITY => (AgentCli::Antigravity, None),
+            model if model.starts_with(CODEX_MODEL_PREFIX) => (AgentCli::Codex, Some(model)),
+            model if model.starts_with(CLAUDE_MODEL_PREFIX) => (AgentCli::ClaudeCode, Some(model)),
+            _ => return Err(rejected(FlowRejection::UnknownAgent)),
+        };
+        let model = model.map(|model| ModelField::new(model.to_owned())).transpose()?;
+        Ok(Self::Chosen { cli, model })
+    }
+
+    pub fn select(&self, input: AgentRunInput) -> AgentRunInput {
+        match self {
+            Self::Automatic => input,
+            Self::Chosen { cli, model: None } => input.with_selected_cli(*cli),
+            Self::Chosen { cli, model: Some(model) } => {
+                input.with_selected_cli(*cli).with_provider_model(model.clone())
+            }
+            Self::Account(account) => input.with_account_pin(account.clone()),
+        }
+    }
+}
 
 pub(crate) fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -82,10 +136,10 @@ pub(crate) fn validate_settings(node: &FlowNode, max_parallel_agents: u32) -> Re
                 settings.provider.as_deref().ok_or_else(|| rejected(FlowRejection::Settings))?;
             let workspace =
                 settings.workspace.as_deref().ok_or_else(|| rejected(FlowRejection::Settings))?;
+            FlowAgent::parse(provider)?;
             concurrency >= 1
                 && concurrency <= max_parallel_agents
                 && valid_text(role)
-                && SUPPORTED_PROVIDERS.contains(&provider)
                 && workspace == ISOLATED_WORKSPACE
                 && settings.max_attempts.is_none()
         }
@@ -384,7 +438,7 @@ pub fn default_settings(kind: FlowNodeType, concurrency: u32) -> FlowNodeSetting
     match kind {
         FlowNodeType::AgentsRun => FlowNodeSettings {
             role: Some(DEFAULT_ROLE.to_owned()),
-            provider: Some(DEFAULT_PROVIDER.to_owned()),
+            provider: Some(FLOW_AGENT_AUTOMATIC.to_owned()),
             concurrency: Some(concurrency),
             workspace: Some(ISOLATED_WORKSPACE.to_owned()),
             ..FlowNodeSettings::default()

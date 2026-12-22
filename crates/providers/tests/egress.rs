@@ -1,18 +1,24 @@
 use providers::egress::{
-    AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
-    EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
-    HttpResponse, HttpTransport, NoCredentials, PinnedDestination, PinnedHttpsTransport,
-    ProfileCredentials, Resolver, receive_upstream_websocket,
+    AllowedHost, Connector, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody,
+    EgressDecision, EgressExchangeContext, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
+    EgressRequest, EgressResponse, EgressService, Gateway, HttpFuture, HttpResponse, HttpTransport,
+    NoCredentials, PinnedDestination, PinnedHttpsTransport, ProfileCredentials, Resolver,
+    receive_upstream_websocket, relay_tunnel,
 };
-use providers::model_lanes::{ModelKeychain, ModelSecret};
+use providers::model_keys::{ModelKeychain, ModelSecret, model_price};
+use providers::model_spend::RunSpendMeter;
 use reqwest::{
     Url,
     header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
-use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal, Result,
+};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
+use shared_types::agent_runtime::AgentRunId;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -34,6 +40,14 @@ const CODEX_AUTH_HOST: &str = "auth.openai.com";
 const CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const NIX_CACHE_HOST: &str = "cache.nixos.org";
+const ANTIGRAVITY_TUNNEL_HOST: &str = "oauth2.googleapis.com";
+const ANTIGRAVITY_TUNNEL_URL: &str = "https://oauth2.googleapis.com/";
+const ANTIGRAVITY_SIGN_IN_URLS: [&str; 2] =
+    ["https://accounts.google.com/", "https://www.googleapis.com/"];
+const TUNNEL_BUFFER_BYTES: usize = 65_536;
+const PICTURE_BYTES: usize = 300_000;
+const LONG_TEXT_BYTES: usize = 120_000;
+const SETTLE_POLL: Duration = Duration::from_millis(5);
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
 const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
 
@@ -69,6 +83,207 @@ fn configured_model_key_is_attached_only_to_its_account_and_origin() {
     assert_eq!(value.as_bytes(), TEST_MODEL_SECRET);
     assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
     assert_denied(credentials.authorization(DISABLED_MODEL_HOST, MODEL_ACCOUNT_ID, &url));
+}
+
+const ROUTED_MODEL: &str = "vendor/coder";
+const ROUTED_LIMIT_USD_CENTS: u64 = 10;
+const ROUTED_PRICES: &[u8] = b"{\"data\":[{\"id\":\"vendor/unpriced\",\"pricing\":{}},{\"id\":\"vendor/coder\",\"pricing\":{\"prompt\":\"0.000001\",\"completion\":\"0.000004\"},\"top_provider\":{\"max_completion_tokens\":5000}}]}";
+const ROUTED_REQUEST: &[u8] = b"{\"model\":\"vendor/coder\",\"input\":\"hello\"}";
+fn complete(status: u16, body: &[u8]) -> HttpResponse {
+    HttpResponse { status, location: None, body: EgressBody::Complete(body.to_vec()) }
+}
+struct RoutedRun {
+    service: EgressService,
+    credentials: ProfileCredentials,
+    credential: AccountCredentialReference,
+    resolver: FakeResolver,
+    store: Arc<store::SqlStore>,
+    run_id: AgentRunId,
+    _directory: tempfile::TempDir,
+}
+impl RoutedRun {
+    fn new() -> Self {
+        let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+        account.credential = AccountCredentialReference::OpenAiCompatible {
+            handle: TEST_MODEL_HANDLE.to_owned(),
+            url: OPENROUTER_SERVICE_URL.to_owned(),
+            model: ROUTED_MODEL.to_owned(),
+        };
+        let credential = account.credential.clone();
+        let registry =
+            AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+        let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
+            &[],
+            &registry,
+            Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+            Arc::new(TestModelKeychain),
+        )
+        .expect("policy");
+        let directory = tempfile::tempdir().expect("directory");
+        Self {
+            service: EgressService::new(policy),
+            credentials,
+            credential,
+            resolver: FakeResolver::new(&[PUBLIC_V4]),
+            store: Arc::new(store::open_app_sql_store(directory.path()).expect("store")),
+            run_id: AgentRunId::generate().expect("run id"),
+            _directory: directory,
+        }
+    }
+
+    async fn meter(&self, session: &str) -> Arc<RunSpendMeter> {
+        let price = model_price(
+            &self.credential,
+            AccountToolKind::Codex,
+            ROUTED_MODEL,
+            &TestModelKeychain,
+            &self.resolver,
+            &FakeHttpTransport::new(vec![complete(200, ROUTED_PRICES)]),
+        )
+        .await
+        .expect("price");
+        let spending = store::RunSpending {
+            run_id: self.run_id,
+            session: session.to_owned(),
+            limit: RunSpendingLimit::UsdCents(ROUTED_LIMIT_USD_CENTS),
+            flow_limit: None,
+        };
+        let models = vec![ROUTED_MODEL.to_owned()];
+        let meter = RunSpendMeter::new(Arc::clone(&self.store), spending, models, Some(price));
+        Arc::new(meter.expect("meter"))
+    }
+
+    async fn send(
+        &self,
+        meter: Option<&Arc<RunSpendMeter>>,
+        transport: &FakeHttpTransport,
+        resource: &str,
+        body: &[u8],
+    ) -> Result<EgressResponse> {
+        let context = EgressExchangeContext {
+            session: session('a'),
+            first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+            spend: meter.cloned(),
+        };
+        let request = EgressRequest {
+            url: format!("https://{DISABLED_MODEL_HOST}/v1/{resource}"),
+            method: EgressMethod::Post,
+            account_id: MODEL_ACCOUNT_ID.to_owned(),
+            headers: Vec::new(),
+        };
+        self.service
+            .execute_until(context, request, body, &self.resolver, transport, &self.credentials)
+            .await
+            .expect("exchange")
+            .response
+    }
+}
+
+#[tokio::test]
+async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
+    let run = RoutedRun::new();
+    let meter = run.meter("first").await;
+    let (first, second) = TEST_MODEL_SECRET.split_at(TEST_MODEL_SECRET.len() / 2);
+    let (sender, receiver) = tokio::sync::mpsc::channel(3);
+    for part in [Some([&b"key "[..], first].concat()), Some([second, b" end"].concat()), None] {
+        sender.send(Ok(part)).await.expect("upstream chunk");
+    }
+    let transport = FakeHttpTransport::new(vec![HttpResponse {
+        status: 200,
+        location: None,
+        body: EgressBody::Chunked(receiver),
+    }]);
+    let reply =
+        run.send(Some(&meter), &transport, "responses", ROUTED_REQUEST).await.expect("response");
+    let EgressBody::Chunked(mut body) = reply.body else { panic!("chunked body") };
+    let mut seen = Vec::new();
+    while let Some(Some(chunk)) = body.recv().await.transpose().expect("guest chunk") {
+        seen.extend_from_slice(&chunk);
+    }
+    assert_eq!(seen, b"key [REDACTED] end");
+    for resource in ["files", "responses/resp_1", "messages/batches", "messages/batches?limit=1"] {
+        assert_denied(run.send(Some(&meter), &transport, resource, ROUTED_REQUEST).await);
+    }
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].url, format!("{OPENROUTER_SERVICE_URL}/responses"));
+    assert_eq!(
+        calls[0].authorization.as_ref().expect("key").as_bytes(),
+        [&b"Bearer "[..], TEST_MODEL_SECRET].concat()
+    );
+}
+fn refusal_of(result: Result<EgressResponse>) -> Option<ModelKeyRefusal> {
+    match result {
+        Err(Error::ModelKeyRefused { reason }) => Some(reason),
+        Ok(_) => None,
+        Err(error) => panic!("unexpected {error}"),
+    }
+}
+#[tokio::test]
+async fn a_key_run_counts_every_request_before_it_is_sent() {
+    let run = RoutedRun::new();
+    let meter = run.meter("first").await;
+    let (sender, broken_off) = tokio::sync::mpsc::channel(1);
+    sender.send(Ok(Some(b"data: {}\n".to_vec()))).await.expect("upstream chunk");
+    drop(sender);
+    let transport = FakeHttpTransport::new(vec![
+        complete(400, b"{\"error\":{}}"),
+        complete(200, b"{\"usage\":{\"input_tokens\":9,\"output_tokens\":1,\"cost\":0.06}}"),
+        HttpResponse { status: 200, location: None, body: EgressBody::Streaming(broken_off) },
+        complete(200, b"{\"usage\":{\"cost\":0.019}}"),
+        complete(200, b"{\"usage\":{\"cost\":0.01}}"),
+    ]);
+    let send = |body: &'static [u8]| run.send(Some(&meter), &transport, "responses", body);
+    let other_model = br#"{"model":"vendor/expensive","input":"hello"}"#;
+    let linked_file =
+        br#"{"model":"vendor/coder","input":[{"content":[{"type":"input_file","file_url":"https://a"}]}]}"#;
+    let hidden_history = br#"{"model":"vendor/coder","previous_response_id":"resp_1"}"#;
+    for uncounted in [&other_model[..], linked_file, hidden_history] {
+        assert_denied(send(uncounted).await);
+    }
+    assert_denied(run.send(None, &transport, "responses", ROUTED_REQUEST).await);
+    assert!(transport.calls.lock().expect("calls").is_empty());
+
+    let picture = format!("data:image/png;base64,{}", "A".repeat(PICTURE_BYTES));
+    let long = serde_json::json!({ "model": ROUTED_MODEL, "input": [{ "content": [
+        { "type": "input_image", "image_url": picture },
+        { "type": "input_text", "text": "a".repeat(LONG_TEXT_BYTES) },
+    ]}]})
+    .to_string();
+    let refused = run.send(Some(&meter), &transport, "responses", long.as_bytes()).await;
+    assert_eq!(refused.expect("a refused request is free").status, 400);
+    let sent: serde_json::Value =
+        serde_json::from_slice(&transport.calls.lock().expect("calls")[0].body).expect("body");
+    assert_eq!(sent["max_output_tokens"], 5_000);
+    assert_eq!(sent["provider"]["max_price"]["completion"], 4.0);
+    assert_eq!(send(ROUTED_REQUEST).await.expect("counted by its real cost").status, 200);
+    let EgressBody::Streaming(mut stream) = send(ROUTED_REQUEST).await.expect("stream").body else {
+        panic!("streaming body")
+    };
+    while stream.recv().await.is_some() {}
+    let settled = async |body: &'static [u8]| loop {
+        match send(body).await {
+            Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::RateLimited }) => {
+                tokio::time::sleep(SETTLE_POLL).await;
+            }
+            reply => break reply,
+        }
+    };
+    let thinking = br#"{"model":"vendor/coder","input":"hello","reasoning":{"max_tokens":4500}}"#;
+    assert_eq!(settled(thinking).await.expect("lowered to what is left").status, 200);
+    let lowered: serde_json::Value =
+        serde_json::from_slice(&transport.calls.lock().expect("calls")[3].body).expect("body");
+    let reply_tokens = lowered["max_output_tokens"].as_u64().expect("reply tokens");
+    assert!((4_800..5_000).contains(&reply_tokens));
+    assert_eq!(lowered["reasoning"]["max_tokens"], reply_tokens - 1_024);
+    let exhausted = settled(ROUTED_REQUEST).await;
+    assert_eq!(refusal_of(exhausted), Some(ModelKeyRefusal::SpendingLimit));
+    let restarted = run.meter("second").await;
+    let after_restart = run.send(Some(&restarted), &transport, "responses", ROUTED_REQUEST).await;
+    assert_eq!(refusal_of(after_restart), Some(ModelKeyRefusal::SpendingLimit));
+    run.store.restart_spending(vec![run.run_id.to_hex()]).await.expect("person resumes");
+    let resumed = run.send(Some(&restarted), &transport, "responses", ROUTED_REQUEST).await;
+    assert_eq!(refusal_of(resumed), None);
 }
 
 const PRIVATE_REBIND_ADDRESS: &str = "10.1.2.3";
@@ -168,6 +383,8 @@ fn model_account(id: &str, tool: AccountToolKind, enabled: bool) -> AccountProfi
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled,
         concurrency_cap: 1,
+        automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     }
@@ -375,6 +592,120 @@ async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
     assert_denied(broad_proxy.authorize(&broad_id, &broad_nonce, &wrong_method, &resolver));
 }
 
+#[test]
+fn antigravity_tunnel_opens_only_for_its_account_and_the_pinned_hosts() {
+    let registry = AccountRegistry::new(
+        vec![
+            model_account(MODEL_ACCOUNT_ID, AccountToolKind::Antigravity, true),
+            model_account(DISABLED_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
+        ],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("registry");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let request = |url: &str, method| EgressRequest {
+        url: url.to_owned(),
+        method,
+        account_id: String::new(),
+        headers: Vec::new(),
+    };
+    let proxy = |account: &str, sign_in: bool| {
+        let account = AccountId::try_from(account.to_owned()).expect("account");
+        let (mut policy, mut credentials) =
+            ProfileCredentials::from_configuration(&[], &registry, Some(&account)).expect("policy");
+        if sign_in {
+            credentials.allow_antigravity_sign_in(&mut policy, &account).expect("sign-in hosts");
+        }
+        EgressProxy::new(session('a'), policy).expect("proxy")
+    };
+    let id = session('a');
+    let (mut tunnel, nonce) = proxy(MODEL_ACCOUNT_ID, false);
+    let open = request(ANTIGRAVITY_TUNNEL_URL, EgressMethod::Connect);
+    tunnel.authorize(&id, &nonce, &open, &resolver).expect("pinned host");
+    for (url, method) in [
+        (ANTIGRAVITY_TUNNEL_URL, EgressMethod::Get),
+        ("https://oauth2.googleapis.com:8443/", EgressMethod::Connect),
+        ("https://storage.googleapis.com/", EgressMethod::Connect),
+        ("https://oauth2.googleapis.com.example.test/", EgressMethod::Connect),
+        ("https://8.8.8.8/", EgressMethod::Connect),
+        ("https://registry.npmjs.org/", EgressMethod::Connect),
+    ] {
+        assert_denied(tunnel.authorize(&id, &nonce, &request(url, method), &resolver));
+    }
+    let (mut sign_in, sign_in_nonce) = proxy(MODEL_ACCOUNT_ID, true);
+    for url in ANTIGRAVITY_SIGN_IN_URLS {
+        let open = request(url, EgressMethod::Connect);
+        assert_denied(tunnel.authorize(&id, &nonce, &open, &resolver));
+        sign_in.authorize(&id, &sign_in_nonce, &open, &resolver).expect("sign-in host");
+    }
+    let private = FakeResolver::new(&[PRIVATE_REBIND_ADDRESS]);
+    assert_denied(tunnel.authorize(&id, &nonce, &open, &private));
+    let (mut other, other_nonce) = proxy(DISABLED_ACCOUNT_ID, false);
+    assert_denied(other.authorize(&id, &other_nonce, &open, &resolver));
+}
+
+struct HelloRecorder(Vec<u8>);
+
+impl Read for HelloRecorder {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Write for HelloRecorder {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn client_hello(host: &str, named: bool) -> Vec<u8> {
+    let connector = openssl::ssl::SslConnector::builder(openssl::ssl::SslMethod::tls())
+        .expect("connector")
+        .build();
+    let handshake = connector
+        .configure()
+        .expect("configuration")
+        .use_server_name_indication(named)
+        .connect(host, HelloRecorder(Vec::new()));
+    let Err(openssl::ssl::HandshakeError::WouldBlock(pending)) = handshake else {
+        panic!("the handshake must wait for the server");
+    };
+    pending.get_ref().0.clone()
+}
+
+#[tokio::test]
+async fn antigravity_tunnel_forwards_only_a_client_hello_for_the_pinned_host() {
+    for (host, named, admitted) in [
+        (ANTIGRAVITY_TUNNEL_HOST, true, true),
+        ("storage.googleapis.com", true, false),
+        (ANTIGRAVITY_TUNNEL_HOST, false, false),
+    ] {
+        let hello = client_hello(host, named);
+        assert!(!hello.is_empty());
+        let (near, mut far) = tokio::io::duplex(TUNNEL_BUFFER_BYTES);
+        let (sender, mut receiver) = relay_tunnel(near, ANTIGRAVITY_TUNNEL_HOST).expect("tunnel");
+        for part in hello.chunks(hello.len().div_ceil(2)) {
+            sender.send(part.to_vec()).await.expect("upload");
+        }
+        let mut forwarded = vec![0; hello.len()];
+        let read = tokio::io::AsyncReadExt::read_exact(&mut far, &mut forwarded).await;
+        if admitted {
+            read.expect("forwarded hello");
+            assert_eq!(forwarded, hello);
+        } else {
+            assert!(read.is_err());
+            assert!(forwarded.iter().all(|byte| *byte == 0));
+            assert_denied(receiver.recv().await.expect("refusal"));
+        }
+    }
+}
+
 #[tokio::test]
 async fn guest_auth_headers_cannot_leave_selected_model_host() {
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
@@ -514,9 +845,11 @@ fn assert_denied<T>(result: Result<T>) {
 }
 
 struct RecordedHttpCall {
+    url: String,
     address: SocketAddr,
     tls_host: String,
     authorization: Option<HeaderValue>,
+    body: Vec<u8>,
 }
 
 struct FakeHttpTransport {
@@ -534,17 +867,19 @@ impl HttpTransport for FakeHttpTransport {
     fn exchange<'a>(
         &'a self,
         destination: &'a PinnedDestination,
-        _request: &'a EgressRequest,
-        _body: &'a [u8],
+        request: &'a EgressRequest,
+        body: &'a [u8],
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         if let Some((name, _)) = &authorization {
             assert_eq!(name, &AUTHORIZATION);
         }
         self.calls.lock().expect("calls").push(RecordedHttpCall {
+            url: request.url.clone(),
             address: destination.address(),
             tls_host: destination.tls_host().to_owned(),
             authorization: authorization.map(|(_, value)| value),
+            body: body.to_vec(),
         });
         let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
         Box::pin(async move { Ok(reply) })

@@ -30,8 +30,9 @@ use crate::{
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     native_rebase::native_rebase_state,
     repository::open_repository,
+    sequence_state::repository_operation_in_progress,
     structural_replay,
-    validation::{repository_operation_in_progress, validated_oid},
+    validation::validated_oid,
 };
 
 const DETACHED_HEAD_REF: &str = "HEAD";

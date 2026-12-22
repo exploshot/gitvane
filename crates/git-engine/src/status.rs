@@ -19,7 +19,7 @@ use crate::git_environment::{
 };
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
-use crate::validation::open_sequence;
+use crate::sequence_state::open_sequence;
 
 const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";

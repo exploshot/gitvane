@@ -9,7 +9,8 @@ use crate::merge::fast_forward_merge;
 use crate::merge_cleanup::{SubmoduleStatus, UNTRACKED_NO, linked_worktree_has_changes};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
-use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
+use crate::sequence_state::repository_operation_in_progress;
+use crate::validation::local_branch_name_is_valid;
 use crate::worktrees::list_worktrees;
 
 const OPERATION: &str = "fast_forward_branch";

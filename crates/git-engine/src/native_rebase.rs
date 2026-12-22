@@ -17,8 +17,9 @@ use crate::{
     },
     rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
+    sequence_state::repository_operation_in_progress,
     structural_replay,
-    validation::{repository_operation_in_progress, validated_oid},
+    validation::validated_oid,
 };
 
 const OPERATION: &str = "native_rebase";

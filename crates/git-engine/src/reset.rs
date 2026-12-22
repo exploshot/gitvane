@@ -17,7 +17,8 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_REFS_GLOB},
     repository::{git_err, open_repository},
-    validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
+    sequence_state::repository_operation_in_progress,
+    validation::{local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 

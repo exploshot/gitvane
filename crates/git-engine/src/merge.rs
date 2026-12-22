@@ -12,8 +12,8 @@ use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location, worktree_git_command,
 };
 use crate::repository::{git_err, open_repository};
+use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
-use crate::validation::repository_operation_in_progress;
 
 const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";

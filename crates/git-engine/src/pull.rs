@@ -15,7 +15,7 @@ use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
     repository::git_err,
-    validation::repository_operation_in_progress,
+    sequence_state::repository_operation_in_progress,
 };
 
 const PULL: &str = "pull";

@@ -3,7 +3,8 @@ use shared_errors::Error;
 use shared_types::BranchRenameRequest;
 
 use crate::repository::{git_err, open_repository};
-use crate::validation::{local_branch_name_is_valid, refuse_open_sequence};
+use crate::sequence_state::refuse_open_sequence;
+use crate::validation::local_branch_name_is_valid;
 
 const RENAME_BRANCH: &str = "rename_branch";
 const FORCE_RENAME: bool = false;

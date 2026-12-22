@@ -132,7 +132,9 @@ fn key_lanes_start_the_cli_with_a_placeholder_and_the_account_model() {
             panic!("key launch");
         };
         assert_eq!(model_host, host);
-        assert_eq!(command.stdin, INPUT.as_bytes());
+        let decoded: AgentRunInput = serde_json::from_slice(&command.stdin).expect("guest input");
+        assert_eq!(decoded, command.input);
+        assert_eq!(command.input.instructions().as_str(), INPUT);
         assert!(command.arguments.iter().any(|argument| argument == launched), "{host}");
         let route = (tool == AccountToolKind::Codex).then(|| format!("/openai/{API_ID}/v1"));
         assert!(

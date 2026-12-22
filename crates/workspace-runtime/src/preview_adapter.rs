@@ -281,17 +281,6 @@ impl PreviewAdapterState {
         }
     }
 
-    pub fn snapshot(&mut self) -> Result<PreviewAdapterSnapshot> {
-        if !self.ensure_root() {
-            return Err(self.unavailable_source.as_ref().ok_or_else(invalid)?.clone());
-        }
-        self.ensure_sources()?;
-        if let Some(error) = &self.unavailable_source {
-            return Err(error.clone());
-        }
-        Ok(self.snapshot.clone())
-    }
-
     pub fn document_epoch(&self) -> u64 {
         self.document_epoch
     }

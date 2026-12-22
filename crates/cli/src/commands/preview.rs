@@ -74,6 +74,7 @@ const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const COMPARE_TEARDOWN_FAILED: &str = "preview comparison teardown failed";
 const STOP_PAIR_COMPLETED: &str = "preview sessions stopped\n";
 const STOP_PAIR_UNAVAILABLE: &str = "preview sessions unavailable\n";
+const INVALID_UNAVAILABLE_CAUSE: &str = "preview unavailable cause must be a string";
 const INVALID_IDENTITY: &str = "identity must be a PreviewIdentity JSON object";
 const INVALID_LAYERS: &str = "layers must be a PreviewProposalLayer JSON array";
 const INVALID_CONTEXT: &str = "context must be a ResolutionContext JSON object";
@@ -351,7 +352,7 @@ pub async fn run_foreground_start(
         let mut start = std::pin::pin!(service.start(request));
         loop {
             let exit_status = tokio::select! {
-                outcome = &mut start => break preview_result(outcome, PreviewStartOutcome::Unavailable),
+                outcome = &mut start => break preview_result(outcome, PreviewStartOutcome::Unavailable)?,
                 _ = interrupt.recv() => EXIT_INTERRUPTED,
                 _ = terminate.recv() => EXIT_TERMINATED,
             };
@@ -403,10 +404,10 @@ pub async fn run_foreground_start(
         let outcome = tokio::select! {
             _ = interval.tick() => service.session(identity.clone())?,
             _ = interrupt.recv() => {
-                preview_result(service.stop(identity.clone(), generation), PreviewSessionOutcome::Unavailable)
+                preview_result(service.stop(identity.clone(), generation), PreviewSessionOutcome::Unavailable)?
             }
             _ = terminate.recv() => {
-                preview_result(service.stop(identity.clone(), generation), PreviewSessionOutcome::Unavailable)
+                preview_result(service.stop(identity.clone(), generation), PreviewSessionOutcome::Unavailable)?
             }
         };
         let current = match outcome {
@@ -656,23 +657,20 @@ async fn run_identity(
 fn preview_result<T>(
     result: shared_errors::Result<T>,
     unavailable: impl FnOnce(PreviewUnavailable) -> T,
-) -> T {
+) -> shared_errors::Result<T> {
     match result {
-        Ok(outcome) => outcome,
-        Err(error) => unavailable(match error {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => Ok(unavailable(match error {
             Error::Store { .. }
             | Error::StoreBusy { .. }
             | Error::StoreClosed
-            | Error::StoreWriteConflict { .. }
-            | Error::Ipc { .. } => PreviewUnavailable::Storage,
+            | Error::StoreWriteConflict { .. } => PreviewUnavailable::Storage,
             Error::RepositoryPathUnavailable { .. }
             | Error::RepositoryNotFound { .. }
             | Error::RepositoryNotInSession { .. } => PreviewUnavailable::Repository,
-            Error::Repo { .. } | Error::LocalCheckCleanupFailed { .. } => {
-                PreviewUnavailable::Workspace
-            }
-            _ => PreviewUnavailable::GuestRuntime,
-        }),
+            Error::LocalCheckCleanupFailed { .. } => PreviewUnavailable::Workspace,
+            error => return Err(error),
+        })),
     }
 }
 
@@ -684,7 +682,12 @@ fn unavailable<T: serde::Serialize>(
     Ok(Output::new(
         command,
         outcome,
-        format!("unavailable ({})\n", crate::reply::to_value(&reason)?),
+        format!(
+            "unavailable ({})\n",
+            crate::reply::to_value(&reason)?
+                .as_str()
+                .ok_or_else(|| Error::Ipc { detail: INVALID_UNAVAILABLE_CAUSE.to_owned() })?
+        ),
     )?
     .with_exit_class(ErrorClass::Unavailable))
 }
@@ -964,7 +967,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                     .start(StartPreviewRequest { repository_path, identity: identity.clone() })
                     .await,
                 PreviewStartOutcome::Unavailable,
-            );
+            )?;
             match outcome {
                 PreviewStartOutcome::Session(session) => {
                     let record = match store.get_durable_preview_session(identity) {
@@ -1038,7 +1041,7 @@ async fn run_session_command(
         let outcome = preview_result(
             service.stop_by_session_id(session_id),
             PreviewSessionOutcome::Unavailable,
-        );
+        )?;
         let PreviewSessionOutcome::Session(session) = &outcome else {
             return session_output(name, outcome, false);
         };
@@ -1148,11 +1151,8 @@ fn run_sources(
         None
     } else {
         let mut state = PreviewAdapterState::new(revision_root);
-        match state.source_paths(&changed_paths).and_then(|(paths, _)| {
-            state.snapshot()?;
-            Ok(paths)
-        }) {
-            Ok(paths) => (!paths.is_empty()).then_some(paths),
+        match state.source_paths(&changed_paths) {
+            Ok((paths, _)) => (!paths.is_empty()).then_some(paths),
             Err(_) => None,
         }
     };
@@ -1628,7 +1628,7 @@ async fn prepare_comparison(
                 )
                 .await,
             PreviewStartOutcome::Unavailable,
-        );
+        )?;
         if let PreviewStartOutcome::Session(session) = &started {
             live.guard.track(session.identity.clone(), session.generation);
             match store.get_durable_preview_session(identity) {

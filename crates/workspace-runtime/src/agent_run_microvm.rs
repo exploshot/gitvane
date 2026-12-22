@@ -1112,7 +1112,12 @@ pub fn check_preview_image(app_data: &Path) -> Result<()> {
     let bytes = read_manifest(&directory.join(MANIFEST_FILE), None)?;
     let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
     open_artifact(&directory.join(KERNEL_FILE), manifest.kernel_bytes())?;
-    open_artifact(&directory.join(BASE_DISK_FILE), manifest.rootfs_shipped_bytes())?;
+    verify_disk(
+        &directory.join(BASE_DISK_FILE),
+        manifest.rootfs_digest(),
+        manifest.rootfs_shipped_bytes(),
+        false,
+    )?;
     Ok(())
 }
 
@@ -1209,19 +1214,16 @@ pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal
 }
 
 pub fn check_scratch_root(app_data_dir: &Path) -> Result<()> {
-    let root = open_scratch_root(app_data_dir)?;
+    let _root = open_scratch_root(app_data_dir)?;
     #[cfg(target_os = "macos")]
-    verify_external_scratch(app_data_dir, &root)?;
-    drop(root);
+    verify_external_scratch(app_data_dir, &_root)?;
     Ok(())
 }
 
 pub fn check_preview_sidecars(resource_dir: Option<&Path>) -> Result<()> {
-    let directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
+    let _directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
     #[cfg(target_os = "linux")]
-    LinuxSidecars::resolve(&directory.join(SIDECAR_DIRECTORY), host_architecture()?)?;
-    #[cfg(not(target_os = "linux"))]
-    let _ = directory;
+    LinuxSidecars::resolve(&_directory.join(SIDECAR_DIRECTORY), host_architecture()?)?;
     Ok(())
 }
 

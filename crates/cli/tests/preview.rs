@@ -1916,3 +1916,79 @@ fn preview_export_ignores_an_unparsable_proxy_when_nothing_is_fetched() {
     let reply: Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert_eq!(reply["result"], json!({"kind":"unavailable","value":"pullRequest"}), "{reply}");
 }
+
+#[test]
+fn preview_text_prints_the_plain_unavailable_cause() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data.path())
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["preview", "identity", FIXTURE_PULL_REQUEST_ID, &fixture.head.to_string()])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_UNAVAILABLE)));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "unavailable (repository)\n");
+}
+
+struct UnreachableGuestLayers;
+
+impl PreviewGuestLayers for UnreachableGuestLayers {
+    fn ensure<'a>(&'a self, _layers: &'a [&'static str]) -> GuestLayerProvision<'a> {
+        Box::pin(async {
+            Err(Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Artifact,
+                reason: shared_errors::MicroVmRefusal::GuestLayerFetchFailed(
+                    shared_errors::GuestFetchFailure::Unreachable,
+                ),
+            })
+        })
+    }
+}
+
+#[test]
+fn preview_compare_preserves_the_guest_layer_fetch_error() {
+    use gitvane_cli::commands::preview::{ComparisonSide, run_foreground_compare_with_capacity};
+    let fixture = common::repository();
+    let data = tempfile::tempdir().unwrap();
+    let (pull_id, before, after) = linked_comparison_pair(data.path(), &fixture);
+    let sql = store::open_app_sql_store(data.path()).unwrap();
+    authorize_comparison_pair(&sql, &[before, after]);
+    let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
+    let failure = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(run_foreground_compare_with_capacity(
+            &global,
+            pull_id.as_str(),
+            ComparisonSide::Before,
+            gitvane_cli::commands::preview::ForegroundCompareOptions {
+                capacity: SINGLE_VM_CAPACITY,
+                data_directory: Some(data.path()),
+                guest: Some(gitvane_cli::commands::preview::InjectedPreviewGuest {
+                    launcher: std::sync::Arc::new(CompareLauncher::new(false)),
+                    layers: std::sync::Arc::new(UnreachableGuestLayers),
+                }),
+            },
+            gitvane_cli::commands::preview::preview_signals,
+            |_| Ok(()),
+        ))
+        .unwrap_err();
+    let expected = Error::MicroVmRefused {
+        stage: shared_errors::MicroVmStage::Artifact,
+        reason: shared_errors::MicroVmRefusal::GuestLayerFetchFailed(
+            shared_errors::GuestFetchFailure::Unreachable,
+        ),
+    };
+    assert_eq!(failure.code(), expected.code());
+    assert_eq!(failure.class(), expected.class());
+    assert!(matches!(
+        failure,
+        gitvane_cli::reply::Failure::Local(Error::MicroVmRefused {
+            reason: shared_errors::MicroVmRefusal::GuestLayerFetchFailed(
+                shared_errors::GuestFetchFailure::Unreachable
+            ),
+            ..
+        })
+    ));
+}

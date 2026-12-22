@@ -50,7 +50,7 @@ impl ReloadingPreviewLauncher {
     fn resolve(&self) -> Result<Arc<dyn PreviewGuestLauncher>> {
         let resources = self.paths.resources.as_deref().ok_or(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestLayerUnavailable,
+            reason: MicroVmRefusal::MissingSidecar,
         })?;
         let bundle =
             crate::agent_run_microvm::MicroVmBundle::locate(resources, &self.paths.app_data)?;
@@ -847,12 +847,17 @@ impl PreviewService {
         .await
         {
             Ok(images) => images,
-            Err(Error::MicroVmRefused {
-                reason: MicroVmRefusal::GuestLayerUnavailable, ..
-            }) => {
-                return Ok(PreviewConfigurationOutcome::Unavailable(
-                    PreviewUnavailable::GuestImage,
-                ));
+            Err(Error::MicroVmRefused { stage, reason }) => {
+                return Ok(PreviewConfigurationOutcome::Unavailable(match reason {
+                    MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::MissingGuestImage => {
+                        PreviewUnavailable::GuestImage
+                    }
+                    MicroVmRefusal::InvalidGuestDigest => PreviewUnavailable::GuestImageInvalid,
+                    MicroVmRefusal::MissingSidecar | MicroVmRefusal::SidecarDigestMismatch => {
+                        PreviewUnavailable::Sidecars
+                    }
+                    reason => return Err(Error::MicroVmRefused { stage, reason }),
+                }));
             }
             Err(error) => return Err(error),
         };
@@ -915,34 +920,34 @@ impl PreviewService {
                 return Ok(PreviewReview::Unavailable(reason));
             }
         };
-        let mut preconditions = match self.preflight().await {
-            Ok(preconditions) => preconditions,
-            Err(_) => vec![PreviewUnavailable::Isolation],
+        let (mut preconditions, preflight_error) = match self.preflight().await {
+            Ok(preconditions) => (preconditions, None),
+            Err(error) => (Vec::new(), Some(error)),
         };
         let mut settings = self.settings(identity.clone())?;
-        if settings.is_none() && !preconditions.iter().any(|reason| reason.is_image()) {
-            match self.read_configuration(repository_path, &identity, false).await {
-                Ok(PreviewConfigurationOutcome::Draft(draft)) => {
+        if settings.is_none()
+            && preflight_error.is_none()
+            && !preconditions.iter().any(|reason| reason.is_image())
+        {
+            match self.read_configuration(repository_path, &identity, false).await? {
+                PreviewConfigurationOutcome::Draft(draft) => {
                     let draft = *draft;
                     self.save_proposals(identity.clone(), draft.layers, draft.context, None)?;
                     settings = self.settings(identity.clone())?;
                 }
-                Ok(PreviewConfigurationOutcome::Rejected(_)) => {
+                PreviewConfigurationOutcome::Rejected(_) => {
                     preconditions.push(PreviewUnavailable::Configuration)
                 }
-                Ok(PreviewConfigurationOutcome::Unavailable(reason)) => preconditions.push(reason),
-                Err(_) => preconditions.push(PreviewUnavailable::Storage),
+                PreviewConfigurationOutcome::Unavailable(reason) => preconditions.push(reason),
             }
         }
-        let session = match self.store.get_preview_session(identity.clone())? {
-            Some(session) => PreviewSessionOutcome::Session(session),
-            None => PreviewSessionOutcome::Absent,
-        };
+        let session = self.session(identity.clone())?;
         Ok(PreviewReview::Opened(Box::new(PreviewReviewState {
             identity,
             settings,
             session,
             preconditions,
+            preflight_error,
         })))
     }
 
@@ -1082,13 +1087,6 @@ impl PreviewService {
     }
 
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
-        match self.session_inner(identity) {
-            Ok(outcome) => Ok(outcome),
-            Err(_) => Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
-        }
-    }
-
-    fn session_inner(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
         if self.peer {
             return Ok(match self.store.get_durable_preview_session(identity) {
                 Ok(Some(record))
@@ -2222,6 +2220,7 @@ pub struct PreviewReviewState {
     pub settings: Option<PreviewSettings>,
     pub session: PreviewSessionOutcome,
     pub preconditions: Vec<PreviewUnavailable>,
+    pub preflight_error: Option<Error>,
 }
 
 #[derive(Debug, Clone)]

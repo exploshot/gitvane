@@ -387,6 +387,7 @@ impl PreviewModel {
                 }));
                 if approved(settings) {
                     view.can_start = !self.busy
+                        && opened.preflight_error.is_none()
                         && launchable(settings)
                         && startable(&opened.session)
                         && opened.preconditions.iter().all(|reason| reason.is_image());
@@ -401,6 +402,7 @@ impl PreviewModel {
         }
         view.commands
             .extend(opened.preconditions.iter().copied().map(unavailable_line).map(str::to_owned));
+        view.commands.extend(opened.preflight_error.iter().map(ToString::to_string));
         view.can_stop = !self.busy && stoppable(&opened.session).is_some();
         match &opened.session {
             PreviewSessionOutcome::Session(session) => {

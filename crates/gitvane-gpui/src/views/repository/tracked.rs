@@ -48,12 +48,9 @@ impl RepositoryView {
         self.cancel_flight(kind, cx);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        let routine = kind != LoadKind::Repository;
-        let id = jobs.update(cx, |jobs, cx| match (work.read_start(), routine) {
-            (Some(_), true) => jobs.enqueue_routine(label, cx),
-            (Some(_), false) => jobs.enqueue(label, cx),
-            (None, true) => jobs.start_routine(label, cx),
-            (None, false) => jobs.start(label, cx),
+        let id = jobs.update(cx, |jobs, cx| match work.read_start() {
+            Some(_) => jobs.enqueue_routine(label, cx),
+            None => jobs.start_routine(label, cx),
         });
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = run_started(&jobs, &messages, id, work, cx).await;

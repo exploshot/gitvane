@@ -19,14 +19,11 @@ fn headless_red_fixture_renders_a_red_pixel() {
     let frame = view.pump_until_frame(FRAME_TIMEOUT).expect("buffer-rendered frame");
     assert_eq!(frame.width, VIEW_WIDTH);
     assert_eq!(frame.height, VIEW_HEIGHT);
-    let stride = frame.stride.expect("wpe_buffer_shm_get_stride") as usize;
-    assert!(stride >= frame.width as usize * 4, "stride must cover a full packed row");
-
     let pixels = frame.pixels.expect("wpe_buffer_import_to_pixels");
     let row = (frame.height / 2) as usize;
     let col = (frame.width / 2) as usize;
-    let offset = row * stride + col * 4;
-    let pixel = &pixels[offset..offset + 4];
+    let offset = row * pixels.stride + col * 4;
+    let pixel = &pixels.bytes[offset..offset + 4];
     // Cairo CAIRO_FORMAT_ARGB32 (NGG-4180): host-endian 0xAARRGGBB, so a
     // little-endian capture stores BGRA bytes.
     assert_eq!(

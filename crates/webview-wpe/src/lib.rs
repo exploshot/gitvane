@@ -50,6 +50,8 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+const BYTES_PER_PIXEL: usize = 4;
+
 pub struct Display {
     raw: *mut sys::WPEDisplay,
 }
@@ -91,11 +93,15 @@ pub struct DmaBufFrame {
     pub planes: Vec<DmaBufPlane>,
 }
 
+pub struct Pixels {
+    pub stride: usize,
+    pub bytes: Vec<u8>,
+}
+
 pub struct Frame {
     pub width: i32,
     pub height: i32,
-    pub stride: Result<u32, Error>,
-    pub pixels: Result<Vec<u8>, Error>,
+    pub pixels: Result<Pixels, Error>,
     pub dmabuf: Option<DmaBufFrame>,
 }
 
@@ -126,10 +132,9 @@ unsafe extern "C" fn on_buffer_rendered(
 unsafe fn build_frame(buffer: *mut sys::WPEBuffer) -> Result<Frame, Error> {
     let width = unsafe { sys::wpe_buffer_get_width(buffer) };
     let height = unsafe { sys::wpe_buffer_get_height(buffer) };
-    let stride = unsafe { buffer_stride(buffer, width) };
-    let pixels = unsafe { import_pixels(buffer) };
+    let pixels = unsafe { import_pixels(buffer, width, height) };
     let dmabuf = unsafe { dma_buf_frame(buffer) }?;
-    Ok(Frame { width, height, stride, pixels, dmabuf })
+    Ok(Frame { width, height, pixels, dmabuf })
 }
 
 unsafe fn gerror_message(error: *const sys::GError) -> String {
@@ -140,24 +145,36 @@ unsafe fn gerror_message(error: *const sys::GError) -> String {
     unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
 }
 
-unsafe fn buffer_stride(buffer: *mut sys::WPEBuffer, width: i32) -> Result<u32, Error> {
-    if width <= 0 {
-        return Err(Error::InvalidArgument("wpe_buffer_get_width"));
-    }
+unsafe fn buffer_stride(
+    buffer: *mut sys::WPEBuffer,
+    width: i32,
+    height: i32,
+    size: usize,
+) -> Result<usize, Error> {
+    let row = usize::try_from(width).map_err(|_| Error::InvalidArgument("wpe_buffer_get_width"))?
+        * BYTES_PER_PIXEL;
+    let rows =
+        usize::try_from(height).map_err(|_| Error::InvalidArgument("wpe_buffer_get_height"))?;
     let is_shm = unsafe {
         sys::g_type_check_instance_is_a(buffer as sys::gpointer, sys::wpe_buffer_shm_get_type())
     };
-    if is_shm == sys::FALSE {
-        return Err(Error::Rejected("wpe_buffer_shm_get_stride"));
-    }
-    let stride = unsafe { sys::wpe_buffer_shm_get_stride(buffer) };
-    if stride < (width as u32) * 4 {
-        return Err(Error::Rejected("wpe_buffer_shm_get_stride"));
+    let stride = if is_shm == sys::FALSE {
+        size.checked_div(rows).ok_or(Error::InvalidArgument("wpe_buffer_get_height"))?
+    } else {
+        unsafe { sys::wpe_buffer_shm_get_stride(buffer) as usize }
+    };
+    let packed = stride.checked_mul(rows).ok_or(Error::Rejected("wpe_buffer_import_to_pixels"))?;
+    if row == 0 || stride < row || packed > size {
+        return Err(Error::Rejected("wpe_buffer_import_to_pixels"));
     }
     Ok(stride)
 }
 
-unsafe fn import_pixels(buffer: *mut sys::WPEBuffer) -> Result<Vec<u8>, Error> {
+unsafe fn import_pixels(
+    buffer: *mut sys::WPEBuffer,
+    width: i32,
+    height: i32,
+) -> Result<Pixels, Error> {
     let mut error: *mut sys::GError = ptr::null_mut();
     // The GBytes stays owned by `buffer` (transfer none, NGG-4180).
     let bytes = unsafe { sys::wpe_buffer_import_to_pixels(buffer, &mut error) };
@@ -177,7 +194,9 @@ unsafe fn import_pixels(buffer: *mut sys::WPEBuffer) -> Result<Vec<u8>, Error> {
     if size > (isize::MAX as sys::gsize) {
         return Err(Error::Rejected("g_bytes_get_data"));
     }
-    Ok(unsafe { std::slice::from_raw_parts(data as *const u8, size) }.to_vec())
+    let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size) }.to_vec();
+    let stride = unsafe { buffer_stride(buffer, width, height, bytes.len()) }?;
+    Ok(Pixels { stride, bytes })
 }
 
 unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Result<Option<DmaBufFrame>, Error> {

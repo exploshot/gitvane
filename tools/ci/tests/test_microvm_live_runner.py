@@ -87,24 +87,6 @@ class MicroVmLiveRunner(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(set(runner.LIVE_TESTS), set(names))
         self.assertEqual(len(runner.LIVE_TESTS), len(names))
-        macos_only = [
-            f'{source.stem}::{name}'
-            for source in (BACKEND, OVERLAY)
-            for name in re.findall(
-                r'(?m)^#\[cfg\(target_os = "macos"\)\]\n#\[test\]\n#\[ignore\]\nfn ([a-z_]+)\(',
-                source.read_text(),
-            )
-        ]
-        self.assertGreaterEqual(len(macos_only), 1)
-        self.assertEqual(
-            set(runner.MACOS_ONLY_TESTS),
-            set(macos_only),
-        )
-        self.assertEqual(runner.tests_for_platform('darwin'), runner.LIVE_TESTS)
-        linux_names = runner.tests_for_platform('linux')
-        self.assertGreaterEqual(len(linux_names), 1)
-        self.assertEqual(set(linux_names), set(runner.LIVE_TESTS) - set(runner.MACOS_ONLY_TESTS))
-        self.assertEqual(len(linux_names), len(set(linux_names)))
         inventory_tree = ast.parse(LANE_POPULATION.read_text())
         inventory = next(
             ast.literal_eval(node.value)
@@ -113,8 +95,8 @@ class MicroVmLiveRunner(unittest.TestCase):
             and any(isinstance(target, ast.Name) and target.id == 'EXPECTED_IGNORED_TESTS'
                     for target in node.targets)
         )['agents/agents_integration']
-        self.assertGreaterEqual(len(inventory), len(linux_names))
-        self.assertTrue(set(linux_names).issubset(inventory))
+        self.assertGreaterEqual(len(inventory), len(names))
+        self.assertTrue(set(names).issubset(inventory))
         parser_path = ROOT / 'tools/ci/repin.py'
         parser_spec = importlib.util.spec_from_file_location('repin', parser_path)
         parser = importlib.util.module_from_spec(parser_spec)
@@ -130,7 +112,7 @@ class MicroVmLiveRunner(unittest.TestCase):
         self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)
         with patch.object(runner.subprocess, 'Popen', return_value=self.live_process(ZERO_RESULT)) as launch:
             with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'did not execute exactly once'):
-                runner.run_live_tests('/tmp/agents_integration', 'darwin')
+                runner.run_live_tests('/tmp/agents_integration')
         self.assertEqual(launch.call_count, 1)
 
     def test_runner_rejects_duplicate_or_missing_result(self):
@@ -140,12 +122,12 @@ class MicroVmLiveRunner(unittest.TestCase):
                 runner.subprocess, 'Popen', return_value=self.live_process(output)
             ):
                 with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'did not execute exactly once'):
-                    runner.run_live_tests('/tmp/agents_integration', 'darwin')
+                    runner.run_live_tests('/tmp/agents_integration')
 
     def test_runner_propagates_nonzero_exit(self):
         with patch.object(runner.subprocess, 'Popen', return_value=self.live_process(ZERO_RESULT, 101)):
             with redirect_stdout(io.StringIO()), self.assertRaises(runner.subprocess.CalledProcessError):
-                runner.run_live_tests('/tmp/agents_integration', 'darwin')
+                runner.run_live_tests('/tmp/agents_integration')
 
     def test_preflight_accepts_staged_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:

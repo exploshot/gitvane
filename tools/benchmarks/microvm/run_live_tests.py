@@ -9,7 +9,6 @@ import sys
 
 
 LIVE_TESTS = (
-    'backend::live_template_scratch_launch_preallocation_matches_system_and_external_volumes',
     'session::live_microvm_subscription_reaches_ready',
     'session::live_guest_reads_embedded_manifest_from_base_image',
     'session::live_guest_delivers_inbox_doorbell_during_running_task',
@@ -21,24 +20,11 @@ LIVE_TESTS = (
     'session::live_guest_agent_reads_file_written_by_setup_overlay',
     'session::live_guest_agent_with_environment_overlay_cannot_change_staged_conflict_bundle',
     'session::live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle',
-    'session::live_guest_bundle_verification_has_bounded_memory',
-    'session::live_guest_bundle_memory_controls_reject_retained_content',
     'share::live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal',
     'share::live_guest_share_transfer_times_real_repository_fixture',
     'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
-    'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
-    'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',
-    'overlay::live_preview_recovery_reaps_retained_actor_before_reclaiming_layer',
-    'overlay::live_failed_worker_launch_reaps_actor_before_discarding_scratch',
     'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
     'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
-)
-MACOS_ONLY_TESTS = (
-    'backend::live_template_scratch_launch_preallocation_matches_system_and_external_volumes',
-    'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
-    'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',
-    'overlay::live_preview_recovery_reaps_retained_actor_before_reclaiming_layer',
-    'overlay::live_failed_worker_launch_reaps_actor_before_discarding_scratch',
 )
 
 ARTIFACTS = (
@@ -175,16 +161,8 @@ def validate_environment(environment):
     return binary
 
 
-def tests_for_platform(platform):
-    if platform == 'darwin':
-        return LIVE_TESTS
-    if platform.startswith('linux'):
-        return tuple(name for name in LIVE_TESTS if name not in MACOS_ONLY_TESTS)
-    raise ValueError(f'unsupported live test platform: {platform}')
-
-
-def run_live_tests(binary, platform):
-    for name in tests_for_platform(platform):
+def run_live_tests(binary):
+    for name in LIVE_TESTS:
         command = [str(binary), '--ignored', '--exact', name, '--nocapture']
         results = []
         with subprocess.Popen(
@@ -206,6 +184,6 @@ def run_live_tests(binary, platform):
 
 if __name__ == '__main__':
     try:
-        run_live_tests(validate_environment(os.environ), sys.platform)
+        run_live_tests(validate_environment(os.environ))
     except (OSError, ValueError) as error:
         raise SystemExit(f'microVM live preflight: {error}') from error

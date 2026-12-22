@@ -359,3 +359,16 @@ async fn transport_config_with_unusable_known_hosts_refuses_to_resolve() {
         ("ssh_directory", shared_errors::ErrorClass::Unavailable)
     );
 }
+
+#[tokio::test]
+async fn a_withdrawn_consent_stops_a_connected_session_from_starting_agents() {
+    let fixture = Fixture::new();
+    let service = fixture.service(DurableGrantee::Gui, &fixture.first_artifact);
+    let preview = fixture.preview(&service).await;
+    service.grant(preview.clone()).unwrap();
+    service.connected(&preview).unwrap();
+    assert!(matches!(service.evaluate(&preview), Err(RemoteConnectError::ConsentMissing)));
+    assert!(service.still_granted(&preview).is_ok());
+    assert!(service.revoke(&target()).unwrap());
+    assert!(matches!(service.still_granted(&preview), Err(RemoteConnectError::ConsentMissing)));
+}

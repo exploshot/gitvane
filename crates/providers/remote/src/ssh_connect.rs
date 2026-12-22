@@ -270,6 +270,7 @@ where
             capabilities.uid(),
             capabilities.runtime_base(),
         )?
+        .with_host_keys(capabilities.host_keys().to_vec())?
         .with_resource_bundle_status(resource_bundle_status);
     let consent_token = config.consent.authorize(&request)?;
     let staged = trace

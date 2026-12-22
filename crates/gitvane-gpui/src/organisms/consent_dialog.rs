@@ -37,9 +37,14 @@ fn detail(label: &str, value: String) -> Div {
 
 fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
     layout::column(layout::COMPACT)
+        .child(muted_text(SharedString::from(copy::consent_scope(
+            &copy::consent_destination(request.user(), request.host(), request.port()),
+            !request.host_keys().is_empty(),
+        ))))
         .child(detail(copy::CONSENT_HOST, request.host().to_owned()))
         .children(request.user().map(|user| detail(copy::CONSENT_USER, user.to_owned())))
         .child(detail(copy::CONSENT_PORT, request.port().to_string()))
+        .children(request.host_keys().iter().map(|key| detail(copy::CONSENT_HOST_KEY, key.clone())))
         .children(
             request
                 .proxy_command()

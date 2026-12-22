@@ -1,6 +1,7 @@
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_consent::{
-    RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    RemoteConsentArtifact, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest,
+    RemoteDeploymentTarget,
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
@@ -70,4 +71,32 @@ fn discovered_runtime_path_matches_only_the_validated_host_target() {
     assert_eq!(linux_arm_wire["artifacts"][0]["target"], "aarch64-unknown-linux-musl");
     assert_eq!(macos_wire["artifacts"].as_array().unwrap().len(), 1);
     assert_eq!(macos_wire["artifacts"][0]["target"], "aarch64-apple-darwin");
+}
+
+fn keyed_request(binary_version: &str, host_key: char) -> RemoteDeploymentConsentRequest {
+    let artifact = RemoteConsentArtifact {
+        target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        binary_version: binary_version.to_owned(),
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        sha256: "a".repeat(64),
+        byte_length: 1,
+    };
+    let target = RemoteDeploymentTarget::new("fixture.example.test".to_owned(), None, 22).unwrap();
+    RemoteDeploymentConsentRequest::new(target, vec![artifact])
+        .unwrap()
+        .with_host_keys(vec![format!("SHA256:{}", host_key.to_string().repeat(43))])
+        .unwrap()
+}
+
+#[test]
+fn an_unchanged_computer_and_daemon_are_not_asked_again() {
+    let grant = RemoteDeploymentConsentGrant::approve(&keyed_request("0.1.0", 'a'), 1).unwrap();
+    assert!(grant.authorizes(&keyed_request("0.1.0", 'a')));
+}
+
+#[test]
+fn a_changed_host_key_or_daemon_version_asks_again() {
+    let grant = RemoteDeploymentConsentGrant::approve(&keyed_request("0.1.0", 'a'), 1).unwrap();
+    assert!(!grant.authorizes(&keyed_request("0.1.0", 'b')));
+    assert!(!grant.authorizes(&keyed_request("0.2.0", 'a')));
 }

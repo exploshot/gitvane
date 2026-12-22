@@ -18,7 +18,8 @@ use shared_types::daemon_probe::DaemonProbeIdentity;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_connect::{duration_ms, valid_ssh_host};
 use shared_types::remote_consent::{
-    LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, RemoteDeploymentTarget,
+    LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, MAX_REMOTE_CONSENT_HOST_KEYS, RemoteDeploymentTarget,
+    valid_host_key_fingerprint,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -37,6 +38,10 @@ const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OBSERVER_LIMIT: Duration = Duration::from_secs(80);
 const UPLOAD_MIN_BYTES_PER_SECOND: u64 = 256 * 1024;
 const OUTPUT_LIMIT: usize = 8192;
+const HOST_KEY_REPORT_OPTIONS: [&str; 6] =
+    ["-o", "VisualHostKey=yes", "-o", "FingerprintHash=sha256", "-o", "LogLevel=INFO"];
+const HOST_KEY_REPORT_PREFIX: &str = "Host key fingerprint is";
+const HOST_KEY_REPORT_SEPARATORS: [char; 2] = [':', ' '];
 const READ_CHUNK: usize = 1024;
 const PATH_LIMIT: usize = 4096;
 const POLICY: &str = include_str!("staging_policy.sh");
@@ -90,6 +95,7 @@ pub struct SshHostCapabilities {
     home: String,
     runtime: String,
     installed: Option<InstalledDaemon>,
+    host_keys: Vec<String>,
 }
 #[derive(Clone)]
 struct InstalledDaemon {
@@ -114,6 +120,9 @@ impl SshHostCapabilities {
     }
     pub fn uid(&self) -> u32 {
         self.uid
+    }
+    pub fn host_keys(&self) -> &[String] {
+        &self.host_keys
     }
     fn arguments(&self) -> Vec<String> {
         vec![
@@ -442,7 +451,9 @@ async fn discover_with_trust(trust: Trust, arguments: Vec<String>) -> Result<Ssh
             }
             status => status?,
         }
-        decode_capabilities(&capture.stdout, trust)
+        let mut capabilities = decode_capabilities(&capture.stdout, trust)?;
+        capabilities.host_keys = capture.host_keys;
+        Ok(capabilities)
     });
     observe(task, Phase::Capability).await
 }
@@ -678,7 +689,18 @@ fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities
         home: fields[4].to_owned(),
         runtime: fields[5].to_owned(),
         installed,
+        host_keys: Vec::new(),
     })
+}
+fn reported_host_keys(diagnostic: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(diagnostic)
+        .lines()
+        .filter_map(|line| line.trim_end_matches('\r').strip_prefix(HOST_KEY_REPORT_PREFIX))
+        .map(|report| report.trim_start_matches(HOST_KEY_REPORT_SEPARATORS))
+        .filter(|fingerprint| valid_host_key_fingerprint(fingerprint))
+        .take(MAX_REMOTE_CONSENT_HOST_KEYS)
+        .map(str::to_owned)
+        .collect()
 }
 fn valid_identity(identity: &str) -> bool {
     let parts: Vec<_> = identity.split(':').collect();
@@ -710,6 +732,7 @@ pub fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeI
 struct Capture {
     stdout: Vec<u8>,
     status: Result<()>,
+    host_keys: Vec<String>,
 }
 #[derive(Default)]
 struct Bytes {
@@ -851,7 +874,8 @@ async fn execute(
     }
     status = status
         .map_err(|error| crate::ssh_capture::classify_connect_error(error, &diagnostic.bytes));
-    Ok(Capture { stdout: std::mem::take(&mut output.bytes), status })
+    let host_keys = reported_host_keys(&diagnostic.bytes);
+    Ok(Capture { stdout: std::mem::take(&mut output.bytes), status, host_keys })
 }
 async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) -> Result<()> {
     match tokio::time::timeout(PIPE_LIMIT, &mut task).await {
@@ -942,6 +966,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     }
     let mut command = Command::new(&trust.executable);
     add_hardened_arguments(&mut command);
+    command.args(HOST_KEY_REPORT_OPTIONS);
     if let Some(host) = &trust.pinned_host {
         add_pinned_host(
             &mut command,

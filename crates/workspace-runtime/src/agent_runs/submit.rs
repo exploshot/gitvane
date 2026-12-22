@@ -2,18 +2,9 @@ use super::*;
 
 impl RunServices {
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        self.submit_with_author_isolation(request, false).await
-    }
-
-    pub(super) async fn submit_with_author_isolation(
-        &self,
-        request: AgentRunRequest,
-        automatic_author_isolation: bool,
-    ) -> Result<AgentRun> {
         self.refresh_micro_vm()?;
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
-        let run =
-            Box::pin(self.admit_submission(request, automatic_author_isolation, false)).await?;
+        let run = Box::pin(self.admit_submission(request, false)).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
@@ -65,7 +56,7 @@ impl RunServices {
             }
             None => false,
         };
-        let admitted = Box::pin(self.admit_submission(request, false, inserted)).await;
+        let admitted = Box::pin(self.admit_submission(request, inserted)).await;
         let queued = matches!(&admitted, Ok(run) if run.state == RunState::Queued);
         if inserted && !queued {
             self.injected_credentials.forget(run_id)?;
@@ -137,22 +128,19 @@ impl RunServices {
             self.store.release_agent_run_pending_output(run_id).await?;
             self.retain_active_worktree(failed).await?;
         }
-        #[cfg(feature = "test-support")]
-        self.state_notify.notify_waiters();
+
         Ok(())
     }
 
     pub(super) async fn admit_submission(
         &self,
         request: AgentRunRequest,
-        automatic_author_isolation: bool,
         injected: bool,
     ) -> Result<AgentRun> {
         if request.kind == RunKind::Author {
             let _ = parse_author_task(&request.task_ref)?;
         }
-        let mut request =
-            if automatic_author_isolation { request } else { self.authorize_request(request)? };
+        let mut request = self.authorize_request(request)?;
         let stored_input = match self.store.get_agent_run(request.run_id).await {
             Ok(record) => Some(record.input.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::StoredRunInputMissing)
@@ -174,8 +162,6 @@ impl RunServices {
                 {
                     request.input = request.input.with_account_pin(account.clone());
                 }
-            } else if automatic_author_isolation {
-                request.input = self.pin_run_cli(request.kind, request.input)?;
             }
         } else {
             let pinned = self.pinned_account(&request.input)?;
@@ -201,27 +187,14 @@ impl RunServices {
                 }
             }
             let account_lanes_active = self.account_lanes_active()?;
-            if account_lanes_active
-                || request.required_isolation == IsolationClass::MicroVm
-                || automatic_author_isolation
-            {
-                let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-                if account_lanes_active && request.input.provider_model().is_none() {
-                    request.input = request.input.with_provider_model(self.model_for(cli)?);
-                }
-                request.input = request.input.with_selected_cli(cli);
+            let cli = self.cli_for_run(request.kind, Some(&request.input))?;
+            if account_lanes_active && request.input.provider_model().is_none() {
+                request.input = request.input.with_provider_model(self.model_for(cli)?);
             }
+            request.input = request.input.with_selected_cli(cli);
             request.input = self.chosen_antigravity_account(request.input)?;
         }
-        if automatic_author_isolation && request.kind == RunKind::Author {
-            request.required_isolation =
-                self.effective_isolation_for(request.kind, Some(&request.input))?;
-            request = self.authorize_request(request)?;
-        }
-        if request.required_isolation == IsolationClass::MicroVm
-            && self.micro_vm_runner_attached()
-            && request.input.provider_model().is_none()
-        {
+        if self.micro_vm_runner_attached() && request.input.provider_model().is_none() {
             let cli = self.cli_for_run(request.kind, Some(&request.input))?;
             request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
@@ -232,12 +205,8 @@ impl RunServices {
             return Err(run_error(AgentRunError::AccountCredentialUnavailable));
         }
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-        self.resolve_run_launch(request.required_isolation, cli)?;
-        if self.require_account_pool
-            && !injected
-            && request.required_isolation == IsolationClass::MicroVm
-            && self.current_account_pool()?.is_none()
-        {
+        self.resolve_run_launch(cli)?;
+        if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
         self.start_queue_worker();
@@ -256,24 +225,6 @@ impl RunServices {
             });
         }
         Box::pin(self.submit(request)).await
-    }
-
-    pub async fn submit_external_author(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        if request.kind != RunKind::Author {
-            return Err(Error::invalid_agent_run(InvalidRequestSite::ExternalAuthorKindMismatch));
-        }
-        Box::pin(self.submit_with_author_isolation(request, true)).await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn admit_queued_for_test(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        let _dispatch = self.dispatch_lock.lock().await;
-        self.admit_queued(request, false).await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn lose_handle_for_test(&self, run_id: AgentRunId) {
-        self.live.lock().await.remove(&run_id);
     }
 
     pub(super) async fn admit_queued(
@@ -399,32 +350,8 @@ impl RunServices {
     }
 
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
-        let provenance = if self.current_launch()?.proves_local_task_ref(&request.task_ref) {
-            RunProvenance::Local
-        } else {
-            RunProvenance::ThirdParty
-        };
-        let required = require_isolation(request.kind, provenance)?;
-        if request.required_isolation == IsolationClass::OsSandbox
-            || request.required_isolation == IsolationClass::DirectProcess
-                && required == IsolationClass::MicroVm
-        {
-            return Err(isolation_unavailable());
-        }
-        #[cfg(feature = "test-support")]
-        let required = if request.required_isolation == IsolationClass::DirectProcess
-            && self.runner_configured()
-            && self.runner().supports_isolation(IsolationClass::DirectProcess)
-        {
-            IsolationClass::DirectProcess
-        } else if request.required_isolation == IsolationClass::MicroVm
-            && self.runner_configured()
-            && self.runner().supports_isolation(IsolationClass::MicroVm)
-        {
-            IsolationClass::MicroVm
-        } else {
-            required
-        };
+        self.current_launch()?;
+        let required = IsolationClass::MicroVm;
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,
@@ -439,7 +366,7 @@ impl RunServices {
     pub(super) async fn try_dispatch_locked(
         &self,
         run: AgentRun,
-        launch: agents::RunLaunch,
+        launch: agents::GuestRunLaunch,
         in_flight_admissions: &HashSet<AgentRunId>,
     ) -> Result<AgentRun> {
         let mut record = self.store.get_agent_run(run.run_id).await?;
@@ -458,18 +385,16 @@ impl RunServices {
             self.fail_queued(run.run_id, RunFailure::WorktreeChanged).await?;
             return Ok(self.store.get_agent_run(run.run_id).await?.run);
         }
-        if record.run.required_isolation == IsolationClass::MicroVm {
-            let input = record.input.as_ref().ok_or_else(|| {
-                run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
-            })?;
-            match validate_guest_run_input(input) {
-                Ok(()) => {}
-                Err(error @ Error::AgentTooling { reason }) => {
-                    self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
-                    return Err(error);
-                }
-                Err(error) => return Err(self.settle_guest_input_error(run.run_id, error).await?),
+        let input = record.input.as_ref().ok_or_else(|| {
+            run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
+        })?;
+        match validate_guest_run_input(input) {
+            Ok(()) => {}
+            Err(error @ Error::AgentTooling { reason }) => {
+                self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
+                return Err(error);
             }
+            Err(error) => return Err(self.settle_guest_input_error(run.run_id, error).await?),
         }
         let run = record.run.clone();
         let awaiting_approval = match self.awaiting_tool_approval(&run).await {
@@ -508,10 +433,7 @@ impl RunServices {
         }
         if self.live.lock().await.values().any(|entry| {
             entry.repository_id == run.repository_id
-                && !(run.kind == RunKind::Author
-                    && run.required_isolation == IsolationClass::MicroVm
-                    && entry.kind == RunKind::Author
-                    && entry.required_isolation == IsolationClass::MicroVm)
+                && !(run.kind == RunKind::Author && entry.kind == RunKind::Author)
         }) {
             return Ok(run);
         }
@@ -679,11 +601,6 @@ impl RunServices {
             }
         });
         Ok(!approvals.iter().any(|tool| template.tools().contains(tool)))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn awaiting_tool_approval_for_test(&self, run: &AgentRun) -> Result<bool> {
-        self.awaiting_tool_approval(run).await
     }
 
     pub(super) async fn claim_run_grant(&self, run: &AgentRun) -> Result<RunClaim> {

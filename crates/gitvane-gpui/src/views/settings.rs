@@ -305,10 +305,6 @@ impl SettingsView {
         self.managed.as_ref().map(|(_, state)| state)
     }
 
-    pub fn engine_outcome(&self) -> &[ManagedRow] {
-        &self.outcome
-    }
-
     pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.repository == repository {
             return;

@@ -21,7 +21,7 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentRunStep,
-    AgentWorktreeOwnershipSnapshot, IsolationClass, RunState,
+    AgentWorktreeOwnershipSnapshot, RunState,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
@@ -63,7 +63,6 @@ const INJECT_ACCOUNT_LOCAL_ONLY: &str = "an Antigravity account runs only on thi
 const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
-const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
 const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
@@ -734,7 +733,7 @@ async fn run_local(
             ),
         }
     }
-    run_with_services_mode(command, local, store, &services, json).await
+    run_with_services(command, local, store, &services, json).await
 }
 
 pub(crate) fn parse_run_request(
@@ -1186,15 +1185,6 @@ pub async fn run_with_services(
     local: &Local,
     store: Arc<SqlStore>,
     services: &RunServices,
-) -> Result<Output, Failure> {
-    run_with_services_mode(command, local, store, services, false).await
-}
-
-async fn run_with_services_mode(
-    command: RunCommand,
-    local: &Local,
-    store: Arc<SqlStore>,
-    services: &RunServices,
     json: bool,
 ) -> Result<Output, Failure> {
     let repository = local.repository_path()?.to_owned();
@@ -1523,25 +1513,17 @@ fn field(value: &str) -> String {
 }
 
 fn run_line(run: &AgentRun) -> String {
-    let isolation = if run.required_isolation == IsolationClass::OsSandbox
-        || run.actual_isolation == Some(IsolationClass::OsSandbox)
-    {
-        OS_SANDBOX_WEAKER_LABEL
-    } else {
-        ""
-    };
     let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
         format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
     });
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",
+        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}",
         run.run_id,
         run.kind,
         run.state,
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
         run.disposition,
-        isolation,
         failure,
     )
 }

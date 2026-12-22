@@ -10,17 +10,9 @@ const JITTER_OPERATION: &str = "index_lock_jitter";
 const JITTER_UNAVAILABLE: &str = "secure lock retry randomness is unavailable";
 const INVALID_JITTER: &str = "lock retry delay exceeds its full-jitter ceiling";
 
-pub trait IndexLockWait {
-    fn jitter_millis(&mut self, ceiling: u64) -> Result<u64, Error>;
-    fn wait(
-        &mut self,
-        millis: u64,
-        checkpoint: &dyn Fn() -> Result<(), Error>,
-    ) -> Result<(), Error>;
-}
 #[derive(Default)]
 pub struct SystemIndexLockWait;
-impl IndexLockWait for SystemIndexLockWait {
+impl SystemIndexLockWait {
     fn jitter_millis(&mut self, ceiling: u64) -> Result<u64, Error> {
         let bound = ceiling
             .checked_add(1)
@@ -60,7 +52,7 @@ pub(crate) enum IndexAttempt<T> {
 }
 pub(crate) fn retry_index_lock<T>(
     path: &str,
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: &impl Fn() -> Result<(), Error>,
     mut attempt: impl FnMut() -> Result<IndexAttempt<T>, Error>,
 ) -> Result<T, Error> {

@@ -3,21 +3,20 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::stack_panel::{
     adopt_candidate, create_stack_from_plan, read_stack_panel, save_stack_plan,
 };
-use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    STACK_APPLY_ID, STACK_CONFIRM_ID, STACK_MENU_ID, STACK_PREVIEW_ID, STACK_TIMELINE_SELECTOR,
-    stack_restore_id, stack_row_id,
+    STACK_APPLY_ID, STACK_CONFIRM_ID, STACK_MENU_ID, STACK_PREVIEW_ID,
+    STACK_RESTORE_EMPTY_SELECTOR, STACK_TIMELINE_SELECTOR, stack_restore_id, stack_row_id,
+    stack_table_row_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::times::epoch_seconds;
 use gitvane_gpui::model::{RepositorySubview, StackBody, StackSections};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
@@ -71,6 +70,7 @@ fn fixture() -> (tempfile::TempDir, Runtime) {
 struct Mounted<'a> {
     shell: Entity<AppShell>,
     cx: &'a mut VisualTestContext,
+    chain: usize,
 }
 
 impl Mounted<'_> {
@@ -103,18 +103,6 @@ impl Mounted<'_> {
         self.redraw();
     }
 
-    fn body(&mut self) -> StackBody {
-        let now = epoch_seconds(SystemTime::now());
-        self.repository().read_with(&*self.cx, |view, _| view.stack_model().body(now, &[], false))
-    }
-
-    fn sections(&mut self) -> StackSections {
-        match self.body() {
-            StackBody::Sections(sections) => *sections,
-            other => panic!("expected sections, got {other:?}"),
-        }
-    }
-
     fn settle(&mut self, mut done: impl FnMut(&mut Self) -> bool) -> bool {
         for _ in 0..READY_POLLS {
             if done(self) {
@@ -126,32 +114,18 @@ impl Mounted<'_> {
         done(self)
     }
 
-    fn open_stacks(&mut self) -> StackSections {
+    fn select_chain(&mut self) {
         self.show(RepositorySubview::Stacks);
-        let loaded = self.settle(|mounted| matches!(mounted.body(), StackBody::Sections(_)));
-        assert!(loaded, "stacks never loaded");
-        self.redraw();
-        self.sections()
-    }
-
-    fn select_chain(&mut self) -> StackSections {
-        let sections = self.open_stacks();
-        assert_eq!(sections.stacks.len(), STACKS);
-        let chain = sections
-            .stacks
-            .iter()
-            .position(|card| card.detail == copy::stack_layers_on(CHAIN_BRANCHES, TRUNK))
-            .expect("unnamed chain stack");
-        if !sections.stacks[chain].selected {
-            self.click(&stack_row_id(chain));
-            let selected = self.settle(|mounted| {
-                matches!(mounted.body(), StackBody::Sections(sections)
-                    if sections.stacks.get(chain).is_some_and(|card| card.selected))
-            });
-            assert!(selected, "chain stack never selected");
-            self.redraw();
-        }
-        self.sections()
+        let selector = stack_row_id(self.chain);
+        assert!(self.settle(|mounted| mounted.present(&selector)), "stacks never loaded");
+        self.click(&selector);
+        assert!(
+            self.settle(|mounted| {
+                mounted.present(STACK_TIMELINE_SELECTOR)
+                    && mounted.present(&stack_table_row_id(CHAIN_BRANCHES - 1))
+            }),
+            "chain stack never selected"
+        );
     }
 
     fn resize(&mut self) {
@@ -166,7 +140,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
     let session = crate::support::open_session(tokio, Arc::clone(&database));
     let canonical =
         tokio.block_on(session.open_repository(root.path().join("repository"))).expect("path");
-    seed_stacks(tokio, &session, &canonical);
+    let chain = seed_stacks(tokio, &session, &canonical);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
@@ -190,7 +164,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
             .with_settings(database, backend, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, cx: window_cx };
+    let mut mounted = Mounted { shell, cx: window_cx, chain };
     let ready = mounted.settle(|mounted| {
         mounted.shell.read_with(&*mounted.cx, |shell, cx| {
             shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
@@ -201,7 +175,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
     mounted
 }
 
-fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) {
+fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) -> usize {
     tokio.block_on(async {
         let listing = read_stack_panel(session, canonical.to_path_buf(), None)
             .await
@@ -241,6 +215,16 @@ fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) {
         create_stack_from_plan(session, canonical.to_path_buf()).await.expect("create");
     });
     commit(canonical, "trunk-moved.txt");
+    let listing = tokio
+        .block_on(read_stack_panel(session, canonical.to_path_buf(), None))
+        .expect("seeded listing")
+        .listing;
+    assert_eq!(listing.stacks.len(), STACKS);
+    listing
+        .stacks
+        .iter()
+        .position(|stack| stack.nodes.len() == CHAIN_BRANCHES)
+        .expect("three-branch stack")
 }
 
 #[test]
@@ -248,8 +232,8 @@ fn applying_a_restack_lands_an_undo_entry_in_the_timeline() {
     let (root, tokio) = fixture();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
-    let before = mounted.select_chain();
-    assert!(before.restore_points.is_empty());
+    mounted.select_chain();
+    assert!(mounted.present(STACK_RESTORE_EMPTY_SELECTOR));
     assert!(mounted.present(STACK_TIMELINE_SELECTOR));
     mounted.click(STACK_MENU_ID);
     mounted.click(STACK_PREVIEW_ID);
@@ -257,18 +241,9 @@ fn applying_a_restack_lands_an_undo_entry_in_the_timeline() {
     assert!(previewed, "preview never arrived");
     mounted.click(STACK_APPLY_ID);
     mounted.click(STACK_CONFIRM_ID);
-    let restorable = mounted.settle(|mounted| {
-        matches!(mounted.body(), StackBody::Sections(sections) if !sections.restore_points.is_empty())
-    });
-    assert!(restorable, "no restore point after the restack");
-    mounted.redraw();
-    let sections = mounted.sections();
-    assert!(mounted.present(&stack_restore_id(0)));
     assert!(
-        sections.restore_points[0]
-            .actions
-            .iter()
-            .any(|(_, label)| *label == copy::STACK_ACTION_RESTORE)
+        mounted.settle(|mounted| mounted.present(&stack_restore_id(0))),
+        "no restore point after the restack"
     );
 }
 

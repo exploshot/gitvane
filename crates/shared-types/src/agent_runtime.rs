@@ -205,22 +205,14 @@ impl From<RunGroupId> for String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IsolationClass {
-    DirectProcess,
     MicroVm,
-    OsSandbox,
 }
 
-const DIRECT_PROCESS_LABEL: &str = "Direct process";
 const MICRO_VM_LABEL: &str = "microVM";
-const OS_SANDBOX_LABEL: &str = "OS sandbox";
 
 impl fmt::Display for IsolationClass {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::DirectProcess => DIRECT_PROCESS_LABEL,
-            Self::MicroVm => MICRO_VM_LABEL,
-            Self::OsSandbox => OS_SANDBOX_LABEL,
-        })
+        formatter.write_str(MICRO_VM_LABEL)
     }
 }
 
@@ -1035,11 +1027,6 @@ impl AgentRun {
             return Err(invalid_request());
         }
         if self.worktree_id.is_some() != self.worktree_path.is_some()
-            || matches!(
-                (self.required_isolation, self.actual_isolation),
-                (IsolationClass::MicroVm, Some(IsolationClass::DirectProcess))
-                    | (IsolationClass::MicroVm, Some(IsolationClass::OsSandbox))
-            )
             || self
                 .worktree_path
                 .as_deref()

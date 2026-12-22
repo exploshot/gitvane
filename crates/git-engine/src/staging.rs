@@ -1,5 +1,5 @@
 use crate::checkout_filters::require_unfiltered_checkout;
-use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
+use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
@@ -113,7 +113,7 @@ pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
 pub fn stage_file_with_retry(
     repo_path: &str,
     path: &str,
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
@@ -181,7 +181,7 @@ pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
 pub fn unstage_file_with_retry(
     repo_path: &str,
     path: &str,
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     unstage_paths_with_retry(repo_path, &[path.to_owned()], policy, checkpoint).map(|_| ())
@@ -190,7 +190,7 @@ pub fn unstage_file_with_retry(
 pub fn unstage_paths_with_retry(
     repo_path: &str,
     paths: &[String],
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     index_paths_with_retry(repo_path, paths, policy, &checkpoint, |repo, index, operands| {
@@ -229,7 +229,7 @@ pub fn unstage_paths_with_retry(
 pub fn intent_to_add_paths_with_retry(
     repo_path: &str,
     paths: &[String],
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     index_paths_with_retry(repo_path, paths, policy, &checkpoint, |repo, index, operands| {
@@ -376,7 +376,7 @@ pub fn stage_pathspec_with_retry(
     repo_path: &str,
     pathspecs: &[String],
     force: bool,
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<StagePathspecOutcome, Error> {
     let repo = open_repository(repo_path)?;
@@ -430,7 +430,7 @@ fn write_index<T>(index: &mut Index, value: T) -> Result<IndexAttempt<T>, Error>
 fn index_paths_with_retry<T>(
     repo_path: &str,
     paths: &[String],
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: &impl Fn() -> Result<(), Error>,
     apply: impl Fn(&Repository, &mut Index, &[PathBuf]) -> Result<IndexAttempt<T>, Error>,
 ) -> Result<T, Error> {

@@ -21,10 +21,7 @@ struct HostConfig {
 }
 
 pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
-    prepare_with_home(std::env::var_os(HOME_VARIABLE))
-}
-
-fn prepare_with_home(home: Option<std::ffi::OsString>) -> owned_runtime::Result<HostSshAgent> {
+    let home = std::env::var_os(HOME_VARIABLE);
     let Some(home) = home else {
         return Ok(HostSshAgent::disabled());
     };

@@ -47,10 +47,14 @@ const REMOTE_FIELDS: [SourceField; 5] = [
     SourceField::Label,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SourceKind {
-    Clone,
-    Remote,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SourceKind {
+        Clone => (copy::CLONE_TITLE, copy::SOURCE_CLONE),
+        Remote => (copy::REMOTE_TITLE, copy::REMOTE_CONNECT),
+    }
+    title: &'static str = 0;
+    submit_label: &'static str = 1;
 }
 
 impl SourceKind {
@@ -60,47 +64,23 @@ impl SourceKind {
             Self::Remote => &REMOTE_FIELDS,
         }
     }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Clone => copy::CLONE_TITLE,
-            Self::Remote => copy::REMOTE_TITLE,
-        }
-    }
-
-    pub fn submit_label(self) -> &'static str {
-        match self {
-            Self::Clone => copy::SOURCE_CLONE,
-            Self::Remote => copy::REMOTE_CONNECT,
-        }
-    }
 }
 
 const TARGET_SLUG_LOCAL: &str = "local";
 const TARGET_SLUG_REMOTE: &str = "remote";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloneTarget {
-    Local,
-    Remote,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CloneTarget {
+        Local => (copy::CLONE_TARGET_LOCAL, TARGET_SLUG_LOCAL),
+        Remote => (copy::CLONE_TARGET_REMOTE, TARGET_SLUG_REMOTE),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 impl CloneTarget {
     pub const ALL: [Self; 2] = [Self::Local, Self::Remote];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Local => copy::CLONE_TARGET_LOCAL,
-            Self::Remote => copy::CLONE_TARGET_REMOTE,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Local => TARGET_SLUG_LOCAL,
-            Self::Remote => TARGET_SLUG_REMOTE,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,61 +90,26 @@ pub enum RemoteStep {
     Manual,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SourceField {
-    Url,
-    Destination,
-    Host,
-    User,
-    Port,
-    Path,
-    Label,
-    Search,
-    Name,
-}
-
-impl SourceField {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Url => copy::CLONE_URL,
-            Self::Destination => copy::CLONE_DESTINATION,
-            Self::Host => copy::REMOTE_HOST,
-            Self::User => copy::REMOTE_USER,
-            Self::Port => copy::REMOTE_PORT,
-            Self::Path => copy::REMOTE_PATH,
-            Self::Label => copy::REMOTE_LABEL,
-            Self::Search => copy::REMOTE_SEARCH,
-            Self::Name => copy::CLONE_NAME,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SourceField {
+        Url => (copy::CLONE_URL, copy::CLONE_URL_PLACEHOLDER, "url"),
+        Destination => (
+            copy::CLONE_DESTINATION,
+            copy::CLONE_DESTINATION_PLACEHOLDER,
+            "destination",
+        ),
+        Host => (copy::REMOTE_HOST, copy::REMOTE_HOST_PLACEHOLDER, "host"),
+        User => (copy::REMOTE_USER, copy::REMOTE_USER_PLACEHOLDER, "user"),
+        Port => (copy::REMOTE_PORT, copy::REMOTE_PORT_PLACEHOLDER, "port"),
+        Path => (copy::REMOTE_PATH, copy::REMOTE_PATH_PLACEHOLDER, "path"),
+        Label => (copy::REMOTE_LABEL, copy::REMOTE_LABEL_PLACEHOLDER, "label"),
+        Search => (copy::REMOTE_SEARCH, copy::REMOTE_SEARCH_PLACEHOLDER, "search"),
+        Name => (copy::CLONE_NAME, copy::CLONE_NAME_PLACEHOLDER, "name"),
     }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Url => copy::CLONE_URL_PLACEHOLDER,
-            Self::Destination => copy::CLONE_DESTINATION_PLACEHOLDER,
-            Self::Host => copy::REMOTE_HOST_PLACEHOLDER,
-            Self::User => copy::REMOTE_USER_PLACEHOLDER,
-            Self::Port => copy::REMOTE_PORT_PLACEHOLDER,
-            Self::Path => copy::REMOTE_PATH_PLACEHOLDER,
-            Self::Label => copy::REMOTE_LABEL_PLACEHOLDER,
-            Self::Search => copy::REMOTE_SEARCH_PLACEHOLDER,
-            Self::Name => copy::CLONE_NAME_PLACEHOLDER,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Url => "url",
-            Self::Destination => "destination",
-            Self::Host => "host",
-            Self::User => "user",
-            Self::Port => "port",
-            Self::Path => "path",
-            Self::Label => "label",
-            Self::Search => "search",
-            Self::Name => "name",
-        }
-    }
+    label: &'static str = 0;
+    placeholder: &'static str = 1;
+    slug: &'static str = 2;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

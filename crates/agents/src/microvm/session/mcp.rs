@@ -18,38 +18,6 @@ pub(super) struct McpReader {
 }
 
 impl McpHostChannel {
-    #[cfg(feature = "test-support")]
-    pub fn for_test(run_id: AgentRunId, relay_bytes: Vec<u8>) -> Result<Self> {
-        let stream = Box::new(io::Cursor::new(relay_bytes)) as Box<dyn VmStream>;
-        Self::for_test_stream(run_id, stream, Arc::new(AtomicBool::new(false)))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn for_test_stream(
-        run_id: AgentRunId,
-        stream: Box<dyn VmStream>,
-        stopping: Arc<AtomicBool>,
-    ) -> Result<Self> {
-        let peer_session_id = MicroVmSessionId::try_from(run_id.to_hex())?;
-        let writer = stream
-            .try_clone_stream()
-            .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
-        let closer = stream
-            .try_clone_stream()
-            .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
-        Ok(Self {
-            peer_session_id,
-            peer_run_id: run_id,
-            peer_nonce: [0; HOST_NONCE_BYTES],
-            reader: Arc::new(Mutex::new(McpReader { stream, pending: VecDeque::new() })),
-            read_gate: tokio::sync::Mutex::new(()),
-            writer: Arc::new(Mutex::new(writer)),
-            closer: Mutex::new(closer),
-            stopping,
-            relay_traffic: watch::channel(None).0,
-        })
-    }
-
     pub fn peer_session_id(&self) -> &MicroVmSessionId {
         &self.peer_session_id
     }

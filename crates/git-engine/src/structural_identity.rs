@@ -27,8 +27,6 @@ const IMPL_TRAIT_SEPARATOR: &str = " for ";
 const NAME_WORD_SEPARATOR: &str = " ";
 const RUST_IMPL_KIND: &str = "impl_item";
 const JSON_PAIR_KIND: &str = "pair";
-const UTF8_CONTINUATION_MASK: u8 = 0b1100_0000;
-const UTF8_CONTINUATION_TAG: u8 = 0b1000_0000;
 
 const RUST_NAMED_ENTITIES: &[&str] = &[
     "function_item",
@@ -176,10 +174,6 @@ impl LineSpan {
         self.last
     }
 
-    pub fn contains(&self, other: &LineSpan) -> bool {
-        self.first <= other.first && other.last <= self.last
-    }
-
     pub fn intersects(&self, other: &LineSpan) -> bool {
         self.first <= other.last && other.first <= self.last
     }
@@ -247,24 +241,17 @@ impl BaseEntityId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LineRangeReason {
-    Unstructured,
-    NoEnclosingEntity,
-    AmbiguousEntity,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RegionAnchor {
     Entity { key: EntityKey, base_entity: Option<BaseEntityId> },
-    LineRange(LineRangeReason),
+    LineRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegionIdentity {
     version: u32,
     path: RepositoryPath,
-    grammar: Option<StructuralLanguage>,
+    grammar: StructuralLanguage,
     blob_oid: BlobOid,
     base_blob_oid: BlobOid,
     byte_span: ByteSpan,
@@ -279,10 +266,6 @@ impl RegionIdentity {
 
     pub fn path(&self) -> &RepositoryPath {
         &self.path
-    }
-
-    pub fn grammar(&self) -> Option<StructuralLanguage> {
-        self.grammar
     }
 
     pub fn blob_oid(&self) -> &BlobOid {
@@ -308,7 +291,7 @@ impl RegionIdentity {
     pub fn entity_key(&self) -> Option<&EntityKey> {
         match &self.anchor {
             RegionAnchor::Entity { key, .. } => Some(key),
-            RegionAnchor::LineRange(_) => None,
+            RegionAnchor::LineRange => None,
         }
     }
 }
@@ -324,10 +307,8 @@ struct IndexedEntity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegionIndex {
     path: RepositoryPath,
-    grammar: Option<StructuralLanguage>,
+    grammar: StructuralLanguage,
     blob_oid: BlobOid,
-    source: Vec<u8>,
-    utf8: bool,
     line_starts: Vec<usize>,
     entities: Vec<IndexedEntity>,
     occurrences: BTreeMap<EntityKey, Vec<usize>>,
@@ -363,10 +344,8 @@ impl RegionIndex {
         let line_starts = line_starts(&blob.source);
         let mut index = Self {
             path,
-            grammar: Some(grammar),
+            grammar,
             blob_oid: BlobOid::of_source(&blob.source)?,
-            source: blob.source.clone(),
-            utf8: true,
             line_starts,
             entities: Vec::new(),
             occurrences: BTreeMap::new(),
@@ -375,41 +354,12 @@ impl RegionIndex {
         Ok(index)
     }
 
-    pub fn line_ranges(path: &str, source: &[u8]) -> Result<Self> {
-        let path = RepositoryPath::parse(path)?;
-        if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
-            return Err(rejected(StructuralIdentityRejection::BlobTooLarge));
-        }
-        Ok(Self {
-            path,
-            grammar: None,
-            blob_oid: BlobOid::of_source(source)?,
-            source: source.to_vec(),
-            utf8: std::str::from_utf8(source).is_ok(),
-            line_starts: line_starts(source),
-            entities: Vec::new(),
-            occurrences: BTreeMap::new(),
-        })
-    }
-
     pub fn path(&self) -> &RepositoryPath {
         &self.path
     }
 
-    pub fn grammar(&self) -> Option<StructuralLanguage> {
-        self.grammar
-    }
-
     pub fn blob_oid(&self) -> &BlobOid {
         &self.blob_oid
-    }
-
-    pub fn line_count(&self) -> usize {
-        self.line_starts.len()
-    }
-
-    pub fn entity_count(&self) -> usize {
-        self.entities.len()
     }
 
     pub fn entity(&self, key: &EntityKey, base: &RegionIndex) -> Result<Option<RegionIdentity>> {
@@ -437,30 +387,6 @@ impl RegionIndex {
     pub fn entity_regions(&self, base: &RegionIndex) -> Result<Vec<RegionIdentity>> {
         self.ensure_anchor(base)?;
         self.entities.iter().map(|entity| self.anchored(base, entity)).collect()
-    }
-
-    pub fn region_at_lines(&self, lines: LineSpan, base: &RegionIndex) -> Result<RegionIdentity> {
-        self.ensure_anchor(base)?;
-        let bytes = self.bytes_of_lines(lines)?;
-        self.select(base, bytes, lines, |entity| entity.lines.contains(&lines))
-    }
-
-    pub fn region_at_bytes(
-        &self,
-        start: usize,
-        end: usize,
-        base: &RegionIndex,
-    ) -> Result<RegionIdentity> {
-        self.ensure_anchor(base)?;
-        let bytes = ByteSpan::new(start, end)?;
-        if end > self.source.len() || !self.is_boundary(start) || !self.is_boundary(end) {
-            return Err(rejected(StructuralIdentityRejection::ByteSpanInvalid));
-        }
-        let lines = self.lines_of_bytes(bytes)?;
-        self.select(base, bytes, lines, |entity| {
-            entity.bytes.contains(&bytes)
-                && (bytes.start != bytes.end || bytes.start < entity.bytes.end)
-        })
     }
 
     pub(crate) fn entity_nodes(&self) -> impl Iterator<Item = (usize, &EntityKey)> + '_ {
@@ -543,42 +469,6 @@ impl RegionIndex {
         Ok(())
     }
 
-    fn select<F: Fn(&IndexedEntity) -> bool>(
-        &self,
-        base: &RegionIndex,
-        bytes: ByteSpan,
-        lines: LineSpan,
-        contains: F,
-    ) -> Result<RegionIdentity> {
-        if self.grammar.is_none() {
-            return Ok(self.identity(
-                base,
-                bytes,
-                lines,
-                RegionAnchor::LineRange(LineRangeReason::Unstructured),
-            ));
-        }
-        let mut by_depth: BTreeMap<usize, Vec<&IndexedEntity>> = BTreeMap::new();
-        for entity in self.entities.iter().filter(|entity| contains(entity)) {
-            by_depth.entry(entity.key.scope.len()).or_default().push(entity);
-        }
-        match by_depth.iter().next_back().map(|(_, candidates)| candidates.as_slice()) {
-            None => Ok(self.identity(
-                base,
-                bytes,
-                lines,
-                RegionAnchor::LineRange(LineRangeReason::NoEnclosingEntity),
-            )),
-            Some([entity]) => Ok(self.identity(base, bytes, lines, self.anchor_for(base, entity)?)),
-            Some(_) => Ok(self.identity(
-                base,
-                bytes,
-                lines,
-                RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity),
-            )),
-        }
-    }
-
     fn anchored(&self, base: &RegionIndex, entity: &IndexedEntity) -> Result<RegionIdentity> {
         Ok(self.identity(base, entity.bytes, entity.lines, self.anchor_for(base, entity)?))
     }
@@ -595,7 +485,7 @@ impl RegionIndex {
             (false, Some(base_entity)) => {
                 RegionAnchor::Entity { key: entity.key.clone(), base_entity }
             }
-            _ => RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity),
+            _ => RegionAnchor::LineRange,
         };
         Ok(anchor)
     }
@@ -632,13 +522,6 @@ impl RegionIndex {
             .ok_or_else(|| rejected(StructuralIdentityRejection::NodeTreeInvalid))
     }
 
-    fn is_boundary(&self, offset: usize) -> bool {
-        match self.source.get(offset) {
-            None => true,
-            Some(byte) => !self.utf8 || byte & UTF8_CONTINUATION_MASK != UTF8_CONTINUATION_TAG,
-        }
-    }
-
     fn line_at(&self, offset: usize) -> Result<u32> {
         if self.line_starts.is_empty() {
             return Err(rejected(StructuralIdentityRejection::LineSpanOutsideBlob));
@@ -650,22 +533,6 @@ impl RegionIndex {
     fn lines_of_bytes(&self, bytes: ByteSpan) -> Result<LineSpan> {
         let last_offset = if bytes.end > bytes.start { bytes.end - 1 } else { bytes.start };
         LineSpan::new(self.line_at(bytes.start)?, self.line_at(last_offset)?)
-    }
-
-    fn bytes_of_lines(&self, lines: LineSpan) -> Result<ByteSpan> {
-        let outside = || rejected(StructuralIdentityRejection::LineSpanOutsideBlob);
-        let first = usize::try_from(lines.first).map_err(|_| outside())?;
-        let last = usize::try_from(lines.last).map_err(|_| outside())?;
-        if last > self.line_starts.len() {
-            return Err(outside());
-        }
-        let start =
-            *self.line_starts.get(first.checked_sub(1).ok_or_else(outside)?).ok_or_else(outside)?;
-        let end = match self.line_starts.get(last) {
-            Some(next) => *next,
-            None => self.source.len(),
-        };
-        ByteSpan::new(start, end)
     }
 }
 

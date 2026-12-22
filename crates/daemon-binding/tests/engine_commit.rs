@@ -5,7 +5,7 @@ use std::time::Duration;
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult};
 use providers_remote::{AuthSecret, RemoteClient, RemoteServer, TransportLimits};
 use shared_types::remote_protocol::*;
-use store::engine::{Engine, PROBE_SYNCED, RecordKey, WriteSet};
+use store::engine::{Engine, RecordKey, STACK_PLAN_TITLES, WriteSet};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::reads::ReadServices;
@@ -20,7 +20,11 @@ const COMMITTED_VALUE: &str = "value";
 
 fn commit(engine: &Engine) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
     let mut set = WriteSet::new();
-    set.put(&PROBE_SYNCED, &RecordKey::new().text(COMMITTED_KEY), &COMMITTED_VALUE.to_owned())?;
+    set.put(
+        &STACK_PLAN_TITLES,
+        &RecordKey::new().text(COMMITTED_KEY),
+        &COMMITTED_VALUE.to_owned(),
+    )?;
     Ok(engine.submit(set)?.wait()?.get())
 }
 

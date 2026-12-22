@@ -115,7 +115,6 @@ pub const AGENT_CLI_GUEST_MISSING: &str = "missing in guest";
 pub const AGENT_BACKEND_ID: &str = "agents-backend";
 pub const AGENT_BACKEND_TITLE: &str = "Isolation in use";
 pub const AGENT_BACKEND_MICRO_VM: &str = "Guest microVM";
-pub const AGENT_BACKEND_DIRECT_PROCESS: &str = "Host process";
 pub const AGENT_BACKEND_NONE: &str = "None available";
 pub const AGENT_MCP_ID: &str = "agents-mcp";
 pub const AGENT_MCP_TITLE: &str = "MCP endpoint";
@@ -242,8 +241,7 @@ pub fn agent_backend_detail(
 ) -> String {
     let label = match backend {
         Some(IsolationClass::MicroVm) => AGENT_BACKEND_MICRO_VM,
-        Some(IsolationClass::DirectProcess) => AGENT_BACKEND_DIRECT_PROCESS,
-        Some(IsolationClass::OsSandbox) | None => AGENT_BACKEND_NONE,
+        None => AGENT_BACKEND_NONE,
     };
     match fallback {
         Some(reason) => format!("{label}{GUEST_LAYER_DETAIL_SEPARATOR}{reason}"),

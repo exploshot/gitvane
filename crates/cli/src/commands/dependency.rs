@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 use gitvane_core::dependency_local::{
     LIST_ROW_LIMIT, RoutedRead, distinct_rows, filter_rows, list_nodes, locked_identities,
     matched_dependency_tree, registry_selectors, require_complete, require_readable,
@@ -56,20 +56,7 @@ fn output<T: Serialize>(
     Output::new(command, &OperationResult { operation, data: value }, text(value)?)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum EcosystemArg {
-    Npm,
-    CratesIo,
-}
-
-impl From<EcosystemArg> for Ecosystem {
-    fn from(value: EcosystemArg) -> Self {
-        match value {
-            EcosystemArg::Npm => Self::Npm,
-            EcosystemArg::CratesIo => Self::CratesIo,
-        }
-    }
-}
+crate::value_enum! { pub enum EcosystemArg => Ecosystem { Npm, CratesIo, } }
 
 #[derive(Debug, Clone, Args, PartialEq, Eq)]
 pub struct PackageArgs {

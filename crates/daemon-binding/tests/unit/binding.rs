@@ -1361,7 +1361,7 @@ fn check_definition() -> shared_types::LocalCheckDefinition {
 async fn local_check_definition_mutations_refuse_cancelled_invalid_and_revoked_requests() {
     let (root, _, _, binding) = fixture();
     let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
-    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let binding = binding.with_preview_mapping_opener(move || Ok(Arc::clone(&store)));
     let session = welcome("session-check-refusals-0001");
     binding.session_opened(&session).unwrap();
     let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();

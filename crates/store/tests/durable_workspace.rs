@@ -1,16 +1,17 @@
+use crate::raw_records::{read_blob, write_blob};
+
 use shared_types::{AppSettings, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab};
 use store::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION};
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SqlStore,
-    WORKSPACE_SESSION_CURRENT_SLOT, get_app_settings, get_raw_durable_blob_for_test,
-    get_workspace_session, open_app_sql_store, put_app_settings, put_raw_durable_blob_for_test,
-    put_workspace_session,
+    WORKSPACE_SESSION_CURRENT_SLOT, get_app_settings, get_workspace_session, open_app_sql_store,
+    put_app_settings, put_workspace_session,
 };
 
 const WORKSPACE_SESSION_SUBJECT: &str = "durable.workspace_session";
 
 fn set_settings_payload(store: &SqlStore, bytes: &[u8]) {
-    put_raw_durable_blob_for_test(
+    write_blob(
         store,
         &APP_SETTINGS,
         &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
@@ -21,7 +22,7 @@ fn set_settings_payload(store: &SqlStore, bytes: &[u8]) {
 }
 
 fn set_session_payload(store: &SqlStore, bytes: &[u8]) {
-    put_raw_durable_blob_for_test(
+    write_blob(
         store,
         &WORKSPACE_SESSION,
         &RecordKey::new().text(WORKSPACE_SESSION_CURRENT_SLOT),
@@ -32,14 +33,10 @@ fn set_session_payload(store: &SqlStore, bytes: &[u8]) {
 }
 
 fn session_payload(store: &SqlStore) -> Vec<u8> {
-    get_raw_durable_blob_for_test(
-        store,
-        &WORKSPACE_SESSION,
-        &RecordKey::new().text(WORKSPACE_SESSION_CURRENT_SLOT),
-    )
-    .unwrap()
-    .unwrap()
-    .payload
+    read_blob(store, &WORKSPACE_SESSION, &RecordKey::new().text(WORKSPACE_SESSION_CURRENT_SLOT))
+        .unwrap()
+        .unwrap()
+        .payload
 }
 
 fn session() -> WorkspaceSession {
@@ -136,14 +133,11 @@ fn corrupt_legacy_app_settings_record_opens_the_store_and_reports_unavailable() 
     assert_eq!(reopened.settings_migration_report().failures.len(), 1);
     assert!(!reopened.settings_migration_report().app_settings_migrated);
     assert!(matches!(get_app_settings(&reopened), Err(shared_errors::Error::SettingsFile { .. })));
-    let payload = get_raw_durable_blob_for_test(
-        &reopened,
-        &APP_SETTINGS,
-        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
-    )
-    .unwrap()
-    .unwrap()
-    .payload;
+    let payload =
+        read_blob(&reopened, &APP_SETTINGS, &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY))
+            .unwrap()
+            .unwrap()
+            .payload;
     assert_eq!(payload, vec![255, 1, 2]);
 }
 

@@ -64,9 +64,9 @@ impl Fixture {
 
     fn selection(&self, staged: bool) -> HunkSelection {
         let files = if staged {
-            git_engine::diff_index_to_head(self.path()).unwrap()
+            git_engine::get_diff(self.path(), &shared_types::DiffTarget::IndexToHead).unwrap()
         } else {
-            git_engine::diff_workdir_to_index(self.path()).unwrap()
+            git_engine::get_diff(self.path(), &shared_types::DiffTarget::WorkdirToIndex).unwrap()
         };
         assert!(!files.is_empty(), "diff population");
         let file = files
@@ -309,7 +309,8 @@ fn selection_refuses_binary_without_mutation() {
     let selection = fixture.selection(false);
     fixture.write(&fixture.selected, b"binary\0new\xff");
     let untouched = fixture.unselected();
-    let files = git_engine::diff_workdir_to_index(fixture.path()).unwrap();
+    let files =
+        git_engine::get_diff(fixture.path(), &shared_types::DiffTarget::WorkdirToIndex).unwrap();
     assert!(!files.is_empty());
     let file =
         files.iter().find(|file| file.new_path.as_deref() == Some(&fixture.selected)).unwrap();
@@ -361,7 +362,8 @@ fn selection_preserves_unselected_hunk_bytes() {
         .replace("line28\n", "last\n");
     let fixture = Fixture::new("selected.txt", &old, new.as_bytes());
     let untouched = fixture.unselected();
-    let files = git_engine::diff_workdir_to_index(fixture.path()).unwrap();
+    let files =
+        git_engine::get_diff(fixture.path(), &shared_types::DiffTarget::WorkdirToIndex).unwrap();
     assert!(!files.is_empty());
     let selected =
         files.iter().find(|file| file.new_path.as_deref() == Some(&fixture.selected)).unwrap();

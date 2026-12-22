@@ -537,7 +537,11 @@ async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
     assert_eq!(command.resume_session.as_ref().map(CliSessionId::as_str), Some(CLAUDE_SESSION));
     assert_eq!(command.environment, vec![(CLAUDE_ENV_KEY.to_owned(), second_account.to_string())]);
     assert_eq!(
-        pool.cooling_until(&first_account)?,
+        pool.snapshot()?
+            .into_iter()
+            .find(|account| account.id == first_account)
+            .expect("first account")
+            .cooling,
         Some(agents::CoolingUntil::Stated(PositiveTimestamp::new(STATED_RESET_MS)?))
     );
     assert_eq!(resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);

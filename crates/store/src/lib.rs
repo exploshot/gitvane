@@ -63,11 +63,6 @@ mod db;
 mod durable;
 mod durable_blob;
 pub use durable_blob::DurableBlob;
-#[cfg(feature = "test-fixtures")]
-pub use durable_blob::{
-    count_raw_durable_blobs_for_test, get_raw_durable_blob_for_test,
-    list_raw_durable_blobs_for_test, put_raw_durable_blob_for_test, put_raw_durable_blobs_for_test,
-};
 mod durable_engine;
 pub mod engine;
 mod error;
@@ -76,14 +71,8 @@ pub use graph_insights::{
     CachedCommitHeat, GraphDateBins, get_commit_heat, graph_date_map, graph_date_selection,
     put_commit_heat,
 };
-#[cfg(test)]
-#[path = "../tests/unit/bounded_record_codec.rs"]
-mod bounded_record_codec_tests;
 mod dependency_inventory_cache;
 mod dependency_policy;
-#[cfg(test)]
-#[path = "../tests/unit/error.rs"]
-mod error_tests;
 mod gitlab_review_lock;
 mod history_size_cache;
 pub mod issue_cache;
@@ -152,7 +141,6 @@ mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
-mod recovery;
 mod repository_insights;
 pub use repository_insights::{
     COUPLING_CACHE_MAX_BYTES, CouplingSnapshotCacheWrite, get_coupling_snapshot,
@@ -175,14 +163,11 @@ mod store_busy;
 mod window_bounds;
 pub use window_bounds::{SavedPaneWidths, SavedWindowBounds, WindowMode, WindowRect};
 mod tracker_preview_version;
-pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
+pub use store_busy::{STORE_BUSY_RETRIES, store_busy_backoff};
 pub use tracker_preview_version::{
     TrackerCredentialUpdate, TrackerPreviewVersion, begin_tracker_credential_update,
     begin_tracker_removal_update, renew_jira_credentials, tracker_preview_version,
 };
-#[cfg(test)]
-#[path = "../tests/unit/secure_fs.rs"]
-mod secure_fs_tests;
 mod sql;
 pub use conflict_agent_drafts::{
     StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
@@ -217,8 +202,6 @@ pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
-#[cfg(feature = "test-fixtures")]
-pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::team_docs::{
     DocumentHolding, ForeignOwner, ReboundTeamDocuments, TeamLogHead, TeamLogRead,
     append_team_change_after, claim_team_document, create_team_document, keep_team_document_copy,
@@ -272,13 +255,11 @@ pub use cache_roles::{
     CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, compact_cache_store,
     open_cache_store, open_gui_cache_store, seal_cache_store,
 };
-pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
+pub use ci_insights::merge_ci_check_attempts;
 pub use commit_graph::{
     GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES, get_commit_graph, put_commit_graph,
 };
-pub use commit_nodes::{
-    get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
-};
+pub use commit_nodes::{get_repository_cached_commit_nodes, put_cached_commit_nodes};
 pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
 pub use durable::{
@@ -296,9 +277,6 @@ pub use local_task_launch_profile::{
 pub use ownership_gaps::{get_ownership_gaps, put_ownership_gaps};
 pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
-pub use recovery::{
-    CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
-};
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE,
     CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE,
@@ -309,7 +287,7 @@ pub use schema::{
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,
     WorktreeViewStateRead, get_worktree_view_state, load_worktree_view_states,
-    patch_worktree_view_state, put_worktree_view_state,
+    patch_worktree_view_state,
 };
 
 pub use provider_profiles::{
@@ -338,9 +316,7 @@ pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_Q
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::AgentRunTool;
 pub use sql::agent_run_spending::{RunSpending, SpendingAdmission};
-pub use sql::agent_runs::{
-    AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
-};
+pub use sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage};
 pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
 };
@@ -352,12 +328,8 @@ pub use sql::multiplan::{
     multiplan_prs_for_repository, pr_content_hash, question_content_hash,
     record_multiplan_pr_heads, refresh_multiplan_content_hashes, save_multiplan_at_revision,
     save_multiplan_observing_heads, validate_multiplan_build_window, with_multiplan_merge_guard,
-    with_multiplan_revision_guard,
 };
-pub use sql::network_mount::{
-    is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
-    require_local_macos_filesystem,
-};
+pub use sql::network_mount::{is_local_linux_filesystem, is_local_macos_filesystem};
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
@@ -420,7 +392,7 @@ pub use sql::{
     find_worktree, latest_local_check_run, latest_local_check_verdict, list_draft_comments,
     list_local_check_definitions, list_open_pull_request_numbers, list_provider_accounts,
     list_provider_repositories, list_pull_request_cache_targets, list_pull_request_inbox,
-    list_pull_request_reviewers, list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests, list_pull_requests_matching_filter,
     list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_conditional_validators, load_saved_pr_views,
@@ -439,12 +411,6 @@ pub use sql::{
     StoredBusRefusalKind, StoredBusRefusalReceipt, StoredBusRetentionOutcome,
     StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
     StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
-};
-#[cfg(feature = "test-support")]
-pub use sql::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding,
-    StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
 };
 pub use sql::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,
@@ -482,3 +448,13 @@ pub use issue_tracker::{
     put_tracker_connection, remove_repository_tracker_binding, remove_tracker_connection,
     validate_tracker_connection,
 };
+
+#[cfg(test)]
+#[path = "../tests/unit/bounded_record_codec.rs"]
+mod bounded_record_codec_tests;
+#[cfg(test)]
+#[path = "../tests/unit/error.rs"]
+mod error_tests;
+#[cfg(test)]
+#[path = "../tests/unit/secure_fs.rs"]
+mod secure_fs_tests;

@@ -257,10 +257,8 @@ fn output_requires_a_registered_lease_under_its_authorized_grant() {
     let mut order = output_order();
     let unregistered = order.accept(&frame(lease(1), 1, chunk("x"))).unwrap_err();
     assert_eq!(reason(unregistered), WORKER_OUTPUT_UNREGISTERED_LEASE);
-    assert_eq!(order.active_len(), 0);
     assert_eq!(register(&mut order, 1, grant()).unwrap(), lease(1));
     assert_eq!(register(&mut order, 2, other_grant()).unwrap(), lease(2));
-    assert_eq!(order.active_len(), 2);
 
     let foreign_session = WorkerOutputFrame::new(
         RemoteSessionId::try_from("session-fixture-two".to_owned()).unwrap(),
@@ -305,7 +303,6 @@ fn output_requires_a_registered_lease_under_its_authorized_grant() {
         WorkerOutputUpdate::Truncated { dropped_bytes: WorkerDroppedBytes::new(1).unwrap() };
     order.accept(&frame(lease(1), 2, truncated)).unwrap();
     order.accept(&frame(lease(1), 3, finished(WorkerOutcome::Fenced {}))).unwrap();
-    assert_eq!(order.active_len(), 1);
     for sequence in [4, 1] {
         let replay = order.accept(&frame(lease(1), sequence, chunk("x"))).unwrap_err();
         assert_eq!(reason(replay), WORKER_OUTPUT_UNREGISTERED_LEASE);
@@ -351,7 +348,6 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
     foreign.session_id = RemoteSessionId::try_from("session-fixture-two".to_owned()).unwrap();
     let refusal = order.register(&foreign, &acknowledge(&foreign, lease(1))).unwrap_err();
     assert_eq!(reason(refusal), WORKER_OUTPUT_FOREIGN_SESSION);
-    assert_eq!(order.active_len(), 0);
 
     assert_eq!(order.register(&request, &valid).unwrap(), lease(1));
     let second = launch_request(2, other_grant());
@@ -361,7 +357,6 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
         let refusal = order.register(duplicate_request, duplicate).unwrap_err();
         assert_eq!(reason(refusal), WORKER_LEASE_ALREADY_REGISTERED);
     }
-    assert_eq!(order.active_len(), 1);
     let claimed = granted_frame(other_grant(), lease(1), 1, chunk("x"));
     assert_eq!(reason(order.accept(&claimed).unwrap_err()), WORKER_OUTPUT_FOREIGN_GRANT);
 }

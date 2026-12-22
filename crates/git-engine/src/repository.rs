@@ -467,15 +467,6 @@ pub(crate) struct LocalCheckCacheRepository {
 
 impl LocalCheckCacheRepository {
     pub(crate) fn write_pinned_object(&self, kind: ObjectType, data: &[u8]) -> Result<Oid, Error> {
-        self.write_pinned_object_after_pin(kind, data, || {})
-    }
-
-    fn write_pinned_object_after_pin(
-        &self,
-        kind: ObjectType,
-        data: &[u8],
-        after_pin: impl FnOnce(),
-    ) -> Result<Oid, Error> {
         #[cfg(unix)]
         {
             use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
@@ -505,7 +496,6 @@ impl LocalCheckCacheRepository {
                 )
                 .map_err(|error| self.cache_io(error))?,
             );
-            after_pin();
             let mut random = [0_u8; OBJECT_TEMP_RANDOM_BYTES];
             getrandom::fill(&mut random).map_err(|error| self.cache_io(error))?;
             let suffix_random = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
@@ -561,7 +551,6 @@ impl LocalCheckCacheRepository {
         }
         #[cfg(not(unix))]
         {
-            let _ = after_pin;
             Err(cache_metadata_changed(
                 MetadataCause::CacheObjectWritingPlatform,
                 &self.path,
@@ -1688,15 +1677,6 @@ pub(crate) fn with_pinned_repository_config<T>(
     directory: &std::fs::File,
     operation: impl FnOnce(&git2::Config) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    pinned_repository_config_after_pin(directory, || Ok(()), operation)
-}
-
-#[cfg(target_os = "macos")]
-fn pinned_repository_config_after_pin<T>(
-    directory: &std::fs::File,
-    after_pin: impl FnOnce() -> Result<(), Error>,
-    operation: impl FnOnce(&git2::Config) -> Result<T, Error>,
-) -> Result<T, Error> {
     use git2::ConfigLevel;
     use rustix::fs::{Mode, OFlags, openat};
     use std::io::Read;
@@ -1748,7 +1728,6 @@ fn pinned_repository_config_after_pin<T>(
             &expected.metadata.gitdir().join(PINNED_HEAD_FILE),
         ));
     }
-    after_pin()?;
     let repository = Repository::config_context(expected.metadata.gitdir(), &head)
         .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
     let mut config =
@@ -2016,9 +1995,26 @@ pub(crate) fn open_local_check_cache_repository(
     path: &Path,
 ) -> Result<LocalCheckCacheRepository, Error> {
     #[cfg(unix)]
-    return open_local_check_cache_repository_with(path, |candidate| {
-        Repository::open_bare(candidate)
-    });
+    {
+        let pinned = open_local_check_cache_directory(path)?;
+        let repository = Repository::open_bare(path)
+            .map_err(|error| local_check_cache_error(path, error.to_string()))?;
+        if !repository.is_bare() || repository.workdir().is_some() {
+            return Err(cache_metadata_changed(MetadataCause::CacheRepositoryKind, path, path));
+        }
+        let pinned_path = pinned_directory_path(&pinned)?;
+        let objects_pin =
+            open_local_check_cache_directory(&pinned_path.join(OBJECTS_DIRECTORY_NAME))?;
+        confirm_pinned_directory_path(&pinned, &pinned_path)?;
+        let guarded = LocalCheckCacheRepository {
+            repository,
+            path: path.to_path_buf(),
+            pin: pinned,
+            objects_pin,
+        };
+        guarded.verify()?;
+        Ok(guarded)
+    }
     #[cfg(not(unix))]
     Err(cache_metadata_changed(MetadataCause::CacheOpenPlatform, path, path))
 }
@@ -2028,51 +2024,43 @@ pub(crate) fn open_or_create_local_check_cache_repository(
     name: &OsStr,
 ) -> Result<LocalCheckCacheRepository, Error> {
     #[cfg(unix)]
-    return open_or_create_local_check_cache_repository_with(destination, name, || {});
+    {
+        use rustix::fs::{Mode, OFlags, mkdirat, openat};
+
+        std::fs::create_dir_all(destination)
+            .map_err(|error| local_check_cache_error(destination, error.to_string()))?;
+        let parent = open_local_check_cache_directory(destination)?;
+        let target = destination.join(name);
+        let created = match mkdirat(&parent, name, Mode::RWXU) {
+            Ok(()) => true,
+            Err(rustix::io::Errno::EXIST) => false,
+            Err(error) => return Err(local_check_cache_error(&target, error.to_string())),
+        };
+        let pin = std::fs::File::from(
+            openat(
+                &parent,
+                name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|error| local_check_cache_error(&target, error.to_string()))?,
+        );
+        if created {
+            initialize_local_check_cache_repository(&pin, &target)?;
+        }
+        let guarded = open_local_check_cache_repository(&target)?;
+        if file_identity(&pin)? != file_identity(&guarded.pin)? {
+            return Err(cache_metadata_changed(
+                MetadataCause::CreatedCacheDirectoryIdentity,
+                &target,
+                &target,
+            ));
+        }
+        guarded.verify()?;
+        Ok(guarded)
+    }
     #[cfg(not(unix))]
     Err(cache_metadata_changed(MetadataCause::CacheCreatePlatform, destination, destination))
-}
-
-#[cfg(unix)]
-fn open_or_create_local_check_cache_repository_with(
-    destination: &Path,
-    name: &OsStr,
-    after_create: impl FnOnce(),
-) -> Result<LocalCheckCacheRepository, Error> {
-    use rustix::fs::{Mode, OFlags, mkdirat, openat};
-
-    std::fs::create_dir_all(destination)
-        .map_err(|error| local_check_cache_error(destination, error.to_string()))?;
-    let parent = open_local_check_cache_directory(destination)?;
-    let target = destination.join(name);
-    let created = match mkdirat(&parent, name, Mode::RWXU) {
-        Ok(()) => true,
-        Err(rustix::io::Errno::EXIST) => false,
-        Err(error) => return Err(local_check_cache_error(&target, error.to_string())),
-    };
-    let pin = std::fs::File::from(
-        openat(
-            &parent,
-            name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|error| local_check_cache_error(&target, error.to_string()))?,
-    );
-    after_create();
-    if created {
-        initialize_local_check_cache_repository(&pin, &target)?;
-    }
-    let guarded = open_local_check_cache_repository(&target)?;
-    if file_identity(&pin)? != file_identity(&guarded.pin)? {
-        return Err(cache_metadata_changed(
-            MetadataCause::CreatedCacheDirectoryIdentity,
-            &target,
-            &target,
-        ));
-    }
-    guarded.verify()?;
-    Ok(guarded)
 }
 
 #[cfg(unix)]
@@ -2115,30 +2103,6 @@ fn initialize_local_check_cache_repository(pin: &std::fs::File, path: &Path) -> 
         file.sync_all().map_err(|error| local_check_cache_error(path, error.to_string()))?;
     }
     pin.sync_all().map_err(|error| local_check_cache_error(path, error.to_string()))
-}
-
-#[cfg(unix)]
-fn open_local_check_cache_repository_with(
-    path: &Path,
-    open: impl FnOnce(&Path) -> Result<Repository, git2::Error>,
-) -> Result<LocalCheckCacheRepository, Error> {
-    let pinned = open_local_check_cache_directory(path)?;
-    let repository =
-        open(path).map_err(|error| local_check_cache_error(path, error.to_string()))?;
-    if !repository.is_bare() || repository.workdir().is_some() {
-        return Err(cache_metadata_changed(MetadataCause::CacheRepositoryKind, path, path));
-    }
-    let pinned_path = pinned_directory_path(&pinned)?;
-    let objects_pin = open_local_check_cache_directory(&pinned_path.join(OBJECTS_DIRECTORY_NAME))?;
-    confirm_pinned_directory_path(&pinned, &pinned_path)?;
-    let guarded = LocalCheckCacheRepository {
-        repository,
-        path: path.to_path_buf(),
-        pin: pinned,
-        objects_pin,
-    };
-    guarded.verify()?;
-    Ok(guarded)
 }
 
 #[cfg(unix)]
@@ -2514,9 +2478,6 @@ pub(crate) fn observed_ref_target(
     }
 }
 
-#[path = "../tests/unit/repository.rs"]
-mod tests;
-
 pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error> {
     const OPERATION: &str = "repository_identity";
     let repository = open_repository(repo_path)?;
@@ -2542,17 +2503,6 @@ pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error>
     Ok(common)
 }
 
-pub fn worktree_metadata_directory(repo_path: &str) -> Result<PathBuf, Error> {
-    const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
-    let metadata = repository_metadata(repo_path)?;
-    let directory = metadata.gitdir();
-    let common = metadata.common();
-    let linked = directory != common;
-    if linked && directory.parent() != Some(common.join(WORKTREE_ADMIN_DIRECTORY).as_path()) {
-        return Err(Error::Validation {
-            reason: "worktree metadata directory is outside the common worktrees directory"
-                .to_owned(),
-        });
-    }
-    Ok(directory.to_path_buf())
-}
+#[cfg(test)]
+#[path = "../tests/unit/repository.rs"]
+mod tests;

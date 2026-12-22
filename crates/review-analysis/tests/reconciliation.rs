@@ -2,7 +2,7 @@ use git2::Repository;
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewInventorySource,
-    analyze_pull_request, reconcile_review_capture,
+    reconcile_review_capture,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -219,10 +219,27 @@ fn degrades_patch_counter_and_raw_line_mismatches_to_local_evidence() {
         assert_eq!(reconciled.proof.complete_patch_file_count, 1);
         assert_eq!(reconciled.inventory.files[0].line_coverage, ReviewFileLineCoverage::Complete);
     }
-    let analysis = analyze_pull_request(
+    let analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.directory.path().to_str().expect("fixture path"),
         &raw.inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            fixture.directory.path().to_str().expect("fixture path"),
+            &raw.inventory.scope.base_oid,
+            &raw.inventory.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
     )
+    .map(|(analysis, _)| analysis)
     .expect("analyze divergent provider evidence");
     assert!(analysis.files[0].section_tree.is_some());
 }
@@ -263,10 +280,27 @@ fn degrades_provider_omitted_coverage_to_local_line_evidence() {
     assert_eq!(reconciled.proof.corroborated_file_count, 0);
     assert_eq!(reconciled.proof.divergent_file_count, 0);
     assert_eq!(reconciled.inventory.files[0].line_coverage, ReviewFileLineCoverage::Complete);
-    let analysis = analyze_pull_request(
+    let analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.directory.path().to_str().expect("fixture path"),
         &reconciled.inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            fixture.directory.path().to_str().expect("fixture path"),
+            &reconciled.inventory.scope.base_oid,
+            &reconciled.inventory.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
     )
+    .map(|(analysis, _)| analysis)
     .expect("analyze provider-omitted coverage");
     assert!(analysis.files[0].section_tree.is_some());
 }
@@ -288,10 +322,27 @@ fn degrades_a_truncated_provider_page_to_local_line_evidence() {
     assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Local);
     assert_eq!(reconciled.proof.discrepancy.local_only_file_count, 1);
     assert_eq!(reconciled.proof.complete_patch_file_count, 2);
-    let analysis = analyze_pull_request(
+    let analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.directory.path().to_str().expect("fixture path"),
         &reconciled.inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            fixture.directory.path().to_str().expect("fixture path"),
+            &reconciled.inventory.scope.base_oid,
+            &reconciled.inventory.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
     )
+    .map(|(analysis, _)| analysis)
     .expect("analyze a truncated provider page");
     assert_eq!(analysis.files.len(), 2);
     assert!(analysis.files.iter().all(|file| file.section_tree.is_some()));
@@ -368,10 +419,27 @@ fn analyzes_unavailable_non_utf8_local_evidence_without_anchors() {
     let reconciled =
         reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
             .expect("reconcile unavailable non-utf8 evidence");
-    let analysis = analyze_pull_request(
+    let analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         directory.path().to_str().expect("fixture path"),
         &reconciled.inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        git_engine::exact_tree_to_tree_review_evidence(
+            directory.path().to_str().expect("fixture path"),
+            &reconciled.inventory.scope.base_oid,
+            &reconciled.inventory.scope.head_oid,
+        )
+        .expect("local review evidence"),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
     )
+    .map(|(analysis, _)| analysis)
     .expect("analyze unavailable non-utf8 evidence");
 
     assert!(analysis.files[0].section_tree.is_none());

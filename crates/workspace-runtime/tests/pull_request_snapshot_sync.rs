@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::CommitNode;
@@ -264,7 +266,7 @@ pub(crate) async fn seed(store: &SqlStore) -> PullRequestSnapshotKey {
         .expect("account");
     let repository = record_id();
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: repository.clone(),
             provider_account_id: account,
             remote_repository_id: "99001".to_owned(),

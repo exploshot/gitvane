@@ -79,25 +79,6 @@ struct RecoverableCandidate {
     savings: usize,
 }
 
-pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> Result<(), Error> {
-    let key = worktree_view_state_key(Path::new(&state.worktree_path))?;
-    let mut canonical = state.clone();
-    canonical.worktree_path =
-        view_state_path(Path::new(&state.worktree_path))?.into_os_string().into_string().map_err(
-            |_| Error::Validation { reason: "worktree path is not valid UTF-8".to_string() },
-        )?;
-
-    let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&canonical, &key))?, move || {
-        durable.commit_optimistic(|snapshot| {
-            let rows = read_view_state_rows(snapshot)?;
-            let stamp = next_persisted_nanos(rows.iter().map(|row| row.payload.as_slice()))?;
-            let encoded = encode_view_state(stamp, &key, &canonical)?;
-            Ok((persist(&key, encoded, rows)?, ()))
-        })
-    })
-}
-
 pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) -> Result<(), Error> {
     let key = worktree_view_state_key(Path::new(&patch.worktree_path))?;
     let canonical_path =

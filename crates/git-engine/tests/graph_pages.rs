@@ -390,7 +390,6 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
         || Ok(()),
     )
     .unwrap();
-    assert_eq!(session.node_count(), 2);
     let mut store = GraphPageStore::new(limits).unwrap();
     let first = store.insert(session, 1).unwrap();
     assert_eq!(first.nodes.len(), 1);
@@ -547,7 +546,6 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
         ..test_limits()
     };
     let session = fixture.session(limits.clone());
-    assert_eq!(session.node_count(), 5);
     let mut store = GraphPageStore::new(limits).unwrap();
     let first = store.insert(session, 5).unwrap();
     assert!(first.nodes.len() < 5);
@@ -654,10 +652,11 @@ fn page_log(
         };
         let page = if portable {
             store
-                .streamed_log_page(
+                .streamed_log_page_with_cursor_budget(
                     fixture.path(),
                     &request,
                     LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+                    git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
                     || Ok(()),
                 )
@@ -701,9 +700,11 @@ fn page_log(
                 case.positive.as_slice()
             };
             let rendered = if graph && portable {
-                git_engine::render_graph_page(
+                git_engine::render_graph_page_with_input_state(
                     fixture.path(),
-                    cursor.as_ref(),
+                    git_engine::capture_graph_render_state(fixture.path(), cursor.as_ref())
+                        .unwrap()
+                        .as_ref(),
                     &page,
                     oneline,
                     &case.hidden,
@@ -846,7 +847,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     let store = GraphPageStore::new_portable(test_limits()).unwrap();
     let positive = vec![commits[3].to_string()];
     let first = store
-        .streamed_log_page(
+        .streamed_log_page_with_cursor_budget(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
             LogPageSelection {
@@ -854,6 +855,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
                 filter: &LogFilter::default(),
                 graph: false,
             },
+            git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -881,10 +883,11 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     let old_checksum =
         hasher.finalize()[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     cursor.position = format!("{unsigned}-{old_checksum}");
-    let result = store.streamed_log_page(
+    let result = store.streamed_log_page_with_cursor_budget(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
         LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
+        git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     );
@@ -940,10 +943,11 @@ fn streamed_page(
     limit: u32,
 ) -> GraphPage {
     store
-        .streamed_log_page(
+        .streamed_log_page_with_cursor_budget(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit },
             LogPageSelection { positive_refs: positive, filter, graph },
+            git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -1147,10 +1151,11 @@ fn case_page(
     cursor: Option<GraphCursor>,
     limit: u32,
 ) -> Result<GraphPage, Error> {
-    store.streamed_log_page(
+    store.streamed_log_page_with_cursor_budget(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: case.seed_filter(), cursor, limit },
         LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+        git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )

@@ -1360,7 +1360,19 @@ fn staged_bundle_publication_collision_preserves_the_new_destination() {
         ),
         MicroVmStage::Mount,
     );
-    let private = share.staged_directory_for_test().expect("private staging");
+    let directories: Vec<_> =
+        fs::read_dir(fixture.identity.canonical_path.parent().expect("parent"))
+            .expect("staging parent")
+            .map(|entry| entry.expect("staging entry").path())
+            .filter(|path| {
+                path.file_name()
+                    .expect("staging name")
+                    .to_string_lossy()
+                    .starts_with(".gitvane-staging-")
+            })
+            .collect();
+    assert_eq!(directories.len(), 1);
+    let private = &directories[0];
     share.release().expect("release private staging");
     assert!(!private.exists());
     assert_eq!(fs::read(&staged).expect("collision preserved"), UNVERIFIED_BUNDLE_BYTES);
@@ -1374,19 +1386,10 @@ fn cleanup_captures_and_restores_a_replaced_bundle_without_deleting_it() {
     let stdin = guest_stdin_bytes(&input).expect("stdin");
     stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
     let staged = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
-    let name = staged.file_name().expect("name").to_str().expect("utf8");
     let displaced = fixture.identity.canonical_path.join(DISPLACED_STAGED_FILE);
-    assert_unsafe(
-        share.remove_staged_file_with_interleaving_for_test(
-            name,
-            || {
-                fs::rename(&staged, &displaced).expect("displace before capture");
-                fs::write(&staged, UNVERIFIED_BUNDLE_BYTES).expect("replacement before capture");
-            },
-            || {},
-        ),
-        MicroVmStage::Mount,
-    );
+    fs::rename(&staged, &displaced).expect("displace before cleanup");
+    fs::write(&staged, UNVERIFIED_BUNDLE_BYTES).expect("replacement before cleanup");
+    assert_unsafe(share.release(), MicroVmStage::Mount);
     assert_eq!(fs::read(&staged).expect("restored replacement"), UNVERIFIED_BUNDLE_BYTES);
     assert_unsafe(share.release(), MicroVmStage::Mount);
     drop(share);

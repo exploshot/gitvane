@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
@@ -98,7 +100,7 @@ impl Fixture {
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         let repository = store::RecordId::parse(REPOSITORY).expect("repository ID");
         store
-            .upsert_repository(store::RepositoryRecord {
+            .seed_repository(store::RepositoryRecord {
                 id: repository.clone(),
                 canonical_git_dir: store::LocalDirectoryPath::parse(
                     git.path().canonicalize().expect("Git directory").to_str().expect("path"),

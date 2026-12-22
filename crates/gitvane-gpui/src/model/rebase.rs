@@ -340,14 +340,6 @@ impl RebaseDraft {
         rewords
     }
 
-    pub fn editing_text(&self) -> Option<&str> {
-        if let Some(field) = self.bounds_editing {
-            return Some(self.bounds_text(field));
-        }
-        let step = self.plan.steps.get(self.editing?)?;
-        step.message.as_deref()
-    }
-
     pub fn set_editing_text(&mut self, text: String) -> bool {
         match self.bounds_editing {
             Some(BoundsField::Upstream) => {

@@ -34,7 +34,9 @@ pub fn remove_branch_and_worktree(
     request: &BranchRemovalRequest,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchRemovalOutcome, Error> {
-    remove_branch_and_worktree_with(repo_path, base_ref, request, || {}, environment)
+    let mut staged = None;
+    let removed = stage_removal(repo_path, base_ref, request, environment, &mut staged);
+    finish_staged_worktree_removal(removed, staged)
 }
 
 pub fn stage_branch_and_worktree_removal(
@@ -44,33 +46,13 @@ pub fn stage_branch_and_worktree_removal(
     environment: crate::GitEnvironmentPolicy,
     staged: &mut Option<StagedWorktreeRemoval>,
 ) -> Result<BranchRemovalOutcome, Error> {
-    stage_removal(repo_path, base_ref, request, || {}, environment, staged)
-}
-
-pub fn remove_branch_and_worktree_with(
-    repo_path: &str,
-    base_ref: &str,
-    request: &BranchRemovalRequest,
-    before_worktree_removal: impl FnOnce(),
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<BranchRemovalOutcome, Error> {
-    let mut staged = None;
-    let removed = stage_removal(
-        repo_path,
-        base_ref,
-        request,
-        before_worktree_removal,
-        environment,
-        &mut staged,
-    );
-    finish_staged_worktree_removal(removed, staged)
+    stage_removal(repo_path, base_ref, request, environment, staged)
 }
 
 fn stage_removal(
     repo_path: &str,
     base_ref: &str,
     request: &BranchRemovalRequest,
-    before_worktree_removal: impl FnOnce(),
     environment: crate::GitEnvironmentPolicy,
     staged: &mut Option<StagedWorktreeRemoval>,
 ) -> Result<BranchRemovalOutcome, Error> {
@@ -216,7 +198,6 @@ fn stage_removal(
     refuse_branch_claim(&repository, branch_name)?;
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
-            before_worktree_removal();
             stage_worktree_removal(repo_path, &worktree.path, 0, staged)?;
             Some(worktree.path.clone())
         }

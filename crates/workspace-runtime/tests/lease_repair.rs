@@ -1,24 +1,30 @@
 #![cfg(unix)]
 
-use agents::{
-    LeaseError, LeaseId, RepositoryLeaseAcquire, RepositoryLeaseBackend, RepositoryLeaseHolder,
-    RepositoryLeasePermit,
-};
-use sha2::{Digest, Sha256};
-use std::io::{BufRead, Read, Write};
-#[cfg(feature = "lease-test-support")]
+use agents::LeaseError;
+use agents::LeaseId;
+use agents::RepositoryLeaseAcquire;
+use agents::RepositoryLeaseBackend;
+use agents::RepositoryLeaseHolder;
+use agents::RepositoryLeasePermit;
+use sha2::Digest;
+use sha2::Sha256;
+use std::io::BufRead;
+use std::io::Read;
+use std::io::Write;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
-use workspace_runtime::repository_leases::{
-    BACKUP_RETENTION, RepositoryLeaseDiagnosis, RepositoryLocalLeaseBackend,
-};
-#[cfg(feature = "lease-test-support")]
-use workspace_runtime::repository_leases::{RepositoryLeaseTestHook, RepositoryLeaseTestPhase};
-use workspace_runtime::repository_scope::{
-    GrantSource, RepositoryScope, repository_identity_from_directory,
-};
+use workspace_runtime::repository_leases::BACKUP_RETENTION;
+use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
+use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
+
+use workspace_runtime::repository_scope::GrantSource;
+use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const CONTROL: &str = "gitvane-lease-control";
@@ -137,18 +143,6 @@ fn change_header_lock_identity(control: &Path) {
     std::fs::write(control, bytes).unwrap();
 }
 
-#[cfg(feature = "lease-test-support")]
-struct StopAt(RepositoryLeaseTestPhase);
-
-#[cfg(feature = "lease-test-support")]
-impl RepositoryLeaseTestHook for StopAt {
-    fn reached(&self, phase: RepositoryLeaseTestPhase) {
-        if phase == self.0 {
-            panic!("lease stage captured");
-        }
-    }
-}
-
 #[test]
 fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
     let (_root, path) = repository();
@@ -158,61 +152,13 @@ fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
     change_header_lock_identity(&control);
     let original = std::fs::read(&control).unwrap();
 
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(
         backend.try_acquire(request(&path)),
         Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
     ));
     assert_eq!(std::fs::read(&control).unwrap(), original);
     assert!(backups(&path).is_empty());
-}
-
-#[cfg(feature = "lease-test-support")]
-#[test]
-fn hardlinked_early_stage_copies_never_change_source_files() {
-    use RepositoryLeaseTestPhase::{ControlBoundWritten, NoControlWritten};
-
-    let mut observed = 0;
-    for phase in [NoControlWritten, ControlBoundWritten] {
-        let (_source_root, source) = repository();
-        let stopped = backend(&source).with_test_hook(Arc::new(StopAt(phase)));
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _ = stopped.try_acquire(request(&source));
-            }))
-            .is_err()
-        );
-        let copy_root = tempfile::tempdir().unwrap();
-        let copy = copy_root.path().join("copy");
-        copy_directory(&source, &copy);
-        let names: &[&str] = if phase == NoControlWritten { &[LOCK] } else { &[LOCK, CONTROL] };
-        for name in names {
-            let source_file = source.join(".git").join(name);
-            let copied_file = copy.join(".git").join(name);
-            std::fs::remove_file(&copied_file).unwrap();
-            std::fs::hard_link(&source_file, &copied_file).unwrap();
-            assert_eq!(std::fs::metadata(&source_file).unwrap().nlink(), 2);
-        }
-        let source_lock = std::fs::read(source.join(".git").join(LOCK)).unwrap();
-        let source_control = if phase == ControlBoundWritten {
-            Some(std::fs::read(source.join(".git").join(CONTROL)).unwrap())
-        } else {
-            None
-        };
-        let copied_backend = backend(&copy);
-        assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
-        assert!(matches!(
-            copied_backend.try_acquire(request(&copy)),
-            Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
-        ));
-        assert_eq!(std::fs::read(source.join(".git").join(LOCK)).unwrap(), source_lock);
-        if let Some(source_control) = source_control {
-            assert_eq!(std::fs::read(source.join(".git").join(CONTROL)).unwrap(), source_control);
-        }
-        assert!(backups(&copy).is_empty());
-        observed += 1;
-    }
-    assert_eq!(observed, 2);
 }
 
 #[test]
@@ -227,14 +173,14 @@ fn copied_repository_with_live_record_recovers_and_keeps_backup() {
     holder.release().unwrap();
 
     let copied_backend = backend(&copy);
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    assert_eq!(copied_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Foreign);
     assert!(matches!(
         copied_backend.current_record(),
         Err(LeaseError::RepositoryLeaseForeignControlRecord)
     ));
     let new_holder = copied_backend.try_acquire(request(&copy)).unwrap();
     assert_eq!(new_holder.grant().record().worktree_path(), copy.as_path());
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(copied_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Healthy);
     let backups = backups(&copy);
     assert_eq!(backups.len(), 1);
     assert_eq!(std::fs::read(&backups[0]).unwrap(), old_control);
@@ -249,7 +195,7 @@ fn malformed_lock_without_control_repairs_and_preserves_original_bytes() {
     std::fs::write(&lock, original).unwrap();
     let backend = backend(&path);
 
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     let repaired = backend.repair(false).unwrap();
     assert_eq!(repaired.diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(repaired.repaired);
@@ -257,7 +203,7 @@ fn malformed_lock_without_control_repairs_and_preserves_original_bytes() {
     assert_eq!(saved.len(), 1);
     assert_eq!(std::fs::read(&saved[0]).unwrap(), original);
     assert_eq!(repaired.backup, Some(saved[0].clone()));
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Healthy);
 }
 
 #[test]
@@ -279,7 +225,7 @@ fn missing_lock_and_live_hardlinked_control_leave_files_unchanged() {
     let original_control = std::fs::read(&source_control).unwrap();
     let copied_backend = backend(&copy);
 
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(copied_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(copied_backend.repair(false), Err(LeaseError::Occupied)));
     assert!(!copied_lock.exists());
     assert_eq!(std::fs::read(&source_lock).unwrap(), original_lock);
@@ -299,7 +245,7 @@ fn invalid_checksum_requires_explicit_repair() {
     corrupt_frame_checksums(&control);
     let old_control = std::fs::read(&control).unwrap();
 
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(
         backend.try_acquire(request(&path)),
         Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
@@ -352,7 +298,7 @@ fn repair_refuses_live_holder() {
     corrupt_frame_checksums(&control);
     let old_control = std::fs::read(&control).unwrap();
     let backend = backend(&path);
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(backend.repair(false), Err(LeaseError::Occupied)));
     assert_eq!(std::fs::read(&control).unwrap(), old_control);
     assert!(backups(&path).is_empty());
@@ -398,7 +344,7 @@ fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
     std::fs::remove_dir_all(&linked).unwrap();
     std::fs::remove_dir_all(main.join(".git").join("worktrees").join("lane")).unwrap();
 
-    assert_eq!(main_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(main_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Healthy);
     assert!(main.join(".git").join(CONTROL).is_file());
     main_backend.try_acquire(request(&main)).unwrap().release().unwrap();
     assert!(backups(&main).is_empty());
@@ -407,10 +353,114 @@ fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
     let mut newest = Vec::new();
     for _ in 0..BACKUP_RETENTION + 2 {
         newest = plant_foreign_record(&main);
-        assert_eq!(main_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+        assert_eq!(main_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Foreign);
         main_backend.try_acquire(request(&main)).unwrap().release().unwrap();
     }
     assert_eq!(backups(&main).len(), BACKUP_RETENTION);
     assert_eq!(lock_backups(&main).len(), BACKUP_RETENTION);
     assert!(backups(&main).iter().any(|path| std::fs::read(path).unwrap() == newest));
+}
+
+const LOCK_SLOT_BYTES: usize = 2048;
+
+pub(super) fn read_slot(bytes: &[u8], offset: usize) -> serde_json::Value {
+    let end = offset + LENGTH_BYTES;
+    let length = u32::from_be_bytes(bytes[offset..end].try_into().unwrap()) as usize;
+    let payload = &bytes[end..end + length];
+    assert_eq!(
+        &bytes[end + length..end + length + CHECKSUM_BYTES],
+        Sha256::digest(payload).as_slice()
+    );
+    serde_json::from_slice(payload).unwrap()
+}
+
+pub(super) fn write_slot(bytes: &mut [u8], offset: usize, size: usize, value: &serde_json::Value) {
+    let payload = serde_json::to_vec(value).unwrap();
+    assert!(payload.len() + LENGTH_BYTES + CHECKSUM_BYTES <= size);
+    let slot = &mut bytes[offset..offset + size];
+    slot.fill(0);
+    slot[..LENGTH_BYTES].copy_from_slice(&u32::try_from(payload.len()).unwrap().to_be_bytes());
+    slot[LENGTH_BYTES..LENGTH_BYTES + payload.len()].copy_from_slice(&payload);
+    slot[LENGTH_BYTES + payload.len()..LENGTH_BYTES + payload.len() + CHECKSUM_BYTES]
+        .copy_from_slice(&Sha256::digest(&payload));
+}
+
+pub(super) fn write_initialization_state(path: &Path, state: &str) {
+    let lease = backend(path).try_acquire(request(path)).unwrap();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let control = common.join(CONTROL);
+    let lock = common.join(LOCK);
+    let active_control = std::fs::read(&control).unwrap();
+    let mut slots = std::fs::read(&lock).unwrap();
+    let mut value = read_slot(&slots, 0);
+    lease.release().unwrap();
+    std::fs::write(&control, active_control).unwrap();
+    match state {
+        "absent" => {
+            std::fs::remove_file(lock).unwrap();
+            std::fs::remove_file(control).unwrap();
+        }
+        "empty-lock" => {
+            std::fs::write(lock, []).unwrap();
+            std::fs::remove_file(control).unwrap();
+        }
+        "no-control" | "empty-control" | "bound" | "initial-frame" => {
+            value["sequence"] = serde_json::json!(1);
+            value["stage"] = serde_json::json!("NoControl");
+            slots.resize(LOCK_SLOT_BYTES, 0);
+            write_slot(&mut slots, 0, LOCK_SLOT_BYTES, &value);
+            if matches!(state, "bound" | "initial-frame") {
+                let metadata = std::fs::metadata(&control).unwrap();
+                value["sequence"] = serde_json::json!(2);
+                value["stage"] =
+                    serde_json::json!({"Bound": {"dev": metadata.dev(), "ino": metadata.ino()}});
+                slots.resize(2 * LOCK_SLOT_BYTES, 0);
+                write_slot(&mut slots, LOCK_SLOT_BYTES, LOCK_SLOT_BYTES, &value);
+            }
+            std::fs::write(lock, slots).unwrap();
+            if state == "no-control" {
+                std::fs::remove_file(control).unwrap();
+            } else if state != "initial-frame" {
+                std::fs::write(control, []).unwrap();
+            }
+        }
+        "established" => {}
+        _ => panic!("unknown initialization state"),
+    }
+}
+
+#[test]
+fn hardlinked_early_stage_copies_never_change_source_files() {
+    for state in ["no-control", "bound"] {
+        let (_source_root, source) = repository();
+        write_initialization_state(&source, state);
+        let copy_root = tempfile::tempdir().unwrap();
+        let copy = copy_root.path().join("copy");
+        copy_directory(&source, &copy);
+        let names: &[&str] = if state == "no-control" { &[LOCK] } else { &[LOCK, CONTROL] };
+        let mut originals = Vec::new();
+        for name in names {
+            let source_file = source.join(".git").join(name);
+            let copied_file = copy.join(".git").join(name);
+            std::fs::remove_file(&copied_file).unwrap();
+            std::fs::hard_link(&source_file, &copied_file).unwrap();
+            assert_eq!(std::fs::metadata(&source_file).unwrap().nlink(), 2);
+            originals.push((source_file.clone(), std::fs::read(source_file).unwrap()));
+        }
+        assert!(!originals.is_empty());
+        let copied_backend = backend(&copy);
+        assert_eq!(
+            copied_backend.repair(true).unwrap().diagnosis,
+            RepositoryLeaseDiagnosis::Malformed
+        );
+        assert!(matches!(
+            copied_backend.try_acquire(request(&copy)),
+            Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+        ));
+        for (file, bytes) in originals {
+            assert_eq!(std::fs::read(file).unwrap(), bytes);
+        }
+        assert!(backups(&copy).is_empty());
+        assert!(lock_backups(&copy).is_empty());
+    }
 }

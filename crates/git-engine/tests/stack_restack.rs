@@ -28,9 +28,9 @@ use git_engine::{
     StackOperationsInFlight, StackRepository, StackResolutionKey, StackRestackCancellation,
     StackRestackContext, ValidatedStack, abort_restack, apply_restack, apply_restack_with_drops,
     continue_restack, continue_restack_with_drops, delete_restore_points, has_abort_residue,
-    inspect_stack_restore_point, list_restore_point_operations, list_stack_restore_point_refs,
-    list_worktrees, preview_restack, refresh_stack_restore_checkouts,
-    reparent_onto_merged_upstream, restore_stack_backup, skip_restack_node, validate_stack,
+    inspect_stack_restore_point, list_stack_restore_point_refs, list_worktrees, preview_restack,
+    refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
+    skip_restack_node, validate_stack,
 };
 use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
 use shared_errors::{Error, StackRejection};
@@ -3555,7 +3555,9 @@ fn deleting_a_stack_removes_every_restore_ref_in_its_scope_and_spares_foreign_sc
     );
     scenario.repo().reference(&foreign, scenario.trunk, true, REF_LOG).unwrap();
 
-    let before = list_restore_point_operations(scenario.repo_path()).unwrap();
+    let before = list_stack_restore_point_refs(scenario.repo_path())
+        .map(|refs| refs.into_iter().map(|refs| refs.operation_id).collect::<BTreeSet<_>>())
+        .unwrap();
     let population = before.len();
     assert!(
         population >= FOREIGN_SCOPE_AND_DELETED_SCOPE,
@@ -3583,7 +3585,9 @@ fn deleting_a_stack_removes_every_restore_ref_in_its_scope_and_spares_foreign_sc
     }
     assert!(remaining_refs.contains(&foreign), "a foreign stack's restore point must survive");
 
-    let after = list_restore_point_operations(scenario.repo_path()).unwrap();
+    let after = list_stack_restore_point_refs(scenario.repo_path())
+        .map(|refs| refs.into_iter().map(|refs| refs.operation_id).collect::<BTreeSet<_>>())
+        .unwrap();
     assert_eq!(after.len(), ONE_RESTORE_SCOPE);
     assert!(after.contains(DELETED_STACK_FOREIGN_OPERATION_ID));
     assert!(!after.contains(operation.id.as_str()));
@@ -3897,6 +3901,7 @@ fn source_conflict_scenario_with_policy(
 
 #[test]
 fn enabled_structural_policy_resolves_restack_and_carries_drop_records() {
+    common::configure_real_structural_helper();
     const CASE_DIRECTORY: &str = "rs_adjacent_functions";
     const SOURCE_PATH: &str = "module.rs";
     let directory =
@@ -4048,6 +4053,7 @@ fn aborting_a_paused_restack_discards_its_drops() {
 
 #[test]
 fn changed_structural_input_rejects_the_old_preview() {
+    common::configure_real_structural_helper();
     const CASE_DIRECTORY: &str = "rs_adjacent_functions";
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);

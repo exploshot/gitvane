@@ -3,6 +3,7 @@ use std::{
     io,
     os::{fd::OwnedFd, unix::fs::DirBuilderExt},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use rustix::{
@@ -23,6 +24,8 @@ const PEER_STAGING_EXTENSION: &str = "tmp";
 const PEER_LOCK_EXTENSION: &str = "lock";
 const PEER_DIRECTORY_MODE: u32 = 0o700;
 const PEER_SUBJECT: &str = "engine_peer_metrics";
+
+static PUBLISHING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone)]
 pub struct PeerDirectory(PathBuf);
@@ -64,6 +67,7 @@ impl PeerDirectory {
         self.create_directory()?;
         let staging = self.file(PEER_STAGING_EXTENSION);
         let encoded = serde_json::to_vec(snapshot).map_err(store_err("encode", PEER_SUBJECT))?;
+        let _publishing = PUBLISHING.lock().map_err(store_err("lock", PEER_SUBJECT))?;
         fs::write(&staging, encoded).map_err(store_err("write", PEER_SUBJECT))?;
         fs::rename(&staging, self.file(PEER_FILE_EXTENSION))
             .map_err(store_err("rename", PEER_SUBJECT))

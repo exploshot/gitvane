@@ -186,22 +186,7 @@ pub enum RepoCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum RecentProfileArg {
-    Release,
-    Development,
-    E2e,
-}
-
-impl From<RecentProfileArg> for RecentRepositoryProfile {
-    fn from(profile: RecentProfileArg) -> Self {
-        match profile {
-            RecentProfileArg::Release => Self::Release,
-            RecentProfileArg::Development => Self::Development,
-            RecentProfileArg::E2e => Self::E2e,
-        }
-    }
-}
+crate::value_enum! { pub enum RecentProfileArg => RecentRepositoryProfile { Release, Development, E2e, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RecentCommand {
@@ -582,12 +567,6 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
 
 fn repository_descriptors() -> impl Iterator<Item = &'static SettingDescriptor> {
     SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == SettingScope::Repository)
-}
-
-pub fn settings_key_names() -> impl Iterator<Item = String> {
-    repository_descriptors()
-        .map(|descriptor| format!("{SETTINGS_REPOSITORY_PREFIX}{}", descriptor.id.key()))
-        .chain(SETTINGS_KEYS.iter().map(|(name, _)| (*name).to_owned()))
 }
 
 impl SettingsKey {

@@ -669,14 +669,6 @@ impl SqlStore {
         })
     }
 
-    pub fn compare_model_account_pool_state(
-        &self,
-        expected: Option<String>,
-        state_json: String,
-    ) -> Result<bool> {
-        self.compare_model_account_pool_state_observed(expected, state_json, None)
-    }
-
     pub fn compare_model_account_pool_state_observed(
         &self,
         expected: Option<String>,

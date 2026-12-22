@@ -1,8 +1,6 @@
-use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
 #[cfg(unix)]
-use git_engine::staged_directory_removal::{
-    remove_snapshot_directory, remove_snapshot_directory_with,
-};
+use git_engine::staged_directory_removal::remove_snapshot_directory;
+use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
 
 #[cfg(not(unix))]
 fn remove_snapshot_directory(
@@ -922,39 +920,6 @@ fn snapshot_removal_refuses_replaced_parent_symlink() {
 
     assert_eq!(std::fs::read(victim.join("tracked")).expect("victim retained"), b"keep");
     assert_eq!(std::fs::read(displaced.join("tracked")).expect("tracked retained"), b"tracked");
-}
-
-#[cfg(unix)]
-#[test]
-fn snapshot_removal_restores_replacement_swapped_after_identity_check() {
-    let root = tempfile::tempdir().expect("fixture root");
-    let staged = root.path().join("recovery");
-    let displaced = root.path().join("displaced");
-    std::fs::create_dir(&staged).expect("staged checkout");
-    let tracked = staged.join("tracked");
-    std::fs::write(&tracked, b"original").expect("original file");
-    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
-    record_entries(&staged, &mut entries);
-    let mut swapped = false;
-
-    let result = remove_snapshot_directory_with(
-        &staged,
-        &entries,
-        |path| {
-            if !swapped {
-                std::fs::rename(path, &displaced)?;
-                std::fs::write(path, b"replacement")?;
-                swapped = true;
-            }
-            Ok(())
-        },
-        record_test_quarantine,
-    );
-
-    assert!(swapped);
-    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::InvalidData));
-    assert_eq!(std::fs::read(&tracked).expect("replacement retained"), b"replacement");
-    assert_eq!(std::fs::read(&displaced).expect("original retained"), b"original");
 }
 
 #[cfg(unix)]

@@ -5,6 +5,38 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
+pub fn cli_settings_keys() -> impl Iterator<Item = String> {
+    use shared_types::settings_id::SettingId;
+    use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingScope};
+
+    SETTING_DESCRIPTORS
+        .iter()
+        .filter(|descriptor| {
+            !matches!(descriptor.id, SettingId::FeedbackIdentified | SettingId::KeyboardBindings)
+        })
+        .map(|descriptor| {
+            let scope = match descriptor.scope {
+                SettingScope::Repository => "repository",
+                SettingScope::Global => "app",
+            };
+            format!("{scope}.{}", descriptor.id.key())
+        })
+        .chain(
+            [
+                "keyboard.repo-fetch",
+                "keyboard.resetAll",
+                "signing.format",
+                "signing.key",
+                "signing.commitSign",
+                "signing.tagSign",
+                "signing.gpgProgram",
+                "signing.sshProgram",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+}
+
 pub const INTERNAL_EXIT: i32 = gitvane_cli::reply::EXIT_INTERNAL as i32;
 pub const REFUSED_EXIT: i32 = gitvane_cli::reply::EXIT_REFUSED as i32;
 pub const AUTHOR: &str = "CLI fixture";

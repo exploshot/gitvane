@@ -167,7 +167,6 @@ dependencies = [
 name = "agents"
 version = "0.1.0"
 dependencies = [
- "agents",
  "base64 0.22.1",
  "block2 0.6.2",
  "dispatch2",
@@ -1746,7 +1745,6 @@ name = "daemon-binding"
 version = "0.1.0"
 dependencies = [
  "agents",
- "daemon-binding",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
@@ -3189,7 +3187,6 @@ dependencies = [
  "git2",
  "gitvane-cli",
  "gitvane-core",
- "gitvane-daemon",
  "jiff",
  "libc",
  "openssl",
@@ -7705,7 +7702,6 @@ dependencies = [
  "getrandom 0.3.4",
  "git-engine",
  "libc",
- "providers-remote",
  "rustix",
  "serde",
  "serde_json",
@@ -9374,7 +9370,6 @@ dependencies = [
  "sha2 0.10.9",
  "shared-errors",
  "shared-types",
- "store",
  "tar",
  "tempfile",
  "tokio",
@@ -12066,7 +12061,6 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "url",
- "workspace-runtime",
 ]
 
 [[package]]

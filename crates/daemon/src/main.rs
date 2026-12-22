@@ -5,12 +5,6 @@ mod host_transport;
 mod owned_runtime;
 mod owner_channel;
 mod prepare_bootstrap;
-#[cfg(feature = "test-support")]
-#[path = "../tests/support/daemon_guest_probe.rs"]
-mod test_guest_probe;
-#[cfg(feature = "test-support")]
-#[path = "../tests/support/daemon_worker_backend.rs"]
-mod test_worker_backend;
 mod worker_backend;
 mod worker_catalog;
 
@@ -67,13 +61,6 @@ const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
 const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavailable";
-#[cfg(feature = "test-support")]
-const TEST_LOCAL_TASK_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
-#[cfg(feature = "test-support")]
-const TEST_LOCAL_TASK_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
-#[cfg(feature = "test-support")]
-const TEST_LOCAL_TASK_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
-
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PROFILE: &str = "gitvane";
 
@@ -547,41 +534,9 @@ async fn initialize_agent_runs(
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations {
-            mcp_host: host,
-            bus: Some(bus),
-            isolation_probe: {
-                #[cfg(feature = "test-support")]
-                {
-                    test_guest_probe::from_environment()?
-                }
-                #[cfg(not(feature = "test-support"))]
-                {
-                    None
-                }
-            },
-        },
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host: host, bus: Some(bus) },
     )?;
     let services = Arc::new(services.as_ref().clone().with_granted_scope());
-    #[cfg(feature = "test-support")]
-    if std::env::var_os(TEST_LOCAL_TASK_PROFILE_MARKER_ENV).is_some() {
-        let resolution = match services
-            .isolation_status_for(shared_types::agent_runtime::RunKind::LocalTask, None)?
-        {
-            (None, Some(refusal)) => refusal.to_string(),
-            _ => services.resolved_guest_run_launch(shared_types::AgentCli::Codex)?.profile.program,
-        };
-        std::fs::write(app_data_dir.join(TEST_LOCAL_TASK_PROFILE_MARKER_FILE), resolution)
-            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-        let guest_profile = match services.resolved_guest_run_launch(shared_types::AgentCli::Codex)
-        {
-            Ok(launch) => launch.profile.program,
-            Err(Error::MicroVmRefused { reason, .. }) => reason.to_string(),
-            Err(error) => return Err(error),
-        };
-        std::fs::write(app_data_dir.join(TEST_LOCAL_TASK_GUEST_MARKER_FILE), guest_profile)
-            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-    }
     services.reconcile().await?;
     report_micro_vm_refusal(&services);
     Ok((services, store))

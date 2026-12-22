@@ -99,12 +99,6 @@ const REBASE_PLAN_INPUT_BYTES: usize =
 const CONFLICT_INPUT_BYTES: usize =
     JSON_BYTE_ARRAY_MULTIPLIER * git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
 const STDIN_PATH: &str = "-";
-#[cfg(debug_assertions)]
-const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
-#[cfg(debug_assertions)]
-const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
-#[cfg(debug_assertions)]
-const TEST_OPENER_FAILURE: &str = "platform opener failed";
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GitCommand {
     #[command(about = FILE_ABOUT)]
@@ -528,20 +522,12 @@ async fn file(
         FileCommand::Open { path } => {
             let local = target.local()?;
             let path = local.existing_file_path_argument(&path)?;
-            #[cfg(debug_assertions)]
-            workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
             local.with_bound_workdir(|directory, repository| {
                 workspace_runtime::workdir_files::open_bound_workdir_file(
                     directory,
                     repository,
                     &path,
-                    |target| {
-                        #[cfg(debug_assertions)]
-                        if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
-                            return Err(std::io::Error::other(TEST_OPENER_FAILURE));
-                        }
-                        workspace_runtime::workdir_files::open_in_system(target)
-                    },
+                    workspace_runtime::workdir_files::open_in_system,
                 )
             })?;
             Output::new(FILE_OPEN, &(), format!("Opened {}\n", views::sanitize(&path)))
@@ -549,20 +535,12 @@ async fn file(
         FileCommand::Reveal { path } => {
             let local = target.local()?;
             let path = local.existing_file_path_argument(&path)?;
-            #[cfg(debug_assertions)]
-            workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
             local.with_bound_workdir(|directory, repository| {
                 workspace_runtime::workdir_files::reveal_bound_workdir_file(
                     directory,
                     repository,
                     &path,
-                    |target| {
-                        #[cfg(debug_assertions)]
-                        if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
-                            return Err(std::io::Error::other(TEST_OPENER_FAILURE));
-                        }
-                        workspace_runtime::workdir_files::reveal_in_system(target)
-                    },
+                    workspace_runtime::workdir_files::reveal_in_system,
                 )
             })?;
             Output::new(FILE_REVEAL, &(), format!("Revealed {}\n", views::sanitize(&path)))

@@ -43,44 +43,37 @@ impl RunServices {
             return Ok(None);
         }
         if self.current_account_pool()?.is_none() {
-            if (self.require_account_pool || self.durable_account_pool)
-                && record.run.required_isolation == IsolationClass::MicroVm
-            {
+            if self.require_account_pool || self.durable_account_pool {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }
             return Ok(None);
         }
         let run = &record.run;
-        let family = match &self.pool_family {
-            Some(family) => family.clone(),
-            None if run.required_isolation == IsolationClass::MicroVm => {
-                let cli = if let Some(cli) =
-                    record.input.as_ref().and_then(AgentRunInput::selected_cli)
-                {
-                    cli
-                } else if self.account_lanes_configured() {
-                    let input = record.input.as_ref().ok_or_else(|| {
-                        run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
-                    })?;
-                    if input.provider_model().is_none() {
-                        return Err(run_error(AgentRunError::ModelRequired));
-                    }
-                    return Err(Error::invalid_agent_run(
-                        InvalidRequestSite::AccountLaneModelUnresolved,
-                    ));
-                } else {
-                    self.cli_for_run(run.kind, None)?
-                };
-                model_family(tool_for_cli(cli)).to_owned()
-            }
-            None => return Ok(None),
+        let family = {
+            let cli = if let Some(cli) = record.input.as_ref().and_then(AgentRunInput::selected_cli)
+            {
+                cli
+            } else if self.account_lanes_configured() {
+                let input = record.input.as_ref().ok_or_else(|| {
+                    run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
+                })?;
+                if input.provider_model().is_none() {
+                    return Err(run_error(AgentRunError::ModelRequired));
+                }
+                return Err(Error::invalid_agent_run(
+                    InvalidRequestSite::AccountLaneModelUnresolved,
+                ));
+            } else {
+                self.cli_for_run(run.kind, None)?
+            };
+            model_family(tool_for_cli(cli)).to_owned()
         };
         Ok(Some(
             PoolPackage::new(
                 run.run_id,
                 family,
                 record.input.as_ref().and_then(|input| input.account_pin()).cloned(),
-                self.pool_wait_for_cooling,
+                true,
             )?
             .enable_fallback_on_limit(),
         ))
@@ -133,9 +126,7 @@ impl RunServices {
         &self,
         record: &AgentRunRecord,
     ) -> Result<Option<LaneLaunch>> {
-        let (IsolationClass::MicroVm, Some((tool, account))) =
-            (record.run.required_isolation, self.injected_credentials.egress(record.run.run_id)?)
-        else {
+        let Some((tool, account)) = self.injected_credentials.egress(record.run.run_id)? else {
             return Ok(None);
         };
         let (model, request) = launch_request(record)?;
@@ -164,8 +155,7 @@ impl RunServices {
         }
         lease.release()?;
         self.drain_queue_locked(None).await?;
-        #[cfg(feature = "test-support")]
-        self.state_notify.notify_waiters();
+
         Ok(())
     }
 

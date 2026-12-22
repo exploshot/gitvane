@@ -589,14 +589,6 @@ pub enum RestoredGrant {
 }
 
 impl RepositoryScope {
-    pub fn restore_repository_grant(
-        &self,
-        recorded_identity: &str,
-        canonical: &Path,
-    ) -> shared_errors::Result<RestoredGrant> {
-        self.restore_authorized_repository_grant(recorded_identity, canonical, || Ok(()))
-    }
-
     pub fn restore_authorized_repository_grant<Authorization>(
         &self,
         recorded_identity: &str,
@@ -674,27 +666,6 @@ impl RepositoryScope {
         }
         registered_worktree(common, worktree_path)?;
         self.insert_linked_worktree(identity, common, worktree_path, text)
-    }
-
-    pub fn grant_linked_worktrees(
-        &self,
-        source: &Path,
-        common: &Path,
-        paths: &[&Path],
-    ) -> shared_errors::Result<()> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let source_text = source.to_str().ok_or_else(|| refuse_repository(source))?;
-        let registered: HashSet<PathBuf> = git_engine::list_worktrees(source_text)?
-            .into_iter()
-            .filter(|worktree| !worktree.prunable)
-            .map(|worktree| PathBuf::from(worktree.path))
-            .collect();
-        if let Some(path) = paths.iter().find(|path| !registered.contains(**path)) {
-            return Err(refuse_repository(path));
-        }
-        self.grant_listed_linked_worktrees(source, common, paths)
     }
 
     pub fn grant_listed_linked_worktrees(
@@ -1304,23 +1275,6 @@ impl RepositoryScope {
     }
 
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_after_authorization(path, || {})
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn admit_with_authorization_checkpoint(
-        &self,
-        path: &Path,
-        checkpoint: impl FnOnce(),
-    ) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_after_authorization(path, checkpoint)
-    }
-
-    fn admit_after_authorization(
-        &self,
-        path: &Path,
-        checkpoint: impl FnOnce(),
-    ) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
             Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
@@ -1329,7 +1283,6 @@ impl RepositoryScope {
             }
             Err(error) => return Err(error),
         };
-        checkpoint();
         let canonical = path
             .canonicalize()
             .map_err(|error| classify_registered_repository_metadata_error(path, error, true))?;

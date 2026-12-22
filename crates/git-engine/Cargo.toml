@@ -16,7 +16,7 @@ test = false
 
 [[bin]]
 name = "e2e_fixtures"
-path = "src/bin/e2e_fixtures.rs"
+path = "tests/fixtures/e2e_fixtures.rs"
 test = false
 
 [dependencies]

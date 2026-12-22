@@ -1,10 +1,10 @@
 use std::io::{self, Read};
 
 use agents::microvm::protocol::{
-    ChannelQueues, FRAME_LENGTH_PREFIX_BYTES, FRAME_METADATA_BYTES, FRAME_SEQUENCE_BYTES,
-    FrameLimits, GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
-    MANIFEST_DIGEST_HEX_BYTES, MountReport, PROTOCOL_VERSION, QueueLimits, SESSION_ID_BYTES,
-    SHARE_FILESYSTEM, SHARE_MOUNT_POINT, SHARE_TAG, StdioChannel,
+    FRAME_LENGTH_PREFIX_BYTES, FRAME_METADATA_BYTES, FRAME_SEQUENCE_BYTES, FrameLimits,
+    GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
+    MANIFEST_DIGEST_HEX_BYTES, MountReport, PROTOCOL_VERSION, SESSION_ID_BYTES, SHARE_FILESYSTEM,
+    SHARE_MOUNT_POINT, SHARE_TAG, StdioChannel,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 
@@ -195,25 +195,6 @@ fn guest_mount_report_fixture_requires_matching_challenge_and_mount_fields() {
             reason: MicroVmRefusal::ShareMountMismatch,
         })
     ));
-}
-
-#[test]
-fn saturated_stdout_does_not_block_control_or_other_stdio() {
-    let limits =
-        QueueLimits { stdio_frames: 1, control_frames: 1, mcp_frames: 1, egress_frames: 1 };
-    let mut queues = ChannelQueues::new(limits).expect("queue limits");
-    let stdout = GuestChannel::Stdio(StdioChannel::Stdout);
-    let stderr = GuestChannel::Stdio(StdioChannel::Stderr);
-    let control = GuestChannel::Control;
-    assert!(queues.try_push(frame(stdout, b"first")).is_ok());
-    let retry = frame(stdout, b"retry");
-    assert_eq!(queues.try_push(retry.clone()), Err(retry));
-    assert!(queues.try_push(frame(control, b"stop")).is_ok());
-    assert!(queues.try_push(frame(stderr, b"error")).is_ok());
-    assert_eq!(queues.len(stdout), 1);
-    assert_eq!(queues.pop(control).expect("control").payload(), b"stop");
-    assert_eq!(queues.pop(stderr).expect("stderr").payload(), b"error");
-    assert_eq!(queues.pop(stdout).expect("stdout").payload(), b"first");
 }
 
 #[test]

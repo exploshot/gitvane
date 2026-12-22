@@ -53,7 +53,6 @@ struct NodeParts {
 struct Retained {
     writes: WriteSet,
     marks: Vec<(RecordKey, StoredReviewMark)>,
-    pruned: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -171,7 +170,7 @@ fn retain(
     if head_write == HeadWrite::Always || head_changed || pruned > 0 {
         writes.put(&REVIEW_MARK_HEADS, &pull_request, &head)?;
     }
-    Ok(Retained { writes, marks, pruned })
+    Ok(Retained { writes, marks })
 }
 
 fn owner_matches(snapshot: &Snapshot, scope: &ReviewAnalysisScope) -> Result<bool> {
@@ -281,13 +280,5 @@ impl SqlStore {
             }
         }
         Ok(result)
-    }
-
-    pub async fn prune_review_marks(&self, scope: ReviewAnalysisScope) -> Result<usize> {
-        self.require_owned_scope(&scope).await?;
-        self.durable().commit_optimistic(|snapshot| {
-            let retained = retain(snapshot, &scope, HeadWrite::WhenChanged)?;
-            Ok((retained.writes, retained.pruned))
-        })
     }
 }

@@ -20,7 +20,7 @@ use store::{
     durable_engine_path,
 };
 
-use crate::sql_support::scratch;
+use crate::{engine_format, sql_support::scratch};
 
 const _: [(); 1] =
     [(); (FLOW_EXECUTION_PAGE_SIZE * MAX_EXECUTION_JSON_BYTES <= MAX_RESPONSE_BYTES / 2) as usize];
@@ -151,7 +151,10 @@ async fn running_execution_recovery_lists_only_running_across_archived_flows() {
             index,
             FlowExecutionState::Running,
         );
-        store.create_flow_execution(saved).await.expect("save archived execution");
+        store
+            .admit_flow_execution(saved, false, |_| Ok(()))
+            .await
+            .expect("save archived execution");
     }
     let active = execution(
         &active_flow,
@@ -159,14 +162,17 @@ async fn running_execution_recovery_lists_only_running_across_archived_flows() {
         page_size + 1,
         FlowExecutionState::Running,
     );
-    store.create_flow_execution(active).await.expect("save active execution");
+    store.admit_flow_execution(active, false, |_| Ok(())).await.expect("save active execution");
     let completed = execution(
         &active_flow,
         "completed-run".to_owned(),
         page_size + 2,
         FlowExecutionState::Completed,
     );
-    store.create_flow_execution(completed).await.expect("save completed execution");
+    store
+        .admit_flow_execution(completed, false, |_| Ok(()))
+        .await
+        .expect("save completed execution");
     store.set_flow_archived(archived_flow.id.clone(), true).await.expect("archive flow");
 
     let running = store.list_running_flow_executions().await.expect("list running executions");
@@ -193,7 +199,10 @@ async fn execution_rejects_rewritten_plan_and_node_evidence() {
         review_verdicts: vec!["accepted".to_owned()],
         gate_results: vec!["green".to_owned()],
     }];
-    store.create_flow_execution(original.clone()).await.expect("create execution");
+    store
+        .admit_flow_execution(original.clone(), false, |_| Ok(()))
+        .await
+        .expect("create execution");
     let mut changed = original.clone();
     changed.revision = 1;
     changed.events.push(evidence_event());
@@ -275,7 +284,10 @@ async fn execution_update_with_stale_revision_is_rejected() {
     let store = open_store(directory.path());
     let flow = seeded_flow(&store).await;
     let original = execution(&flow, "stale-run".to_owned(), 10, FlowExecutionState::Running);
-    store.create_flow_execution(original.clone()).await.expect("create execution");
+    store
+        .admit_flow_execution(original.clone(), false, |_| Ok(()))
+        .await
+        .expect("create execution");
     let mut first = original.clone();
     first.revision = 1;
     first.events.push(evidence_event());
@@ -451,8 +463,9 @@ fn cancelled_driver_wait_does_not_hold_blocking_worker() {
 
 #[cfg(unix)]
 #[test]
-fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
+fn released_flow_locks_are_free_while_a_child_holds_inherited_descriptors() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const INHERITED_LOCK_CHILD_SECONDS: libc::c_uint = 30;
 
     let directory = scratch();
     let store = store::open_peer_sql_store(directory.path()).expect("open flow store");
@@ -464,8 +477,24 @@ fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
         .try_lock_flow_execution_decision(EXECUTION_ID)
         .expect("decision lock attempt")
         .expect("decision lock");
-    let duplicated_driver = driver.duplicate_descriptor_for_test().expect("duplicate driver");
-    let duplicated_decision = decision.duplicate_descriptor_for_test().expect("duplicate decision");
+    struct InheritedDescriptors(libc::pid_t);
+    impl Drop for InheritedDescriptors {
+        fn drop(&mut self) {
+            unsafe {
+                libc::kill(self.0, libc::SIGKILL);
+                libc::waitpid(self.0, std::ptr::null_mut(), 0);
+            }
+        }
+    }
+    let child = unsafe { libc::fork() };
+    assert!(child >= 0, "fork inherited flow descriptors");
+    if child == 0 {
+        unsafe {
+            libc::sleep(INHERITED_LOCK_CHILD_SECONDS);
+            libc::_exit(0);
+        }
+    }
+    let child = InheritedDescriptors(child);
     assert!(store.try_lock_flow_execution_driver(EXECUTION_ID).expect("held driver").is_none());
     assert!(store.try_lock_flow_execution_decision(EXECUTION_ID).expect("held decision").is_none());
 
@@ -480,24 +509,19 @@ fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
         .try_lock_flow_execution_decision(EXECUTION_ID)
         .expect("released decision attempt")
         .expect("released decision lock");
-    rustix::fs::fstat(&duplicated_driver).expect("driver descriptor remains open");
-    rustix::fs::fstat(&duplicated_decision).expect("decision descriptor remains open");
+    assert_eq!(unsafe { libc::kill(child.0, 0) }, 0, "child still holds inherited descriptors");
     drop(next_driver);
     drop(next_decision);
 }
 
 fn legacy_run_migration(json: &str) -> (tempfile::TempDir, PathBuf) {
     use redb::{Database, TableDefinition};
-    use store::engine::{
-        DEFAULT_COMMIT_LIMITS, Engine, FLOW_EXECUTIONS, MigrationBackup, RecordKey,
-    };
+    use store::engine::{FLOW_EXECUTIONS, RecordKey};
+    const LEGACY_FORMAT: u32 = 13;
     const RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
     let directory = scratch();
     let path = durable_engine_path(directory.path());
-    Engine::open_at(&path, DEFAULT_COMMIT_LIMITS, 13, &[], MigrationBackup::Retain)
-        .expect("legacy engine")
-        .close()
-        .expect("close");
+    engine_format::set_format(&path, LEGACY_FORMAT);
     let payload =
         postcard::to_allocvec(&("execution", "flow", 1_i64, 0_u64, json)).expect("legacy record");
     let stored = [1_u64.to_be_bytes().as_slice(), &[1], payload.as_slice()].concat();

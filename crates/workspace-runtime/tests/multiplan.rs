@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use std::sync::Arc;
 
 use shared_errors::{Error, MultiplanRejection};
@@ -394,7 +396,7 @@ async fn build_fixture() -> BuildFixture {
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(repository).await.expect("repository record");
+    store.seed_repository(repository).await.expect("repository record");
     let mut snapshot = fixture();
     snapshot.prs.remove(0);
     snapshot.multiplan.repository_ids = vec![REPOSITORY_ID.to_owned()];
@@ -442,7 +444,7 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     fixture
         .store
-        .create_multiplan_flow_execution(execution, snapshot.multiplan.revision)
+        .admit_multiplan_flow_execution(execution, snapshot.multiplan.revision, false, |_| Ok(()))
         .await
         .expect("claim")
 }

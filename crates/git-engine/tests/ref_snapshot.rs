@@ -126,19 +126,14 @@ fn moved_branch_cache_miss_and_restarted_hit_use_the_captured_snapshot() {
     let database_path = fixture.directory.path().join("cache.redb");
     let database = store::open_or_create(&database_path).unwrap();
     assert!(store::get_commit_graph(&database, &cache_key).unwrap().is_none());
-    let nodes = store::get_or_compute_commit_graph(&database, &cache_key, || {
-        get_commit_graph_from_snapshot(&snapshot)
-    })
-    .unwrap();
+    let nodes = get_commit_graph_from_snapshot(&snapshot).unwrap();
+    store::put_commit_graph(&database, &cache_key, &nodes).unwrap();
     assert_graph(&nodes, &[original]);
     assert_graph(&get_commit_graph_from_snapshot(&refreshed).unwrap(), &[replacement]);
     assert!(store::get_commit_graph(&database, &key(&refreshed)).unwrap().is_none());
     drop(database);
     let database = store::open_or_create(&database_path).unwrap();
-    let cached = store::get_or_compute_commit_graph(&database, &cache_key, || {
-        panic!("cache hit must not compute or capture refs")
-    })
-    .unwrap();
+    let cached = store::get_commit_graph(&database, &cache_key).unwrap().expect("cached snapshot");
     assert_graph(&cached, &[original]);
     assert_eq!(cache_key, key(&snapshot));
 }

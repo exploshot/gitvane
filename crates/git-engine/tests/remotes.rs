@@ -23,7 +23,7 @@ use git_engine::{
     push_refspec_with_checkpoint,
 };
 #[cfg(unix)]
-use git_engine::{list_remotes_pinned, repository_metadata, with_repository_binding};
+use git_engine::{list_remote_url_views_pinned, repository_metadata, with_repository_binding};
 use git2::{Oid, WorktreeAddOptions};
 use shared_errors::{Error, Result};
 
@@ -389,7 +389,9 @@ fn pinned_list_remotes_refuses_replaced_git_directory_before_opening_it() {
         .expect("admitted git directory moved");
     fs::create_dir(checkout.join(".git")).expect("replacement git directory");
 
-    let result = with_repository_binding(&checkout, &metadata, || list_remotes_pinned(&directory));
+    let result = with_repository_binding(&checkout, &metadata, || {
+        list_remote_url_views_pinned(&directory).map(|views| views.effective)
+    });
     assert!(matches!(
         result,
         Err(Error::RepositoryMetadataChanged { role: "Git directory", path })
@@ -409,7 +411,9 @@ fn pinned_list_remotes_reports_unavailable_when_git_directory_vanishes() {
     let gitdir = checkout.join(".git");
     fs::rename(&gitdir, root.path().join("parked.git")).expect("move Git directory");
 
-    let result = with_repository_binding(&checkout, &metadata, || list_remotes_pinned(&directory));
+    let result = with_repository_binding(&checkout, &metadata, || {
+        list_remote_url_views_pinned(&directory).map(|views| views.effective)
+    });
     assert!(matches!(
         result,
         Err(Error::RepositoryPathUnavailable { path }) if path == gitdir

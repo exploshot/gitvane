@@ -547,27 +547,11 @@ mod platform {
         }))
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(super) enum PublicationPoint {
-        BeforeValidation,
-        AfterRename,
-    }
-
     pub(super) fn write_source(
         root: &Path,
         relative: &Path,
         request: &WorkingFileSaveRequest,
         scope: &str,
-    ) -> Result<WorkingFileSave, Error> {
-        write_with_checkpoint(root, relative, request, scope, |_| {})
-    }
-
-    pub(super) fn write_with_checkpoint(
-        root: &Path,
-        relative: &Path,
-        request: &WorkingFileSaveRequest,
-        scope: &str,
-        mut checkpoint: impl FnMut(PublicationPoint),
     ) -> Result<WorkingFileSave, Error> {
         let path = request.path.as_str();
         let name = relative
@@ -585,7 +569,6 @@ mod platform {
         if let Err(error) = fill(&descriptor, request.content.as_bytes(), found.mode, path) {
             return Err(discard(&found.parent, &temporary, path, error));
         }
-        checkpoint(PublicationPoint::BeforeValidation);
         if let Err(error) = barrier(root, relative, path, scope, &request.version, &found) {
             return Err(discard(&found.parent, &temporary, path, error));
         }
@@ -598,7 +581,6 @@ mod platform {
             let failure = io(WRITE_OPERATION, path, error.into());
             return Err(discard(&found.parent, &temporary, path, failure));
         }
-        checkpoint(PublicationPoint::AfterRename);
         std::fs::File::from(
             found.parent.try_clone().map_err(|error| io(WRITE_OPERATION, path, error))?,
         )
@@ -763,7 +745,3 @@ mod platform {
         Err(unsupported(&request.path, UNSUPPORTED_PLATFORM_REASON))
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "../tests/unit/working_file_publication.rs"]
-mod publication_tests;

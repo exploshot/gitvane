@@ -1,6 +1,8 @@
+use crate::bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolBinding};
+
 use shared_types::agent_history::{AgentRetentionSweep, PoolHistoryRetentionSettings};
 use shared_types::agent_runtime::AgentRunId;
-use store::{BusFixture, SqlStore, StoredAgentRun, StoredModelPoolBinding, open_app_sql_store};
+use store::{SqlStore, open_app_sql_store};
 
 use crate::sql_support::scratch;
 
@@ -81,7 +83,7 @@ fn binding(seed: u8, generation: i64, released_at_ms: Option<i64>) -> StoredMode
     }
 }
 
-fn generations_of(fixture: &BusFixture, seed: u8) -> Vec<i64> {
+fn generations_of(fixture: &BusSeed, seed: u8) -> Vec<i64> {
     let run = run_id(seed);
     let mut generations: Vec<i64> = fixture
         .model_pool_bindings()
@@ -94,9 +96,9 @@ fn generations_of(fixture: &BusFixture, seed: u8) -> Vec<i64> {
     generations
 }
 
-fn open_with(directory: &std::path::Path) -> (SqlStore, BusFixture, tokio::runtime::Runtime) {
+fn open_with(directory: &std::path::Path) -> (SqlStore, BusSeed, tokio::runtime::Runtime) {
     let store = open_app_sql_store(directory).expect("store");
-    let fixture = BusFixture::open(directory).expect("durable fixture");
+    let fixture = BusSeed::open(directory).expect("durable fixture");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     (store, fixture, runtime)
 }
@@ -112,7 +114,7 @@ fn sweep(
         .expect("configured sweep")
 }
 
-fn seed_active_binding_history(fixture: &BusFixture) {
+fn seed_active_binding_history(fixture: &BusSeed) {
     fixture.put_run(&active_run(ACTIVE_RUN_SEED)).expect("active run");
     let bindings = [
         binding(ACTIVE_RUN_SEED, FIRST_GENERATION, Some(BINDING_TIMES[0])),
@@ -123,7 +125,7 @@ fn seed_active_binding_history(fixture: &BusFixture) {
     assert_eq!(generations_of(fixture, ACTIVE_RUN_SEED).len(), bindings.len());
 }
 
-fn assert_recent_and_live_bindings(fixture: &BusFixture) {
+fn assert_recent_and_live_bindings(fixture: &BusSeed) {
     assert_eq!(
         generations_of(fixture, ACTIVE_RUN_SEED),
         [FIRST_GENERATION + 1, FIRST_GENERATION + 2]
@@ -140,7 +142,7 @@ fn count_only_retention_prunes_released_active_bindings_but_preserves_live_bindi
         max_bindings: Some(1),
         ..configured_settings()
     };
-    store.set_pool_history_retention(settings).expect("count-only retention");
+    store.begin_pool_history_retention_sweep(settings).expect("count-only retention");
     let outcome = sweep(&runtime, &store, directory.path(), SWEEP_BATCH_ONE);
     assert_eq!(outcome.removed_runs, 0);
     assert!(!outcome.has_more);
@@ -164,9 +166,9 @@ fn run_retention_deletes_unreleased_bindings_in_batches_before_deleting_the_run(
         max_bindings: None,
         ..configured_settings()
     };
-    store.set_pool_history_retention(original).expect("original run limit");
+    store.begin_pool_history_retention_sweep(original).expect("original run limit");
     store
-        .set_pool_history_retention(PoolHistoryRetentionSettings {
+        .begin_pool_history_retention_sweep(PoolHistoryRetentionSettings {
             max_terminal_runs: RUN_LIMIT_AFTER_DECREASE,
             ..original
         })

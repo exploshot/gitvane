@@ -862,9 +862,10 @@ impl FlowLibraryModel {
         if preflight.ready() {
             return None;
         }
+        let reason = copy::FLOW_ISOLATION_UNAVAILABLE;
         Some(match preflight.refusal {
-            Some(refusal) => copy::labelled(copy::FLOW_ISOLATION_UNAVAILABLE, refusal),
-            None => copy::FLOW_ISOLATION_UNAVAILABLE.to_owned(),
+            Some(refusal) => copy::labelled(reason, refusal),
+            None => reason.to_owned(),
         })
     }
 

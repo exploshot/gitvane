@@ -277,12 +277,3 @@ pub(crate) fn stage_register(
     stage_upsert(snapshot, writes, &repository, released)?;
     Ok(repository)
 }
-
-#[cfg(feature = "test-fixtures")]
-pub fn stage_upsert_for_test(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    record: &ProviderRepositoryRecord,
-) -> Result<()> {
-    stage_upsert(snapshot, writes, record, None)
-}

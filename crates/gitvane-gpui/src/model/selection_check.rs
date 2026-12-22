@@ -28,10 +28,6 @@ impl SelectionChecks {
         self.deferred = true;
     }
 
-    pub fn started(&self) -> u64 {
-        self.gate.current()
-    }
-
     pub fn begin(&mut self) -> u64 {
         self.deferred = false;
         self.gate.begin()

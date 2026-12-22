@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use shared_errors::{Error, FlowRejection, MultiplanRejection, Result};
 use shared_types::flow::{
     FlowExecution, FlowExecutionState, FlowNode, FlowPackage, MultiplanFlowApproval,
@@ -35,7 +37,7 @@ impl Fixture {
         let git = git2::Repository::init(&path).expect("repository");
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         store
-            .upsert_repository(store::RepositoryRecord {
+            .seed_repository(store::RepositoryRecord {
                 id: store::RecordId::parse(REPOSITORY).expect("repository ID"),
                 canonical_git_dir: store::LocalDirectoryPath::parse(
                     git.path().canonicalize().expect("Git directory").to_str().expect("path"),
@@ -332,7 +334,12 @@ async fn interrupted_execution_cannot_resume_beside_a_replacement() {
     .expect("execution");
     let initial = fixture
         .store
-        .create_multiplan_flow_execution(initial, fixture.snapshot().multiplan.revision)
+        .admit_multiplan_flow_execution(
+            initial,
+            fixture.snapshot().multiplan.revision,
+            false,
+            |_| Ok(()),
+        )
         .await
         .expect("claim");
     let service = FlowService::new(
@@ -374,8 +381,18 @@ async fn insertion_failure_rolls_back_the_multiplan_claim() {
     .expect("execution");
     let mut unrelated = execution.clone();
     unrelated.package.multiplan_approval = None;
-    fixture.store.create_flow_execution(unrelated).await.expect("existing execution");
-    assert!(fixture.store.create_multiplan_flow_execution(execution, revision).await.is_err());
+    fixture
+        .store
+        .admit_flow_execution(unrelated, false, |_| Ok(()))
+        .await
+        .expect("existing execution");
+    assert!(
+        fixture
+            .store
+            .admit_multiplan_flow_execution(execution, revision, false, |_| Ok(()))
+            .await
+            .is_err()
+    );
     assert_eq!(fixture.status(), MultiplanPrStatus::NotStarted);
     assert_eq!(fixture.snapshot().multiplan.revision, revision);
     let all = fixture

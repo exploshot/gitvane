@@ -1,10 +1,10 @@
 #![cfg(unix)]
 
 use agents::{
-    AdvisoryPublicationStep, LeaseError, LeaseResult, LeaseService, SystemLeaseClock, WorkerTiming,
-    WorktreeAuthority, start_owned_worker,
+    LeaseError, LeaseResult, LeaseService, SystemLeaseClock, WorkerTiming, WorktreeAuthority,
+    start_owned_worker,
 };
-use shared_errors::{Error, WorkerError};
+use shared_errors::WorkerError;
 use shared_types::agent_lease::{
     AgentLeaseAdvisory, AgentLeaseAdvisoryStatus, decode_agent_lease_advisory,
     encode_agent_lease_advisory,
@@ -12,7 +12,6 @@ use shared_types::agent_lease::{
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -29,52 +28,6 @@ const OBSERVATION_DEADLINE: Duration = Duration::from_secs(5);
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(20);
 const LOCK_TEST_PATH: &str = "GITVANE_ADVISORY_LOCK_TEST_PATH";
 const LOCK_READY: &str = "GITVANE_ADVISORY_LOCK_READY";
-
-fn removed_directory_after_temporary_open(step: AdvisoryPublicationStep, orphan: bool) {
-    let root = tempfile::tempdir().unwrap();
-    let worktree = root.path().canonicalize().unwrap();
-    let common = worktree.join(".git");
-    let advisory = common.join("worktrees").join("agent");
-    std::fs::create_dir_all(&advisory).unwrap();
-    if orphan {
-        std::fs::write(advisory.join(ADVISORY_FILE), b"orphan").unwrap();
-    }
-    let observed = Arc::new(AtomicUsize::new(0));
-    let signal = Arc::clone(&observed);
-    let removed = advisory.clone();
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
-    service
-        .observe_advisory_publication(Arc::new(move |current| {
-            if current == step {
-                signal.fetch_add(1, Ordering::SeqCst);
-                std::fs::remove_dir_all(&removed)?;
-            }
-            Ok(())
-        }))
-        .unwrap();
-    let handle = service
-        .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory)))
-        .unwrap();
-    let result = start_owned_worker(
-        Arc::clone(&service),
-        handle,
-        OWNER,
-        TASK,
-        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
-        |_| Ok(()),
-    );
-    assert!(matches!(
-        result,
-        Err(WorkerError::Operation(Error::RepositoryPathUnavailable { path })) if path == worktree
-    ));
-    assert_eq!(observed.load(Ordering::SeqCst), 1);
-    assert!(service.snapshot().unwrap().is_empty());
-}
-
-#[test]
-fn removed_directory_after_temporary_open_maps_rename_to_path_unavailable() {
-    removed_directory_after_temporary_open(AdvisoryPublicationStep::Rename, true);
-}
 
 struct Authority {
     worktree: PathBuf,

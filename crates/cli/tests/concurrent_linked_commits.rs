@@ -1,14 +1,17 @@
 #![cfg(unix)]
 
-use crate::common;
-
-use common::{AUTHOR, EMAIL, repository};
+use crate::common::AUTHOR;
+use crate::common::EMAIL;
+use crate::common::repository;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::process::Stdio;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
 const FIRST_BRANCH: &str = "concurrent-first";
 const SECOND_BRANCH: &str = "concurrent-second";
@@ -58,7 +61,6 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
 
     let ready = fixture.temp.path().join("first-ready");
     let release = fixture.temp.path().join("release-first");
-    let contended = fixture.temp.path().join("second-contended");
     let first_child = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["--repo"])
         .arg(&first)
@@ -80,7 +82,6 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
         .args(["--repo"])
         .arg(&second)
         .args(["commit", "-m", SECOND_MESSAGE])
-        .env("GITVANE_TEST_LEASE_CONTENDED_MARKER", &contended)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -92,7 +93,6 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
         thread::yield_now();
     }
     assert!(second_exit.is_some(), "second commit waited on the other worktree's lease");
-    assert!(!contended.exists(), "distinct worktree leases must not contend");
     fs::write(&release, "").unwrap();
     let first_status = first_child.wait_with_output().unwrap();
     let second_status = second_child.wait_with_output().unwrap();

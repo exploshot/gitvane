@@ -1,5 +1,3 @@
-#[cfg(feature = "test-support")]
-use std::cell::RefCell;
 use std::{
     collections::HashMap,
     ffi::CStr,
@@ -415,19 +413,6 @@ fn vz_error_detail(error: &NSError) -> Option<String> {
     bounded_vz_detail(&description.to_string())
 }
 
-#[cfg(feature = "test-support")]
-pub(crate) fn boot_trace_for_test(
-    session_id: &MicroVmSessionId,
-    chunks: &[&[u8]],
-) -> Result<BootTraceSnapshot> {
-    let trace = BootTrace::new(Instant::now(), session_id.clone());
-    let mut parser = ConsoleBootParser::new();
-    for chunk in chunks {
-        parser.record(&trace, BootPhase::Session, chunk)?;
-    }
-    trace.snapshot()
-}
-
 #[derive(Clone)]
 enum TemplateState {
     Ready { built_now: bool },
@@ -463,45 +448,6 @@ impl TemplateFailureCache {
 static TEMPLATE_FAILURES: OnceLock<TemplateFailureCache> = OnceLock::new();
 static FAILED_BOOT_ACTORS: OnceLock<Mutex<HashMap<MicroVmSessionId, Vec<VzActor>>>> =
     OnceLock::new();
-#[cfg(feature = "test-support")]
-thread_local! {
-    static FAILED_BOOT_TRACE: RefCell<Option<BootTraceSnapshot>> = const { RefCell::new(None) };
-}
-
-#[cfg(feature = "test-support")]
-pub(crate) fn take_failed_boot_trace_for_test() -> io::Result<Option<BootTraceSnapshot>> {
-    FAILED_BOOT_TRACE.with(|slot| {
-        slot.try_borrow_mut()
-            .map(|mut trace| trace.take())
-            .map_err(|_| io::Error::other("failed boot trace busy"))
-    })
-}
-
-#[cfg(feature = "test-support")]
-fn record_failed_boot_trace(trace: &BootTrace) -> Result<()> {
-    let snapshot = trace.snapshot()?;
-    FAILED_BOOT_TRACE.with(|slot| -> Result<()> {
-        *slot.try_borrow_mut().map_err(|_| failure(MicroVmStage::Boot, &trace.session_id))? =
-            Some(snapshot);
-        Ok(())
-    })
-}
-
-enum SessionStartMode {
-    Normal,
-    #[cfg(feature = "test-support")]
-    RetainFailedActor,
-}
-
-impl SessionStartMode {
-    fn retain_failed_actor(&self) -> bool {
-        match self {
-            Self::Normal => false,
-            #[cfg(feature = "test-support")]
-            Self::RetainFailedActor => true,
-        }
-    }
-}
 
 fn retain_failed_actor(actor: VzActor) {
     let actors = FAILED_BOOT_ACTORS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -533,18 +479,6 @@ pub(crate) fn stop_failed_boot(session_id: &MicroVmSessionId) -> Result<bool> {
     let found = stopped.is_some();
     drop(stopped);
     Ok(found)
-}
-
-#[cfg(feature = "test-support")]
-pub(crate) fn failed_boot_actor_active_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
-    let actors = FAILED_BOOT_ACTORS.get().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?;
-    let actors = actors.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
-    let registered =
-        actors.get(session_id).ok_or_else(|| failure(MicroVmStage::Boot, session_id))?;
-    if registered.len() != 1 || registered[0].boot_phase != BootPhase::Session {
-        return Err(failure(MicroVmStage::Boot, session_id));
-    }
-    registered[0].in_process_vm_active()
 }
 
 fn template_failure_key(plan: &DevicePlan) -> String {
@@ -902,37 +836,7 @@ impl SaveRestoreConfig {
 
 impl VzActor {
     pub fn start(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
-        Self::start_with_mode(plan, started, SessionStartMode::Normal)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn fail_after_session_start_for_test(
-        plan: &DevicePlan,
-        started: Instant,
-    ) -> Result<BackendHandle> {
-        Self::start_with_mode(plan, started, SessionStartMode::RetainFailedActor)
-    }
-
-    fn start_with_mode(
-        plan: &DevicePlan,
-        started: Instant,
-        mode: SessionStartMode,
-    ) -> Result<BackendHandle> {
         let boot_trace = Arc::new(BootTrace::new(started, plan.session_id().clone()));
-        let result = Self::start_traced(plan, started, mode, Arc::clone(&boot_trace));
-        #[cfg(feature = "test-support")]
-        if result.is_err() {
-            record_failed_boot_trace(&boot_trace)?;
-        }
-        result
-    }
-
-    fn start_traced(
-        plan: &DevicePlan,
-        started: Instant,
-        mode: SessionStartMode,
-        boot_trace: Arc<BootTrace>,
-    ) -> Result<BackendHandle> {
         boot_trace.record_at(BootTraceKind::DevicePlanStarted, started)?;
         for (kind, at) in plan.plan_events() {
             boot_trace.record_at(kind.clone(), *at)?;
@@ -1016,9 +920,6 @@ impl VzActor {
                     VmStartKind::ColdBootFallback(reason)
                 }
             };
-            if mode.retain_failed_actor() {
-                return Err(failure(MicroVmStage::Boot, plan.session_id()));
-            }
             let staged = actor
                 .staged_scratch
                 .as_ref()
@@ -1033,7 +934,7 @@ impl VzActor {
                 VmStartTiming { kind, elapsed: started.elapsed() },
             )),
             Err(error) => {
-                if mode.retain_failed_actor() || actor.stop(Duration::ZERO).is_err() {
+                if actor.stop(Duration::ZERO).is_err() {
                     retain_failed_actor(actor);
                 }
                 Err(error)
@@ -1829,31 +1730,6 @@ fn read_machine_identifier(path: &Path, session_id: &MicroVmSessionId) -> Result
     Ok(bytes)
 }
 
-#[cfg(feature = "test-support")]
-fn load_machine_identifier(
-    path: &Path,
-    session_id: &MicroVmSessionId,
-) -> Result<Retained<VZGenericMachineIdentifier>> {
-    let bytes = read_machine_identifier(path, session_id)?;
-    let data = NSData::with_bytes(&bytes);
-    unsafe {
-        VZGenericMachineIdentifier::initWithDataRepresentation(
-            VZGenericMachineIdentifier::alloc(),
-            &data,
-        )
-    }
-    .ok_or_else(|| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))
-}
-
-#[cfg(feature = "test-support")]
-pub(crate) fn machine_identifier_for_test(
-    path: &Path,
-    session_id: &MicroVmSessionId,
-) -> Result<Vec<u8>> {
-    let identifier = load_machine_identifier(path, session_id)?;
-    Ok(unsafe { identifier.dataRepresentation() }.to_vec())
-}
-
 fn create_machine_identifier(path: &Path, session_id: &MicroVmSessionId) -> Result<()> {
     let identifier =
         unsafe { VZGenericMachineIdentifier::init(VZGenericMachineIdentifier::alloc()) };
@@ -2001,41 +1877,6 @@ fn publish_template(
     }
 }
 
-#[cfg(feature = "test-support")]
-pub fn prepare_template_storage_for_test(
-    plan: &DevicePlan,
-    root: &Path,
-    snapshot: &Path,
-) -> Result<(TempDir, File)> {
-    prepare_template_storage(plan, root, snapshot)
-}
-
-#[cfg(feature = "test-support")]
-pub fn stage_template_artifacts_for_test(
-    plan: &DevicePlan,
-    pending: &Path,
-    snapshot: &Path,
-    scratch: &File,
-) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
-    let (artifacts, staged_scratch, mut devices) =
-        stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)?;
-    use_template_share(&mut devices, snapshot, plan.session_id())?;
-    Ok((artifacts, staged_scratch, devices))
-}
-
-#[cfg(feature = "test-support")]
-pub fn publish_template_for_test(
-    pending: &Path,
-    snapshot: &Path,
-    session_id: &MicroVmSessionId,
-) -> Result<VmStartKind> {
-    Ok(match publish_template(pending, snapshot, session_id)? {
-        TemplateState::Ready { built_now: true } => VmStartKind::ColdBoot,
-        TemplateState::Ready { built_now: false } => VmStartKind::Restore,
-        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
-    })
-}
-
 fn template_valid(snapshot: &Path) -> Result<bool> {
     Ok(template_capture_issue(snapshot)?.is_none() && template_share_valid(snapshot)?)
 }
@@ -2161,26 +2002,6 @@ fn prepare_session_artifacts(
     }
     boot_trace.record(BootTraceKind::SessionArtifactsStaged)?;
     Ok((template, artifacts, scratch, devices))
-}
-
-#[cfg(feature = "test-support")]
-pub(crate) fn prepare_session_artifacts_for_test(
-    plan: &DevicePlan,
-    snapshot: &Path,
-) -> Result<(VmStartKind, Vec<Device>)> {
-    let trace = BootTrace::new(Instant::now(), plan.session_id().clone());
-    let (template, _artifacts, scratch, devices) = prepare_session_artifacts(
-        plan,
-        Some(snapshot),
-        TemplateState::Ready { built_now: false },
-        &trace,
-    )?;
-    scratch.release()?;
-    let kind = match template {
-        TemplateState::Ready { .. } => VmStartKind::Restore,
-        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
-    };
-    Ok((kind, devices))
 }
 
 fn prepare_launch_scratch(

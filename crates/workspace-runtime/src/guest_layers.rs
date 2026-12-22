@@ -35,8 +35,6 @@ const OPTIONAL_FETCH_UNITS: u32 = 2;
 const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 const FETCH_SCOPE: &str = "guest-layer-fetch";
 
-pub type InstallationProbe = Arc<dyn Fn() + Send + Sync>;
-
 pub async fn schedule_fetch(
     scheduler: &GitScheduler,
     data_dir: PathBuf,
@@ -125,10 +123,6 @@ pub fn pinned_artifact(
         );
     }
     GuestArtifactPin::new(record.reference, record.manifest_digest, record.manifest_bytes)
-}
-
-pub fn embedded_guest_pins() -> &'static str {
-    PINS
 }
 
 pub async fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
@@ -319,18 +313,7 @@ pub async fn fetch_with_progress(
     fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
     context: Option<&JobContext>,
 ) -> Result<GuestLayerStatus> {
-    let pin = pinned_artifact(host_architecture()?, "base")?;
-    fetch_with_pin_and_probe(data_dir, name, fetcher, context, &pin, None).await
-}
-
-pub async fn fetch_with_pin_and_probe(
-    data_dir: &Path,
-    name: &str,
-    fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
-    context: Option<&JobContext>,
-    base_pin: &GuestArtifactPin,
-    install_probe: Option<InstallationProbe>,
-) -> Result<GuestLayerStatus> {
+    let base_pin = &pinned_artifact(host_architecture()?, "base")?;
     if !ARTIFACTS.contains(&name) {
         return Err(refused(MicroVmRefusal::GuestLayerUnavailable));
     }
@@ -358,27 +341,12 @@ pub async fn fetch_with_pin_and_probe(
         context.report(0, Some(total))?;
     }
     let base = if name == "base" {
-        fetch_base(
-            data_dir,
-            architecture,
-            &cache,
-            fetcher,
-            base_pin,
-            Arc::clone(&operation),
-            install_probe.clone(),
-        )
-        .await?
+        fetch_base(data_dir, architecture, &cache, fetcher, base_pin, Arc::clone(&operation))
+            .await?
     } else {
-        let base = fetch_base(
-            data_dir,
-            architecture,
-            &cache,
-            fetcher,
-            base_pin,
-            Arc::clone(&operation),
-            None,
-        )
-        .await?;
+        let base =
+            fetch_base(data_dir, architecture, &cache, fetcher, base_pin, Arc::clone(&operation))
+                .await?;
         if let Some(context) = context {
             context.report(BASE_FETCH_UNITS, Some(total))?;
         }
@@ -532,20 +500,9 @@ pub async fn prune(data_dir: &Path) -> Result<usize> {
 }
 
 pub async fn remove(data_dir: &Path, name: Option<String>) -> Result<usize> {
-    remove_with_lock_probe(data_dir, name, None).await
-}
-
-pub async fn remove_with_lock_probe(
-    data_dir: &Path,
-    name: Option<String>,
-    probe: Option<store::guest_layer_cache::OperationLockProbe>,
-) -> Result<usize> {
     let root = data_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let cache = match probe {
-            Some(probe) => GuestLayerCache::with_operation_lock_probe(&root, probe)?,
-            None => GuestLayerCache::new(&root)?,
-        };
+        let cache = GuestLayerCache::new(&root)?;
         match name {
             Some(name) => cache.remove_and_prune(&name),
             None => cache.remove_all(),
@@ -572,10 +529,9 @@ async fn fetch_base(
     fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
     pin: &GuestArtifactPin,
     operation: Arc<GuestLayerOperation>,
-    install_probe: Option<InstallationProbe>,
 ) -> Result<GuestManifest> {
     if let (Some(manifest), _) = current_base_view_off_runtime(data_dir, architecture, pin).await? {
-        install_base_from_view_off_runtime(data_dir, &manifest, operation, install_probe).await?;
+        install_base_from_view_off_runtime(data_dir, &manifest, operation).await?;
         return Ok(manifest);
     }
     let staging = staging_off_runtime(data_dir, pin.oci_digest()).await?;
@@ -600,7 +556,6 @@ async fn fetch_base(
             manifest_bytes,
             &manifest,
             operation,
-            install_probe,
         )
         .await?;
         Ok(manifest)
@@ -711,7 +666,6 @@ async fn install_base_from_view_off_runtime(
     data_dir: &Path,
     manifest: &GuestManifest,
     operation: Arc<GuestLayerOperation>,
-    probe: Option<InstallationProbe>,
 ) -> Result<()> {
     let root = data_dir.to_path_buf();
     let digest = manifest.rootfs_sha256().to_owned();
@@ -719,9 +673,6 @@ async fn install_base_from_view_off_runtime(
     tokio::task::spawn_blocking(move || {
         let cache = GuestLayerCache::new(&root)?;
         let _operation = operation;
-        if let Some(probe) = probe {
-            probe();
-        }
         cache.install_base_from_view(&digest, bytes)
     })
     .await
@@ -735,7 +686,6 @@ async fn install_base_view_off_runtime(
     manifest_bytes: u64,
     manifest: &GuestManifest,
     operation: Arc<GuestLayerOperation>,
-    probe: Option<InstallationProbe>,
 ) -> Result<()> {
     let root = data_dir.to_path_buf();
     let staged = staged.to_path_buf();
@@ -747,9 +697,6 @@ async fn install_base_view_off_runtime(
     tokio::task::spawn_blocking(move || {
         let cache = GuestLayerCache::new(&root)?;
         let _operation = operation;
-        if let Some(probe) = probe {
-            probe();
-        }
         cache.install_base_view(BaseViewInstall {
             data_dir: &root,
             staged: &staged,

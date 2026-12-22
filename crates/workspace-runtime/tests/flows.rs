@@ -233,7 +233,7 @@ async fn vanished_repository_before_resume_persists_unavailable() {
         10,
     )
     .expect("execution");
-    store.create_flow_execution(execution.clone()).await.expect("save execution");
+    store.admit_flow_execution(execution.clone(), false, |_| Ok(())).await.expect("save execution");
     let interrupted = service.get(execution.id.clone()).await.expect("interrupted execution");
     assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
     std::fs::remove_dir_all(repository).expect("remove repository");
@@ -381,7 +381,7 @@ async fn execution_history_survives_flow_archive_and_rejects_rewritten_events() 
     let execution =
         flow_execution::start("execution-3".to_owned(), 1, built_in_definition(), package(), 10)
             .expect("start execution");
-    sql.create_flow_execution(execution.clone()).await.expect("save execution");
+    sql.admit_flow_execution(execution.clone(), false, |_| Ok(())).await.expect("save execution");
     sql.set_flow_archived(execution.flow_id.clone(), true).await.expect("archive flow");
     let listed =
         sql.list_flow_executions(execution.flow_id.clone()).await.expect("list archived history");
@@ -748,7 +748,7 @@ async fn orphaned_running_execution_interrupts_resumes_and_stops() {
     let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
     let running = flow_execution::start(id.clone(), 1, built_in_definition(), package(), 10)
         .expect("start execution");
-    store.create_flow_execution(running).await.expect("save running execution");
+    store.admit_flow_execution(running, false, |_| Ok(())).await.expect("save running execution");
     workspace_runtime::flow_service::reconcile_running(store.as_ref())
         .await
         .expect("reconcile at startup");
@@ -773,7 +773,7 @@ async fn running_execution_with_unowned_driver_cannot_be_stopped() {
     let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
     let running = flow_execution::start(id.clone(), 1, built_in_definition(), package(), 10)
         .expect("start execution");
-    store.create_flow_execution(running).await.expect("save running execution");
+    store.admit_flow_execution(running, false, |_| Ok(())).await.expect("save running execution");
     let _driver =
         store.try_lock_flow_execution_driver(&id).expect("lock driver").expect("free driver");
     let service = FlowService::new(Arc::clone(&store), Arc::new(UnavailableFlowRunner));

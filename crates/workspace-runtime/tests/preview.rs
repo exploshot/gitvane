@@ -1,3 +1,8 @@
+#[path = "../../store/tests/support/preview_seed.rs"]
+mod preview_seed;
+
+use crate::record_seed::SeedStore;
+
 use git2::{Repository, Signature};
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
@@ -16,7 +21,7 @@ use std::time::{Duration, Instant};
 use store::open_app_sql_store;
 use workspace_runtime::preview::{
     PreviewClock, PreviewGuest, PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop,
-    PreviewLaunchRequest, PreviewPairStart, PreviewService, prepare_preview_workspace,
+    PreviewLaunchRequest, PreviewPairStart, PreviewService, prepare_preview_workspace_recorded,
 };
 use workspace_runtime::preview_adapter::{existing_source_paths, read_report};
 use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
@@ -293,7 +298,11 @@ fn begin_authorized_session(store: &store::SqlStore, identity: PreviewIdentity) 
             },
         )
         .expect("authorize");
-    store.begin_preview_session(identity).expect("begin")
+    preview_seed::current_pull_request(store, &identity);
+    store
+        .begin_preview_session_for_pull_request_with_owner(identity, None)
+        .expect("begin")
+        .expect("current pull request")
 }
 
 #[test]
@@ -302,8 +311,8 @@ fn host_preview_capacity_counts_preparing_and_installing_sessions() {
     let store = open_app_sql_store(data.path()).expect("store");
     let identity = PreviewIdentity {
         repository_identity: "directory:1:2".to_owned(),
-        provider_repository_id: "provider".to_owned(),
-        pull_request_id: "request".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
         revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
     };
     let session = begin_authorized_session(&store, identity.clone());
@@ -333,8 +342,8 @@ fn peer_preview_reads_do_not_recover_or_stop_an_owned_session() {
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let identity = PreviewIdentity {
         repository_identity: "directory:1:2".to_owned(),
-        provider_repository_id: "provider".to_owned(),
-        pull_request_id: "request".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
         revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
     };
     let session = begin_authorized_session(&store, identity.clone());
@@ -403,10 +412,11 @@ fn preview_workspace_uses_exact_detached_revision_without_switching_active_check
         revision: reviewed.to_string(),
     })
     .expect("authorization");
-    let workspace = prepare_preview_workspace(
+    let workspace = prepare_preview_workspace_recorded(
         &authorization,
         directory.path().to_str().expect("path"),
         &proposal(),
+        |_| Ok(()),
     )
     .expect("workspace");
     assert!(!workspace.path().join(".git").exists());
@@ -440,10 +450,11 @@ fn preview_snapshot_rejects_lfs_pointer_without_fetching_host_credentials() {
     })
     .expect("authorization");
     assert!(
-        prepare_preview_workspace(
+        prepare_preview_workspace_recorded(
             &authorization,
             directory.path().to_str().expect("path"),
             &proposal(),
+            |_| Ok(()),
         )
         .is_err()
     );
@@ -472,10 +483,11 @@ fn preview_snapshot_rejects_symlink_to_host_path() {
     })
     .expect("authorization");
     assert!(
-        prepare_preview_workspace(
+        prepare_preview_workspace_recorded(
             &authorization,
             directory.path().to_str().expect("path"),
             &proposal(),
+            |_| Ok(()),
         )
         .is_err()
     );
@@ -505,7 +517,11 @@ fn missing_recovery_repository_is_a_typed_unavailable_session() {
             },
         )
         .expect("authorize");
-    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("begin")
+        .expect("current pull request");
     store
         .record_preview_workspace(
             identity.clone(),
@@ -557,13 +573,18 @@ fn startup_recovers_the_registered_preview_snapshot() {
             },
         )
         .expect("authorize");
-    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("begin")
+        .expect("current pull request");
     let authorization =
         PreviewStartAuthorization::reviewer_action(identity.clone()).expect("action");
-    let workspace = prepare_preview_workspace(
+    let workspace = prepare_preview_workspace_recorded(
         &authorization,
         directory.path().to_str().expect("path"),
         &proposal,
+        |_| Ok(()),
     )
     .expect("workspace");
     let path = workspace.path().to_path_buf();
@@ -862,9 +883,9 @@ fn seed_preview_rows(
     pull_request: store::PullRequestRecord,
 ) {
     run_blocking(async {
-        store.upsert_repository(local.clone()).await.expect("repository row");
+        store.seed_repository(local.clone()).await.expect("repository row");
         store.upsert_provider_account(account).await.expect("account row");
-        store.upsert_provider_repository(provider.clone()).await.expect("provider row");
+        store.seed_provider_repository(provider.clone()).await.expect("provider row");
         store.upsert_pull_request(pull_request).await.expect("pull request row");
         store.persist_repository_provider_link(local, provider, 1).await.expect("link");
     });

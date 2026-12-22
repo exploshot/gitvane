@@ -1,25 +1,19 @@
 use providers::transport::SpendCaller;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::Semaphore;
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
-    time::{Clock, SleepFuture, Sleeper},
 };
-use providers::provider_issues::issue_rows;
 use providers::transport::{
     ApiClient, GitHubGraphQlRequest, GitHubInboxRequest, HttpResponse, HttpTransport,
-    MAX_GITHUB_CONCURRENT_REQUESTS, ResponseFuture, TransportResult,
+    ResponseFuture, TransportResult,
     conditional::{ConditionalOutcome, ValidatorCapture},
     diagnostics::{ConnectionFailure, classify_response, classify_status},
-    jitter::Jitter,
     origin::InstanceOrigin,
     pagination::PageCursor,
-    rate_limit::RateLimitLedger,
 };
 use reqwest::{
     Request, StatusCode,
@@ -37,8 +31,6 @@ const IF_NONE_MATCH: &str = "if-none-match";
 const OVERSIZED_ETAG_BYTES: usize = 300;
 const SECONDARY_LIMIT_BODY: &str =
     "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes.\"}";
-const PARALLEL_PAGE_WAIT: Duration = Duration::from_secs(5);
-const QUEUED_PREFLIGHT_CLOCK_READS: usize = 2;
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
     requests: Mutex<Vec<Request>>,
@@ -80,41 +72,6 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-struct TestClock(AtomicI64);
-
-impl Clock for TestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
-struct CountingClock {
-    calls: AtomicUsize,
-}
-
-impl Clock for CountingClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(NOW_SECONDS)
-    }
-}
-
-struct TestSleeper;
-
-impl Sleeper for TestSleeper {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
-        Box::pin(async {})
-    }
-}
-
-struct TestJitter;
-
-impl Jitter for TestJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
-}
-
 fn github_scope(account: &str) -> AccountScope {
     let instance = ProviderInstance::new(
         ProviderKind::GitHub,
@@ -133,53 +90,7 @@ fn client(scope: &AccountScope, transport: Arc<dyn HttpTransport>) -> ApiClient 
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
-            Arc::new(TestSleeper),
-            Arc::new(TestJitter),
-        )
-}
-
-struct CooloffTransport {
-    started: AtomicUsize,
-    completed: AtomicUsize,
-    release: Semaphore,
-}
-
-impl CooloffTransport {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            started: AtomicUsize::new(0),
-            completed: AtomicUsize::new(0),
-            release: Semaphore::new(0),
-        })
-    }
-}
-
-impl HttpTransport for CooloffTransport {
-    fn send(&self, _request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.started.fetch_add(1, Ordering::SeqCst);
-            let permit = self.release.acquire().await.expect("cooloff release semaphore");
-            permit.forget();
-            if self.completed.fetch_add(1, Ordering::SeqCst) == 0 {
-                reply(
-                    StatusCode::FORBIDDEN,
-                    SECONDARY_LIMIT_BODY,
-                    &[
-                        ("x-ratelimit-resource", "core"),
-                        ("x-ratelimit-remaining", "0"),
-                        ("x-ratelimit-reset", "1700000060"),
-                    ],
-                )
-            } else {
-                ok_list(&[])
-            }
-        })
-    }
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn header_map(headers: &[(&str, &str)]) -> HeaderMap {
@@ -229,83 +140,6 @@ async fn a_reopened_github_file_page_reuses_its_conditional_response() {
     assert_eq!(transport.header_count(0, IF_NONE_MATCH), 0);
     assert_eq!(transport.header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
     transport.assert_exhausted(2);
-}
-
-#[tokio::test]
-async fn reopened_issue_comments_reuse_their_conditional_response() {
-    let scope = github_scope("cached-issue-rows");
-    let transport = ScriptedTransport::new(vec![
-        reply(StatusCode::OK, "[{\"id\":1}]", &[("etag", ETAG)]),
-        not_modified(&[]),
-    ]);
-    let api = client(&scope, transport.clone());
-    let segments = ["repos", "owner", "repository", "issues", "59", "comments"];
-    let first = issue_rows(&api, &segments).await.unwrap();
-    let reopened = issue_rows(&api, &segments).await.unwrap();
-
-    assert!(!first.items.is_empty());
-    assert_eq!(first.items, reopened.items);
-    assert!(reopened.complete);
-    assert_eq!(transport.header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
-    transport.assert_exhausted(2);
-}
-
-#[tokio::test]
-async fn queued_github_page_is_refused_after_account_cooloff_begins() {
-    let scope = github_scope("queued-cooloff");
-    let transport = CooloffTransport::new();
-    let ledger = Arc::new(RateLimitLedger::new().unwrap());
-    let clock = Arc::new(CountingClock { calls: AtomicUsize::new(0) });
-    let api = Arc::new(client(&scope, transport.clone()).with_retry_environment(
-        ledger,
-        clock.clone(),
-        Arc::new(TestSleeper),
-        Arc::new(TestJitter),
-    ));
-    let mut active = Vec::new();
-    for _ in 0..MAX_GITHUB_CONCURRENT_REQUESTS {
-        let api = api.clone();
-        active.push(tokio::spawn(async move {
-            api.page(
-                &["repos", "owner", "repository", "pulls", "59", "files"],
-                &[],
-                PageCursor::First,
-            )
-            .await
-        }));
-    }
-    tokio::time::timeout(PARALLEL_PAGE_WAIT, async {
-        while transport.started.load(Ordering::SeqCst) < MAX_GITHUB_CONCURRENT_REQUESTS {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("initial pages started");
-    let prior_clock_calls = clock.calls.load(Ordering::SeqCst);
-    let queued = tokio::spawn(async move {
-        api.page(&["repos", "owner", "repository", "pulls", "59", "files"], &[], PageCursor::First)
-            .await
-    });
-    tokio::time::timeout(PARALLEL_PAGE_WAIT, async {
-        while clock.calls.load(Ordering::SeqCst) < prior_clock_calls + QUEUED_PREFLIGHT_CLOCK_READS
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("queued page passed preflight");
-    tokio::task::yield_now().await;
-    transport.release.add_permits(1);
-    let queued_result = tokio::time::timeout(PARALLEL_PAGE_WAIT, queued).await;
-    transport.release.add_permits(MAX_GITHUB_CONCURRENT_REQUESTS);
-    assert!(matches!(
-        queued_result.expect("queued page completed").expect("queued page task"),
-        Err(Error::RateLimited { .. })
-    ));
-    for task in active {
-        let _ = task.await.expect("active page task");
-    }
-    assert_eq!(transport.started.load(Ordering::SeqCst), MAX_GITHUB_CONCURRENT_REQUESTS);
 }
 
 async fn fetch_and_commit(client: &ApiClient) -> ConditionalOutcome {

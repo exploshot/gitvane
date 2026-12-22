@@ -687,9 +687,6 @@ impl GraphPageSession {
     pub fn snapshot(&self) -> &CommitGraphRefSnapshot {
         &self.snapshot
     }
-    pub fn node_count(&self) -> usize {
-        self.nodes.len()
-    }
 }
 
 fn log_commit_order(
@@ -1008,19 +1005,6 @@ pub fn render_graph_page_with_input_state(
         walk,
     )
     .map(|rendered| rendered.text)
-}
-
-pub fn render_graph_page(
-    repo_path: &str,
-    cursor: Option<&GraphCursor>,
-    page: &GraphPage,
-    oneline: bool,
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-) -> Result<String, Error> {
-    render_graph_page_with_details(repo_path, cursor, page, oneline, hidden_refs, filter, walk)
-        .map(|rendered| rendered.text)
 }
 
 pub fn render_graph_page_with_details(
@@ -3050,27 +3034,6 @@ impl GraphPageStore {
             Self::store_desktop_position(&self.limits, session, next_index, next_position)?;
         }
         Ok(page)
-    }
-
-    pub fn streamed_log_page<F>(
-        &self,
-        repo_path: &str,
-        request: &GraphPageRequest,
-        selection: LogPageSelection<'_>,
-        environment: crate::GitEnvironmentPolicy,
-        checkpoint: F,
-    ) -> Result<GraphPage, Error>
-    where
-        F: FnMut() -> Result<(), Error>,
-    {
-        self.streamed_log_page_with_cursor_budget(
-            repo_path,
-            request,
-            selection,
-            MAX_STREAMED_LOG_CURSOR_BYTES,
-            environment,
-            checkpoint,
-        )
     }
 
     pub fn streamed_log_page_with_cursor_budget<F>(

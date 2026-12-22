@@ -1,3 +1,4 @@
+use crate::common;
 use git_engine::{MergeStatus, continue_merge, get_merge_conflicts, start_merge};
 use git2::{Index, Repository, RepositoryState, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
@@ -50,6 +51,7 @@ fn scenario_contents(
 
 #[test]
 fn continue_merge_applies_selected_structural_policy_to_remaining_conflicts() {
+    common::configure_real_structural_helper();
     for (policy, expected_resolved) in [
         (git_engine::StructuralPolicy::Enabled, true),
         (git_engine::StructuralPolicy::Disabled, false),
@@ -86,6 +88,7 @@ fn continue_merge_applies_selected_structural_policy_to_remaining_conflicts() {
 
 #[test]
 fn independent_functions_resolve_only_when_enabled() {
+    common::configure_real_structural_helper();
     let (enabled_dir, enabled) = scenario("rs_adjacent_functions");
     let outcome = start_merge(
         enabled_dir.path().to_str().unwrap(),
@@ -149,6 +152,7 @@ fn independent_functions_resolve_only_when_enabled() {
 
 #[test]
 fn same_entity_edit_remains_conflicted() {
+    common::configure_real_structural_helper();
     let (directory, repo) = scenario_contents(
         "const VALUE: i32 = 1;\n",
         "const VALUE: i32 = 2;\n",

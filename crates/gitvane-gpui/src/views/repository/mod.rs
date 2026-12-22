@@ -864,6 +864,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.open_probe.mark(REPOSITORY_APPLY_LOAD_EVENT);
+        let toolbar_height = self.first_visible_anchor().map(|_| self.operation_toolbar_height());
         self.data_revision += 1;
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
@@ -978,6 +979,11 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
+        if let Some(toolbar_height) = toolbar_height {
+            let toolbar_shift = self.operation_toolbar_height() - toolbar_height;
+            let offset = self.graph_scroll.offset();
+            self.graph_scroll.set_offset(gpui::point(offset.x, offset.y - px(toolbar_shift)));
+        }
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
         if matches!(self.state, RepositoryState::Ready(_)) && !self.graph.in_flight() {
@@ -1355,10 +1361,6 @@ impl RepositoryView {
         self.loads.in_flight() || self.graph.in_flight()
     }
 
-    pub fn history_settled(&self) -> bool {
-        !self.history_settling() && !self.graph.reload_pending()
-    }
-
     fn verify_selection(&mut self, cx: &mut Context<Self>) {
         self.cancel_flight(LoadKind::SelectionCheck, cx);
         self.selection_checks.defer();
@@ -1420,7 +1422,7 @@ impl RepositoryView {
 
     fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
         let row = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
-        if row == 0 {
+        if self.graph_scroll.offset().y >= px(0.0) {
             return None;
         }
         let sha = self.graph.anchor_sha_at(row)?.to_owned();
@@ -1429,9 +1431,12 @@ impl RepositoryView {
     }
 
     fn restore_scroll(&mut self) {
-        let Some(anchor) = self.scroll_anchor.take() else {
-            return;
-        };
+        if let Some(anchor) = self.scroll_anchor.take() {
+            self.shift_to_anchor(&anchor);
+        }
+    }
+
+    fn shift_to_anchor(&mut self, anchor: &ScrollAnchor) {
         let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
         };
@@ -3316,7 +3321,16 @@ impl RepositoryView {
     }
 
     fn sync_graph_worktrees(&mut self) {
+        let anchor = self.first_visible_anchor();
         self.graph.set_wip(self.graph_worktrees());
+        if let Some(anchor) = anchor {
+            self.shift_to_anchor(&anchor);
+        }
+        if let Some(anchor) = &mut self.scroll_anchor
+            && let Some(row) = self.graph.display_index(&anchor.sha)
+        {
+            anchor.row = row;
+        }
     }
 
     fn report_unavailable_worktrees(&mut self, rows: &[WorktreeRowView], cx: &mut Context<Self>) {
@@ -3474,7 +3488,7 @@ impl RepositoryView {
         }
         let rows = self.graph_worktrees();
         self.report_unavailable_worktrees(&rows, cx);
-        self.graph.set_wip(rows);
+        self.sync_graph_worktrees();
         self.retry_worktree_statuses(failed, cx);
         cx.notify();
     }
@@ -5173,21 +5187,6 @@ impl RepositoryView {
         self.graph_selected.as_deref()
     }
 
-    pub fn reveal_diagnostic(&self) -> String {
-        format!(
-            "revealing={:?} selected={:?} generation={} retries={} origin={} rows={} reload_pending={} in_flight={} status={:?}",
-            self.revealing,
-            self.graph_selected,
-            self.reveal_generation,
-            self.reveal_retries,
-            self.graph.origin(),
-            self.graph.len(),
-            self.graph.reload_pending(),
-            self.graph.in_flight(),
-            self.graph.status(),
-        )
-    }
-
     fn column_gesture(
         &mut self,
         column: GraphColumn,
@@ -5579,32 +5578,8 @@ impl RepositoryView {
         self.subview
     }
 
-    pub fn stack_model(&self) -> &StackModel {
-        &self.stack
-    }
-
-    pub fn detail_sha(&self) -> Option<&str> {
-        self.detail.header().map(|header| header.sha.as_str())
-    }
-
     pub fn diff_paths(&self) -> Vec<String> {
         self.diff.new_paths()
-    }
-
-    pub fn graph_scroll_offset(&self) -> gpui::Pixels {
-        self.graph_scroll.offset().y
-    }
-
-    pub fn selection_checks_started(&self) -> u64 {
-        self.selection_checks.started()
-    }
-
-    pub fn graph_len(&self) -> usize {
-        self.graph.len()
-    }
-
-    pub fn working_changes(&self) -> Option<usize> {
-        self.working.change_counts().map(ChangeCounts::total)
     }
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {

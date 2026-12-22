@@ -54,12 +54,6 @@ mod types;
 mod worker;
 
 pub use agent_run_outcomes::AgentRunTool;
-#[cfg(feature = "test-support")]
-pub use bus::fixture::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding,
-    StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
-};
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,
@@ -191,11 +185,11 @@ pub use store::{
     find_repository_provider_link_by_provider_repository, find_review_draft,
     find_review_draft_submission_started_at, find_saved_pr_view, find_saved_pr_view_for_account,
     find_worktree, list_draft_comments, list_open_pull_request_numbers, list_provider_accounts,
-    list_provider_repositories, list_pull_request_reviewers, list_pull_requests,
-    list_pull_requests_matching_filter, list_pull_requests_matching_filter_for_accounts,
-    list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
-    list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views,
-    load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
+    list_provider_repositories, list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
+    list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
+    list_worktrees, load_saved_pr_views, load_saved_pr_views_for_account,
+    load_saved_pr_views_owned_by_account,
 };
 pub use subjects::{
     PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,

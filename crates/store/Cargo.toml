@@ -11,8 +11,6 @@ path = "src/lib.rs"
 
 [features]
 default = []
-test-support = []
-test-fixtures = []
 multiwriter-soak = []
 
 [dependencies]
@@ -41,7 +39,6 @@ toml_edit = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
-store = { path = ".", features = ["test-fixtures", "test-support"] }
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

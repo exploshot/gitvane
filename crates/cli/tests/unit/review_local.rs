@@ -14,7 +14,7 @@ fn admitted_repository() -> (tempfile::TempDir, RepositoryAdmission) {
     let root = tempfile::tempdir().expect("temporary directory");
     let checkout = root.path().join(CHECKOUT_NAME);
     git2::Repository::init(&checkout).expect("repository");
-    let local = crate::target::Local::open(
+    let local = gitvane_cli::target::Local::open(
         checkout.clone(),
         checkout.clone(),
         checkout.clone(),

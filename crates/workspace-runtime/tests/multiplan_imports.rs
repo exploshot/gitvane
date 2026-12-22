@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanDependencyKind, MultiplanEdit, MultiplanPatchOp, MultiplanPrSource,
@@ -45,7 +47,7 @@ async fn stack_fixture() -> (tempfile::TempDir, store::SqlStore, String, StackRe
     let path = std::fs::canonicalize(path).expect("canonical");
     let path = path.to_str().expect("path");
     store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             id: RecordId::generate().expect("id"),
             canonical_git_dir: LocalDirectoryPath::parse(path).expect("directory path"),
             display_name: "Repository".to_owned(),

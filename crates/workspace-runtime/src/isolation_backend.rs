@@ -46,25 +46,8 @@ impl IsolationBackend {
 
     pub(crate) fn attach_micro_vm(&mut self, store: &Arc<SqlStore>, runner: Arc<MicroVmRunner>) {
         let digest = runner.manifest_digest().to_owned();
-        self.attach_runner(store, runner, Some(digest));
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn attach_micro_vm_runner_for_test(
-        &mut self,
-        store: &Arc<SqlStore>,
-        runner: Arc<dyn AgentRunner>,
-    ) {
-        self.attach_runner(store, runner, None);
-    }
-
-    fn attach_runner(
-        &mut self,
-        store: &Arc<SqlStore>,
-        runner: Arc<dyn AgentRunner>,
-        manifest_digest: Option<String>,
-    ) {
-        self.manifest_digest = manifest_digest;
+        let runner: Arc<dyn AgentRunner> = runner;
+        self.manifest_digest = Some(digest);
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;

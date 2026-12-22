@@ -659,39 +659,17 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum KindArg {
-    #[value(name = "github", alias = "git-hub")]
-    GitHub,
-    #[value(name = "gitlab", alias = "git-lab")]
-    GitLab,
-    Forgejo,
-}
-
-impl From<KindArg> for ProviderKind {
-    fn from(value: KindArg) -> Self {
-        match value {
-            KindArg::GitHub => Self::GitHub,
-            KindArg::GitLab => Self::GitLab,
-            KindArg::Forgejo => Self::Forgejo,
-        }
+crate::value_enum! {
+    pub enum KindArg => ProviderKind {
+        #[value(name = "github", alias = "git-hub")]
+        GitHub,
+        #[value(name = "gitlab", alias = "git-lab")]
+        GitLab,
+        Forgejo,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum DeploymentArg {
-    Cloud,
-    SelfHosted,
-}
-
-impl From<DeploymentArg> for ProviderDeployment {
-    fn from(value: DeploymentArg) -> Self {
-        match value {
-            DeploymentArg::Cloud => Self::Cloud,
-            DeploymentArg::SelfHosted => Self::SelfHosted,
-        }
-    }
-}
+crate::value_enum! { pub enum DeploymentArg => ProviderDeployment { Cloud, SelfHosted, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProviderAccountCommand {
@@ -779,20 +757,7 @@ pub enum OAuthCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ScopeArg {
-    Full,
-    ReadOnly,
-}
-
-impl From<ScopeArg> for ProviderScopeProfile {
-    fn from(value: ScopeArg) -> Self {
-        match value {
-            ScopeArg::Full => Self::Full,
-            ScopeArg::ReadOnly => Self::ReadOnly,
-        }
-    }
-}
+crate::value_enum! { pub enum ScopeArg => ProviderScopeProfile { Full, ReadOnly, } }
 
 fn sign_in_text(status: &ProviderSignInStatus) -> String {
     let mut text = format!("{}  {:?}  {:?}\n", status.attempt_id, status.kind, status.state);

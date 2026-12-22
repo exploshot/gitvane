@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use super::{
     APP_DATA_DIRECTORY_ENVIRONMENT, DEADLINE, Running, daemon_command, setup, wait_for_run_host,
 };
@@ -232,7 +234,7 @@ async fn profile_writer_child() {
     let mut busy = 0_usize;
     let first_write_micros = now_micros();
     for write in 0..writes {
-        match peer.upsert_repository(record(CHILD_PREFIX, base + write)).await {
+        match peer.seed_repository(record(CHILD_PREFIX, base + write)).await {
             Ok(()) => committed += 1,
             Err(Error::StoreBusy { .. }) => busy += 1,
             Err(other) => panic!("profile write failed: {other:?}"),
@@ -278,7 +280,7 @@ async fn child_processes_commit_every_profile_write_beside_the_daemon_without_bu
     for write in 0..GUI_WRITES {
         let started = Instant::now();
         gui_starts.push(now_micros());
-        match gui.upsert_repository(record(GUI_PREFIX, GUI_INDEX_BASE + write)).await {
+        match gui.seed_repository(record(GUI_PREFIX, GUI_INDEX_BASE + write)).await {
             Ok(()) => {}
             Err(Error::StoreBusy { .. }) => gui_busy += 1,
             Err(other) => panic!("gui write failed: {other:?}"),

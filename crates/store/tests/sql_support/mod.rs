@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use std::path::Path;
 
 use shared_types::stack::STACK_SCHEMA_VERSION;
@@ -186,11 +188,11 @@ pub fn open_store_with_cache_handle(
 }
 
 pub async fn seed_chain(store: &SqlStore, head: &CommitOid) {
-    store.upsert_repository(repository()).await.expect("repository written");
+    store.seed_repository(repository()).await.expect("repository written");
     store.upsert_worktree(worktree()).await.expect("worktree written");
     store.upsert_provider_account(provider_account()).await.expect("account written");
     store
-        .upsert_provider_repository(provider_repository())
+        .seed_provider_repository(provider_repository())
         .await
         .expect("provider repository written");
     store.upsert_pull_request(pull_request(head)).await.expect("pull request written");

@@ -116,4 +116,6 @@ pub enum TeamDocumentRejection {
     RebindUnconfirmed,
     #[error("team document update reuses an operation id")]
     ReusedOperationId,
+    #[error("a team document name with this prefix is reserved for synced reviews and plans")]
+    ReservedIdentifier,
 }

@@ -227,14 +227,6 @@ pub fn active_preview_session_count(store: &SqlStore) -> Result<usize> {
         .count())
 }
 
-pub fn prepare_preview_workspace(
-    authorization: &PreviewStartAuthorization,
-    repository_path: &str,
-    proposal: &PreviewProposal,
-) -> Result<git_engine::PreviewSnapshot> {
-    prepare_preview_workspace_recorded(authorization, repository_path, proposal, |_| Ok(()))
-}
-
 pub fn prepare_preview_workspace_recorded(
     authorization: &PreviewStartAuthorization,
     repository_path: &str,

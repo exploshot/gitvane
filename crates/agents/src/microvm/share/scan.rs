@@ -38,18 +38,9 @@ pub(crate) fn scan_held_tree(
     device: u64,
     stage: MicroVmStage,
 ) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
-    scan_with_interleaving(directory, device, stage, |_, _| {})
-}
-
-pub(super) fn scan_with_interleaving(
-    directory: &File,
-    device: u64,
-    stage: MicroVmStage,
-    mut after_stat: impl FnMut(&File, &OsStr),
-) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
     let mut first_change = None;
     for _ in 0..MAX_SCAN_ATTEMPTS {
-        match scan_once(directory, device, stage, &mut after_stat) {
+        match scan_once(directory, device, stage) {
             Ok(directories) => return Ok(directories),
             Err(ScanFailure::Changed(cause)) => {
                 if first_change.is_none() {
@@ -68,7 +59,6 @@ fn scan_once(
     directory: &File,
     device: u64,
     stage: MicroVmStage,
-    after_stat: &mut impl FnMut(&File, &OsStr),
 ) -> ScanResult<BTreeMap<PathBuf, (u64, u64)>> {
     let root_path = Path::new("");
     #[cfg(target_os = "linux")]
@@ -122,7 +112,6 @@ fn scan_once(
             let entry_path = path.join(name);
             let stat = statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)
                 .map_err(|error| entry_failure(error, stage, &entry_path, HostPredicate::Stat))?;
-            after_stat(&parent, name);
             #[cfg(target_os = "linux")]
             check_mount(
                 mount_id_at(&parent, name, AtFlags::SYMLINK_NOFOLLOW, &entry_path, stage)?,

@@ -62,33 +62,20 @@ pub enum PurgeAction {
     Finalize(PurgeTarget),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PurgeRefusal {
-    NoName,
-    NoInput,
-    NoRefs,
-    Busy,
-    NotPreviewed,
-    NameMismatch,
-    NotConfirmed,
-    NoPurge,
-    PathNotLiteral,
-}
-
-impl PurgeRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::NoName => copy::REFUSAL_PURGE_NO_NAME,
-            Self::NoInput => copy::REFUSAL_PURGE_NO_INPUT,
-            Self::NoRefs => copy::REFUSAL_PURGE_NO_REFS,
-            Self::Busy => copy::REFUSAL_PURGE_BUSY,
-            Self::NotPreviewed => copy::REFUSAL_PURGE_NOT_PREVIEWED,
-            Self::NameMismatch => copy::REFUSAL_PURGE_NAME_MISMATCH,
-            Self::NotConfirmed => copy::REFUSAL_PURGE_NOT_CONFIRMED,
-            Self::NoPurge => copy::REFUSAL_PURGE_NO_PURGE,
-            Self::PathNotLiteral => copy::REFUSAL_PURGE_PATH_NOT_LITERAL,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PurgeRefusal {
+        NoName => (copy::REFUSAL_PURGE_NO_NAME,),
+        NoInput => (copy::REFUSAL_PURGE_NO_INPUT,),
+        NoRefs => (copy::REFUSAL_PURGE_NO_REFS,),
+        Busy => (copy::REFUSAL_PURGE_BUSY,),
+        NotPreviewed => (copy::REFUSAL_PURGE_NOT_PREVIEWED,),
+        NameMismatch => (copy::REFUSAL_PURGE_NAME_MISMATCH,),
+        NotConfirmed => (copy::REFUSAL_PURGE_NOT_CONFIRMED,),
+        NoPurge => (copy::REFUSAL_PURGE_NO_PURGE,),
+        PathNotLiteral => (copy::REFUSAL_PURGE_PATH_NOT_LITERAL,),
     }
+    line: &'static str = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

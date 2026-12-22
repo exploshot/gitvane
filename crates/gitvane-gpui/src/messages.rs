@@ -251,31 +251,19 @@ fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
     key.group == path && key.kind == MessageKind::WorktreeStatusFailed
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MessageSeverity {
-    Error,
-    Warning,
-    Info,
+crate::model::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MessageSeverity {
+        Error => ("error", ToastKind::Error),
+        Warning => ("warning", ToastKind::Warning),
+        Info => ("info", ToastKind::Success),
+    }
+    slug: &'static str = 0;
+    toast_kind: ToastKind = 1;
 }
 
 impl MessageSeverity {
     pub const ALL: [Self; 3] = [Self::Error, Self::Warning, Self::Info];
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-        }
-    }
-
-    pub fn toast_kind(self) -> ToastKind {
-        match self {
-            Self::Error => ToastKind::Error,
-            Self::Warning => ToastKind::Warning,
-            Self::Info => ToastKind::Success,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -457,10 +445,6 @@ impl MessageCentre {
 
     pub fn watermark(&self) -> u64 {
         self.next_id
-    }
-
-    pub fn toast_summaries(&self) -> Vec<SharedString> {
-        self.toasts.iter().map(|toast| toast.summary.clone()).collect()
     }
 
     fn show(&mut self, mut toast: Toast, cx: &mut Context<Self>) {

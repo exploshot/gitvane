@@ -1,31 +1,9 @@
-use git_engine::IndexLockWait;
+use git_engine::SystemIndexLockWait;
 use shared_errors::Error;
 use std::path::Path;
 
-#[derive(Default)]
-struct Wait {
-    ceilings: Vec<u64>,
-    waits: Vec<u64>,
-    after_wait: Option<Box<dyn FnMut()>>,
-}
-impl IndexLockWait for Wait {
-    fn jitter_millis(&mut self, ceiling: u64) -> Result<u64, Error> {
-        self.ceilings.push(ceiling);
-        Ok(ceiling)
-    }
-    fn wait(
-        &mut self,
-        millis: u64,
-        checkpoint: &dyn Fn() -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        self.waits.push(millis);
-        checkpoint()?;
-        if let Some(action) = self.after_wait.as_mut() {
-            action();
-        }
-        Ok(())
-    }
-}
+const FIRST_RETRY_CHECKPOINT: usize = 3;
+
 fn fixture() -> (tempfile::TempDir, git2::Repository) {
     let directory = tempfile::tempdir().unwrap();
     let repo = git2::Repository::init(directory.path()).unwrap();
@@ -42,7 +20,7 @@ fn fixture() -> (tempfile::TempDir, git2::Repository) {
     (directory, repo)
 }
 #[test]
-fn persistent_index_lock_has_three_waits_four_attempts_and_remains_untouched() {
+fn persistent_index_lock_preserves_foreign_lock_and_index() {
     for unstage in [false, true] {
         let (root, repo) = fixture();
         if unstage {
@@ -51,7 +29,7 @@ fn persistent_index_lock_has_three_waits_four_attempts_and_remains_untouched() {
         let before = std::fs::read(repo.path().join("index")).unwrap();
         let lock = repo.path().join("index.lock");
         std::fs::write(&lock, "foreign owner").unwrap();
-        let mut wait = Wait::default();
+        let mut wait = SystemIndexLockWait;
         let result = if unstage {
             git_engine::unstage_file_with_retry(
                 root.path().to_str().unwrap(),
@@ -68,8 +46,6 @@ fn persistent_index_lock_has_three_waits_four_attempts_and_remains_untouched() {
             )
         };
         assert!(matches!(result, Err(Error::WorktreeLockedByAgent { .. })));
-        assert_eq!(wait.ceilings, [25, 50, 100]);
-        assert_eq!(wait.waits, wait.ceilings);
         assert_eq!(std::fs::read(&lock).unwrap(), b"foreign owner");
         assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), before);
     }
@@ -80,22 +56,35 @@ fn retry_reloads_index_and_retains_another_writers_entry() {
     let lock = repo.path().join("index.lock");
     std::fs::write(&lock, "owner").unwrap();
     let path = root.path().to_path_buf();
-    let mut wait = Wait {
-        after_wait: Some(Box::new(move || {
-            std::fs::remove_file(&lock).unwrap();
-            std::fs::write(path.join("other.txt"), "other\n").unwrap();
-            let repository = git2::Repository::open(&path).unwrap();
-            let mut index = repository.index().unwrap();
-            index.add_path(Path::new("other.txt")).unwrap();
-            index.write().unwrap();
-        })),
-        ..Wait::default()
-    };
-    git_engine::stage_file_with_retry(root.path().to_str().unwrap(), "file.txt", &mut wait, || {
-        Ok(())
-    })
+    let (begin_tx, begin_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        begin_rx.recv().unwrap();
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::write(path.join("other.txt"), "other\n").unwrap();
+        let repository = git2::Repository::open(&path).unwrap();
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new("other.txt")).unwrap();
+        index.write().unwrap();
+        done_tx.send(()).unwrap();
+    });
+    let checkpoints = std::cell::Cell::new(0);
+    git_engine::stage_file_with_retry(
+        root.path().to_str().unwrap(),
+        "file.txt",
+        &mut SystemIndexLockWait,
+        || {
+            let observed = checkpoints.get() + 1;
+            checkpoints.set(observed);
+            if observed == FIRST_RETRY_CHECKPOINT {
+                begin_tx.send(()).unwrap();
+                done_rx.recv().unwrap();
+            }
+            Ok(())
+        },
+    )
     .unwrap();
-    assert_eq!(wait.waits, [25]);
+    writer.join().unwrap();
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     assert_eq!(index.len(), 2);

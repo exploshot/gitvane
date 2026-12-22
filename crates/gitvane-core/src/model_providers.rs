@@ -701,7 +701,7 @@ pub async fn agent_settings_status(
             Some(guest_cli_layer_available(CODEX_LAYER_NAME, &layers)?),
             Some(guest_cli_layer_available(CLAUDE_CODE_LAYER_NAME, &layers)?),
         ),
-        Some(IsolationClass::OsSandbox | IsolationClass::DirectProcess) | None => (
+        None => (
             tool_availability_for_settings(AccountToolKind::Codex)?,
             tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
         ),

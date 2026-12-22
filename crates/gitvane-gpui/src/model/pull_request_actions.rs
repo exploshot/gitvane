@@ -19,66 +19,26 @@ use crate::model::{
     ReviewerSuggestion, accepted_reviewer, rank_reviewer_suggestions, verdict_block,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PullRequestControl {
-    Merge,
-    Close,
-    Reopen,
-    MarkReady,
-    ConvertToDraft,
-    Checkout,
-    RerunChecks,
-    Reviewers,
-    Labels,
-    Review,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PullRequestControl {
+        Merge => (copy::PR_ACTION_MERGE, "merge", PullRequestBarAction::Merge(ProviderMergeMethod::Merge)),
+        Close => (copy::PR_ACTION_CLOSE, "close", PullRequestBarAction::Close),
+        Reopen => (copy::PR_ACTION_REOPEN, "reopen", PullRequestBarAction::Reopen),
+        MarkReady => (copy::PR_ACTION_MARK_READY, "mark-ready", PullRequestBarAction::MarkReady),
+        ConvertToDraft => (copy::PR_ACTION_CONVERT_TO_DRAFT, "convert-to-draft", PullRequestBarAction::ConvertToDraft),
+        Checkout => (copy::PR_ACTION_CHECKOUT, "checkout", PullRequestBarAction::Checkout),
+        RerunChecks => (copy::PR_ACTION_RERUN_CHECKS, "rerun-checks", PullRequestBarAction::RerunChecks),
+        Reviewers => (copy::PR_ACTION_ADD_REVIEWER, "add-reviewer", PullRequestBarAction::AddReviewer),
+        Labels => (copy::PR_ACTION_ADD_LABEL, "add-label", PullRequestBarAction::AddLabel),
+        Review => (copy::REVIEW_BUTTON, "review", PullRequestBarAction::OpenReview),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
+    bar_action: PullRequestBarAction = 2;
 }
 
 impl PullRequestControl {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Merge => copy::PR_ACTION_MERGE,
-            Self::Close => copy::PR_ACTION_CLOSE,
-            Self::Reopen => copy::PR_ACTION_REOPEN,
-            Self::MarkReady => copy::PR_ACTION_MARK_READY,
-            Self::ConvertToDraft => copy::PR_ACTION_CONVERT_TO_DRAFT,
-            Self::Checkout => copy::PR_ACTION_CHECKOUT,
-            Self::RerunChecks => copy::PR_ACTION_RERUN_CHECKS,
-            Self::Reviewers => copy::PR_ACTION_ADD_REVIEWER,
-            Self::Labels => copy::PR_ACTION_ADD_LABEL,
-            Self::Review => copy::REVIEW_BUTTON,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Merge => "merge",
-            Self::Close => "close",
-            Self::Reopen => "reopen",
-            Self::MarkReady => "mark-ready",
-            Self::ConvertToDraft => "convert-to-draft",
-            Self::Checkout => "checkout",
-            Self::RerunChecks => "rerun-checks",
-            Self::Reviewers => "add-reviewer",
-            Self::Labels => "add-label",
-            Self::Review => "review",
-        }
-    }
-
-    pub fn bar_action(self) -> PullRequestBarAction {
-        match self {
-            Self::Merge => PullRequestBarAction::Merge(ProviderMergeMethod::Merge),
-            Self::Close => PullRequestBarAction::Close,
-            Self::Reopen => PullRequestBarAction::Reopen,
-            Self::MarkReady => PullRequestBarAction::MarkReady,
-            Self::ConvertToDraft => PullRequestBarAction::ConvertToDraft,
-            Self::Checkout => PullRequestBarAction::Checkout,
-            Self::RerunChecks => PullRequestBarAction::RerunChecks,
-            Self::Reviewers => PullRequestBarAction::AddReviewer,
-            Self::Labels => PullRequestBarAction::AddLabel,
-            Self::Review => PullRequestBarAction::OpenReview,
-        }
-    }
-
     pub fn applies_to(self, row: &PullRequestRowView) -> bool {
         match self {
             Self::Merge | Self::Close | Self::Reviewers | Self::Labels => row.is_open(),

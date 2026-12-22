@@ -6,7 +6,6 @@ async fn notify_error_refreshes_closes_subscribers_and_allows_clean_shutdown() {
         RecordVersion,
         table::{ENGINE_RECORDS, write_commit_counter},
     };
-    use std::time::Duration;
 
     let engine = super::super::Engine::open_on_backend(
         redb::backends::InMemoryBackend::new(),
@@ -33,13 +32,12 @@ async fn notify_error_refreshes_closes_subscribers_and_allows_clean_shutdown() {
     signals.observer.set(observer.thread().clone()).unwrap();
     let watch =
         ForeignCommitWatch { signals: signals.clone(), watcher: None, observer: Some(observer) };
-    const WAIT: Duration = Duration::from_secs(5);
-    tokio::time::timeout(WAIT, receiver.changed()).await.unwrap().unwrap();
+    receiver.changed().await.unwrap();
     assert_eq!(*receiver.borrow_and_update(), initial);
     let recovered = initial.successor().unwrap();
     write_counter(recovered);
     signals.deliver(Err(notify::Error::generic("transient")), OsStr::new("engine.redb"));
-    tokio::time::timeout(WAIT, async { while receiver.changed().await.is_ok() {} }).await.unwrap();
+    while receiver.changed().await.is_ok() {}
     assert_eq!(*receiver.borrow(), recovered);
     assert!(!signals.pending.load(Ordering::Acquire));
     watch.stop().unwrap();

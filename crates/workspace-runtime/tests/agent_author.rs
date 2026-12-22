@@ -1,96 +1,36 @@
-use git_engine::{
-    AdvanceLocalPullRequestHeadOutcome, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
-    GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
-};
+use git_engine::AdvanceLocalPullRequestHeadOutcome;
+use git_engine::CreateLocalPullRequestOutcome;
+use git_engine::GitEnvironmentPolicy;
+use git_engine::LocalPullRequestId;
 use git_fixtures::commit_blobs;
-use git2::{Oid, Repository};
-use shared_errors::{Error, Result};
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
-};
-use std::cell::{Cell, RefCell};
+use git2::Oid;
+use git2::Repository;
+use shared_errors::Error;
+use shared_types::agent_runtime::AgentRun;
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::IsolationClass;
+use shared_types::agent_runtime::RunAttempt;
+use shared_types::agent_runtime::RunGroupId;
+use shared_types::agent_runtime::RunKind;
+use shared_types::agent_runtime::RunState;
+use shared_types::agent_runtime::WorktreeDisposition;
+use shared_types::agent_runtime::WorktreeId;
+
 use store::AgentRunRecord;
-use workspace_runtime::agent_author::{
-    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishOutcome,
-    AuthorPublishRefusal, MULTIPLAN_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX, author_artifact,
-    authored_pull_request, prepare_author_worktree, publish_author_artifact, publish_author_run,
-};
+use workspace_runtime::agent_author::AuthorArtifact;
+use workspace_runtime::agent_author::AuthorArtifactUnavailableReason;
+use workspace_runtime::agent_author::AuthorPublishOutcome;
+use workspace_runtime::agent_author::AuthorPublishRefusal;
+use workspace_runtime::agent_author::REVISION_AUTHOR_PREFIX;
+use workspace_runtime::agent_author::authored_pull_request;
+use workspace_runtime::agent_author::publish_author_artifact;
+use workspace_runtime::agent_author::publish_author_run;
 
 const REPOSITORY: &str = "/repository";
 const WORKTREE: &str = "/repository/agent";
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const REVISION: &str = "cccccccccccccccccccccccccccccccccccccccc";
-const NEXT_REVISION: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const ID: &str = "local-review";
-
-struct FakeGit {
-    pull_request: LocalPullRequest,
-    positioned: RefCell<Option<String>>,
-    head_reads: Cell<usize>,
-    head_unavailable: Cell<bool>,
-    head_base: RefCell<Option<String>>,
-}
-
-impl FakeGit {
-    fn new() -> Self {
-        Self {
-            pull_request: LocalPullRequest {
-                id: LocalPullRequestId::parse(ID).expect("valid id"),
-                title: "Review".to_owned(),
-                state: LocalPullRequestState::Open,
-                base_oid: BASE.to_owned(),
-                head_oid: HEAD.to_owned(),
-                revision: 1,
-                revision_oid: REVISION.to_owned(),
-                merge_oid: None,
-            },
-            positioned: RefCell::new(None),
-            head_reads: Cell::new(0),
-            head_unavailable: Cell::new(false),
-            head_base: RefCell::new(None),
-        }
-    }
-}
-
-impl AuthorGit for FakeGit {
-    fn open_author_pull_request(
-        &self,
-        _repo_path: &str,
-        _id: &LocalPullRequestId,
-    ) -> Result<LocalPullRequest> {
-        Ok(self.pull_request.clone())
-    }
-
-    fn head(
-        &self,
-        _repo_path: &str,
-        _identity: &AgentWorktreeIdentity,
-        base: &str,
-    ) -> Result<String> {
-        self.head_reads.set(self.head_reads.get() + 1);
-        if self.head_unavailable.get() {
-            return Err(Error::AgentRun {
-                reason: shared_errors::AgentRunError::WorktreeChanged {
-                    run_id: "missing".to_owned(),
-                },
-            });
-        }
-        *self.head_base.borrow_mut() = Some(base.to_owned());
-        Ok(NEXT_REVISION.to_owned())
-    }
-
-    fn position_author_worktree(
-        &self,
-        _repo_path: &str,
-        _identity: &AgentWorktreeIdentity,
-        base: &str,
-    ) -> Result<()> {
-        *self.positioned.borrow_mut() = Some(base.to_owned());
-        Ok(())
-    }
-}
 
 fn record(task_ref: String, state: RunState) -> AgentRunRecord {
     AgentRunRecord {
@@ -127,15 +67,6 @@ fn record(task_ref: String, state: RunState) -> AgentRunRecord {
     }
 }
 
-fn identity() -> AgentWorktreeIdentity {
-    AgentWorktreeIdentity {
-        repository_id: REPOSITORY.to_owned(),
-        worktree_id: WorktreeId::from_bytes([2; 16]),
-        canonical_path: WORKTREE.into(),
-        admin_identity: "agent-admin".to_owned(),
-    }
-}
-
 #[test]
 fn an_author_run_names_the_pull_request_it_wrote() {
     let new = record(format!("author:{BASE}:Title"), RunState::Completed);
@@ -147,91 +78,6 @@ fn an_author_run_names_the_pull_request_it_wrote() {
         Some(format!("local-{}", new.run.run_id))
     );
     assert_eq!(authored_pull_request(&revision).expect("revision task"), Some(ID.to_owned()));
-}
-
-#[test]
-fn multiplan_author_artifact_keeps_the_bound_identity_before_publication() {
-    let git = FakeGit::new();
-    let task_ref = format!("{MULTIPLAN_AUTHOR_PREFIX}{ID}:{BASE}:Review");
-    prepare_author_worktree(REPOSITORY, &identity(), &task_ref, &git).expect("position");
-    assert_eq!(git.positioned.borrow().as_deref(), Some(BASE));
-    let artifact = author_artifact(REPOSITORY, &record(task_ref, RunState::Completed), &git)
-        .expect("bound artifact");
-    assert!(matches!(artifact, AuthorArtifact::New { id, base_oid, head_oid, .. }
-        if id == ID && base_oid == BASE && head_oid == NEXT_REVISION));
-    assert!(
-        author_artifact(
-            REPOSITORY,
-            &record(
-                format!("{MULTIPLAN_AUTHOR_PREFIX}../outside:{BASE}:Review"),
-                RunState::Completed
-            ),
-            &git
-        )
-        .is_err()
-    );
-    assert_eq!(git.head_reads.get(), 1);
-}
-
-#[test]
-fn revision_run_starts_at_review_head_and_rejects_stale_feedback() {
-    let mut git = FakeGit::new();
-    let task_ref = format!("local-pr:{ID}:{REVISION}:{HEAD}");
-    prepare_author_worktree(REPOSITORY, &identity(), &task_ref, &git).expect("position succeeds");
-    assert_eq!(git.positioned.borrow().as_deref(), Some(HEAD));
-    let artifact =
-        author_artifact(REPOSITORY, &record(task_ref.clone(), RunState::Completed), &git)
-            .expect("revision yields artifact");
-    assert!(matches!(artifact, AuthorArtifact::Revision { id, expected_revision_oid, head_oid }
-        if id == ID && expected_revision_oid == REVISION && head_oid == NEXT_REVISION));
-    git.pull_request.revision_oid = NEXT_REVISION.to_owned();
-    git.pull_request.head_oid = NEXT_REVISION.to_owned();
-    assert!(author_artifact(REPOSITORY, &record(task_ref, RunState::Completed), &git).is_ok());
-    assert_eq!(git.head_base.borrow().as_deref(), Some(HEAD));
-    let stale = format!("local-pr:{ID}:{BASE}:{HEAD}");
-    assert!(matches!(
-        prepare_author_worktree(REPOSITORY, &identity(), &stale, &git),
-        Err(Error::AgentRun { .. })
-    ));
-    assert!(author_artifact(REPOSITORY, &record(stale, RunState::Completed), &git).is_ok());
-}
-
-#[test]
-fn unfinished_or_malformed_author_run_never_exposes_an_artifact() {
-    let git = FakeGit::new();
-    assert!(
-        author_artifact(
-            REPOSITORY,
-            &record(format!("author:{BASE}:Review"), RunState::Running),
-            &git
-        )
-        .is_err()
-    );
-    assert!(
-        author_artifact(
-            REPOSITORY,
-            &record("author:../../outside".to_owned(), RunState::Completed),
-            &git
-        )
-        .is_err()
-    );
-    assert_eq!(git.head_reads.get(), 0);
-    let mut run = record(format!("author:{BASE}:Review"), RunState::Completed);
-    run.run.worktree_path = None;
-    let artifact = author_artifact(REPOSITORY, &run, &git).expect("typed outcome");
-    assert_eq!(
-        artifact,
-        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeMissing }
-    );
-    assert_eq!(git.head_reads.get(), 0);
-    git.head_unavailable.set(true);
-    let run = record(format!("author:{BASE}:Review"), RunState::Completed);
-    let artifact = author_artifact(REPOSITORY, &run, &git).expect("typed outcome");
-    assert_eq!(
-        artifact,
-        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeChanged }
-    );
-    assert_eq!(git.head_reads.get(), 1);
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {

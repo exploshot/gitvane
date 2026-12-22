@@ -1,16 +1,10 @@
-use crate::common::{self, assert_failure, json_in};
+use crate::common;
+use crate::common::assert_failure;
+use crate::common::json_in;
 use shared_errors::Error;
 use std::fs;
 use std::io;
-#[cfg(debug_assertions)]
-use std::os::unix::net::UnixListener;
 use std::path::Path;
-#[cfg(debug_assertions)]
-use std::process::{Command, Output, Stdio};
-#[cfg(debug_assertions)]
-use std::thread;
-#[cfg(debug_assertions)]
-use std::time::{Duration, Instant};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, handoff_verified_workdir_file, open_workdir_file, reveal_workdir_file,
 };
@@ -18,65 +12,6 @@ use workspace_runtime::workdir_files::{
 const ACTIONS: [&str; 2] = ["open", "reveal"];
 const OUTSIDE_FILE: &str = "outside.txt";
 const EXECUTABLE_FILE: &str = "script.command";
-#[cfg(debug_assertions)]
-const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
-#[cfg(debug_assertions)]
-const TEST_FILE_HANDOFF_GATE: &str = "GITVANE_TEST_FILE_HANDOFF_GATE";
-#[cfg(debug_assertions)]
-const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
-#[cfg(debug_assertions)]
-const TEST_FAILURE_ENABLED: &str = "1";
-#[cfg(debug_assertions)]
-const GATE_SOCKET: &str = "file-action.sock";
-#[cfg(debug_assertions)]
-const GATE_WAIT: Duration = Duration::from_secs(10);
-#[cfg(debug_assertions)]
-const GATE_POLL: Duration = Duration::from_millis(10);
-#[cfg(debug_assertions)]
-const GATE_RELEASE: [u8; 1] = [1];
-
-#[cfg(debug_assertions)]
-fn json_at_file_action_gate(
-    repository: &Path,
-    action: &str,
-    gate: &str,
-    change: impl FnOnce(),
-) -> (i32, serde_json::Value) {
-    use std::io::Write;
-
-    let socket = repository.parent().unwrap().join(GATE_SOCKET);
-    let listener = UnixListener::bind(&socket).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json")
-        .args(["git", "file", action, common::TRACKED])
-        .env(gate, &socket)
-        .env(TEST_FILE_OPENER_FAILURE, TEST_FAILURE_ENABLED)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + GATE_WAIT;
-    let mut stream = loop {
-        match listener.accept() {
-            Ok((stream, _)) => break stream,
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-            {
-                thread::sleep(GATE_POLL);
-            }
-            Err(error) => panic!("gv did not reach the file action gate: {error}"),
-        }
-    };
-    change();
-    stream.write_all(&GATE_RELEASE).unwrap();
-    let Output { status, stdout, stderr } = child.wait_with_output().unwrap();
-    assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(&stderr));
-    (status.code().unwrap(), serde_json::from_slice(&stdout).unwrap())
-}
-
 #[test]
 fn file_open_and_reveal_handoff_only_the_verified_canonical_file() {
     let fixture = common::repository();
@@ -176,44 +111,32 @@ fn file_open_and_reveal_refuse_a_changed_path_before_handoff() {
     assert_eq!(checked, ACTIONS.len());
 }
 
-#[cfg(debug_assertions)]
-#[test]
-fn file_open_and_reveal_cli_refuse_a_replaced_repository_grant_as_json() {
-    let mut checked = 0;
-    for action in ACTIONS {
-        let fixture = common::repository();
-        let replacement = common::repository();
-        let moved = fixture.temp.path().join("moved-repository");
-        let (exit, reply) =
-            json_at_file_action_gate(&fixture.path, action, TEST_FILE_ACTION_GATE, || {
-                fs::rename(&fixture.path, &moved).unwrap();
-                fs::rename(&replacement.path, &fixture.path).unwrap();
-            });
-        assert_eq!(exit, 4, "{reply}");
-        assert_failure(&reply, "repository_not_in_session", "refused");
-        checked += 1;
-    }
-    assert_eq!(checked, ACTIONS.len());
-}
+#[tokio::test]
+async fn file_open_and_reveal_cli_refuse_a_replaced_repository_grant_as_json() {
+    use gitvane_cli::commands::git::{FileCommand, GitCommand};
 
-#[cfg(debug_assertions)]
-#[test]
-fn file_open_and_reveal_cli_refuse_a_repository_swap_after_bound_resolution() {
     let mut checked = 0;
     for action in ACTIONS {
         let fixture = common::repository();
         let replacement = common::repository();
-        let replacement_file = replacement.path.join(common::TRACKED);
-        fs::remove_file(&replacement_file).unwrap();
-        fs::hard_link(fixture.path.join(common::TRACKED), &replacement_file).unwrap();
+        let global =
+            gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
+        let target = gitvane_cli::Target::open(&global).await.unwrap();
         let moved = fixture.temp.path().join("moved-repository");
-        let (exit, reply) =
-            json_at_file_action_gate(&fixture.path, action, TEST_FILE_HANDOFF_GATE, || {
-                fs::rename(&fixture.path, &moved).unwrap();
-                fs::rename(&replacement.path, &fixture.path).unwrap();
-            });
-        assert_eq!(exit, 3, "{reply}");
-        assert_failure(&reply, "repository_path_unavailable", "not_found");
+        fs::rename(&fixture.path, &moved).unwrap();
+        fs::rename(&replacement.path, &fixture.path).unwrap();
+        let command = match action {
+            "open" => FileCommand::Open { path: common::TRACKED.to_owned() },
+            "reveal" => FileCommand::Reveal { path: common::TRACKED.to_owned() },
+            other => panic!("unexpected action: {other}"),
+        };
+        let failure = gitvane_cli::commands::git::run(GitCommand::File { command }, &target, false)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.exit_code(), 4);
+        let reply = gitvane_cli::Reply::failure(&failure);
+        let reply = serde_json::from_str(&reply.to_json().unwrap()).unwrap();
+        assert_failure(&reply, "repository_not_in_session", "refused");
         checked += 1;
     }
     assert_eq!(checked, ACTIONS.len());

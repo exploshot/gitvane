@@ -73,16 +73,6 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub fn new(account: ProviderAccount, adapter: Adapter, verified: bool) -> Self {
-        Self {
-            account,
-            adapter,
-            verified: tokio::sync::Mutex::new(verified),
-            validators_seeded: tokio::sync::OnceCell::new(),
-            session: None,
-        }
-    }
-
     pub fn can_review(&self) -> bool {
         review_permitted(
             self.adapter.scope().instance().kind(),
@@ -1048,17 +1038,6 @@ impl ProviderService {
             .get(connection_id)
             .cloned()
             .ok_or_else(|| connection_unavailable_error(&state, connection_id))
-    }
-
-    pub async fn install_test_connection(
-        &self,
-        connection: Arc<Connection>,
-        provider_account_id: store::RecordId,
-    ) {
-        let connection_id = connection.account.connection_id.clone();
-        let mut state = self.state.lock().await;
-        state.connections.insert(connection_id.clone(), connection);
-        state.account_ids.insert(connection_id, provider_account_id.as_str().to_owned());
     }
 
     // see NGG-329

@@ -150,11 +150,6 @@ impl StagedAdvisoryBundle {
         }
         super::AdvisoryPackages::verified(&mut self.file, self.ecosystem)
     }
-
-    pub fn into_reader(mut self) -> Result<File> {
-        self.file.rewind().map_err(|error| invalid(BUNDLE_ID, error))?;
-        Ok(self.file)
-    }
 }
 
 #[derive(Debug)]

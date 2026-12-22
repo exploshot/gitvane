@@ -304,12 +304,10 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
             .map_err(WorkerError::Operation)?;
         #[cfg(target_os = "linux")]
         {
-            crate::microvm::linux::LinuxHost::check_kvm(&crate::microvm::linux::RealLinuxHost)
+            crate::microvm::linux::RealLinuxHost.check_kvm().map_err(WorkerError::Operation)?;
+            crate::microvm::linux::RealLinuxHost
+                .check_user_namespace()
                 .map_err(WorkerError::Operation)?;
-            crate::microvm::linux::LinuxHost::check_user_namespace(
-                &crate::microvm::linux::RealLinuxHost,
-            )
-            .map_err(WorkerError::Operation)?;
         }
         Ok(())
     }
@@ -427,11 +425,8 @@ pub(super) fn launch_worker_vm(
             .sidecar_directory
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
-        let sidecars = crate::microvm::linux::LinuxSidecars::resolve_with_owner_policy(
-            directory,
-            config.architecture,
-            config.artifacts.sidecar_owner_policy,
-        )?;
+        let sidecars =
+            crate::microvm::linux::LinuxSidecars::resolve(directory, config.architecture)?;
         crate::microvm::backend::start_linux(&plan, &sidecars, &config.artifacts.runtime_directory)?
     };
     #[cfg(target_os = "macos")]
@@ -493,15 +488,6 @@ pub fn connect_worker_stream(
     id: &MicroVmSessionId,
 ) -> Result<Box<dyn VmStream>> {
     connect_guest_stream(backend, id, TASK_CONNECT_WAIT)
-}
-
-#[cfg(feature = "test-support")]
-pub fn connect_worker_stream_with_wait_for_test(
-    backend: &BackendHandle,
-    id: &MicroVmSessionId,
-    wait: Duration,
-) -> Result<Box<dyn VmStream>> {
-    connect_guest_stream(backend, id, wait)
 }
 
 pub fn connect_session_stream(
@@ -616,18 +602,4 @@ pub(super) fn stop_worker_state(
     let mut report = empty_worker_report(id.clone(), lock(state, id)?.scratch_usage);
     report.residue = residue;
     report_result(report)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn stop_failed_worker_launch_for_test(scratch: ScratchLayer) -> Result<TeardownReport> {
-    let id = scratch.session_id().clone();
-    let state = Arc::new(Mutex::new(WorkerVmState {
-        backend: None,
-        scratch: Some(scratch),
-        scratch_usage: ScratchUsage::NotMeasured,
-        attempted_launch: true,
-        cleaned: false,
-        guest_residue: false,
-    }));
-    stop_worker_state(&state, &id, DEFAULT_STOP_GRACE)
 }

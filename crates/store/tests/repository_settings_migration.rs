@@ -1,9 +1,8 @@
+use crate::engine_format;
 use redb::{Database, TableDefinition};
 use shared_errors::Error;
 use shared_types::RepositorySettings;
-use store::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, MigrationBackup, REPOSITORY_SETTINGS, RecordKey,
-};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey};
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const LEGACY_ENGINE_FORMAT: u32 = 1;
@@ -18,16 +17,7 @@ fn engine_file(directory: &tempfile::TempDir) -> std::path::PathBuf {
 }
 
 fn create_legacy_file(path: &std::path::Path) {
-    Engine::open_at(
-        path,
-        DEFAULT_COMMIT_LIMITS,
-        LEGACY_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Retain,
-    )
-    .expect("create legacy engine")
-    .close()
-    .expect("close");
+    engine_format::set_format(path, LEGACY_ENGINE_FORMAT);
 }
 
 fn insert_legacy_record(path: &std::path::Path, repository: &str, payload: &[u8]) {
@@ -99,17 +89,26 @@ fn a_format_one_export_imports_through_the_format_migration() {
     let source = engine_file(&directory);
     create_legacy_file(&source);
     insert_legacy_record(&source, REPOSITORY_ONE, &[0x01, 0x00]);
-    let legacy = Engine::open_at(
-        &source,
-        DEFAULT_COMMIT_LIMITS,
-        LEGACY_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Retain,
-    )
-    .expect("open legacy");
     let dump = directory.path().join("legacy.export");
-    legacy.export(&dump).expect("export");
-    legacy.close().expect("close");
+    {
+        use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
+        use store::engine::{EXPORT_FORMAT, EXPORT_MAGIC};
+        let database = Database::open(&source).expect("raw legacy");
+        let read = database.begin_read().expect("raw read");
+        let table = read.open_table(RAW_RECORDS).expect("raw table");
+        let mut bytes = EXPORT_MAGIC.to_vec();
+        bytes.extend(EXPORT_FORMAT.to_be_bytes());
+        bytes.extend(LEGACY_ENGINE_FORMAT.to_be_bytes());
+        bytes.extend(table.len().expect("record count").to_be_bytes());
+        for entry in table.iter().expect("raw records") {
+            let (key, value) = entry.expect("raw record");
+            for chunk in [key.value(), value.value()] {
+                bytes.extend(u32::try_from(chunk.len()).expect("chunk length").to_be_bytes());
+                bytes.extend(chunk);
+            }
+        }
+        std::fs::write(&dump, bytes).expect("legacy export");
+    }
     let imported_path = directory.path().join("imported.redb");
 
     Engine::import(&dump, &imported_path).expect("import");

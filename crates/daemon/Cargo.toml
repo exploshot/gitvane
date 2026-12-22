@@ -18,7 +18,6 @@ path = "src/bin/verify_daemon_bundle.rs"
 test = false
 
 [features]
-test-support = ["workspace-runtime/test-support"]
 musl-cross = ["dep:openssl"]
 
 [dependencies]
@@ -44,15 +43,12 @@ store = { workspace = true }
 openssl = { workspace = true, optional = true, features = ["vendored"] }
 
 [dev-dependencies]
-gitvane-daemon = { path = ".", features = ["test-support"] }
 clap = { workspace = true }
 git2 = { workspace = true }
 gitvane-cli = { workspace = true }
 libc = { workspace = true }
 providers = { workspace = true }
 redb = { workspace = true }
-store = { workspace = true, features = ["test-fixtures"] }
 team-docs = { workspace = true }
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
-workspace-runtime = { workspace = true, features = ["test-support"] }

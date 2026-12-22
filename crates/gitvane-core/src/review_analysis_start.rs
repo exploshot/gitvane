@@ -2,6 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::provider_service::{Connection, ProviderService};
+use crate::review_analysis::{
+    admitted_linked_review_repository, ensure_stored_review_link_available,
+    managed_review_identity, resolve_review_record,
+};
 use providers::contract::{
     dto::FileChangeKind,
     identity,
@@ -29,14 +34,6 @@ use workspace_runtime::review_inventory::{
     ReviewCommitFetchOutcome, ReviewInventoryFence, ReviewInventorySelection,
     ReviewInventorySnapshot, fetch_review_commits, select_review_inventory,
 };
-use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
-
-use crate::provider_service::{Connection, ProviderService};
-use crate::review_analysis::{
-    admitted_linked_review_repository, ensure_stored_review_link_available,
-    managed_review_identity, resolve_review_record,
-};
-use crate::review_hotspots::ReviewHotspotWindow;
 
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_ANALYSIS_TASK_ENDED: &str = "review analysis task ended";
@@ -100,13 +97,6 @@ fn rejected(reason: ReviewCaptureRejection) -> Error {
 
 fn interrupted() -> Error {
     Error::ReviewRepository { reason: ReviewRepositoryRejection::Interrupted }
-}
-
-fn checkpoint(cancellation: Option<&ReviewPrecomputeCancellation>) -> Result<(), Error> {
-    if let Some(cancellation) = cancellation {
-        cancellation.checkpoint()?;
-    }
-    Ok(())
 }
 
 fn progress(sink: &ReviewProgressSink, phase: ReviewRepositoryPhase) -> Result<(), Error> {
@@ -239,7 +229,6 @@ async fn capture(
     store: &store::SqlStore,
     provider: &ProviderService,
     connection: &Connection,
-    cancellation: Option<&ReviewPrecomputeCancellation>,
     local_inventory: bool,
 ) -> Result<(AnalysisTarget, CapturedReview), Error> {
     let repository = identity::RepositoryIdentity::new(
@@ -249,17 +238,10 @@ async fn capture(
     );
     let mut retries = 0usize;
     loop {
-        checkpoint(cancellation)?;
-        let request = connection.adapter.capture_review_inventory_with_local(
-            &repository,
-            review.number,
-            local_inventory,
-        );
-        let outcome = match cancellation {
-            Some(cancellation) => cancellation.race(request).await??,
-            None => request.await?,
-        };
-        checkpoint(cancellation)?;
+        let outcome = connection
+            .adapter
+            .capture_review_inventory_with_local(&repository, review.number, local_inventory)
+            .await?;
         let captured = accepted_capture(outcome)?;
         captured_identity(&target, connection, &captured)?;
         let (head, base) = captured_oids(&captured)?;
@@ -483,7 +465,6 @@ struct ReviewPublication<'a> {
     provider: &'a ProviderService,
     sink: &'a ReviewProgressSink,
     pages: Option<&'a ReviewPageSink>,
-    cancellation: Option<&'a ReviewPrecomputeCancellation>,
 }
 
 async fn publish(
@@ -501,7 +482,6 @@ async fn publish(
         provider,
         sink,
         pages,
-        cancellation,
     } = publication;
     let expected_link = match &repository {
         PreparedRepository::Linked(linked) => Some(linked.link.clone()),
@@ -522,11 +502,8 @@ async fn publish(
     let handle = tokio::runtime::Handle::current();
     let sink_worker = Arc::clone(sink);
     let page_worker = pages.cloned();
-    let worker_cancellation = cancellation.cloned();
-    checkpoint(cancellation)?;
     let (scope, generation, reconciliation_digest) = tokio::task::spawn_blocking(move || {
         let analyze = |path: &std::path::Path| {
-            checkpoint(worker_cancellation.as_ref())?;
             let workdir =
                 path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
             let reconciled = reconcile_review_capture(workdir, capture)?;
@@ -540,7 +517,6 @@ async fn publish(
                               files_total: usize,
                               stacks_done: Option<usize>,
                               stacks_total: Option<usize>| {
-                checkpoint(worker_cancellation.as_ref())?;
                 let files_done = u32::try_from(files_done)
                     .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
                 let files_total = u32::try_from(files_total)
@@ -573,7 +549,6 @@ async fn publish(
             let begin_store = Arc::clone(&store_worker);
             let begin_handle = handle.clone();
             let mut begin = |partition: &ReviewAnalysis| {
-                checkpoint(worker_cancellation.as_ref())?;
                 let manifest =
                     begin_handle.block_on(begin_store.begin_review_analysis_publication(
                         baseline.clone(),
@@ -602,7 +577,6 @@ async fn publish(
             let publish_handle = handle.clone();
             let publish_sink = Arc::clone(&sink_worker);
             let mut publish = |pages: Vec<shared_types::ReviewAnalysisPage>| {
-                checkpoint(worker_cancellation.as_ref())?;
                 let file_count = u32::try_from(inventory.files.len())
                     .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
                 let tapped = page_worker.as_ref().map(|_| pages.clone());
@@ -637,10 +611,7 @@ async fn publish(
                 workdir,
                 &inventory,
                 ReviewOrderRuleInput { table: &table, source: &table_source },
-                ReviewHotspotWindow {
-                    analyzed_at: saved_at,
-                    checkpoint: &|| checkpoint(worker_cancellation.as_ref()),
-                },
+                saved_at,
                 local_evidence,
                 ReviewAnalysisCallbacks {
                     progress: &mut report,
@@ -654,7 +625,6 @@ async fn publish(
                     "review analysis post-stack assembly"
                 );
             }
-            checkpoint(worker_cancellation.as_ref())?;
             let generation =
                 generation.ok_or_else(|| invalid(REVIEW_PUBLICATION_GENERATION_MISSING))?;
             Ok((analysis.scope, generation, comparison.reconciliation_digest))
@@ -684,7 +654,6 @@ async fn publish(
     })
     .await
     .map_err(|_| Error::Ipc { detail: REVIEW_ANALYSIS_TASK_ENDED.to_owned() })??;
-    checkpoint(cancellation)?;
     let validation_started_at = Instant::now();
     let current = resolve_target(review, store, provider).await?;
     same_target(target, &current)?;
@@ -713,7 +682,6 @@ async fn publish(
         elapsed_ms = %completion_started_at.elapsed().as_millis(),
         "review analysis publication completion"
     );
-    checkpoint(cancellation)?;
     Ok(scope)
 }
 
@@ -745,7 +713,6 @@ async fn prepare_repository(
     target: &AnalysisTarget,
     scope: &ReviewAnalysisScope,
     connection: &Connection,
-    cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<
     (
         git_engine::ManagedReviewRoot,
@@ -794,19 +761,11 @@ async fn prepare_repository(
     let credentials = connection.adapter.review_repository_credentials(&identity, login).await?;
     let prepare_root = root.clone();
     let prepare_request = request.clone();
-    let prepare_cancellation = cancellation.cloned();
     let protected = crate::snapshot_quota::pinned_review_keys(store).await?;
     let lease = tokio::task::spawn_blocking(move || {
-        let control = match prepare_cancellation {
-            Some(cancellation) => {
-                git_engine::ManagedReviewControl::with_checkpoint(Arc::new(move || {
-                    cancellation.checkpoint()
-                }))
-            }
-            None => git_engine::ManagedReviewControl::new(),
-        }
-        .with_protected(protected)
-        .with_sandbox_quota(quota_bytes);
+        let control = git_engine::ManagedReviewControl::new()
+            .with_protected(protected)
+            .with_sandbox_quota(quota_bytes);
         git_engine::ensure_managed_review_repository(
             &prepare_root,
             &prepare_request,
@@ -946,10 +905,8 @@ pub async fn start_review_analysis(
     provider: &ProviderService,
     repository_scope: Arc<RepositoryScope>,
     observers: ReviewObservers,
-    cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisManifest, Error> {
     let ReviewObservers { progress: sink, pages } = observers;
-    checkpoint(cancellation)?;
     progress(&sink, ReviewRepositoryPhase::Resolving)?;
     let connection = provider.review_capture_connection(&review.connection_id).await?;
     let initial_target = resolve_target(&review, store, provider).await?;
@@ -973,12 +930,7 @@ pub async fn start_review_analysis(
                 identity::RemoteRepositoryId::new(&initial_target.repository.remote_repository_id)?,
                 identity::RepositoryLocator::parse(&initial_target.repository.full_path)?,
             );
-            let request = connection.adapter.request(&repository, review.number);
-            let current = match cancellation {
-                Some(cancellation) => cancellation.race(request).await??,
-                None => request.await?,
-            };
-            checkpoint(cancellation)?;
+            let current = connection.adapter.request(&repository, review.number).await?;
             if current.id != initial_target.pull_request.remote_pull_request_id {
                 return Err(rejected(ReviewCaptureRejection::ChangeRequestMismatch));
             }
@@ -991,7 +943,6 @@ pub async fn start_review_analysis(
                 current,
             )
             .await;
-            checkpoint(cancellation)?;
             repository_scope.validate_repository_admission(admission)?;
             match outcome {
                 Ok(ReviewCommitFetchOutcome::NoMatchingRemote) => false,
@@ -1010,16 +961,8 @@ pub async fn start_review_analysis(
             false
         }
     };
-    let (mut target, mut captured) = capture(
-        &review,
-        initial_target,
-        store,
-        provider,
-        &connection,
-        cancellation,
-        local_inventory,
-    )
-    .await?;
+    let (mut target, mut captured) =
+        capture(&review, initial_target, store, provider, &connection, local_inventory).await?;
     if linked.is_none()
         && !matches!(
             captured.inventory_completeness,
@@ -1058,8 +1001,7 @@ pub async fn start_review_analysis(
                 reason: ReviewCaptureRejection::LocalComparisonUnavailable,
             }) if fast_capture => {
                 (target, captured) =
-                    capture(&review, target, store, provider, &connection, cancellation, false)
-                        .await?;
+                    capture(&review, target, store, provider, &connection, false).await?;
                 fast_capture = false;
             }
             Err(error) => return Err(error),
@@ -1093,8 +1035,7 @@ pub async fn start_review_analysis(
         }
         (ReviewInventorySelection::Provider, _) => {
             let (root, request, lease, sandbox_bytes) =
-                prepare_repository(app_data_dir, store, &target, &scope, &connection, cancellation)
-                    .await?;
+                prepare_repository(app_data_dir, store, &target, &scope, &connection).await?;
             PreparedRepository::Managed(Box::new(PreparedManagedRepository {
                 root,
                 request,
@@ -1106,7 +1047,6 @@ pub async fn start_review_analysis(
             return Err(rejected(ReviewCaptureRejection::LocalRepositoryRequired));
         }
     };
-    checkpoint(cancellation)?;
     revalidate_link(&repository, &target, store).await?;
     let current = resolve_target(&review, store, provider).await?;
     same_target(&target, &current)?;
@@ -1134,7 +1074,6 @@ pub async fn start_review_analysis(
         && current_scope.head_oid == captured.before.head_oid
         && current_scope.base_oid == captured.comparison_candidate.oid
     {
-        checkpoint(cancellation)?;
         match repository {
             PreparedRepository::Managed(managed) => {
                 let PreparedManagedRepository { root, request, lease, sandbox_bytes } = *managed;
@@ -1164,7 +1103,6 @@ pub async fn start_review_analysis(
             provider,
             sink: &sink,
             pages: pages.as_ref(),
-            cancellation,
         },
         repository,
     )
@@ -1172,7 +1110,6 @@ pub async fn start_review_analysis(
     if let Some((root, request, sandbox_bytes)) = mark_managed {
         mark_analyzed(root, request, sandbox_bytes).await?;
     }
-    checkpoint(cancellation)?;
     let manifest =
         store.get_review_analysis_manifest(scope).await?.ok_or_else(|| Error::RecordNotFound {
             table: REVIEW_ANALYSIS_RECORD_TABLE,

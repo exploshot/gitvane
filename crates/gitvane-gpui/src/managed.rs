@@ -60,12 +60,6 @@ pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
 
-pub type AgentStatusLoader =
-    Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<AgentSettingsStatus> + Send + Sync>;
-
-pub type SnapshotUsageLoader =
-    Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<PullRequestSnapshotUsage> + Send + Sync>;
-
 fn core_agent_status(
     store: Arc<SqlStore>,
     data_dir: PathBuf,
@@ -196,8 +190,6 @@ pub struct ManagedBackend {
     engine: Option<RepositoryRuntime>,
     companion: Option<CompanionRuntime>,
     cache: Option<Arc<StoreHandle>>,
-    agent_status_loader: AgentStatusLoader,
-    snapshot_usage_loader: SnapshotUsageLoader,
     sign_in: Option<Arc<SignInRegistry>>,
     gitvane_account: std::result::Result<SpaceBackend, String>,
     logins: Arc<LoginBook>,
@@ -270,8 +262,6 @@ impl ManagedBackend {
             sign_in: None,
             gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
             logins: Arc::default(),
-            agent_status_loader: Arc::new(core_agent_status),
-            snapshot_usage_loader: Arc::new(core_snapshot_usage),
         }
     }
 
@@ -323,28 +313,12 @@ impl ManagedBackend {
         self
     }
 
-    pub fn with_agent_status_loader(mut self, loader: AgentStatusLoader) -> Self {
-        self.agent_status_loader = loader;
-        self
-    }
-
-    pub fn with_snapshot_usage_loader(mut self, loader: SnapshotUsageLoader) -> Self {
-        self.snapshot_usage_loader = loader;
-        self
-    }
-
     pub fn agent_status(&self) -> RuntimeFuture<AgentSettingsStatus> {
-        run_on(
-            &self.handle,
-            (self.agent_status_loader)(Arc::clone(&self.store), self.data_dir.clone()),
-        )
+        run_on(&self.handle, core_agent_status(Arc::clone(&self.store), self.data_dir.clone()))
     }
 
     pub fn snapshot_usage(&self) -> RuntimeFuture<PullRequestSnapshotUsage> {
-        run_on(
-            &self.handle,
-            (self.snapshot_usage_loader)(Arc::clone(&self.store), self.data_dir.clone()),
-        )
+        run_on(&self.handle, core_snapshot_usage(Arc::clone(&self.store), self.data_dir.clone()))
     }
 
     pub fn with_sign_in(mut self) -> Result<Self> {

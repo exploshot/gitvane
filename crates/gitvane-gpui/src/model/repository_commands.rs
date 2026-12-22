@@ -25,47 +25,21 @@ const SHA256_HEX_LENGTH: usize = 64;
 const SIDEBAR_FETCH_PRUNE: bool = true;
 const SIDEBAR_FETCH_TAGS: bool = true;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandKind {
-    Fetch,
-    Pull,
-    Push,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CommandKind {
+        Fetch => ("fetch", shortcuts::FETCH_REPOSITORY_ID, copy::COMMAND_FETCH, copy::JOB_FETCHING),
+        Pull => ("pull", shortcuts::PULL_REPOSITORY_ID, copy::COMMAND_PULL, copy::JOB_PULLING),
+        Push => ("push", shortcuts::PUSH_REPOSITORY_ID, copy::COMMAND_PUSH, copy::JOB_PUSHING),
+    }
+    slug: &'static str = 0;
+    shortcut_id: &'static str = 1;
+    label: &'static str = 2;
+    job: &'static str = 3;
 }
 
 impl CommandKind {
     pub const ALL: [Self; 3] = [Self::Fetch, Self::Pull, Self::Push];
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Fetch => "fetch",
-            Self::Pull => "pull",
-            Self::Push => "push",
-        }
-    }
-
-    pub fn shortcut_id(self) -> &'static str {
-        match self {
-            Self::Fetch => shortcuts::FETCH_REPOSITORY_ID,
-            Self::Pull => shortcuts::PULL_REPOSITORY_ID,
-            Self::Push => shortcuts::PUSH_REPOSITORY_ID,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Fetch => copy::COMMAND_FETCH,
-            Self::Pull => copy::COMMAND_PULL,
-            Self::Push => copy::COMMAND_PUSH,
-        }
-    }
-
-    pub fn job(self) -> &'static str {
-        match self {
-            Self::Fetch => copy::JOB_FETCHING,
-            Self::Pull => copy::JOB_PULLING,
-            Self::Push => copy::JOB_PUSHING,
-        }
-    }
 
     pub fn failure(self, error: &Error) -> &'static str {
         match (self, error) {
@@ -77,42 +51,29 @@ impl CommandKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolbarAction {
-    Refresh,
-    Commit,
-    Branch,
-    Settings,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ToolbarAction {
+        Refresh => (
+            element_ids::SLUG_REFRESH,
+            copy::REPOSITORY_REFRESH,
+            Some(shortcuts::REFRESH_REPOSITORY_ID),
+        ),
+        Commit => (
+            element_ids::SLUG_COMMIT,
+            copy::TOOLBAR_COMMIT,
+            Some(shortcuts::COMMIT_STAGED_ID),
+        ),
+        Branch => (element_ids::SLUG_BRANCHES, copy::MANAGE_BRANCHES, None),
+        Settings => (element_ids::SLUG_SETTINGS, copy::REPOSITORY_SETTINGS, None),
+    }
+    slug: &'static str = 0;
+    label: &'static str = 1;
+    shortcut_id: Option<&'static str> = 2;
 }
 
 impl ToolbarAction {
     pub const ALL: [Self; 4] = [Self::Refresh, Self::Commit, Self::Branch, Self::Settings];
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Refresh => element_ids::SLUG_REFRESH,
-            Self::Commit => element_ids::SLUG_COMMIT,
-            Self::Branch => element_ids::SLUG_BRANCHES,
-            Self::Settings => element_ids::SLUG_SETTINGS,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Refresh => copy::REPOSITORY_REFRESH,
-            Self::Commit => copy::TOOLBAR_COMMIT,
-            Self::Branch => copy::MANAGE_BRANCHES,
-            Self::Settings => copy::REPOSITORY_SETTINGS,
-        }
-    }
-
-    pub fn shortcut_id(self) -> Option<&'static str> {
-        match self {
-            Self::Refresh => Some(shortcuts::REFRESH_REPOSITORY_ID),
-            Self::Commit => Some(shortcuts::COMMIT_STAGED_ID),
-            Self::Branch | Self::Settings => None,
-        }
-    }
 
     pub fn enabled(self, readiness: ToolbarReadiness) -> bool {
         match self {
@@ -130,10 +91,14 @@ impl ToolbarAction {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolbarMenu {
-    Branch,
-    Network,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ToolbarMenu {
+        Branch => (element_ids::SLUG_BRANCH_MENU, copy::BRANCH_MENU),
+        Network => (element_ids::SLUG_NETWORK_MENU, copy::NETWORK_MENU),
+    }
+    slug: &'static str = 0;
+    label: &'static str = 1;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,20 +159,6 @@ impl MenuItem {
 }
 
 impl ToolbarMenu {
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Branch => element_ids::SLUG_BRANCH_MENU,
-            Self::Network => element_ids::SLUG_NETWORK_MENU,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Branch => copy::BRANCH_MENU,
-            Self::Network => copy::NETWORK_MENU,
-        }
-    }
-
     pub fn items(self) -> Vec<MenuItem> {
         match self {
             Self::Branch => vec![
@@ -295,24 +246,18 @@ pub enum CommandAction {
     Retry,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandRefusal {
-    Busy,
-    OptionsUnavailable,
-    NoBranch(CommandKind),
-    NoRemote,
-}
-
-impl CommandRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::Busy => copy::COMMAND_BUSY,
-            Self::OptionsUnavailable => copy::COMMAND_OPTIONS_UNAVAILABLE,
-            Self::NoBranch(CommandKind::Pull) => copy::COMMAND_NO_BRANCH_PULL,
-            Self::NoBranch(_) => copy::COMMAND_NO_BRANCH_PUSH,
-            Self::NoRemote => copy::COMMAND_NO_REMOTE,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CommandRefusal {
+        Busy => (copy::COMMAND_BUSY,),
+        OptionsUnavailable => (copy::COMMAND_OPTIONS_UNAVAILABLE,),
+        NoBranch(kind: CommandKind) => (match kind {
+            CommandKind::Pull => copy::COMMAND_NO_BRANCH_PULL,
+            _ => copy::COMMAND_NO_BRANCH_PUSH,
+        },),
+        NoRemote => (copy::COMMAND_NO_REMOTE,),
     }
+    line: &'static str = 0;
 }
 
 pub fn default_remote_name<'a>(

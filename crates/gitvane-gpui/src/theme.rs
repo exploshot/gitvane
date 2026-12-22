@@ -242,6 +242,10 @@ const DARK: Palette = Palette {
     rem_size_px: BASE_REM_PX,
 };
 
+pub fn palette_of(dark: bool) -> Palette {
+    if dark { DARK } else { LIGHT }
+}
+
 const LIGHT: Palette = Palette {
     is_dark: false,
     background: 0xf5f6f8,
@@ -405,10 +409,6 @@ thread_local! {
 
 pub fn palette() -> Palette {
     CURRENT.with(Cell::get)
-}
-
-pub fn palette_of(dark: bool) -> Palette {
-    if dark { DARK } else { LIGHT }
 }
 
 #[derive(Clone, Copy)]

@@ -840,21 +840,13 @@ pub struct ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new(config: TransportConfig) -> Result<Self> {
-        Self::build(config, true)
-    }
-
-    pub fn oauth_loopback_fixture() -> Result<Self> {
-        Self::build(TransportConfig::default(), false)
-    }
-
-    fn build(config: TransportConfig, https_only: bool) -> Result<Self> {
         if config.timeout.is_zero() || config.timeout > MAX_TIMEOUT {
             return Err(invalid("provider timeout is outside the supported range"));
         }
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .https_only(https_only)
+            .https_only(true)
             .timeout(config.timeout)
             .connect_timeout(CONNECT_TIMEOUT)
             .no_proxy();
@@ -1260,20 +1252,6 @@ impl ApiClient {
             Some(_) if endpoint_absent(response.status) => Ok(Probe::Unavailable(response)),
             Some(failure) => Err(self.failure_error(self.call(None), url, &response, failure)),
         }
-    }
-
-    pub fn with_retry_environment(
-        mut self,
-        rate_limits: Arc<RateLimitLedger>,
-        clock: Arc<dyn Clock>,
-        sleeper: Arc<dyn Sleeper>,
-        jitter: Arc<dyn Jitter>,
-    ) -> Self {
-        self.rate_limits = rate_limits;
-        self.clock = clock;
-        self.sleeper = sleeper;
-        self.jitter = jitter;
-        self
     }
 
     pub async fn wait_for_retry_backoff(&self, retry: u32) -> Result<()> {

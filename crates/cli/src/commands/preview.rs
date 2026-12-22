@@ -23,9 +23,8 @@ use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
-    PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PreviewGuestLauncher, PreviewPairStart, PreviewService,
-    SystemPreviewClock, active_preview_session_count, cleanup_pending, comparison_session_capacity,
-    session_active,
+    PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PreviewPairStart, PreviewService,
+    active_preview_session_count, cleanup_pending, comparison_session_capacity, session_active,
 };
 use workspace_runtime::preview_adapter::existing_source_paths;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
@@ -108,12 +107,6 @@ struct ComparisonSource {
 pub struct ForegroundCompareOptions<'a> {
     pub capacity: usize,
     pub data_directory: Option<&'a Path>,
-    pub guest: Option<InjectedPreviewGuest>,
-}
-
-pub struct InjectedPreviewGuest {
-    pub launcher: Arc<dyn PreviewGuestLauncher>,
-    pub layers: Arc<dyn PreviewGuestLayers>,
 }
 
 fn guest_layers(
@@ -1341,11 +1334,7 @@ pub async fn run_foreground_compare(
         global,
         pull_request_id,
         side,
-        ForegroundCompareOptions {
-            capacity: comparison_session_capacity()?,
-            data_directory: None,
-            guest: None,
-        },
+        ForegroundCompareOptions { capacity: comparison_session_capacity()?, data_directory: None },
         preview_signals,
         emit,
     )
@@ -1360,7 +1349,7 @@ pub async fn run_foreground_compare_with_capacity(
     setup_signals: impl FnOnce() -> Result<PreviewSignals, Error>,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
-    let ForegroundCompareOptions { capacity, data_directory, guest } = options;
+    let ForegroundCompareOptions { capacity, data_directory } = options;
     let mut source =
         match read_comparison(global, pull_request_id, capacity, data_directory).await? {
             Ok(source) => source,
@@ -1384,7 +1373,7 @@ pub async fn run_foreground_compare_with_capacity(
     if launches.is_empty() {
         return emitted(comparison_output(&source.comparison)?, &mut emit);
     }
-    let service = comparison_service(&source, guest)?;
+    let service = comparison_service(&source)?;
     let mut signals = setup_signals()?;
     let identities: Vec<_> = launches.iter().map(|(_, identity)| identity.clone()).collect();
     let start = service.start_pair(&source.repository_path, identities.clone(), capacity);
@@ -1473,21 +1462,10 @@ async fn follow_comparison(
     }
 }
 
-fn comparison_service(
-    source: &ComparisonSource,
-    guest: Option<InjectedPreviewGuest>,
-) -> Result<PreviewService, Failure> {
+fn comparison_service(source: &ComparisonSource) -> Result<PreviewService, Failure> {
     let store = &source.store;
-    Ok(match guest {
-        Some(injected) => PreviewService::with_launcher_and_clock(
-            Arc::clone(store),
-            injected.launcher,
-            Arc::new(SystemPreviewClock),
-            injected.layers,
-        ),
-        None => local_service(store, &source.directory)?,
-    }
-    .with_repository_scope(scoped_repository(&source.repository_path)?))
+    Ok(local_service(store, &source.directory)?
+        .with_repository_scope(scoped_repository(&source.repository_path)?))
 }
 
 pub fn preview_signals() -> Result<PreviewSignals, Error> {

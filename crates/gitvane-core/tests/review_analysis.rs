@@ -1,18 +1,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_adapter::Adapter;
-use gitvane_core::provider_service::{Connection, ProviderService};
+use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{
     ensure_stored_review_link_available, project_review_file, resolve_review_pull_request_id,
 };
-use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance},
-};
-use providers::github::GithubAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
+    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
 };
 use reqwest::{Request, StatusCode};
 use serde_json::json;
@@ -21,7 +15,7 @@ use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
     WorkspaceReview,
-    provider::{ProviderKind, ProviderRepository},
+    provider::{ProviderAccount, ProviderDeployment, ProviderKind, ProviderRepository},
 };
 use workspace_runtime::repository_scope::RepositoryScope;
 const STORE_DIRECTORY: &str = "app";
@@ -31,8 +25,8 @@ const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TIMESTAMP: &str = "2026-12-01T10:00:00Z";
 const HOST: &str = "github.com";
-const API_ORIGIN: &str = "https://api.github.com";
-const WEB_ORIGIN: &str = "https://github.com";
+const API_ORIGIN: &str = "https://api.github.com:443";
+const WEB_ORIGIN: &str = "https://github.com:443";
 const REMOTE_ID: &str = "42";
 const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1001";
@@ -45,15 +39,22 @@ struct MissingRepositoryHttp {
 }
 
 impl HttpTransport for MissingRepositoryHttp {
-    fn send(&self, _request: Request) -> ResponseFuture<'_> {
-        self.requests.fetch_add(1, Ordering::SeqCst);
-        let status = self.status;
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let (status, body) = if request.url().path() == "/user" {
+            (
+                StatusCode::OK,
+                serde_json::to_vec(&serde_json::json!({
+                    "id": REMOTE_ACCOUNT_ID.parse::<u64>().expect("account id"),
+                    "login": "fixture",
+                }))
+                .expect("account response"),
+            )
+        } else {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+            (self.status, b"{}".to_vec())
+        };
         Box::pin(async move {
-            Ok(HttpResponse {
-                status,
-                headers: reqwest::header::HeaderMap::new(),
-                body: b"{}".to_vec(),
-            })
+            Ok(HttpResponse { status, headers: reqwest::header::HeaderMap::new(), body })
         })
     }
 }
@@ -334,7 +335,7 @@ async fn linked_repository_fixture()
         display_name: FULL_PATH.to_owned(),
         full_path: FULL_PATH.to_owned(),
     };
-    store.upsert_provider_repository(repository.clone()).await.expect("repository stored");
+    store.seed_provider_repository(repository.clone()).await.expect("repository stored");
     let checkout = directory.path().join("checkout");
     git2::Repository::init(&checkout).expect("local repository");
     let git_dir = git_engine::repository_identity(checkout.to_str().expect("checkout path"))
@@ -349,7 +350,7 @@ async fn linked_repository_fixture()
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    store.seed_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
     (directory, store, repository_id, git_dir)
 }

@@ -43,8 +43,14 @@ fn reused_branch_does_not_merge_prior_pull_request_checks() {
     )
     .expect("current PR");
     assert_eq!(current_history, current);
-    let previous_history =
-        store::get_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR)
-            .expect("previous history");
+    let previous_history = store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "feature",
+        FIRST_PR,
+        &[HEAD.to_owned()],
+        &[],
+    )
+    .expect("previous history");
     assert_eq!(previous_history, previous);
 }

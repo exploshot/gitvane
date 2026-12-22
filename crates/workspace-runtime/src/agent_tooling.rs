@@ -11,8 +11,8 @@ use shared_types::agent_runtime::{AgentRunId, RunKind, RunState};
 use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, McpServerDisplayDefinition,
     McpServerStatus, RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApproval,
-    ToolApprovalScope, ToolCallInput, ToolCallRecord, ToolDecision, ToolDecisionSource,
-    ToolGrantPreviewDecision, ToolingConfigurationStatus,
+    ToolApprovalScope, ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
+    ToolingConfigurationStatus,
 };
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
@@ -485,17 +485,6 @@ impl<S: ToolingSource> RunTooling<S> {
             },
         );
         Ok(grant)
-    }
-
-    pub async fn authorize_tool_call(
-        &self,
-        grant: &RunToolGrant,
-        fence: RepositoryLeaseFence,
-        effective: &EffectiveConfiguration,
-        call: &ToolCallInput,
-        now_ms: i64,
-    ) -> Result<ToolDecision> {
-        self.authorize_tool_name(grant, fence, effective, call.tool(), now_ms).await
     }
 
     pub async fn authorize_tool_name(

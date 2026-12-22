@@ -27,7 +27,7 @@ fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
     let common = git_engine::repository_identity(main.to_str().expect("main path"))
         .expect("common directory");
     let paths = [linked.as_path(), second.as_path()];
-    scope.grant_linked_worktrees(&main, &common, &paths).expect("batch grant");
+    scope.grant_listed_linked_worktrees(&main, &common, &paths).expect("batch grant");
     for path in paths {
         let identity = repository_identity_from_directory(path).expect("linked identity");
         assert_eq!(
@@ -37,7 +37,7 @@ fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
         assert!(scope.admit(path).is_ok());
     }
     assert!(matches!(
-        scope.grant_linked_worktrees(&main, &common, &[unrelated.as_path()]),
+        scope.grant_listed_linked_worktrees(&main, &common, &[unrelated.as_path()]),
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert_eq!(scope.list().expect("grants").len(), paths.len() + 1);
@@ -56,7 +56,7 @@ fn rejected_linked_worktree_batch_does_not_grant_earlier_paths() {
     assert!(paths.len() >= EXPECTED_WORKTREES);
 
     assert!(matches!(
-        scope.grant_linked_worktrees(&main, &common, &paths),
+        scope.grant_listed_linked_worktrees(&main, &common, &paths),
         Err(Error::RepositoryNotInSession { .. })
     ));
 
@@ -141,7 +141,9 @@ fn repointed_source_grant_cannot_expand(grant_source: GrantSource) {
         GrantSource::RestoredGrant => {
             assert_eq!(
                 scope
-                    .restore_repository_grant(source_identity.as_str(), &source)
+                    .restore_authorized_repository_grant(source_identity.as_str(), &source, || Ok(
+                        ()
+                    ))
                     .expect("restore source grant"),
                 RestoredGrant::Granted
             );

@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::collections::{BTreeMap, HashSet};
 
 use gitvane_core::snapshot_quota::{
@@ -89,7 +93,7 @@ async fn seed_snapshots(sql: &store::SqlStore, entries: [(u64, bool, i64); 4]) -
     .await
     .expect("account stored");
     let repository_id = RecordId::generate().expect("repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: repository_id.clone(),
         provider_account_id: account_id.clone(),
         remote_repository_id: REMOTE_ID.to_owned(),

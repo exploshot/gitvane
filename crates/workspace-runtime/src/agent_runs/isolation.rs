@@ -99,9 +99,9 @@ impl RunServices {
                 continue;
             };
             let cli = self.cli_for_run(RunKind::Author, Some(&input))?;
-            let isolation = self.effective_isolation_for(RunKind::Author, Some(&input))?;
-            self.resolve_run_launch(isolation, cli)?;
-            if isolation == IsolationClass::MicroVm && self.account_lanes_configured() {
+            self.effective_isolation_for(RunKind::Author, Some(&input))?;
+            self.resolve_run_launch(cli)?;
+            if self.account_lanes_configured() {
                 let tool = tool_for_cli(cli);
                 let registry = self.store.load_configured_account_registry()?;
                 if !registry.accounts().iter().any(|account| {
@@ -122,39 +122,26 @@ impl RunServices {
         &self,
         isolation: IsolationClass,
     ) -> Result<(Arc<dyn AgentRunner>, Arc<RunLifecycle>)> {
-        if isolation == IsolationClass::MicroVm {
-            self.refresh_micro_vm()?;
-            if let Some(reason) = self.micro_vm_refusal() {
-                return Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation.to_string(),
-                    micro_vm_refusal: Some(reason),
-                }));
-            }
+        self.refresh_micro_vm()?;
+        if let Some(reason) = self.micro_vm_refusal() {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: isolation.to_string(),
+                micro_vm_refusal: Some(reason),
+            }));
         }
         let backend = self.backend.borrow();
         let runner = backend.runner_for(isolation).ok_or_else(|| {
             run_error(AgentRunError::IsolationUnavailable {
                 required: isolation.to_string(),
-                micro_vm_refusal: self.recorded_refusal_for(isolation),
+                micro_vm_refusal: self.micro_vm_refusal(),
             })
         })?;
         let lifecycle = backend.lifecycle_for(isolation).ok_or_else(persistence)?;
-        #[cfg(feature = "test-support")]
-        if isolation == IsolationClass::DirectProcess {
-            return Ok((runner, lifecycle));
-        }
-        if isolation != IsolationClass::MicroVm {
-            return Err(isolation_unavailable());
-        }
         Ok((runner, lifecycle))
     }
 
     pub fn set_micro_vm_refusal(&mut self, reason: Option<MicroVmRefusal>) {
         self.backend.send_modify(|backend| backend.micro_vm_refusal = reason);
-    }
-
-    pub(super) fn runner(&self) -> Arc<dyn AgentRunner> {
-        Arc::clone(&self.backend.borrow().runner)
     }
 
     pub(super) fn runner_configured(&self) -> bool {
@@ -193,13 +180,6 @@ impl RunServices {
 
     pub fn recorded_micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
         self.micro_vm_refusal()
-    }
-
-    pub(super) fn recorded_refusal_for(&self, isolation: IsolationClass) -> Option<MicroVmRefusal> {
-        match isolation {
-            IsolationClass::MicroVm => self.micro_vm_refusal(),
-            IsolationClass::DirectProcess | IsolationClass::OsSandbox => None,
-        }
     }
 
     fn select_isolation(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<Selection> {
@@ -256,16 +236,16 @@ impl RunServices {
     pub fn local_reviewer_available(&self) -> Result<bool> {
         let account_pool_available =
             !self.require_account_pool || self.current_account_pool()?.is_some();
-        let isolation = match self.effective_isolation() {
-            Ok(isolation) => isolation,
+        match self.effective_isolation() {
+            Ok(_) => {}
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
                 return Ok(false);
             }
             Err(Error::MicroVmRefused { .. }) => return Ok(false),
             Err(error) => return Err(error),
-        };
+        }
         let cli = self.cli_for_run(RunKind::Reviewer, None)?;
-        match self.resolve_run_launch(isolation, cli) {
+        match self.resolve_run_launch(cli) {
             Ok(_) => {}
             Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
                 return Ok(false);
@@ -356,26 +336,7 @@ impl RunServices {
         Ok(())
     }
 
-    pub(super) fn resolve_run_launch(
-        &self,
-        isolation: IsolationClass,
-        cli: AgentCli,
-    ) -> Result<agents::RunLaunch> {
-        match isolation {
-            IsolationClass::OsSandbox => Err(isolation_unavailable()),
-            IsolationClass::MicroVm => {
-                self.current_launch()?.resolve_guest_run(cli).map(agents::RunLaunch::Guest)
-            }
-            IsolationClass::DirectProcess => self
-                .current_launch()?
-                .resolve_configured_local_task()
-                .map(agents::RunLaunch::HostProcess)
-                .map_err(|error| match error {
-                    Error::MicroVmRefused {
-                        reason: MicroVmRefusal::MissingLaunchProfile, ..
-                    } => isolation_unavailable(),
-                    error => error,
-                }),
-        }
+    pub(super) fn resolve_run_launch(&self, cli: AgentCli) -> Result<agents::GuestRunLaunch> {
+        self.current_launch()?.resolve_guest_run(cli)
     }
 }

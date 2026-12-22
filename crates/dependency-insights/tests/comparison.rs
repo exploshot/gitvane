@@ -1,4 +1,3 @@
-use dependency_insights::cargo::{CargoAnalysisInput, CargoLockfile, analyze_cargo};
 use dependency_insights::compare::compare_dependencies_with;
 
 use dependency_insights::matcher::{match_insight, match_pair};
@@ -37,13 +36,14 @@ fn dependency(name: &str, version: &str) -> DependencyInsight {
     let lock = format!(
         "version = 3\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\"{name}\"]\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
     );
-    let mut rows = analyze_cargo(CargoAnalysisInput {
-        manifest_path: "Cargo.toml",
-        manifest_text: &manifest,
-        workspace_root: "",
-        workspace_manifest: None,
-        lockfile: Some(CargoLockfile { path: "Cargo.lock", text: &lock }),
-    })
+    let mut rows = dependency_insights::revision::analyze(
+        &std::collections::BTreeMap::from([
+            ("Cargo.toml".to_owned(), manifest.as_bytes().to_vec()),
+            ("Cargo.lock".to_owned(), lock.as_bytes().to_vec()),
+        ]),
+        &[Ecosystem::CratesIo],
+    )
+    .and_then(dependency_insights::revision::reject_notices)
     .expect("parse cargo fixture");
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), 1);

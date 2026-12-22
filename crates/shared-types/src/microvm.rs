@@ -139,7 +139,6 @@ impl SessionDescription {
         arch: GuestArchitecture,
         digest: String,
     ) -> Result<Self> {
-        validate_isolation(isolation)?;
         validate_digest(&digest)?;
         let session_id = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
         Ok(Self {
@@ -171,7 +170,6 @@ impl TryFrom<SessionDescriptionWire> for SessionDescription {
     type Error = Error;
 
     fn try_from(value: SessionDescriptionWire) -> Result<Self> {
-        validate_isolation(value.isolation)?;
         validate_digest(&value.guest_manifest_sha256)?;
         Ok(Self {
             session_id: value.session_id,
@@ -183,16 +181,6 @@ impl TryFrom<SessionDescriptionWire> for SessionDescription {
             guest_manifest_sha256: value.guest_manifest_sha256,
         })
     }
-}
-
-fn validate_isolation(isolation: IsolationClass) -> Result<()> {
-    if isolation != IsolationClass::MicroVm {
-        return Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation,
-        });
-    }
-    Ok(())
 }
 
 fn validate_digest(digest: &str) -> Result<()> {

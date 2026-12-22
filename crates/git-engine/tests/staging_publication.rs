@@ -8,14 +8,13 @@ const FILE_NAME: &str = "selected.txt";
 const PREFIX: &str = "gitvane-test-";
 
 #[test]
-fn editor_change_after_preparation_preserves_newer_bytes() -> std::io::Result<()> {
+fn editor_change_before_publication_preserves_newer_bytes() -> std::io::Result<()> {
     let directory = tempfile::tempdir()?;
     let target = directory.path().join(FILE_NAME);
     atomic_write::publish(&target, ORIGINAL, true)?;
 
-    let result = atomic_write::publish_inner(&target, SELECTED, false, Some(ORIGINAL), || {
-        assert!(std::fs::write(&target, EDITOR).is_ok());
-    })?;
+    std::fs::write(&target, EDITOR)?;
+    let result = atomic_write::publish_if_matches(&target, SELECTED, ORIGINAL)?;
 
     assert!(!result);
     assert_eq!(std::fs::read(&target)?, EDITOR);
@@ -23,23 +22,16 @@ fn editor_change_after_preparation_preserves_newer_bytes() -> std::io::Result<()
     assert_eq!(std::fs::read(&target)?, SELECTED);
 
     let prefixed = directory.path().join("prefixed.txt");
-    let mut temporary_path = None;
-    atomic_write::publish_prefixed(&prefixed, ORIGINAL, true, PREFIX, |temporary| {
-        let valid_name = temporary
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_prefix(PREFIX))
-            .is_some_and(|suffix| {
-                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            });
-        assert!(valid_name);
-        assert_eq!(temporary.parent(), prefixed.parent());
-        assert!(std::fs::read(temporary).is_ok_and(|bytes| bytes.as_slice() == ORIGINAL));
-        assert!(!prefixed.exists());
-        temporary_path = Some(temporary.to_path_buf());
-    })?;
-    assert!(temporary_path.is_some_and(|path| !path.exists()));
+    atomic_write::publish_prefixed(&prefixed, ORIGINAL, true, PREFIX)?;
     assert_eq!(std::fs::read(prefixed)?, ORIGINAL);
+
+    let entries = std::fs::read_dir(directory.path())?.collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(entries.len(), 2);
+    assert!(
+        entries
+            .iter()
+            .all(|entry| !entry.file_name().as_encoded_bytes().starts_with(PREFIX.as_bytes()))
+    );
 
     #[cfg(unix)]
     {

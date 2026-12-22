@@ -1,3 +1,5 @@
+use crate::raw_records::write_blob;
+
 use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,7 +11,7 @@ use store::engine::{
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME,
     durable_engine_path, get_app_settings, open_app_sql_store, open_peer_sql_store,
-    put_app_settings, put_raw_durable_blob_for_test, update_app_settings,
+    put_app_settings, update_app_settings,
 };
 
 const CHILD_ROOT: &str = "NGG2419_CHILD_ROOT";
@@ -105,7 +107,7 @@ fn seed_legacy_app_settings(root: &Path) {
     let store = open_app_sql_store(root).expect("seed store");
     let mut payload = vec![DURABLE_RECORD_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&settings_with(true)).expect("encode settings"));
-    put_raw_durable_blob_for_test(
+    write_blob(
         &store,
         &APP_SETTINGS,
         &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),

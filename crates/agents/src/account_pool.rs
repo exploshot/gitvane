@@ -486,19 +486,6 @@ impl AccountPool {
         })
     }
 
-    pub fn cooling_until(&self, account_id: &AccountId) -> Result<Option<CoolingUntil>> {
-        let now = self.clock.now_ms()?;
-        self.change(|state| {
-            state.refresh(now);
-            let account = state
-                .accounts
-                .iter()
-                .find(|entry| &entry.account.id == account_id)
-                .ok_or_else(|| invalid(InvalidRequestSite::PoolAccountDefinitionInvalid))?;
-            Ok(account.cooling)
-        })
-    }
-
     pub fn earliest_reset(&self, package: &PoolPackage) -> Result<Option<CoolingUntil>> {
         let now = self.clock.now_ms()?;
         self.change(|state| {

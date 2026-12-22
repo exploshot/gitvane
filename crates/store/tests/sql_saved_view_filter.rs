@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 // see NGG-236
 
 use shared_errors::{Error, SavedPrViewRejection};
@@ -25,7 +27,7 @@ const ONE_ROW: usize = 1;
 async fn seed_provider(store: &SqlStore) {
     store.upsert_provider_account(provider_account()).await.expect("provider account written");
     store
-        .upsert_provider_repository(provider_repository())
+        .seed_provider_repository(provider_repository())
         .await
         .expect("provider repository written");
 }
@@ -424,8 +426,8 @@ async fn a_legacy_provider_repository_equals_view_matches_its_repository() {
 
     let repo1 = provider_repository();
     let repo2 = second_repository();
-    store.upsert_provider_repository(repo1.clone()).await.expect("repo1");
-    store.upsert_provider_repository(repo2.clone()).await.expect("repo2");
+    store.seed_provider_repository(repo1.clone()).await.expect("repo1");
+    store.seed_provider_repository(repo2.clone()).await.expect("repo2");
 
     let pr1 = pull_request_for("d1", 1, Some("alice"), None, PullRequestState::Open, &repo1.id);
     let pr2 = pull_request_for("d2", 2, Some("bob"), None, PullRequestState::Open, &repo2.id);

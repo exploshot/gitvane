@@ -5,7 +5,7 @@ use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation};
 use crate::target::Target;
 use crate::views;
-use clap::{Args, ValueEnum};
+use clap::Args;
 use shared_errors::Error;
 use shared_types::{ResetMode, ResetRequest, RevertRequest};
 use workspace_runtime::mutations::MutationOperation;
@@ -29,22 +29,7 @@ const REVERT_NO_COMMIT_TEXT: &str = "Revert staged; HEAD remains at";
 const REVERT_CONTINUE_TEXT: &str = "Revert completed at";
 const REVERT_ABORT_TEXT: &str = "Revert aborted at";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ResetModeArg {
-    Soft,
-    Mixed,
-    Hard,
-}
-
-impl From<ResetModeArg> for ResetMode {
-    fn from(value: ResetModeArg) -> Self {
-        match value {
-            ResetModeArg::Soft => Self::Soft,
-            ResetModeArg::Mixed => Self::Mixed,
-            ResetModeArg::Hard => Self::Hard,
-        }
-    }
-}
+crate::value_enum! { pub enum ResetModeArg => ResetMode { Soft, Mixed, Hard, } }
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ResetArgs {

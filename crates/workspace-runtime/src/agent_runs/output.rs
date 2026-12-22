@@ -609,35 +609,6 @@ pub async fn validate_runner_output_with_limit(
     .await
 }
 
-#[cfg(feature = "test-support")]
-pub async fn validate_runner_output_with_stderr_for_test(
-    run_id: AgentRunId,
-    stream: &mut RunnerOutputStream,
-) -> Result<(AgentRunOutput, Option<CliStderrTail>)> {
-    let stderr_tail = AsyncMutex::new(Vec::new());
-    let (output, _, _, _) = validate_runner_output_until_stop(
-        run_id,
-        stream,
-        false,
-        false,
-        None,
-        OutputStopSignals {
-            stop: None,
-            await_on_interruption: false,
-            pending_inbox_failure: None,
-            handle: None,
-        },
-        OutputCapture {
-            stderr_tail: Some(&stderr_tail),
-            diagnostic_signal: None,
-            live_log: None,
-            account_refusal: None,
-        },
-    )
-    .await?;
-    Ok((output?, bounded_cli_stderr_tail(&stderr_tail.into_inner())?))
-}
-
 pub(super) struct OutputStopSignals<'a> {
     pub(super) stop: Option<(&'a AtomicBool, &'a Notify)>,
     pub(super) await_on_interruption: bool,
@@ -886,14 +857,10 @@ pub(super) async fn validate_runner_output_until_stop(
             }
             RunnerOutputFrame::Terminal(status) => {
                 break match status {
-                    RunnerLiveness::Exited(RunnerExitEvidence::Process(
-                        WorkerOutcome::Exited { code: SUCCESS_PROCESS_EXIT_CODE },
-                    ))
-                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                         code: SUCCESS_GUEST_EXIT_CODE,
                     })) => RunTerminal::Completed,
-                    RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
-                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
                     RunnerLiveness::Fenced => {
                         if pending_inbox_failure_stop
                             .is_some_and(|pending| pending.load(Ordering::Acquire))

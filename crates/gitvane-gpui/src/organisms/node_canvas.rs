@@ -366,7 +366,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
         .collect();
     let labels =
         (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
-    canvas_layers_at_zoom(
+    canvas_layers(
         (viewport, session.zoom_percent()),
         scene,
         labels,
@@ -402,26 +402,6 @@ pub struct LayerFocus<'a> {
 }
 
 pub fn canvas_layers(
-    viewport: &Viewport,
-    scene: &Scene,
-    labels: Option<EdgeLabels<'_>>,
-    cards: Vec<AnyElement>,
-    bounds: &CanvasBounds,
-    on_action: &CanvasHandler,
-    focus: LayerFocus<'_>,
-) -> Div {
-    canvas_layers_at_zoom(
-        (viewport, viewport.zoom_percent()),
-        scene,
-        labels,
-        cards,
-        bounds,
-        on_action,
-        focus,
-    )
-}
-
-fn canvas_layers_at_zoom(
     (viewport, zoom_percent): (&Viewport, u8),
     scene: &Scene,
     labels: Option<EdgeLabels<'_>>,

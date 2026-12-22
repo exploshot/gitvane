@@ -116,6 +116,20 @@ fn oversized_log_sgr_does_not_apply_a_valid_prefix() {
 }
 
 #[test]
+fn oversized_log_sgr_preserves_the_preceding_style() {
+    use gitvane_gpui::model::{CheckLogTone, ParsedCheckLog};
+    use shared_types::provider::ProviderJobLogLine;
+    let sequence = format!("\x1b[1;31mbefore\x1b[{}mafter", ["0"; 33].join(";"));
+    let parsed = ParsedCheckLog::parse(&[ProviderJobLogLine { number: 1, text: sequence }]);
+    assert_eq!(parsed.lines().len(), 1);
+    let spans = &parsed.lines()[0].spans;
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[1].text.as_ref(), "after");
+    assert!(spans[1].bold);
+    assert_eq!(spans[1].tone, Some(CheckLogTone::Red));
+}
+
+#[test]
 fn check_log_find_counter_marks_truncated_results_and_clears_the_mark() {
     use gitvane_gpui::model::CheckLog;
     use shared_types::provider::{ProviderJobLog, ProviderJobLogLine, ProviderJobLogSearchHit};

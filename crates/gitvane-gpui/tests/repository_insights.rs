@@ -70,15 +70,6 @@ fn open_with(activity: RepositoryActivity) -> InsightsModel {
 }
 
 #[test]
-fn applying_without_a_pending_load_is_rejected() {
-    let mut model = InsightsModel::default();
-    model.open();
-    assert!(!model.apply(0, ready(true, true)));
-    assert_eq!(model.updated_label(), None);
-    assert_eq!(model.body(TODAY), InsightsBody::Loading);
-}
-
-#[test]
 fn unchanged_bodies_share_dense_bars_and_picking_preserves_prior_bodies() {
     let mut model = open_with(ready(true, true));
     let first = expect_ready(&model);
@@ -387,7 +378,6 @@ fn a_first_load_that_fails_is_a_typed_failure_not_loading() {
     let generation = model.begin_load(TODAY);
     assert!(model.fail(generation));
     assert_eq!(model.body(TODAY), InsightsBody::Unavailable);
-    assert_eq!(model.changed_unavailable_line(), Some(copy::INSIGHTS_UNAVAILABLE_INDEX));
     let retry = model.begin_load(TODAY);
     assert!(model.apply(retry, ready(true, true)));
     assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));

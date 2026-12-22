@@ -342,3 +342,32 @@ fn closing_the_diff_pane_preserves_focus_outside_the_pane() {
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert_eq!(mounted.focused(), Some(outside));
 }
+
+#[test]
+fn closing_a_stash_diff_keeps_focus_in_the_rendered_repository() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    std::fs::write(repository.join(TRACKED_FILE), "changed\n").expect("modified file");
+    git(&repository, &["stash", "push", "--quiet", "-m", "preview"]);
+    let database = open_store(&root.path().join("state"));
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
+    let view = mounted
+        .shell
+        .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned().expect("repository"));
+    view.update(mounted.cx, |view, cx| view.select("stash:0", cx));
+    mounted.wait_until("stash diff never rendered", |mounted| {
+        mounted.present(gitvane_gpui::element_ids::STASH_PAGE_SELECTOR)
+            && mounted.present(DIFF_CLOSE_ID)
+    });
+    assert!(!mounted.present(gitvane_gpui::element_ids::INSPECTOR_SELECTOR));
+    mounted.click(DIFF_CLOSE_ID.to_owned());
+    let contexts = mounted.cx.update(|window, _| window.context_stack());
+    assert!(!contexts.is_empty());
+    assert!(
+        contexts
+            .iter()
+            .any(|context| { context.contains(gitvane_gpui::shortcuts::REPOSITORY_CONTEXT) })
+    );
+}

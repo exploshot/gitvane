@@ -547,24 +547,23 @@ impl InsightsModel {
         if !self.is_current(generation) {
             return false;
         }
-        let Some(window) = self.pending else {
-            return false;
-        };
-        let volume = match &activity {
-            RepositoryActivity::Ready { volume, .. } => self.volume_bars(
-                volume,
-                &window,
-                &nice_axis(volume.iter().map(|period| period.commits).fold(0, u64::max)),
-                &nice_axis(
-                    volume
-                        .iter()
-                        .map(|period| period.additions + period.deletions)
-                        .fold(0, u64::max),
+        self.loaded = self.pending.map(|window| {
+            let volume = match &activity {
+                RepositoryActivity::Ready { volume, .. } => self.volume_bars(
+                    volume,
+                    &window,
+                    &nice_axis(volume.iter().map(|period| period.commits).fold(0, u64::max)),
+                    &nice_axis(
+                        volume
+                            .iter()
+                            .map(|period| period.additions + period.deletions)
+                            .fold(0, u64::max),
+                    ),
                 ),
-            ),
-            RepositoryActivity::Building | RepositoryActivity::Unavailable { .. } => Vec::new(),
-        };
-        self.loaded = Some(Loaded { window, activity, volume: volume.into() });
+                RepositoryActivity::Building | RepositoryActivity::Unavailable { .. } => Vec::new(),
+            };
+            Loaded { window, activity, volume: volume.into() }
+        });
         self.updated_millis = Some(DateTime::<Utc>::from(SystemTime::now()).timestamp_millis());
         true
     }

@@ -351,11 +351,18 @@ const SPACE: char = ' ';
 const NEWLINE: char = '\n';
 const TAB: char = '\t';
 const CARRIAGE_RETURN: char = '\r';
-const MARKER_PREFIX: &str = "##[";
 const MARKER_CLOSE: char = ']';
-const DISPLAYED_MARKERS: [&str; 6] = ["group", "error", "warning", "command", "debug", "notice"];
-const END_GROUP_MARKER: &str = "endgroup";
-const BARE_COMMAND_MARKER: &str = "[command]";
+const MARKER_HASHES: &str = "##";
+const MARKER_OPEN: char = '[';
+const MARKERS: [(&str, JobLogMarker); 7] = [
+    ("group", JobLogMarker::Group),
+    ("endgroup", JobLogMarker::EndGroup),
+    ("error", JobLogMarker::Error),
+    ("warning", JobLogMarker::Warning),
+    ("command", JobLogMarker::Command),
+    ("debug", JobLogMarker::Debug),
+    ("notice", JobLogMarker::Notice),
+];
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
@@ -460,16 +467,48 @@ fn is_sgr_parameters(parameters: &str) -> bool {
         })
 }
 
-fn overwrite_prefix_len(line: &str) -> usize {
-    let timestamp = line
-        .split_once(SPACE)
+pub fn split_job_log_timestamp(line: &str) -> (Option<&str>, &str) {
+    line.split_once(SPACE)
         .filter(|(token, _)| chrono::DateTime::parse_from_rfc3339(token).is_ok())
-        .map_or(0, |(token, _)| token.len() + SPACE.len_utf8());
-    let marker = line[timestamp..]
-        .strip_prefix(MARKER_PREFIX)
-        .and_then(|inner| inner.find(MARKER_CLOSE))
-        .map_or(0, |close| MARKER_PREFIX.len() + close + MARKER_CLOSE.len_utf8());
-    timestamp + marker
+        .map_or((None, line), |(token, rest)| (Some(token), rest))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JobLogMarker {
+    Group,
+    EndGroup,
+    Error,
+    Warning,
+    Command,
+    Debug,
+    Notice,
+}
+
+pub fn split_job_log_marker(body: &str) -> (Option<JobLogMarker>, &str) {
+    let trimmed = body.trim_start();
+    let (hashed, candidate) =
+        trimmed.strip_prefix(MARKER_HASHES).map_or((false, trimmed), |rest| (true, rest));
+    let named = marker_parts(candidate);
+    for (name, marker) in MARKERS {
+        if let Some((found, rest)) = named
+            && found == name
+            && (hashed || marker == JobLogMarker::Command)
+        {
+            return (Some(marker), rest.trim_start());
+        }
+    }
+    (None, body)
+}
+
+fn marker_parts(body: &str) -> Option<(&str, &str)> {
+    body.strip_prefix(MARKER_OPEN).and_then(|inner| inner.split_once(MARKER_CLOSE))
+}
+
+fn overwrite_prefix_len(line: &str) -> usize {
+    let (_, body) = split_job_log_timestamp(line);
+    let rest =
+        body.strip_prefix(MARKER_HASHES).and_then(marker_parts).map_or(body, |(_, rest)| rest);
+    line.len() - rest.len()
 }
 
 fn strip_ansi_escapes(raw: &str) -> (String, bool) {
@@ -561,28 +600,12 @@ pub fn failure_excerpt(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn search_body(mut line: &str) -> &str {
-    line = line.trim_start_matches(BYTE_ORDER_MARK);
-    if let Some((token, rest)) = line.split_once(SPACE)
-        && chrono::DateTime::parse_from_rfc3339(token).is_ok()
-    {
-        line = rest;
+fn search_body(line: &str) -> &str {
+    let (_, body) = split_job_log_timestamp(line.trim_start_matches(BYTE_ORDER_MARK));
+    match split_job_log_marker(body) {
+        (Some(JobLogMarker::EndGroup), _) => "",
+        (_, body) => body,
     }
-    let trimmed = line.trim_start();
-    if let Some((name, rest)) =
-        trimmed.strip_prefix(MARKER_PREFIX).and_then(|rest| rest.split_once(MARKER_CLOSE))
-    {
-        if name == END_GROUP_MARKER {
-            return "";
-        }
-        if DISPLAYED_MARKERS.contains(&name) {
-            return rest.trim_start();
-        }
-    }
-    if let Some(rest) = trimmed.strip_prefix(BARE_COMMAND_MARKER) {
-        return rest.trim_start();
-    }
-    line
 }
 
 fn search_bounded(

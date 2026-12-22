@@ -1,5 +1,7 @@
-use chrono::DateTime;
 use gpui::SharedString;
+use providers::contract::dto::{
+    JobLogMarker as Marker, split_job_log_marker, split_job_log_timestamp,
+};
 use shared_types::provider::ProviderJobLogLine;
 
 use crate::messages::needs_escape;
@@ -44,23 +46,9 @@ const ANSI_TONES: [CheckLogTone; 8] = [
     CheckLogTone::Cyan,
     CheckLogTone::White,
 ];
-const MARKER_HASHES: &str = "##";
-const MARKER_OPEN: char = '[';
-const MARKER_CLOSE: char = ']';
-const MARKERS: [(&str, Marker); 7] = [
-    ("group", Marker::Group),
-    ("endgroup", Marker::EndGroup),
-    ("error", Marker::Error),
-    ("warning", Marker::Warning),
-    ("command", Marker::Toned(CheckLogTone::Blue)),
-    ("debug", Marker::Toned(CheckLogTone::Dim)),
-    ("notice", Marker::Toned(CheckLogTone::Cyan)),
-];
 const PERCENT: u16 = 100;
-const BARE_MARKER: &str = "command";
 const ERROR_MARKER: &str = "##[error]";
 const WARNING_MARKER: &str = "##[warning]";
-const SGR_PARAMS_MAX: usize = 32;
 const SGR_PARAMETER_CHARS_MAX: usize = 64;
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const ERROR_WORD: &str = "error";
@@ -69,15 +57,6 @@ const RUNNER_MARKER: &str = "Runner name: '";
 const RUNNER_END: char = '\'';
 const TIMESTAMP_TIME_START: usize = 11;
 const TIMESTAMP_SHOWN_CHARS: usize = 12;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Marker {
-    Group,
-    EndGroup,
-    Error,
-    Warning,
-    Toned(CheckLogTone),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogTone {
@@ -174,12 +153,7 @@ impl Styler {
 
     fn select_graphic_rendition(&mut self, params: &str) {
         self.flush();
-        if params.len() > SGR_PARAMETER_CHARS_MAX
-            || params.split(';').count() > SGR_PARAMS_MAX
-            || params.split(';').any(|group| group.split(':').count() > SGR_PARAMS_MAX)
-        {
-            self.tone = None;
-            self.bold = false;
+        if params.len() > SGR_PARAMETER_CHARS_MAX {
             return;
         }
         let groups: Vec<Vec<Option<u16>>> = params
@@ -291,25 +265,6 @@ fn extended_color(rest: &[Option<u16>], colon: bool) -> (Option<CheckLogTone>, u
     }
 }
 
-fn split_marker(body: &str) -> (Option<Marker>, &str) {
-    let trimmed = body.trim_start();
-    let (hashed, candidate) = match trimmed.strip_prefix(MARKER_HASHES) {
-        Some(rest) => (true, rest),
-        None => (false, trimmed),
-    };
-    let named =
-        candidate.strip_prefix(MARKER_OPEN).and_then(|inner| inner.split_once(MARKER_CLOSE));
-    for (name, marker) in MARKERS {
-        if let Some((found, rest)) = named
-            && found == name
-            && (hashed || name == BARE_MARKER)
-        {
-            return (Some(marker), rest.trim_start());
-        }
-    }
-    (None, body)
-}
-
 fn style(body: &str, tone: Option<CheckLogTone>) -> Styler {
     let mut styler = Styler::new(tone);
     let mut characters = body.chars();
@@ -339,12 +294,10 @@ fn style(body: &str, tone: Option<CheckLogTone>) -> Styler {
 }
 
 fn split_timestamp(text: &str) -> (Option<SharedString>, &str) {
-    let Some((token, rest)) = text.split_once(' ') else {
-        return (None, text);
+    let (timestamp, rest) = split_job_log_timestamp(text);
+    let Some(token) = timestamp else {
+        return (None, rest);
     };
-    if DateTime::parse_from_rfc3339(token).is_err() {
-        return (None, text);
-    }
     let shown = token.get(TIMESTAMP_TIME_START..).map(|time| {
         time.trim_end_matches('Z').chars().take(TIMESTAMP_SHOWN_CHARS).collect::<String>()
     });
@@ -387,9 +340,11 @@ impl ParsedCheckLog {
             let text = line.text.as_str();
             let (timestamp, body) =
                 split_timestamp(text.strip_prefix(BYTE_ORDER_MARK).map_or(text, |rest| rest));
-            let (marker, body) = split_marker(body);
+            let (marker, body) = split_job_log_marker(body);
             let tone = match marker {
-                Some(Marker::Toned(tone)) => Some(tone),
+                Some(Marker::Command) => Some(CheckLogTone::Blue),
+                Some(Marker::Debug) => Some(CheckLogTone::Dim),
+                Some(Marker::Notice) => Some(CheckLogTone::Cyan),
                 _ => None,
             };
             let styler = style(body, tone);

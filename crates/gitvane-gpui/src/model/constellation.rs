@@ -841,7 +841,9 @@ impl ConstellationSession {
                 | AnalysisState::Unlinked => {}
             }
         }
-        if let AnalysisState::Ready(constellation) = &mut self.state {
+        if !self.kept_sizes.is_empty()
+            && let AnalysisState::Ready(constellation) = &mut self.state
+        {
             for (index, node) in constellation.walk.units.iter().enumerate() {
                 if let Some(size) = self.kept_sizes.remove(&(node.file_id.clone(), node.id.clone()))
                 {

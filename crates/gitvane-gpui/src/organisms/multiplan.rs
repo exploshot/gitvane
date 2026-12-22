@@ -341,7 +341,7 @@ fn dependencies(
     let labels =
         (detail == DetailLevel::Near).then_some(EdgeLabels { obstacles: &[], strict: false });
     let body = canvas_layers(
-        viewport,
+        (viewport, viewport.zoom_percent()),
         scene,
         labels,
         cards,

@@ -46,7 +46,7 @@ pub fn agent_map(
             focus,
             &session.bounds,
             canvas_layers(
-                viewport,
+                (viewport, viewport.zoom_percent()),
                 &map.scene,
                 None,
                 cards,

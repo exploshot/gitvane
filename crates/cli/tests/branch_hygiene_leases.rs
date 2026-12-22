@@ -533,7 +533,7 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::clone(&leases),
-        std::env::temp_dir(),
+        directory(landed.fixture.temp.path(), "host-data", PRIVATE_MODE),
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap();

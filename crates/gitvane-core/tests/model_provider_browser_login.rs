@@ -38,7 +38,7 @@ fn browser_login() {
         if case.starts_with("output") && !cfg!(target_os = "linux") {
             continue;
         }
-        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("fixture");
+        let root = tempfile::tempdir().expect("fixture");
         let root = root.path().canonicalize().expect("root");
         let bin = root.join("bin");
         std::fs::create_dir(&bin).expect("bin");

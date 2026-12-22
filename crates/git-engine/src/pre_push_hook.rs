@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{self, ErrorKind, Seek, Write},
+    io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -93,6 +93,7 @@ pub(crate) fn run_hook(
         None => repo.path(),
     };
     let stderr_file = tempfile::tempfile().map_err(|_| hook_failed(name))?;
+    let stdout_file = tempfile::tempfile().map_err(|_| hook_failed(name))?;
     let mut command = Command::new(&hook);
     crate::git_environment::select_repository_location_without_selection(&mut command, environment);
     command
@@ -101,7 +102,7 @@ pub(crate) fn run_hook(
         .env(GIT_DIR, repo.path())
         .env_remove(GIT_COMMON_DIR)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::from(stdout_file.try_clone().map_err(|_| hook_failed(name))?))
         .stderr(Stdio::from(stderr_file.try_clone().map_err(|_| hook_failed(name))?));
     match repo.workdir() {
         Some(workdir) => {
@@ -118,9 +119,13 @@ pub(crate) fn run_hook(
     };
     let status = child.wait().map_err(|_| hook_failed(name))?;
     written.or_else(|error| unread_input(error, name))?;
-    let stderr = captured_stderr(stderr_file, name)?;
     if !status.success() {
-        return Err(rejected(stderr));
+        let stderr = captured_output(stderr_file, name)?;
+        let stdout = captured_output(stdout_file, name)?;
+        return Err(rejected(crate::command_failure::full_failure_detail(
+            stdout.as_bytes(),
+            stderr.as_bytes(),
+        )));
     }
     Ok(None)
 }
@@ -198,9 +203,8 @@ fn hook_failed(name: &'static str) -> Error {
     }
 }
 
-fn captured_stderr(mut file: File, name: &'static str) -> Result<String, Error> {
-    file.rewind().map_err(|_| hook_failed(name))?;
-    bounded_hook_output(file).map_err(|_| hook_failed(name))
+fn captured_output(file: File, name: &'static str) -> Result<String, Error> {
+    bounded_hook_output(&file).map_err(|_| hook_failed(name))
 }
 
 fn unread_input(error: std::io::Error, name: &'static str) -> Result<(), Error> {

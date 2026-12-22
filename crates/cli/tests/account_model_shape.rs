@@ -4,7 +4,7 @@ async fn model_browser_helper_delivers_once_without_startup_or_secret_output() {
     use std::process::Stdio;
     use tokio::process::Command;
     use tokio::time::{Duration, timeout};
-    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("root");
+    let root = tempfile::tempdir().expect("root");
     let browser = LoginBrowserHandoff::new(root.path()).await.expect("socket");
     assert_eq!(std::fs::read_dir(root.path()).expect("population").count(), 1);
     let url = "https://chatgpt.com/auth/login?secret=fixture";

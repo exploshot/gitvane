@@ -64,7 +64,7 @@ pub(crate) async fn fixture() -> Fixture {
         scheduler,
         ReadServices::default(),
         leases,
-        std::env::temp_dir(),
+        host_data.path().to_path_buf(),
         vec![(ProtocolText::try_from(GRANT_LABEL.to_owned()).expect("label"), admission)],
     )
     .expect("binding")

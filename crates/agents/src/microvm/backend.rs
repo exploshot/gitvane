@@ -1133,15 +1133,6 @@ pub(crate) fn copy_sparse_preallocated(
     copy_sparse_inner(source, destination, session_id, true)
 }
 
-#[cfg(feature = "test-support")]
-pub fn copy_sparse_preallocated_for_test(
-    source: &File,
-    destination: &File,
-    session_id: &MicroVmSessionId,
-) -> Result<()> {
-    copy_sparse_preallocated(source, destination, session_id)
-}
-
 fn open_regular(
     path: &Path,
     writable: bool,

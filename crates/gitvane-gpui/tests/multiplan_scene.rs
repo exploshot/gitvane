@@ -2,7 +2,7 @@ use gitvane_gpui::model::{MultiplanLens, MultiplanScene};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBoardGroup, MultiplanBucket, MultiplanCiStatus,
     MultiplanCriticalPath, MultiplanDependency, MultiplanDependencyKind, MultiplanGraphSnapshot,
-    MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRepository,
+    MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRepository,
     MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
 };
 
@@ -73,7 +73,12 @@ fn analysis() -> MultiplanAnalysis {
                 created_at_ms: 0,
                 updated_at_ms: 0,
             },
-            groups: Vec::new(),
+            groups: vec![MultiplanGroup {
+                id: "group".to_owned(),
+                multiplan_id: PLAN_ID.to_owned(),
+                label: "Group".to_owned(),
+                order: 0,
+            }],
             prs: nodes.clone(),
             dependencies: Vec::new(),
             questions: Vec::new(),

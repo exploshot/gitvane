@@ -28,6 +28,7 @@ use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::transport::TransportOperation;
 
 const LIST_ABOUT: &str = "List stacks in the repository";
+const ADOPT_SOURCE_GROUP: &str = "adopt_source";
 const ADOPT_ABOUT: &str = "Adopt a discovered stack candidate, local or remote-only";
 const CANDIDATES_ABOUT: &str =
     "List remote-only stack candidates discovered from open pull requests";
@@ -206,9 +207,9 @@ const BIND_PROVIDER_TOKEN_MISMATCH: &str =
 pub enum StackCommand {
     #[command(about = LIST_ABOUT)]
     List,
-    #[command(about = ADOPT_ABOUT)]
+    #[command(about = ADOPT_ABOUT, group(clap::ArgGroup::new(ADOPT_SOURCE_GROUP).required(true).args(["candidate_id", "branches"])))]
     Adopt {
-        #[arg(help = "Discovered candidate to adopt", value_parser = crate::parse_text, required_unless_present = "branches", conflicts_with_all = ["branches", "token_env", "token_file"])]
+        #[arg(help = "Discovered candidate to adopt", value_parser = crate::parse_text, conflicts_with_all = ["branches", "token_env", "token_file"])]
         candidate_id: Option<String>,
         #[arg(long, help = "Saved stack to extend", value_parser = crate::parse_text, conflicts_with = "branches")]
         into_stack: Option<String>,

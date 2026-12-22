@@ -927,7 +927,10 @@ pub fn check_scratch_root(app_data_dir: &Path) -> Result<()> {
 pub fn check_preview_sidecars(resource_dir: Option<&Path>) -> Result<()> {
     let _directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
     #[cfg(target_os = "linux")]
-    LinuxSidecars::resolve(&_directory.join(SIDECAR_DIRECTORY), host_architecture()?)?;
+    agents::microvm::linux::LinuxSidecars::resolve(
+        &_directory.join(SIDECAR_DIRECTORY),
+        host_architecture()?,
+    )?;
     Ok(())
 }
 

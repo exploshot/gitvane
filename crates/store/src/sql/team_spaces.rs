@@ -335,7 +335,6 @@ pub fn begin_space_entry_attempt(
     check_entry(entry)?;
     let key = entry_key(space, seq);
     store.durable().commit_optimistic(|snapshot| {
-        snapshot.get(&TEAM_SPACES, &space_key(space))?.ok_or_else(missing_space)?;
         let version = snapshot.version(&TEAM_SPACE_ENTRIES, &key)?;
         let rows = rows_in(snapshot, space)?;
         let mut writes = WriteSet::new();
@@ -346,6 +345,7 @@ pub fn begin_space_entry_attempt(
             Some(&settled) => return Ok((writes, settled)),
             None => StoredSpaceEntryState::Attempting(1),
         };
+        stage_space(snapshot, &mut writes, space, |previous| previous.ok_or_else(missing_space))?;
         require_epoch_kept(&rows, seq, entry)?;
         let row = StoredSpaceEntry { state, ..entry.clone() };
         writes.put_if(&TEAM_SPACE_ENTRIES, &key, version, &row)?;

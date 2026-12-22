@@ -1,0 +1,29 @@
+import Foundation
+
+protocol CompanionConnection: AnyObject, Sendable {
+    func pair(secret: String, phoneName: String) async throws
+    func pairingAnswer() async throws -> PairedComputer
+
+    func start()
+    func nextState() async -> ConnectionState?
+    func suspend()
+    func resume()
+    func close()
+
+    func repositories() async throws -> [CompanionRepository]
+    func status(repository: String) async throws -> CompanionStatus
+    func worktrees(repository: String) async throws -> [CompanionWorktree]
+    func runs(repository: String) async throws -> [CompanionRun]
+    func approvals() async throws -> [CompanionApproval]
+    func pendingToolCalls() async throws -> [CompanionToolCall]
+    func reviews(repository: String) async throws -> [CompanionReview]
+    func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary
+    func actions() async throws -> [CompanionActionRecord]
+    func act(sequence: UInt64, action: CompanionAction) async throws
+
+    func watchRun(runId: String) async throws -> UInt64
+    func nextRunEvent(watch: UInt64) async throws -> RunEvent?
+    func endWatch(watch: UInt64)
+}
+
+typealias OpenConnection = @MainActor (Data, ComputerAddress) throws -> any CompanionConnection

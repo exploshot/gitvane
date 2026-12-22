@@ -21,6 +21,7 @@ members = [
     "crates/daemon",
     "crates/cli",
     "crates/gitvane-gpui",
+    "crates/companion-client-ffi",
 ]
 
 [workspace.package]

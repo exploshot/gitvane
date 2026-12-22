@@ -1,0 +1,26 @@
+[package]
+name = "companion-client-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[lib]
+name = "companion_client_ffi"
+path = "src/lib.rs"
+test = false
+
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+test = false
+
+[dependencies]
+companion-client = { workspace = true }
+iroh = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+uniffi = { version = "=0.33.0", features = ["tokio"] }

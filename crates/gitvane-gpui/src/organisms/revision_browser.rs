@@ -16,6 +16,7 @@ use crate::element_ids::{
     REVISION_BROWSER_MODAL_SELECTOR, REVISION_BROWSER_SEARCH_ID, revision_browser_row_id,
 };
 use crate::model::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
+use crate::molecules::image_sheet;
 use crate::organisms::{
     ModalSections, ModalShell, SourceEditor, modal_bar, modal_empty, modal_footer, modal_shell,
     source_editor,
@@ -122,6 +123,7 @@ fn body(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div 
             FileState::Loading => empty(copy::REVISION_BROWSER_FILE_LOADING),
             FileState::Unavailable => empty(copy::REVISION_BROWSER_FILE_UNAVAILABLE),
             FileState::Ready(text) => file_body(path, text),
+            FileState::Drawing(preview) => image_sheet(preview),
         };
     }
     if model.tree_unavailable() {

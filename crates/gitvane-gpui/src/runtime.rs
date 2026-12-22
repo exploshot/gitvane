@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll};
 
 use crate::instrumentation::{
@@ -86,6 +86,7 @@ use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
+use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
@@ -134,14 +135,13 @@ use shared_types::{
     CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
     GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, IssueTransition, JobId, JobProgress,
-    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
-    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
-    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceReview,
+    HistorySearchRequest, IssueTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
+    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
+    ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
+    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -154,7 +154,7 @@ use shared_types::{
 use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
@@ -202,11 +202,12 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision,
-    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
-    PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
-    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin,
-    SourceRequest, SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments,
+    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
+    ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
+    MarkChange, PageRequest, ParsedSources, PictureId, PreviewRuntimeState, PreviewTarget,
+    ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest,
+    SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -234,6 +235,8 @@ const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const PICTURE_OPERATION: &str = "read_picture";
+static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
@@ -3448,13 +3451,12 @@ impl RepositoryRuntime {
         path: PathBuf,
         file: String,
         revision: String,
-    ) -> RuntimeFuture<Vec<u8>> {
+    ) -> RuntimeFuture<FileState> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::FileAtRevision { path: file, revision })
-                .await?
-                .into_file_at_revision()
+            let read = ReadOperation::FileAtRevision { path: file.clone(), revision };
+            let bytes = session.load(path, read).await?.into_file_at_revision()?;
+            run_blocking(PICTURE_OPERATION, move || FileState::read(&file, bytes)).await
         })
     }
 
@@ -4617,10 +4619,29 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
+    pub fn image_blob(
+        &self,
+        path: PathBuf,
+        PictureId { oid, drawing }: PictureId,
+        wanted: Weak<()>,
+        renderer: SvgRenderer,
+    ) -> RuntimeFuture<LoadedImage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.load(path, ReadOperation::ImageBlob { oid }).await?.into_image_blob()
+            let read = session.load(path, ReadOperation::ImageBlob { oid }).await?;
+            let blob = read.into_image_blob()?;
+            let slot = PICTURE_SLOTS
+                .acquire()
+                .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            if wanted.strong_count() == 0 {
+                return Ok((ImagePreview::Notice(ImageNotice::Loading), None));
+            }
+            run_blocking(PICTURE_OPERATION, move || {
+                let _slot = slot;
+                Ok(image_preview(blob, drawing, renderer))
+            })
+            .await
         })
     }
 

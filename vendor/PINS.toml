@@ -76,7 +76,7 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153); the SVG renderer loads no file or address an image element names, only data URLs (NGG-4269)"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
@@ -86,6 +86,7 @@ local_patch = "render_to_image compiled outside test-support so a release window
 "src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
 "src/elements/web_view.rs" = "0f4a104f008e590a197d87be99efd82876703610555c560a25660d6acb5e5e46"
 "src/platform.rs" = "b8e65a610cbde9f4ea3fd1459c50227f887060a7fec8da5c929cb71d72caa00a"
+"src/svg_renderer.rs" = "fd34f6ca8f8f15e5f2e59bcf5f56363b65a7af787dd54892e8c0326e27332a44"
 "src/window.rs" = "20d473a3162028ddf2893ce3f83184aa7533ce9b5a3894a048854b4162e26f7d"
 
 [[crate]]

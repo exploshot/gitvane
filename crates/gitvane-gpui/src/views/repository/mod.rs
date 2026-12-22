@@ -78,15 +78,15 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
     ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
     DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
-    DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
-    GraphModel, GraphRefAction, GraphRefView, GraphStatus, HistoryPurgeModel, HistoryReorder,
-    HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect,
-    LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
-    OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
-    PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft,
-    RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    DivergenceKey, FileLocation, FileState, FindState, GraphColumn, GraphColumns, GraphHover,
+    GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus, HistoryPurgeModel,
+    HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
+    Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
+    OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
+    PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary,
+    RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState,
+    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow,
     SectionStates, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase,
@@ -114,10 +114,10 @@ use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
     CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
     CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ConflictScrolls, ContextHost,
-    DependencyLens, DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction,
-    GraphInsightsProps, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction,
-    MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor,
-    StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    DependencyLens, DetailIntent, DiffTools, DiffViewer, FileText, FocusAction, GraphInsightsProps,
+    HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction, MenuHandler, ModeAction,
+    RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor, StashPage,
+    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
     WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
     WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
     compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
@@ -426,7 +426,7 @@ pub struct RepositoryView {
     composer: ComposerModel,
     source: SourceEditModel,
     file_gate: LoadGate,
-    file_content: FileContent,
+    file_content: FileState,
     source_editor: Option<CodeEditor>,
     drafts: Rc<RefCell<CommitDrafts>>,
     discard_focus: FocusHandle,
@@ -642,7 +642,7 @@ impl RepositoryView {
             composer,
             source: SourceEditModel::default(),
             file_gate: LoadGate::default(),
-            file_content: FileContent::default(),
+            file_content: FileState::default(),
             source_editor: None,
             drafts,
             discard_focus: cx.focus_handle(),
@@ -2648,16 +2648,13 @@ impl RepositoryView {
 
     fn load_file_view(&mut self, path: String, revision: String, cx: &mut Context<Self>) {
         let generation = self.file_gate.begin();
-        self.file_content = FileContent::default();
+        self.file_content = FileState::default();
         let loading = self.runtime.file_at_revision(self.path.clone(), path, revision);
         self.spawn_tracked(copy::JOB_LOADING_FILE_VIEW, loading, cx, move |view, outcome, cx| {
             if view.file_gate.admits(generation) {
-                match outcome.map(String::from_utf8) {
-                    Ok(Ok(text)) => view.file_content = FileContent::Text(text),
-                    Ok(Err(_)) | Err(Error::FileInspectionRefused { .. }) => {
-                        view.file_content = FileContent::Unavailable
-                    }
-                    Err(error) => push_note(
+                match view.file_content.settle(outcome) {
+                    None | Some(Error::FileInspectionRefused { .. }) => {}
+                    Some(error) => push_note(
                         &view.messages,
                         copy::FILE_VIEW_FAILED,
                         Some(error.to_string()),
@@ -2677,7 +2674,7 @@ impl RepositoryView {
             (DiffMode::File, Some((path, revision))) => self.load_file_view(path, revision, cx),
             _ => {
                 self.file_gate.begin();
-                self.file_content = FileContent::default();
+                self.file_content = FileState::default();
             }
         }
         cx.notify();
@@ -2859,13 +2856,17 @@ impl RepositoryView {
     }
 
     fn load_images(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
+        let renderer = cx.svg_renderer();
+        let wanted = self.slot_diff(slot).wanted();
         let loads = self
             .slot_diff(slot)
             .pending_images()
             .into_iter()
-            .map(|oid| {
-                let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
-                (oid, loading)
+            .map(|image| {
+                let (path, renderer) = (self.path.clone(), renderer.clone());
+                let loading =
+                    self.runtime.image_blob(path, image.clone(), wanted.clone(), renderer);
+                (image, loading)
             })
             .collect();
         load_diff_images(

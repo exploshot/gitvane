@@ -45,6 +45,7 @@ mod diff_syntax;
 mod diff_threads;
 mod edge_router;
 mod engine;
+mod excalidraw;
 mod feedback;
 mod file_tree;
 mod find;
@@ -290,8 +291,8 @@ pub use detail::{
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths,
-    GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache,
-    diff_read, flatten, image_change_line, image_preview, is_image_path,
+    GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, LoadedImage, PictureId,
+    ReadyImage, TokenCache, diff_read, flatten, image_change_line, image_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -305,6 +306,7 @@ pub use diff_syntax::{
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
+pub use excalidraw::{Drawing, DrawingError, drawing_preview, excalidraw_drawing};
 pub use feedback::{AttachedImage, FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};

@@ -397,9 +397,11 @@ pub fn spawn_tracked_with<V: 'static, T: 'static>(
                     .await
             }
             (Some(label), None) if routine => {
-                track_routine(&jobs, &messages, label, work, cx).await
+                track_routine(&jobs, &messages, label, work, classify, cx).await
             }
-            (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
+            (Some(label), None) => {
+                track_classified(&jobs, &messages, label, work, classify, cx).await
+            }
             (None, _) => work.await,
         };
         if let Ok(value) = &outcome
@@ -488,10 +490,11 @@ pub async fn track_routine<T>(
     messages: &Entity<MessageCentre>,
     label: &'static str,
     work: impl Future<Output = Result<T>>,
+    classify: impl Fn(&T) -> JobOutcome,
     cx: &mut AsyncApp,
 ) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
-    settle_work(jobs, messages, id, work, |_| JobOutcome::Finished, cx).await
+    settle_work(jobs, messages, id, work, classify, cx).await
 }
 
 pub async fn track_classified<T>(

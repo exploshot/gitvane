@@ -3838,18 +3838,19 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
             let signal = index_ready::IndexSignal::of(&session, &path);
-            let mut wake = index_ready::IndexWake::new(signal, &path)?;
+            let mut wake = index_ready::IndexWake::new(signal);
+            let mut waiting = true;
             loop {
                 wake.mark();
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
                     .and_then(|output| output.into_message_insights())?;
-                if insights.availability != shared_types::MessageAvailability::Indexing
-                    || !wake.wait(crate::theme::MESSAGE_INSIGHTS_IDLE_LIMIT).await?
+                if insights.availability != shared_types::MessageAvailability::Indexing || !waiting
                 {
                     return Ok(insights);
                 }
+                waiting = wake.wait(crate::theme::MESSAGE_INSIGHTS_IDLE_LIMIT).await?;
             }
         })
     }

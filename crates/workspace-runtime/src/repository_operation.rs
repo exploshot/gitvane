@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::preview::PreviewMappingOutcome;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{RemoteSessionId, RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{MIN_FRAME_BYTES, RemoteSessionId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{JobCancelRequest, JobId, JobProgress, RepositorySettings};
@@ -114,6 +114,9 @@ impl RpcOperation for RepositoryOperation {
             Self::LiveControl(operation) => operation.method(),
             Self::ConflictDispatch { .. } => RpcMethod::RepositoryConflictDispatch,
         }
+    }
+    fn expected_response_bytes(&self) -> Option<usize> {
+        matches!(self, Self::IndexProgress { .. }).then_some(MIN_FRAME_BYTES)
     }
     fn interrupted_outcome_unknown(&self) -> bool {
         match self {

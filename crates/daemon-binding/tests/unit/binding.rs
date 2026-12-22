@@ -149,7 +149,7 @@ fn enroll(scope: &RepositoryScope, path: &Path) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn index_progress_answers_when_the_repository_index_moves() {
+async fn index_progress_answers_when_an_index_moves() {
     let (root, scope, scheduler, mut binding) = fixture();
     let repository = git2::Repository::open(root.path()).unwrap();
     commit_subtree_fixture(&repository, root.path(), "content");
@@ -165,7 +165,7 @@ async fn index_progress_answers_when_the_repository_index_moves() {
     binding.session_opened(&session).unwrap();
     let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
     let mut wait = request(&session, grant.clone(), 1);
-    wait.params = RepositoryOperation::IndexProgress { seen: None };
+    wait.params = RepositoryOperation::IndexProgress { seen: Some(0) };
     let mut read = request(&session, grant, 2);
     read.params = ReadOperation::MessageInsights { message: None }.into();
     let (progress, insights) = tokio::join!(
@@ -173,7 +173,7 @@ async fn index_progress_answers_when_the_repository_index_moves() {
         binding.execute(read, Cancellation::default()),
     );
     insights.unwrap();
-    assert!(matches!(progress.unwrap(), RepositoryResult::IndexProgress { generation: Some(_) }));
+    assert!(matches!(progress.unwrap(), RepositoryResult::IndexProgress { generation: Some(1..) }));
     tokio::task::spawn_blocking(move || history.shutdown()).await.unwrap().unwrap();
 }
 

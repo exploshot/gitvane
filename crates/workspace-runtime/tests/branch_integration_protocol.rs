@@ -29,6 +29,7 @@ fn branch_integration_mutations_round_trip_for_remote_targets() {
         moved_commits: 1,
         moved_commit_ids: vec![SOURCE_OID.to_owned()],
         undo_ref: format!("{TARGET_REF}@{{1}}"),
+        leftover: None,
     };
     let mutations = [
         (

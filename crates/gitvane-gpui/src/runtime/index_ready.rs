@@ -56,42 +56,33 @@ impl IndexSignal {
 
 pub struct IndexWake {
     signal: IndexSignal,
-    repository: String,
     seen: Option<u64>,
 }
 
 impl IndexWake {
-    pub fn new(signal: IndexSignal, path: &Path) -> Result<Self> {
-        let unavailable = || Error::RepositoryPathUnavailable { path: path.to_owned() };
-        let key = match &signal {
-            IndexSignal::Local(_) => path.canonicalize().map_err(|_| unavailable())?,
-            IndexSignal::Remote(_) => path.to_owned(),
-        };
-        let repository = key.to_str().ok_or_else(unavailable)?.to_owned();
-        Ok(Self { signal, repository, seen: None })
+    pub fn new(signal: IndexSignal) -> Self {
+        Self { signal, seen: None }
     }
 
     pub fn mark(&mut self) {
-        if let IndexSignal::Local(Some(changes)) = &self.signal {
-            self.seen = changes.borrow().get(&self.repository).copied();
+        if let IndexSignal::Local(Some(changes)) = &mut self.signal {
+            changes.borrow_and_update();
         }
     }
 
     pub async fn wait(&mut self, budget: Duration) -> Result<bool> {
-        let Self { signal, repository, seen } = self;
+        let Self { signal, seen } = self;
         let changed = async {
             match signal {
                 IndexSignal::Local(None) => Err(Error::HistoryIndexServiceStopped),
-                IndexSignal::Local(Some(changes)) => changes
-                    .wait_for(|generations| generations.get(repository.as_str()).copied() != *seen)
-                    .await
-                    .map(drop)
-                    .map_err(|_| Error::HistoryIndexServiceStopped),
+                IndexSignal::Local(Some(changes)) => {
+                    changes.changed().await.map_err(|_| Error::HistoryIndexServiceStopped)
+                }
                 IndexSignal::Remote(wait) => loop {
                     let current = wait(*seen).await?;
                     if current != *seen {
                         *seen = current;
-                        return Ok::<(), Error>(());
+                        return Ok(());
                     }
                     tokio::time::sleep(INDEX_READ_INTERVAL).await;
                 },

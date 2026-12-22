@@ -20,7 +20,9 @@ use shared_types::remote_consent::{
 };
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcResponse};
+use shared_types::remote_protocol::{
+    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcMethod, RpcOperation, RpcResponse,
+};
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
@@ -399,6 +401,7 @@ pub struct HeadlessSession {
     daemon_version: String,
     resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
+    closing: Cancellation,
     consent: Arc<dyn DaemonDeploymentConsent>,
     consent_request: RemoteDeploymentConsentRequest,
     outputs: Arc<Mutex<OutputOwner>>,
@@ -486,6 +489,7 @@ impl HeadlessSession {
             resource_bundle_status: connection.resource_bundle_status(),
             consent_request: connection.consent_request().clone(),
             connection: tokio::sync::RwLock::new(Some(connection)),
+            closing: Cancellation::default(),
             consent,
             outputs,
             forwarding,
@@ -573,10 +577,13 @@ impl RemoteSession for HeadlessSession {
                 .ok_or(Error::RemoteSessionUnavailable)?
                 .grant_id()
                 .clone();
+            let abandonable = operation.method() == RpcMethod::RepositoryRead;
             let connection = self.connection.read().await;
-            match connection.as_ref() {
-                Some(connection) => connection.request_grant(grant, operation, cancellation).await,
-                None => Err(Error::RemotePeerClosed),
+            let live = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
+            tokio::select! {
+                biased;
+                () = self.closing.cancelled(), if abandonable => Err(Error::RemotePeerClosed),
+                response = live.request_grant(grant, operation, cancellation) => response,
             }
         })
     }
@@ -601,6 +608,7 @@ impl RemoteSession for HeadlessSession {
         Box::pin(async move {
             self.forwarding.abort();
             self.invalidation_forwarding.abort();
+            self.closing.request();
             match self.connection.write().await.take() {
                 Some(connection) => connection.shutdown().await,
                 None => Ok(()),

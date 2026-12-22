@@ -119,7 +119,7 @@ pub use self::{
     write_set::WriteSet,
 };
 use self::{
-    committer::{QueuedWrite, begin_immediate},
+    committer::{QueuedWrite, WriteClaim, begin_immediate},
     foreign_commits::ForeignCommitWatch,
     format::{
         MIGRATION_STEPS, migrate, open_database, record_format_marker, refuse_network_filesystem,
@@ -253,11 +253,14 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| store_failure("submit", ENGINE_SUBJECT, "engine closed"))?;
         self.metrics.enqueued();
-        queue.send(QueuedWrite { set, completion, enqueued: Instant::now() }).map_err(|error| {
-            self.metrics.dequeued();
-            store_err("submit", ENGINE_SUBJECT)(error)
-        })?;
-        Ok(PendingCommit::new(receipt))
+        let claim = WriteClaim::default();
+        queue
+            .send(QueuedWrite { set, completion, enqueued: Instant::now(), claim: claim.clone() })
+            .map_err(|error| {
+                self.metrics.dequeued();
+                store_err("submit", ENGINE_SUBJECT)(error)
+            })?;
+        Ok(PendingCommit::new(receipt, claim))
     }
 
     pub fn metrics(&self) -> MetricsSnapshot {

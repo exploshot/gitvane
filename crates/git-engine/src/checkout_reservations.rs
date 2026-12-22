@@ -54,7 +54,9 @@ pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
         return Err(refusal("checkout reservation lock is not a regular file"));
     }
     hold_within_wait(&file, common)?;
-    record_holder(&file).map_err(|error| refusal(error.to_string()))?;
+    if let Err(error) = record_holder(&file) {
+        tracing::warn!(%error, "checkout reservation holder was not recorded");
+    }
     Ok(file)
 }
 
@@ -101,7 +103,7 @@ fn recorded_holder(file: &std::fs::File) -> Result<String, Error> {
     if holder.is_empty() || !holder.bytes().all(|byte| byte.is_ascii_digit()) {
         return Ok(UNRECORDED_HOLDER.to_owned());
     }
-    Ok(format!("process {holder}"))
+    Ok(format!("process {holder}, the last one recorded"))
 }
 
 #[cfg(not(unix))]

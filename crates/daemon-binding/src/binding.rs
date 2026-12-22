@@ -1248,19 +1248,14 @@ impl DaemonReadBinding {
     ) -> Result<RepositoryResult> {
         let (session, grant) = self.grant(request)?;
         let _operation = GrantOperation::begin(Arc::clone(&grant))?;
-        let repository = grant
-            .admission
-            .canonical()
-            .to_str()
-            .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
         let index =
             self.services.history_index.as_ref().ok_or(Error::HistoryIndexServiceStopped)?;
         let mut progress = index.subscribe_progress();
         let changed = async {
             progress
-                .wait_for(|generations| generations.get(repository).copied() != seen)
+                .wait_for(|generations| index_generation(generations) != seen)
                 .await
-                .map(|generations| generations.get(repository).copied())
+                .map(|generations| index_generation(&generations))
         };
         let generation = tokio::select! {
             generation = changed => generation.map_err(|_| Error::HistoryIndexServiceStopped)?,
@@ -3552,6 +3547,10 @@ fn job_cancelled(job: &JobId) -> Error {
         reason: CANCELLED.to_owned(),
         cause: shared_errors::JobCancellationCause::RequestedByUser,
     }
+}
+
+fn index_generation(generations: &HashMap<String, u64>) -> Option<u64> {
+    Some(generations.values().sum())
 }
 
 fn job_id(session: &Session, key: &str) -> JobId {

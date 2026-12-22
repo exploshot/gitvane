@@ -100,6 +100,7 @@ pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 2;
 const CACHED_GITHUB_PULLS: usize = 3;
 pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
     * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);
+const MAX_CACHED_DETAIL_PAGES: usize = 32;
 const MAX_CACHED_PAGE_BYTES: usize = 2 * 1024 * 1024;
 const POISONED_PAGE_CACHE: &str = "provider page cache is unavailable";
 const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
@@ -946,9 +947,12 @@ pub struct ApiClient {
     credential_source: CredentialSource,
     caller: SpendCaller,
     github_requests: Arc<Semaphore>,
-    revalidated_pages: Mutex<BoundedFifoMap<CachedPage>>,
+    file_pages: PageCache,
+    detail_pages: PageCache,
     list_pages: ListPageCache,
 }
+
+type PageCache = Mutex<BoundedFifoMap<CachedPage>>;
 
 #[derive(Clone)]
 struct CachedPage {
@@ -990,7 +994,8 @@ impl ApiClient {
             credential_source: CredentialSource::Supplied,
             caller,
             github_requests,
-            revalidated_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
+            file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
+            detail_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_DETAIL_PAGES)?),
             list_pages: ListPageCache::new()?,
         })
     }
@@ -1070,7 +1075,13 @@ impl ApiClient {
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if validator.is_none() && self.is_github_file_route(segments) {
             let page = self
-                .revalidated_page(&endpoint, &url, visited_pages, crate::github::check_changed_file)
+                .revalidated_page(
+                    &endpoint,
+                    &url,
+                    visited_pages,
+                    crate::github::check_changed_file,
+                    &self.file_pages,
+                )
                 .await?;
             return Ok(ConditionalFetch::Fresh { value: page, validator: None, server_at: None });
         }
@@ -1523,7 +1534,13 @@ impl ApiClient {
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if self.is_github_file_route(segments) {
             return self
-                .revalidated_page(&endpoint, &url, visited_pages, crate::github::check_changed_file)
+                .revalidated_page(
+                    &endpoint,
+                    &url,
+                    visited_pages,
+                    crate::github::check_changed_file,
+                    &self.file_pages,
+                )
                 .await;
         }
         let response = self.request(Method::GET, url.clone(), None).await?;
@@ -1550,7 +1567,7 @@ impl ApiClient {
         cursor: PageCursor,
     ) -> Result<Page<Value>> {
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
-        self.revalidated_page(&endpoint, &url, visited_pages, |_| Ok(())).await
+        self.revalidated_page(&endpoint, &url, visited_pages, |_| Ok(()), &self.detail_pages).await
     }
 
     fn is_github_file_route(&self, segments: &[&str]) -> bool {
@@ -1567,14 +1584,11 @@ impl ApiClient {
         url: &Url,
         visited_pages: BTreeSet<u32>,
         accept: fn(&Value) -> Result<()>,
+        cache: &PageCache,
     ) -> Result<Page<Value>> {
         let key = RequestKey::for_url(url)?;
-        let cached = self
-            .revalidated_pages
-            .lock()
-            .map_err(|_| invalid(POISONED_PAGE_CACHE))?
-            .get(key.as_str())
-            .cloned();
+        let cached =
+            cache.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?.get(key.as_str()).cloned();
         let conditional = match &cached {
             Some(page) => page.validator.request_headers()?,
             None => HeaderMap::new(),
@@ -1604,13 +1618,14 @@ impl ApiClient {
             accept(item)?;
         }
         if response.status.is_success() {
-            let validator = if response.body.len() <= MAX_CACHED_PAGE_BYTES {
+            let may_gain_a_successor = page.next.is_none() && is_full_page(page.items.len());
+            let validator = if response.body.len() <= MAX_CACHED_PAGE_BYTES && !may_gain_a_successor
+            {
                 CachedValidator::from_headers(&response.headers, self.clock.unix_seconds()?)
             } else {
                 None
             };
-            let mut pages =
-                self.revalidated_pages.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?;
+            let mut pages = cache.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?;
             match validator {
                 Some(validator) => {
                     pages.insert(key.as_str(), CachedPage { validator, response: response.clone() })

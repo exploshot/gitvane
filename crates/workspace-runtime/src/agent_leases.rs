@@ -136,6 +136,7 @@ fn map_lease_error(error: LeaseError) -> Error {
         LeaseError::StateUnavailable => {
             Error::Ipc { detail: AGENT_LEASE_STATE_UNAVAILABLE.to_string() }
         }
+        LeaseError::LedgerBusy => Error::RepositoryScopeBusy,
         LeaseError::InvalidClock => {
             Error::Validation { reason: AGENT_LEASE_CLOCK_INVALID.to_string() }
         }

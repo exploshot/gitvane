@@ -2161,7 +2161,8 @@ impl ReviewView {
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         cx.spawn(async move |this, cx| {
             let label = copy::JOB_LOADING_HIGHLIGHTING;
-            let outcome = track_routine(&jobs, &messages, label, loading, cx).await;
+            let outcome =
+                track_routine(&jobs, &messages, label, loading, |_| JobOutcome::Finished, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if let DiffEffect::Failed(detail) = view.model.diff_mut().apply_sources(outcome)

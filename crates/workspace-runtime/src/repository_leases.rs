@@ -620,7 +620,14 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
             return Ok(());
         }
         let validation = self.backend.validate();
-        let close = self.close_record(true);
+        let close = match self.close_record(true) {
+            Err(LeaseError::RepositoryLeasePending { .. }) => {
+                tracing::warn!("repository lease record left for the next holder to supersede");
+                self.record_closed = true;
+                Ok(())
+            }
+            close => close,
+        };
         let release = close.and_then(|()| {
             flock(&self.lock, FlockOperation::Unlock).map_err(io)?;
             if let Some(coordination_guard) = &self.coordination_guard {

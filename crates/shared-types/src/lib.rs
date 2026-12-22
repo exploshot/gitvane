@@ -376,7 +376,7 @@ pub mod signing;
 pub use branch_integration::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession,
+    BranchIntegrationSession, IntegrationLeftover,
 };
 
 pub use durable::{

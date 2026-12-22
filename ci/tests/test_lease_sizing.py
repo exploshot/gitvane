@@ -166,6 +166,53 @@ class LeaseSizingTests(unittest.TestCase):
                     self.assertEqual(gate.module_command_slots(command, dict(environment, DAGGER_ENGINE_SLOTS='4'))[7],
                                      '--engine-slots=4')
 
+    def test_lease_memory_reaches_the_ci_module_and_the_capacity_probe(self):
+        client = load('lease_memory_client', 'ci/dagger-lease/dagger-lease')
+        gate = load('lease_memory_gate', 'tools/ci/gate.py')
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        broker = mock.Mock()
+        reply = {'lease_id': 'l1', 'engine': 'lab', 'engine_id': 'stable-lab', 'engine_url': 'tcp://lab:8080',
+                 'slot': 2, 'slots': 3, 'ttl': 3600, 'memory_bytes': 8947848533}
+        broker.call.return_value = (200, reply, {})
+        lease, error = client.acquire(broker, 'org/repo', 'job', 'runner', 10, None, ())
+        self.assertIsNone(error)
+        self.assertEqual(lease.lease_memory_bytes, 8947848533)
+        for memory in (None, 0, -1, True, 1.5, '4'):
+            broker.call.return_value = (200, dict(reply, memory_bytes=memory), {})
+            other, error = client.acquire(broker, 'org/repo', 'job', 'runner', 10, None, ())
+            self.assertIsNone(other.lease_memory_bytes)
+            other.release()
+        broker.call.return_value = (200, reply, {})
+        try:
+            with tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(client, 'cache_state_dir', return_value=directory), \
+                    mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                    mock.patch.object(client.subprocess, 'Popen') as child:
+                child.return_value.wait.return_value = 0
+                env = {'DAGGER_BROKER_URL': 'http://broker.invalid', 'DAGGER_BROKER_TOKEN': 'a' * 40,
+                       'DAGGER_REPO': 'org/repo', 'DAGGER_ENGINE_MEMORY_BYTES': '1'}
+                self.assertEqual(client.main(['--require', '--', 'true'], env=env), 0)
+            self.assertEqual(child.call_args.kwargs['env']['DAGGER_ENGINE_MEMORY_BYTES'], '8947848533')
+        finally:
+            lease.release()
+        command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.', '--run-id=fixture']
+        env = {'DAGGER_ENGINE_ID': 'lab', 'DAGGER_ENGINE_SLOTS': '3', 'DAGGER_ENGINE_MEMORY_BYTES': '8947848533'}
+        actual = gate.module_command_slots(command, env)
+        position = actual.index('--engine-slots=3')
+        self.assertEqual(actual[position:position + 2], ['--engine-slots=3', '--engine-memory-bytes=8947848533'])
+        gate.validate_verify_command(gate.argparse.Namespace(command=actual, stamp='.gate.sha'))
+        gate.canonical_verify_command(actual)
+        self.assertGreater(gate.verify_wall_seconds(actual), 0)
+        self.assertEqual(len(gate.module_command_slots(command, dict(env, DAGGER_ENGINE_MEMORY_BYTES=''))), len(command) + 1)
+        for memory in ('0', '-1', 'x', '1.5'):
+            with self.assertRaises(ValueError):
+                gate.module_command_slots(command, dict(env, DAGGER_ENGINE_MEMORY_BYTES=memory))
+            with self.assertRaises(ValueError):
+                gate.validate_verify_command(gate.argparse.Namespace(
+                    command=[value.replace('=8947848533', '=' + memory) for value in actual], stamp='.gate.sha'))
+        self.assertIn('lease_memory_bytes: this.engineMemoryBytes', method_body(source, 'engineCapacity'))
+        self.assertIn('sizeTestWorkers(await this.engineCapacity(source))', method_body(source, 'ciTests'))
+
     def test_rust_concurrency_counts_shards_workspace_and_ci_tools(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')

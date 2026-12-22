@@ -3,7 +3,7 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizeReleaseBuild, sizeRustTestThreads, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
 import { GIT_CREDENTIAL_ATTRIBUTES_LANE, HOOK_TESTS_LANE, MACOS_CLIPPY_LANE, MUSL_CLIPPY_LANE, MUSL_DAEMON_TESTS_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -337,10 +337,15 @@ export class Ci {
   @func()
   engineSlots: number
 
-  constructor(cacheSlot: string = '', engineSlots: number = AUTO_SIZING) {
+  @func()
+  engineMemoryBytes: number
+
+  constructor(cacheSlot: string = '', engineSlots: number = AUTO_SIZING, engineMemoryBytes: number = AUTO_SIZING) {
     if (!Number.isSafeInteger(engineSlots) || engineSlots <= 0) throw new Error('Engine slots must be supplied explicitly')
+    if (!Number.isSafeInteger(engineMemoryBytes) || engineMemoryBytes < AUTO_SIZING) throw new Error('Engine memory bytes must be a non-negative integer')
     this.cacheSlot = cacheSlot
     this.engineSlots = engineSlots
+    this.engineMemoryBytes = engineMemoryBytes
   }
 
   private cargoTargetVolume(name: string): string {
@@ -458,7 +463,8 @@ export class Ci {
       .withEnvVariable(CAPACITY_PROBE_RUN_ID_VARIABLE, probeRunId)
       .withExec(['python3', CAPACITY_PROBE_PATH, '--capacity'])
       .stdout()
-    return { ...JSON.parse(output) as EngineCapacity, lease_slots: this.engineSlots }
+    const probed = { ...JSON.parse(output) as EngineCapacity, lease_slots: this.engineSlots }
+    return this.engineMemoryBytes === AUTO_SIZING ? probed : { ...probed, lease_memory_bytes: this.engineMemoryBytes }
   }
 
   private async probedCargoJobs(source: Directory, override: number = AUTO_SIZING): Promise<number> {
@@ -1323,7 +1329,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0, changedPaths?: File): Promise<string> {
-    const jobs = await this.probedCargoJobs(source, cargoJobs)
+    const jobs = cargoJobs === AUTO_SIZING ? sizeTestWorkers(await this.engineCapacity(source)) : cargoJobs
     const crossSerialization = this.withLaneRunId(
       dag.container()
         .from(NODE_IMAGE)

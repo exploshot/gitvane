@@ -104,6 +104,8 @@ CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
 ENGINE_SLOTS_OPTION = '--engine-slots='
 ENGINE_SLOTS_VARIABLE = 'DAGGER_ENGINE_SLOTS'
+ENGINE_MEMORY_OPTION = '--engine-memory-bytes='
+ENGINE_MEMORY_VARIABLE = 'DAGGER_ENGINE_MEMORY_BYTES'
 ENGINE_SLOTS_PATTERN = re.compile(r'[1-9][0-9]*')
 LOCAL_DOCKER_PREFIXES = ('docker-image://', 'docker-container://')
 VERIFY_MINUTES_OPTION = '--verify-minutes='
@@ -1626,7 +1628,13 @@ def module_command_slots(command, environment):
     index = max(modules[0] + 2, command.index('call') + 1)
     if index < len(command) and command[index].startswith(CACHE_SLOT_OPTION):
         index += 1
-    return [*command[:index], ENGINE_SLOTS_OPTION + slots, *command[index:]]
+    memory = environment.get(ENGINE_MEMORY_VARIABLE, '')
+    if memory and not ENGINE_SLOTS_PATTERN.fullmatch(memory):
+        raise ValueError('DAGGER_ENGINE_MEMORY_BYTES must be a positive integer')
+    if any(value.startswith(ENGINE_MEMORY_OPTION) for value in command):
+        raise ValueError('Engine memory is derived from DAGGER_ENGINE_MEMORY_BYTES')
+    memory_options = [ENGINE_MEMORY_OPTION + memory] if memory else []
+    return [*command[:index], ENGINE_SLOTS_OPTION + slots, *memory_options, *command[index:]]
 
 
 def dagger_call(args):
@@ -1646,6 +1654,10 @@ def module_resource_options(options):
     if options and options[0].startswith(ENGINE_SLOTS_OPTION):
         if not ENGINE_SLOTS_PATTERN.fullmatch(options[0][len(ENGINE_SLOTS_OPTION):]):
             raise ValueError('Broker engine slots must be a positive integer')
+        options = options[1:]
+    if options and options[0].startswith(ENGINE_MEMORY_OPTION):
+        if not ENGINE_SLOTS_PATTERN.fullmatch(options[0][len(ENGINE_MEMORY_OPTION):]):
+            raise ValueError('Engine memory bytes must be a positive integer')
         options = options[1:]
     return options
 

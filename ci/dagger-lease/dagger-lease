@@ -35,6 +35,9 @@ Engine identity (NGG-4131): the wrapped command gets the leased engine's stable 
                             No lease: remote engines (ssh Docker, tcp fallback) require an explicit
                             environment or .env.dagger value. Only a local Docker socket with no
                             DOCKER_HOST or a local unix DOCKER_HOST implies 1.
+  DAGGER_ENGINE_MEMORY_BYTES  per-lease memory budget from the /lease reply memory_bytes (the engine's own cap
+                            divided by its slots); absent when the broker does not report it. gate.py passes it
+                            to the CI module as --engine-memory-bytes. An operator value survives without it.
   DAGGER_ENGINE_PLATFORM    e.g. linux/arm64 (when the broker reports it)
   DAGGER_CACHE_SLOT         integer slot index of this lease on its engine, 0 <= slot < slots (lowest
                             free at grant time, unique per engine among the broker's live leases, reused
@@ -386,6 +389,7 @@ def ident(v):
 
 SLOT_VAR = "DAGGER_CACHE_SLOT"
 ENGINE_SLOTS_VAR = "DAGGER_ENGINE_SLOTS"
+ENGINE_MEMORY_VAR = "DAGGER_ENGINE_MEMORY_BYTES"
 IDENT_VARS = ("DAGGER_ENGINE_NAME", "DAGGER_ENGINE_ID", "DAGGER_ENGINE_PLATFORM", SLOT_VAR)
 LIVE = []  # leases not yet released/consumed: every way out of main() releases them
 
@@ -404,6 +408,8 @@ class Lease:
         self.engine_id = ident(d.get("engine_id")) or ident(d["engine"])
         self.engine_platform = ident(d.get("platform"))
         self.engine_slots = d.get("slots")
+        memory = d.get("memory_bytes")
+        self.lease_memory_bytes = memory if type(memory) is int and 0 < memory < 1 << 50 else None
         s = d.get("slot")
         self.slot = s if isinstance(s, int) and not isinstance(s, bool) and 0 <= s < 1024 else None
         self.url, self.ttl = d["engine_url"], d.get("ttl", 120)
@@ -669,6 +675,11 @@ def main(argv, env=os.environ):
             except ValueError as error:
                 log(str(error))
                 return EX_TEMPFAIL
+            lease_memory = getattr(lease, "lease_memory_bytes", None)
+            if lease_memory is None:
+                child_env.pop(ENGINE_MEMORY_VAR, None)
+            else:
+                child_env[ENGINE_MEMORY_VAR] = str(lease_memory)
             child_env["DAGGER_ENGINE_NAME"] = lease.engine
             child_env["DAGGER_ENGINE_ID"] = lease.engine_id
             if lease.engine_platform:

@@ -10,7 +10,7 @@ const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = 0
 
-export type EngineCapacity = { cpu_count: number; memory_bytes: number; lease_slots: number }
+export type EngineCapacity = { cpu_count: number; memory_bytes: number; lease_slots: number; lease_memory_bytes?: number }
 export type GateSizing = { cargoJobs: number; laneConcurrency: number; cargoConcurrency: number }
 
 function positiveSafeInteger(value: unknown, name: string): number {
@@ -24,10 +24,15 @@ function leaseBudget(capacity: EngineCapacity): Pick<EngineCapacity, 'cpu_count'
   const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
   const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
   const slots = positiveSafeInteger(capacity.lease_slots, 'Broker engine slots')
-  return {
-    cpu_count: Math.floor(Math.max(1, cpus - ENGINE_CPU_HEADROOM) / slots),
-    memory_bytes: Math.floor((memory - ENGINE_MEMORY_HEADROOM_BYTES) / slots),
-  }
+  const leaseMemory = capacity.lease_memory_bytes === undefined
+    ? Math.floor((memory - ENGINE_MEMORY_HEADROOM_BYTES) / slots)
+    : positiveSafeInteger(capacity.lease_memory_bytes, 'Lease memory bytes')
+  return { cpu_count: Math.max(1, cpus - ENGINE_CPU_HEADROOM), memory_bytes: leaseMemory }
+}
+
+export function sizeTestWorkers(capacity: EngineCapacity): number {
+  const slots = positiveSafeInteger(capacity.lease_slots, 'Broker engine slots')
+  return Math.ceil(leaseBudget(capacity).cpu_count / slots)
 }
 
 function concurrentCargoLanes(laneNames: readonly string[], cargoLaneNames: ReadonlySet<string>): number {

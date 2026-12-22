@@ -7,13 +7,15 @@ const GIB = 1024 ** 3
 test('one and four broker slots divide gate and release budgets and reject invalid capacity', () => {
   const capacity = { lease_slots: 1, cpu_count: 12, memory_bytes: 32 * GIB }
   assert.equal(sizeGate(capacity).cargoJobs, 10)
-  assert.equal(sizeGate({ ...capacity, lease_slots: 4 }).cargoJobs, 2)
+  // CPU is no longer divided by the slots (CL-844 P0.1): memory is the per-lease budget.
+  assert.equal(sizeGate({ ...capacity, lease_slots: 4 }).cargoJobs, 6)
   assert.throws(() => sizeGate({ cpu_count: capacity.cpu_count, memory_bytes: capacity.memory_bytes }))
-  assert.throws(() => sizeGate({ ...capacity, lease_slots: 4 }, 3), /budget/)
-  assert.throws(() => sizeGate({ ...capacity, cpu_count: 2, lease_slots: 4 }), /budget/)
+  assert.throws(() => sizeGate({ ...capacity, lease_slots: 4 }, 7), /budget/)
+  assert.equal(sizeGate({ ...capacity, cpu_count: 2, lease_slots: 4 }).cargoJobs, 1)
   assert.equal(sizeReleaseBuild(capacity), 7)
   assert.equal(sizeReleaseBuild({ ...capacity, lease_slots: 4 }), 1)
-  assert.throws(() => sizeReleaseBuild({ ...capacity, cpu_count: 2, lease_slots: 4 }), /budget/)
+  assert.equal(sizeReleaseBuild({ ...capacity, cpu_count: 2, lease_slots: 4 }), 1)
+  assert.throws(() => sizeReleaseBuild({ ...capacity, memory_bytes: 4 * GIB, lease_slots: 4 }), /budget/)
   for (const lease_slots of [0, -1, 1.5, Number.NaN, Infinity, null]) {
     assert.throws(() => sizeGate({ ...capacity, lease_slots }))
     assert.throws(() => sizeReleaseBuild({ ...capacity, lease_slots }))
@@ -181,15 +183,15 @@ test('a concurrent package test build halves the Rust lane compile share', () =>
 })
 
 for (const [name, capacity, concurrency, jobs] of [
-  ['lab', { cpu_count: 12, memory_bytes: 26 * GIB, lease_slots: 3 }, 3, 1],
+  ['lab', { cpu_count: 12, memory_bytes: 26 * GIB, lease_slots: 3 }, 4, 1],
   ['local', { cpu_count: 16, memory_bytes: 64 * GIB, lease_slots: 1 }, 6, 2],
-  ['large', { cpu_count: 64, memory_bytes: 128 * GIB, lease_slots: 3 }, 6, 3],
+  ['large', { cpu_count: 64, memory_bytes: 128 * GIB, lease_slots: 3 }, 6, 6],
 ]) {
   test(`${name} queues six production Cargo processes within the lease`, () => {
     const processes = 6
     const sizing = sizeGate(capacity, 0, 1, ['rust'], CARGO_LANE_NAMES,
       new Map([['rust', processes - 1]]))
-    const cpuBudget = Math.floor((capacity.cpu_count - 2) / capacity.lease_slots)
+    const cpuBudget = capacity.cpu_count - 2
     const memoryBudget = Math.floor((capacity.memory_bytes - GIB) / capacity.lease_slots)
     assert.equal(sizing.cargoConcurrency, concurrency)
     assert.equal(sizing.cargoJobs, jobs)
@@ -198,8 +200,8 @@ for (const [name, capacity, concurrency, jobs] of [
     assert.ok(sizeReleaseBuild(capacity) * 4 * GIB + GIB <= memoryBudget)
     assert.doesNotThrow(() => sizeGate(capacity, 0, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES,
       new Map([['rust', processes - 1]])))
-    assert.throws(() => sizeGate({ ...capacity, cpu_count: 2, lease_slots: 3 }, 0, 1,
-      ['rust'], CARGO_LANE_NAMES, new Map([['rust', processes - 1]])), /budget/)
+    assert.equal(sizeGate({ ...capacity, cpu_count: 2, lease_slots: 3 }, 0, 1,
+      ['rust'], CARGO_LANE_NAMES, new Map([['rust', processes - 1]])).cargoJobs, 1)
     assert.throws(() => sizeGate({ ...capacity, memory_bytes: GIB + capacity.lease_slots * GIB - 1 },
       0, 1, ['rust'], CARGO_LANE_NAMES, new Map([['rust', processes - 1]])), /budget/)
   })

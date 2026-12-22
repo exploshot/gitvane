@@ -451,9 +451,9 @@ fn remote_add_ignores_global_name_like_git() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{program}: {output:?}");
+        let reopened = git2::Repository::open(&fixture.path).unwrap();
         assert_eq!(
-            git2::Repository::open(&fixture.path)
-                .unwrap()
+            reopened
                 .config()
                 .unwrap()
                 .open_level(git2::ConfigLevel::Local)
@@ -462,7 +462,7 @@ fn remote_add_ignores_global_name_like_git() {
                 .unwrap(),
             "https://example.test/local.git"
         );
-        fixture.repo.remote_delete("origin").unwrap();
+        reopened.remote_delete("origin").unwrap();
     }
 }
 

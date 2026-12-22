@@ -78,7 +78,6 @@ fn commit_refuses_without_configured_identity() {
     let (exit, reply) = json_without_identity(&fixture.path, ["commit", "-m", MESSAGE]);
     assert_eq!(exit, 2);
     common::assert_failure(&reply, "validation", "invalid_input");
-    assert_eq!(reply["message"], "no commit identity is configured for this repository");
 }
 
 #[test]

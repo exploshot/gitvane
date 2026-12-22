@@ -245,7 +245,7 @@ fn overlay_child() {
             }
             "gitdir" | "onbranch" => {
                 let condition = if case == "gitdir" {
-                    format!("gitdir:{}", repo.path().display())
+                    format!("gitdir:{}", repo.path().to_str().unwrap().trim_end_matches('/'))
                 } else {
                     "onbranch:topic".into()
                 };

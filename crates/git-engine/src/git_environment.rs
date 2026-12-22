@@ -1,6 +1,5 @@
 use git2::{ErrorCode, Repository};
 use shared_errors::Error;
-use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -20,30 +19,12 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
     "GIT_CEILING_DIRECTORIES",
     "GIT_SHALLOW_FILE",
 ];
+pub(crate) const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
-const GIT_PROGRAM: &str = "git";
 const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
-const GIT_CONFIG: &str = "config";
-const GIT_CONFIG_PATH: &str = "--path";
-const GIT_CONFIG_GET: &str = "--get";
-const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
-const MISSING_CONFIG_EXIT: i32 = 1;
-const INVALID_CONFIG_VALUE: &str = "Git returned an invalid hooks path";
 const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
-const INVALID_PULL_CONFIG_VALUE: &str = "Git returned an invalid pull configuration value";
-const HOOKS_PATH_OPERATION: &str = "resolve_hooks_path";
-const PULL_CONFIG_OPERATION: &str = "read_pull_config";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
-const GIT_CONFIG_TYPE_BOOL: &str = "--type=bool";
-const GIT_CONFIG_GET_ALL: &str = "--get-all";
-const INVALID_FETCH_CONFIG_VALUE: &str = "Git returned an invalid fetch configuration value";
-const MAX_HOOKS_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
-const MAX_HOOKS_CONFIG_ERROR_BYTES: usize = 16 * 1024;
-const MAX_FETCH_CONFIG_OUTPUT_BYTES: usize = 256 * 1024;
-const MAX_FETCH_CONFIG_ERROR_BYTES: usize = 16 * 1024;
-const MAX_PULL_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
-const MAX_PULL_CONFIG_ERROR_BYTES: usize = 16 * 1024;
 const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
 const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -118,156 +99,35 @@ pub(crate) fn select_repository_location_without_selection(
     apply_environment_policy(command, environment);
 }
 
-pub(crate) fn configured_hooks_path(
-    repository: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<PathBuf>, Error> {
-    if environment == GitEnvironmentPolicy::ScrubInherited {
-        let config = repository
-            .config()
-            .map_err(|error| crate::repository::git_err(HOOKS_PATH_OPERATION, error))?;
-        return match config.get_path(HOOKS_PATH_CONFIG) {
-            Ok(path) => Ok(Some(path)),
-            Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-            Err(error) => Err(crate::repository::git_err(HOOKS_PATH_OPERATION, error)),
-        };
-    }
-    let Some(stdout) = config_stdout(
-        repository,
-        environment,
-        &[GIT_CONFIG, GIT_CONFIG_PATH, GIT_CONFIG_GET, HOOKS_PATH_CONFIG],
-        HOOKS_PATH_OPERATION,
-        MAX_HOOKS_CONFIG_OUTPUT_BYTES,
-        MAX_HOOKS_CONFIG_ERROR_BYTES,
-    )?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(PathBuf::from(newline_terminated_text(stdout, INVALID_CONFIG_VALUE)?)))
-}
-
-pub(crate) fn configured_pull_value(
-    repository: &Repository,
-    key: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<String>, Error> {
-    if environment == GitEnvironmentPolicy::ScrubInherited {
-        let config = repository
-            .config()
-            .map_err(|error| crate::repository::git_err(PULL_CONFIG_OPERATION, error))?;
-        return match config.get_string(key) {
-            Ok(value) => Ok(Some(value)),
-            Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-            Err(error) => Err(crate::repository::git_err(PULL_CONFIG_OPERATION, error)),
-        };
-    }
-    let Some(stdout) =
-        pull_config_stdout(repository, environment, &[GIT_CONFIG, GIT_CONFIG_GET, key])?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(newline_terminated_text(stdout, INVALID_PULL_CONFIG_VALUE)?))
-}
-
-pub(crate) fn configured_bool_value(
-    repository: &Repository,
-    key: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<bool>, Error> {
-    if environment == GitEnvironmentPolicy::ScrubInherited {
-        let config = repository
-            .config()
-            .map_err(|error| crate::repository::git_err(PULL_CONFIG_OPERATION, error))?;
-        return match config.get_bool(key) {
-            Ok(value) => Ok(Some(value)),
-            Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-            Err(error) => Err(crate::repository::git_err(PULL_CONFIG_OPERATION, error)),
-        };
-    }
-    let Some(stdout) = pull_config_stdout(
-        repository,
-        environment,
-        &[GIT_CONFIG, GIT_CONFIG_TYPE_BOOL, GIT_CONFIG_GET, key],
-    )?
-    else {
-        return Ok(None);
-    };
-    match stdout.as_slice() {
-        b"true\n" => Ok(Some(true)),
-        b"false\n" => Ok(Some(false)),
-        _ => Err(Error::Validation { reason: INVALID_PULL_CONFIG_VALUE.to_owned() }),
-    }
-}
-
-pub(crate) fn caller_fetch_values(
-    repository: &Repository,
-    key: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Vec<String>, Error> {
-    let Some(stdout) = config_stdout(
-        repository,
-        environment,
-        &[GIT_CONFIG, GIT_CONFIG_GET_ALL, key],
-        FETCH_CONFIG_OPERATION,
-        MAX_FETCH_CONFIG_OUTPUT_BYTES,
-        MAX_FETCH_CONFIG_ERROR_BYTES,
-    )?
+pub(crate) fn config_values(config: &git2::Config, key: &str) -> Result<Vec<String>, Error> {
+    let Some(mut entries) = optional_config(config.multivar(key, None), FETCH_CONFIG_OPERATION)?
     else {
         return Ok(Vec::new());
     };
-    let value = newline_terminated_text(stdout, INVALID_FETCH_CONFIG_VALUE)?;
-    Ok(value.split('\n').map(str::to_owned).collect())
+    let mut values = Vec::new();
+    while let Some(entry) = entries.next() {
+        let entry =
+            entry.map_err(|error| crate::repository::git_err(FETCH_CONFIG_OPERATION, error))?;
+        let value = if entry.has_value() {
+            entry
+                .value()
+                .map_err(|error| crate::repository::git_err(FETCH_CONFIG_OPERATION, error))?
+        } else {
+            ""
+        };
+        values.push(value.to_owned());
+    }
+    Ok(values)
 }
-
-fn pull_config_stdout(
-    repository: &Repository,
-    environment: GitEnvironmentPolicy,
-    args: &[&str],
-) -> Result<Option<Vec<u8>>, Error> {
-    config_stdout(
-        repository,
-        environment,
-        args,
-        PULL_CONFIG_OPERATION,
-        MAX_PULL_CONFIG_OUTPUT_BYTES,
-        MAX_PULL_CONFIG_ERROR_BYTES,
-    )
-}
-
-fn config_stdout(
-    repository: &Repository,
-    environment: GitEnvironmentPolicy,
-    args: &[&str],
+pub(crate) fn optional_config<T>(
+    value: Result<T, git2::Error>,
     operation: &'static str,
-    stdout_limit: usize,
-    stderr_limit: usize,
-) -> Result<Option<Vec<u8>>, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args(args);
-    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_output(&mut command, operation, Some(stdout_limit), stderr_limit)?;
-    if output.status.code() == Some(MISSING_CONFIG_EXIT)
-        && output.stdout.is_empty()
-        && output.stderr.is_empty()
-    {
-        return Ok(None);
+) -> Result<Option<T>, Error> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(crate::repository::git_err(operation, error)),
     }
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation,
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    Ok(Some(output.stdout))
-}
-
-fn newline_terminated_text(stdout: Vec<u8>, invalid: &str) -> Result<String, Error> {
-    let value =
-        String::from_utf8(stdout).map_err(|_| Error::Validation { reason: invalid.to_owned() })?;
-    value
-        .strip_suffix('\n')
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: invalid.to_owned() })
 }
 
 pub(crate) fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {

@@ -7,12 +7,21 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use git_engine::{
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
+    SecretBytes, SshTransport,
+};
+use gitvane_core::cli_provider::HeadlessConnection;
 use gitvane_core::provider_accounts::{
     admit_provider_issue_repository, disconnect_profile, persist_oauth_profile_with_credential,
+    session_dependencies,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::stack_submission_session::{
+    git_config_source, linked_repository_source, provider_first_credentials,
+};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::contract::time::Clock;
@@ -34,6 +43,7 @@ const REFRESH: &str = "ngg-1538-refresh";
 const NOW: i64 = 100;
 const FUTURE: i64 = NOW + 3600;
 const PAST: i64 = NOW - 1;
+const HELPER_USER: &str = "helper-user";
 const LOCK_WAIT: Duration = Duration::from_millis(100);
 const LOCK_READY_WAIT: Duration = Duration::from_secs(1);
 
@@ -224,6 +234,108 @@ fn saved_oauth(expiry: i64) -> SavedOAuth {
         reads: AtomicUsize::new(0),
         writes: AtomicUsize::new(0),
     }
+}
+
+#[test]
+fn a_signed_in_account_submits_from_an_ssh_origin_without_a_credential_helper() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    store::put_provider_profile(&database, &profile(true)).unwrap();
+    let sessions =
+        session_dependencies(Arc::clone(&database), Arc::new(saved_oauth(FUTURE))).unwrap();
+    HeadlessConnection::open(&profile(true), None, SpendCaller::Cli, &sessions).unwrap();
+
+    let source = linked_repository_source(
+        Box::new(move || Ok(Arc::clone(&database))),
+        directory.path().to_path_buf(),
+        git_config_source(directory.path()),
+    );
+    let request = CredentialRequest::for_remote_url(
+        "git@github.com:team/repo.git",
+        Some("git"),
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: true,
+            ssh_agent: true,
+            user_pass_plaintext: false,
+        },
+        RemoteIntent::Push,
+    )
+    .unwrap();
+    assert!(matches!(source.ssh_transport(&request), Ok(SshTransport::UserConfig)));
+}
+
+struct HelperCredentials;
+
+impl CredentialSource for HelperCredentials {
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential> {
+        Ok(GitCredential::UserPassPlaintext {
+            username: HELPER_USER.to_owned(),
+            secret: SecretBytes::from(ACCESS.as_bytes().to_vec()),
+        })
+    }
+}
+
+fn https_request(
+    url: &str,
+    username: bool,
+    user_pass_plaintext: bool,
+    intent: RemoteIntent,
+) -> CredentialRequest {
+    let allowed = AllowedCredentialKinds {
+        default_helper: false,
+        username,
+        ssh_agent: false,
+        user_pass_plaintext,
+    };
+    CredentialRequest::for_remote_url(url, None, allowed, intent).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_asks_the_credential_helper_before_the_account_token() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    store::put_provider_profile(&database, &profile(true)).unwrap();
+    let source = linked_repository_source(
+        Box::new(move || Ok(Arc::clone(&database))),
+        directory.path().to_path_buf(),
+        Arc::new(HelperCredentials),
+    );
+    let request =
+        https_request("https://github.com/team/repo.git", false, true, RemoteIntent::Push);
+    assert!(matches!(
+        source.credential(&request),
+        Ok(GitCredential::UserPassPlaintext { username, .. }) if username == HELPER_USER
+    ));
+}
+
+fn gitlab_profile(account_id: &str, login: &str) -> ProviderProfile {
+    let mut saved = profile(false);
+    saved.account.connection_id = format!("gitlab|https://gitlab.com:443|{account_id}");
+    saved.account.kind = ProviderKind::GitLab;
+    saved.account.account_id = account_id.to_owned();
+    saved.account.login = login.to_owned();
+    saved.account.api_origin = "https://gitlab.com:443".to_owned();
+    saved.account.web_origin = "https://gitlab.com:443".to_owned();
+    saved
+}
+
+#[test]
+fn the_linked_account_authenticates_when_the_host_has_two_accounts() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let linked = gitlab_profile("2", "linked");
+    store::put_provider_profile(&database, &gitlab_profile("1", "other")).unwrap();
+    store::put_provider_profile(&database, &linked).unwrap();
+    let source = provider_first_credentials(&database, directory.path(), &linked)
+        .unwrap()
+        .for_repository(directory.path());
+    let request =
+        https_request("https://gitlab.com/team/repo.git", true, false, RemoteIntent::Fetch);
+    assert!(matches!(
+        source.credential(&request),
+        Ok(GitCredential::Username { username }) if username == "linked"
+    ));
 }
 
 #[test]

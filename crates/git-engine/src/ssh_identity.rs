@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use git2::Repository;
+use git2::{Config, Repository};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::Error;
@@ -56,9 +56,7 @@ const SSH_HOME_PREFIX: &str = "~/";
 const SSH_USER_HOME_PREFIX: char = '~';
 const PATH_SEPARATOR: char = '/';
 
-pub(super) fn prepare(repo: &Repository, url: &str) -> Result<(), Error> {
-    let config =
-        repo.config().map_err(|_| Error::RemoteTransport { reason: SSH_CONFIG_UNAVAILABLE })?;
+pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(), Error> {
     let core_command = match config.get_string(CORE_SSH_COMMAND) {
         Ok(command) => Some(command),
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,

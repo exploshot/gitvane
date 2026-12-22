@@ -183,9 +183,9 @@ pub fn issue_detail_content(
         (
             copy::TRIAGE_LINKS,
             (!issue.linked_issues.is_empty()).then(|| {
-                layout::column(layout::COMPACT).children(issue.linked_issues.iter().map(|link| {
-                    muted_text(format!("{}  {}  {}", link.link_type, link.issue_id, link.summary))
-                }))
+                layout::column(layout::COMPACT).children(
+                    issue.linked_issues.iter().map(|link| value_row(&CardValue::from(link))),
+                )
             }),
         ),
         (copy::ISSUE_LINKED_PULL_REQUESTS, pull_requests),

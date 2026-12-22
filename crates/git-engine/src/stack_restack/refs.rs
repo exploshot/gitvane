@@ -263,6 +263,7 @@ pub(super) fn move_branches(
         .collect();
     let transaction = transaction(repository, &targets)?;
     for branch_move in moves {
+        crate::ref_transaction::refuse_branch_use(repository, &branch_move.branch_name, |_| true)?;
         require_tip(repository, &branch_move.branch_name, branch_move.expected)?;
     }
     transaction.finish()

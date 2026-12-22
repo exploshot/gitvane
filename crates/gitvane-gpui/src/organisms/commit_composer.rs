@@ -91,7 +91,8 @@ fn toggle_row(
 ) -> Div {
     option_row(
         label,
-        toggle(id, on, press_if(enabled, move |event, window, cx| on_click(event, window, cx))),
+        toggle(id, on, press_if(enabled, move |event, window, cx| on_click(event, window, cx)))
+            .debug_selector(move || id.to_owned()),
     )
 }
 
@@ -132,16 +133,23 @@ pub fn commit_composer(
             (false, false, staged) => SharedString::from(copy::composer_commit_label(staged)),
         };
         let options = layout::column(px(theme::SPACE_8_PX))
-            .child(chevron_action(
-                COMPOSER_OPTIONS_ID,
-                copy::COMPOSER_OPTIONS,
-                (
-                    if props.options_open { IconName::ChevronUp } else { IconName::ChevronDown },
-                    IconSize::Tiny,
-                    false,
-                ),
-                press(move |event, window, cx| on_options(event, window, cx)),
-            ))
+            .child(
+                chevron_action(
+                    COMPOSER_OPTIONS_ID,
+                    copy::COMPOSER_OPTIONS,
+                    (
+                        if props.options_open {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        },
+                        IconSize::Tiny,
+                        false,
+                    ),
+                    press(move |event, window, cx| on_options(event, window, cx)),
+                )
+                .debug_selector(|| COMPOSER_OPTIONS_ID.to_owned()),
+            )
             .children(props.options_open.then(|| {
                 layout::column(px(theme::SPACE_8_PX))
                     .child(toggle_row(

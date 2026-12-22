@@ -176,6 +176,18 @@ impl StoredProviderCredentialSource {
         }
     }
 
+    fn account_credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        let username = match request.username_from_url() {
+            Some(username) => username,
+            None => self.username(),
+        };
+        let token = self.token()?;
+        Ok(GitCredential::UserPassPlaintext {
+            username: username.to_owned(),
+            secret: SecretBytes::from(token.expose_bytes().to_vec()),
+        })
+    }
+
     fn username(&self) -> &str {
         match (self.profile.account.kind, self.profile.token_kind) {
             (ProviderKind::GitHub, _) => GITHUB_TOKEN_USERNAME,
@@ -188,10 +200,7 @@ impl StoredProviderCredentialSource {
 
 impl CredentialSource for StoredProviderCredentialSource {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        if request.remote() != &self.remote
-            || request.remote().scheme() != RemoteScheme::Https
-            || request.intent() != RemoteIntent::Fetch
-        {
+        if request.remote() != &self.remote || request.remote().scheme() != RemoteScheme::Https {
             return self.fallback.credential(request);
         }
         if request.allowed().username && !request.allowed().user_pass_plaintext {
@@ -201,18 +210,26 @@ impl CredentialSource for StoredProviderCredentialSource {
             };
             return Ok(GitCredential::Username { username: username.to_owned() });
         }
-        if !request.allowed().user_pass_plaintext || self.attempted.swap(true, Ordering::AcqRel) {
+        if !request.allowed().user_pass_plaintext {
             return self.fallback.credential(request);
         }
-        let username = match request.username_from_url() {
-            Some(username) => username,
-            None => self.username(),
-        };
-        let token = self.token()?;
-        Ok(GitCredential::UserPassPlaintext {
-            username: username.to_owned(),
-            secret: SecretBytes::from(token.expose_bytes().to_vec()),
-        })
+        if request.intent() == RemoteIntent::Push {
+            return match self.fallback.credential(request) {
+                Err(
+                    Error::MissingCredential { .. }
+                    | Error::Authentication { .. }
+                    | Error::Git { .. }
+                    | Error::Repo { .. },
+                ) if !self.attempted.swap(true, Ordering::AcqRel) => {
+                    self.account_credential(request)
+                }
+                answered => answered,
+            };
+        }
+        if self.attempted.swap(true, Ordering::AcqRel) {
+            return self.fallback.credential(request);
+        }
+        self.account_credential(request)
     }
 
     fn authenticated(&self) {

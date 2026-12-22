@@ -48,6 +48,7 @@ pub struct CheckLog {
     searched: Option<String>,
     hits: Vec<u64>,
     hit_rows: Vec<usize>,
+    hits_truncated: bool,
     position: Option<usize>,
     flow: TextFlow,
     timestamps: bool,
@@ -85,6 +86,7 @@ impl CheckLog {
             searched: None,
             hits: Vec::new(),
             hit_rows: Vec::new(),
+            hits_truncated: false,
             position: None,
             flow: TextFlow::default(),
             timestamps: true,
@@ -306,6 +308,10 @@ impl CheckLog {
         (!query.is_empty()).then(|| query.to_owned())
     }
 
+    pub fn find_counter(&self) -> String {
+        copy::review_check_log_find_counter(self.position, self.hits.len(), self.hits_truncated)
+    }
+
     pub fn hit_count(&self) -> usize {
         self.hits.len()
     }
@@ -331,6 +337,7 @@ impl CheckLog {
         self.searched = None;
         self.hits.clear();
         self.hit_rows.clear();
+        self.hits_truncated = false;
         self.position = None;
     }
 
@@ -377,6 +384,7 @@ impl CheckLog {
                 None => group.errors == 0,
             })
             .collect();
+        self.hits_truncated = log.search_hits_truncated;
         self.hits = log.search_hits.iter().map(|hit| hit.line.saturating_sub(1)).collect();
         self.hit_rows = self.hits.iter().filter_map(|line| self.parsed.row_of(*line)).collect();
         self.hit_rows.sort_unstable();

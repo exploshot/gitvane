@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::commit_staged_to;
 
 use common::{TRACKED, gv_in, json_in, repository};
 use std::fs;
@@ -32,20 +33,13 @@ fn commit_tracked(
     message: &str,
     parent_oid: git2::Oid,
 ) -> git2::Oid {
-    fs::write(fixture.path.join(TRACKED), content).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(parent_oid).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+    test_support::write_and_stage(&fixture.repo, TRACKED, content);
+    commit_staged_to(&fixture.repo, Some("HEAD"), &[parent_oid], message, &common::signature())
 }
 
 fn configure_identity(repo: &git2::Repository) {
+    test_support::configure_identity(repo, common::AUTHOR, common::EMAIL);
     let mut config = repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
     config.set_bool("commit.gpgsign", false).unwrap();
     config.set_str("core.editor", "true").unwrap();
 }

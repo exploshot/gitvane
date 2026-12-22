@@ -818,6 +818,7 @@ impl RepositoryPullRequestsModel {
                     counts: NO_COUNTS,
                 },
             };
+            next.local.clone_from(&view.local);
             next.loading = true;
             next.paging = false;
             let previous = std::mem::replace(view, next);

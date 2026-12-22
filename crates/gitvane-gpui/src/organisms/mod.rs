@@ -200,7 +200,7 @@ pub use node_canvas::{
 };
 pub use operations::{
     ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,
-    paused_rebases, rebase_panel, recovered_sessions,
+    paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
 };
 pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;

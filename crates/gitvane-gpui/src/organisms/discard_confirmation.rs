@@ -6,7 +6,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, ConfirmHint, ConfirmKeys, KeyAction, SharedClickHandler, button,
-    muted_text, press_if, secondary_button, section_title,
+    focus_ring, muted_text, press_if, secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::ConfirmationIds;
@@ -91,23 +91,31 @@ pub fn labelled_confirmation(
                 .iter()
                 .cloned()
                 .map(|blocker| muted_text(blocker).text_color(danger)),
-        )
-        .child(
-            layout::row(layout::NORMAL)
-                .child(
-                    button(
-                        ButtonKind::Secondary,
-                        ids.confirm_id,
-                        text.confirm,
-                        press_if(consequence.confirmable, move |event, window, cx| {
-                            on_confirm(event, window, cx)
-                        }),
-                    )
-                    .when(consequence.confirmable, |confirm| confirm.child(ConfirmHint)),
-                )
-                .child(secondary_button(ids.cancel_id, cancel_label, move |event, window, cx| {
-                    on_cancel(event, window, cx)
-                })),
         );
-    div().child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key, panel))
+    let confirm_label = text.confirm;
+    let confirmable = consequence.confirmable;
+    div().child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key, move |focus| {
+        panel
+            .child(
+                layout::row(layout::NORMAL)
+                    .child(
+                        button(
+                            ButtonKind::Secondary,
+                            ids.confirm_id,
+                            confirm_label,
+                            press_if(confirmable, move |event, window, cx| {
+                                on_confirm(event, window, cx)
+                            }),
+                        )
+                        .when(confirmable, |confirm| confirm.child(ConfirmHint)),
+                    )
+                    .child(focus_ring(
+                        secondary_button(ids.cancel_id, cancel_label, move |event, window, cx| {
+                            on_cancel(event, window, cx)
+                        }),
+                        focus,
+                    )),
+            )
+            .into_any_element()
+    }))
 }

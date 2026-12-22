@@ -39,7 +39,7 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
     read_tracker_bindings, refresh_provider_issue_page,
 };
-use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::issue_trackers::{JiraIssueAction, PREFIX_UNBOUND};
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
@@ -108,7 +108,7 @@ use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{
     PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
-    PreviewProposal, PreviewSessionOutcome, PreviewUnavailable,
+    PreviewProposal, PreviewSessionOutcome,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
@@ -207,11 +207,10 @@ use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
-    MarkChange, PageRequest, ParsedSources, PictureId, PreviewRuntimeState, PreviewTarget,
-    ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
-    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest,
-    SourceSyntax, StackOutcome, StackPlan, SubmodulePage, commit_range, conversation_comments,
-    image_preview,
+    MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
+    PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
+    ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome,
+    StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -267,7 +266,6 @@ const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configu
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const GRAPH_POSITION_UNRESOLVED: &str =
     "the selected date range has no commit at its first position";
-const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
@@ -350,7 +348,7 @@ fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Resu
     match (linked.next(), linked.next()) {
         (Some(binding), None) => Ok(binding.connection_id.clone()),
         (Some(_), Some(_)) => Err(Error::Validation { reason: ISSUE_PREFIX_AMBIGUOUS.to_owned() }),
-        (None, _) => Err(Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() }),
+        (None, _) => Err(Error::Validation { reason: PREFIX_UNBOUND.to_owned() }),
     }
 }
 
@@ -2284,7 +2282,6 @@ impl RepositoryRuntime {
 
     fn preview_operation<T, Fut>(
         &self,
-        unavailable: fn(PreviewUnavailable) -> T,
         operation: impl FnOnce(Arc<PreviewService>, Arc<DashboardSession>) -> Fut + Send + 'static,
     ) -> RuntimeFuture<T>
     where
@@ -2293,29 +2290,18 @@ impl RepositoryRuntime {
     {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            match host?.service(&dashboard)? {
-                Some(service) => operation(service, dashboard).await,
-                None => Ok(unavailable(PreviewUnavailable::Guest)),
-            }
-        })
+        run_on(&self.handle, async move { operation(host?.service(&dashboard)?, dashboard).await })
     }
 
-    pub fn preview_guest_available(&self) -> RuntimeFuture<PreviewRuntimeState> {
+    pub fn preview_preflight(
+        &self,
+    ) -> RuntimeFuture<Vec<shared_types::preview::PreviewUnavailable>> {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            match host?.service(&dashboard)? {
-                Some(service) => preview_host::guest_available(service).await.map(|available| {
-                    if available {
-                        PreviewRuntimeState::Available
-                    } else {
-                        PreviewRuntimeState::Missing
-                    }
-                }),
-                None => Ok(PreviewRuntimeState::UnavailableInBuild),
-            }
-        })
+        run_on(
+            &self.handle,
+            async move { preview_host::preflight(host?.service(&dashboard)?).await },
+        )
     }
 
     pub fn preview_guest_install(&self) -> RuntimeFuture<()> {
@@ -2328,7 +2314,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         target: PreviewTarget,
     ) -> RuntimeFuture<PreviewReview> {
-        self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
+        self.preview_operation(move |service, dashboard| {
             let PreviewTarget { pull_request_id, revision } = target;
             preview_host::open(service, dashboard, path, pull_request_id, revision)
         })
@@ -2341,7 +2327,7 @@ impl RepositoryRuntime {
         digest: String,
         approval: PreviewApproval,
     ) -> RuntimeFuture<PreviewReview> {
-        self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
+        self.preview_operation(move |service, dashboard| {
             preview_host::approve(service, dashboard, path, identity, digest, approval)
         })
     }
@@ -2351,9 +2337,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         proposal: PreviewProposal,
     ) -> RuntimeFuture<PreviewExportOutcome> {
-        self.preview_operation(PreviewExportOutcome::Unavailable, move |service, _| {
-            preview_host::export(service, path, proposal)
-        })
+        self.preview_operation(move |service, _| preview_host::export(service, path, proposal))
     }
 
     pub fn preview_start(
@@ -2361,9 +2345,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
-        self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
-            preview_host::start(service, path, identity)
-        })
+        self.preview_operation(move |service, _| preview_host::start(service, path, identity))
     }
 
     pub fn preview_start_pair(
@@ -2371,13 +2353,13 @@ impl RepositoryRuntime {
         path: PathBuf,
         identities: [PreviewIdentity; 2],
     ) -> RuntimeFuture<PreviewPairStart> {
-        self.preview_operation(PreviewPairStart::Refused, move |service, _| {
+        self.preview_operation(move |service, _| {
             preview_host::start_pair(service, path, identities)
         })
     }
 
     pub fn preview_close(&self, identity: PreviewIdentity) -> RuntimeFuture<()> {
-        self.preview_operation(|_| (), move |service, _| preview_host::close(service, identity))
+        self.preview_operation(move |service, _| preview_host::close(service, identity))
     }
 
     pub fn preview_page_address(
@@ -2385,10 +2367,9 @@ impl RepositoryRuntime {
         identity: PreviewIdentity,
         generation: u64,
     ) -> RuntimeFuture<Option<(String, String)>> {
-        self.preview_operation(
-            |_| None,
-            move |service, _| preview_host::page_address(service, identity, generation),
-        )
+        self.preview_operation(move |service, _| {
+            preview_host::page_address(service, identity, generation)
+        })
     }
 
     pub fn preview_report(
@@ -2406,10 +2387,9 @@ impl RepositoryRuntime {
         snapshot: PreviewAdapterSnapshot,
         changed: Vec<String>,
     ) -> RuntimeFuture<bool> {
-        self.preview_operation(
-            |_| false,
-            move |service, _| preview_host::publish(service, session, snapshot, changed),
-        )
+        self.preview_operation(move |service, _| {
+            preview_host::publish(service, session, snapshot, changed)
+        })
     }
 
     pub fn preview_stop(
@@ -2418,7 +2398,7 @@ impl RepositoryRuntime {
         identity: PreviewIdentity,
         generation: u64,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
-        self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
+        self.preview_operation(move |service, _| {
             preview_host::stop(service, path, identity, generation)
         })
     }
@@ -2428,9 +2408,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
-        self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
-            preview_host::session(service, path, identity)
-        })
+        self.preview_operation(move |service, _| preview_host::session(service, path, identity))
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
@@ -3564,7 +3542,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let read = ReadOperation::FileAtRevision { path: file.clone(), revision };
             let bytes = session.load(path, read).await?.into_file_at_revision()?;
-            run_blocking(PICTURE_OPERATION, move || FileState::read(&file, bytes)).await
+            run_blocking(PICTURE_OPERATION, move || Ok(FileState::read(&file, bytes))).await
         })
     }
 

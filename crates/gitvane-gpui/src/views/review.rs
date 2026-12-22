@@ -625,13 +625,13 @@ impl ReviewView {
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(snapshot) => {
-                    view.drafts.apply(generation, snapshot);
-                    view.drafts_changed();
-                    if let Some(error) = view.drafts.draft_marks().rejected.first() {
-                        view.report(copy::REVIEW_DRAFT_MARKS_FAILED, error, cx);
+                Ok(snapshot) => match view.drafts.apply(generation, snapshot) {
+                    Ok(()) => view.drafts_changed(),
+                    Err(error) => {
+                        view.drafts.fail(generation);
+                        view.report(copy::REVIEW_DRAFT_MARKS_FAILED, &error, cx);
                     }
-                }
+                },
                 Err(error) => {
                     if view.drafts.fail(generation) {
                         view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);
@@ -643,28 +643,40 @@ impl ReviewView {
     }
 
     fn range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        if self.draft_saving() {
+            return;
+        }
         if gesture == RangeGesture::Clear {
             self.autoscroll_at = None;
-            self.cancel_draft_composer();
+            self.cancel_draft_composer(cx);
             cx.notify();
         } else {
             let target = self.model.diff_mut().range_gesture(gesture);
             self.compose(target, ComposerSurface::Diff, cx);
         }
+        self.sync_escape_watch(cx);
     }
 
     fn card_range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        if self.draft_saving() {
+            return;
+        }
         let source = CardLines { constellation: &self.constellation, hunks: &self.card_hunks };
         let target = self.card_range.apply(&source, gesture);
         self.compose(target, ComposerSurface::Dialog, cx);
+        self.sync_escape_watch(cx);
     }
 
     fn range_held(&self) -> bool {
         self.model.diff().range_held() || self.card_range.held()
     }
 
+    fn draft_saving(&self) -> bool {
+        self.drafts.composer().is_some_and(DraftComposer::saving)
+    }
+
     fn refuse_open_edit(&mut self, summary: &'static str, cx: &mut Context<Self>) -> bool {
-        let open = self.drafts.inline_open();
+        let open = self.drafts.inline_open() || self.draft_saving();
         if open {
             let error = Error::Validation { reason: copy::REVIEW_DRAFT_COMPOSER_OPEN.to_owned() };
             self.report(summary, &error, cx);
@@ -840,18 +852,19 @@ impl ReviewView {
     fn drafts_changed(&mut self) {
         let optional = self.drafts.count() > 0;
         self.model.form_mut().set_summary_optional(optional);
-        self.model.diff_mut().set_draft_marks(self.drafts.draft_marks().anchors);
+        self.model.diff_mut().set_draft_marks(self.drafts.draft_marks());
         let anchor = self.drafts.diff_composer().map(DraftComposer::anchor);
         self.model.diff_mut().set_composer(anchor);
     }
 
-    fn cancel_draft_composer(&mut self) {
+    fn cancel_draft_composer(&mut self, cx: &mut Context<Self>) {
         self.drafts.close_composer();
         if self.drafts.composer().is_none() {
             self.model.diff_mut().clear_range();
             self.card_range.clear();
         }
         self.drafts_changed();
+        self.sync_escape_watch(cx);
     }
 
     fn discard_draft_composer(&mut self, cx: &mut Context<Self>) {
@@ -859,7 +872,7 @@ impl ReviewView {
             .drafts
             .diff_composer()
             .is_some_and(|composer| !composer.saving() && !composer.body().trim().is_empty());
-        self.cancel_draft_composer();
+        self.cancel_draft_composer(cx);
         if unsaved {
             self.messages
                 .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_DRAFT_DISCARDED, cx));
@@ -1842,7 +1855,7 @@ impl ReviewView {
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
-        if mode == self.mode {
+        if mode == self.mode || self.draft_saving() {
             return;
         }
         self.discard_draft_composer(cx);
@@ -1852,6 +1865,9 @@ impl ReviewView {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.draft_saving() {
+            return;
+        }
         self.load(cx);
         self.load_constellation(cx);
         self.probe_preview_runtime(cx);
@@ -2021,7 +2037,10 @@ impl ReviewView {
     }
 
     fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if event.keystroke.key != KEY_ESCAPE {
+        if event.keystroke.key != KEY_ESCAPE
+            || (self.thread_compose.is_none()
+                && self.drafts.dialog_composer().is_some_and(DraftComposer::saving))
+        {
             return;
         }
         if self.thread_compose.is_some() {
@@ -2076,7 +2095,7 @@ impl ReviewView {
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.model.selected() == Some(index) {
+        if self.model.selected() == Some(index) || self.draft_saving() {
             return;
         }
         self.discard_draft_composer(cx);
@@ -2274,7 +2293,7 @@ impl ReviewView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(index) = self.model.step_target(delta) {
+        if let Some(index) = self.model.file_step(delta) {
             self.select(index, cx);
         }
     }
@@ -2326,7 +2345,16 @@ impl ReviewView {
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
-        if self.model.threads().get(index).is_some_and(|thread| thread.path.is_some()) {
+        if self.draft_saving() {
+            return;
+        }
+        if self
+            .model
+            .threads()
+            .get(index)
+            .and_then(|thread| thread.path.as_deref())
+            .is_some_and(|path| self.model.selected_file().is_none_or(|file| file.path != path))
+        {
             self.discard_draft_composer(cx);
         }
         self.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -2473,7 +2501,7 @@ impl ReviewView {
             return;
         }
         let mut compose = ThreadCompose::new(composer.thread_kind(), composer.body().to_owned());
-        self.cancel_draft_composer();
+        self.cancel_draft_composer(cx);
         compose.begin_saving();
         let write = compose.write();
         self.thread_compose = Some(compose);
@@ -2985,14 +3013,17 @@ impl ReviewView {
     }
 
     fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
-        let probing = self.runtime.preview_guest_available();
+        let probing = self.runtime.preview_preflight();
         self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
             view.preview_card.dismiss();
             view.preview_runtime = match outcome {
-                Ok(state) => state,
+                Ok(reasons) => match reasons.first() {
+                    None => PreviewRuntimeState::Available,
+                    Some(reason) => PreviewRuntimeState::Blocked(*reason),
+                },
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
-                    PreviewRuntimeState::Missing
+                    PreviewRuntimeState::ProbeFailed
                 }
             };
             cx.notify();
@@ -3001,7 +3032,8 @@ impl ReviewView {
 
     fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
         self.install_confirm = false;
-        if self.preview_runtime != PreviewRuntimeState::Missing {
+        if !matches!(self.preview_runtime, PreviewRuntimeState::Blocked(reason) if reason.is_image())
+        {
             return;
         }
         self.preview_runtime = PreviewRuntimeState::Installing;
@@ -3014,7 +3046,9 @@ impl ReviewView {
                 Ok(()) => view.probe_preview_runtime(cx),
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx);
-                    view.preview_runtime = PreviewRuntimeState::Missing;
+                    view.preview_runtime = PreviewRuntimeState::Blocked(
+                        shared_types::preview::PreviewUnavailable::GuestImage,
+                    );
                     cx.notify();
                 }
             },
@@ -3178,6 +3212,7 @@ impl ReviewView {
         self.autoscroll_at = None;
         self.model.diff_mut().abandon_range();
         self.card_range.abandon();
+        self.sync_escape_watch(cx);
         cx.notify();
     }
 
@@ -3221,6 +3256,7 @@ impl ReviewView {
             let target = self.card_range.release(&source);
             self.compose(target, ComposerSurface::Dialog, cx);
         }
+        self.sync_escape_watch(cx);
         cx.notify();
     }
 
@@ -3404,7 +3440,7 @@ impl ReviewView {
                 }
             }
             ReviewAction::CancelDeleteProviderPending => self.confirming_pending_delete = false,
-            ReviewAction::CancelDraftComment => self.cancel_draft_composer(),
+            ReviewAction::CancelDraftComment => self.cancel_draft_composer(cx),
             ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
@@ -3486,7 +3522,6 @@ impl ReviewView {
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
-        self.sync_escape_watch(cx);
         let visible = self.visible_files();
         self.model.protect_files(visible);
         let check_log_find = self.check_log_find.get_or_insert_with(|| {
@@ -3546,6 +3581,9 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |_: &mut Window, cx: &mut App| {
                 entity.update(cx, |view, cx| {
+                    if view.draft_saving() {
+                        return;
+                    }
                     view.discard_draft_composer(cx);
                     view.pending_jump = None;
                     view.model.deselect();
@@ -4030,16 +4068,12 @@ impl Render for ReviewView {
                 tree_scoped: self.model.scoped(),
                 marks_available: self.model.marks_available(),
                 notice: self.model.file_notice(self.linked.is_some()),
-                preview_block: self
-                    .linked
-                    .is_none()
-                    .then_some(copy::REVIEW_PREVIEW_UNLINKED)
-                    .or(self.preview_runtime.block()),
+                preview_block: self.linked.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
                 preview_hover: matches!(
                     self.preview_runtime,
-                    PreviewRuntimeState::Missing
-                        | PreviewRuntimeState::Installing
-                        | PreviewRuntimeState::UnavailableInBuild
+                    PreviewRuntimeState::Installing
+                        | PreviewRuntimeState::Blocked(_)
+                        | PreviewRuntimeState::ProbeFailed
                 )
                 .then_some(&on_preview_hover),
                 patch_block: self

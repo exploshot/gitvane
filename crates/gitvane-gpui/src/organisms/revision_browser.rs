@@ -7,7 +7,8 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, edit_action,
-    icon_button, mono_text, press, press_if, pressable, scrolled_rows, text_input, virtual_list,
+    icon_button, mono_text, muted_text, press, press_if, pressable, scrolled_rows, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -121,7 +122,8 @@ fn body(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div 
     if let Some((path, _, state)) = model.file() {
         return match state {
             FileState::Loading => empty(copy::REVISION_BROWSER_FILE_LOADING),
-            FileState::Unavailable => empty(copy::REVISION_BROWSER_FILE_UNAVAILABLE),
+            FileState::Unavailable(reason) => empty(copy::REVISION_BROWSER_FILE_UNAVAILABLE)
+                .children(reason.clone().map(muted_text)),
             FileState::Ready(text) => file_body(path, text),
             FileState::Drawing(preview) => image_sheet(preview),
         };

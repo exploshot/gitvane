@@ -76,23 +76,8 @@ impl Fixture {
 }
 
 fn commit_tracked(repository: &Repository, message: &str, content: &str) -> Oid {
-    fs::write(repository.workdir().unwrap().join(TRACKED_PATH), content).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(TRACKED_PATH)).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let parents = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
-    repository
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parents.iter().collect::<Vec<_>>(),
-        )
-        .unwrap()
+    test_support::write_and_stage(repository, TRACKED_PATH, content);
+    test_support::commit_index(repository, message, &signature(COMMITTER_NAME, COMMITTER_EMAIL))
 }
 
 #[test]

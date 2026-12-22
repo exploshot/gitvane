@@ -45,6 +45,11 @@ pub fn stage(repo: &Repository, path: &str) {
     index.write().unwrap();
 }
 
+pub fn write_and_stage(repo: &Repository, path: &str, content: impl AsRef<[u8]>) {
+    write_file(repo.workdir().unwrap(), path, content);
+    stage(repo, path);
+}
+
 pub fn signature(name: &str, email: &str) -> Signature<'static> {
     Signature::now(name, email).unwrap()
 }
@@ -77,12 +82,23 @@ pub fn test_signature() -> Signature<'static> {
 }
 
 pub fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {
+    let signature = test_signature();
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_staged_to(repo, Some(HEAD_REF), &parents, message, &signature)
+}
+
+pub fn commit_staged_to(
+    repo: &Repository,
+    reference: Option<&str>,
+    parents: &[Oid],
+    message: &str,
+    signature: &Signature<'_>,
+) -> Oid {
     let mut index = repo.index().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = test_signature();
-    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parent_refs: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
-    repo.commit(Some(HEAD_REF), &signature, &signature, message, &tree, &parent_refs).unwrap()
+    let parents: Vec<_> = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect();
+    let parents: Vec<_> = parents.iter().collect();
+    repo.commit(reference, signature, signature, message, &tree, &parents).unwrap()
 }
 
 pub fn commit_blobs(
@@ -92,17 +108,29 @@ pub fn commit_blobs(
     files: &[(&str, &str)],
     message: &str,
 ) -> Oid {
+    let time = Time::new(TREE_FIXTURE_SECONDS, TREE_FIXTURE_OFFSET_MINUTES);
+    let signature = Signature::new(TREE_FIXTURE_NAME, TREE_FIXTURE_EMAIL, &time).unwrap();
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_blob_tree(repo, reference, &parents, files, message, &signature)
+}
+
+pub fn commit_blob_tree(
+    repo: &Repository,
+    reference: Option<&str>,
+    parents: &[Oid],
+    files: &[(&str, &str)],
+    message: &str,
+    signature: &Signature<'_>,
+) -> Oid {
     let mut builder = repo.treebuilder(None).unwrap();
     for (name, content) in files {
         let blob = repo.blob(content.as_bytes()).unwrap();
         builder.insert(name, blob, BLOB_FILE_MODE).unwrap();
     }
     let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
-    let time = Time::new(TREE_FIXTURE_SECONDS, TREE_FIXTURE_OFFSET_MINUTES);
-    let signature = Signature::new(TREE_FIXTURE_NAME, TREE_FIXTURE_EMAIL, &time).unwrap();
-    repo.commit(reference, &signature, &signature, message, &tree, &parents).unwrap()
+    let parents: Vec<_> = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect();
+    let parents: Vec<_> = parents.iter().collect();
+    repo.commit(reference, signature, signature, message, &tree, &parents).unwrap()
 }
 
 pub fn write_files(root: &Path, files: &[(impl AsRef<str>, impl AsRef<[u8]>)]) {
@@ -129,8 +157,7 @@ pub fn commit_path(
     message: &str,
     signature: &Signature<'_>,
 ) -> Oid {
-    write_file(repo.workdir().unwrap(), path, content);
-    stage(repo, path);
+    write_and_stage(repo, path, content);
     commit_index(repo, message, signature)
 }
 

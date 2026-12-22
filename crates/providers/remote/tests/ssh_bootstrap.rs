@@ -246,7 +246,7 @@ async fn remote_staged_bundle_reaches_worker_path_and_refuses_unpinned_guest() {
         MicroVmBundle::locate(&fixture.root.path().join("trusted-resources"), &app_data),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::InvalidGuestDigest,
+            reason: MicroVmRefusal::MissingGuestImage,
         })
     ));
     assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);

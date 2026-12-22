@@ -800,3 +800,181 @@ fn a_locked_worktree_with_a_deleted_directory_still_refuses_branch_removal() {
     );
     assert!(locked.repo.find_branch(LOCKED_BRANCH, git2::BranchType::Local).is_ok());
 }
+
+#[test]
+fn delete_branch_if_tip_succeeds_despite_a_stray_file_under_the_worktrees_admin_directory() {
+    let scratch = init_repo("removal-stray-worktrees-entry");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::write(scratch.repo.path().join("worktrees").join(".DS_Store"), b"").unwrap();
+    set_branch(&scratch.repo, LANDED_BRANCH, root);
+
+    delete_branch_if_tip(
+        scratch.path(),
+        LANDED_BRANCH,
+        root,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn delete_branch_if_tip_refuses_the_bare_repository_head_branch() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init_bare(directory.path()).unwrap();
+    let symbolic_head = repo.find_reference("HEAD").unwrap();
+    let head_branch = symbolic_head
+        .symbolic_target()
+        .unwrap()
+        .unwrap()
+        .strip_prefix("refs/heads/")
+        .unwrap()
+        .to_owned();
+    let tip = root_commit(&repo);
+    repo.reference(&format!("refs/heads/{head_branch}"), tip, true, "seed head branch").unwrap();
+
+    let error = delete_branch_if_tip(
+        directory.path().to_str().unwrap(),
+        &head_branch,
+        tip,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::BranchRemoval { .. }), "{error:?}");
+    assert_eq!(repo.refname_to_id(&format!("refs/heads/{head_branch}")).unwrap(), tip);
+}
+
+#[test]
+fn a_claim_in_another_worktree_refuses_removal_before_the_bound_worktree_is_deleted() {
+    const CLAIM_WORKTREE_NAME: &str = "removal-claim-worktree";
+    const CLAIM_BRANCH: &str = "wip/claim-holder";
+
+    let scratch = init_repo("removal-fresh-claim-elsewhere");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    git_engine::add_worktree(
+        scratch.path(),
+        CLAIM_WORKTREE_NAME,
+        CLAIM_WORKTREE_NAME,
+        CLAIM_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let rebase_merge =
+        scratch.repo.path().join("worktrees").join(CLAIM_WORKTREE_NAME).join("rebase-merge");
+    std::fs::create_dir_all(&rebase_merge).unwrap();
+    std::fs::write(rebase_merge.join("head-name"), format!("refs/heads/{FRESH_BRANCH}\n")).unwrap();
+
+    let reason = rejection(
+        remove_branch_and_worktree(
+            scratch.path(),
+            BASE_BRANCH,
+            &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err(),
+    );
+
+    assert!(matches!(reason, BranchRemovalRejection::BranchCheckedOut { .. }), "{reason:?}");
+    assert!(Path::new(&state.worktree.path).exists());
+    assert_eq!(
+        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(root)
+    );
+}
+
+#[test]
+fn the_head_branch_of_a_bare_repository_refuses_removal_before_its_worktree_is_deleted() {
+    let scratch = init_repo("removal-fresh-bare-head");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let head = scratch.repo.path().join("HEAD");
+    std::fs::write(head, format!("ref: refs/heads/{FRESH_BRANCH}\n")).unwrap();
+    scratch.repo.config().unwrap().set_bool("core.bare", true).unwrap();
+
+    let reason = rejection(
+        remove_branch_and_worktree(
+            scratch.path(),
+            BASE_BRANCH,
+            &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err(),
+    );
+
+    assert!(matches!(reason, BranchRemovalRejection::BranchCheckedOut { .. }), "{reason:?}");
+    assert!(Path::new(&state.worktree.path).exists());
+}
+
+#[test]
+fn an_oversized_operation_claim_line_refuses_removal_before_the_bound_worktree_is_deleted() {
+    const CLAIM_WORKTREE_NAME: &str = "removal-oversized-claim-worktree";
+    const CLAIM_BRANCH: &str = "wip/oversized-claim-holder";
+    const OVERSIZED_CLAIM_LINE_BYTES: usize = 8_192;
+
+    let scratch = init_repo("removal-fresh-oversized-claim");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    git_engine::add_worktree(
+        scratch.path(),
+        CLAIM_WORKTREE_NAME,
+        CLAIM_WORKTREE_NAME,
+        CLAIM_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let rebase_merge =
+        scratch.repo.path().join("worktrees").join(CLAIM_WORKTREE_NAME).join("rebase-merge");
+    std::fs::create_dir_all(&rebase_merge).unwrap();
+    std::fs::write(rebase_merge.join("head-name"), vec![b'r'; OVERSIZED_CLAIM_LINE_BYTES]).unwrap();
+
+    let error = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::BranchMutationRefused { .. }), "{error:?}");
+    assert!(Path::new(&state.worktree.path).exists());
+    assert_eq!(
+        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(root)
+    );
+}

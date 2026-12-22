@@ -118,3 +118,12 @@ pub fn history_purge_previous_row(id: &str, refs: usize, timestamp: i64) -> Stri
 pub fn history_purge_paths_remainder(remaining: usize) -> String {
     format!("and {remaining} more")
 }
+
+pub fn history_purge_paths(
+    report: &shared_types::history_purge::PurgeReport,
+) -> Option<(&'static str, Vec<String>)> {
+    if report.removed_path_count == 0 {
+        return None;
+    }
+    Some((HISTORY_PURGE_MATCHED_PATHS, report.reported_paths(history_purge_paths_remainder)))
+}

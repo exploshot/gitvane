@@ -12,7 +12,8 @@ use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use gitvane_core::stack_submission::SubmissionProvider;
 use gitvane_core::stack_submission_session::{
     CredentialWarningSink, LinkedSubmissionProvider, SingleSourceCredentials,
-    find_uncertain_submission, git_config_credentials, git_config_source, recover_submission_step,
+    find_linked_account_blocking, find_uncertain_submission, provider_first_credentials,
+    recover_submission_step, recovery_credentials,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -1307,26 +1308,66 @@ async fn restore_points(local: &Local, stack_id: String) -> Result<Output, Failu
     Output::new(RESTORE_POINTS_COMMAND, &result, text)
 }
 
-fn submission_credentials(
+fn token_credentials(
     local: &Local,
     token: &TokenArgs,
     remote_name: &str,
-) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
-    let source: Arc<dyn git_engine::CredentialSource> = if token.selected() {
-        let path = repo_path_string(local)?;
-        match git_engine::configured_remote_credential_identity(
-            &path,
-            remote_name,
-            git_engine::RemoteIntent::Push,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
-        )? {
-            Some(remote) => Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?),
-            None => git_config_source(local.path()),
-        }
-    } else {
-        git_config_source(local.path())
+) -> Result<Option<Arc<dyn git_engine::RepositoryCredentials>>, Failure> {
+    if !token.selected() {
+        return Ok(None);
+    }
+    let path = repo_path_string(local)?;
+    let Some(remote) = git_engine::configured_remote_credential_identity(
+        &path,
+        remote_name,
+        git_engine::RemoteIntent::Push,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )?
+    else {
+        return Ok(None);
     };
-    Ok(Arc::new(SingleSourceCredentials(source)))
+    let source = Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?);
+    Ok(Some(Arc::new(SingleSourceCredentials(source))))
+}
+
+async fn linked_credentials(
+    local: &Local,
+    store: &Arc<store::SqlStore>,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
+    let linked = crate::commands::pr::linked_account(store, local).await?;
+    Ok(provider_first_credentials(store, local.path(), &linked.profile)?)
+}
+
+async fn submission_credentials(
+    local: &Local,
+    store: &Arc<store::SqlStore>,
+    token: &TokenArgs,
+    remote_name: &str,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
+    match token_credentials(local, token, remote_name)? {
+        Some(credentials) => Ok(credentials),
+        None => linked_credentials(local, store).await,
+    }
+}
+
+async fn push_recovery_credentials(
+    local: &Local,
+    store: &Arc<store::SqlStore>,
+    token: &TokenArgs,
+    remote_name: &str,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
+    if let Some(credentials) = token_credentials(local, token, remote_name)? {
+        return Ok(credentials);
+    }
+    let common = identity_path(local)?;
+    let sql = Arc::clone(store);
+    let found = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            find_linked_account_blocking(&sql, &canonical, &common)
+        })
+        .await?;
+    Ok(recovery_credentials(found.lookup, store, local.path()).await?)
 }
 
 async fn submission_provider(
@@ -1401,7 +1442,7 @@ async fn submission_preview_with_token(
             .await?;
     let remote =
         gitvane_core::stack_submission::submission_push_remote(&repo_path, &stack, &repositories)?;
-    let credentials = submission_credentials(local, &token, &remote)?;
+    let credentials = submission_credentials(local, &store, &token, &remote).await?;
     let preview = blocking(move || {
         gitvane_core::stack_submission::preview_stack_submission_impl(
             &store,
@@ -1430,8 +1471,8 @@ async fn submit(
     if preview.stack_id.as_str() != stack_id {
         return Err(Error::Validation { reason: SUBMIT_TOKEN_MISMATCH.to_owned() }.into());
     }
-    let credentials = submission_credentials(local, &token, &preview.remote_name)?;
     let store = open_store().await?;
+    let credentials = submission_credentials(local, &store, &token, &preview.remote_name).await?;
     let provider = submission_provider(local, &store, &token).await?;
     let job = stack_job_id();
     let receipt = local
@@ -1478,12 +1519,12 @@ async fn submit_recover(
     let uncertain = find_uncertain_submission(&store, canonical, &stack_id).await?;
     let (credentials, provider) = if uncertain.needs_provider()? {
         let provider = submission_provider(local, &store, &token).await?;
-        (git_config_credentials(local.path()), Some(provider))
+        (linked_credentials(local, &store).await?, Some(provider))
     } else {
         let StackStepAction::LeasePush { remote_name, .. } = &uncertain.action else {
             return Err(Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() }.into());
         };
-        (submission_credentials(local, &token, remote_name)?, None)
+        (push_recovery_credentials(local, &store, &token, remote_name).await?, None)
     };
     let operation_id = uncertain.operation_id.clone();
     let operation = local

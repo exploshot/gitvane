@@ -473,7 +473,7 @@ fn dependencies(
         None => CanvasLight::Even,
     };
     let body = canvas_layers(
-        viewport,
+        (viewport, viewport.zoom_percent()),
         scene,
         labels,
         cards,

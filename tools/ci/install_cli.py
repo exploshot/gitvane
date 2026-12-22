@@ -27,8 +27,6 @@ RETIREMENT_BACKUP_PREFIX = '.gv-retirement-backup-'
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 SCHEMA_FILE = 'schema'
-SCHEMA_PROBE_SECONDS = 120
-SCHEMA_OUTPUT = re.compile(r' schema (\d+)\s*$')
 SCHEMA_RECORD = re.compile(r'[0-9]+\n')
 
 
@@ -56,23 +54,15 @@ def release_digest(directory: Path) -> str:
 
 
 def binary_schema(directory: Path) -> int:
-    binary = directory / CLI_BINARY
     recorded = directory / SCHEMA_FILE
-    if recorded.is_file():
-        text = recorded.read_text()
-        if SCHEMA_RECORD.fullmatch(text) is None:
-            raise ValueError(f'cannot determine database schema of {binary}: invalid {recorded}')
-        return int(text)
+    unknown = f'cannot determine database schema of {directory / CLI_BINARY}'
     try:
-        result = subprocess.run([str(binary), '--version'], capture_output=True,
-                                text=True, check=False, timeout=SCHEMA_PROBE_SECONDS)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ValueError(f'cannot determine database schema of {binary}: {error}') from error
-    found = SCHEMA_OUTPUT.search(result.stdout) if result.returncode == 0 else None
-    if found is None:
-        raise ValueError(f'cannot determine database schema of {binary}: exit {result.returncode}: '
-                         f'{result.stderr.strip()}')
-    return int(found.group(1))
+        text = recorded.read_text()
+    except OSError as error:
+        raise ValueError(f'{unknown}: {error}') from error
+    if SCHEMA_RECORD.fullmatch(text) is None:
+        raise ValueError(f'{unknown}: invalid {recorded}')
+    return int(text)
 
 
 def record_schema(release: Path, schema: int) -> None:

@@ -1,3 +1,4 @@
+use git_fixtures::commit_staged_to;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeUnavailable};
 use std::path::Path;
@@ -21,18 +22,12 @@ fn remove(repo: &git2::Repository, path: &str) {
 
 fn commit(repo: &git2::Repository, message: &str) -> git2::Oid {
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let tree_oid = repo.index().unwrap().write_tree().unwrap();
-    let tree = repo.find_tree(tree_oid).unwrap();
-    let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).unwrap()
+    git_fixtures::commit_index(repo, message, &signature)
 }
 
 fn unattached_commit(repo: &git2::Repository, message: &str) -> git2::Oid {
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let tree_oid = repo.index().unwrap().write_tree().unwrap();
-    let tree = repo.find_tree(tree_oid).unwrap();
-    repo.commit(None, &signature, &signature, message, &tree, &[]).unwrap()
+    commit_staged_to(repo, None, &[], message, &signature)
 }
 
 fn ready(outcome: HistorySizeOutcome) -> shared_types::repository_insights::HistorySizeReport {

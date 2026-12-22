@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -43,6 +43,8 @@ const MAX_EXPLAINED_VERSIONS: usize = 32;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 pub const ONLINE_BATCH_ROWS: usize = 50;
 const RELEASE_LOOKUP_CONCURRENCY: usize = 8;
+pub const LIST_ROW_LIMIT: usize = 256;
+const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
@@ -122,7 +124,7 @@ fn selector_of(row: &DependencyInsight) -> DependencyInsightSelector {
     }
 }
 
-pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
+fn is_outdated(row: &DependencyInsight) -> Result<bool> {
     match &row.resolved {
         Some(resolved) => Ok(release_update(&row.releases, &resolved.version)?.is_some()),
         None => Ok(false),
@@ -130,15 +132,33 @@ pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
 }
 
 pub fn distinct_rows(rows: &mut Vec<DependencyInsight>) {
-    let mut seen: Vec<(DependencyIdentity, Option<String>)> = Vec::new();
+    let mut seen = HashSet::new();
     rows.retain(|row| {
         let key = (row.identity.clone(), row.resolved.as_ref().map(|r| r.version.clone()));
-        let fresh = !seen.contains(&key);
-        if fresh {
-            seen.push(key);
-        }
-        fresh
+        seen.insert(key)
     });
+}
+
+pub fn list_nodes(nodes: Vec<DependencyNode>, transitive: bool) -> Vec<DependencyNode> {
+    nodes
+        .into_iter()
+        .filter(|node| transitive && matches!(node.relation, DependencyRelation::Transitive { .. }))
+        .collect()
+}
+
+pub fn truncate_listing(
+    rows: &mut Vec<DependencyInsight>,
+    nodes: &mut Vec<DependencyNode>,
+) -> bool {
+    let truncated = rows.len() > LIST_ROW_LIMIT
+        || nodes.len() > LIST_ROW_LIMIT
+        || rows.iter().any(|row| row.findings.len() > LIST_FINDINGS_PER_ROW);
+    rows.truncate(LIST_ROW_LIMIT);
+    nodes.truncate(LIST_ROW_LIMIT);
+    for row in rows {
+        row.findings.truncate(LIST_FINDINGS_PER_ROW);
+    }
+    truncated
 }
 
 pub fn registry_selectors(rows: &[DependencyInsight]) -> (Vec<DependencyInsightSelector>, bool) {

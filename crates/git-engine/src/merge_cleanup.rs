@@ -1,4 +1,4 @@
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, WorktreeLockStatus};
@@ -50,11 +50,12 @@ const MULTIPLE_WORKTREES: &str = "the branch is checked out in multiple worktree
 const MULTIPLE_BRANCHES: &str = "multiple local branches match MERGE_HEAD";
 const NO_BRANCH: &str = "no local branch matches MERGE_HEAD";
 const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
-const REBASE_DIRECTORIES: [&str; 2] = ["rebase-merge", "rebase-apply"];
-const REBASE_HEAD_NAME: &str = "head-name";
+const REBASE_BRANCH_FILES: [&str; 3] =
+    ["rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name"];
 const BISECT_START: &str = "BISECT_START";
-const MAX_OPERATION_FILE_BYTES: u64 = 4096;
-const OPERATION_FILE_TOO_LARGE: &str = "operation state file exceeds its bound";
+const MAX_OPERATION_CLAIM_LINE_BYTES: u64 = 4096;
+const OPERATION_CLAIM_LINE_TOO_LONG: &str = "operation claim file line exceeds its bound";
+const REF_OPERATION: &str = "find checked out branches";
 const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -784,44 +785,68 @@ fn operation_holds_branch(
             .map_err(|error| git_err(OPERATION, error))?;
             let tip = crate::validation::parse_repository_oid(repo, &candidate.tip_oid)
                 .map_err(|error| git_err(OPERATION, error))?;
-            Ok(merge_heads.contains(&tip))
+            Ok(merge_heads.contains(&tip)
+                || operation_claims_branch(repo.path(), &candidate.branch_name)?)
         }
-        RepositoryState::Rebase
-        | RepositoryState::RebaseInteractive
-        | RepositoryState::RebaseMerge => rebase_claims_branch(repo.path(), &candidate.branch_name),
-        RepositoryState::Bisect => Ok(read_operation_file(&repo.path().join(BISECT_START))?
-            .is_some_and(|name| name.trim_end() == candidate.branch_name)),
-        _ => Ok(false),
+        _ => operation_claims_branch(repo.path(), &candidate.branch_name),
     }
 }
 
-fn rebase_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
+pub(crate) fn operation_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(admin) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(operation_file_error(error)),
+    }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    for directory in REBASE_DIRECTORIES {
-        if read_operation_file(&admin.join(directory).join(REBASE_HEAD_NAME))?
-            .is_some_and(|head| head.trim_end() == branch_ref)
-        {
+    for (path, expected) in REBASE_BRANCH_FILES
+        .iter()
+        .map(|path| (*path, branch_ref.as_bytes()))
+        .chain(std::iter::once((BISECT_START, branch_name.as_bytes())))
+    {
+        let path = admin.join(path);
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(operation_file_error(error)),
+        };
+        if operation_claim_file_matches(file, &path, expected, branch_name)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-fn read_operation_file(path: &Path) -> Result<Option<String>, Error> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_OPERATION_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(cleanup_git_error)?;
-    if bytes.len() as u64 > MAX_OPERATION_FILE_BYTES {
-        return Err(Error::Git {
-            operation: OPERATION,
-            detail: OPERATION_FILE_TOO_LARGE.to_owned(),
-        });
+fn operation_claim_file_matches(
+    file: std::fs::File,
+    path: &Path,
+    expected: &[u8],
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let mut reader = io::BufReader::new(file);
+    loop {
+        let mut line = Vec::new();
+        let read = reader
+            .by_ref()
+            .take(MAX_OPERATION_CLAIM_LINE_BYTES + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(operation_file_error)?;
+        if read == 0 {
+            return Ok(false);
+        }
+        if line.len() as u64 > MAX_OPERATION_CLAIM_LINE_BYTES {
+            let detail = format!("{}: {OPERATION_CLAIM_LINE_TOO_LONG}", path.display());
+            return Err(refused(branch_name, &detail));
+        }
+        if line.trim_ascii_end() == expected {
+            return Ok(true);
+        }
     }
-    String::from_utf8(bytes).map(Some).map_err(cleanup_git_error)
+}
+
+fn operation_file_error(error: io::Error) -> Error {
+    Error::Git { operation: REF_OPERATION, detail: error.to_string() }
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {
@@ -2326,7 +2351,7 @@ impl MergeCleanupRecovery {
             let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
             let admin = repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
             if (worktree.path() == checkout || names_same_checkout(worktree.path(), checkout)?)
-                && rebase_claims_branch(&admin, branch_name)?
+                && operation_claims_branch(&admin, branch_name)?
             {
                 return Ok(false);
             }
@@ -3561,7 +3586,7 @@ fn cleanup_branch_inner(
     environment: GitEnvironmentPolicy,
     after_move_phase: impl FnMut(MergeCleanupMovePhase, &Path) -> io::Result<()>,
 ) -> Result<MergeCleanup, Error> {
-    let mut repo = open_repository(repo_path)?;
+    let mut repo = crate::caller_config::open(repo_path, environment)?;
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     #[cfg(unix)]
     let recovery = replay_merge_cleanup_quarantines(&repo)?;
@@ -3717,7 +3742,7 @@ fn cleanup_branch_inner(
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
-    if bound.is_some() && crate::pre_push_hook::hook_installed(&repo, environment, HOOK_NAME)? {
+    if bound.is_some() && crate::pre_push_hook::hook_installed(&repo, HOOK_NAME)? {
         return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
     }
     let mut prune_recovery = if let Some((path, missing)) = &bound {

@@ -388,3 +388,29 @@ fn section_position_counts_rows_within_their_own_section() {
     let second_unstaged = index_of(&model, WorkingGroup::Unstaged, "d.rs");
     assert_eq!(model.section_position(second_unstaged), Some((1, 1)));
 }
+
+#[test]
+fn a_conflicted_row_offers_only_the_ignore_pattern_mutation_without_enabling_source_edits() {
+    use gitvane_gpui::model::{ContextCommand, ContextTarget, items};
+    let model = loaded(vec![entry(
+        "conflict.rs",
+        WorkingTreeStatus::Conflicted,
+        WorkingTreeStatus::Conflicted,
+    )]);
+    let index = index_of(&model, WorkingGroup::Conflicted, "conflict.rs");
+    let plan = model.ignore(index).expect("ignore pattern plan");
+    assert!(
+        matches!(plan.operations.as_slice(), [MutationOperation::IgnoreFile { file }] if file == "conflict.rs")
+    );
+    assert!(!WorkingGroup::Conflicted.edits_source());
+    let target = ContextTarget::WorkingFile {
+        path: "conflict.rs".to_owned(),
+        group: WorkingGroup::Conflicted,
+    };
+    let menu = items(&target, None);
+    let ignore = menu
+        .iter()
+        .find(|item| item.command == ContextCommand::IgnoreFile)
+        .expect("Ignore menu item");
+    assert!(ignore.enabled);
+}

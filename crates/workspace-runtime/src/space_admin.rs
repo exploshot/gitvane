@@ -31,7 +31,7 @@ pub enum AccessCut {
     #[serde(serialize_with = "device_hex")]
     Device(DeviceId),
     #[serde(serialize_with = "devices_hex")]
-    Member(HashSet<DeviceId>),
+    Member(Vec<DeviceId>),
 }
 
 pub trait SpaceAccount: Send {
@@ -522,7 +522,7 @@ fn cuts_of(open: &OpenSpace, changes: &[StoredSpaceChange], recorded: bool) -> V
             Some(DeviceId::from_bytes(*device)).filter(gone).map(AccessCut::Device)
         }
         StoredSpaceChange::RemoveMember(member) => {
-            let devices: HashSet<DeviceId> =
+            let devices: Vec<DeviceId> =
                 open.keys.devices_of(*member).into_iter().filter(gone).collect();
             Some(devices).filter(|devices| !devices.is_empty()).map(AccessCut::Member)
         }
@@ -644,7 +644,7 @@ fn drop_trust(open: &OpenSpace, cuts: Vec<Cut>) -> Result<()> {
         .into_iter()
         .filter_map(|(_, access)| access)
         .flat_map(|access| match access {
-            AccessCut::Device(device) => HashSet::from([device]),
+            AccessCut::Device(device) => vec![device],
             AccessCut::Member(devices) => devices,
         })
         .collect();

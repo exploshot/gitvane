@@ -264,6 +264,7 @@ fn minimap_layer(
 
 fn fit_control(
     viewport: &Viewport,
+    zoom_percent: u8,
     bounds: &CanvasBounds,
     focus: LayerFocus<'_>,
     on_action: &CanvasHandler,
@@ -279,7 +280,7 @@ fn fit_control(
         .flex()
         .items_center()
         .justify_center()
-        .child(meta_text(copy::percent_label(viewport.zoom_percent())));
+        .child(meta_text(copy::percent_label(zoom_percent)));
     let percent = if focus.reset_zoom {
         let reset =
             CanvasAction::Pinch { delta: viewport.scale.recip() - UNIT_SCALE, at, phase: None };
@@ -385,7 +386,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
     let labels =
         (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
     canvas_layers(
-        viewport,
+        (viewport, session.zoom_percent()),
         scene,
         labels,
         cards,
@@ -443,7 +444,7 @@ pub struct LayerFocus<'a> {
 }
 
 pub fn canvas_layers(
-    viewport: &Viewport,
+    (viewport, zoom_percent): (&Viewport, u8),
     scene: &Scene,
     labels: Option<EdgeLabels<'_>>,
     cards: Vec<AnyElement>,
@@ -540,7 +541,7 @@ pub fn canvas_layers(
         .children(cards)
         .children(pinned)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
-        .child(fit_control(viewport, bounds, focus, on_action))
+        .child(fit_control(viewport, zoom_percent, bounds, focus, on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {

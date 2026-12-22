@@ -197,7 +197,7 @@ pub fn push_team_document(
 ) -> Result<(), Error> {
     let ref_name = local_ref(document, peer)?;
     let remote_name = validated_remote_name(remote_name)?;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let oid = repo
         .find_reference(&ref_name)
         .and_then(|reference| reference.peel_to_commit())

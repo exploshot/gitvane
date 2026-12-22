@@ -1510,8 +1510,8 @@ pub use code::{
     BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, JOB_SUPERSEDED_CODE,
     PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,
     PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE,
-    SECONDARY_RATE_LIMITED_CODE, canonical_error_code, error_class_for_code,
-    is_repository_unavailable_code,
+    REMOTE_PROTOCOL_VERSION_MISMATCH_CODE, SECONDARY_RATE_LIMITED_CODE, canonical_error_code,
+    error_class_for_code, is_repository_unavailable_code,
 };
 
 mod relay_watch;

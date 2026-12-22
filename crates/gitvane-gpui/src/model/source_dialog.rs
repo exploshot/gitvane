@@ -411,11 +411,11 @@ impl SourceForm {
     }
 
     pub fn select_host(&mut self, index: usize) -> bool {
-        let Some(alias) = self.visible_hosts().get(index).map(|host| host.alias.clone()) else {
+        let Some(host) = self.visible_hosts().get(index).copied().cloned() else {
             return false;
         };
-        self.set_text(SourceField::Host, alias);
-        self.set_text(SourceField::User, String::new());
+        self.set_text(SourceField::Host, host.alias);
+        self.set_text(SourceField::User, host.user.into_iter().collect());
         self.set_text(SourceField::Port, String::new());
         self.set_text(SourceField::Path, REMOTE_HOME_ALIAS.to_owned());
         self.enter(RemoteStep::Details);

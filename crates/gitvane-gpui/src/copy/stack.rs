@@ -860,3 +860,7 @@ pub fn stack_plan_layer_label(number: usize) -> String {
 pub fn stack_plan_base_label(base: &str) -> String {
     format!("Based on {base}")
 }
+
+pub fn stack_anchor_next(explanation: &str, next: &str) -> String {
+    format!("{explanation} {next}")
+}

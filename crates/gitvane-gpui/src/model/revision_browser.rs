@@ -21,19 +21,20 @@ pub enum FileState {
     Loading,
     Ready(String),
     Drawing(ImagePreview),
-    Unavailable,
+    Unavailable(Option<String>),
 }
 
 impl FileState {
-    pub fn read(path: &str, bytes: Vec<u8>) -> Result<Self> {
+    pub fn read(path: &str, bytes: Vec<u8>) -> Self {
         if git_engine::is_drawing_path(path.as_bytes())
             && let preview @ ImagePreview::Ready(_) = drawing_preview(&bytes)
         {
-            return Ok(Self::Drawing(preview));
+            return Self::Drawing(preview);
         }
-        String::from_utf8(bytes)
-            .map(Self::Ready)
-            .map_err(|error| Error::Validation { reason: error.to_string() })
+        match String::from_utf8(bytes) {
+            Ok(text) => Self::Ready(text),
+            Err(error) => Self::Unavailable(Some(error.to_string())),
+        }
     }
 
     pub fn settle(&mut self, outcome: Result<Self>) -> Option<Error> {
@@ -42,8 +43,14 @@ impl FileState {
                 *self = state;
                 None
             }
+            Err(
+                error @ (Error::FileInspectionRefused { .. } | Error::RevisionFileNotFound { .. }),
+            ) => {
+                *self = Self::Unavailable(Some(error.to_string()));
+                None
+            }
             Err(error) => {
-                *self = Self::Unavailable;
+                *self = Self::Unavailable(None);
                 Some(error)
             }
         }

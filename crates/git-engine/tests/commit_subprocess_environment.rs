@@ -110,34 +110,15 @@ fn commit_ignores_daemon_config_count_and_runs_repository_hook() {
 fn fixture() -> (tempfile::TempDir, Repository) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let repository = Repository::init(directory.path()).expect("fixture repository");
-    let mut config = repository.config().expect("repository config");
-    config.set_str("user.name", CONFIGURED_NAME).expect("configured name");
-    config.set_str("user.email", CONFIGURED_EMAIL).expect("configured email");
-    drop(config);
+    test_support::configure_identity(&repository, CONFIGURED_NAME, CONFIGURED_EMAIL);
     (directory, repository)
 }
 
 fn commit(repository: &Repository, content: &str) -> Oid {
-    std::fs::write(repository.workdir().expect("workdir").join(PATH), content)
-        .expect("write fixture");
-    let mut index = repository.index().expect("index");
-    index.add_path(Path::new(PATH)).expect("stage fixture");
-    index.write().expect("write index");
-    let tree = repository.find_tree(index.write_tree().expect("tree id")).expect("tree");
     let signature =
         Signature::new(CONFIGURED_NAME, CONFIGURED_EMAIL, &Time::new(FIXTURE_TIMESTAMP, 0))
             .expect("signature");
-    let parent = repository.head().ok().map(|head| head.peel_to_commit().expect("parent"));
-    repository
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            content,
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .expect("fixture commit")
+    test_support::commit_path(repository, PATH, content, content, &signature)
 }
 
 fn assert_configured_commit(repository: &Repository, oid: Oid) {

@@ -425,3 +425,20 @@ fn another_operation_refuses_pick_and_cherry_pick_controls() {
     std::fs::remove_file(merge_head).unwrap();
     assert_no_operation(&fixture);
 }
+
+#[test]
+fn scrubbed_cherry_pick_accepts_committer_configuration_without_user_identity() {
+    let fixture = fixture("role-identity");
+    let (_, first, _) = clean_sequence(&fixture);
+    let mut config = fixture.local.config().unwrap();
+    config.remove("user.name").unwrap();
+    config.remove("user.email").unwrap();
+    config.set_str("committer.name", USER_NAME).unwrap();
+    config.set_str("committer.email", USER_EMAIL).unwrap();
+    let outcome = cherry_pick_commits(path(&fixture), &[first.to_string()], ENVIRONMENT).unwrap();
+    assert!(outcome.conflict.is_none());
+    assert_eq!(
+        fixture.local.head().unwrap().peel_to_commit().unwrap().committer().name().unwrap(),
+        USER_NAME
+    );
+}

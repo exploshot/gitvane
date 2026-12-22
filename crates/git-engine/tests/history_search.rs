@@ -4,6 +4,7 @@ use shared_errors::Error;
 use shared_types::{HistorySearchMode, HistorySearchRequest};
 use std::cell::Cell;
 use std::path::Path;
+use test_support::commit_staged_to;
 
 const FILE: &str = "code.txt";
 const RENAMED_FILE: &str = "renamed.txt";
@@ -20,14 +21,10 @@ fn commit(
     content: &str,
 ) -> Oid {
     std::fs::write(path.join(FILE), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    test_support::stage(repo, FILE);
     let signature = Signature::now("Search", "search@example.test").unwrap();
-    let previous = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parents: Vec<_> = previous.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).unwrap()
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_staged_to(repo, Some("HEAD"), &parents, message, &signature)
 }
 
 #[test]

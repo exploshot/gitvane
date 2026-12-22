@@ -76,12 +76,6 @@ fn write_file(repo_path: &Path, content: &str) {
     std::fs::write(repo_path.join(COMMIT_FILE), content).expect("fixture file must be writable");
 }
 
-fn stage(repo: &Repository) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(COMMIT_FILE)).expect("path must be stageable");
-    index.write().expect("index must be writable");
-}
-
 fn commit(
     repo: &Repository,
     update_ref: Option<&str>,
@@ -90,7 +84,7 @@ fn commit(
     parents: &[&git2::Commit<'_>],
 ) -> Oid {
     write_file(repo.workdir().expect("repository workdir must exist"), content);
-    stage(repo);
+    test_support::stage(repo, COMMIT_FILE);
 
     let mut index = repo.index().expect("index must be readable");
     let tree_oid = index.write_tree().expect("tree must be writable from index");

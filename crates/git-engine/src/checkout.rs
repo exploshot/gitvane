@@ -389,10 +389,12 @@ fn delete_branch_internal(
     }
     crate::ref_transaction::refuse_branch_deletion(repo, &request.branch_name, |_| false).map_err(
         |error| match error {
-            error @ Error::WorktreeBranchCheckedOut { .. } => Error::BranchMutationRefused {
-                branch_name: request.branch_name.clone(),
-                detail: error.to_string(),
-            },
+            Error::WorktreeBranchCheckedOut { branch_name, worktree_path } => {
+                let detail = format!(
+                    "cannot delete branch '{branch_name}' checked out at '{worktree_path}'"
+                );
+                Error::BranchMutationRefused { branch_name, detail }
+            }
             error => error,
         },
     )?;

@@ -186,7 +186,7 @@ fn remote_show_matches_git_for_branch_states_and_ambiguous_head() {
         .push(&["refs/heads/ahead:refs/heads/behind"], None)
         .unwrap();
     fixture.repo.reference("refs/remotes/origin/stale", fixture.head, false, "fixture").unwrap();
-    fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
+    fixture.repo.reference("refs/remotes/origin/main", fixture.head, true, "fixture").unwrap();
     let mut config = fixture.repo.config().unwrap();
     config.set_str("branch.main.remote", "origin").unwrap();
     config.set_str("branch.main.merge", "refs/heads/main").unwrap();
@@ -452,8 +452,8 @@ fn remote_add_ignores_global_name_like_git() {
             .unwrap();
         assert!(output.status.success(), "{program}: {output:?}");
         assert_eq!(
-            fixture
-                .repo
+            git2::Repository::open(&fixture.path)
+                .unwrap()
                 .config()
                 .unwrap()
                 .open_level(git2::ConfigLevel::Local)

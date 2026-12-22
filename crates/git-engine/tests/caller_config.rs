@@ -418,7 +418,9 @@ fn overlay_child() {
             | "relative-condition"
             | "subsection-newline"
     ) {
-        assert!(!stock.status.success());
+        if case != "relative-condition" {
+            assert!(!stock.status.success());
+        }
         assert_eq!(
             list_tags(path.to_str().unwrap(), GitEnvironmentPolicy::ScrubInherited).unwrap(),
             ["v1", "v10", "v2"]

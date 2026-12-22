@@ -28,7 +28,9 @@ use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::APP_SHELL_CONTEXT;
 use gitvane_gpui::views::{RepositoryHeader, RepositoryView};
 use gpui::prelude::*;
-use gpui::{Context, Entity, Render, TestAppContext, VisualTestContext, Window, div};
+use gpui::{
+    ClipboardItem, Context, Entity, Render, TestAppContext, VisualTestContext, Window, div,
+};
 use providers::transport::SpendCaller;
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
@@ -536,7 +538,9 @@ fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
     });
     click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
     window.simulate_input(TYPED_INPUT);
-    window.simulate_input(&"x".repeat(shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES));
+    let oversized = "x\n".repeat(shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES / 2);
+    window.write_to_clipboard(ClipboardItem::new_string(oversized));
+    window.simulate_keystrokes("secondary-v");
     support::redraw(window);
     assert!(
         summaries(&mounted, window).iter().any(|summary| summary == copy::WORKER_INPUT_INVALID)

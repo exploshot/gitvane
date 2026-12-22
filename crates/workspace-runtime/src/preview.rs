@@ -1406,7 +1406,7 @@ impl PreviewService {
         let identity = request.identity.clone();
         let before = self.session(identity.clone());
         let result = self.start_inner(request, capacity).await;
-        if result.is_ok() {
+        if result.is_ok() || matches!(&result, Err(Error::MicroVmTeardown { .. })) {
             return result;
         }
         let after = self.session(identity);

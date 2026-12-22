@@ -1,6 +1,6 @@
 use super::{
     API_MODEL_ID, IDLE_AUTHOR_CONTENT, IDLE_AUTHOR_FILE, IDLE_FLOW_TARGET, IdleAuthorFlow,
-    TEST_OPERATION_DEADLINE, idle_author_flow, request, wait_for_state,
+    TEST_OPERATION_DEADLINE, author_request, idle_author_flow, request, wait_for_state,
 };
 use std::future::Future;
 use std::path::Path;
@@ -358,11 +358,11 @@ async fn cleanup_refuses_a_recorded_reviewer_resumed_after_review() -> TestResul
 #[tokio::test]
 async fn cleanup_refuses_a_failed_author_with_an_unreleased_worktree() -> TestResult {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
-        let source = idle_author_flow(true).await;
+        let mut source = idle_author_flow(true).await;
         let authors = source
             .execution
             .nodes
-            .iter()
+            .iter_mut()
             .find(|node| node.node_id == IMPLEMENT_NODE)
             .ok_or("author node missing")?;
         assert_eq!(authors.runs.len(), 1);
@@ -370,8 +370,17 @@ async fn cleanup_refuses_a_failed_author_with_an_unreleased_worktree() -> TestRe
             .store
             .get_agent_run(AgentRunId::try_from(authors.runs[0].run_id.clone())?)
             .await?;
-        assert_eq!(author.run.state, RunState::Idle);
+        assert_eq!(author.run.state, RunState::Cancelled);
+        assert_eq!(author.run.disposition, WorktreeDisposition::Removed);
         assert!(authors.runs[0].local_pull_request_id.is_some());
+        let mut submitted = author_request(Path::new(&source.repository_path));
+        submitted.input =
+            submitted.input.with_provider_model(ModelField::new(API_MODEL_ID.to_owned())?);
+        let started = source.services.submit(submitted).await?;
+        let idle = wait_for_state(&source.services, started.run_id, RunState::Idle).await;
+        assert_eq!(idle.disposition, WorktreeDisposition::Active);
+        authors.runs[0].run_id = idle.run_id.to_hex();
+        let author = source.store.get_agent_run(idle.run_id).await?;
         let (failed, step) = agents::apply_run_transition(
             &author,
             &agents::RunTransition::Failed(shared_types::agent_runtime::RunFailure::RunnerLost),

@@ -27,11 +27,13 @@ fn success(output: Output) {
 fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
     let mut cases = 0;
     for rebase in [true, false] {
-        let scenario = scenario("branch-operation-ownership", &[BRANCH_A], |repo, base| {
-            let first = branch_file_commit(repo, BRANCH_A, base, "first", "first");
-            let second = branch_file_commit(repo, BRANCH_A, first, "second", "second");
-            branch_file_commit(repo, BRANCH_A, second, "third", "third");
-        });
+        let scenario =
+            scenario("branch-operation-ownership", &[BRANCH_A, BRANCH_B], |repo, base| {
+                let first = branch_file_commit(repo, BRANCH_A, base, "first", "first");
+                let second = branch_file_commit(repo, BRANCH_A, first, "second", "second");
+                let third = branch_file_commit(repo, BRANCH_A, second, "third", "third");
+                branch_commit(repo, BRANCH_B, third);
+            });
         let repo = scenario.repo();
         let original = scenario.original(BRANCH_A);
         let next = commit_file(repo, original, "next", "next", "next");

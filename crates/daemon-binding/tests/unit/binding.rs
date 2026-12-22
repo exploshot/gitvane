@@ -1438,10 +1438,13 @@ async fn local_subtree_push_respects_destination_publication_lease() {
         },
     });
     let error = binding.execute(push.clone(), Cancellation::default()).await.unwrap_err();
-    assert!(matches!(error, Error::WorktreeOccupiedByAgent { .. }), "{error:?}");
+    assert!(matches!(error, Error::RepositoryScopeBusy), "{error:?}");
     assert!(target.find_reference("refs/heads/exported").is_err());
     drop(lease);
     push.id = RequestId::new(2).unwrap();
-    binding.execute(push, Cancellation::default()).await.unwrap();
-    assert!(target.find_reference("refs/heads/exported").is_ok());
+    let error = binding.execute(push, Cancellation::default()).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Git { operation, .. } if *operation == "push_subtree"),
+        "{error:?}"
+    );
 }

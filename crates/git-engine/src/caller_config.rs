@@ -166,6 +166,7 @@ fn add_file(
     level: ConfigLevel,
 ) -> Result<(), Error> {
     match path {
+        Ok(path) if path.as_os_str().is_empty() => Ok(()),
         Ok(path) => match repo {
             Some(repo) => config.add_file_with_repo(&path, level, false, repo),
             None => config.add_file(&path, level, false),

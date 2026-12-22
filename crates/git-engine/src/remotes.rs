@@ -126,7 +126,7 @@ const PUSH_TAG_ALREADY_EXISTS: &str = "already exists";
 const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
-const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
+const CREDENTIAL_CALLBACK_FAILED: &str = "remote authentication required";
 pub const REMOTE_SHOW_CREDENTIALS_REQUIRED: &str = copy::CREDENTIALS_REQUIRED;
 const REMOTE_EXISTS_EXIT: u8 = 3;
 const REMOTE_UNAVAILABLE_EXIT: u8 = 128;

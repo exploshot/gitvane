@@ -140,7 +140,6 @@ mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
-mod recovery;
 mod repository_insights;
 pub use repository_insights::{
     COUPLING_CACHE_MAX_BYTES, CouplingSnapshotCacheWrite, get_coupling_snapshot,
@@ -266,9 +265,6 @@ pub use local_task_launch_profile::{
 pub use ownership_gaps::{get_ownership_gaps, put_ownership_gaps};
 pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
-pub use recovery::{
-    CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
-};
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE,
     CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE,

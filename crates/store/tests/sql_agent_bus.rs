@@ -824,7 +824,12 @@ fn attempt_cap_transitions_delivery_to_dead() {
             .expect("claimed delivery");
     }
     expire_leased_deliveries(&open(&directory));
-    runtime.block_on(worker.expire_bus_leases(SWEEP_LIMIT)).expect("expire capped lease");
+    assert!(
+        runtime
+            .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+            .expect("expire capped lease through claim")
+            .is_none()
+    );
     runtime.block_on(worker.close()).expect("close SQL worker");
     let connection = open(&directory);
     assert_eq!(table_count(&connection, "bus_deliveries"), EXPECTED_ONE);

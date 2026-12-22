@@ -568,20 +568,3 @@ async fn retention_deletes_in_batches_and_keeps_undelivered() {
     assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);
 }
-
-#[tokio::test]
-async fn startup_reconciliation_expires_stale_leases() {
-    let fixture = fixture();
-    fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
-    fixture
-        .service
-        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
-        .await
-        .expect("claim")
-        .expect("delivery");
-    assert_eq!(state_count(&fixture.connection, "leased"), EXPECTED_ONE);
-    expire_leased_deliveries(&fixture.connection);
-    let expired = fixture.service.reconcile_startup().await.expect("startup reconcile");
-    assert_eq!(expired, 1);
-    assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);
-}

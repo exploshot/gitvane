@@ -440,36 +440,6 @@ impl ScratchLayer {
         residue
     }
 
-    pub fn reclaim_orphans(
-        root: &ScratchRoot,
-        live: &[MicroVmSessionId],
-    ) -> Result<Vec<TeardownResidue>> {
-        let mut residue = Vec::new();
-        let entries =
-            Dir::read_from(root.directory.as_ref()).map_err(|_| failed(MicroVmStage::Reconcile))?;
-        for entry in entries {
-            let entry = entry.map_err(|_| failed(MicroVmStage::Reconcile))?;
-            let name = entry.file_name().to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            let path = root.path.join(std::ffi::OsStr::from_bytes(name));
-            let Ok(name) = std::str::from_utf8(name) else {
-                residue.push(overlay_residue(&path));
-                continue;
-            };
-            let Ok(session) = MicroVmSessionId::try_from(name.to_owned()) else {
-                residue.push(overlay_residue(&path));
-                continue;
-            };
-            if live.contains(&session) {
-                continue;
-            }
-            residue.extend(discard_directory(root, &session, None)?);
-        }
-        Ok(residue)
-    }
-
     pub fn reclaim_recorded(
         session: &MicroVmSessionId,
         recorded_path: &Path,

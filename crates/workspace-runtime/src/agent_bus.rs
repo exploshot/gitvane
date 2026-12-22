@@ -32,7 +32,6 @@ pub const BUS_MAX_PAGE: u32 = 100;
 pub const BUS_RECENT_PAGE_CURSOR: i64 = -1;
 pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
-pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 pub const BUS_MAX_ID_BYTES: usize = 256;
 pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
@@ -869,17 +868,6 @@ impl BusService {
             self.notify(&human.0)?;
         }
         Ok(())
-    }
-
-    pub async fn reconcile_startup(&self) -> Result<u32> {
-        let mut total = 0_u32;
-        loop {
-            let expired = self.store.expire_bus_leases(BUS_STARTUP_EXPIRY_BATCH).await?;
-            total = total.checked_add(expired).ok_or_else(storage_error)?;
-            if expired < BUS_STARTUP_EXPIRY_BATCH {
-                return Ok(total);
-            }
-        }
     }
 }
 

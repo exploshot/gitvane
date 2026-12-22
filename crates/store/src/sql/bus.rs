@@ -2070,15 +2070,6 @@ pub(crate) fn release_bus_delivery(
     })
 }
 
-pub(crate) fn expire_bus_leases(
-    durable: &DurableEngine,
-    batch_limit: u32,
-    clock: &dyn BusClock,
-) -> Result<u32> {
-    let now_ms = clock.now_ms()?;
-    clock_transaction(durable, now_ms, |tx| expire_in_transaction(tx, now_ms, batch_limit))
-}
-
 fn expire_in_transaction(tx: &mut Tx<'_>, now_ms: i64, batch_limit: u32) -> Result<u32> {
     let limit = usize::try_from(batch_limit.min(BUS_CLAIM_EXPIRY_BATCH_SIZE))
         .map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;

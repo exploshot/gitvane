@@ -283,28 +283,30 @@ fn undeletable_layer_reports_residue() {
     assert!(!session_path.exists());
 }
 
+fn reclaim(root: &ScratchRoot, id: &str) -> Vec<shared_errors::microvm::TeardownResidue> {
+    let path = ScratchLayer::planned_path(root, &session(id));
+    ScratchLayer::reclaim_recorded(&session(id), &path).expect("reclaim recorded layer")
+}
+
 #[test]
-fn reclaim_only_proven_owned_orphans() {
+fn reclaim_leaves_a_layer_with_a_copied_owner_marker() {
     let temp = temp();
     let root_path = temp.path().join("scratch");
     let root = root(&root_path);
     let base = base(&temp.path().join("base.img"));
-    let live = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("live");
-    let _orphan = ScratchLayer::create(&session(SESSION_B), &root, &base, quota()).expect("orphan");
-    fs::create_dir(root_path.join(SESSION_C)).expect("unowned");
+    let layer = ScratchLayer::create(&session(SESSION_B), &root, &base, quota()).expect("layer");
+    let copy = root_path.join(SESSION_C);
+    fs::create_dir(&copy).expect("unowned");
     let copied_marker = fs::read_to_string(root_path.join(SESSION_B).join(".owner"))
         .expect("read owned marker")
         .replace(SESSION_B, SESSION_C);
-    fs::write(root_path.join(SESSION_C).join(".owner"), copied_marker)
-        .expect("copy marker for unowned directory");
-    fs::write(root_path.join(SESSION_C).join("scratch.raw"), b"unowned").expect("unowned scratch");
-    let residues = ScratchLayer::reclaim_orphans(&root, &[session(SESSION_A)]).expect("reclaim");
-    assert!(!residues.is_empty());
-    assert!(residues.iter().all(|item| item.kind == ResidueKind::Overlay));
-    assert!(root_path.join(SESSION_A).exists());
-    assert!(!root_path.join(SESSION_B).exists());
-    assert!(root_path.join(SESSION_C).exists());
-    assert!(live.discard().expect("discard live").is_empty());
+    fs::write(copy.join(".owner"), copied_marker).expect("copy marker for unowned directory");
+    fs::write(copy.join("scratch.raw"), b"unowned").expect("unowned scratch");
+    let residue = reclaim(&root, SESSION_C);
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Overlay);
+    assert!(copy.join("scratch.raw").is_file());
+    assert!(layer.discard().expect("discard layer").is_empty());
 }
 
 #[test]
@@ -327,7 +329,7 @@ fn reclaim_orphan_after_scratch_staging_crash() {
     );
     assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
     std::mem::forget(staged);
-    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim crashed stage");
+    let residue = reclaim(&root, SESSION_A);
     assert!(residue.is_empty());
     assert!(!root_path.join(SESSION_A).exists());
     assert!(!staged_link.exists());
@@ -349,7 +351,7 @@ fn reclaim_preserves_unexpected_staging_entry() {
     assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
     assert_eq!(fs::read_dir(&stage_path).expect("stage population").count(), 2);
     std::mem::forget(staged);
-    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim refused stage");
+    let residue = reclaim(&root, SESSION_A);
     assert_eq!(residue.len(), 1);
     assert!(residue.iter().all(|item| item.kind == ResidueKind::Overlay));
     assert!(unexpected.is_file());
@@ -357,7 +359,7 @@ fn reclaim_preserves_unexpected_staging_entry() {
     assert!(scratch_path.is_file());
     fs::remove_file(unexpected).expect("remove unexpected entry");
     assert_eq!(fs::read_dir(&stage_path).expect("retry stage population").count(), 1);
-    assert!(ScratchLayer::reclaim_orphans(&root, &[]).expect("retry reclaim").is_empty());
+    assert!(reclaim(&root, SESSION_A).is_empty());
     assert!(!root_path.join(SESSION_A).exists());
 }
 
@@ -387,8 +389,14 @@ fn swapped_root_is_refused_without_touching_replacement() {
         ),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
     ));
-    ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim pinned root");
-    assert!(!moved.join(SESSION_B).exists());
+    assert!(matches!(
+        ScratchLayer::reclaim_recorded(
+            &session(SESSION_B),
+            &ScratchLayer::planned_path(&root, &session(SESSION_B))
+        ),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+    ));
+    assert!(moved.join(SESSION_B).join("scratch.raw").is_file());
     assert!(!replacement.join(SESSION_B).exists());
 }
 

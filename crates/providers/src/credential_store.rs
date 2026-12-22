@@ -167,19 +167,6 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
     }
 }
 
-pub fn retry_all() -> Result<()> {
-    let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
-    let now = Instant::now();
-    for gate in state.values_mut() {
-        gate.retry_at = now;
-        if gate.pending && now >= gate.deadline_at {
-            gate.pending = false;
-            gate.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-    Ok(())
-}
-
 pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
     read_kind(service, account, AccessKind::Read, Arc::new(SystemKeychain))
 }

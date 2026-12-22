@@ -1,17 +1,10 @@
-use providers::credential_store::{
-    CREDENTIAL_STORE_DEADLINE, Keychain, read_fresh_with, retry_all,
-};
+use providers::credential_store::{CREDENTIAL_STORE_DEADLINE, Keychain, read_fresh_with};
 use shared_errors::{CredentialStoreUnavailableReason, Error};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SERVICE: &str = "credential-store-test";
-const STALE_ACCOUNT: &str = "stale-account";
 const WAIT_MARGIN: Duration = Duration::from_millis(500);
-const STALE_SETTLE: Duration = Duration::from_millis(200);
-
-static RETRY_TESTS: Mutex<()> = Mutex::new(());
 
 fn read_timed(
     account: &str,
@@ -37,46 +30,6 @@ where
     fn delete(&self, _: &str, _: &str) -> std::result::Result<(), keyring::Error> {
         panic!("read-only keychain")
     }
-}
-
-fn slow(result: shared_errors::Result<Option<Vec<u8>>>) {
-    assert!(matches!(
-        result,
-        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
-    ));
-}
-
-#[test]
-fn stale_generation_cannot_clear_or_cache_over_the_new_gate() {
-    let _serial = RETRY_TESTS.lock().unwrap();
-    let (release_old, held_old) = mpsc::channel::<()>();
-    slow(read_timed(STALE_ACCOUNT, move || {
-        held_old.recv().expect("release old read");
-        Ok(Some(vec![1]))
-    }));
-    retry_all().expect("retry gates");
-    let (release_new, held_new) = mpsc::channel::<()>();
-    let (started_new, started) = mpsc::channel::<()>();
-    let reader = std::thread::spawn(move || {
-        read_timed(STALE_ACCOUNT, move || {
-            started_new.send(()).expect("signal fresh read");
-            held_new.recv().expect("release new read");
-            Ok(Some(vec![2]))
-        })
-    });
-    started.recv_timeout(CREDENTIAL_STORE_DEADLINE).expect("fresh read started");
-    release_old.send(()).expect("release old read");
-    std::thread::sleep(STALE_SETTLE);
-    let old_calls = Arc::new(AtomicUsize::new(0));
-    let old_calls_for_read = Arc::clone(&old_calls);
-    slow(read_timed(STALE_ACCOUNT, move || {
-        old_calls_for_read.fetch_add(1, Ordering::Relaxed);
-        Ok(Some(vec![9]))
-    }));
-    assert_eq!(old_calls.load(Ordering::Relaxed), 0);
-    release_new.send(()).expect("release new read");
-    let result = reader.join().expect("join fresh reader").expect("fresh read");
-    assert_eq!(result, Some(vec![2]));
 }
 
 fn reason_of(result: shared_errors::Result<Option<Vec<u8>>>) -> CredentialStoreUnavailableReason {
@@ -199,7 +152,6 @@ const SLOW_READ_LATENCY: Duration = CREDENTIAL_STORE_DEADLINE.saturating_add(WAI
 
 #[test]
 fn keyring_call_slower_than_the_deadline_is_slow_not_a_prompt() {
-    let _serial = RETRY_TESTS.lock().unwrap();
     let started = Instant::now();
     let reason = reason_of(read_timed(SLOW_KEYCHAIN_ACCOUNT, || {
         std::thread::sleep(SLOW_READ_LATENCY);

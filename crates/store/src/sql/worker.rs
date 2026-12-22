@@ -1108,17 +1108,6 @@ impl GuiBusStore {
             .await
     }
 
-    pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
-        let clock = Arc::clone(&self.clock);
-        let batch_limit = batch_limit.min(bus::BUS_CLAIM_EXPIRY_BATCH_SIZE);
-        let durable = self.store.durable_handle();
-        self.store
-            .with_writer_state(move |_| {
-                bus::expire_bus_leases(&durable, batch_limit, clock.as_ref())
-            })
-            .await
-    }
-
     pub async fn send_validated<F>(
         &self,
         request: StoredBusSendRequest,

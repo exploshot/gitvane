@@ -228,6 +228,7 @@ async fn a_key_run_counts_every_request_before_it_is_sent() {
         complete(400, b"{\"error\":{}}"),
         complete(200, b"{\"usage\":{\"input_tokens\":9,\"output_tokens\":1,\"cost\":0.06}}"),
         HttpResponse { status: 200, location: None, body: EgressBody::Streaming(broken_off) },
+        complete(200, b"{\"usage\":{\"cost\":0.019}}"),
         complete(200, b"{\"usage\":{\"cost\":0.01}}"),
     ]);
     let send = |body: &'static [u8]| run.send(Some(&meter), &transport, "responses", body);
@@ -251,6 +252,13 @@ async fn a_key_run_counts_every_request_before_it_is_sent() {
         panic!("streaming body")
     };
     while stream.recv().await.is_some() {}
+    let thinking = br#"{"model":"vendor/coder","input":"hello","reasoning":{"max_tokens":4500}}"#;
+    assert_eq!(send(thinking).await.expect("lowered to what is left").status, 200);
+    let lowered: serde_json::Value =
+        serde_json::from_slice(&transport.calls.lock().expect("calls")[3].body).expect("body");
+    let reply_tokens = lowered["max_output_tokens"].as_u64().expect("reply tokens");
+    assert!((4_800..5_000).contains(&reply_tokens));
+    assert_eq!(lowered["reasoning"]["max_tokens"], reply_tokens - 1_024);
     let refused = loop {
         match refusal_of(send(ROUTED_REQUEST).await) {
             Some(ModelKeyRefusal::RateLimited) => tokio::time::sleep(SETTLE_POLL).await,

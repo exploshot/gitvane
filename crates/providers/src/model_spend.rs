@@ -14,6 +14,10 @@ const MICRO_USD_PER_USD: f64 = 1_000_000.0;
 const TOKENS_PER_PRICE_UNIT: f64 = 1_000_000.0;
 const UNITS_PER_CACHED_TOKEN: u64 = 1;
 const DEFAULT_REPLY_TOKENS: u64 = 16_000;
+const LEAST_REPLY_TOKENS: u64 = 1_024;
+const LEAST_THINKING_TOKENS: u64 = 1_024;
+const THINKING_BUDGETS: [(&str, &str); 2] =
+    [("thinking", "budget_tokens"), ("reasoning", "max_tokens")];
 const MOST_TOKENS_PER_IMAGE: usize = 16_000;
 const MAX_REPLY_LINE_BYTES: usize = 4 * 1024 * 1024;
 const STREAM_DATA_PREFIX: &[u8] = b"data:";
@@ -106,6 +110,49 @@ fn price_per_million(price: f64) -> f64 {
     (price * TOKENS_PER_PRICE_UNIT * MICRO_USD_PER_USD).ceil() / MICRO_USD_PER_USD
 }
 
+struct CountedRequest {
+    fields: Map<String, Value>,
+    reply_limit: &'static str,
+    reply_tokens: u64,
+    input_units: u64,
+    units_per_reply_token: f64,
+}
+
+impl CountedRequest {
+    fn units(&self, reply_tokens: u64) -> u64 {
+        let reply = (self.units_per_reply_token * reply_tokens as f64).ceil() as u64;
+        self.input_units.saturating_add(reply)
+    }
+
+    fn thinking_budget(&mut self) -> Option<&mut Value> {
+        let (field, budget) = THINKING_BUDGETS.into_iter().find(|(field, budget)| {
+            self.fields.get(*field).and_then(|thinking| thinking.get(*budget)?.as_u64()).is_some()
+        })?;
+        self.fields.get_mut(field)?.get_mut(budget)
+    }
+
+    fn least_reply_tokens(&mut self) -> u64 {
+        let thinking = self.thinking_budget().map_or(0, |_| LEAST_THINKING_TOKENS);
+        self.reply_tokens.min(LEAST_REPLY_TOKENS + thinking)
+    }
+
+    fn within(mut self, units: u64) -> Result<Vec<u8>> {
+        if units < self.units(self.reply_tokens) {
+            let affordable = units.saturating_sub(self.input_units) as f64;
+            let reply_tokens = ((affordable / self.units_per_reply_token).floor() as u64)
+                .max(self.least_reply_tokens());
+            self.fields.insert(self.reply_limit.to_owned(), reply_tokens.into());
+            let most_thinking = reply_tokens.saturating_sub(LEAST_REPLY_TOKENS);
+            if let Some(budget) = self.thinking_budget()
+                && budget.as_u64().is_some_and(|tokens| tokens > most_thinking)
+            {
+                *budget = most_thinking.into();
+            }
+        }
+        serde_json::to_vec(&self.fields).map_err(|_| refused())
+    }
+}
+
 pub struct RunSpendMeter {
     store: Arc<SqlStore>,
     spending: RunSpending,
@@ -131,10 +178,13 @@ impl RunSpendMeter {
         url: &Url,
         body: &[u8],
     ) -> Result<(SpendReservation, Vec<u8>)> {
-        let (body, reserved) = self.bounded(url, body)?;
-        let admission = self.store.claim_run_spending(self.spending.clone(), reserved).await?;
+        let mut request = self.counted(url, body)?;
+        let least_reply_tokens = request.least_reply_tokens();
+        let least = request.units(least_reply_tokens);
+        let most = request.units(request.reply_tokens);
+        let admission = self.store.claim_run_spending(self.spending.clone(), least, most).await?;
         let reason = match admission {
-            SpendingAdmission::Reserved => {
+            SpendingAdmission::Reserved(reserved) => {
                 let reservation = SpendReservation {
                     meter: self,
                     reserved,
@@ -145,7 +195,7 @@ impl RunSpendMeter {
                     settled: false,
                     line: Some(Vec::new()),
                 };
-                return Ok((reservation, body));
+                return Ok((reservation, request.within(reserved)?));
             }
             SpendingAdmission::Busy => ModelKeyRefusal::RateLimited,
             SpendingAdmission::Exhausted => ModelKeyRefusal::SpendingLimit,
@@ -153,7 +203,7 @@ impl RunSpendMeter {
         Err(Error::ModelKeyRefused { reason })
     }
 
-    fn bounded(&self, url: &Url, body: &[u8]) -> Result<(Vec<u8>, u64)> {
+    fn counted(&self, url: &Url, body: &[u8]) -> Result<CountedRequest> {
         let mut request: Map<String, Value> =
             serde_json::from_slice(body).map_err(|_| refused())?;
         let model = request.get(MODEL_FIELD).and_then(Value::as_str).ok_or_else(refused)?;
@@ -201,20 +251,24 @@ impl RunSpendMeter {
         }
         let body = serde_json::to_vec(&request).map_err(|_| refused())?;
         let input_tokens = images.saturating_mul(MOST_TOKENS_PER_IMAGE).saturating_add(body.len());
-        let highest = match &self.price {
+        let (input_units, units_per_reply_token) = match &self.price {
             Some(price) => {
-                let cost = price.input * input_tokens as f64
-                    + price.output * reply_tokens as f64
-                    + price.image * images as f64
-                    + price.request;
-                (cost * MICRO_USD_PER_USD).ceil() as u64
+                let cost =
+                    price.input * input_tokens as f64 + price.image * images as f64 + price.request;
+                ((cost * MICRO_USD_PER_USD).ceil() as u64, price.output * MICRO_USD_PER_USD)
             }
-            None => u64::try_from(input_tokens)
-                .map_err(|_| refused())?
-                .saturating_add(reply_tokens)
-                .saturating_mul(UNITS_PER_TOKEN),
+            None => {
+                let tokens = u64::try_from(input_tokens).map_err(|_| refused())?;
+                (tokens.saturating_mul(UNITS_PER_TOKEN), UNITS_PER_TOKEN as f64)
+            }
         };
-        Ok((body, highest))
+        Ok(CountedRequest {
+            fields: request,
+            reply_limit,
+            reply_tokens,
+            input_units,
+            units_per_reply_token,
+        })
     }
 
     async fn settle(&self, reserved: u64, charged: u64) -> Result<()> {

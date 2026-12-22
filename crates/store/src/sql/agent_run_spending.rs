@@ -21,9 +21,18 @@ pub struct RunSpending {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SpendingAdmission {
-    Reserved,
+    Reserved(u64),
     Busy,
     Exhausted,
+}
+
+impl SpendingAdmission {
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Reserved(first), Self::Reserved(second)) => Self::Reserved(first.min(second)),
+            _ => self.max(other),
+        }
+    }
 }
 
 struct Ledger {
@@ -49,11 +58,12 @@ impl Ledger {
             .transpose()
     }
 
-    fn admission(&self, amount: u64, limit: u64) -> SpendingAdmission {
-        let used = self.value.used.saturating_add(amount);
-        if used.saturating_add(self.value.reserved) <= limit {
-            SpendingAdmission::Reserved
-        } else if used <= limit {
+    fn admission(&self, least: u64, most: u64, limit: u64) -> SpendingAdmission {
+        let unspent = limit.saturating_sub(self.value.used);
+        let left = unspent.saturating_sub(self.value.reserved);
+        if least <= left {
+            SpendingAdmission::Reserved(most.min(left))
+        } else if least <= unspent {
             SpendingAdmission::Busy
         } else {
             SpendingAdmission::Exhausted
@@ -74,7 +84,8 @@ fn stage_claim(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     spending: &RunSpending,
-    amount: u64,
+    least: u64,
+    most: u64,
 ) -> Result<SpendingAdmission> {
     let owner = spending.run_id.to_hex();
     let mut run = Ledger::load(snapshot, &owner, spending.limit)?;
@@ -91,15 +102,15 @@ fn stage_claim(
         snapshot.scan_prefix(&AGENT_RUN_SPENDING, &run_key(&owner))?.iter().any(|(key, ledger)| {
             *key != run.key && (ledger.value.used > 0 || ledger.value.reserved > 0)
         });
-    let mut admission = run.admission(amount, spending.limit.units());
+    let mut admission = run.admission(least, most, spending.limit.units());
     if spent_in_another_unit {
         admission = SpendingAdmission::Exhausted;
     }
     if let Some(flow) = &flow {
         let limit = spending.flow_limit.map_or(NO_FLOW_SPENDING, RunSpendingLimit::units);
-        admission = admission.max(flow.admission(amount, limit));
+        admission = admission.and(flow.admission(least, most, limit));
     }
-    if admission == SpendingAdmission::Reserved {
+    if let SpendingAdmission::Reserved(amount) = admission {
         for mut ledger in std::iter::once(run).chain(flow) {
             ledger.value.reserved = ledger.value.reserved.saturating_add(amount);
             ledger.put(writes)?;
@@ -130,10 +141,11 @@ impl SqlStore {
     pub async fn claim_run_spending(
         &self,
         spending: RunSpending,
-        amount: u64,
+        least: u64,
+        most: u64,
     ) -> Result<SpendingAdmission> {
         self.commit_runs(payload_bytes_of(&spending)?, move |snapshot, writes| {
-            stage_claim(snapshot, writes, &spending, amount)
+            stage_claim(snapshot, writes, &spending, least, most)
         })
         .await
     }

@@ -246,24 +246,24 @@ async fn spending_continues_after_a_restart_and_never_passes_the_flow_total() {
         flow_limit: Some(RunSpendingLimit::Tokens(15)),
     };
     let first = spending(0, "first");
-    let claim = |spending, amount| store.claim_run_spending(spending, amount);
-    assert_eq!(claim(first.clone(), 60).await.expect("claim"), SpendingAdmission::Reserved);
+    let claim = |spending, amount| store.claim_run_spending(spending, amount, amount);
+    assert_eq!(claim(first.clone(), 60).await.expect("claim"), SpendingAdmission::Reserved(60));
     assert_eq!(claim(first.clone(), 60).await.expect("claim"), SpendingAdmission::Busy);
     store.settle_run_spending(first.clone(), 60, 50).await.expect("settle");
     assert_eq!(claim(first, 60).await.expect("claim"), SpendingAdmission::Exhausted);
     drop(store);
 
     let store = open_store(directory.path());
-    let claim = |spending, amount| store.claim_run_spending(spending, amount);
+    let claim = |spending, amount| store.claim_run_spending(spending, amount, amount);
     let reserved = claim(spending(0, "second"), 40).await.expect("claim");
-    assert_eq!(reserved, SpendingAdmission::Reserved);
+    assert_eq!(reserved, SpendingAdmission::Reserved(40));
     let shared = claim(spending(1, "other"), 70).await.expect("claim");
     assert_eq!(shared, SpendingAdmission::Busy);
     let abandoned = claim(spending(0, "third"), 20).await.expect("claim");
     assert_eq!(abandoned, SpendingAdmission::Exhausted);
     store.restart_spending(vec![runs[0].to_hex()]).await.expect("person resumes");
     let resumed = claim(spending(0, "third"), 50).await.expect("claim");
-    assert_eq!(resumed, SpendingAdmission::Reserved);
+    assert_eq!(resumed, SpendingAdmission::Reserved(50));
     store.settle_run_spending(spending(0, "third"), 50, 50).await.expect("settle");
     let total = claim(spending(1, "other"), 70).await.expect("claim");
     assert_eq!(total, SpendingAdmission::Exhausted);

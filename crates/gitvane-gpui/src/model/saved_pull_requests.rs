@@ -45,6 +45,7 @@ pub struct SavedSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedAction {
+    ToggleStack(String),
     ToggleDrafts,
     ClearFilter,
     BeginNaming,

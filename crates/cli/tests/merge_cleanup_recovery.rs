@@ -338,6 +338,20 @@ fn hygiene_cleanup(fixture: &common::Fixture) -> Value {
 }
 
 #[test]
+fn worktree_remove_takes_the_initialised_submodule_and_its_git_directory_along() {
+    let fixture = common::repository();
+    let worktree = submodule_worktree(&fixture);
+    let modules = fixture.repo.path().join(ADMIN_DIRECTORY).join(SUBMODULE_BRANCH).join("modules");
+    assert!(modules.join(SUBMODULE_PATH).is_dir());
+    let reply = json(&fixture, &fixture.path, &["worktree", "remove", worktree.to_str().unwrap()]);
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!worktree.exists());
+    assert!(!modules.exists());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+    assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
+}
+
+#[test]
 fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() {
     let fixture = common::repository();
     let worktree = submodule_worktree(&fixture);

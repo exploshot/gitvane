@@ -79,9 +79,9 @@ pub struct PullRequestRowOptions {
 }
 
 impl PullRequestRowOptions {
-    pub fn dashboard(shows_repository: bool, density: PrDensity) -> Self {
+    pub fn dashboard(density: PrDensity) -> Self {
         Self {
-            shows_repository,
+            shows_repository: true,
             density,
             shows_updated: true,
             title_marks: Vec::new(),

@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,11 +37,11 @@ use crate::messages::{
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
     DeferPrompt, Deferrals, EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction,
-    MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery,
-    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
-    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
-    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListSort,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
+    PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView,
+    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
+    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
     check_items, cursor_target, escape_step, filter_chips, has_review_targets,
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
@@ -51,10 +51,11 @@ use crate::organisms::{
     BrowserGroup, CanvasHandler, ContextHost, MultiplanDetailHandlers, MultiplanHandlers,
     OutboxConflicts, PanelHandlers, PullRequestCentreHandlers, PullRequestDetail,
     PullRequestNavHandlers, PullRequestNavView, PullRequestRows, RepositoryPullRequestsHandler,
-    SavedHandler, SavedMenuHandler, filter_popover, local_pull_requests_list, multiplan_detail,
-    multiplan_view, pull_request_centre, pull_request_detail, pull_request_detail_empty,
-    pull_request_detail_loading, pull_request_detail_pane, pull_request_list,
-    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
+    SavedHandler, SavedMenuHandler, browser_groups, filter_popover, local_pull_requests_list,
+    multiplan_detail, multiplan_view, pull_request_centre, pull_request_detail,
+    pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
+    pull_request_list, pull_request_loading_card, pull_request_nav, pull_request_no_account,
+    reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
@@ -154,6 +155,7 @@ pub struct PullRequestPanel {
     viewer_teams: HashMap<String, ViewerTeams>,
     deferrals: Deferrals,
     show_deferred: bool,
+    collapsed_stacks: HashSet<String>,
     defer_prompt: Option<DeferPrompt>,
     defer_focus: FocusHandle,
     now_seconds: i64,
@@ -219,6 +221,7 @@ impl PullRequestPanel {
             viewer_teams: HashMap::new(),
             deferrals: Deferrals::new(),
             show_deferred: false,
+            collapsed_stacks: HashSet::new(),
             defer_prompt: None,
             defer_focus: cx.focus_handle(),
             now_seconds: 0,
@@ -988,15 +991,7 @@ impl PullRequestPanel {
         let PullRequestCardState::Ready(view) = &self.state else {
             return Vec::new();
         };
-        let query = PrListQuery::parse(&self.query);
-        view.groups
-            .iter()
-            .map(|group| BrowserGroup {
-                caption: Some(group.heading),
-                rows: group.rows.iter().filter(|row| query.admits(row)).collect(),
-            })
-            .filter(|group| !group.rows.is_empty())
-            .collect()
+        browser_groups(view, &self.query, &self.collapsed_stacks)
     }
 
     fn move_selection(&mut self, movement: CardMove, cx: &mut Context<Self>) {
@@ -1130,6 +1125,7 @@ impl PullRequestPanel {
             offline: &self.offline,
             now_seconds: self.now_seconds,
             query: &self.query,
+            collapsed_stacks: &self.collapsed_stacks,
             selected: self.selected.as_deref(),
             scroll: &self.scroll,
         };

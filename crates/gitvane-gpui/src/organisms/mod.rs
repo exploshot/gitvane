@@ -202,9 +202,9 @@ pub use preview_comparison_panel::preview_comparison_panel;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
-pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
+pub use pull_request_browser::{BrowserGroup, PullRequestRows, pull_request_browser, reveal_row};
 pub use pull_request_centre::{
-    PullRequestCentreHandlers, PullRequestRows, pull_request_centre, pull_request_list,
+    PullRequestCentreHandlers, browser_groups, pull_request_centre, pull_request_list,
 };
 pub use pull_request_detail::{
     OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,

@@ -72,10 +72,8 @@ fn repository_list(
         .iter()
         .enumerate()
         .map(|(offset, row)| {
-            let stack = row.stack_key().filter(|key| {
-                window.start + offset == 0
-                    || rows[window.start + offset - 1].stack_key().as_ref() != Some(key)
-            });
+            let previous = (window.start + offset).checked_sub(1).map(|index| rows[index]);
+            let stack = row.stack_led_after(previous);
             pull_request_row(
                 row,
                 PullRequestRowOptions {

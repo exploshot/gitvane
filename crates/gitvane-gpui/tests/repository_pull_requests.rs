@@ -7,7 +7,7 @@ use gitvane_gpui::model::{
     RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket, ReviewVerdict,
     qualifier_names,
 };
-use gitvane_gpui::organisms::pull_request_browser;
+use gitvane_gpui::organisms::{PullRequestRows, SavedHandler, pull_request_browser};
 use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
@@ -19,6 +19,8 @@ use shared_types::pull_request_ipc::{
     PullRequestReviewerDisplayState,
 };
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewOrigin};
+use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::pull_request_support;
 use crate::support;
@@ -118,13 +120,18 @@ impl Render for ListHost {
         let on_row = |_: &PullRequestRowView| -> ClickHandler {
             Box::new(|_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {})
         };
+        let on_action: SavedHandler = Rc::new(|_, _: &mut App| {});
         div().size_full().flex().flex_col().child(pull_request_browser(
             &[],
-            None,
-            false,
-            &RepositoryOfflineMarks::default(),
-            NOW,
-            &self.scroll,
+            &PullRequestRows {
+                offline: &RepositoryOfflineMarks::default(),
+                now_seconds: NOW,
+                query: "",
+                collapsed_stacks: &HashSet::new(),
+                selected: None,
+                scroll: &self.scroll,
+            },
+            &on_action,
             &on_row,
         ))
     }

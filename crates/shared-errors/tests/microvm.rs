@@ -248,9 +248,13 @@ fn remote_wire_withholds_host_derived_detail_and_keeps_static_reasons() {
 }
 
 #[test]
-fn hidden_guest_package_manifest_names_the_missing_package_scope() {
+fn missing_guest_image_names_the_account_access_case() {
     const NOT_FOUND: u16 = 404;
+    const SERVER_ERROR: u16 = 500;
+    const HIDDEN_IMAGE: &str = "missing or this GitHub account cannot see it";
     let failure = GuestFetchFailure::ManifestRefused { status: NOT_FOUND };
+    let other = GuestFetchFailure::ManifestRefused { status: SERVER_ERROR };
 
-    assert!(failure.to_string().contains("read:packages"));
+    assert!(failure.to_string().contains(HIDDEN_IMAGE));
+    assert!(!other.to_string().contains(HIDDEN_IMAGE));
 }

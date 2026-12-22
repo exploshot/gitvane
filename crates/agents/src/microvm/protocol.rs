@@ -303,31 +303,19 @@ pub struct MountIdentity {
 impl GuestHandshake {
     pub fn decode(payload: &[u8]) -> Result<Self> {
         let value: serde_json::Value =
-            serde_json::from_slice(payload).map_err(|_| Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            })?;
+            serde_json::from_slice(payload).map_err(|_| invalid_handshake())?;
         let version = value
             .get(VERSION_FIELD)
             .and_then(serde_json::Value::as_u64)
             .and_then(|version| u8::try_from(version).ok())
-            .ok_or(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            })?;
+            .ok_or_else(invalid_handshake)?;
         verify_version(version, MicroVmStage::Handshake)?;
         if let Some(root) = value.get(MOUNT_ROOT_FIELD) {
-            serde_json::from_value::<Option<MountReport>>(root.clone()).map(drop).map_err(
-                |_| Error::MicroVmRefused {
-                    stage: MicroVmStage::Mount,
-                    reason: MicroVmRefusal::ShareMountMismatch,
-                },
-            )?;
+            serde_json::from_value::<Option<MountReport>>(root.clone())
+                .map(drop)
+                .map_err(|_| mount_mismatch())?;
         }
-        serde_json::from_value(value).map_err(|_| Error::MicroVmRefused {
-            stage: MicroVmStage::Handshake,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
-        })
+        serde_json::from_value(value).map_err(|_| invalid_handshake())
     }
 
     pub fn verify_mount_root(&self, expected_challenge: &str) -> Result<()> {
@@ -339,10 +327,7 @@ impl GuestHandshake {
                 && expected_challenge.len() == SHARE_CHALLENGE_HEX_BYTES
                 && bool::from(report.challenge.as_bytes().ct_eq(expected_challenge.as_bytes())))
         {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Mount,
-                reason: MicroVmRefusal::ShareMountMismatch,
-            });
+            return Err(mount_mismatch());
         }
         Ok(())
     }
@@ -362,10 +347,7 @@ impl GuestHandshake {
             || self.nonce.as_slice() != nonce
             || self.manifest_digest != manifest
         {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            });
+            return Err(invalid_handshake());
         }
         Ok(())
     }
@@ -399,4 +381,15 @@ fn invalid_frame() -> Error {
         stage: MicroVmStage::Stream,
         reason: MicroVmRefusal::InvalidGuestProtocol,
     }
+}
+
+fn invalid_handshake() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Handshake,
+        reason: MicroVmRefusal::InvalidGuestProtocol,
+    }
+}
+
+fn mount_mismatch() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Mount, reason: MicroVmRefusal::ShareMountMismatch }
 }

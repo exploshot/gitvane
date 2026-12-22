@@ -66,7 +66,7 @@ impl EgressFlow {
 }
 
 pub(super) fn egress_initial_credit(payload: &[u8]) -> Result<usize> {
-    let invalid = || refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol);
+    let invalid = invalid_egress_protocol;
     if payload.first() != Some(&EGRESS_REQUEST) {
         return Err(invalid());
     }
@@ -93,10 +93,10 @@ pub(super) fn accept_egress_control(
         .get(EGRESS_OPCODE_BYTES..EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES)
         .and_then(|bytes| bytes.try_into().ok())
         .map(u64::from_be_bytes)
-        .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+        .ok_or_else(invalid_egress_protocol)?;
     match payload.first() {
         Some(&EGRESS_DUPLEX_DATA) => {
-            let invalid = || refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol);
+            let invalid = invalid_egress_protocol;
             let data = &payload[EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES..];
             if data.is_empty() || data.len() > MAX_EGRESS_DUPLEX_CHUNK_BYTES {
                 return Err(invalid());
@@ -157,24 +157,21 @@ pub(super) fn accept_egress_control(
             let bytes: [u8; EGRESS_CREDIT_BYTES] = payload
                 [EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES..]
                 .try_into()
-                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+                .map_err(|_| invalid_egress_protocol())?;
             let credits = usize::try_from(u32::from_be_bytes(bytes))
-                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+                .map_err(|_| invalid_egress_protocol())?;
             if credits == 0 || credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
-                return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
+                return Err(invalid_egress_protocol());
             }
             if let Some(flow) = flows.get(&request_id) {
                 if flow.credits.available_permits() + credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
-                    return Err(refused(
-                        MicroVmStage::Egress,
-                        MicroVmRefusal::InvalidGuestProtocol,
-                    ));
+                    return Err(invalid_egress_protocol());
                 }
                 flow.credits.add_permits(credits);
             }
             Ok(())
         }
-        _ => Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),
+        _ => Err(invalid_egress_protocol()),
     }
 }
 
@@ -222,10 +219,7 @@ pub(super) async fn accept_egress(
                         host: host.clone(),
                         verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
                     }],
-                    response: Err(refused(
-                        MicroVmStage::Egress,
-                        MicroVmRefusal::InvalidGuestProtocol,
-                    )),
+                    response: Err(invalid_egress_protocol()),
                 },
                 host,
             )
@@ -287,16 +281,10 @@ pub(super) async fn send_egress_response(
 ) -> Result<()> {
     let (status, body) = match response {
         Ok(response) => (response.status, response.body),
-        Err(Error::MicroVmFailed { stage: MicroVmStage::Egress, .. }) => {
-            (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new()))
-        }
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Egress,
             reason: MicroVmRefusal::EgressDnsTimedOut,
         }) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
-            (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new()))
-        }
         Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, .. }) => {
             (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new()))
         }
@@ -310,7 +298,7 @@ pub(super) async fn send_egress_response(
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
             {
-                return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
+                return Err(invalid_egress_protocol());
             }
             *lock(&flow.duplex, &inner.description.session_id)? = Some(sender);
             (GatewayEgressBody::Streaming(receiver), EGRESS_WEBSOCKET_LENGTH, accept.into_bytes())
@@ -319,12 +307,9 @@ pub(super) async fn send_egress_response(
         body => (body, EGRESS_STREAM_LENGTH, Vec::new()),
     };
     match body {
-        GatewayEgressBody::WebSocket { .. } => {
-            Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))
-        }
+        GatewayEgressBody::WebSocket { .. } => Err(invalid_egress_protocol()),
         GatewayEgressBody::Complete(body) => {
-            let length = u32::try_from(body.len())
-                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+            let length = u32::try_from(body.len()).map_err(|_| invalid_egress_protocol())?;
             let mut chunks = body.chunks(EGRESS_RESPONSE_CHUNK_BYTES);
             let mut first =
                 Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES + EGRESS_RESPONSE_CHUNK_BYTES);
@@ -489,4 +474,8 @@ pub(super) async fn send_egress_frame(
     .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled))?
     .map_err(|_| failed(MicroVmStage::Egress, &failed_id))?
     .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled))
+}
+
+fn invalid_egress_protocol() -> Error {
+    refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)
 }

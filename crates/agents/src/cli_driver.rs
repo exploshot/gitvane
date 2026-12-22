@@ -267,36 +267,32 @@ pub fn reported_usage_from_cli_output(
             )?,
             cost_micros_usd: usage_cost(&value, record)?,
         };
+        let combine = |left, right, name| add_usage_tokens(left, right, record, name);
         let combined = match usage {
             Some(previous) => AgentRunUsage {
-                input_tokens: add_usage_tokens(
+                input_tokens: combine(
                     previous.input_tokens,
                     next.input_tokens,
-                    record,
                     AgentStreamField::InputTokens,
                 )?,
-                output_tokens: add_usage_tokens(
+                output_tokens: combine(
                     previous.output_tokens,
                     next.output_tokens,
-                    record,
                     AgentStreamField::OutputTokens,
                 )?,
-                cached_input_tokens: add_usage_tokens(
+                cached_input_tokens: combine(
                     previous.cached_input_tokens,
                     next.cached_input_tokens,
-                    record,
                     cache_name,
                 )?,
-                cache_creation_input_tokens: add_usage_tokens(
+                cache_creation_input_tokens: combine(
                     previous.cache_creation_input_tokens,
                     next.cache_creation_input_tokens,
-                    record,
                     AgentStreamField::CacheCreationInputTokens,
                 )?,
-                cost_micros_usd: add_usage_tokens(
+                cost_micros_usd: combine(
                     previous.cost_micros_usd,
                     next.cost_micros_usd,
-                    record,
                     AgentStreamField::TotalCostUsd,
                 )?,
             },
@@ -863,16 +859,6 @@ fn credential_unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable }
 }
 
-async fn resume_for_account(
-    driver: &dyn AgentCliDriver,
-    session_id: &CliSessionId,
-    account_id: &AccountId,
-    request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
-) -> Result<GuestCommandSpec> {
-    let request = request_for_account(account_id).map_err(|_| credential_unavailable())?;
-    driver.resume_session(session_id, &request).await
-}
-
 pub trait AgentCliDriver: Send + Sync {
     fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec>;
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent>;
@@ -883,7 +869,13 @@ pub trait AgentCliDriver: Send + Sync {
         &self,
         session_id: &CliSessionId,
         request: &AgentResumeRequest,
-    ) -> AgentRunFuture<GuestCommandSpec>;
+    ) -> AgentRunFuture<GuestCommandSpec> {
+        let result = self.guest_launch(&request.launch).map(|mut command| {
+            command.resume_session = Some(session_id.clone());
+            command
+        });
+        Box::pin(async move { result })
+    }
 }
 
 fn checked_model(model_id: &ModelField, request: &AgentLaunchRequest) -> Result<()> {
@@ -929,12 +921,10 @@ impl ClaudeCodeDriver {
     pub fn new(model_id: ModelField) -> Self {
         Self { model_id }
     }
+}
 
-    fn command(
-        &self,
-        request: &AgentLaunchRequest,
-        session_id: Option<&CliSessionId>,
-    ) -> Result<GuestCommandSpec> {
+impl AgentCliDriver for ClaudeCodeDriver {
+    fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
         let egress_account = checked_environment(request, CLAUDE_ENV_KEY)?;
         let stdin = guest_stdin(&request.input)?;
@@ -999,14 +989,8 @@ impl ClaudeCodeDriver {
             stdin,
             stdin_mode: GuestStdinMode::ClosedAfterPayload,
             input: request.input.clone(),
-            resume_session: session_id.cloned(),
+            resume_session: None,
         })
-    }
-}
-
-impl AgentCliDriver for ClaudeCodeDriver {
-    fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec> {
-        self.command(request, None)
     }
 
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
@@ -1019,15 +1003,6 @@ impl AgentCliDriver for ClaudeCodeDriver {
 
     fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
         claude_record(&self.model_id, bytes)
-    }
-
-    fn resume_session(
-        &self,
-        session_id: &CliSessionId,
-        request: &AgentResumeRequest,
-    ) -> AgentRunFuture<GuestCommandSpec> {
-        let result = self.command(&request.launch, Some(session_id));
-        Box::pin(async move { result })
     }
 }
 
@@ -1056,12 +1031,10 @@ impl CodexDriver {
     pub fn new(model_id: ModelField, local_provider: Option<CodexLocalProvider>) -> Self {
         Self { model_id, local_provider }
     }
+}
 
-    fn command(
-        &self,
-        request: &AgentLaunchRequest,
-        session_id: Option<&CliSessionId>,
-    ) -> Result<GuestCommandSpec> {
+impl AgentCliDriver for CodexDriver {
+    fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
         let egress_account = checked_environment(request, CODEX_ENV_KEY)?;
         let stdin = guest_stdin(&request.input)?;
@@ -1126,14 +1099,8 @@ impl CodexDriver {
             stdin,
             stdin_mode: GuestStdinMode::ClosedAfterPayload,
             input: request.input.clone(),
-            resume_session: session_id.cloned(),
+            resume_session: None,
         })
-    }
-}
-
-impl AgentCliDriver for CodexDriver {
-    fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec> {
-        self.command(request, None)
     }
 
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
@@ -1142,15 +1109,6 @@ impl AgentCliDriver for CodexDriver {
 
     fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
         Ok((codex_record(&self.model_id, bytes)?.into_iter().collect(), None))
-    }
-
-    fn resume_session(
-        &self,
-        session_id: &CliSessionId,
-        request: &AgentResumeRequest,
-    ) -> AgentRunFuture<GuestCommandSpec> {
-        let result = self.command(&request.launch, Some(session_id));
-        Box::pin(async move { result })
     }
 }
 
@@ -1304,27 +1262,7 @@ impl<'a> AgentCliStream<'a> {
             self.waiting_for_account = true;
             return Ok(PoolSwitchOutcome::Waiting(events));
         };
-        let command = match resume_for_account(
-            self.driver,
-            &session_id,
-            &next.account_id,
-            request_for_account,
-        )
-        .await
-        {
-            Ok(command) => command,
-            Err(error) => {
-                lease.release()?;
-                self.waiting_for_account = true;
-                return Err(error);
-            }
-        };
-        *self = Self::new(self.driver, Some(session_id));
-        Ok(PoolSwitchOutcome::Resume {
-            events,
-            account_id: next.account_id,
-            command: Box::new(command),
-        })
+        self.resume_leased(lease, next, session_id, events, request_for_account).await
     }
 
     pub async fn resume_after_cooldown(
@@ -1340,23 +1278,32 @@ impl<'a> AgentCliStream<'a> {
             return Ok(PoolSwitchOutcome::Waiting(Vec::new()));
         };
         let session_id = self.expected_session.as_ref().ok_or_else(session_missing)?.clone();
-        let command = match resume_for_account(
-            self.driver,
-            &session_id,
-            &next.account_id,
-            request_for_account,
-        )
-        .await
-        {
+        self.resume_leased(lease, next, session_id, Vec::new(), request_for_account).await
+    }
+
+    async fn resume_leased(
+        &mut self,
+        lease: &mut AccountLeaseGuard,
+        next: crate::AccountLease,
+        session_id: CliSessionId,
+        events: Vec<AgentStreamEvent>,
+        request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
+    ) -> Result<PoolSwitchOutcome> {
+        let resumed = match request_for_account(&next.account_id) {
+            Ok(request) => self.driver.resume_session(&session_id, &request).await,
+            Err(_) => Err(credential_unavailable()),
+        };
+        let command = match resumed {
             Ok(command) => command,
             Err(error) => {
                 lease.release()?;
+                self.waiting_for_account = true;
                 return Err(error);
             }
         };
         *self = Self::new(self.driver, Some(session_id));
         Ok(PoolSwitchOutcome::Resume {
-            events: Vec::new(),
+            events,
             account_id: next.account_id,
             command: Box::new(command),
         })

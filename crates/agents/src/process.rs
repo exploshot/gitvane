@@ -83,7 +83,7 @@ impl ExecutableIdentity {
             Self::MachO { uuid } if *uuid != [0; EXECUTABLE_UUID_BYTES] => Ok(()),
             #[cfg(target_os = "linux")]
             Self::File { inode, .. } if *inode != 0 => Ok(()),
-            _ => Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED)),
+            _ => Err(leader_unreaped()),
         }
     }
 }
@@ -106,11 +106,11 @@ const BOOT_SESSION_UUID_DASHES: [usize; 4] = [8, 13, 18, 23];
 fn process_boot_id() -> WorkerResult<String> {
     #[cfg(target_os = "linux")]
     {
-        let value = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let value =
+            std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(wait_fault)?;
         let value = value.trim();
         if value.is_empty() {
-            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+            return Err(leader_unreaped());
         }
         Ok(value.to_owned())
     }
@@ -128,13 +128,12 @@ fn process_boot_id() -> WorkerResult<String> {
             )
         };
         if result != 0 {
-            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, std::io::Error::last_os_error()));
+            return Err(wait_fault(std::io::Error::last_os_error()));
         }
-        let value = std::str::from_utf8(&buffer[..length])
-            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?
-            .trim_end_matches('\0');
+        let value =
+            std::str::from_utf8(&buffer[..length]).map_err(wait_fault)?.trim_end_matches('\0');
         if value.is_empty() {
-            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+            return Err(leader_unreaped());
         }
         Ok(value.to_owned())
     }
@@ -143,7 +142,7 @@ fn process_boot_id() -> WorkerResult<String> {
 fn boot_id_differs(recorded: &str) -> WorkerResult<bool> {
     #[cfg(target_os = "macos")]
     if !is_boot_session_uuid(recorded) {
-        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        return Err(leader_unreaped());
     }
     Ok(process_boot_id()? != recorded)
 }
@@ -166,27 +165,22 @@ pub(crate) fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
         let data = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
             Ok(data) => data,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(fault(WORKER_PROCESS_WAIT_OPERATION, error)),
+            Err(error) => return Err(wait_fault(error)),
         };
-        let fields = data
-            .rsplit_once(')')
-            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?
-            .1;
+        let fields = data.rsplit_once(')').ok_or_else(leader_unreaped)?.1;
         let value = fields
             .split_whitespace()
             .nth(PROCESS_START_FIELD_INDEX)
-            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?
+            .ok_or_else(leader_unreaped)?
             .parse::<u64>()
-            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+            .map_err(wait_fault)?;
         Ok(Some(value))
     }
     #[cfg(target_os = "macos")]
     {
-        let raw_pid =
-            i32::try_from(pid).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let raw_pid = i32::try_from(pid).map_err(wait_fault)?;
         let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
-        let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>())
-            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).map_err(wait_fault)?;
         let read = unsafe {
             libc::proc_pidinfo(
                 raw_pid,
@@ -203,22 +197,21 @@ pub(crate) fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
             return Ok(None);
         }
         if read != size || info.pbi_pid != pid {
-            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+            return Err(leader_unreaped());
         }
         let start = info
             .pbi_start_tvsec
             .checked_mul(MICROS_PER_SECOND)
             .and_then(|seconds| seconds.checked_add(info.pbi_start_tvusec))
-            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
+            .ok_or_else(leader_unreaped)?;
         Ok(Some(start))
     }
 }
 
 pub(crate) fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
     let boot_id = process_boot_id()?;
-    let start_time = process_start_time(pid)?
-        .filter(|start| *start > 0)
-        .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
+    let start_time =
+        process_start_time(pid)?.filter(|start| *start > 0).ok_or_else(leader_unreaped)?;
     Ok(ProcessIdentity { pid, start_time, boot_id, executable: None })
 }
 
@@ -233,15 +226,14 @@ pub(crate) fn process_executable_identity(pid: u32) -> WorkerResult<Option<Execu
                 if process_start_time(pid)?.is_none() {
                     return Ok(None);
                 }
-                Err(fault(WORKER_PROCESS_WAIT_OPERATION, error))
+                Err(wait_fault(error))
             }
-            Err(error) => Err(fault(WORKER_PROCESS_WAIT_OPERATION, error)),
+            Err(error) => Err(wait_fault(error)),
         }
     }
     #[cfg(target_os = "macos")]
     {
-        let raw_pid =
-            i32::try_from(pid).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let raw_pid = i32::try_from(pid).map_err(wait_fault)?;
         let mut info = unsafe { std::mem::zeroed::<libc::rusage_info_v0>() };
         let result = unsafe {
             libc::proc_pid_rusage(
@@ -255,10 +247,10 @@ pub(crate) fn process_executable_identity(pid: u32) -> WorkerResult<Option<Execu
             if process_start_time(pid)?.is_none() {
                 return Ok(None);
             }
-            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, error));
+            return Err(wait_fault(error));
         }
         if info.ri_uuid == [0; EXECUTABLE_UUID_BYTES] {
-            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+            return Err(leader_unreaped());
         }
         Ok(Some(ExecutableIdentity::MachO { uuid: info.ri_uuid }))
     }
@@ -266,29 +258,25 @@ pub(crate) fn process_executable_identity(pid: u32) -> WorkerResult<Option<Execu
 
 pub(crate) fn process_identity_with_executable(pid: u32) -> WorkerResult<ProcessIdentity> {
     let mut identity = process_identity(pid)?;
-    identity.executable = Some(
-        process_executable_identity(pid)?
-            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?,
-    );
+    identity.executable = Some(process_executable_identity(pid)?.ok_or_else(leader_unreaped)?);
     if process_start_time(pid)? != Some(identity.start_time) {
-        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        return Err(leader_unreaped());
     }
     Ok(identity)
 }
 
 pub fn current_process_identity_json() -> WorkerResult<String> {
     serde_json::to_string(&process_identity_with_executable(std::process::id())?)
-        .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
+        .map_err(wait_fault)
 }
 
 pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
     if identity.len() > PROCESS_IDENTITY_JSON_MAX_BYTES {
-        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        return Err(leader_unreaped());
     }
-    let identity: ProcessIdentity = serde_json::from_str(identity)
-        .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+    let identity: ProcessIdentity = serde_json::from_str(identity).map_err(wait_fault)?;
     if identity.pid == 0 || identity.start_time == 0 || identity.boot_id.is_empty() {
-        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        return Err(leader_unreaped());
     }
     if let Some(executable) = &identity.executable {
         executable.validate()?;
@@ -460,12 +448,9 @@ impl OwnedContainedWorker {
             .map_err(|_| WorkerError::JoinFailed)?
             .take()
             .ok_or(WorkerError::AlreadyObserved)?;
-        receiver.recv_timeout(deadline).map_err(|_| {
-            WorkerError::Operation(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            })
-        })
+        receiver
+            .recv_timeout(deadline)
+            .map_err(|_| vm_refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol))
     }
 
     pub fn id(&self) -> LeaseId {
@@ -530,12 +515,8 @@ pub fn start_owned_contained_worker_with_start_check(
     let launch_path = worktree.canonical_path().to_path_buf();
     let launch_common = worktree.common_repository_path().to_path_buf();
     let launch_directory = worktree.directory();
-    let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
-        WorkerError::Operation(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation,
-        })
-    })?;
+    let runtime = tokio::runtime::Handle::try_current()
+        .map_err(|_| vm_refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
     let (sender, receiver) = mpsc::channel(task.limits().output_updates);
     let (started_sender, started_receiver) = sync_channel(1);
     let terminal = reserve(&sender)?;
@@ -673,13 +654,9 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
     let (session, start_error) = match start {
         Ok(Ok(session)) => (Some(session), None),
         Ok(Err(error)) => (None, Some(WorkerError::Operation(error))),
-        Err(_) => (
-            None,
-            Some(WorkerError::Operation(Error::MicroVmRefused {
-                stage: MicroVmStage::Boot,
-                reason: MicroVmRefusal::InsufficientIsolation,
-            })),
-        ),
+        Err(_) => {
+            (None, Some(vm_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)))
+        }
     };
     if let Some(error) = start_error {
         contained_teardown(
@@ -701,10 +678,7 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         if session.session_id() == id {
             Ok(())
         } else {
-            Err(WorkerError::Operation(Error::MicroVmRefused {
-                stage: MicroVmStage::Boot,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            }))
+            Err(vm_refused(MicroVmStage::Boot, MicroVmRefusal::InvalidGuestProtocol))
         }
     });
     let mut acknowledgement_timed_out = false;
@@ -720,10 +694,7 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
             Ok(Err(error)) => Err(WorkerError::Operation(error)),
             Err(_) => {
                 acknowledgement_timed_out = true;
-                Err(WorkerError::Operation(Error::MicroVmRefused {
-                    stage: MicroVmStage::Handshake,
-                    reason: MicroVmRefusal::InvalidGuestProtocol,
-                }))
+                Err(vm_refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol))
             }
         };
     }
@@ -822,10 +793,7 @@ fn contained_events(
     let result = (|| loop {
         context.checkpoint()?;
         if started.elapsed() >= task.limits().max_runtime.saturating_add(FRAME_DRAIN) {
-            return Err(WorkerError::Operation(Error::MicroVmRefused {
-                stage: MicroVmStage::Stream,
-                reason: MicroVmRefusal::GuestTaskTimedOut,
-            }));
+            return Err(vm_refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut));
         }
         let event = runtime.block_on(async {
             tokio::select! {
@@ -1026,10 +994,7 @@ fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
 }
 
 fn protocol_refusal() -> WorkerError {
-    WorkerError::Operation(Error::MicroVmRefused {
-        stage: MicroVmStage::Stream,
-        reason: MicroVmRefusal::InvalidGuestProtocol,
-    })
+    vm_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
 }
 
 #[derive(Debug, Clone)]
@@ -1136,4 +1101,16 @@ fn invalid(site: InvalidRequestSite) -> WorkerError {
 
 fn fault(operation: &'static str, detail: impl std::fmt::Display) -> WorkerError {
     Error::Agent { agent: AGENT.to_owned(), operation, detail: detail.to_string() }.into()
+}
+
+fn wait_fault(detail: impl std::fmt::Display) -> WorkerError {
+    fault(WORKER_PROCESS_WAIT_OPERATION, detail)
+}
+
+fn leader_unreaped() -> WorkerError {
+    wait_fault(LEADER_UNREAPED)
+}
+
+fn vm_refused(stage: MicroVmStage, reason: MicroVmRefusal) -> WorkerError {
+    WorkerError::Operation(Error::MicroVmRefused { stage, reason })
 }

@@ -44,6 +44,7 @@ use super::backend::{
     VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source,
 };
 
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW);
 const MANIFEST: &str = "manifest.json";
 const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
 const VIRTIOFSD: &str = "virtiofsd";
@@ -134,11 +135,10 @@ pub struct LinuxSidecars {
 }
 
 fn validate_caller() -> Result<()> {
-    let uid_map = std::fs::read_to_string(PROC_UID_MAP)
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    let uid_map = std::fs::read_to_string(PROC_UID_MAP).map_err(|_| sidecar_digest_mismatch())?;
     let caller_euid = unsafe { libc::geteuid() };
     if caller_euid == ROOT_UID || !uid_map.split_ascii_whitespace().eq(INITIAL_UID_MAP) {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        return Err(sidecar_digest_mismatch());
     }
     Ok(())
 }
@@ -154,7 +154,7 @@ fn accepts_file(metadata: &std::fs::Metadata) -> bool {
 impl LinuxSidecars {
     pub fn resolve(dir: &Path, arch: GuestArchitecture) -> Result<Self> {
         if !dir.is_absolute() {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
+            return Err(missing_sidecar());
         }
         validate_caller()?;
         let expected = match arch {
@@ -163,22 +163,19 @@ impl LinuxSidecars {
         };
         let directory = open_sidecar_directory(dir)?;
         let directory_path = dir.to_path_buf();
-        let opened = directory
-            .metadata()
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
-        let visible = std::fs::metadata(&directory_path)
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let opened = directory.metadata().map_err(|_| missing_sidecar())?;
+        let visible = std::fs::metadata(&directory_path).map_err(|_| missing_sidecar())?;
         if !same_file(&opened, &visible) {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
+            return Err(missing_sidecar());
         }
         let manifest = open_sidecar(&directory, MANIFEST)?;
         let mut bytes = Vec::new();
         manifest
             .take((MAX_SIDECAR_MANIFEST_BYTES + 1) as u64)
             .read_to_end(&mut bytes)
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-        let decoded = decode_sidecar_manifest(&bytes, expected)
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+            .map_err(|_| sidecar_digest_mismatch())?;
+        let decoded =
+            decode_sidecar_manifest(&bytes, expected).map_err(|_| sidecar_digest_mismatch())?;
         let (cloud, _) = verify_sidecar(&directory, CLOUD_HYPERVISOR, &decoded.binaries()[0])?;
         let (virtiofsd, _) = verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1])?;
         Ok(Self {
@@ -200,10 +197,8 @@ impl LinuxSidecars {
         };
         let path = self.directory_path.join(basename);
         let (current, expected_stamp) = verify_sidecar(&self.directory, basename, expected)?;
-        let metadata = |result: io::Result<std::fs::Metadata>| {
-            result
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))
-        };
+        let metadata =
+            |result: io::Result<std::fs::Metadata>| result.map_err(|_| sidecar_digest_mismatch());
         let directory = metadata(self.directory.metadata())?;
         let visible_directory = metadata(std::fs::metadata(&self.directory_path))?;
         let pinned = metadata(pinned.metadata())?;
@@ -214,7 +209,7 @@ impl LinuxSidecars {
             || !same_file(&current_metadata, &visible)
             || SidecarStamp::from_metadata(&current_metadata)? != expected_stamp
         {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+            return Err(sidecar_digest_mismatch());
         }
         let descriptor = current.as_raw_fd();
         let mut command = Command::new(format!("{PROC_FD_PATH_PREFIX}{descriptor}"));
@@ -262,9 +257,7 @@ impl SidecarStamp {
         Ok(Self {
             device: metadata.dev(),
             inode: metadata.ino(),
-            size: i64::try_from(metadata.len()).map_err(|_| {
-                refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
-            })?,
+            size: i64::try_from(metadata.len()).map_err(|_| sidecar_digest_mismatch())?,
             mode: metadata.mode(),
             owner: metadata.uid(),
             modified_seconds: metadata.mtime(),
@@ -291,40 +284,27 @@ impl SidecarStamp {
 
 fn open_sidecar_directory(path: &Path) -> Result<File> {
     let mut directory = File::from(
-        open(Path::new("/"), OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?,
+        open(Path::new("/"), DIRECTORY_FLAGS, Mode::empty()).map_err(|_| missing_sidecar())?,
     );
     for component in path.components() {
         match component {
             Component::RootDir => {}
             Component::Normal(name) => {
-                let metadata = directory.metadata().map_err(|_| {
-                    refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
-                })?;
+                let metadata = directory.metadata().map_err(|_| sidecar_digest_mismatch())?;
                 if !accepts_directory(&metadata) {
-                    return Err(refused(
-                        MicroVmStage::Artifact,
-                        MicroVmRefusal::SidecarDigestMismatch,
-                    ));
+                    return Err(sidecar_digest_mismatch());
                 }
                 directory = File::from(
-                    openat(
-                        &directory,
-                        name,
-                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
-                        Mode::empty(),
-                    )
-                    .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?,
+                    openat(&directory, name, DIRECTORY_FLAGS, Mode::empty())
+                        .map_err(|_| missing_sidecar())?,
                 );
             }
-            _ => return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)),
+            _ => return Err(missing_sidecar()),
         }
     }
-    let metadata = directory
-        .metadata()
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    let metadata = directory.metadata().map_err(|_| sidecar_digest_mismatch())?;
     if !accepts_directory(&metadata) {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        return Err(sidecar_digest_mismatch());
     }
     Ok(directory)
 }
@@ -332,16 +312,14 @@ fn open_sidecar_directory(path: &Path) -> Result<File> {
 fn open_sidecar(directory: &File, name: &str) -> Result<File> {
     let fd =
         openat(directory, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+            .map_err(|_| missing_sidecar())?;
     let file = File::from(fd);
-    let metadata = file
-        .metadata()
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    let metadata = file.metadata().map_err(|_| sidecar_digest_mismatch())?;
     if !metadata.is_file()
         || (metadata.nlink() != SINGLE_LINK && metadata.uid() != ROOT_UID)
         || !accepts_file(&metadata)
     {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        return Err(sidecar_digest_mismatch());
     }
     Ok(file)
 }
@@ -353,11 +331,9 @@ fn verify_sidecar(
 ) -> Result<(File, SidecarStamp)> {
     let mut file = open_sidecar(directory, name)?;
     let length = expected.byte_length();
-    let metadata = file
-        .metadata()
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    let metadata = file.metadata().map_err(|_| sidecar_digest_mismatch())?;
     if metadata.len() != length || !accepts_file(&metadata) {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        return Err(sidecar_digest_mismatch());
     }
     let stamp = SidecarStamp::from_metadata(&metadata)?;
     let mut hasher = Sha256::new();
@@ -365,35 +341,28 @@ fn verify_sidecar(
     let mut copied = 0_u64;
     while copied < length {
         let remaining = (length - copied).min(HASH_BUFFER_BYTES as u64) as usize;
-        let count = file
-            .read(&mut buffer[..remaining])
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        let count = file.read(&mut buffer[..remaining]).map_err(|_| sidecar_digest_mismatch())?;
         if count == 0 {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+            return Err(sidecar_digest_mismatch());
         }
         hasher.update(&buffer[..count]);
         copied += count as u64;
     }
     let mut extra = [0_u8; 1];
-    if file
-        .read(&mut extra)
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?
-        != 0
+    if file.read(&mut extra).map_err(|_| sidecar_digest_mismatch())? != 0
         || format!("{:x}", hasher.finalize()) != expected.sha256()
     {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        return Err(sidecar_digest_mismatch());
     }
-    let after = file
-        .metadata()
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    let after = file.metadata().map_err(|_| sidecar_digest_mismatch())?;
     if SidecarStamp::from_metadata(&after)? != stamp {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        return Err(sidecar_digest_mismatch());
     }
     Ok((file, stamp))
 }
 
 pub fn check_pidfd_support() -> Result<()> {
-    let denied = || refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation);
+    let denied = insufficient_isolation;
     let fd = pidfd_open(rustix::process::getpid(), PidfdFlags::empty()).map_err(|_| denied())?;
     match waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG) {
         Err(Errno::CHILD) => Ok(()),
@@ -445,21 +414,18 @@ impl RealLinuxHost {
     pub fn apparmor_enabled(&self) -> Result<bool> {
         match std::fs::read_to_string(APPARMOR_ENABLED) {
             Ok(enabled) if enabled.trim_end() == APPARMOR_ENABLED_VALUE => Ok(true),
-            Ok(_) | Err(_) => {
-                Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
-            }
+            Ok(_) | Err(_) => Err(insufficient_isolation()),
         }
     }
 
     pub fn current_apparmor_label(&self) -> Result<String> {
-        std::fs::read_to_string(APPARMOR_CURRENT)
-            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
+        std::fs::read_to_string(APPARMOR_CURRENT).map_err(|_| insufficient_isolation())
     }
 }
 
 fn require_parent_profile(label: &str) -> Result<()> {
     if label.trim_end() != APPARMOR_PARENT_PROFILE {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        return Err(insufficient_isolation());
     }
     Ok(())
 }
@@ -478,7 +444,7 @@ impl LinuxBackend {
         }
         let apparmor_enabled = RealLinuxHost.apparmor_enabled()?;
         if !apparmor_enabled {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+            return Err(insufficient_isolation());
         }
         require_parent_profile(&RealLinuxHost.current_apparmor_label()?)?;
         check_pidfd_support()?;
@@ -580,29 +546,28 @@ fn host_sidecar_architecture() -> Result<SidecarArchitecture> {
 fn private_runtime_dir(root: &Path, name: &str, session: &MicroVmSessionId) -> Result<PathBuf> {
     let path = root.join(name);
     if !root.is_absolute() {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        return Err(insufficient_isolation());
     }
     if [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
         path.join(name).as_os_str().as_encoded_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES
     }) {
         return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::SocketPathTooLong));
     }
-    let parent = open(root, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+    let parent = open(root, DIRECTORY_FLAGS, Mode::empty())
         .map(File::from)
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+        .map_err(|_| insufficient_isolation())?;
     let metadata = parent.metadata().map_err(|_| failed(MicroVmStage::Preflight, session))?;
     if metadata.mode() & UNTRUSTED_MODE_BITS != 0 || metadata.uid() != unsafe { libc::geteuid() } {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        return Err(insufficient_isolation());
     }
     rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(RUNTIME_MODE))
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
-    let directory =
-        open(&path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
-            .map(File::from)
-            .map_err(|_| failed(MicroVmStage::Preflight, session))?;
+        .map_err(|_| insufficient_isolation())?;
+    let directory = open(&path, DIRECTORY_FLAGS, Mode::empty())
+        .map(File::from)
+        .map_err(|_| failed(MicroVmStage::Preflight, session))?;
     let created = directory.metadata().map_err(|_| failed(MicroVmStage::Preflight, session))?;
     if created.mode() & 0o777 != RUNTIME_MODE || created.uid() != unsafe { libc::geteuid() } {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        return Err(insufficient_isolation());
     }
     Ok(path)
 }
@@ -633,39 +598,38 @@ fn prepare_snapshot(
     sidecars: &LinuxSidecars,
     runtime_dir: &Path,
 ) -> Result<SnapshotDecision> {
-    let runtime =
-        open(runtime_dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
-            .map(File::from)
-            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+    let boot_failure = || failed(MicroVmStage::Boot, plan.session_id());
+    let runtime = open(runtime_dir, DIRECTORY_FLAGS, Mode::empty())
+        .map(File::from)
+        .map_err(|_| insufficient_isolation())?;
     let runtime_metadata =
         runtime.metadata().map_err(|_| failed(MicroVmStage::Preflight, plan.session_id()))?;
     if runtime_metadata.mode() & UNTRUSTED_MODE_BITS != 0
         || runtime_metadata.uid() != unsafe { libc::geteuid() }
     {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        return Err(insufficient_isolation());
     }
     let root = runtime_dir.join(SNAPSHOT_ROOT);
     match std::fs::DirBuilder::new().mode(SNAPSHOT_DIRECTORY_MODE).create(&root) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(_) => {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+            return Err(insufficient_isolation());
         }
     }
-    let metadata = std::fs::symlink_metadata(&root)
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = std::fs::symlink_metadata(&root).map_err(|_| insufficient_isolation())?;
     if !metadata.is_dir()
         || metadata.uid() != unsafe { libc::geteuid() }
         || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
     {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        return Err(insufficient_isolation());
     }
     let key = sidecars.snapshot_key(plan);
     let cache = root.join(&key);
     let cache_present = match std::fs::symlink_metadata(&cache) {
         Ok(_) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(_) => return Err(failed(MicroVmStage::Boot, plan.session_id())),
+        Err(_) => return Err(boot_failure()),
     };
     if cache_present {
         return if snapshot_files_valid(&cache, plan.session_id())? {
@@ -678,7 +642,7 @@ fn prepare_snapshot(
         .prefix("template-")
         .permissions(std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
         .tempdir_in(runtime_dir)
-        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        .map_err(|_| boot_failure())?;
     if [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
         template_dir.path().join(name).as_os_str().as_encoded_bytes().len()
             > MAX_UNIX_SOCKET_PATH_BYTES
@@ -689,24 +653,21 @@ fn prepare_snapshot(
     std::fs::DirBuilder::new()
         .mode(SNAPSHOT_DIRECTORY_MODE)
         .create(&share_path)
-        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
-    let share =
-        File::open(&share_path).map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        .map_err(|_| boot_failure())?;
+    let share = File::open(&share_path).map_err(|_| boot_failure())?;
     let pending = tempfile::Builder::new()
         .prefix("snapshot-")
         .permissions(std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
         .tempdir_in(&root)
-        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        .map_err(|_| boot_failure())?;
     let pristine_scratch = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create_new(true)
         .mode(SNAPSHOT_FILE_MODE)
         .open(pending.path().join(SNAPSHOT_SCRATCH))
-        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
-    pristine_scratch
-        .set_len(plan.scratch_bytes())
-        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        .map_err(|_| boot_failure())?;
+    pristine_scratch.set_len(plan.scratch_bytes()).map_err(|_| boot_failure())?;
     copy_sparse(plan.scratch_source(), &pristine_scratch, plan.session_id())?;
     if disk_digest(&pristine_scratch, plan.session_id())? != plan.scratch_digest() {
         return Ok(SnapshotDecision::Fallback(plan.scratch_mismatch_reason()));
@@ -748,11 +709,11 @@ fn prepare_snapshot(
         std::fs::DirBuilder::new()
             .mode(SNAPSHOT_DIRECTORY_MODE)
             .create(&destination)
-            .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+            .map_err(|_| boot_failure())?;
         let body = serde_json::to_vec(&serde_json::json!({
             "destination_url": snapshot_url(&destination, plan.session_id())?
         }))
-        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        .map_err(|_| boot_failure())?;
         match send_snapshot_request(&template.paths.api, &body, plan.session_id()) {
             Ok(()) => {}
             Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
@@ -764,13 +725,13 @@ fn prepare_snapshot(
             &destination,
             std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE),
         )
-        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        .map_err(|_| boot_failure())?;
         for name in [SNAPSHOT_CONFIG, SNAPSHOT_STATE, SNAPSHOT_MEMORY] {
             std::fs::set_permissions(
                 destination.join(name),
                 std::fs::Permissions::from_mode(SNAPSHOT_FILE_MODE),
             )
-            .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+            .map_err(|_| boot_failure())?;
         }
         if !snapshot_files_valid(pending.path(), plan.session_id())? {
             return Ok(Some(SnapshotFallbackReason::Invalid));
@@ -793,16 +754,15 @@ fn prepare_snapshot(
         Ok(Some(reason)) => return Ok(SnapshotDecision::Fallback(reason)),
         Err(error) => return Err(error),
     }
-    let pending_name =
-        pending.path().file_name().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;
-    let root_file = File::open(&root).map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    let pending_name = pending.path().file_name().ok_or_else(boot_failure)?;
+    let root_file = File::open(&root).map_err(|_| boot_failure())?;
     match renameat_with(&root_file, pending_name, &root_file, key.as_str(), RenameFlags::NOREPLACE)
     {
         Ok(()) => Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) }),
         Err(_) if snapshot_files_valid(&cache, plan.session_id())? => {
             Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) })
         }
-        Err(_) => Err(failed(MicroVmStage::Boot, plan.session_id())),
+        Err(_) => Err(boot_failure()),
     }
 }
 
@@ -945,6 +905,7 @@ fn send_api_request(
     failure_tail: Option<&ConsoleTail>,
     mut failure_capture: Option<&mut Option<ApiFailure>>,
 ) -> Result<()> {
+    let boot_failure = || failed(MicroVmStage::Boot, session);
     let mut api = match UnixStream::connect(path) {
         Ok(api) => api,
         Err(error) => {
@@ -954,7 +915,7 @@ fn send_api_request(
                 failure_tail,
                 failure_capture.as_deref_mut(),
             )?;
-            return Err(failed(MicroVmStage::Boot, session));
+            return Err(boot_failure());
         }
     };
     if let Err(error) = api.set_write_timeout(Some(SOCKET_TIMEOUT)) {
@@ -964,7 +925,7 @@ fn send_api_request(
             failure_tail,
             failure_capture.as_deref_mut(),
         )?;
-        return Err(failed(MicroVmStage::Boot, session));
+        return Err(boot_failure());
     }
     if let Err(error) = api.set_read_timeout(Some(SOCKET_TIMEOUT)) {
         capture_api_transport_failure(
@@ -973,7 +934,7 @@ fn send_api_request(
             failure_tail,
             failure_capture.as_deref_mut(),
         )?;
-        return Err(failed(MicroVmStage::Boot, session));
+        return Err(boot_failure());
     }
     if let Err(error) = api.write_all(request) {
         capture_api_transport_failure(
@@ -982,7 +943,7 @@ fn send_api_request(
             failure_tail,
             failure_capture.as_deref_mut(),
         )?;
-        return Err(failed(MicroVmStage::Boot, session));
+        return Err(boot_failure());
     }
     let mut status = [0_u8; MAX_API_STATUS_BYTES];
     let mut count = 0;
@@ -996,7 +957,7 @@ fn send_api_request(
                 failure_tail,
                 failure_capture.as_deref_mut(),
             )?;
-            return Err(failed(MicroVmStage::Boot, session));
+            return Err(boot_failure());
         }
         if let Err(error) = api.read_exact(&mut status[count..count + 1]) {
             let cause = match error.kind() {
@@ -1011,7 +972,7 @@ fn send_api_request(
                 failure_tail,
                 failure_capture.as_deref_mut(),
             )?;
-            return Err(failed(MicroVmStage::Boot, session));
+            return Err(boot_failure());
         }
         if status[count] == b'\n' {
             break;
@@ -1040,7 +1001,7 @@ fn send_api_request(
                 failure_capture,
             )?;
         }
-        return Err(failed(MicroVmStage::Boot, session));
+        return Err(boot_failure());
     }
     Ok(())
 }
@@ -1267,50 +1228,44 @@ impl LinuxDriver {
     }
 
     fn stage_restore(&self, plan: &DevicePlan, snapshot: &Path) -> Result<PathBuf> {
-        let cache =
-            snapshot.parent().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        let boot_failure = || failed(MicroVmStage::Boot, &self.session_id);
+        let cache = snapshot.parent().ok_or_else(boot_failure)?;
         if !snapshot_files_valid(cache, &self.session_id)? {
-            return Err(failed(MicroVmStage::Boot, &self.session_id));
+            return Err(boot_failure());
         }
         let target = self.directory.join(RESTORE_DIRECTORY);
         std::fs::DirBuilder::new()
             .mode(SNAPSHOT_DIRECTORY_MODE)
             .create(&target)
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+            .map_err(|_| boot_failure())?;
         for name in [SNAPSHOT_CONFIG, SNAPSHOT_STATE] {
-            std::fs::copy(snapshot.join(name), target.join(name))
-                .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+            std::fs::copy(snapshot.join(name), target.join(name)).map_err(|_| boot_failure())?;
         }
-        let memory = File::open(snapshot.join(SNAPSHOT_MEMORY))
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let memory = File::open(snapshot.join(SNAPSHOT_MEMORY)).map_err(|_| boot_failure())?;
         let memory_target = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(SNAPSHOT_FILE_MODE)
             .open(target.join(SNAPSHOT_MEMORY))
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+            .map_err(|_| boot_failure())?;
         copy_sparse(&memory, &memory_target, &self.session_id)?;
         let config_path = target.join(SNAPSHOT_CONFIG);
-        let bytes = std::fs::read(&config_path)
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
-        let mut config: serde_json::Value = serde_json::from_slice(&bytes)
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let bytes = std::fs::read(&config_path).map_err(|_| boot_failure())?;
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| boot_failure())?;
         remap_snapshot_config(&mut config, plan, &self.paths)?;
-        let bytes = serde_json::to_vec(&config)
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
-        std::fs::write(&config_path, bytes)
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
-        let source = File::open(cache.join(SNAPSHOT_SCRATCH))
-            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let bytes = serde_json::to_vec(&config).map_err(|_| boot_failure())?;
+        std::fs::write(&config_path, bytes).map_err(|_| boot_failure())?;
+        let source = File::open(cache.join(SNAPSHOT_SCRATCH)).map_err(|_| boot_failure())?;
         let (_, _, scratch) = plan.artifact_files();
-        if source.metadata().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?.len()
-            != scratch.metadata().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?.len()
+        if source.metadata().map_err(|_| boot_failure())?.len()
+            != scratch.metadata().map_err(|_| boot_failure())?.len()
         {
-            return Err(failed(MicroVmStage::Boot, &self.session_id));
+            return Err(boot_failure());
         }
         copy_sparse(&source, scratch, &self.session_id)?;
         if disk_digest(scratch, &self.session_id)? != plan.scratch_digest() {
-            return Err(failed(MicroVmStage::Boot, &self.session_id));
+            return Err(boot_failure());
         }
         Ok(target)
     }
@@ -1491,30 +1446,27 @@ impl LinuxDriver {
     }
 
     fn await_socket(&self, path: &Path, vm: bool) -> Result<()> {
+        let boot_failure = || failed(MicroVmStage::Boot, &self.session_id);
         let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
             let ready = match std::fs::symlink_metadata(path) {
                 Ok(metadata) if metadata.file_type().is_socket() => true,
-                Ok(_) => return Err(failed(MicroVmStage::Boot, &self.session_id)),
+                Ok(_) => return Err(boot_failure()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                Err(_) => return Err(failed(MicroVmStage::Boot, &self.session_id)),
+                Err(_) => return Err(boot_failure()),
             };
             let mut state = self.lock()?;
             let child = if vm { &mut state.vm } else { &mut state.virtiofsd };
-            let child =
-                child.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
-            if try_wait_child(child)
-                .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
-                .is_some()
-            {
-                return Err(failed(MicroVmStage::Boot, &self.session_id));
+            let child = child.as_mut().ok_or_else(boot_failure)?;
+            if try_wait_child(child).map_err(|_| boot_failure())?.is_some() {
+                return Err(boot_failure());
             }
             drop(state);
             if ready {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err(failed(MicroVmStage::Boot, &self.session_id));
+                return Err(boot_failure());
             }
             std::thread::sleep(POLL_INTERVAL);
         }
@@ -1645,25 +1597,25 @@ fn remove_virtio_pid_lock(path: &Path) -> io::Result<()> {
 }
 
 fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {
-    let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Stop, session))?;
-    api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Stop, session))?;
-    api.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Stop, session))?;
-    api.write_all(POWER_BUTTON_REQUEST).map_err(|_| failed(MicroVmStage::Stop, session))?;
+    let stop_failure = || failed(MicroVmStage::Stop, session);
+    let mut api = UnixStream::connect(path).map_err(|_| stop_failure())?;
+    api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| stop_failure())?;
+    api.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| stop_failure())?;
+    api.write_all(POWER_BUTTON_REQUEST).map_err(|_| stop_failure())?;
     let mut status = [0_u8; MAX_API_STATUS_BYTES];
     let mut count = 0;
     loop {
         if count == status.len() {
-            return Err(failed(MicroVmStage::Stop, session));
+            return Err(stop_failure());
         }
-        api.read_exact(&mut status[count..count + 1])
-            .map_err(|_| failed(MicroVmStage::Stop, session))?;
+        api.read_exact(&mut status[count..count + 1]).map_err(|_| stop_failure())?;
         if status[count] == b'\n' {
             break;
         }
         count += 1;
     }
     if !status[..count].starts_with(POWER_BUTTON_SUCCESS) || !status[..count].ends_with(b"\r") {
-        return Err(failed(MicroVmStage::Stop, session));
+        return Err(stop_failure());
     }
     Ok(())
 }
@@ -1740,23 +1692,17 @@ impl BackendDriver for LinuxDriver {
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
-        let mut stream = UnixStream::connect(&self.paths.vsock)
-            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
-        stream
-            .set_read_timeout(Some(SOCKET_TIMEOUT))
-            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
-        stream
-            .write_all(format!("CONNECT {port}\n").as_bytes())
-            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+        let stream_failure = || failed(MicroVmStage::Stream, &self.session_id);
+        let mut stream = UnixStream::connect(&self.paths.vsock).map_err(|_| stream_failure())?;
+        stream.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| stream_failure())?;
+        stream.write_all(format!("CONNECT {port}\n").as_bytes()).map_err(|_| stream_failure())?;
         let mut reply = [0_u8; VSOCK_REPLY_BYTES];
         let mut count = 0;
         loop {
             if count == reply.len() {
-                return Err(failed(MicroVmStage::Stream, &self.session_id));
+                return Err(stream_failure());
             }
-            stream
-                .read_exact(&mut reply[count..count + 1])
-                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+            stream.read_exact(&mut reply[count..count + 1]).map_err(|_| stream_failure())?;
             if reply[count] == b'\n' {
                 break;
             }
@@ -1766,14 +1712,14 @@ impl BackendDriver for LinuxDriver {
             || !reply[VSOCK_OK_PREFIX.len()..count].iter().all(u8::is_ascii_digit)
             || count == VSOCK_OK_PREFIX.len()
         {
-            return Err(failed(MicroVmStage::Stream, &self.session_id));
+            return Err(stream_failure());
         }
         let assigned = std::str::from_utf8(&reply[VSOCK_OK_PREFIX.len()..count])
-            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?
+            .map_err(|_| stream_failure())?
             .parse::<u32>()
-            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+            .map_err(|_| stream_failure())?;
         if assigned == 0 {
-            return Err(failed(MicroVmStage::Stream, &self.session_id));
+            return Err(stream_failure());
         }
         Ok(Box::new(stream))
     }
@@ -1803,7 +1749,7 @@ fn build_vm_args(
 ) -> Result<()> {
     for path in [&paths.virtiofs, &paths.vsock, &paths.api] {
         if path.as_os_str().as_encoded_bytes().contains(&b',') {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+            return Err(insufficient_isolation());
         }
     }
     let mut kernel = 0;
@@ -1982,9 +1928,9 @@ fn prepare_child(
 
 fn verify_child_profile(pid: u32, expected: &str) -> Result<()> {
     let current = std::fs::read_to_string(format!("/proc/{pid}/attr/current"))
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+        .map_err(|_| insufficient_isolation())?;
     if current.trim_end() != expected {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        return Err(insufficient_isolation());
     }
     Ok(())
 }
@@ -2274,24 +2220,28 @@ pub fn child_spawn_error(
     session_id: &MicroVmSessionId,
 ) -> Error {
     match error.raw_os_error() {
-        Some(CHILD_SIDECAR_FAILURE_ERRNO) => {
-            refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
-        }
-        Some(CHILD_APPARMOR_FAILURE_ERRNO) => {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
-        }
-        Some(CHILD_ISOLATION_FAILURE_ERRNO) => {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
-        }
+        Some(CHILD_SIDECAR_FAILURE_ERRNO) => sidecar_digest_mismatch(),
+        Some(CHILD_APPARMOR_FAILURE_ERRNO) => insufficient_isolation(),
+        Some(CHILD_ISOLATION_FAILURE_ERRNO) => insufficient_isolation(),
         Some(CHILD_USER_NAMESPACE_FAILURE_ERRNO) => {
             refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied)
         }
-        Some(libc::EACCES | libc::EPERM) => {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
-        }
+        Some(libc::EACCES | libc::EPERM) => insufficient_isolation(),
         _ => failed(stage, session_id),
     }
 }
 fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
     Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
+}
+
+fn sidecar_digest_mismatch() -> Error {
+    refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
+}
+
+fn missing_sidecar() -> Error {
+    refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)
+}
+
+fn insufficient_isolation() -> Error {
+    refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
 }

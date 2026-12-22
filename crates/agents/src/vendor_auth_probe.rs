@@ -106,27 +106,30 @@ fn read_credential_snapshot(
 }
 
 fn read_file_snapshot(directory: &File, name: &OsStr) -> Result<Option<(FileIdentity, Vec<u8>)>> {
-    let mut credential = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
-        Ok(credential) => File::from(credential),
+    read_snapshot(directory, name, false)
+        .map(|snapshot| snapshot.map(|pinned| (pinned.identity, pinned.bytes)))
+}
+
+fn read_snapshot(directory: &File, name: &OsStr, private: bool) -> Result<Option<Pinned>> {
+    let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
+        Ok(file) => File::from(file),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
         Err(_) => return Err(unavailable()),
     };
-    let metadata = credential.metadata().map_err(|_| unavailable())?;
-    if !metadata.is_file() {
-        return Err(unavailable());
-    }
-    if metadata.len() > CREDENTIAL_BYTE_CAP {
+    let limit = if private { MANAGED_CREDENTIAL_BYTE_CAP } else { CREDENTIAL_BYTE_CAP };
+    let metadata = file.metadata().map_err(|_| unavailable())?;
+    if !metadata.is_file()
+        || metadata.len() > limit
+        || (private && metadata.permissions().mode() & 0o777 != PRIVATE_CREDENTIAL_MODE)
+    {
         return Err(unavailable());
     }
     let mut bytes = Vec::new();
-    Read::by_ref(&mut credential)
-        .take(CREDENTIAL_BYTE_CAP + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| unavailable())?;
-    if bytes.len() as u64 > CREDENTIAL_BYTE_CAP {
+    Read::by_ref(&mut file).take(limit + 1).read_to_end(&mut bytes).map_err(|_| unavailable())?;
+    if bytes.len() as u64 > limit {
         return Err(unavailable());
     }
-    Ok(Some((FileIdentity::of(&metadata), bytes)))
+    Ok(Some(Pinned { file, identity: FileIdentity::of(&metadata), bytes }))
 }
 
 fn require_json_object(bytes: &[u8]) -> Result<()> {
@@ -208,27 +211,7 @@ impl ManagedCredential {
 }
 
 fn read_managed_bytes_snapshot(directory: &File, name: &str) -> Result<Option<Pinned>> {
-    let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
-        Ok(file) => File::from(file),
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(_) => return Err(unavailable()),
-    };
-    let metadata = file.metadata().map_err(|_| unavailable())?;
-    if !metadata.is_file()
-        || metadata.len() > MANAGED_CREDENTIAL_BYTE_CAP
-        || metadata.permissions().mode() & 0o777 != PRIVATE_CREDENTIAL_MODE
-    {
-        return Err(unavailable());
-    }
-    let mut bytes = Vec::new();
-    Read::by_ref(&mut file)
-        .take(MANAGED_CREDENTIAL_BYTE_CAP + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| unavailable())?;
-    if bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
-        return Err(unavailable());
-    }
-    Ok(Some(Pinned { file, identity: FileIdentity::of(&metadata), bytes }))
+    read_snapshot(directory, OsStr::new(name), true)
 }
 
 fn read_managed_snapshot(directory: &File) -> Result<Option<ManagedSnapshot>> {
@@ -535,23 +518,13 @@ impl<'a> Staging<'a> {
         }
     }
 
-    fn exchange(&self) -> rustix::io::Result<()> {
+    fn publish(&self, flags: RenameFlags) -> rustix::io::Result<()> {
         renameat_with(
             &self.handle,
             STAGED_CREDENTIAL_NAME,
             self.directory,
             MANAGED_CREDENTIAL_FILE,
-            RenameFlags::EXCHANGE,
-        )
-    }
-
-    fn publish_new(&self) -> rustix::io::Result<()> {
-        renameat_with(
-            &self.handle,
-            STAGED_CREDENTIAL_NAME,
-            self.directory,
-            MANAGED_CREDENTIAL_FILE,
-            RenameFlags::NOREPLACE,
+            flags,
         )
     }
 
@@ -571,9 +544,9 @@ impl<'a> Staging<'a> {
         staged: &Pinned,
         cause: CredentialSettlementCause,
     ) -> Result<CredentialPublication> {
-        match self.exchange() {
+        match self.publish(RenameFlags::EXCHANGE) {
             Ok(()) => self.settle(&[&staged.file])?,
-            Err(_) => match self.publish_new() {
+            Err(_) => match self.publish(RenameFlags::NOREPLACE) {
                 Ok(()) | Err(rustix::io::Errno::NOENT) => self.remove()?,
                 Err(_) => return Err(preserved(self.staged_path(), cause)),
             },
@@ -748,7 +721,7 @@ impl CodexCredentialLock {
 
         match &pinned_previous {
             Some(previous) => {
-                if staging.exchange().is_err() {
+                if staging.publish(RenameFlags::EXCHANGE).is_err() {
                     staging.settle(&[&staged.file])?;
                     return Err(unavailable());
                 }
@@ -758,7 +731,7 @@ impl CodexCredentialLock {
                     return Ok(settled);
                 }
             }
-            None => match staging.publish_new() {
+            None => match staging.publish(RenameFlags::NOREPLACE) {
                 Ok(()) => staging.remove()?,
                 Err(rustix::io::Errno::EXIST) => {
                     staging.settle(&[&staged.file])?;

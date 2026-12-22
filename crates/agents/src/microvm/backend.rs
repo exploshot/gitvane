@@ -360,7 +360,7 @@ impl BackendSpec {
             || kernel == scratch_disk
             || base_disk == scratch_disk
         {
-            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            return Err(invalid_guest_digest());
         }
         if !share.is_absolute()
             || !kernel.is_absolute()
@@ -394,21 +394,17 @@ impl BackendSpec {
                 !layer.path.is_absolute() || !LAYER_SLOTS.contains(&layer.name.as_str())
             })
         {
-            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            return Err(invalid_guest_digest());
         }
         let mut layers = layers;
         layers
             .sort_by_key(|layer| LAYER_SLOTS.iter().position(|name| *name == layer.name.as_str()));
         if layers.windows(2).any(|pair| pair[0].name == pair[1].name) {
-            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            return Err(invalid_guest_digest());
         }
         let slot = |name: &str| LAYER_SLOTS.iter().position(|entry| *entry == name);
         let highest = match layers.last() {
-            Some(layer) => {
-                slot(&layer.name).ok_or_else(|| {
-                    refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest)
-                })? + 1
-            }
+            Some(layer) => slot(&layer.name).ok_or_else(invalid_guest_digest)? + 1,
             None => 0,
         };
         let mut ordered = Vec::new();
@@ -490,7 +486,7 @@ impl DevicePlan {
     ) -> Result<Self> {
         if spec.session_id() != scratch.session_id() || spec.scratch_disk != scratch.scratch_path()
         {
-            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+            return Err(unsafe_worktree());
         }
         Self::from_spec_with_share_source(spec, held_share, None, Some(scratch))
     }
@@ -561,18 +557,12 @@ impl DevicePlan {
             return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::DiskLimit));
         }
         let share_path = validate_share_path(&spec.share)?;
-        let share_file = held_share
-            .try_clone()
-            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        let metadata = share_file
-            .metadata()
-            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        let share_file = held_share.try_clone().map_err(|_| unsafe_worktree())?;
+        let metadata = share_file.metadata().map_err(|_| unsafe_worktree())?;
         if !metadata.is_dir() {
-            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+            return Err(unsafe_worktree());
         }
-        let path_metadata = open_share(&share_path)?
-            .metadata()
-            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        let path_metadata = open_share(&share_path)?.metadata().map_err(|_| unsafe_worktree())?;
         if metadata.dev() != path_metadata.dev() || metadata.ino() != path_metadata.ino() {
             return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch));
         }
@@ -917,25 +907,21 @@ pub struct VmStartTiming {
 }
 
 fn validate_share_path(path: &Path) -> Result<PathBuf> {
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| unsafe_worktree())?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+        return Err(unsafe_worktree());
     }
-    let canonical = std::fs::canonicalize(path)
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let canonical = std::fs::canonicalize(path).map_err(|_| unsafe_worktree())?;
     Ok(canonical)
 }
 
 fn open_share(path: &Path) -> Result<File> {
     let fd = open(path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        .map_err(|_| unsafe_worktree())?;
     let file = File::from(fd);
-    let metadata = file
-        .metadata()
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let metadata = file.metadata().map_err(|_| unsafe_worktree())?;
     if !metadata.is_dir() {
-        return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+        return Err(unsafe_worktree());
     }
     Ok(file)
 }
@@ -945,7 +931,7 @@ pub(crate) fn verify_digest(
     expected: [u8; SHA256_BYTES],
     bytes: u64,
 ) -> Result<()> {
-    let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+    let invalid = invalid_guest_digest;
     if bytes == 0 {
         return Err(invalid());
     }
@@ -995,7 +981,7 @@ pub(crate) fn verify_digest_cached(
     bytes: u64,
 ) -> Result<()> {
     let cache = VERIFIED_ARTIFACTS.get_or_init(|| Mutex::new(HashSet::new()));
-    let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+    let invalid = invalid_guest_digest;
     let identity = ArtifactIdentity::new(file, expected, bytes)?;
     let key = VerifiedArtifact { path: path.to_path_buf(), identity: identity.clone() };
     let hit = cache.lock().map_err(|_| invalid())?.contains(&key);
@@ -1034,7 +1020,7 @@ pub(crate) struct ArtifactIdentity {
 
 impl ArtifactIdentity {
     pub(crate) fn new(file: &File, digest: [u8; SHA256_BYTES], bytes: u64) -> Result<Self> {
-        let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+        let invalid = invalid_guest_digest;
         let metadata = file.metadata().map_err(|_| invalid())?;
         if !metadata.is_file() || metadata.len() != bytes {
             return Err(invalid());
@@ -1299,11 +1285,6 @@ impl BackendHandle {
 }
 
 #[cfg(target_os = "macos")]
-pub fn check_macos_virtualization_entitlement() -> Result<()> {
-    super::macos::check_virtualization_entitlement()
-}
-
-#[cfg(target_os = "macos")]
 pub fn start_macos(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
     super::macos::VzActor::start(plan, started)
 }
@@ -1320,4 +1301,12 @@ pub fn start_linux(
     runtime_dir: &Path,
 ) -> Result<BackendHandle> {
     super::linux::LinuxBackend::start(plan, sidecars, runtime_dir)
+}
+
+fn invalid_guest_digest() -> Error {
+    refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest)
+}
+
+fn unsafe_worktree() -> Error {
+    refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
 }

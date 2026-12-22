@@ -2840,6 +2840,15 @@ extern "C" {
         opts: *const git_fetch_options,
         reflog_message: *const c_char,
     ) -> c_int;
+    pub fn git_remote_http_proxy_config(out: *mut git_buf, remote: *mut git_remote) -> c_int;
+    pub fn git_remote_fetch_with_checkpoint(
+        remote: *mut git_remote,
+        refspecs: *const git_strarray,
+        opts: *const git_fetch_options,
+        reflog_message: *const c_char,
+        checkpoint: extern "C" fn(*mut c_void) -> c_int,
+        payload: *mut c_void,
+    ) -> c_int;
     pub fn git_remote_push(
         remote: *mut git_remote,
         refspecs: *const git_strarray,

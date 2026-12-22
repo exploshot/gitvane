@@ -203,3 +203,24 @@ use the new signature. `git diff --check` passes. These are source checks, not
 compiled evidence. The child regression also requires libtest to report exactly
 one passing test, so a filter miss cannot pass silently.
 No git writes, tracker calls or scratch files were made.
+
+NGG-4310: `git_remote_http_proxy_config` returns the URL-scoped proxy setting
+without the environment fallback. `git_remote_fetch_with_checkpoint` runs a fetch
+with a thread-scoped checkpoint that is polled during DNS lookup, connect, read
+and write on the built-in POSIX socket stream; a negative result cancels the
+fetch. An abandoned DNS lookup finishes on a detached thread and frees its own
+state. While a checkpoint is set, `GIT_SSL_CAINFO` and `GIT_SSL_CAPATH` are
+ignored and raw HTTP requests and responses are not traced. The socket read and
+write wait now requires EAGAIN or EWOULDBLOCK instead of any other error.
+
+NGG-4310 round b: checkpoint socket waits retry EINTR without resetting their
+timeout accounting. Cancellation stops address iteration, retains the cancellation
+diagnostic during DNS lookup. The second nonblocking setup is skipped for
+checkpoint fetches; other fetches close the socket and free addresses if it fails. Subtree extra headers follow config order,
+skipping matches worse than the best path length and then username match. Empty
+selected values reset the header list. Rust rejects malformed and libgit2-reserved
+headers before fetching, preserves transport diagnostics and removes selected
+header values, their tokens and URL userinfo from fetch error text. Tests cover
+CONNECT header isolation, a fresh child TMPDIR scan and POSIX DNS cancellation
+with a controlled getaddrinfo interposition. Builds and Rust tests are deferred
+to the orchestrator; round b updated the socket.c hash in PINS.toml.

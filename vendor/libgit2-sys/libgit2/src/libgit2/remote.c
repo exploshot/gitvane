@@ -1169,6 +1169,29 @@ done:
 	return error;
 }
 
+int git_remote_http_proxy_config(git_buf *out, git_remote *remote)
+{
+	git_net_url url = GIT_NET_URL_INIT;
+	git_str value = GIT_STR_INIT;
+	char *proxy = NULL;
+	int error;
+
+	GIT_ASSERT_ARG(out);
+	GIT_ASSERT_ARG(remote);
+	if ((error = git_net_url_parse_http(&url, remote->url)) < 0)
+		goto done;
+	error = git_remote__http_config(&proxy, NULL, remote, &url, "proxy");
+	if (error == GIT_ENOTFOUND)
+		error = 0;
+	else if (!error && !(error = git_str_sets(&value, proxy)))
+		error = git_buf_fromstr(out, &value);
+done:
+	git__free(proxy);
+	git_str_dispose(&value);
+	git_net_url_dispose(&url);
+	return error;
+}
+
 static int http_proxy_env(char **out, git_remote *remote, git_net_url *url)
 {
 	git_str proxy_env = GIT_STR_INIT, no_proxy_env = GIT_STR_INIT;

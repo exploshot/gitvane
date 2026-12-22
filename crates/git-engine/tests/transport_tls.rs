@@ -721,3 +721,73 @@ fn ca_environment_overrides_config() {
     assert_eq!(server.observed().len(), 2);
     assert_eq!(server.connections.load(Ordering::SeqCst), 4);
 }
+
+#[test]
+fn subtree_ca_file_and_directory_keep_tls_verification() {
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "transport_tls::subtree_ca_file_and_directory_keep_tls_verification",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("GIT_SSL_CAINFO", "/untrusted/missing/subtree-secret")
+            .env("GIT_SSL_CAPATH", "/untrusted/missing/subtree-secret")
+            .env_remove("GIT_SSL_NO_VERIFY")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+    let trust = tempfile::tempdir().unwrap();
+    let (ca, ca_key) = issued_identity("Subtree CA", None);
+    let (cert, key) = issued_identity("localhost", Some((&ca, &ca_key)));
+    let ca_file = trust.path().join("ca.pem");
+    std::fs::write(&ca_file, ca.to_pem().unwrap()).unwrap();
+    let ca_dir = trust.path().join("certs");
+    std::fs::create_dir(&ca_dir).unwrap();
+    std::fs::write(ca_dir.join(format!("{:08x}.0", ca.subject_name_hash())), ca.to_pem().unwrap())
+        .unwrap();
+    let settings = [("sslCAInfo", &ca_file), ("sslCAPath", &ca_dir)];
+    assert_eq!(settings.len(), 2);
+    let mut cases = 0;
+    for (setting, location) in settings {
+        for scoped in [false, true] {
+            let fixture = BareRemoteFixture::new("subtree-ca");
+            let oid = fixture.local.refname_to_id(MAIN_REF).unwrap();
+            let server = Server::new(&cert, &key, vec![ca_fetch_reply(oid)]);
+            fixture.local.remote_set_url("origin", &server.url()).unwrap();
+            let path = fixture.local.workdir().unwrap().to_str().unwrap();
+            let mut config = fixture.local.config().unwrap();
+            config.set_bool("http.sslVerify", false).unwrap();
+            assert!(git_engine::add_subtree(path, "vendor/lib", "origin", "main", true).is_err());
+            assert_eq!(server.connections.load(Ordering::SeqCst), 1);
+            assert!(server.observed().is_empty());
+            let name = if scoped {
+                format!("http.{}.{setting}", server.url())
+            } else {
+                format!("http.{setting}")
+            };
+            config.set_str(&name, location.to_str().unwrap()).unwrap();
+            let entry =
+                git_engine::add_subtree(path, "vendor/lib", "origin", "main", true).unwrap();
+            assert_eq!(entry.split_commit.as_deref(), Some(oid.to_string().as_str()));
+            let requests = server.observed();
+            assert_eq!(requests.len(), 1);
+            assert!(!authenticated(&requests[0]));
+            let references = fixture
+                .local
+                .references()
+                .unwrap()
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(references.len() >= 2);
+            assert!(!references.iter().any(|reference| {
+                reference.name().unwrap().starts_with("refs/gitvane/subtree-fetch/")
+            }));
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 4);
+}

@@ -18,6 +18,8 @@ typedef struct {
 	GIT_SOCKET s;
 } git_socket_stream;
 
+extern bool git_socket_stream__has_checkpoint(void);
+
 extern int git_socket_stream_new(git_stream **out, const char *host, const char *port);
 
 extern int git_socket_stream_global_init(void);

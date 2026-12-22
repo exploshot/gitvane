@@ -229,6 +229,8 @@ pub(crate) fn transaction<'repo>(
     environment: GitEnvironmentPolicy,
     operation: &'static str,
 ) -> Result<RefTransaction<'repo>, SharedError> {
+    let config = crate::caller_config::load(Some(repo), environment)?;
+    repo.set_config(&config).map_err(|error| git_err(operation, error))?;
     Ok(RefTransaction {
         repo,
         inner: repo.transaction().map_err(|error| git_err(operation, error))?,

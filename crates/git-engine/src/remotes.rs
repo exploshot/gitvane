@@ -18,7 +18,7 @@ use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
-    git_environment::{caller_fetch_values, configured_bool_value, spawn_error},
+    git_environment::{config_values, optional_config, spawn_error},
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remote_guard::{
@@ -911,8 +911,9 @@ fn fetch_remote_inner(
         }
         Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
     };
-    let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags, environment)?;
-    let prune = request.prune || configured_fetch_prune(&repo, &remote_name, environment)?;
+    let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+    let tag_policy = fetch_tag_policy(&config, &remote_name, request.download_tags)?;
+    let prune = request.prune || configured_fetch_prune(&config, &remote_name)?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
     let mut remote = if environment == crate::GitEnvironmentPolicy::HonourCaller {
@@ -1133,29 +1134,24 @@ fn reaches_fetched_commit(repo: &Repository, fetched: &[Oid], commit: Oid) -> Re
     Ok(false)
 }
 
-fn configured_fetch_prune(
-    repo: &Repository,
-    remote_name: &str,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<bool, Error> {
+fn configured_fetch_prune(config: &git2::Config, remote_name: &str) -> Result<bool, Error> {
     let remote_key = format!("remote.{remote_name}{PRUNE_CONFIG_SUFFIX}");
-    match configured_bool_value(repo, &remote_key, environment)? {
+    match optional_config(config.get_bool(&remote_key), OP_FETCH)? {
         Some(value) => Ok(value),
-        None => Ok(configured_bool_value(repo, FETCH_PRUNE_CONFIG, environment)? == Some(true)),
+        None => Ok(optional_config(config.get_bool(FETCH_PRUNE_CONFIG), OP_FETCH)? == Some(true)),
     }
 }
 
 fn fetch_tag_policy(
-    repo: &Repository,
+    config: &git2::Config,
     remote_name: &str,
     follow_tags: bool,
-    environment: crate::GitEnvironmentPolicy,
 ) -> Result<AutotagOption, Error> {
     if !follow_tags {
         return Ok(AutotagOption::None);
     }
     let key = format!("remote.{remote_name}{TAG_OPT_SUFFIX}");
-    let value = caller_fetch_values(repo, &key, environment)?.into_iter().last();
+    let value = config_values(config, &key)?.into_iter().last();
     match value {
         Some(value) if value == TAG_OPT_ALL => Ok(AutotagOption::All),
         Some(value) if value == TAG_OPT_NONE => Ok(AutotagOption::None),
@@ -1173,7 +1169,7 @@ pub fn configured_fetch_refspecs(
     let name = validated_remote_name(remote_name)?;
     remote_urls::effective_fetch_url(repo_path, &name, environment)?;
     let key = format!("remote.{name}{FETCH_CONFIG_SUFFIX}");
-    let refspecs = caller_fetch_values(&repo, &key, environment)?;
+    let refspecs = config_values(&repo.config().map_err(|error| git_err(OP_FETCH, error))?, &key)?;
     if refspecs.is_empty() {
         match repo.find_remote(&name) {
             Ok(_) => {}
@@ -1535,14 +1531,6 @@ pub fn fetch_preserves_local_branches(refspecs: &[String]) -> Result<bool, Error
     Ok(true)
 }
 
-fn fetch_refspecs(
-    repo: &Repository,
-    remote_name: &str,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Vec<String>, Error> {
-    caller_fetch_values(repo, &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"), environment)
-}
-
 fn update_pushed_tracking_refs(
     repo: &Repository,
     remote_name: &str,
@@ -1550,7 +1538,10 @@ fn update_pushed_tracking_refs(
     oid: Oid,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let refspecs = fetch_refspecs(repo, remote_name, environment)?;
+    let refspecs = config_values(
+        &repo.config().map_err(|error| git_err(OP_PUSH, error))?,
+        &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
+    )?;
     if excluded_by_refspecs(&refspecs, destination_ref) {
         return Ok(());
     }
@@ -1570,7 +1561,10 @@ fn remove_deleted_tracking_refs(
     destination_ref: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let refspecs = fetch_refspecs(repo, remote_name, environment)?;
+    let refspecs = config_values(
+        &repo.config().map_err(|error| git_err(OP_PUSH, error))?,
+        &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
+    )?;
     if excluded_by_refspecs(&refspecs, destination_ref) {
         return Ok(());
     }

@@ -24,6 +24,11 @@ const CHILD: &str = "GITVANE_CALLER_CONFIG_CASE";
 #[test]
 fn caller_overlay_matches_git() {
     let cases = [
+        "no-home",
+        "signing-global",
+        "signing-system",
+        "cleared",
+        "loaded",
         "invalid-global",
         "user-include",
         "readers",
@@ -136,6 +141,23 @@ fn overlay_child() {
         std::env::set_var("GIT_CONFIG_SYSTEM", &system);
         std::env::set_var("GIT_CONFIG_GLOBAL", &global);
         match case.as_str() {
+            "loaded" => {}
+            "no-home" => {
+                std::env::remove_var("HOME");
+                std::env::remove_var("GIT_CONFIG_GLOBAL");
+            }
+            "signing-global" => {
+                std::env::set_var("GIT_CONFIG_PARAMETERS", "'user.signingkey=overlay'");
+            }
+            "signing-system" => {
+                fs::write(home.join("gitconfig"), "[user]\nsigningkey = system-key\n").unwrap();
+                fs::write(&system, "[user]\nsigningkey = system-key\n").unwrap();
+            }
+            "cleared" => {
+                config.set_str("core.sshCommand", "repository-ssh").unwrap();
+                fs::write(home.join(".gitconfig"), "[core]\nsshCommand = global-ssh\n").unwrap();
+                fs::write(&global, "[core]\nsshCommand = global-ssh\n").unwrap();
+            }
             "invalid-global" => fs::write(&global, "[broken").unwrap(),
             "user-include" => {
                 let output = Command::new("id").arg("-un").output().unwrap();
@@ -287,6 +309,56 @@ fn overlay_child() {
             _ => panic!("unknown case"),
         }
     }
+    if case == "loaded" {
+        let opened = implementation::open(
+            repo.workdir().unwrap().to_str().unwrap(),
+            GitEnvironmentPolicy::HonourCaller,
+        )
+        .unwrap();
+        unsafe { std::env::set_var("GIT_CONFIG_PARAMETERS", "'invalid") };
+        let loaded =
+            implementation::load(Some(&opened), GitEnvironmentPolicy::HonourCaller).unwrap();
+        assert_eq!(loaded.get_string("user.name").unwrap(), "Local");
+        return;
+    }
+    if case == "no-home" {
+        assert!(std::env::var_os("HOME").is_none());
+        assert_eq!(git2::Config::find_global().unwrap_err().code(), git2::ErrorCode::NotFound);
+        let loaded = implementation::load(Some(&repo), GitEnvironmentPolicy::HonourCaller).unwrap();
+        assert_eq!(loaded.get_string("user.name").unwrap(), "Local");
+        assert_eq!(
+            loaded.open_level(git2::ConfigLevel::System).unwrap().get_string("user.name").unwrap(),
+            "System"
+        );
+        assert!(git_engine::set_global_signing_value("user.signingkey", "key").is_err());
+    }
+    if case == "cleared" {
+        assert_eq!(repo.config().unwrap().get_string("core.sshCommand").unwrap(), "repository-ssh");
+        repo.set_config(&git2::Config::new().unwrap()).unwrap();
+        for path in [repo.commondir().join("config"), home.join(".gitconfig")] {
+            assert!(fs::read_to_string(path).unwrap().contains("sshCommand"));
+        }
+        let loaded =
+            implementation::load(Some(&repo), GitEnvironmentPolicy::ScrubInherited).unwrap();
+        assert_eq!(
+            loaded.get_string("core.sshCommand").unwrap_err().code(),
+            git2::ErrorCode::NotFound
+        );
+        return;
+    }
+    if matches!(case.as_str(), "signing-global" | "signing-system") {
+        if case == "signing-global" {
+            git_engine::set_global_signing_value("user.signingkey", "settings-key").unwrap();
+        }
+        for policy in [GitEnvironmentPolicy::ScrubInherited, GitEnvironmentPolicy::HonourCaller] {
+            let settings = git_engine::get_signing_settings(None, policy).unwrap();
+            assert_eq!(
+                settings.global.key.as_deref(),
+                (case == "signing-global").then_some("settings-key")
+            );
+        }
+        return;
+    }
     if case == "readers" {
         let path = repo.workdir().unwrap().to_str().unwrap();
         assert_eq!(
@@ -316,11 +388,12 @@ fn overlay_child() {
             opened.branch_upstream_remote("refs/heads/topic").unwrap().as_str().unwrap(),
             "overlay"
         );
-        assert!(
+        assert_eq!(
             implementation::load(Some(&opened), GitEnvironmentPolicy::ScrubInherited)
                 .unwrap()
                 .get_string("branch.topic.remote")
-                .is_err()
+                .unwrap(),
+            "overlay"
         );
         assert_eq!(
             opened.branch_upstream_remote("refs/heads/topic").unwrap().as_str().unwrap(),
@@ -571,4 +644,52 @@ fn vendored_config_public_methods_have_documentation() {
     audit.visit_file(&syn::parse_file(&source).unwrap());
     assert!(audit.population >= 3);
     assert!(audit.missing.is_empty(), "{:?}", audit.missing);
+}
+
+#[test]
+fn configuration_readers_reuse_the_open_handle() {
+    use syn::visit::Visit;
+    #[derive(Default)]
+    struct Audit {
+        calls: usize,
+        reloads: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for Audit {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            self.calls += 1;
+            if let syn::Expr::Path(path) = call.func.as_ref() {
+                let names: Vec<_> =
+                    path.path.segments.iter().map(|part| part.ident.to_string()).collect();
+                if names.ends_with(&["caller_config".into(), "load".into()])
+                    || names.last().is_some_and(|name| {
+                        matches!(
+                            name.as_str(),
+                            "configured_hooks_path"
+                                | "configured_pull_value"
+                                | "configured_bool_value"
+                                | "caller_fetch_values"
+                        )
+                    })
+                {
+                    self.reloads.push(names.join("::"));
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for name in [
+        "git_environment.rs",
+        "tags.rs",
+        "pull.rs",
+        "push_target.rs",
+        "remotes.rs",
+        "ssh_session.rs",
+    ] {
+        let syntax = syn::parse_file(&fs::read_to_string(root.join(name)).unwrap()).unwrap();
+        let mut audit = Audit::default();
+        audit.visit_file(&syntax);
+        assert!(audit.calls > 0, "{name}: missing calls");
+        assert!(audit.reloads.is_empty(), "{name}: {:?}", audit.reloads);
+    }
 }

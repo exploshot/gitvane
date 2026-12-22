@@ -107,7 +107,7 @@ pub fn get_signing_settings(
     repo_path: Option<&str>,
     environment: GitEnvironmentPolicy,
 ) -> Result<SigningSettings, Error> {
-    let global = values(&crate::caller_config::load(None, environment)?)?;
+    let global = values(&crate::caller_config::global_files(None, false)?)?;
     let effective = match repo_path {
         Some(path) => {
             let repo = crate::caller_config::open(path, environment)?;
@@ -135,7 +135,7 @@ fn valid_program(value: &str) -> bool {
 }
 
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
-    let global = crate::caller_config::global_files(None)?;
+    let global = crate::caller_config::global_files(None, true)?;
     let reset = matches!(key, KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY) && value.is_empty();
     let mut removed = Vec::new();
     (|| loop {

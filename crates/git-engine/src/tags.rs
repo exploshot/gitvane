@@ -7,7 +7,7 @@ use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
 use crate::commit::signature_fields_are_valid;
 use crate::git_environment::{
-    GitEnvironmentPolicy, configured_bool_value, select_repository_location, spawn_error,
+    GitEnvironmentPolicy, optional_config, select_repository_location, spawn_error,
 };
 use crate::repository::git_err;
 use crate::tag_sort::TagSort;
@@ -70,7 +70,7 @@ pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<V
         }
         tags.push(name.to_owned());
     }
-    let config = crate::caller_config::load(Some(&repo), environment)?;
+    let config = repo.config().map_err(|error| git_err(LIST_TAGS, error))?;
     TagSort::configured(&config)?.sort(&mut tags);
     Ok(tags)
 }
@@ -125,8 +125,11 @@ pub fn create_tag(
     let target_object =
         resolve_tag_target(&repo, &request.tag_name, &request.target_oid, target_oid)?;
 
-    let sign =
-        request.sign || configured_bool_value(&repo, TAG_GPG_SIGN, environment)? == Some(true);
+    let sign = request.sign
+        || optional_config(
+            repo.config().map_err(|error| git_err(CREATE_TAG, error))?.get_bool(TAG_GPG_SIGN),
+            CREATE_TAG,
+        )? == Some(true);
     match &request.annotation {
         None => {
             if sign {

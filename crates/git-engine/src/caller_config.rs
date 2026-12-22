@@ -32,13 +32,13 @@ fn variable(name: &str) -> Result<Option<String>, Error> {
     }
 }
 
-pub(crate) fn global_files(repo: Option<&Repository>) -> Result<Config, Error> {
+pub(crate) fn global_files(repo: Option<&Repository>, writable: bool) -> Result<Config, Error> {
     let mut config = Config::new().map_err(failure)?;
     if env::var_os(GLOBAL).is_none() {
         add_file(&mut config, repo, Config::find_xdg(), ConfigLevel::XDG)?;
     }
     let global = match env_path(GLOBAL, Config::find_global) {
-        Err(error) if error.code() == ErrorCode::NotFound => {
+        Err(error) if writable && error.code() == ErrorCode::NotFound => {
             Ok(PathBuf::from(env::var_os(HOME).ok_or_else(invalid)?).join(GLOBAL_FILE))
         }
         result => result,
@@ -51,13 +51,20 @@ pub(crate) fn load(
     repo: Option<&Repository>,
     policy: GitEnvironmentPolicy,
 ) -> Result<Config, Error> {
-    if policy == GitEnvironmentPolicy::ScrubInherited {
-        return match repo {
-            Some(repo) => Repository::open(repo.path()).map_err(failure)?.config().map_err(failure),
-            None => Config::open_default().map_err(failure),
-        };
+    if let Some(repo) = repo {
+        let config = repo.config().map_err(failure)?;
+        if policy == GitEnvironmentPolicy::ScrubInherited {
+            return Ok(config);
+        }
+        match config.open_level(ConfigLevel::App) {
+            Ok(_) => return Ok(config),
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(failure(error)),
+        }
+    } else if policy == GitEnvironmentPolicy::ScrubInherited {
+        return Config::open_default().map_err(failure);
     }
-    let mut config = global_files(repo)?;
+    let mut config = global_files(repo, false)?;
     let no_system = variable(NOSYSTEM)?.map(Config::parse_bool).transpose().map_err(failure)?;
     if no_system != Some(true) {
         add_file(&mut config, repo, env_path(SYSTEM, Config::find_system), ConfigLevel::System)?;

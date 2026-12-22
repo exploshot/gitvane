@@ -1,6 +1,5 @@
 use git2::{ErrorCode, Repository};
 use shared_errors::Error;
-use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -20,12 +19,10 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
     "GIT_CEILING_DIRECTORIES",
     "GIT_SHALLOW_FILE",
 ];
+pub(crate) const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
-const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
-const HOOKS_PATH_OPERATION: &str = "resolve_hooks_path";
-const PULL_CONFIG_OPERATION: &str = "read_pull_config";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
 const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
 const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";
@@ -95,38 +92,7 @@ pub(crate) fn select_repository_location_without_selection(
     apply_environment_policy(command, environment);
 }
 
-pub(crate) fn configured_hooks_path(
-    repository: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<PathBuf>, Error> {
-    let config = crate::caller_config::load(Some(repository), environment)?;
-    optional_config(config.get_path(HOOKS_PATH_CONFIG), HOOKS_PATH_OPERATION)
-}
-
-pub(crate) fn configured_pull_value(
-    repository: &Repository,
-    key: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<String>, Error> {
-    let config = crate::caller_config::load(Some(repository), environment)?;
-    optional_config(config.get_string(key), PULL_CONFIG_OPERATION)
-}
-
-pub(crate) fn configured_bool_value(
-    repository: &Repository,
-    key: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<bool>, Error> {
-    let config = crate::caller_config::load(Some(repository), environment)?;
-    optional_config(config.get_bool(key), PULL_CONFIG_OPERATION)
-}
-
-pub(crate) fn caller_fetch_values(
-    repository: &Repository,
-    key: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Vec<String>, Error> {
-    let config = crate::caller_config::load(Some(repository), environment)?;
+pub(crate) fn config_values(config: &git2::Config, key: &str) -> Result<Vec<String>, Error> {
     let Some(mut entries) = optional_config(config.multivar(key, None), FETCH_CONFIG_OPERATION)?
     else {
         return Ok(Vec::new());
@@ -147,7 +113,7 @@ pub(crate) fn caller_fetch_values(
     Ok(values)
 }
 
-fn optional_config<T>(
+pub(crate) fn optional_config<T>(
     value: Result<T, git2::Error>,
     operation: &'static str,
 ) -> Result<Option<T>, Error> {

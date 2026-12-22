@@ -10,7 +10,7 @@ use crate::copy;
 use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum IntegrationTarget {
+pub enum IntegrationTarget {
     Provider(ProviderKind),
     Tracker(TrackerSource),
 }

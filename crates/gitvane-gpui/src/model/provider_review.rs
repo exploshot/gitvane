@@ -1287,22 +1287,44 @@ impl ProviderReviewModel {
     ) -> Result<Vec<ThreadRefusal>> {
         let page = match outcome {
             Ok(page) => page,
-            Err(error) if self.fail_comments(generation)? => return Err(error),
+            Err(error) if self.fail_comments(generation) => return Err(error),
             Err(_) => return Ok(Vec::new()),
         };
-        let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
+        let Some((threads, refusals)) = self.threads_of(generation, &page.items) else {
             return Ok(Vec::new());
         };
-        let (threads, refusals) = thread_rows(
-            &page.items,
+        self.pending_review = page.pending_review;
+        self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
+        Ok(refusals)
+    }
+
+    pub fn apply_stored_comments(
+        &mut self,
+        generation: u64,
+        comments: &[ProviderReviewComment],
+    ) -> Result<()> {
+        if self.threads_status != ReviewThreadsStatus::Loading {
+            return Ok(());
+        }
+        match self.threads_of(generation, comments) {
+            Some((threads, _)) => self.set_threads(threads, ReviewThreadsStatus::Loading),
+            None => Ok(()),
+        }
+    }
+
+    fn threads_of(
+        &self,
+        generation: u64,
+        comments: &[ProviderReviewComment],
+    ) -> Option<(Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>)> {
+        let request = self.request.as_ref().filter(|_| self.gate.admits(generation))?;
+        Some(thread_rows(
+            comments,
             &request.head_oid,
             self.target.can_write == Some(true),
             &self.target.avatar_origin,
             self.target.reference_urls.as_deref(),
-        );
-        self.pending_review = page.pending_review;
-        self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
-        Ok(refusals)
+        ))
     }
 
     fn set_threads(
@@ -1321,13 +1343,13 @@ impl ProviderReviewModel {
         self.threads_status = status;
     }
 
-    pub fn fail_comments(&mut self, generation: u64) -> Result<bool> {
+    pub fn fail_comments(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         if admitted {
-            self.set_threads(Vec::new(), ReviewThreadsStatus::Failed)?;
+            self.threads_status = ReviewThreadsStatus::Failed;
             self.pending_review = None;
         }
-        Ok(admitted)
+        admitted
     }
 
     pub fn availability(&self) -> ReviewAvailability {

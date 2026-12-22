@@ -72,7 +72,8 @@ use headers::{
 use jitter::{Jitter, SystemJitter};
 use list_pages::{ListPageCache, is_full_page};
 use pagination::{
-    DEFAULT_PAGE_SIZE, MAX_PROVIDER_PAGE_NUMBER, Page, PageCursor, RateLimit, next_page,
+    DEFAULT_PAGE_SIZE, FIRST_PROVIDER_PAGE_NUMBER, MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, Page,
+    PageCursor, RateLimit, next_page,
 };
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
@@ -1539,6 +1540,21 @@ impl ApiClient {
         Ok(page)
     }
 
+    pub(crate) async fn numbered_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        page: u32,
+    ) -> Result<Page<Value>> {
+        let endpoint = self.credential.origin().resolve(segments, query)?;
+        let cursor = if page == FIRST_PROVIDER_PAGE_NUMBER {
+            PageCursor::First
+        } else {
+            PageCursor::Next(numbered_page_url(&endpoint, page))
+        };
+        self.page(segments, query, cursor).await
+    }
+
     fn is_github_file_route(&self, segments: &[&str]) -> bool {
         self.scope().instance().kind() == ProviderKind::GitHub
             && matches!(
@@ -1671,9 +1687,10 @@ impl ApiClient {
         self.check_status(url, response)?;
         let current_page = page_number(url)?;
         visited_pages.insert(current_page);
-        let next = next_page(&response.headers, self.credential.origin())?;
+        let next = next_page(&response.headers, self.credential.origin())?
+            .map(|link| self.following_url(endpoint, link, alternate_path))
+            .transpose()?;
         if let Some(next) = &next {
-            validate_page_url(endpoint, next, alternate_path)?;
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
                 return Err(Error::ProviderPageRepeated);
@@ -1698,6 +1715,22 @@ impl ApiClient {
             rate_limit: RateLimit::from_headers(&response.headers)?,
             visited_pages,
         })
+    }
+
+    // see NGG-4333: GitLab links echo every default and rewrite typed filters.
+    fn following_url(
+        &self,
+        endpoint: &Url,
+        link: Url,
+        alternate_path: Option<&str>,
+    ) -> Result<Url> {
+        let echoes_defaults = self.scope().instance().kind() == ProviderKind::GitLab;
+        if echoes_defaults && !keeps_page_filters(endpoint, &link) {
+            validate_page_path(endpoint, &link, alternate_path)?;
+            return Ok(numbered_page_url(endpoint, page_number(&link)?));
+        }
+        validate_page_url(endpoint, &link, alternate_path)?;
+        Ok(link)
     }
 
     pub async fn post(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
@@ -2517,22 +2550,35 @@ fn unauthenticated_get(url: &Url) -> Request {
 pub(crate) const PROVIDER_CURSOR_PARAMETER: &str = "after";
 pub(crate) const MAX_PROVIDER_CURSOR_TOKEN_BYTES: usize = 512;
 
-fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
+fn numbered_page_url(endpoint: &Url, page: u32) -> Url {
+    let mut url = endpoint.clone();
+    url.query_pairs_mut().append_pair(PAGE_PARAMETER, &page.to_string());
+    url
+}
+
+fn validate_page_path(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
     if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
         return Err(invalid("pagination cursor changed the provider endpoint"));
     }
+    Ok(())
+}
+
+fn keeps_page_filters(endpoint: &Url, candidate: &Url) -> bool {
     let mut fixed: Vec<_> = endpoint.query_pairs().collect();
     fixed.sort();
-    let mut actual = Vec::new();
+    let mut actual: Vec<_> = candidate
+        .query_pairs()
+        .filter(|(key, _)| key != PAGE_PARAMETER && key != PROVIDER_CURSOR_PARAMETER)
+        .collect();
+    actual.sort();
+    actual == fixed
+}
+
+fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
+    validate_page_path(endpoint, candidate, alternate_path)?;
     page_number(candidate)?;
     provider_cursor_token(candidate)?;
-    for (key, value) in candidate.query_pairs() {
-        if key != "page" && key != PROVIDER_CURSOR_PARAMETER {
-            actual.push((key, value));
-        }
-    }
-    actual.sort();
-    if actual != fixed {
+    if !keeps_page_filters(endpoint, candidate) {
         return Err(invalid("pagination cursor changed the provider query filters"));
     }
     Ok(())
@@ -2554,7 +2600,7 @@ fn provider_cursor_token(url: &Url) -> Result<()> {
 fn page_number(url: &Url) -> Result<u32> {
     let mut page = None;
     for (key, value) in url.query_pairs() {
-        if key == "page" {
+        if key == PAGE_PARAMETER {
             if page.is_some() {
                 return Err(invalid("pagination cursor has an invalid page"));
             }
@@ -2569,7 +2615,7 @@ fn page_number(url: &Url) -> Result<u32> {
     }
     match page {
         Some(page) => Ok(page),
-        None => Ok(1),
+        None => Ok(FIRST_PROVIDER_PAGE_NUMBER),
     }
 }
 

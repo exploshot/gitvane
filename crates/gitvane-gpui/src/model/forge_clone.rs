@@ -19,6 +19,7 @@ pub enum ForgeAction {
     Search(String),
     SelectOwner(Option<String>),
     LoadMore,
+    Retry,
     Toggle(usize),
     CloneRow(usize),
     Connect,
@@ -65,6 +66,14 @@ impl WizardStep {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ForgeListing {
+    #[default]
+    Loading,
+    Loaded,
+    Failed,
+}
+
 #[derive(Debug, Default)]
 pub struct ForgeBrowser {
     accounts: Vec<ProviderAccount>,
@@ -76,8 +85,7 @@ pub struct ForgeBrowser {
     has_more: bool,
     next_page: u32,
     generation: u64,
-    loaded: bool,
-    loading: bool,
+    listing: ForgeListing,
     selected: BTreeSet<String>,
 }
 
@@ -110,8 +118,8 @@ impl ForgeBrowser {
         self.has_more
     }
 
-    pub fn loaded(&self) -> bool {
-        self.loaded
+    pub fn listing(&self) -> ForgeListing {
+        self.listing
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -127,16 +135,39 @@ impl ForgeBrowser {
     }
 
     pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>) {
-        self.account = self.account.min(accounts.len().saturating_sub(1));
+        let kept = self.connection_id().and_then(|connection| {
+            accounts.iter().position(|account| account.connection_id == connection)
+        });
         self.accounts = accounts;
+        match kept {
+            Some(index) => self.account = index,
+            None => {
+                self.account = 0;
+                self.clear_owners();
+            }
+        }
         self.reset_results();
+        if self.accounts.is_empty() {
+            self.listing = ForgeListing::Loaded;
+        }
+    }
+
+    pub fn begin_accounts(&mut self) {
+        if self.accounts.is_empty() {
+            self.listing = ForgeListing::Loading;
+        }
+    }
+
+    pub fn fail_accounts(&mut self) {
+        if self.accounts.is_empty() {
+            self.listing = ForgeListing::Failed;
+        }
     }
 
     pub fn select_account(&mut self, index: usize) {
         if index < self.accounts.len() {
             self.account = index;
-            self.owner = None;
-            self.owners.clear();
+            self.clear_owners();
             self.reset_results();
         }
     }
@@ -153,22 +184,34 @@ impl ForgeBrowser {
         if self.connection_id().is_none() {
             return Ok(None);
         }
-        if more && self.loading {
+        if more && self.listing == ForgeListing::Loading {
             return Ok(None);
         }
         let page = if more { self.next_page } else { FIRST_FORGE_PAGE };
         let search = Some(self.search.trim().to_owned()).filter(|search| !search.is_empty());
-        let query = ForgeRepositoryQuery::new(search, self.owner.clone(), page)?;
+        let query = match ForgeRepositoryQuery::new(search, self.owner.clone(), page) {
+            Ok(query) => query,
+            Err(error) => {
+                self.generation += 1;
+                self.fail(self.generation, more);
+                return Err(error);
+            }
+        };
         if !more {
             self.generation += 1;
         }
-        self.loading = true;
+        self.listing = ForgeListing::Loading;
         Ok(Some((self.generation, query)))
     }
 
-    pub fn fail(&mut self, generation: u64) {
-        if generation == self.generation {
-            self.loading = false;
+    pub fn fail(&mut self, generation: u64, more: bool) {
+        if generation != self.generation {
+            return;
+        }
+        self.listing = ForgeListing::Failed;
+        if !more {
+            self.rows.clear();
+            self.has_more = false;
         }
     }
 
@@ -176,7 +219,7 @@ impl ForgeBrowser {
         if generation != self.generation {
             return;
         }
-        self.loading = false;
+        self.listing = ForgeListing::Loaded;
         if page.page == FIRST_FORGE_PAGE {
             self.rows.clear();
         }
@@ -189,7 +232,6 @@ impl ForgeBrowser {
         self.rows.extend(page.items);
         self.has_more = page.has_more;
         self.next_page = page.page + 1;
-        self.loaded = true;
     }
 
     pub fn toggle(&mut self, index: usize) {
@@ -212,12 +254,16 @@ impl ForgeBrowser {
             .collect()
     }
 
+    fn clear_owners(&mut self) {
+        self.owner = None;
+        self.owners.clear();
+    }
+
     fn reset_results(&mut self) {
         self.rows.clear();
         self.selected.clear();
         self.has_more = false;
-        self.loaded = false;
-        self.loading = false;
+        self.listing = ForgeListing::Loading;
         self.generation += 1;
     }
 }

@@ -22,8 +22,8 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    INTERNAL_VISIBILITY, PAGE_PARAMETER, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path,
-    map_page, map_write, page_query, positive_number, settle_retarget,
+    INTERNAL_VISIBILITY, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path, map_page, map_write,
+    page_query, positive_number, settle_retarget,
 };
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
@@ -514,25 +514,26 @@ impl GitlabAdapter {
         query: &ForgeRepositoryQuery,
     ) -> Result<ForgeRepositoryListing> {
         let mut parameters = page_query();
-        parameters.push((PAGE_PARAMETER, query.page().to_string()));
         parameters.push((ORDER_BY_PARAMETER, ACTIVITY_ORDER.to_owned()));
         if let Some(search) = query.search() {
             parameters.push((SEARCH_PARAMETER, search.to_owned()));
         }
         let page = match query.owner() {
             Some(owner) => {
-                parameters.push((INCLUDE_SUBGROUPS_PARAMETER, TRUE_VALUE.to_owned()));
-                self.client
-                    .page(
-                        &[GROUPS_SEGMENT, owner, PROJECTS_SEGMENT],
-                        &parameters,
-                        PageCursor::First,
-                    )
-                    .await?
+                let group = [GROUPS_SEGMENT, owner, PROJECTS_SEGMENT];
+                let user = [GITLAB_USERS_SEGMENT, owner, PROJECTS_SEGMENT];
+                let mut grouped = parameters.clone();
+                grouped.push((INCLUDE_SUBGROUPS_PARAMETER, TRUE_VALUE.to_owned()));
+                match self.client.numbered_page(&group, &grouped, query.page()).await {
+                    Err(Error::ProviderResponse {
+                        status_code: PROVIDER_NOT_FOUND_STATUS, ..
+                    }) => self.client.numbered_page(&user, &parameters, query.page()).await?,
+                    listed => listed?,
+                }
             }
             None => {
                 parameters.push((MEMBERSHIP_PARAMETER, TRUE_VALUE.to_owned()));
-                self.client.page(&[PROJECTS_SEGMENT], &parameters, PageCursor::First).await?
+                self.client.numbered_page(&[PROJECTS_SEGMENT], &parameters, query.page()).await?
             }
         };
         let has_more = page.next.is_some();

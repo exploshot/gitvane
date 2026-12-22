@@ -93,7 +93,8 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
         ReviewSideTab::Threads => (
             REVIEW_SIDE_TAB_THREADS_ID,
             copy::REVIEW_SIDE_TAB_THREADS,
-            (props.threads_status == ReviewThreadsStatus::Loaded).then_some(props.threads.len()),
+            (props.threads_status == ReviewThreadsStatus::Loaded || !props.threads.is_empty())
+                .then_some(props.threads.len()),
         ),
         ReviewSideTab::Checks => {
             (REVIEW_SIDE_TAB_CHECKS_ID, copy::REVIEW_SIDE_TAB_CHECKS, Some(props.checks.len()))
@@ -309,20 +310,27 @@ enum ThreadEntry {
 fn thread_entries(props: &ReviewSide<'_>) -> Vec<ThreadEntry> {
     let pending =
         props.pending_review.map(|pending| ThreadEntry::Pending(Box::new(pending.clone())));
-    let middle: Vec<ThreadEntry> = match props.threads_status {
-        ReviewThreadsStatus::Loading => vec![ThreadEntry::Skeleton],
-        ReviewThreadsStatus::Failed => Vec::new(),
-        ReviewThreadsStatus::Loaded if props.threads.is_empty() => vec![ThreadEntry::Empty],
-        ReviewThreadsStatus::Loaded => grouped_threads(props.threads)
-            .flat_map(|group| {
-                let header = ThreadEntry::GroupHeader(group.state, group.members.len());
-                std::iter::once(header).chain(group.members.into_iter().map(|(index, _)| {
-                    ThreadEntry::Thread(index, Arc::clone(&props.threads[index]))
-                }))
-            })
-            .collect(),
-    };
-    pending.into_iter().chain(middle).chain(std::iter::once(ThreadEntry::Composer)).collect()
+    let placeholder = match props.threads_status {
+        ReviewThreadsStatus::Loading => Some(ThreadEntry::Skeleton),
+        ReviewThreadsStatus::Failed => None,
+        ReviewThreadsStatus::Loaded => Some(ThreadEntry::Empty),
+    }
+    .filter(|_| props.threads.is_empty());
+    let listed = grouped_threads(props.threads).flat_map(|group| {
+        let header = ThreadEntry::GroupHeader(group.state, group.members.len());
+        std::iter::once(header).chain(
+            group
+                .members
+                .into_iter()
+                .map(|(index, _)| ThreadEntry::Thread(index, Arc::clone(&props.threads[index]))),
+        )
+    });
+    pending
+        .into_iter()
+        .chain(placeholder)
+        .chain(listed)
+        .chain(std::iter::once(ThreadEntry::Composer))
+        .collect()
 }
 
 struct ThreadRows {

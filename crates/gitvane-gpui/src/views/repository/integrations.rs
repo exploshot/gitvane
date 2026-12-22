@@ -126,7 +126,13 @@ impl RepositoryView {
             copy::JOB_LOADING_ACCOUNTS,
             copy::ACCOUNTS_LOAD_FAILED,
             reading,
-            stored(RepositorySettingsModel::set_accounts),
+            |model, loaded| {
+                model.set_accounts(loaded.accounts);
+                match loaded.unavailable.into_iter().next() {
+                    Some(failure) => Err(failure.error),
+                    None => Ok(()),
+                }
+            },
             cx,
         );
         let Some(backend) = self.integrations_backend(copy::TRACKERS_LOAD_FAILED, cx) else {

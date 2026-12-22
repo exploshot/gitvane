@@ -106,10 +106,11 @@ use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
-    ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -166,7 +167,7 @@ use workspace_runtime::dashboard::{
     DashboardFailure, DashboardService, DashboardSnapshot, READS_FAILURE_SOURCE, RowFailureSource,
 };
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
-use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_session::{DashboardSession, ProviderAccounts};
 use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -212,7 +213,9 @@ use crate::pull_requests::{
     sync_listed_pull_requests, take_offline_set,
 };
 use crate::remote::RemoteRuntime;
-use workspace_runtime::pull_request_offline::{OfflineRelease, OfflineReport};
+use workspace_runtime::pull_request_offline::{
+    OfflineRelease, OfflineReport, stored_review_comments,
+};
 
 mod branch_review;
 pub mod jira_media;
@@ -1107,6 +1110,11 @@ impl RepositoryProviders {
     }
 }
 
+pub struct ConversationReads {
+    pub stored: RuntimeFuture<Vec<ConversationComment>>,
+    pub live: RuntimeFuture<Vec<ConversationComment>>,
+}
+
 pub struct ReviewStream {
     pub key: PullRequestSnapshotKey,
     pub events: broadcast::Receiver<SyncEvent>,
@@ -1718,13 +1726,43 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_review_conversation(
+    pub fn stored_review_comments(
         &self,
         repository: ProviderRepository,
         number: u64,
-    ) -> RuntimeFuture<Vec<ConversationComment>> {
-        let comments = self.provider_review_comments(repository, number);
-        Box::pin(async move { conversation_comments(comments.await?) })
+    ) -> RuntimeFuture<Vec<ProviderReviewComment>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            let environment = &providers.environment;
+            let account =
+                environment.provider().connected_account_id(&repository.connection_id).await;
+            match account {
+                Some(account) => {
+                    stored_review_comments(
+                        environment.store(),
+                        &account,
+                        &repository.remote_id,
+                        number,
+                    )
+                    .await
+                }
+                None => Ok(Vec::new()),
+            }
+        })
+    }
+
+    pub fn review_conversation(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> ConversationReads {
+        let stored = self.stored_review_comments(repository.clone(), number);
+        let live = self.provider_review_comments(repository, number);
+        ConversationReads {
+            stored: Box::pin(async move { conversation_comments(stored.await?) }),
+            live: Box::pin(async move { conversation_comments(live.await?.items) }),
+        }
     }
 
     pub fn write_provider_review_comment(
@@ -3158,7 +3196,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })
     }
 
-    pub fn provider_accounts(&self) -> RuntimeFuture<Vec<ProviderAccount>> {
+    pub fn provider_accounts(&self) -> RuntimeFuture<ProviderAccounts> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { session.provider_accounts().await })
     }

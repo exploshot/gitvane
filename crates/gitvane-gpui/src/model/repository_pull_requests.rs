@@ -1573,10 +1573,11 @@ impl RepositoryPullRequestsModel {
         self.conversation.as_deref()
     }
 
-    pub fn apply_conversation(&mut self, number: u64, comments: Vec<ConversationComment>) {
-        if self.selected == Some(number) {
-            self.conversation = Some(comments);
-        }
+    pub fn conversation_slot(
+        &mut self,
+        number: u64,
+    ) -> Option<&mut Option<Vec<ConversationComment>>> {
+        (self.selected == Some(number)).then_some(&mut self.conversation)
     }
 
     pub fn fail_ci(&mut self, number: u64) {

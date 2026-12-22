@@ -56,6 +56,7 @@ use crate::model::{
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
+    ReviewThreadsStatus,
 };
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
@@ -1376,12 +1377,21 @@ impl ReviewView {
 
     fn load_comments(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED, cx) else {
-            if let Err(error) = self.model.fail_comments(generation) {
-                self.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
-            }
+            self.model.fail_comments(generation);
             return;
         };
-        let loading = self.runtime.provider_review_comments(repository, self.model.target().number);
+        let number = self.model.target().number;
+        if self.model.threads_status() == ReviewThreadsStatus::Loading {
+            let stored = self.runtime.stored_review_comments(repository.clone(), number);
+            self.spawn_tracked(None, stored, cx, move |view, outcome, cx| {
+                let applied = outcome
+                    .and_then(|comments| view.model.apply_stored_comments(generation, &comments));
+                if let Err(error) = applied {
+                    view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+                }
+            });
+        }
+        let loading = self.runtime.provider_review_comments(repository, number);
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_COMMENTS,
             loading,

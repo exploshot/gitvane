@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use shared_errors::Error;
 use shared_types::multiplan::ProviderPrIdentity;
+use shared_types::provider::{ProviderCommentKind, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 
 use crate::pull_request_snapshot::{
@@ -11,6 +12,7 @@ use crate::pull_request_snapshot::{
 const REPOSITORY_NOT_CACHED: &str = "repository is not in the local cache";
 const PULL_REQUEST_NOT_CACHED: &str = "pull request is not in the local cache";
 const NUMBER_INVALID: &str = "pull request number is not representable";
+const COMMENT_TIME_INVALID: &str = "stored review comment has an invalid timestamp";
 const EMPTY_SELECTION: &str = "no pull requests selected for offline review";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +81,41 @@ pub async fn find_offline_repository(
         )
         .await?
         .ok_or_else(|| not_cached(store::PROVIDER_REPOSITORY_TABLE, REPOSITORY_NOT_CACHED))
+}
+
+pub async fn stored_review_comments(
+    store: &store::SqlStore,
+    provider_account_id: &str,
+    repository_remote_id: &str,
+    number: u64,
+) -> Result<Vec<ProviderReviewComment>, Error> {
+    let repository = store
+        .find_provider_repository_by_remote_id(
+            store::RecordId::parse(provider_account_id)?,
+            repository_remote_id.to_owned(),
+        )
+        .await?;
+    let Some(repository) = repository else { return Ok(Vec::new()) };
+    let key = PullRequestSnapshotKey {
+        provider_repository_id: repository.id.as_str().to_owned(),
+        number,
+    };
+    let mut dated = store
+        .read_pull_request_snapshot_bodies::<ProviderReviewComment>(key)
+        .await?
+        .into_iter()
+        .map(|mut comment| {
+            let written = comment.created_at.parse::<jiff::Timestamp>().map_err(|error| {
+                Error::Validation { reason: format!("{COMMENT_TIME_INVALID}: {error}") }
+            })?;
+            if comment.kind.is_none() && comment.path.is_none() {
+                comment.kind = Some(ProviderCommentKind::IssueComment);
+            }
+            Ok((written, comment))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    dated.sort_by_key(|(written, _)| *written);
+    Ok(dated.into_iter().map(|(_, comment)| comment).collect())
 }
 
 pub async fn resolve_offline_key(

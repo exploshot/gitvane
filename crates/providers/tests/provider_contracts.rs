@@ -38,6 +38,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::ProviderIssueState;
 
 const GITHUB_WEB_REPOSITORY: &str = "https://github.com/group/project";
@@ -1390,6 +1391,73 @@ fn foreign_repository_response_ids_and_unsafe_check_urls_are_rejected() {
     assert!(
         ServerVersion::SelfHosted { release: "garbage3.21".into() }.at_least(&[3, 21]).is_err()
     );
+}
+
+fn linked(value: Value, next: &str) -> TransportResult {
+    let mut reply = response(value)?;
+    let link = HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap();
+    reply.headers.insert("link", link);
+    Ok(reply)
+}
+
+#[tokio::test]
+async fn clone_listing_reads_the_first_and_second_page_of_every_forge() {
+    let github = "https://api.github.com/user/repos?per_page=100&sort=pushed&page=2";
+    let gitlab = "https://gitlab.com/api/v4/projects?imported=false&include_hidden=false&membership=true&order_by=last_activity_at&owned=false&page=2&per_page=100&simple=false&sort=desc&starred=false";
+    let project = json!({"id":42,"path_with_namespace":"group/project","visibility":"private",
+        "star_count":1,"web_url":"https://gitlab.com/group/project"});
+    let mut repository = github_repository(&instance(ProviderKind::GitHub, Deployment::Cloud));
+    repository["visibility"] = json!("private");
+    repository["stargazers_count"] = json!(1);
+    for (kind, item, link) in
+        [(ProviderKind::GitHub, repository, github), (ProviderKind::GitLab, project, gitlab)]
+    {
+        let transport =
+            ScriptedTransport::new(vec![linked(json!([item]), link), response(json!([item]))]);
+        let api = client(account_scope(kind, Deployment::Cloud, "1"), transport.clone());
+        let pages = [1, 2].map(|page| ForgeRepositoryQuery::new(None, None, page).unwrap());
+        let mut listed = Vec::new();
+        match kind {
+            ProviderKind::GitHub => {
+                let adapter = GithubAdapter::new(api).unwrap();
+                for page in &pages {
+                    listed.push(adapter.forge_repositories(page).await.unwrap());
+                }
+            }
+            ProviderKind::GitLab => {
+                let adapter = GitlabAdapter::new(api).unwrap();
+                for page in &pages {
+                    listed.push(adapter.forge_repositories(page).await.unwrap());
+                }
+            }
+        }
+        let shape: Vec<_> = listed.iter().map(|page| (page.items.len(), page.has_more)).collect();
+        assert_eq!(shape, [(1, true), (1, false)], "{kind:?}");
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        assert!(requests[1].url().query_pairs().any(|(key, value)| key == "page" && value == "2"));
+        assert!(!requests[1].url().query_pairs().any(|(key, _)| key == "starred"));
+    }
+}
+
+#[tokio::test]
+async fn a_next_link_can_not_change_the_filters_of_the_following_request() {
+    let query = [("per_page", "100".to_owned()), ("state", "open".to_owned())];
+    let changed = "https://api.github.com/user/repos?per_page=100&state=closed&page=2";
+    let transport = ScriptedTransport::new(vec![linked(json!([]), changed)]);
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let refused =
+        client(scope, transport.clone()).page(&["user", "repos"], &query, PageCursor::First).await;
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+
+    let changed = "https://gitlab.com/api/v4/projects?id=7&per_page=100&state=closed&page=2";
+    let transport = ScriptedTransport::new(vec![linked(json!([]), changed), response(json!([]))]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().query(), Some("per_page=100&state=open&page=2"));
 }
 
 #[tokio::test]

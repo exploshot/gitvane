@@ -62,7 +62,7 @@ use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
     RepositoryView, open_external, pull_request_command_work, spawn_ci_insights,
-    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
+    spawn_conversation, spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -762,44 +762,20 @@ impl PullRequestPanel {
         });
     }
 
-    fn load_conversation(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
-        let loading = ReviewTarget::from_row(row).repository().and_then(|repository| {
-            Ok(self.runtime.repositories()?.provider_review_conversation(repository, row.number))
+    fn load_conversation(&self, row: &PullRequestRowView, cx: &mut Context<Self>) {
+        let reads = ReviewTarget::from_row(row).repository().and_then(|repository| {
+            Ok(self.runtime.repositories()?.review_conversation(repository, row.number))
         });
-        let loading = match loading {
-            Ok(loading) => loading,
-            Err(error) => {
-                self.report_conversation_failure(&error, cx);
-                return;
-            }
-        };
         let key = row.key.clone();
-        self.spawn_tracked(
-            copy::JOB_LOADING_REPO_PR_CONVERSATION,
-            loading,
-            cx,
-            move |panel, outcome, cx| {
-                if panel.selected.as_deref() != Some(key.as_str()) {
-                    return;
-                }
-                match outcome {
-                    Ok(comments) => panel.conversation = Some(comments),
-                    Err(error) => panel.report_conversation_failure(&error, cx),
-                }
+        spawn_conversation(
+            reads,
+            self.jobs.clone(),
+            self.messages.clone(),
+            move |panel: &mut Self| {
+                (panel.selected.as_deref() == Some(key.as_str())).then_some(&mut panel.conversation)
             },
+            cx,
         );
-    }
-
-    fn report_conversation_failure(&self, error: &Error, cx: &mut Context<Self>) {
-        let key = MessageKey::bare(copy::PR_CONVERSATION_GROUP, MessageKind::PullRequestNotice);
-        self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(
-                key,
-                copy::REPO_PR_CONVERSATION_FAILED,
-                Some(failure_detail(error)),
-                cx,
-            )
-        });
     }
 
     fn load_ci(&mut self, cx: &mut Context<Self>) {

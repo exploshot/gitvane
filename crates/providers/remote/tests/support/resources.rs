@@ -56,6 +56,5 @@ pub fn resource_fixture(root: &Path) -> PathBuf {
     });
     fs::write(sidecars.join("manifest.json"), serde_json::to_vec(&sidecar_manifest).unwrap())
         .unwrap();
-    providers_remote::register_resource_bundle_test_pin(&resources).unwrap();
     resources
 }

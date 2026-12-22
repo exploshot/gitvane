@@ -7,7 +7,7 @@ use std::thread;
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use providers::credential_store::Keychain;
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
-use providers::transport::ReqwestTransport;
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
 use shared_errors::Error;
 use shared_types::gitvane_account::{
     GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
@@ -115,7 +115,7 @@ async fn approved_device_is_stored_reported_and_a_second_connect_is_refused() {
     let origin = RelayOrigin::parse(&origin_text).unwrap();
     let keychain = Arc::new(MemoryKeychain::default());
     let store = OsGitVaneAccountStore::with_keychain(&origin, keychain.clone());
-    let transport = Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap());
+    let transport = Arc::new(LocalTransport::new().unwrap());
     let relay = GitVaneAccountRelay::with_key_vault(
         RelayClient::new(transport, origin),
         store,
@@ -200,7 +200,7 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
             })
             .unwrap();
         let relay = GitVaneAccountRelay::with_key_vault(
-            RelayClient::new(Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap()), origin),
+            RelayClient::new(Arc::new(LocalTransport::new().unwrap()), origin),
             store,
             Arc::new(Identity),
         );
@@ -231,5 +231,33 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
         assert_eq!(requests.len(), 4);
         assert!(requests[1].starts_with("PUT /v1/devices/endpoint-key "));
         assert!(requests[3].starts_with("PUT /v1/devices/endpoint-key "));
+    }
+}
+
+struct LocalTransport(reqwest::Client);
+
+impl LocalTransport {
+    fn new() -> Result<Self, reqwest::Error> {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .no_proxy()
+            .build()
+            .map(Self)
+    }
+}
+
+impl HttpTransport for LocalTransport {
+    fn send(&self, request: reqwest::Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let failure = || {
+                TransportFault::new(providers::transport::diagnostics::ConnectionFailure::Routing)
+            };
+            let response = self.0.execute(request).await.map_err(|_| failure())?;
+            let status = response.status();
+            let headers = response.headers().clone();
+            let body = response.bytes().await.map_err(|_| failure())?.to_vec();
+            Ok(HttpResponse { status, headers, body })
+        })
     }
 }

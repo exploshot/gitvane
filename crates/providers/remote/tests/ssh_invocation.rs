@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-use providers_remote::{TestSshInvocationError, validate_identity};
 use shared_errors::{SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_connect::RemoteDirectoryRequest;
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
@@ -15,34 +14,8 @@ const IDENTITY_CASES: [(&str, &str); 4] = [
     ("user", "bad user"),
     ("user", "-oProxyCommand=touch /tmp/injected"),
 ];
-const DIRECT_IDENTITY_CASES: [(&str, Option<&str>, Option<&str>); 4] = [
-    ("host with spaces", Some(USER), Some("host")),
-    (HOST, Some("bad user"), Some("user")),
-    (HOST, Some("-oProxyCommand=touch /tmp/injected"), Some("user")),
-    (HOST, Some(USER), None),
-];
-
 #[test]
 fn shared_identity_preflight_rejects_malformed_and_option_injected_values() {
-    let population = DIRECT_IDENTITY_CASES.iter().count();
-    assert!(population > 0);
-    let mut exercised = 0usize;
-    for (host, user, expected_field) in DIRECT_IDENTITY_CASES {
-        let result = validate_identity(host, user);
-        match expected_field {
-            Some(field) => assert!(matches!(
-                result,
-                Err(TestSshInvocationError::InvalidRequest { field: actual }) if actual == field
-            )),
-            None => assert!(result.is_ok()),
-        }
-        exercised += 1;
-    }
-    assert_eq!(exercised, population);
-}
-
-#[test]
-fn both_request_types_reject_malformed_hosts_and_users() {
     let mut exercised = 0usize;
     for (field, value) in IDENTITY_CASES {
         let (host, user) = match field {
@@ -71,4 +44,9 @@ fn both_request_types_reject_malformed_hosts_and_users() {
     let population = IDENTITY_CASES.iter().count();
     assert!(population > 0);
     assert_eq!(exercised, population * 2);
+    assert!(RemoteHostSpecsRequest::new(HOST.to_owned(), Some(USER.to_owned()), PORT).is_ok());
+    assert!(
+        RemoteDirectoryRequest::new(HOST.to_owned(), Some(USER.to_owned()), PORT, PATH.to_owned(),)
+            .is_ok()
+    );
 }

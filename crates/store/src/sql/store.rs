@@ -49,15 +49,6 @@ const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
 const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
     "provider repository path matches multiple rows in one account";
 
-#[cfg(feature = "test-fixtures")]
-pub(crate) fn upsert_repository(engine: &DurableEngine, record: &RepositoryRecord) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        repository::stage_upsert(snapshot, &mut writes, record)?;
-        Ok((writes, ()))
-    })
-}
-
 pub fn list_repositories(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
     repository::list(snapshot)
 }
@@ -122,18 +113,6 @@ pub fn find_provider_account_by_natural_key(
     remote_account_id: &str,
 ) -> Result<Option<ProviderAccountRecord>> {
     provider_account::find_by_natural_key(snapshot, provider_kind, host, origin, remote_account_id)
-}
-
-#[cfg(feature = "test-fixtures")]
-pub(crate) fn upsert_provider_repository(
-    engine: &DurableEngine,
-    record: &ProviderRepositoryRecord,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        provider_repository::stage_upsert(snapshot, &mut writes, record, None)?;
-        Ok((writes, ()))
-    })
 }
 
 pub(crate) fn cache_provider_repository(

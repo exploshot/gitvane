@@ -788,7 +788,3 @@ fn stat_cache_matches(entry: &IndexEntry, metadata: &Metadata) -> bool {
 fn stat_cache_matches(_entry: &IndexEntry, _metadata: &Metadata) -> bool {
     false
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/submodule_dirty.rs"]
-mod tests;

@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredAgentRun};
+
 use crate::common;
 
 use agents::{
@@ -33,7 +37,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use store::{BusFixture, StoredAgentRun, open_app_sql_store, open_peer_sql_store};
+use store::{open_app_sql_store, open_peer_sql_store};
 use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
@@ -314,7 +318,7 @@ async fn oversized_run_list_returns_typed_pages_with_a_resumable_cursor() {
         record.run.run_id = AgentRunId::from_bytes([byte; 16]);
         fixture.store.insert_agent_run(record).await.unwrap();
     }
-    let runs = BusFixture::open(&fixture.root).unwrap();
+    let runs = BusSeed::open(&fixture.root).unwrap();
     let mut stored: std::collections::HashMap<String, StoredAgentRun> =
         runs.runs().unwrap().into_iter().map(|run| (run.run_id.clone(), run)).collect();
     for index in 0..OVERSIZED_PAGE_ROWS {

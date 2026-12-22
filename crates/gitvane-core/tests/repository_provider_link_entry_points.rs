@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::resolve_ownership_provider_kind;
 use gitvane_core::repository_provider_links::{
@@ -175,7 +179,7 @@ async fn local_id_resolution_validates_the_stored_repository_worktree() {
     let git_dir = LocalDirectoryPath::parse(repository.path().to_str().expect("git directory"))
         .expect("local directory");
     store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             id: id.clone(),
             canonical_git_dir: git_dir,
             display_name: "project".to_string(),

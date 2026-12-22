@@ -1,3 +1,7 @@
+#[path = "support/raw_records.rs"]
+mod raw_records;
+use raw_records::write_blob;
+
 use std::path::{Path, PathBuf};
 
 use shared_types::{
@@ -171,7 +175,7 @@ fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
 
 fn insert_raw(root: &Path, key: &str, payload: &[u8]) {
     let store = sql_store(root);
-    store::put_raw_durable_blob_for_test(
+    write_blob(
         &store,
         &store::engine::WORKTREE_VIEW_STATE,
         &store::engine::RecordKey::new().text(key),

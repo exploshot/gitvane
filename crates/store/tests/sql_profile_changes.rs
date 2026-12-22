@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use store::engine::{PROBE_SYNCED, RecordKey, WriteSet};
+use store::engine::{RecordKey, STACK_PLAN_TITLES, WriteSet};
 use tokio::sync::watch;
 
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -13,7 +13,7 @@ async fn changed<T: Clone>(receiver: &mut watch::Receiver<T>) {
 
 fn commit(engine: &store::engine::Engine) {
     let mut writes = WriteSet::new();
-    writes.put(&PROBE_SYNCED, &RecordKey::new().u64(1), &"changed".to_owned()).unwrap();
+    writes.put(&STACK_PLAN_TITLES, &RecordKey::new().u64(1), &"changed".to_owned()).unwrap();
     engine.submit(writes).unwrap().wait().unwrap();
 }
 

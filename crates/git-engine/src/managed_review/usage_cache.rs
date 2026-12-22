@@ -147,8 +147,3 @@ pub(super) fn invalidate(path: &Path) -> Result<()> {
     records().lock().map_err(storage)?.remove(path);
     Ok(())
 }
-
-#[cfg(test)]
-pub(super) fn is_recorded(path: &Path) -> Result<bool> {
-    Ok(records().lock().map_err(storage)?.contains_key(path))
-}

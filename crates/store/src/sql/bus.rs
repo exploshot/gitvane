@@ -1,6 +1,3 @@
-#[cfg(feature = "test-support")]
-pub mod fixture;
-
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};

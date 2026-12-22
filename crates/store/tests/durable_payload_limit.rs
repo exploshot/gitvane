@@ -1,10 +1,13 @@
+#[path = "support/raw_records.rs"]
+mod raw_records;
+use raw_records::{read_blob, write_blob};
+
 use shared_types::{WorkspaceSession, WorkspaceTab};
 use store::engine::{AUTHORIZED_REPOSITORIES, RecordKey, WORKSPACE_SESSION};
 use store::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, DurableGrantee,
-    WORKSPACE_SESSION_CURRENT_SLOT, get_raw_durable_blob_for_test, get_workspace_session,
-    load_authorized_repositories, open_app_sql_store, put_raw_durable_blob_for_test,
-    put_workspace_session,
+    WORKSPACE_SESSION_CURRENT_SLOT, get_workspace_session, load_authorized_repositories,
+    open_app_sql_store, put_workspace_session,
 };
 
 const OVERSIZED_OPERATION: &str = "durable_oversized";
@@ -50,22 +53,9 @@ fn assert_oversized<T: std::fmt::Debug>(result: shared_errors::Result<T>, subjec
 fn restore_oversized(payload: &[u8]) -> (tempfile::TempDir, store::SqlStore) {
     let root = tempfile::tempdir().unwrap();
     let store = open_app_sql_store(root.path()).unwrap();
-    put_raw_durable_blob_for_test(
-        &store,
-        &WORKSPACE_SESSION,
-        &session_key(),
-        WORKSPACE_SESSION_CURRENT_SLOT,
-        payload,
-    )
-    .unwrap();
-    put_raw_durable_blob_for_test(
-        &store,
-        &AUTHORIZED_REPOSITORIES,
-        &grant_key(),
-        GRANT_KEY,
-        payload,
-    )
-    .unwrap();
+    write_blob(&store, &WORKSPACE_SESSION, &session_key(), WORKSPACE_SESSION_CURRENT_SLOT, payload)
+        .unwrap();
+    write_blob(&store, &AUTHORIZED_REPOSITORIES, &grant_key(), GRANT_KEY, payload).unwrap();
     (root, store)
 }
 
@@ -80,7 +70,7 @@ fn restored_oversized_records_are_refused_on_single_and_list_reads() {
         load_authorized_repositories(&store, DurableGrantee::Gui),
         AUTHORIZED_REPOSITORIES_SUBJECT,
     );
-    let preserved = get_raw_durable_blob_for_test(&store, &WORKSPACE_SESSION, &session_key())
+    let preserved = read_blob(&store, &WORKSPACE_SESSION, &session_key())
         .unwrap()
         .expect("oversized record preserved");
     assert_eq!(preserved.payload, payload);

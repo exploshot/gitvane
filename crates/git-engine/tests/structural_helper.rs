@@ -5,11 +5,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use git_engine::structural_helper::{
-    StructuralAttemptDecline, StructuralBlobs, StructuralResolution,
-    resolve_structurally_with_program_for_tests,
+    StructuralAttemptDecline, StructuralBlobs, StructuralResolution, configure_helper_executable,
+    resolve_structurally,
 };
 use git2::{ObjectType, Oid};
 use sha2::{Digest, Sha256};
@@ -23,8 +22,6 @@ const FRAME_BYTES: usize = 4;
 const OID_BYTES: usize = 20;
 const MAX_BLOB_BYTES: usize = 1024 * 1024;
 const OVERSIZED_RESPONSE_BYTES: usize = 4 * 1024 * 1024 + 5;
-const SHORT_TIMEOUT: Duration = Duration::from_millis(50);
-const NORMAL_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUIRED_DECLINE_CASES: usize = 5;
 
 fn blobs() -> StructuralBlobs<'static> {
@@ -116,28 +113,40 @@ fn protocol_round_trip_validates_length_oid_and_hash() {
 
 #[test]
 fn unsupported_and_oversized_input_decline() {
+    if !isolated_case("unsupported_and_oversized_input_decline") {
+        return;
+    }
+    configure_helper_executable(PathBuf::from(HELPER)).unwrap();
     let unsupported =
         StructuralBlobs { path: "../outside.json", base: BASE, ours: OURS, theirs: THEIRS };
     assert_eq!(
-        resolve_structurally_with_program_for_tests(
-            &unsupported,
-            Path::new(HELPER),
-            NORMAL_TIMEOUT
-        )
-        .unwrap(),
+        resolve_structurally(&unsupported).unwrap(),
         StructuralResolution::Declined(StructuralAttemptDecline::Unsupported)
     );
     let huge = vec![b'a'; MAX_BLOB_BYTES + 1];
     let oversized = StructuralBlobs { path: PATH, base: &huge, ours: OURS, theirs: THEIRS };
     assert_eq!(
-        resolve_structurally_with_program_for_tests(&oversized, Path::new(HELPER), NORMAL_TIMEOUT)
-            .unwrap(),
+        resolve_structurally(&oversized).unwrap(),
         StructuralResolution::Declined(StructuralAttemptDecline::Budget)
     );
 }
 
 #[test]
 fn timeout_crash_malformed_oversized_and_stale_response_decline() {
+    const PROGRAM_ENV: &str = "GITVANE_STRUCTURAL_HELPER_PROGRAM";
+    const EXPECTED_ENV: &str = "GITVANE_STRUCTURAL_HELPER_EXPECTED";
+    if let Some(program) = std::env::var_os(PROGRAM_ENV) {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("gitvane");
+        fs::write(&executable, b"executable location").unwrap();
+        let helper = directory.path().join("gitvane-structural-helper");
+        fs::copy(program, &helper).unwrap();
+        configure_helper_executable(executable).unwrap();
+        let actual = resolve_structurally(&blobs()).unwrap();
+        assert_eq!(format!("{actual:?}"), std::env::var(EXPECTED_ENV).unwrap());
+        return;
+    }
+
     let directory = tempfile::tempdir().expect("temporary directory");
     let sources = blobs();
     let blocked_input = directory.path().join("blocked-input");
@@ -167,22 +176,31 @@ fn timeout_crash_malformed_oversized_and_stale_response_decline() {
         &format!("/bin/cat > /dev/null || exit 1\nexec /bin/cat '{}'", oversized_path.display()),
     );
     let cases = [
-        (blocked, SHORT_TIMEOUT, StructuralAttemptDecline::Timeout),
-        (crashed, NORMAL_TIMEOUT, StructuralAttemptDecline::HelperFailed),
-        (malformed, NORMAL_TIMEOUT, StructuralAttemptDecline::HelperFailed),
-        (oversized, NORMAL_TIMEOUT, StructuralAttemptDecline::Budget),
-        (stale, NORMAL_TIMEOUT, StructuralAttemptDecline::Stale),
+        (blocked, StructuralAttemptDecline::Timeout),
+        (crashed, StructuralAttemptDecline::HelperFailed),
+        (malformed, StructuralAttemptDecline::HelperFailed),
+        (oversized, StructuralAttemptDecline::Budget),
+        (stale, StructuralAttemptDecline::Stale),
     ];
-    let available = cases.iter().filter(|(program, _, _)| program.is_file()).count();
+    let available = cases.iter().filter(|(program, _)| program.is_file()).count();
     assert!(available >= REQUIRED_DECLINE_CASES);
     assert_eq!(available, cases.len());
-    for (program, timeout, expected) in cases {
-        assert_eq!(
-            resolve_structurally_with_program_for_tests(&sources, &program, timeout).unwrap(),
-            StructuralResolution::Declined(expected),
-            "{}",
-            program.display()
+    for (program, expected) in cases {
+        let name =
+            "structural_helper::timeout_crash_malformed_oversized_and_stale_response_decline";
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--test-threads=1"])
+            .env(PROGRAM_ENV, program)
+            .env(EXPECTED_ENV, format!("{:?}", StructuralResolution::Declined(expected)))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("test {name} ... ok")));
     }
 }
 
@@ -197,4 +215,26 @@ fn malformed_and_stale_requests_are_rejected_before_parsing() {
     let response = helper_response(&stale);
     assert!(response.status.success());
     assert_eq!(response.stdout[10], 9);
+}
+
+const ISOLATED_CASE_ENV: &str = "GITVANE_STRUCTURAL_HELPER_CASE";
+
+fn isolated_case(name: &str) -> bool {
+    if std::env::var(ISOLATED_CASE_ENV).as_deref() == Ok(name) {
+        return true;
+    }
+    let full_name = format!("structural_helper::{name}");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &full_name, "--test-threads=1"])
+        .env(ISOLATED_CASE_ENV, name)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("test {full_name} ... ok")));
+    false
 }

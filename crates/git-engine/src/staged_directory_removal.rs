@@ -467,24 +467,6 @@ pub fn remove_snapshot_directory(
         root,
         entries,
         SnapshotBounds { parent: None, root: None, protected: None },
-        |_| Ok(()),
-        record_quarantine,
-        |_, _| Ok(()),
-    )
-}
-
-#[cfg(unix)]
-pub fn remove_snapshot_directory_with(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    before_move: impl FnMut(&Path) -> io::Result<()>,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds { parent: None, root: None, protected: None },
-        before_move,
         record_quarantine,
         |_, _| Ok(()),
     )
@@ -501,7 +483,6 @@ pub fn remove_snapshot_directory_recorded_with(
         root,
         entries,
         SnapshotBounds { parent: None, root: None, protected: None },
-        |_| Ok(()),
         record_quarantine,
         after_phase,
     )
@@ -516,27 +497,6 @@ pub fn remove_snapshot_directory_bound_all_recorded(
     protected_entry: Option<&str>,
     record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
 ) -> io::Result<()> {
-    remove_snapshot_directory_bound_all_recorded_with(
-        root,
-        entries,
-        expected_parent,
-        expected_root,
-        protected_entry,
-        record_quarantine,
-        |_, _| Ok(()),
-    )
-}
-
-#[cfg(unix)]
-pub fn remove_snapshot_directory_bound_all_recorded_with(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    expected_parent: (u64, u64),
-    expected_root: (u64, u64),
-    protected_entry: Option<&str>,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
-) -> io::Result<()> {
     remove_snapshot_directory_bound_with_record(
         root,
         entries,
@@ -545,9 +505,8 @@ pub fn remove_snapshot_directory_bound_all_recorded_with(
             root: Some(expected_root),
             protected: protected_entry,
         },
-        |_| Ok(()),
         record_quarantine,
-        after_phase,
+        |_, _| Ok(()),
     )
 }
 
@@ -556,7 +515,6 @@ fn remove_snapshot_directory_bound_with_record(
     root: &Path,
     entries: &[SnapshotEntry],
     bounds: SnapshotBounds<'_>,
-    mut before_move: impl FnMut(&Path) -> io::Result<()>,
     mut record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
     mut after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -676,7 +634,6 @@ fn remove_snapshot_directory_bound_with_record(
                     return Err(io::ErrorKind::InvalidData.into());
                 }
                 restore_entry_owner_access(&parent, name, &metadata, entry.kind)?;
-                before_move(&root.join(&entry.relative))?;
                 let quarantine_name = index.to_string();
                 renameat(&parent, name, &quarantine_directory, &quarantine_name)
                     .map_err(io::Error::from)?;
@@ -993,15 +950,6 @@ pub fn remove_staged_directory_tree_no_follow(
     path: &Path,
     expected_identity: (u64, u64),
 ) -> io::Result<()> {
-    remove_staged_directory_tree_no_follow_with(path, expected_identity, |_| Ok(()))
-}
-
-#[cfg(unix)]
-pub fn remove_staged_directory_tree_no_follow_with(
-    path: &Path,
-    expected_identity: (u64, u64),
-    mut before_entry: impl FnMut(&Path) -> io::Result<()>,
-) -> io::Result<()> {
     let parent_path = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -1013,12 +961,10 @@ pub fn remove_staged_directory_tree_no_follow_with(
             if stat_identity(&metadata)? != expected_identity {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            before_entry(path)?;
             if let Some(building) = validate_guest_stage_precommit(&directory, path)? {
-                remove_directory_entries_no_follow(&directory, path, 0, &mut before_entry)?;
+                remove_directory_entries_no_follow(&directory, path, 0)?;
                 let building_name = OsStr::new(crate::agent_worktrees::GUEST_SETUP_MERGE_BUILDING);
                 let building_path = path.join(building_name);
-                before_entry(&building_path)?;
                 for entry in Dir::read_from(&directory).map_err(io::Error::from)? {
                     let entry = entry.map_err(io::Error::from)?;
                     let name = OsStr::from_bytes(entry.file_name().to_bytes());
@@ -1208,7 +1154,6 @@ fn remove_directory_entries_no_follow(
     directory: &OwnedFd,
     path: &Path,
     depth: usize,
-    before_entry: &mut impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     if depth >= MAX_STAGED_TREE_DEPTH {
         return Err(guest_stage_error(path, io::ErrorKind::InvalidData.into()));
@@ -1252,7 +1197,6 @@ fn remove_directory_entries_no_follow(
             return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
         }
         if depth == 0 && name == OsStr::new(crate::agent_worktrees::GUEST_SETUP_MERGE_OLD) {
-            before_entry(&entry_path)?;
             let bound = snapshot_stat(directory, name)
                 .map_err(|error| guest_stage_error(&entry_path, error))?;
             if stat_identity(&bound)? != stat_identity(&metadata)? {
@@ -1269,8 +1213,7 @@ fn remove_directory_entries_no_follow(
             if stat_identity(&opened)? != stat_identity(&metadata)? {
                 return Err(guest_stage_error(&entry_path, io::ErrorKind::InvalidData.into()));
             }
-            remove_directory_entries_no_follow(&child, &entry_path, depth + 1, before_entry)?;
-            before_entry(&entry_path)?;
+            remove_directory_entries_no_follow(&child, &entry_path, depth + 1)?;
             let bound = snapshot_stat(directory, name)
                 .map_err(|error| guest_stage_error(&entry_path, error))?;
             if stat_identity(&bound)? != stat_identity(&metadata)? {
@@ -1279,7 +1222,6 @@ fn remove_directory_entries_no_follow(
             unlinkat(directory, name, AtFlags::REMOVEDIR)
                 .map_err(|error| guest_stage_error(&entry_path, error.into()))?;
         } else if kind.is_file() {
-            before_entry(&entry_path)?;
             let bound = snapshot_stat(directory, name)
                 .map_err(|error| guest_stage_error(&entry_path, error))?;
             if stat_identity(&bound)? != stat_identity(&metadata)? {
@@ -1315,30 +1257,11 @@ pub fn remove_staged_directory_without_checkout(
     sidecar_name: &str,
     expected_identity: (u64, u64),
 ) -> io::Result<bool> {
-    remove_staged_directory_without_checkout_with_root_remove(
-        path,
-        provenance_name,
-        sidecar_name,
-        expected_identity,
-        |parent, name| unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from),
-    )
-}
-
-#[cfg(unix)]
-pub fn remove_staged_directory_without_checkout_with_root_remove(
-    path: &Path,
-    provenance_name: Option<&str>,
-    sidecar_name: &str,
-    expected_identity: (u64, u64),
-    remove_root: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
-) -> io::Result<bool> {
     remove_staged_directory_direct_with(
         path,
         provenance_name,
         sidecar_name,
         Some(expected_identity),
-        |directory, name| unlinkat(directory, name, AtFlags::empty()).map_err(io::Error::from),
-        remove_root,
     )
 }
 
@@ -1356,8 +1279,6 @@ pub fn remove_staged_directory_without_checkout_recorded(
         sidecar_name,
         Some(expected_identity),
         record_quarantine,
-        |directory, name| unlinkat(directory, name, AtFlags::empty()).map_err(io::Error::from),
-        |parent, name| unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from),
     )
 }
 
@@ -1400,33 +1321,11 @@ pub fn remove_staged_directory_without_checkout(
 }
 
 #[cfg(unix)]
-pub fn remove_staged_directory_without_checkout_with(
-    path: &Path,
-    provenance_name: Option<&str>,
-    sidecar_name: &str,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
-    remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
-) -> io::Result<bool> {
-    remove_staged_directory_without_checkout_bound_with(
-        path,
-        provenance_name,
-        sidecar_name,
-        None,
-        record_quarantine,
-        remove_file,
-        remove_dir,
-    )
-}
-
-#[cfg(unix)]
 fn remove_staged_directory_direct_with(
     path: &Path,
     provenance_name: Option<&str>,
     sidecar_name: &str,
     expected_identity: Option<(u64, u64)>,
-    mut remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
-    mut remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<bool> {
     let parent_path = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
@@ -1507,7 +1406,7 @@ fn remove_staged_directory_direct_with(
         if stat_identity(&current)? != sidecar_identity {
             return Ok(false);
         }
-        remove_file(&directory, sidecar)?;
+        unlinkat(&directory, sidecar, AtFlags::empty()).map_err(io::Error::from)?;
         match statat(&directory, sidecar, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(_) => return Ok(false),
             Err(Errno::NOENT) => {}
@@ -1533,7 +1432,7 @@ fn remove_staged_directory_direct_with(
         if Some(stat_identity(&current)?) != token_identity {
             return Ok(false);
         }
-        remove_file(&directory, OsStr::new(provenance))?;
+        unlinkat(&directory, OsStr::new(provenance), AtFlags::empty()).map_err(io::Error::from)?;
     }
     let current = match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(current) => current,
@@ -1543,7 +1442,7 @@ fn remove_staged_directory_direct_with(
     if stat_identity(&current)? != identity {
         return Ok(false);
     }
-    match remove_dir(&parent, name) {
+    match unlinkat(&parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from) {
         Ok(()) => Ok(true),
         Err(error)
             if matches!(
@@ -1564,8 +1463,6 @@ fn remove_staged_directory_without_checkout_bound_with(
     sidecar_name: &str,
     expected_identity: Option<(u64, u64)>,
     mut record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    mut remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
-    mut remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<bool> {
     let Some(parent_path) = path.parent() else {
         return Ok(false);
@@ -1745,7 +1642,9 @@ fn remove_staged_directory_without_checkout_bound_with(
             discard_quarantine!()?;
             return Ok(false);
         }
-        if let Err(error) = remove_file(&quarantine_directory, sidecar) {
+        if let Err(error) =
+            unlinkat(&quarantine_directory, sidecar, AtFlags::empty()).map_err(io::Error::from)
+        {
             restore_snapshot_entry(
                 &quarantine_directory,
                 sidecar,
@@ -1804,10 +1703,12 @@ fn remove_staged_directory_without_checkout_bound_with(
             return restore_staged_quarantine!();
         }
     }
-    match remove_dir(&quarantine_directory, staged_name) {
+    match unlinkat(&quarantine_directory, staged_name, AtFlags::REMOVEDIR).map_err(io::Error::from)
+    {
         Ok(()) => {
             if let Some(provenance_name) = provenance_name {
-                remove_file(&quarantine_directory, OsStr::new(provenance_name))?;
+                unlinkat(&quarantine_directory, OsStr::new(provenance_name), AtFlags::empty())
+                    .map_err(io::Error::from)?;
             }
             discard_quarantine!()?;
             std::fs::File::open(parent_path)?.sync_all()?;
@@ -2529,27 +2430,6 @@ pub fn reconcile_staged_directory_quarantine(
     sidecar_name: &str,
     record_holder: impl FnOnce(StagedQuarantineHolder) -> io::Result<()>,
 ) -> io::Result<QuarantineReconciliation> {
-    reconcile_staged_directory_quarantine_with(
-        staged,
-        quarantine,
-        expected,
-        provenance_name,
-        sidecar_name,
-        record_holder,
-        |_, _| Ok(()),
-    )
-}
-
-#[cfg(unix)]
-pub fn reconcile_staged_directory_quarantine_with(
-    staged: &Path,
-    quarantine: &Path,
-    expected: StagedQuarantineIdentity,
-    provenance_name: &str,
-    sidecar_name: &str,
-    record_holder: impl FnOnce(StagedQuarantineHolder) -> io::Result<()>,
-    before_remove: impl FnOnce(&OwnedFd, &OsStr) -> io::Result<()>,
-) -> io::Result<QuarantineReconciliation> {
     let parent_path = staged.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if quarantine.parent() != Some(parent_path) {
         return Ok(QuarantineReconciliation::Unrecovered);
@@ -2837,7 +2717,6 @@ pub fn reconcile_staged_directory_quarantine_with(
         QuarantineEntryNames { staged: staged_name, quarantine: quarantine_name },
         Some(stage_token_identity),
         record_holder,
-        before_remove,
     ) {
         Ok(()) => {
             std::fs::File::open(parent_path)?.sync_all()?;
@@ -3110,7 +2989,6 @@ fn remove_empty_quarantine(
             recorded.holder = Some(holder);
             record_quarantine(quarantine_path, recorded)
         },
-        |_, _| Ok(()),
     )
 }
 
@@ -3122,7 +3000,6 @@ fn remove_empty_quarantine_with(
     names: QuarantineEntryNames<'_>,
     expected_token: Option<(u64, u64)>,
     record_holder: impl FnOnce(StagedQuarantineHolder) -> io::Result<()>,
-    before_remove: impl FnOnce(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<()> {
     let QuarantineEntryNames { staged: staged_name, quarantine: quarantine_name } = names;
     if !provenance_matches_with_identity(
@@ -3191,7 +3068,6 @@ fn remove_empty_quarantine_with(
         if stat_identity(&moved_token)? != stat_identity(&token_metadata)? {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        before_remove(&holder, quarantine_name)?;
         let ready = snapshot_stat(&holder, quarantine_name)?;
         if stat_identity(&ready)? != stat_identity(&quarantine_metadata)? {
             return Err(io::ErrorKind::InvalidData.into());

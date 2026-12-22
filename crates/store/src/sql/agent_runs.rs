@@ -1369,23 +1369,6 @@ impl SqlStore {
         .await
     }
 
-    #[cfg(feature = "test-support")]
-    pub async fn promote_agent_run_pending_output_for_test(
-        &self,
-        run_id: AgentRunId,
-    ) -> Result<()> {
-        self.commit_runs(payload_bytes_of(&run_id)?, move |snapshot, writes| {
-            let hex = run_id.to_hex();
-            match snapshot.get(&AGENT_RUN_UNREAD_OUTPUT, &run_key(&hex))? {
-                Some(record) if record.value.state == OUTPUT_PENDING => {
-                    stage_output_state(writes, &hex, Some(record), Some(OUTPUT_UNREAD.to_owned()))
-                }
-                _ => Err(persistence()),
-            }
-        })
-        .await
-    }
-
     pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {
         self.commit_runs(payload_bytes_of(&run_id)?, move |snapshot, writes| {
             release_pending_output(snapshot, writes, run_id)

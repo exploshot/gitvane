@@ -1,3 +1,7 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 // see NGG-359
 
 use shared_types::{PrQuery, ViewerTeam, ViewerTeams};
@@ -124,7 +128,7 @@ async fn a_team_request_matches_a_member_of_the_owning_organization_and_nobody_e
     let directory = scratch();
     let store = open_store(directory.path());
     store.upsert_provider_account(provider_account()).await.expect("account written");
-    store.upsert_provider_repository(provider_repository()).await.expect("repository written");
+    store.seed_provider_repository(provider_repository()).await.expect("repository written");
     assert!(provider_repository().full_path.starts_with(&format!("{REPOSITORY_ORGANIZATION}/")));
 
     let head = seeded_oid(HEAD_SEED);

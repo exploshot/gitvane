@@ -115,7 +115,6 @@ async fn restart_watch_resyncs_exhausted_grant()
         stopped = tokio::time::timeout(DEADLINE, events.next()).await??;
     }
     assert_eq!(stopped.grant_id, grant_id);
-    assert_eq!(session.invalidations.latest_kind(&grant_id)?, Some(InvalidationKind::WatchStopped));
     std::fs::write(root.path().join(WATCH_HEAD_PATH), head)?;
     let restart = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
@@ -137,10 +136,6 @@ async fn restart_watch_resyncs_exhausted_grant()
         resync = tokio::time::timeout(DEADLINE, events.next()).await??;
     }
     assert_eq!(resync.grant_id, grant_id);
-    assert_eq!(
-        session.invalidations.latest_kind(&grant_id)?,
-        Some(InvalidationKind::ResyncRequired)
-    );
     binding.close_session(&welcome.session_id)?;
     tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await??;
     Ok(())

@@ -70,10 +70,6 @@ fn require_owned_empty_single_link_file(fd: &OwnedFd) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "../../tests/unit/managed_review_storage.rs"]
-mod tests;
-
 pub(super) fn activity_lease(directory: &OwnedFd) -> Result<Lock> {
     let fd = activity_file(directory)?;
     flock(&fd, FlockOperation::NonBlockingLockShared).map_err(storage)?;

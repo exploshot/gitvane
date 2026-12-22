@@ -1,5 +1,8 @@
+#[path = "support/engine_format.rs"]
+mod engine_format;
+
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use store::engine::{DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine, MigrationBackup};
+use store::engine::{DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine};
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const PREVIOUS_ENGINE_FORMAT: u32 = 20;
@@ -37,16 +40,7 @@ fn count_prefix(database: &Database, prefix: &[u8; 2]) -> usize {
 fn legacy_global_trust_is_dropped_and_other_keyspaces_survive() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("engine.redb");
-    Engine::open_at(
-        &path,
-        DEFAULT_COMMIT_LIMITS,
-        PREVIOUS_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Skip,
-    )
-    .expect("create previous engine")
-    .close()
-    .expect("close");
+    engine_format::set_format(&path, PREVIOUS_ENGINE_FORMAT);
     let unrelated_key = prefixed(&UNRELATED_PREFIX, &UNRELATED_KEY_SUFFIX);
     {
         let database = Database::create(&path).expect("raw open");

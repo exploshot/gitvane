@@ -31,16 +31,6 @@ pub fn remove_branch_and_worktree(
     request: &BranchRemovalRequest,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchRemovalOutcome, Error> {
-    remove_branch_and_worktree_with(repo_path, base_ref, request, || {}, environment)
-}
-
-pub fn remove_branch_and_worktree_with(
-    repo_path: &str,
-    base_ref: &str,
-    request: &BranchRemovalRequest,
-    before_worktree_removal: impl FnOnce(),
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<BranchRemovalOutcome, Error> {
     if base_ref.is_empty() || base_ref.chars().any(char::is_control) {
         return Err(rejected(BranchRemovalRejection::BaseRefMalformed));
     }
@@ -182,7 +172,6 @@ pub fn remove_branch_and_worktree_with(
 
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
-            before_worktree_removal();
             remove_ignored_only_worktree(repo_path, &worktree.path)?;
             Some(worktree.path.clone())
         }

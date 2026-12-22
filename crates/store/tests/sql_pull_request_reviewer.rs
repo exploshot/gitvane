@@ -1,3 +1,7 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 // see NGG-339
 
 use shared_errors::Error;
@@ -28,7 +32,7 @@ const PATH_SHAPED_LOGIN: &str = "../etc/passwd";
 async fn seed_provider(store: &SqlStore) {
     store.upsert_provider_account(provider_account()).await.expect("account written");
     store
-        .upsert_provider_repository(provider_repository())
+        .seed_provider_repository(provider_repository())
         .await
         .expect("provider repository written");
 }

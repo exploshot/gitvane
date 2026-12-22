@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use super::transaction;
 use crate::GitEnvironmentPolicy;
 use git2::{Repository, Signature};

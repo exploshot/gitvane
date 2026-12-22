@@ -611,18 +611,6 @@ pub fn advance_local_pull_request_head(
     request: &AdvanceLocalPullRequestHeadRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<AdvanceLocalPullRequestHeadOutcome, Error> {
-    advance_local_pull_request_head_with_rendezvous(repo_path, request, environment, || Ok(()))
-}
-
-fn advance_local_pull_request_head_with_rendezvous<F>(
-    repo_path: &str,
-    request: &AdvanceLocalPullRequestHeadRequest,
-    environment: GitEnvironmentPolicy,
-    rendezvous: F,
-) -> Result<AdvanceLocalPullRequestHeadOutcome, Error>
-where
-    F: FnOnce() -> Result<(), Error>,
-{
     let expected = canonical_oid(&request.expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
     let repository = open_repository(repo_path)?;
     let name = ref_name(&request.id);
@@ -702,7 +690,6 @@ where
     let parents = unique_oids(&[expected, base_oid, head.id()]);
     let metadata_oid =
         write_metadata_commit(&repository, &manifest, current.legacy_threads.as_deref(), &parents)?;
-    rendezvous()?;
     publish_advanced_revision(&repository, &name, expected, metadata_oid, &manifest, environment)
 }
 
@@ -1582,7 +1569,3 @@ pub(crate) fn prepare_local_pull_request_merge(
     )?;
     Ok(MarkLocalPullRequestMergedOutcome::Prepared(metadata_oid))
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/local_pull_request.rs"]
-mod local_pull_request_tests;

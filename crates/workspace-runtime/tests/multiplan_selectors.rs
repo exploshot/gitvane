@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use crate::multiplan_imports::cached_provider_fixture;
 use shared_types::multiplan::MultiplanAnswerRequest;
 use shared_types::multiplan::{
@@ -129,7 +133,7 @@ async fn mirror_for_second_account(store: &SqlStore, provider: &store::ProviderR
         provider_account_id: account,
         ..provider.clone()
     };
-    store.upsert_provider_repository(mirror.clone()).await.expect("mirror repository upsert");
+    store.seed_provider_repository(mirror.clone()).await.expect("mirror repository upsert");
     let scope = store::PullRequestSyncScope {
         provider_account_id: mirror.provider_account_id.clone(),
         provider_repository_id: mirror.id.clone(),

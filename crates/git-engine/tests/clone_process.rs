@@ -56,6 +56,12 @@ struct Fixture {
 impl Fixture {
     fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::os::unix::fs::symlink(CLONE_SHIM, bin.join("git")).unwrap();
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
         std::fs::write(root.path().join("mode"), mode).unwrap();
         std::fs::write(
             root.path().join("shim-executable"),
@@ -113,8 +119,7 @@ fn wait_for_marker(path: &std::path::Path, deadline: Instant) {
 
 fn clone_process(destination: PathBuf) -> CloneProcess {
     let destination = CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap();
-    CloneProcess::with_program(
-        PathBuf::from(CLONE_SHIM),
+    CloneProcess::new(
         CloneUrl::try_from(FIXTURE_URL.to_owned()).unwrap(),
         destination,
         CloneCredentialMode::HostCredentials,
@@ -124,6 +129,9 @@ fn clone_process(destination: PathBuf) -> CloneProcess {
 
 #[test]
 fn clone_process_emits_every_stage_and_reports_success() {
+    if !isolated_case("clone_process_emits_every_stage_and_reports_success") {
+        return;
+    }
     let fixture = Fixture::new("success");
     let destination = fixture.destination_path();
     let mut updates: Vec<CloneProgressUpdate> = Vec::new();
@@ -163,6 +171,9 @@ fn clone_process_emits_every_stage_and_reports_success() {
 
 #[test]
 fn clone_process_spawns_an_argument_vector_with_a_scrubbed_environment() {
+    if !isolated_case("clone_process_spawns_an_argument_vector_with_a_scrubbed_environment") {
+        return;
+    }
     let inherited_manifest = std::env::var(MANIFEST_ENV).unwrap();
     assert!(!inherited_manifest.is_empty());
     let path = std::env::var("PATH").unwrap();
@@ -203,6 +214,9 @@ fn clone_process_spawns_an_argument_vector_with_a_scrubbed_environment() {
 
 #[test]
 fn clone_process_classifies_failed_exits_from_stderr() {
+    if !isolated_case("clone_process_classifies_failed_exits_from_stderr") {
+        return;
+    }
     assert_eq!(FAILURE_MODES.len(), EXPECTED_FAILURE_MODE_COUNT);
     let mut classified = 0;
     for (mode, expected) in FAILURE_MODES {
@@ -224,6 +238,9 @@ fn clone_process_classifies_failed_exits_from_stderr() {
 
 #[test]
 fn clone_process_redacts_credentials_from_the_failure_detail() {
+    if !isolated_case("clone_process_redacts_credentials_from_the_failure_detail") {
+        return;
+    }
     let fixture = Fixture::new("authentication");
     let completion = fixture.process().run(|_update| {}).unwrap();
     match completion {
@@ -239,6 +256,11 @@ fn clone_process_redacts_credentials_from_the_failure_detail() {
 
 #[test]
 fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination() {
+    if !isolated_case(
+        "clone_process_cancel_terminates_the_child_and_removes_the_partial_destination",
+    ) {
+        return;
+    }
     let fixture = Fixture::new("stall");
     let destination = fixture.destination_path();
     let process = fixture.process();
@@ -264,6 +286,9 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
 // see NGG-285 (F6)
 #[test]
 fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
+    if !isolated_case("clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone") {
+        return;
+    }
     let fixture = Fixture::new("linger");
     let destination = fixture.destination_path();
     let marker = fixture.root_path().join(CHILD_EXITED_MARKER);
@@ -297,6 +322,11 @@ fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
 // see NGG-291
 #[test]
 fn clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_open() {
+    if !isolated_case(
+        "clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_open",
+    ) {
+        return;
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         let fixture = Fixture::new("orphaned");
@@ -317,6 +347,9 @@ fn clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_
 
 #[test]
 fn clone_process_refuses_an_existing_destination_before_staging() {
+    if !isolated_case("clone_process_refuses_an_existing_destination_before_staging") {
+        return;
+    }
     let fixture = Fixture::new("success");
     let destination = fixture.destination_path();
     std::fs::create_dir(&destination).unwrap();
@@ -337,6 +370,9 @@ fn clone_process_refuses_an_existing_destination_before_staging() {
 
 #[test]
 fn clone_process_cancel_preserves_a_foreign_destination() {
+    if !isolated_case("clone_process_cancel_preserves_a_foreign_destination") {
+        return;
+    }
     let fixture = Fixture::new("stall");
     let destination = fixture.destination_path();
     let foreign = destination.join("foreign.txt");
@@ -356,6 +392,9 @@ fn clone_process_cancel_preserves_a_foreign_destination() {
 
 #[test]
 fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
+    if !isolated_case("clone_process_cleanup_does_not_follow_a_staging_symlink") {
+        return;
+    }
     let fixture = Fixture::new("stall");
     let outside = tempfile::tempdir().unwrap();
     let marker = outside.path().join(OUTSIDE_MARKER);
@@ -467,4 +506,26 @@ fn clone_process_shallow_depth_fetches_one_commit_from_a_file_url_with_real_git(
     let mut walk = cloned.revwalk().unwrap();
     walk.push_head().unwrap();
     assert_eq!(walk.count(), 1);
+}
+
+const ISOLATED_CASE_ENV: &str = "GITVANE_CLONE_PROCESS_TEST";
+
+fn isolated_case(name: &str) -> bool {
+    if std::env::var(ISOLATED_CASE_ENV).as_deref() == Ok(name) {
+        return true;
+    }
+    let full_name = format!("clone_process::{name}");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &full_name, "--test-threads=1"])
+        .env(ISOLATED_CASE_ENV, name)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("test {full_name} ... ok")));
+    false
 }

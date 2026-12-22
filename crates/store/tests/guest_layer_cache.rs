@@ -85,6 +85,7 @@ fn remove_updates_the_index_and_prune_frees_only_unreferenced_objects() {
     let retained = cache.installed().expect("retained");
     assert!(!retained.is_empty());
     assert_eq!(retained.len(), 1);
+    worker.join().expect("removal worker");
     assert_eq!(cache.prune().expect("prune"), 1);
     assert!(cache.object_exists(&second_digest).expect("second object"));
     assert_eq!(cache.remove_all().expect("remove all"), 1);
@@ -136,17 +137,14 @@ fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
     fs::write(&source, LAYER_BYTES).expect("source");
     let (attempted_tx, attempted_rx) = mpsc::channel();
     let (removed_tx, removed_rx) = mpsc::channel();
-    let worker_cache = GuestLayerCache::with_operation_lock_probe(
-        root.path(),
-        std::sync::Arc::new(move || attempted_tx.send(()).expect("lock attempt")),
-    )
-    .expect("worker cache");
+    let worker_cache = GuestLayerCache::new(root.path()).expect("worker cache");
     let operation = cache.fetch_operation().expect("fetch operation");
-    let _worker = std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
+        attempted_tx.send(()).expect("worker started");
         removed_tx.send(worker_cache.remove("codex")).expect("removed");
     });
     attempted_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("operation lock attempt");
-    let removed_while_fetching = removed_rx.try_recv();
+    let removed_while_fetching = removed_rx.recv_timeout(Duration::from_millis(100));
     let object = cache
         .install(
             InstalledGuestLayer {
@@ -159,7 +157,7 @@ fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
         )
         .expect("fetch install");
     drop(operation);
-    assert!(matches!(removed_while_fetching, Err(mpsc::TryRecvError::Empty)));
+    assert!(matches!(removed_while_fetching, Err(mpsc::RecvTimeoutError::Timeout)));
     assert_eq!(
         removed_rx
             .recv_timeout(CONCURRENT_OPERATION_TIMEOUT)

@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::Arc;
 
 use shared_errors::{Error, MultiplanRejection};
@@ -390,7 +394,7 @@ async fn build_fixture() -> BuildFixture {
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(repository).await.expect("repository record");
+    store.seed_repository(repository).await.expect("repository record");
     let mut snapshot = fixture();
     snapshot.prs.remove(0);
     snapshot.multiplan.repository_ids = vec![REPOSITORY_ID.to_owned()];

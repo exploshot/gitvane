@@ -1,6 +1,10 @@
+#[path = "support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolBinding};
+
 use shared_types::agent_history::{AgentRetentionSweep, PoolHistoryRetentionSettings};
 use shared_types::agent_runtime::AgentRunId;
-use store::{BusFixture, SqlStore, StoredAgentRun, StoredModelPoolBinding, open_app_sql_store};
+use store::{SqlStore, open_app_sql_store};
 
 use crate::sql_support::scratch;
 
@@ -81,7 +85,7 @@ fn binding(seed: u8, generation: i64, released_at_ms: Option<i64>) -> StoredMode
     }
 }
 
-fn generations_of(fixture: &BusFixture, seed: u8) -> Vec<i64> {
+fn generations_of(fixture: &BusSeed, seed: u8) -> Vec<i64> {
     let run = run_id(seed);
     let mut generations: Vec<i64> = fixture
         .model_pool_bindings()
@@ -94,9 +98,9 @@ fn generations_of(fixture: &BusFixture, seed: u8) -> Vec<i64> {
     generations
 }
 
-fn open_with(directory: &std::path::Path) -> (SqlStore, BusFixture, tokio::runtime::Runtime) {
+fn open_with(directory: &std::path::Path) -> (SqlStore, BusSeed, tokio::runtime::Runtime) {
     let store = open_app_sql_store(directory).expect("store");
-    let fixture = BusFixture::open(directory).expect("durable fixture");
+    let fixture = BusSeed::open(directory).expect("durable fixture");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     (store, fixture, runtime)
 }
@@ -112,7 +116,7 @@ fn sweep(
         .expect("configured sweep")
 }
 
-fn seed_active_binding_history(fixture: &BusFixture) {
+fn seed_active_binding_history(fixture: &BusSeed) {
     fixture.put_run(&active_run(ACTIVE_RUN_SEED)).expect("active run");
     let bindings = [
         binding(ACTIVE_RUN_SEED, FIRST_GENERATION, Some(BINDING_TIMES[0])),
@@ -123,7 +127,7 @@ fn seed_active_binding_history(fixture: &BusFixture) {
     assert_eq!(generations_of(fixture, ACTIVE_RUN_SEED).len(), bindings.len());
 }
 
-fn assert_recent_and_live_bindings(fixture: &BusFixture) {
+fn assert_recent_and_live_bindings(fixture: &BusSeed) {
     assert_eq!(
         generations_of(fixture, ACTIVE_RUN_SEED),
         [FIRST_GENERATION + 1, FIRST_GENERATION + 2]

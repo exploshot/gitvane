@@ -208,8 +208,6 @@ pub struct SqlStore {
     multiplan_changes: Arc<tokio::sync::Notify>,
     run_state_observers: Mutex<Vec<RunStateObserver>>,
     issue_cache: OnceLock<Arc<StoreHandle>>,
-    #[cfg(feature = "test-support")]
-    recent_repository_writes_refused: AtomicBool,
 }
 
 pub struct ReviewSubmissionGuard {
@@ -283,28 +281,6 @@ fn release_flow_execution_file_lock(lock: &Option<std::os::fd::OwnedFd>) {
     }
 }
 
-#[cfg(all(unix, feature = "test-support"))]
-fn duplicate_flow_execution_file_lock(
-    lock: &Option<std::os::fd::OwnedFd>,
-    operation: &'static str,
-) -> Result<std::os::fd::OwnedFd> {
-    let lock = lock.as_ref().ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
-    rustix::io::dup(lock).map_err(sql_err(operation, STORE_SUBJECT))
-}
-
-#[cfg(all(unix, feature = "test-support"))]
-impl FlowExecutionDriverLock {
-    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
-        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DRIVER_LOCK_OPERATION)
-    }
-}
-
-#[cfg(all(unix, feature = "test-support"))]
-impl FlowExecutionDecisionLock {
-    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
-        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DECISION_LOCK_OPERATION)
-    }
-}
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
 const FLOW_EXECUTION_DRIVER_LOCK_SUFFIX: &str = ".lock";
@@ -841,8 +817,6 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         multiplan_changes: Arc::default(),
         run_state_observers: Mutex::new(Vec::new()),
         issue_cache: OnceLock::new(),
-        #[cfg(feature = "test-support")]
-        recent_repository_writes_refused: AtomicBool::new(false),
         settings_migration: SettingsMigrationReport::default(),
     };
     store.settings_migration = settings_file::migrate_records(&store);
@@ -1379,16 +1353,6 @@ impl SqlStore {
         self.profile_changes.status()
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn refuse_recent_repository_writes_for_test(&self, refused: bool) {
-        self.recent_repository_writes_refused.store(refused, Ordering::SeqCst);
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn recent_repository_writes_are_refused(&self) -> bool {
-        self.recent_repository_writes_refused.load(Ordering::SeqCst)
-    }
-
     pub fn observe_run_states(
         &self,
         observer: impl Fn(AgentRunId, RunState) -> Result<()> + Send + Sync + 'static,
@@ -1427,21 +1391,12 @@ impl SqlStore {
     }
 
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
-        self.bus_with_clock(Arc::new(SystemBusClock))
-    }
-
-    fn bus_with_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
         if !self.bus_enabled {
             return Err(Error::AgentBus {
                 reason: shared_errors::AgentBusRejection::StorageUnavailable,
             });
         }
-        Ok(GuiBusStore { store: Arc::clone(self), clock })
-    }
-
-    #[cfg(any(feature = "test-fixtures", feature = "test-support"))]
-    pub fn bus_with_test_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
-        self.bus_with_clock(clock)
+        Ok(GuiBusStore { store: Arc::clone(self), clock: Arc::new(SystemBusClock) })
     }
 
     pub async fn insert_dropped_entity_changes(
@@ -1945,13 +1900,6 @@ impl SqlStore {
         .await
     }
 
-    #[cfg(feature = "test-fixtures")]
-    pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&record)?, move || store::upsert_repository(&durable, &record))
-            .await
-    }
-
     pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
         let durable = self.durable_handle();
         self.read(move || store::list_repositories(&durable.snapshot()?)).await
@@ -2026,15 +1974,6 @@ impl SqlStore {
                 &origin,
                 &remote_account_id,
             )
-        })
-        .await
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&record)?, move || {
-            store::upsert_provider_repository(&durable, &record)
         })
         .await
     }

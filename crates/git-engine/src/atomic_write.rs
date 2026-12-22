@@ -11,7 +11,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 const NEW_FILE_MODE: u32 = 0o666;
 
 pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result<()> {
-    publish_inner(path, bytes, create_new, None, || {}).map(|_| ())
+    publish_inner_with_prefix(path, bytes, create_new, None, None).map(|_| ())
 }
 
 pub(crate) fn publish_prefixed(
@@ -19,23 +19,12 @@ pub(crate) fn publish_prefixed(
     bytes: &[u8],
     create_new: bool,
     prefix: &str,
-    checkpoint: impl FnOnce(&Path),
 ) -> io::Result<()> {
-    publish_inner_with_prefix(path, bytes, create_new, None, Some(prefix), checkpoint).map(|_| ())
+    publish_inner_with_prefix(path, bytes, create_new, None, Some(prefix)).map(|_| ())
 }
 
 pub(crate) fn publish_if_matches(path: &Path, bytes: &[u8], expected: &[u8]) -> io::Result<bool> {
-    publish_inner(path, bytes, false, Some(expected), || {})
-}
-
-pub(crate) fn publish_inner(
-    path: &Path,
-    bytes: &[u8],
-    create_new: bool,
-    expected: Option<&[u8]>,
-    checkpoint: impl FnOnce(),
-) -> io::Result<bool> {
-    publish_inner_with_prefix(path, bytes, create_new, expected, None, |_| checkpoint())
+    publish_inner_with_prefix(path, bytes, false, Some(expected), None)
 }
 
 fn publish_inner_with_prefix(
@@ -44,7 +33,6 @@ fn publish_inner_with_prefix(
     create_new: bool,
     expected: Option<&[u8]>,
     prefix: Option<&str>,
-    checkpoint: impl FnOnce(&Path),
 ) -> io::Result<bool> {
     let parent = path.parent().ok_or_else(|| io::Error::other("destination has no parent"))?;
     let original = match fs::symlink_metadata(path) {
@@ -82,7 +70,6 @@ fn publish_inner_with_prefix(
         copy_metadata(&original, temporary.as_file())?;
     }
     temporary.as_file().sync_all()?;
-    checkpoint(temporary.path());
     let current = fs::symlink_metadata(path);
     match current {
         Ok(metadata) if metadata.file_type().is_symlink() => {

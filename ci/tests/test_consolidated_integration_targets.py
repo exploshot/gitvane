@@ -13,7 +13,7 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
     'crates/git-engine': ('git-engine', 142),
     'crates/store': ('store', 105),
-    'crates/providers': ('providers', 60),
+    'crates/providers': ('providers', 59),
     'crates/shared-types': ('shared-types', 58),
     'crates/workspace-runtime': ('workspace-runtime', 122),
     'crates/cli': ('cli', 99),

@@ -1850,14 +1850,6 @@ fn lock_session(repository: &Repository) -> Result<SessionOperationLock, Error> 
     Ok(SessionOperationLock { file, released: false })
 }
 
-#[cfg(test)]
-#[path = "../tests/unit/rebase_session_lock.rs"]
-mod session_lock_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/rebase_publication.rs"]
-mod publication_tests;
-
 impl SequencerRepository {
     fn new(
         source_repository: &Repository,

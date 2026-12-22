@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use shared_errors::{Error, FlowRejection, MultiplanRejection, Result};
 use shared_types::flow::{
     FlowExecution, FlowExecutionState, FlowNode, FlowPackage, MultiplanFlowApproval,
@@ -35,7 +39,7 @@ impl Fixture {
         let git = git2::Repository::init(&path).expect("repository");
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         store
-            .upsert_repository(store::RepositoryRecord {
+            .seed_repository(store::RepositoryRecord {
                 id: store::RecordId::parse(REPOSITORY).expect("repository ID"),
                 canonical_git_dir: store::LocalDirectoryPath::parse(
                     git.path().canonicalize().expect("Git directory").to_str().expect("path"),

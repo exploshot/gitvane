@@ -655,21 +655,12 @@ fn force_checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,
 ) -> Result<(), Error> {
-    force_checkout_head_with_step(repository, guard, || {})
-}
-
-fn force_checkout_head_with_step(
-    repository: &Repository,
-    guard: &LinkedWorktreeWriteGuard,
-    before_checkout: impl FnOnce(),
-) -> Result<(), Error> {
     guard.verify()?;
     guard.attach_index(repository)?;
     #[cfg(target_os = "macos")]
-    super::checkout::checkout_head(repository, guard, before_checkout)?;
+    super::checkout::checkout_head(repository, guard)?;
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = before_checkout;
         let mut builder = CheckoutBuilder::new();
         let checkout_path = guard.checkout_path()?;
         builder.force().target_dir(&checkout_path);
@@ -690,10 +681,6 @@ fn force_checkout_head_with_step(
     index.write().map_err(|err| git_err(OPERATION, err))?;
     guard.verify()
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/stack_restack_checkout.rs"]
-mod tests;
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
     let commit = match repository.find_commit(oid) {

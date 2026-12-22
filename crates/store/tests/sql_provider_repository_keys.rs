@@ -1,11 +1,14 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use shared_types::{PrQuery, PrQueryState};
-use store::{ProviderRepositoryRecord, RecordId, SqlStore};
+use store::{RecordId, SqlStore};
 
 use crate::sql_support::{
-    open_store, provider_account, provider_repository, scratch, seed_chain, seeded_id, seeded_oid,
+    open_store, provider_account, provider_repository, scratch, seed_chain, seeded_oid,
 };
 
-const OTHER_REPOSITORY_SEED: &str = "e7";
 const OTHER_REMOTE_REPOSITORY_ID: &str = "99002";
 const DELETED_REMOTE_REPOSITORY_ID: &str = "42";
 const REASSIGNED_REMOTE_REPOSITORY_ID: &str = "43";
@@ -48,27 +51,35 @@ async fn upsert_refuses_a_full_path_owned_by_another_record() {
     let store = open_store(directory.path());
     let account_id = seeded_account(&store).await;
 
-    let first = provider_repository();
-    store
-        .upsert_provider_repository(first.clone())
+    let first = store
+        .cache_provider_repository(
+            account_id.clone(),
+            provider_repository().remote_repository_id,
+            provider_repository().full_path,
+        )
         .await
         .expect("first provider repository written");
     let population = stored_full_paths(&store, &account_id).await;
     assert_eq!(population.len(), SINGLE_ROW, "the refusal needs an owning row to collide with");
 
-    let colliding = ProviderRepositoryRecord {
-        id: seeded_id(OTHER_REPOSITORY_SEED),
-        provider_account_id: account_id.clone(),
-        remote_repository_id: OTHER_REMOTE_REPOSITORY_ID.to_string(),
-        display_name: OTHER_FULL_PATH.to_string(),
-        full_path: first.full_path.clone(),
-    };
-    let refused = store.upsert_provider_repository(colliding.clone()).await;
+    let refused = store
+        .cache_provider_repository(
+            account_id.clone(),
+            OTHER_REMOTE_REPOSITORY_ID.to_owned(),
+            first.full_path.clone(),
+        )
+        .await;
     assert!(refused.is_err(), "a duplicate full path must be refused: {refused:?}");
     assert_eq!(stored_full_paths(&store, &account_id).await, population);
 
-    let distinct = ProviderRepositoryRecord { full_path: OTHER_FULL_PATH.to_string(), ..colliding };
-    store.upsert_provider_repository(distinct).await.expect("a distinct full path is accepted");
+    store
+        .cache_provider_repository(
+            account_id.clone(),
+            OTHER_REMOTE_REPOSITORY_ID.to_owned(),
+            OTHER_FULL_PATH.to_owned(),
+        )
+        .await
+        .expect("a distinct full path is accepted");
     assert_eq!(stored_full_paths(&store, &account_id).await.len(), STORED_ROWS);
 }
 
@@ -79,7 +90,7 @@ async fn superseding_a_repository_path_rolls_back_when_the_replacement_is_invali
     let account_id = seeded_account(&store).await;
     let cached = provider_repository();
     store
-        .upsert_provider_repository(cached.clone())
+        .seed_provider_repository(cached.clone())
         .await
         .expect("cached provider repository written");
     let existing = store
@@ -111,7 +122,7 @@ async fn superseded_project_keeps_history_but_leaves_pr_sync_and_active_lookups(
     let mut cached = provider_repository();
     cached.remote_repository_id = DELETED_REMOTE_REPOSITORY_ID.to_owned();
     store
-        .upsert_provider_repository(cached.clone())
+        .seed_provider_repository(cached.clone())
         .await
         .expect("project 42 keeps the existing pull request history");
     let before = store.list_pull_request_cache_targets(None).await.expect("existing sync targets");
@@ -172,11 +183,15 @@ async fn superseded_project_keeps_history_but_leaves_pr_sync_and_active_lookups(
         .expect("retained history row");
     assert_eq!(retained.repository.full_path, cached.full_path);
     assert!(retained.superseded);
-    let stale_update =
-        ProviderRepositoryRecord { full_path: OTHER_FULL_PATH.to_owned(), ..cached.clone() };
     assert!(matches!(
-        store.upsert_provider_repository(stale_update).await,
-        Err(shared_errors::Error::ProviderRepositoryIdentityChanged { .. })
+        store
+            .rename_provider_repository(
+                cached.provider_account_id.clone(),
+                cached.remote_repository_id.clone(),
+                OTHER_FULL_PATH.to_owned(),
+            )
+            .await,
+        Err(shared_errors::Error::RecordNotFound { .. })
     ));
     let retained_after = store
         .find_provider_repository_history(cached.id.clone())
@@ -203,23 +218,18 @@ async fn concurrent_upserts_cannot_claim_one_case_insensitive_path() {
     let directory = scratch();
     let store = open_store(directory.path());
     let account_id = seeded_account(&store).await;
-    let mut first = provider_repository();
-    first.id = RecordId::generate().expect("first repository id");
-    first.provider_account_id = account_id.clone();
-    first.remote_repository_id = CONCURRENT_REMOTE_ID_FIRST.to_string();
-    first.full_path = CONCURRENT_PATH_FIRST.to_string();
-    first.display_name = CONCURRENT_PATH_FIRST.to_string();
-    let mut second = provider_repository();
-    second.id = RecordId::generate().expect("second repository id");
-    second.provider_account_id = account_id.clone();
-    second.remote_repository_id = CONCURRENT_REMOTE_ID_SECOND.to_string();
-    second.full_path = CONCURRENT_PATH_SECOND.to_string();
-    second.display_name = CONCURRENT_PATH_SECOND.to_string();
-
     let outcomes = {
         let (first_outcome, second_outcome) = tokio::join!(
-            store.upsert_provider_repository(first),
-            store.upsert_provider_repository(second)
+            store.cache_provider_repository(
+                account_id.clone(),
+                CONCURRENT_REMOTE_ID_FIRST.to_owned(),
+                CONCURRENT_PATH_FIRST.to_owned(),
+            ),
+            store.cache_provider_repository(
+                account_id.clone(),
+                CONCURRENT_REMOTE_ID_SECOND.to_owned(),
+                CONCURRENT_PATH_SECOND.to_owned(),
+            ),
         );
         [first_outcome, second_outcome]
     };
@@ -246,7 +256,7 @@ async fn rename_rewrites_the_path_of_the_row_named_by_remote_id() {
     let store = open_store(directory.path());
     let account_id = seeded_account(&store).await;
     let recorded = provider_repository();
-    store.upsert_provider_repository(recorded.clone()).await.expect("repository written");
+    store.seed_provider_repository(recorded.clone()).await.expect("repository written");
     let population = stored_full_paths(&store, &account_id).await;
     assert_eq!(population.len(), SINGLE_ROW);
 

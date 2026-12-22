@@ -1,3 +1,7 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 // see NGG-226
 use std::future::Future;
 use std::task::Poll;
@@ -34,7 +38,7 @@ fn scope() -> PullRequestSyncScope {
 async fn seed_provider_repository(store: &SqlStore) {
     store.upsert_provider_account(provider_account()).await.expect("account written");
     store
-        .upsert_provider_repository(provider_repository())
+        .seed_provider_repository(provider_repository())
         .await
         .expect("provider repository written");
 }

@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "gitvane-structural-helper"
 path = "src/bin/gitvane-structural-helper.rs"
 
+[[bin]]
+name = "e2e_fixtures"
+path = "tests/fixtures/e2e_fixtures.rs"
+
 [dependencies]
 getrandom = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
@@ -57,3 +61,7 @@ syn = { workspace = true }
 [[test]]
 name = "git_engine_integration"
 path = "tests/git-engine/main.rs"
+
+[[test]]
+name = "git_engine_private_integration"
+path = "tests/private/main.rs"

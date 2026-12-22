@@ -405,8 +405,9 @@ fn cancelled_driver_wait_does_not_hold_blocking_worker() {
 
 #[cfg(unix)]
 #[test]
-fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
+fn released_flow_locks_are_free_while_a_child_holds_inherited_descriptors() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const INHERITED_LOCK_CHILD_SECONDS: libc::c_uint = 30;
 
     let directory = scratch();
     let store = store::open_peer_sql_store(directory.path()).expect("open flow store");
@@ -418,8 +419,24 @@ fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
         .try_lock_flow_execution_decision(EXECUTION_ID)
         .expect("decision lock attempt")
         .expect("decision lock");
-    let duplicated_driver = driver.duplicate_descriptor_for_test().expect("duplicate driver");
-    let duplicated_decision = decision.duplicate_descriptor_for_test().expect("duplicate decision");
+    struct InheritedDescriptors(libc::pid_t);
+    impl Drop for InheritedDescriptors {
+        fn drop(&mut self) {
+            unsafe {
+                libc::kill(self.0, libc::SIGKILL);
+                libc::waitpid(self.0, std::ptr::null_mut(), 0);
+            }
+        }
+    }
+    let child = unsafe { libc::fork() };
+    assert!(child >= 0, "fork inherited flow descriptors");
+    if child == 0 {
+        unsafe {
+            libc::sleep(INHERITED_LOCK_CHILD_SECONDS);
+            libc::_exit(0);
+        }
+    }
+    let child = InheritedDescriptors(child);
     assert!(store.try_lock_flow_execution_driver(EXECUTION_ID).expect("held driver").is_none());
     assert!(store.try_lock_flow_execution_decision(EXECUTION_ID).expect("held decision").is_none());
 
@@ -434,8 +451,7 @@ fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
         .try_lock_flow_execution_decision(EXECUTION_ID)
         .expect("released decision attempt")
         .expect("released decision lock");
-    rustix::fs::fstat(&duplicated_driver).expect("driver descriptor remains open");
-    rustix::fs::fstat(&duplicated_decision).expect("decision descriptor remains open");
+    assert_eq!(unsafe { libc::kill(child.0, 0) }, 0, "child still holds inherited descriptors");
     drop(next_driver);
     drop(next_decision);
 }

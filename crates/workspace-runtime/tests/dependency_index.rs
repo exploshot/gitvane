@@ -162,11 +162,13 @@ fn reopened_inventory_cache_reuses_the_tree_without_reading_blobs() {
 }
 
 #[test]
-fn unborn_revision_is_an_unavailable_dependency_inventory() {
-    let root = tempfile::tempdir().unwrap();
-    git2::Repository::init(root.path()).unwrap();
-    let path = root.path().to_string_lossy().into_owned();
-    let revision = DependencyRevision::try_new("HEAD".into()).unwrap();
+fn malformed_revision_is_an_unavailable_dependency_inventory() {
+    let (_root, path) = repository(SOURCE);
+    let revision = DependencyRevision::try_new("HEAD^{bogus}".into()).unwrap();
+    assert!(matches!(
+        git_engine::resolve_revision(&path, revision.as_str()),
+        Err(shared_errors::Error::RevisionSpecInvalid { .. })
+    ));
     let outcome =
         read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &DependencyIndex::default())
             .unwrap();

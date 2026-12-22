@@ -2,6 +2,7 @@ use crate::commands::pr::linked_account;
 use clap::{Subcommand, ValueEnum};
 use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::{ProviderKind, ProviderRepository};
+use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_types::repository_insights::{
     ActivityGrouping, ActivityQuery, ActivityUnavailableReason, CouplingReport,
     CouplingUnavailableReason, HistorySizeOutcome, HistorySizeUnavailable,
@@ -441,6 +442,7 @@ const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
 const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
 const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
 const NO_OWNER_GAPS_TEXT: &str = "No uncovered hotspot files.\n";
+const OWNER_SYNTAX_UNKNOWN: &str = "ownership syntax unknown";
 const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
 const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
 
@@ -797,8 +799,11 @@ pub fn present_owners(gaps: OwnershipGaps) -> Result<Output, Failure> {
                 text
             }
         }
-        OwnershipGaps::Unavailable { reason } => format!("{UNAVAILABLE_PREFIX}{reason}\n"),
-        OwnershipGaps::RepositoryUnavailable { reason } => {
+        OwnershipGaps::Unavailable { reason: SyntaxUnknown } => {
+            format!("{UNAVAILABLE_PREFIX}{OWNER_SYNTAX_UNKNOWN}\n")
+        }
+        OwnershipGaps::Unavailable { reason: Limited(reason) }
+        | OwnershipGaps::RepositoryUnavailable { reason } => {
             format!("{UNAVAILABLE_PREFIX}{reason}\n")
         }
         OwnershipGaps::IndexBuilding => INDEX_BUILDING_TEXT.to_owned(),

@@ -721,3 +721,12 @@ fn remote_show_network_failure_keeps_git_exit_status() {
     assert_eq!(observed.status.code(), expected.status.code());
     assert!(!observed.stderr.is_empty());
 }
+
+#[test]
+fn remote_show_keeps_the_typed_error_for_an_unusable_url() {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "http://user@example.test/repo.git").unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["remote", "show", "origin"]);
+    assert_ne!(exit, 128);
+    assert_failure(&reply, "validation", "invalid_input");
+}

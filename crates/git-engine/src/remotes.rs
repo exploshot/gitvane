@@ -319,11 +319,11 @@ pub fn show_remote(
         checkpoint: Some(&phase_checkpoint),
         ..SshContext::new(&repo, environment)
     };
-    let session =
-        match RemoteSession::open(fetch_url(&remote)?, source, RemoteIntent::Fetch, context) {
-            Ok(session) => session,
-            Err(error) => return Ok(unavailable(format!("{error}\n"))),
-        };
+    let url = fetch_url(&remote)?;
+    if let Err(error) = filesystem_remote_path(url) {
+        return Ok(unavailable(format!("{error}\n")));
+    }
+    let session = RemoteSession::open(url, source, RemoteIntent::Fetch, context)?;
     let mut connection = match session.connect(&mut remote, RemoteIntent::Fetch, check) {
         Ok(connection) => connection,
         Err(error) => {

@@ -9,7 +9,6 @@ use providers::model_tooling::{
     probe_local_model,
 };
 use reqwest::StatusCode;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error};
 
@@ -49,17 +48,6 @@ impl ModelProbeTransport for FakeTransport {
             })
         })
     }
-}
-
-fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    for (name, value) in pairs {
-        headers.insert(
-            HeaderName::from_bytes(name.as_bytes()).expect("header name"),
-            HeaderValue::from_str(value).expect("header value"),
-        );
-    }
-    headers
 }
 
 fn loopback_listener() -> (TcpListener, LocalModelEndpoint) {

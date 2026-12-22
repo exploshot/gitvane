@@ -74,10 +74,10 @@ use shared_types::agent_tooling::{
     CliSessionId, GitVaneTool, McpServerActivation, ModelField, RunToolGrant,
 };
 use shared_types::microvm::{
-    EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
-    ScratchUsage, SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
+    EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, ScratchUsage,
+    SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
 };
-use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate, WorkerStream};
+use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
     McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
@@ -393,7 +393,6 @@ fn contained_model() -> ModelField {
 }
 const CONTAINED_OWNER: &str = "contained-owner";
 const CONTAINED_TASK: &str = "contained-task";
-const TEST_DROPPED: u64 = 7;
 const LARGE_EGRESS_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES * 2 + 17;
 const LARGE_EGRESS_URL: &str = "https://allowed.example.test/large";
 const TEST_EGRESS_MAILBOX_CREDITS: u32 = 64;

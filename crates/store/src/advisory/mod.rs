@@ -132,53 +132,55 @@ impl AdvisoryStore {
             return Err(invalid(records::EMPTY_CORPUS));
         }
         let aliases = queries::aliases_by_identifier(&grouped);
-        let mut writes = WriteSet::new();
-        writes.delete_prefix(&ADVISORY_PACKAGES, &queries::ecosystem_prefix(ecosystem))?;
-        writes.delete_prefix(&ADVISORY_REJECTED, &queries::ecosystem_prefix(ecosystem))?;
-        for ((identifier, name), package) in &mut grouped {
-            if let Some(union) = aliases.get(identifier) {
-                package.finding.identifier.aliases = union.iter().cloned().collect();
+        self.engine.commit_optimistic(|snapshot| {
+            let retained_bytes = queries::occupied_bytes_excluding(snapshot, ecosystem)?;
+            let mut writes = WriteSet::new();
+            writes.delete_prefix(&ADVISORY_PACKAGES, &queries::ecosystem_prefix(ecosystem))?;
+            writes.delete_prefix(&ADVISORY_REJECTED, &queries::ecosystem_prefix(ecosystem))?;
+            for ((identifier, name), package) in &mut grouped {
+                if let Some(union) = aliases.get(identifier) {
+                    package.finding.identifier.aliases = union.iter().cloned().collect();
+                }
+                writes.put(
+                    &ADVISORY_PACKAGES,
+                    &queries::package_key(ecosystem, name, identifier),
+                    &StoredAdvisoryPackage {
+                        name: package.name.clone(),
+                        finding_json: serde_json::to_string(&package.finding)
+                            .map_err(database_error)?,
+                    },
+                )?;
             }
+            let mut occupied = grouped_bytes;
+            let mut inserted_markers = BTreeSet::new();
+            for marker in markers {
+                let name = records::normalized_package_name(marker.ecosystem, &marker.name);
+                if !inserted_markers.insert((name.clone(), marker.identifier.as_str())) {
+                    continue;
+                }
+                occupied = occupied
+                    .saturating_add(marker.name.len() as u64)
+                    .saturating_add(marker.identifier.len() as u64)
+                    .saturating_add(MARKER_OVERHEAD_BYTES);
+                writes.put(
+                    &ADVISORY_REJECTED,
+                    &queries::rejected_key(ecosystem, &name, &marker.identifier),
+                    &(marker.identifier.clone(), marker.reason_code.name().to_string()),
+                )?;
+            }
+            check_budget(occupied.saturating_add(retained_bytes), budget)?;
             writes.put(
-                &ADVISORY_PACKAGES,
-                &queries::package_key(ecosystem, name, identifier),
-                &StoredAdvisoryPackage {
-                    name: package.name.clone(),
-                    finding_json: serde_json::to_string(&package.finding)
-                        .map_err(database_error)?,
+                &ADVISORY_PROVENANCE,
+                &queries::ecosystem_prefix(ecosystem),
+                &AdvisoryProvenanceRecord {
+                    revision: revision.to_string(),
+                    fetched_at: fetched_at_millis,
+                    advisory_count: u64::try_from(aliases.len()).map_err(database_error)?,
+                    occupied_bytes: occupied,
                 },
             )?;
-        }
-        let mut occupied = grouped_bytes;
-        let mut inserted_markers = BTreeSet::new();
-        for marker in markers {
-            let name = records::normalized_package_name(marker.ecosystem, &marker.name);
-            if !inserted_markers.insert((name.clone(), marker.identifier.as_str())) {
-                continue;
-            }
-            occupied = occupied
-                .saturating_add(marker.name.len() as u64)
-                .saturating_add(marker.identifier.len() as u64)
-                .saturating_add(MARKER_OVERHEAD_BYTES);
-            writes.put(
-                &ADVISORY_REJECTED,
-                &queries::rejected_key(ecosystem, &name, &marker.identifier),
-                &(marker.identifier.clone(), marker.reason_code.name().to_string()),
-            )?;
-        }
-        check_budget(occupied.saturating_add(retained_bytes), budget)?;
-        writes.put(
-            &ADVISORY_PROVENANCE,
-            &queries::ecosystem_prefix(ecosystem),
-            &AdvisoryProvenanceRecord {
-                revision: revision.to_string(),
-                fetched_at: fetched_at_millis,
-                advisory_count: u64::try_from(aliases.len()).map_err(database_error)?,
-                occupied_bytes: occupied,
-            },
-        )?;
-        self.engine.submit(writes)?.wait()?;
-        Ok(())
+            Ok((writes, ()))
+        })
     }
 
     pub fn rejected_identifiers(

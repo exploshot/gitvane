@@ -10,7 +10,6 @@ use shared_types::{
 };
 
 use crate::SqlStore;
-use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::durable_blob::{self, DurableBlob, plain_key};
 use crate::engine::{RecordKey, Snapshot, WORKTREE_VIEW_STATE, WriteSet};
 use crate::error::store_err;
@@ -94,7 +93,7 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
             let rows = read_view_state_rows(snapshot)?;
             let stamp = next_persisted_nanos(rows.iter().map(|row| row.payload.as_slice()))?;
             let encoded = encode_view_state(stamp, &key, &canonical)?;
-            Ok((persist(snapshot, &key, encoded, rows)?, ()))
+            Ok((persist(&key, encoded, rows)?, ()))
         })
     })
 }
@@ -125,7 +124,7 @@ pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) ->
             }
             let merged = merge_view_patch(state, &changes)?;
             let encoded = encode_view_state(stamp, &key, &merged)?;
-            Ok((persist(snapshot, &key, encoded, rows)?, ()))
+            Ok((persist(&key, encoded, rows)?, ()))
         })
     })
 }
@@ -340,22 +339,9 @@ fn read_view_state_rows(snapshot: &Snapshot) -> Result<Vec<DurableBlob>, Error> 
     durable_blob::list_truncated(snapshot, &WORKTREE_VIEW_STATE, &RecordKey::new())
 }
 
-fn persist(
-    snapshot: &Snapshot,
-    key: &str,
-    encoded: Vec<u8>,
-    rows: Vec<DurableBlob>,
-) -> Result<WriteSet, Error> {
+fn persist(key: &str, encoded: Vec<u8>, rows: Vec<DurableBlob>) -> Result<WriteSet, Error> {
     let mut writes = WriteSet::new();
-    durable_blob::put_versioned(
-        &mut writes,
-        &WORKTREE_VIEW_STATE,
-        &plain_key(key),
-        key,
-        &encoded,
-        DURABLE_RECORD_BUDGET_BYTES,
-        snapshot.version(&WORKTREE_VIEW_STATE, &plain_key(key))?,
-    )?;
+    durable_blob::put_plain(&mut writes, &WORKTREE_VIEW_STATE, key, &encoded)?;
     let mut population: Vec<DurableBlob> = rows.into_iter().filter(|row| row.key != key).collect();
     population.push(DurableBlob { key: key.to_owned(), payload: encoded });
     evict_beyond_row_limit(&mut writes, population)?;

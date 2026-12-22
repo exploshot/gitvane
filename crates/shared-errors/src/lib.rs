@@ -761,7 +761,9 @@ pub enum Error {
     #[error("store operation '{operation}' on table '{table}' is busy")]
     StoreBusy { operation: &'static str, table: String },
 
-    #[error("store write to keyspace '{keyspace}' expected version {expected}, found {found}")]
+    #[error(
+        "the same data was changed elsewhere at the same time, so nothing was saved; try again"
+    )]
     StoreWriteConflict { keyspace: &'static str, expected: u64, found: u64 },
 
     #[error("pull request snapshot head changed: expected {expected}, found {found}")]

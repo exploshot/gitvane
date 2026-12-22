@@ -119,10 +119,6 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "preview.config.authorize",
     "preview.config.approve",
     "preview.compare",
-    "account.model.connect",
-    "account.model.api-key",
-    "account.model.local",
-    "account.model.login",
     "account.provider.connect",
     "account.provider.disconnect",
     "account.provider.oauth.availability",
@@ -131,8 +127,6 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.oauth.callback",
     "account.provider.oauth.poll",
     "account.provider.oauth.cancel",
-    "account.gitvane.connect",
-    "account.gitvane.disconnect",
     "settings.set",
     "issue.jira.transition",
     "issue.jira.comment",
@@ -174,6 +168,16 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.browse",
     "pr.start",
     "pr.create",
+    "flow.approve",
+    "flow.reject",
+    "flow.run.approve",
+    "flow.run.reject",
+    "multiplan.approve",
+    "multiplan.answer",
+    "multiplan.reopen",
+    "multiplan.read",
+    "multiplan.suggestion",
+    "multiplan.agent-questions",
     "multiplan.open-pr",
     "pr.merge",
     "pr.enable-auto-merge",
@@ -235,7 +239,7 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 15] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 17] = [
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
     "agent.env.status",
@@ -246,6 +250,8 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 15] = [
     "agent.lease.repair",
     "agent.bus.mode",
     "agent.bus.release",
+    "agent.bus.mailbox-mode",
+    "agent.bus.release-run",
     "agent.bus.bridge",
     "agent.tool.grant-approve",
     "agent.tool.server",
@@ -256,7 +262,7 @@ const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.
 const PATH_INSPECTION_TOOLS: [&str; 2] = ["repo.path.canonicalize", "repo.path.probe"];
 const AUTHORIZED_RETENTION_TOOL: &str = "agent.model.retention.set";
 const EXECUTABLE_PARENT_TOOL: &str = "graph";
-const EXCLUDED_REPOSITORY_TOOLS: [&str; 11] = [
+const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.open",
     "repo.recent.set",
     "repo.recent.remove",
@@ -264,12 +270,13 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 11] = [
     "repo.recent.pin",
     "repo.recent.unpin",
     "repo.store",
-    "repo.grant.list",
-    "repo.grant.revoke",
+    "repo.grant",
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 9] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 11] = [
+    "account.model",
+    "account.gitvane",
     "remote-host.connect",
     "remote-host.reopen",
     "remote.worker.launch",
@@ -1916,15 +1923,6 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
-    if matches!(
-        &command,
-        Command::Account { command: AccountCommand::Model { .. } | AccountCommand::Gitvane { .. } }
-    ) {
-        return Err(Error::Validation {
-            reason: "model and GitVane account commands require a local gv session".to_owned(),
-        }
-        .into());
-    }
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
         && global.remote.is_some()

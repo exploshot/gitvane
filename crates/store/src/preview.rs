@@ -15,8 +15,8 @@ use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, Resolutio
 
 use crate::SqlStore;
 use crate::engine::{
-    PREVIEW_CAPACITY_GUARD, PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS,
-    PREVIEW_VM_OWNERSHIP, RecordKey, RecordVersion, Snapshot, WriteSet,
+    PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS, PREVIEW_VM_OWNERSHIP, RecordKey,
+    RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
 use crate::sql::repositories::pull_request::find_stored;
@@ -742,7 +742,7 @@ impl SqlStore {
                 return Err(invalid_input());
             }
             let prior = snapshot.get(&PREVIEW_SESSIONS, &key)?;
-            let (version, generation, preserved) = match prior {
+            let (generation, preserved) = match prior {
                 Some(prior) => {
                     let session = &prior.value;
                     let restartable = session.phase == PreviewPhase::Stopped
@@ -758,9 +758,9 @@ impl SqlStore {
                         return Err(invalid_input());
                     }
                     let generation = session.generation.checked_add(1).ok_or_else(invalid_input)?;
-                    (prior.version, generation, Some(prior.value))
+                    (generation, Some(prior.value))
                 }
-                None => (RecordVersion::ABSENT, INITIAL_GENERATION, None),
+                None => (INITIAL_GENERATION, None),
             };
             let stored = StoredPreviewSession {
                 generation,
@@ -771,15 +771,8 @@ impl SqlStore {
                 snapshot_path: preserved.and_then(|prior| prior.snapshot_path),
                 ..StoredPreviewSession::empty(identity.clone())
             };
-            let guard = RecordKey::new();
             let mut writes = WriteSet::new();
-            writes.put_if(&PREVIEW_SESSIONS, &key, version, &stored)?;
-            writes.put_if(
-                &PREVIEW_CAPACITY_GUARD,
-                &guard,
-                snapshot.version(&PREVIEW_CAPACITY_GUARD, &guard)?,
-                &(),
-            )?;
+            writes.put(&PREVIEW_SESSIONS, &key, &stored)?;
             Ok((writes, Some(stored.to_session())))
         })
     }

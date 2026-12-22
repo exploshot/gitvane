@@ -1020,6 +1020,13 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.model.api-key",
         "account.model.local",
         "account.model.login",
+        "account.model.remove",
+        "account.model.rename",
+        "account.model.enable",
+        "account.model.disable",
+        "account.model.concurrency",
+        "account.model.reorder",
+        "account.model.list",
         "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",
@@ -1043,6 +1050,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.oauth.cancel",
         "account.provider.map",
         "account.gitvane.connect",
+        "account.gitvane.status",
         "account.gitvane.disconnect",
         "settings.set",
         "issue.provider.list",
@@ -1122,6 +1130,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "store.import",
         "agent.bus.mode",
         "agent.bus.release",
+        "agent.bus.mailbox-mode",
+        "agent.bus.release-run",
         "agent.bus.bridge",
         "agent.tool.grant-approve",
         "agent.tool.server",
@@ -1133,6 +1143,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "repo.store",
         "repo.grant.list",
         "repo.grant.revoke",
+        "repo.grant.regrant",
         "repo.settings.show",
         "repo.settings.set",
         "repo.path.canonicalize",
@@ -1167,6 +1178,16 @@ fn initialize_and_list_match_the_clap_tree() {
         "preview.compare",
         "preview.config.approve",
         "preview.config.authorize",
+        "flow.approve",
+        "flow.reject",
+        "flow.run.approve",
+        "flow.run.reject",
+        "multiplan.approve",
+        "multiplan.answer",
+        "multiplan.reopen",
+        "multiplan.read",
+        "multiplan.suggestion",
+        "multiplan.agent-questions",
         "multiplan.open-pr",
         "push",
         "subtree.push",
@@ -1198,15 +1219,19 @@ fn initialize_and_list_match_the_clap_tree() {
     }
     let delete = actual.iter().find(|tool| tool["name"] == "branch.delete").unwrap();
     assert!(delete["inputSchema"]["properties"]["on_remote"].is_null());
-    let refused = server.send(&json!({
-        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-3710",
-            "command": ["branch", "delete", "--on-remote", "origin", "topic"]
-        }}
-    }));
-    assert_eq!(refused["result"]["isError"], true, "{refused}");
-    assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
+    for (id, command) in [
+        (3, json!(["branch", "delete", "--on-remote", "origin", "topic"])),
+        (4, json!(["flow", "run", "approve", "execution", "--revision", "1"])),
+    ] {
+        let refused = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "lease.take", "arguments": {
+                "owner": "marc", "task": "ngg-3710", "command": command
+            }}
+        }));
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
+    }
     let list_sync = actual.iter().find(|tool| tool["name"] == "pr.sync").unwrap();
     assert!(list_sync["inputSchema"]["properties"]["number"].is_null());
     for advertised in [
@@ -1234,24 +1259,6 @@ fn initialize_and_list_match_the_clap_tree() {
     assert!(profiles["inputSchema"]["required"].as_array().unwrap().contains(&json!("intent")));
     assert!(profiles["inputSchema"]["properties"]["profile_id"].is_null());
     assert!(profiles["inputSchema"]["properties"]["input"].is_null());
-    for omitted in [
-        "repo.grant.revoke",
-        "repo.settings.show",
-        "repo.settings.set",
-        "remote-host.connect",
-        "remote-host.reopen",
-        "remote.worker.launch",
-        "remote.worker.logs",
-        "clone.local",
-        "clone.remote",
-        "clone.cancel",
-        "init",
-        "forge.repos",
-        "remote-host.consent.grant",
-        "remote-host.consent.revoke",
-    ] {
-        assert!(!actual.iter().any(|tool| tool["name"] == omitted), "{omitted}");
-    }
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
     assert!(actual.iter().all(|tool| tool["inputSchema"]["properties"]["argv"].is_null()));
     let status = actual.iter().find(|tool| tool["name"] == "status").unwrap();

@@ -140,10 +140,15 @@ fn apply_batch(
         let mut table = transaction
             .open_table(ENGINE_RECORDS)
             .map_err(store_err("open_table", ENGINE_SUBJECT))?;
-        let sequence = commit_counter(&table)?.successor()?;
+        let mut latest = commit_counter(&table)?;
+        let sequence = latest.successor()?;
         let outcomes = batch
             .iter()
-            .map(|write| write.set.apply(&mut table, sequence))
+            .map(|write| {
+                let applied = write.set.apply(&mut table, latest, sequence);
+                latest = sequence;
+                applied
+            })
             .collect::<Result<Vec<_>, Error>>()?;
         write_commit_counter(&mut table, sequence)?;
         (sequence, outcomes)

@@ -158,9 +158,11 @@ fn write_record<T: Serialize>(
     record: &T,
 ) -> Result<(), Error> {
     let encoded = encode_record(keyspace, record)?;
-    let mut writes = WriteSet::new();
-    durable_blob::put_plain(&mut writes, keyspace, key, &encoded)?;
-    store.durable_handle().commit(writes)
+    store.durable_handle().commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        durable_blob::put_plain(&mut writes, keyspace, key, &encoded)?;
+        Ok((writes, ()))
+    })
 }
 
 fn encode_record<T: Serialize>(keyspace: &BlobKeyspace, record: &T) -> Result<Vec<u8>, Error> {

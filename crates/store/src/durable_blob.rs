@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
-use crate::engine::{Keyspace, RecordKey, RecordVersion, Snapshot, WriteSet};
+use crate::engine::{Keyspace, RecordKey, Snapshot, WriteSet};
 use crate::error::store_failure;
 use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 
@@ -176,25 +176,6 @@ pub(crate) fn put_plain(
     put(writes, keyspace, &plain_key(key), key, payload, DURABLE_RECORD_BUDGET_BYTES)
 }
 
-pub(crate) fn put_versioned(
-    writes: &mut WriteSet,
-    keyspace: &BlobKeyspace,
-    record_key: &RecordKey,
-    key: &str,
-    payload: &[u8],
-    payload_budget: usize,
-    expected: RecordVersion,
-) -> Result<()> {
-    check_key(keyspace, key, DURABLE_RECORD_BUDGET_BYTES)?;
-    check_payload(keyspace, payload, payload_budget)?;
-    writes.put_if(
-        keyspace,
-        record_key,
-        expected,
-        &DurableBlob { key: key.to_owned(), payload: payload.to_vec() },
-    )
-}
-
 #[cfg(feature = "test-fixtures")]
 pub fn put_raw_durable_blob_for_test(
     store: &crate::SqlStore,
@@ -203,13 +184,8 @@ pub fn put_raw_durable_blob_for_test(
     key: &str,
     payload: &[u8],
 ) -> Result<()> {
-    let mut writes = WriteSet::new();
-    writes.put(
-        keyspace,
-        record_key,
-        &DurableBlob { key: key.to_owned(), payload: payload.to_vec() },
-    )?;
-    store.durable_handle().commit(writes)
+    let blob = DurableBlob { key: key.to_owned(), payload: payload.to_vec() };
+    store.durable_handle().put(keyspace, record_key, &blob)
 }
 
 #[cfg(feature = "test-fixtures")]
@@ -235,15 +211,14 @@ pub fn put_raw_durable_blobs_for_test(
     keyspace: &BlobKeyspace,
     entries: &[(RecordKey, String, Vec<u8>)],
 ) -> Result<()> {
-    let mut writes = WriteSet::new();
-    for (record_key, key, payload) in entries {
-        writes.put(
-            keyspace,
-            record_key,
-            &DurableBlob { key: key.clone(), payload: payload.clone() },
-        )?;
-    }
-    store.durable_handle().commit(writes)
+    store.durable_handle().commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        for (record_key, key, payload) in entries {
+            let blob = DurableBlob { key: key.clone(), payload: payload.clone() };
+            writes.put(keyspace, record_key, &blob)?;
+        }
+        Ok((writes, ()))
+    })
 }
 
 #[cfg(feature = "test-fixtures")]

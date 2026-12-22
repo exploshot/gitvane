@@ -182,31 +182,28 @@ impl CodeIndexStore {
         files: &CodeTreeFiles,
     ) -> Result<()> {
         let key = namespace.key();
-        if files.files.len() > MAX_STORED_TREE_FILES
-            || self.engine.snapshot()?.version(&CODE_INDEX_MANIFESTS, &key)?
-                == RecordVersion::ABSENT
-        {
+        if files.files.len() > MAX_STORED_TREE_FILES {
             return Ok(());
         }
-        self.engine.commit_optimistic(|_| {
+        self.engine.commit_optimistic(|snapshot| {
             let mut writes = WriteSet::new();
-            writes.put(&CODE_INDEX_FILES, &key, files)?;
+            if snapshot.version(&CODE_INDEX_MANIFESTS, &key)? != RecordVersion::ABSENT {
+                writes.put(&CODE_INDEX_FILES, &key, files)?;
+            }
             Ok((writes, ()))
         })
     }
 
     pub fn record_use(&self, namespace: CodeIndexNamespace, now_ms: i64) -> Result<()> {
         let key = namespace.key();
-        let snapshot = self.engine.snapshot()?;
-        let recent = snapshot
-            .get(&CODE_INDEX_USES, &key)?
-            .is_some_and(|used| now_ms.saturating_sub(used.value) < USE_RESOLUTION_MS);
-        if recent || snapshot.get(&CODE_INDEX_MANIFESTS, &key)?.is_none() {
-            return Ok(());
-        }
-        self.engine.commit_optimistic(|_| {
+        self.engine.commit_optimistic(|snapshot| {
+            let recent = snapshot
+                .get(&CODE_INDEX_USES, &key)?
+                .is_some_and(|used| now_ms.saturating_sub(used.value) < USE_RESOLUTION_MS);
             let mut writes = WriteSet::new();
-            writes.put(&CODE_INDEX_USES, &key, &now_ms)?;
+            if !recent && snapshot.version(&CODE_INDEX_MANIFESTS, &key)? != RecordVersion::ABSENT {
+                writes.put(&CODE_INDEX_USES, &key, &now_ms)?;
+            }
             Ok((writes, ()))
         })
     }

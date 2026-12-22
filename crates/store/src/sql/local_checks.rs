@@ -113,7 +113,7 @@ pub fn put_local_check_definition(
             return Err(invalid_definition());
         }
         let mut writes = WriteSet::new();
-        writes.put_if(&LOCAL_CHECK_DEFINITIONS, &key, existing, definition)?;
+        writes.put(&LOCAL_CHECK_DEFINITIONS, &key, definition)?;
         Ok((writes, ()))
     })
 }
@@ -131,7 +131,7 @@ pub fn remove_local_check_definition(
         let existing = snapshot.version(&LOCAL_CHECK_DEFINITIONS, &key)?;
         let mut writes = WriteSet::new();
         if existing != RecordVersion::ABSENT {
-            writes.delete_if(&LOCAL_CHECK_DEFINITIONS, &key, existing)?;
+            writes.delete(&LOCAL_CHECK_DEFINITIONS, &key)?;
         }
         Ok((writes, existing != RecordVersion::ABSENT))
     })

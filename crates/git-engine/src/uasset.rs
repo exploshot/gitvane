@@ -113,9 +113,11 @@ impl<'a> Cursor<'a> {
             let bytes = self.take(units.checked_mul(2)?)?;
             let kept = units.checked_sub(1)?;
             let code_units: Vec<u16> = bytes
-                .chunks_exact(2)
+                .as_chunks()
+                .0
+                .iter()
                 .take(kept)
-                .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+                .map(|unit| u16::from_le_bytes(*unit))
                 .collect();
             Some(String::from_utf16_lossy(&code_units))
         }
@@ -255,8 +257,8 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
         if object_version >= OBJECT_VERSION_ADDED_PACKAGE_OWNER {
             cursor.take(GUID_BYTES)?;
         }
-        if object_version >= OBJECT_VERSION_ADDED_PACKAGE_OWNER
-            && object_version < OBJECT_VERSION_NON_OUTER_PACKAGE_IMPORT
+        if (OBJECT_VERSION_ADDED_PACKAGE_OWNER..OBJECT_VERSION_NON_OUTER_PACKAGE_IMPORT)
+            .contains(&object_version)
         {
             cursor.take(GUID_BYTES)?;
         }

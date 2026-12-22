@@ -112,7 +112,9 @@ pub fn audit(
 fn capture_or_unavailable(
     repo_path: &str,
     scope: &RefScope,
-) -> Result<Result<git_engine::history_blob_headers::HistoryBlobSnapshot, HistorySizeOutcome>> {
+) -> Result<
+    std::result::Result<git_engine::history_blob_headers::HistoryBlobSnapshot, HistorySizeOutcome>,
+> {
     match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
         Ok(snapshot) => Ok(Ok(snapshot)),
         Err(error)

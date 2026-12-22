@@ -157,7 +157,7 @@ fn listing_unstaged_uassets_writes_no_snapshots() {
         assert_eq!(guard.locator_paths.keys().filter(|(root, _)| root == &key).count(), 0);
     };
     assert_no_snapshots();
-    let files = crate::diff::diff_workdir_to_index(path).unwrap();
+    let files = crate::get_diff(path, &shared_types::DiffTarget::WorkdirToIndex).unwrap();
     assert_eq!(files.len(), 1);
     assert!(files[0].binary);
     assert_eq!(files[0].new_blob.as_ref().unwrap().working.as_ref().unwrap().path, "asset.uasset");

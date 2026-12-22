@@ -360,7 +360,7 @@ fn oversized_added_working_asset_and_git_object_report_too_large() {
     std::fs::write(&asset, bytes).unwrap();
     let size = super::MAX_UASSET_BLOB_BYTES as u64 + 1;
     std::fs::OpenOptions::new().write(true).open(&asset).unwrap().set_len(size).unwrap();
-    let files = crate::diff::diff_workdir_to_index(path).unwrap();
+    let files = crate::get_diff(path, &shared_types::DiffTarget::WorkdirToIndex).unwrap();
     assert_eq!(files.len(), 1);
     let source = files[0].new_blob.as_ref().unwrap();
     assert_eq!(source.working.as_ref().map(|working| working.path.as_str()), Some("added.uasset"));

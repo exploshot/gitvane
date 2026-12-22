@@ -217,7 +217,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 94),
     'git-engine': ('git_engine_integration', 2558),
-    'agents': ('agents_integration', 617),
+    'agents': ('agents_integration', 621),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1045),
     'providers': ('providers_integration', 1102),
@@ -229,7 +229,7 @@ CONSOLIDATED_TESTS = {
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
-    ('agents', 'agents_integration', None, None): 597,
+    ('agents', 'agents_integration', None, None): 601,
 }
 MACOS_CONSOLIDATED_TESTS = {'agents': 614, 'git-engine': 2555, 'shared-types': 541, 'workspace-runtime': 1915, 'gitvane-cli': 1599, 'providers': 1101}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1938}
@@ -284,7 +284,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
     'agent-mcp': '92f2e61c16ff93311be0f28471807895cc0a72fe5287d477af9be1525b811917',
     'git-engine': '030703c6b561a6d592ad4e7e6bd06fafb328d70417231f22b2d82d5cb2b2d90b',
-    'agents': '066cc284dfd3d0c2679f6a73759c1b69219ae5a746b88e99331e0316ea0a4911',
+    'agents': 'debb92fc184023dd25a4289a5eee13fc33a7045c0d890caeda73d01ff85b241a',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_integrations': 'd7e35922b4edd0bcce70f88a56cdd859eae2d6499ea99e2326c661b49c71080d',
     'gitvane-core/repository_pull_requests': '07a69c03f4c36cadcd9d46f111b72112964606abd8aceaee90ef617c16586c45',
@@ -318,7 +318,7 @@ EXPECTED_NAME_DIGESTS = {
     'store/owned_remote_data': 'caa994bc9961cff09e4fcbe032e48d10c709fec920edd32c98670e2901203616',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
-    'agents': '2e60a64f41cb4f895dc1a66716040767fddd601ecd737cc3fc153f47771ea376',
+    'agents': '8d5fcdd1956084b8699e3db046a1f7d54745a111e531b733afc97e73c8c6ca11',
 }
 MACOS_NAME_DIGESTS = {
     'providers': '5ae253a233c93f0d3332d9df32e0fc05ab6b86eaf805cc814d49dcf4b0e9d42e',

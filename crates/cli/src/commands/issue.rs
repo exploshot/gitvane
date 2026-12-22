@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -10,13 +11,14 @@ use gitvane_core::issue_trackers::{
 use gitvane_core::provider_commands::{self, ProviderIssueBrowserSource};
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::{
     ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderRepository,
 };
 use shared_types::{
-    NewTrackerIssue, RepositoryTrackerBinding, TrackerConnection, TrackerFieldUpdate,
-    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkType,
-    TrackerSource,
+    NewTrackerIssue, RepositoryEndpoint, RepositoryTrackerBinding, TrackerConnection,
+    TrackerFieldUpdate, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
+    TrackerLinkType, TrackerSource, parse_repository_endpoint, repository_endpoint_uri,
 };
 
 use workspace_runtime::blocking::run_blocking;
@@ -31,6 +33,11 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
+const UNKNOWN_SSH_HOST_WARNING: &str = "warning: no tracker binding for --ssh-host";
+const KNOWN_SSH_HOSTS: &str = "hosts with bindings";
+const NO_KNOWN_SSH_HOSTS: &str = "none";
+const REMOTE_ENDPOINT_PREFIX: &str = "remote://";
+const ENDPOINT_ROOT: &str = "/";
 const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variable is unavailable";
 const BINDINGS_OPERATION: &str = "issue tracker bindings";
 const TRACKER_ISSUES_TABLE: &str = "issue tracker issues";
@@ -901,18 +908,58 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
         }
         command => {
             let target = Target::open(global).await?;
-            let output = run_repository_tracker(command, &service, &target).await;
+            let output =
+                run_repository_tracker(command, &service, &target, global.ssh_host.as_deref())
+                    .await;
             Failure::settle(output, target.close().await)
         }
     }
+}
+
+fn ssh_authority(endpoint: &str) -> Result<Option<String>, Error> {
+    let RepositoryEndpoint::Remote { host, port, .. } = parse_repository_endpoint(endpoint)? else {
+        return Ok(None);
+    };
+    let root = repository_endpoint_uri(&RepositoryEndpoint::Remote {
+        host,
+        port,
+        path: ENDPOINT_ROOT.to_owned(),
+    })?;
+    Ok(root
+        .strip_prefix(REMOTE_ENDPOINT_PREFIX)
+        .and_then(|rest| rest.strip_suffix(ENDPOINT_ROOT))
+        .map(str::to_owned))
+}
+
+fn warn_unknown_ssh_host(store: &store::SqlStore, repo_path: &str) -> Result<(), Error> {
+    if !is_remote_endpoint(repo_path) {
+        return Ok(());
+    }
+    let mut known = BTreeSet::new();
+    for key in store::list_bound_repository_keys(store)? {
+        if is_remote_endpoint(&key) {
+            known.extend(ssh_authority(&key)?);
+        }
+    }
+    if let Some(host) = ssh_authority(repo_path)?.filter(|host| !known.contains(host)) {
+        let known = if known.is_empty() {
+            NO_KNOWN_SSH_HOSTS.to_owned()
+        } else {
+            known.into_iter().collect::<Vec<_>>().join(", ")
+        };
+        eprintln!("{UNKNOWN_SSH_HOST_WARNING} {host}; {KNOWN_SSH_HOSTS}: {known}");
+    }
+    Ok(())
 }
 
 async fn run_repository_tracker(
     command: TrackerCommand,
     service: &TrackerService,
     target: &Target,
+    ssh_host: Option<&str>,
 ) -> Result<Output, Failure> {
-    let repo_path = target.local()?.repository_path()?.to_owned();
+    let repo_path = target.tracker_repository(ssh_host)?;
+    warn_unknown_ssh_host(&service.store(), &repo_path)?;
     match command {
         TrackerCommand::Bind { connection_id, prefix } => {
             let binding = RepositoryTrackerBinding {
@@ -953,10 +1000,17 @@ async fn change_binding(
     target: &Target,
     change: impl Future<Output = Result<(), Error>>,
 ) -> Result<(), Failure> {
-    let local = target.local()?;
-    let session =
-        DashboardSession::open_admitted(service.store(), local.scope(), local.mutation_gate())?;
-    Ok(session.with_repository_lease(local.path().to_path_buf(), || change).await?)
+    match target {
+        Target::Local(local) => {
+            let session = DashboardSession::open_admitted(
+                service.store(),
+                local.scope(),
+                local.mutation_gate(),
+            )?;
+            Ok(session.with_repository_lease(local.path().to_path_buf(), || change).await?)
+        }
+        Target::Remote(_) => Ok(change.await?),
+    }
 }
 
 async fn run_sourced_tracker(
@@ -1143,9 +1197,10 @@ async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Outp
     };
     let target = Target::open(global).await?;
     let output = async {
-        let repo_path = target.local()?.repository_path()?.to_owned();
+        let repo_path = target.tracker_repository(global.ssh_host.as_deref())?;
         let bindings = bindings(prefix_sources(&target).await?);
         let service = tracker_service()?;
+        warn_unknown_ssh_host(&service.store(), &repo_path)?;
         jira_action_output(command_name, action, |action| async {
             issue_trackers::jira_action_admitted(
                 &service,

@@ -1411,3 +1411,5 @@ impl RepositoryScope {
         Ok(())
     }
 }
+
+#[cfg(all(test, unix))] #[path = "../tests/unit/directory_pins.rs"] mod directory_pin_tests;

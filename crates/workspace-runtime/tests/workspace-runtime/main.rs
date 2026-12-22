@@ -12,6 +12,8 @@ mod agent_history;
 mod agent_leases;
 #[path = "../agent_run_io.rs"]
 mod agent_run_io;
+#[path = "../private/agent_run_microvm.rs"]
+mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
 #[path = "../agent_tooling.rs"]
@@ -224,6 +226,8 @@ mod settings_watch;
 mod source_registry;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
+#[path = "../status_cache.rs"]
+mod status_cache;
 #[path = "../support/stored_devices.rs"]
 mod stored_devices;
 #[path = "../team_document_replica_iroh.rs"]

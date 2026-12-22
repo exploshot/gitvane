@@ -736,3 +736,36 @@ async fn non_strict_session_assignment_is_rejected_without_leaking_the_value() {
     assert_eq!(invalid_cause(output), AgentRunOutputInvalidCause::BoundedTextRejected);
     assert!(!message.contains(SESSION_ASSIGNMENT_SECRET));
 }
+
+#[tokio::test]
+async fn failed_stderr_retains_diagnostic_without_credentials() {
+    use shared_types::agent_runtime::MAX_CLI_STDERR_TAIL_BYTES;
+
+    const SECRET: &str = "private-value";
+    const DIAGNOSTIC: &str = "model transport closed";
+    const HEADER: &str = "Authorization: Bearer ";
+    let cases = [
+        format!("{HEADER}{}", "x".repeat(MAX_AGENT_RUN_TEXT_BYTES - HEADER.len())),
+        format!("Authoriza\u{1b}tion: Bearer {}", "s".repeat(MAX_CLI_STDERR_TAIL_BYTES)),
+    ];
+    for prefix in cases {
+        let suffix = format!("{SECRET}\n{DIAGNOSTIC}\n");
+        let output = validate_frames(vec![
+            stderr_frame(FIRST_SEQUENCE, prefix.as_bytes()),
+            stderr_frame(SECOND_SEQUENCE, suffix.as_bytes()),
+            SessionEvent::Exited {
+                sequence: THIRD_SEQUENCE,
+                outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+            },
+        ])
+        .await
+        .expect("redacted failed output");
+        assert_eq!(output.terminal(), RunTerminal::Failed);
+        assert_eq!(output.text().as_str(), format!("[redacted]\n{DIAGNOSTIC}\n"));
+        assert!(!output.text().as_str().contains(SECRET));
+        assert_eq!(
+            output.truncation().expect("source accounting").dropped_bytes,
+            (prefix.len() + SECRET.len()) as u64
+        );
+    }
+}

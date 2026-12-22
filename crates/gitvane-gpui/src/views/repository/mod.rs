@@ -1650,7 +1650,7 @@ impl RepositoryView {
         self.watch_settled = true;
         if !unchanged {
             self.refresh_impact(&RepositoryWatchImpact::everything(), cx);
-        } else if !self.open_deferred {
+        } else if !self.open_deferred && !matches!(self.state, RepositoryState::Unavailable(_)) {
             self.refresh_working(cx);
             self.load_listings(cx);
         }
@@ -5808,7 +5808,14 @@ impl RepositoryView {
         let bar = self.centre_bar(find_panel, cx);
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
-        let dock = self.diff_dock();
+        let expanded = self.diff_pane.is_expanded();
+        let dock = if self.diff_pane.is_closed() || (!expanded && self.diff_pane_empty()) {
+            DiffDock::Closed
+        } else if expanded {
+            DiffDock::Focused
+        } else {
+            DiffDock::Docked(self.diff_height)
+        };
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let sidebar = self
@@ -6010,24 +6017,8 @@ impl RepositoryView {
         Some(rows.size_full().into_any_element())
     }
 
-    fn diff_dock(&self) -> DiffDock {
-        let expanded = self.diff_pane.is_expanded();
-        if self.diff_pane.is_closed() || (!expanded && self.diff_pane_empty()) {
-            DiffDock::Closed
-        } else if expanded {
-            DiffDock::Focused
-        } else {
-            DiffDock::Docked(self.diff_height)
-        }
-    }
-
     fn diff_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let surface = self.diff_surface(cx);
-        let surface = match self.diff_dock() {
-            DiffDock::Docked(height) => surface.flex_initial().min_h_0().h(px(height)),
-            DiffDock::Closed | DiffDock::Focused => surface,
-        };
-        Some(surface.into_any_element())
+        Some(self.diff_surface(cx).size_full().into_any_element())
     }
 
     fn page_history(&mut self, cx: &mut Context<Self>) {
@@ -6178,11 +6169,19 @@ impl RepositoryView {
             .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
             .flex_1();
         match dock {
-            DiffDock::Focused => column.child(self.history_scopes.diff.clone()),
+            DiffDock::Focused => column.child(
+                self.history_scopes
+                    .diff
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
+            ),
             DiffDock::Closed => column.child(bar).child(body),
-            DiffDock::Docked(_) => {
+            DiffDock::Docked(height) => {
                 let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
-                column.child(bar).child(body).child(handle).child(self.history_scopes.diff.clone())
+                let diff = self.history_scopes.diff.clone().cached(
+                    StyleRefinement::default().flex_initial().min_h_0().w_full().h(px(height)),
+                );
+                column.child(bar).child(body).child(handle).child(diff)
             }
         }
     }
@@ -6235,9 +6234,7 @@ async fn open_and_follow(
             if let Some(entity) = view.upgrade() {
                 entity.update(cx, |view, cx| {
                     view.apply_watch_start_failure(generation, &effect, cx);
-                    if effect.unavailable.is_none() {
-                        view.settle_watch(true, cx);
-                    }
+                    view.settle_watch(true, cx);
                 });
             }
             return;

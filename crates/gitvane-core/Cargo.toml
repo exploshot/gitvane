@@ -11,8 +11,8 @@ agents = { workspace = true }
 futures-util = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }
-open = { workspace = true }
 libc = { workspace = true }
+open = { workspace = true }
 review-analysis = { workspace = true }
 semver = { workspace = true }
 providers = { workspace = true }

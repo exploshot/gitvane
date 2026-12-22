@@ -3100,7 +3100,6 @@ dependencies = [
  "git2",
  "gitvane-core",
  "libc",
- "open",
  "openssl",
  "providers",
  "providers-remote",

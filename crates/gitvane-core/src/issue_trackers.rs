@@ -2415,6 +2415,7 @@ where
     let bindings = admitted(Arc::clone(&service.store), repo_path).await?;
     let connection = service.connection_for_prefix(&bindings, &connection_id, prefix).await?;
     let url = ValidatedTrackerConnection::new(&connection)?.issue_url(&issue_id)?;
+    drop(_edit);
     open(url)
 }
 

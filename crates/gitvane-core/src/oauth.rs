@@ -1,9 +1,8 @@
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::Error;
+use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderScopeProfile};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -14,6 +13,19 @@ pub use providers::oauth::config::availability as get_provider_oauth_availabilit
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_types::provider::ProviderSignInErrorCode;
 use shared_types::provider::ProviderSignInStatus;
+
+pub struct SystemBrowser;
+
+impl BrowserOpener for SystemBrowser {
+    fn open(&self, url: &str) -> Result<BrowserExit> {
+        let url = url.to_owned();
+        Ok(Box::pin(async move {
+            tokio::task::spawn_blocking(move || crate::browser::open(&url))
+                .await
+                .map_err(|error| Error::Ipc { detail: error.to_string() })?
+        }))
+    }
+}
 
 pub fn sign_in_registry(
     browser: Arc<dyn BrowserOpener>,
@@ -55,11 +67,6 @@ pub async fn deliver_oauth_callback_with_session(
 }
 
 use providers::oauth::attempt::MESSAGE_BROWSER as BROWSER_UNAVAILABLE;
-#[cfg(target_os = "macos")]
-const BROWSER_COMMAND: &str = "open";
-#[cfg(target_os = "linux")]
-const BROWSER_COMMAND: &str = "xdg-open";
-
 pub const SESSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 pub const SESSION_SOCKET_NAME: &str = "oauth-session-v2.sock";
 pub const SESSION_REQUEST_LIMIT: u64 = 4096;
@@ -233,68 +240,4 @@ pub async fn deliver_oauth_callback_to_session(
     exchange_session(directory, &SessionRequest::Callback { url: url.to_owned() })
         .await?
         .completed()
-}
-
-fn browser_unavailable() -> Error {
-    Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() }
-}
-
-fn reap_browser(mut child: std::process::Child) -> Result<BrowserExit, Error> {
-    let (sender, receiver) = std::sync::mpsc::channel::<std::process::Child>();
-    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
-    if std::thread::Builder::new()
-        .spawn(move || {
-            let result = receiver
-                .recv()
-                .map_err(|_| browser_unavailable())
-                .and_then(|mut child| child.wait().map_err(|_| browser_unavailable()))
-                .and_then(
-                    |status| {
-                        if status.success() { Ok(()) } else { Err(browser_unavailable()) }
-                    },
-                );
-            let _ = result_sender.send(result);
-        })
-        .is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(browser_unavailable());
-    }
-    if let Err(error) = sender.send(child) {
-        let mut child = error.0;
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(browser_unavailable());
-    }
-    Ok(Box::pin(async move { result_receiver.await.map_err(|_| browser_unavailable())? }))
-}
-
-pub struct SystemBrowser;
-
-impl BrowserOpener for SystemBrowser {
-    fn open(&self, url: &str) -> Result<BrowserExit, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            let mut child = std::process::Command::new(BROWSER_COMMAND)
-                .arg(url)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|_| browser_unavailable())?;
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => {
-                    return Ok(Box::pin(std::future::ready(Ok(()))));
-                }
-                Ok(Some(_)) => return Err(browser_unavailable()),
-                Ok(None) => return reap_browser(child),
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-            }
-        }
-        Err(browser_unavailable())
-    }
 }

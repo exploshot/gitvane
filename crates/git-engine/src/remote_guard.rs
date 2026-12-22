@@ -57,7 +57,7 @@ const HTTP_UNAUTHORIZED: [&str; 3] =
     ["http 401", "status code: 401", "requested url returned error: 401"];
 const HTTP_FORBIDDEN: [&str; 3] =
     ["http 403", "status code: 403", "requested url returned error: 403"];
-const PROTOCOL_FAILURE: [&str; 2] = ["protocol error", "unsupported protocol"];
+const PROTOCOL_FAILURE: [&str; 3] = ["protocol error", "unsupported protocol", "broken pipe"];
 
 pub struct FirstSeen<T>(Cell<Option<T>>);
 
@@ -227,7 +227,8 @@ pub fn classify_remote_error(
                 || REPOSITORY_MISSING.iter().any(|marker| lower.contains(marker))
             {
                 TransportCause::RepositoryNotFound
-            } else if PROTOCOL_FAILURE.iter().any(|marker| lower.contains(marker))
+            } else if err.code() == ErrorCode::Eof
+                || PROTOCOL_FAILURE.iter().any(|marker| lower.contains(marker))
                 || matches!(err.class(), ErrorClass::Http | ErrorClass::Ssl | ErrorClass::Ssh)
             {
                 TransportCause::Protocol

@@ -474,7 +474,7 @@ impl MicroVmBundle {
         let base_view_lease = Arc::new(cache.lease_base_view()?);
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
-        let bytes = read_manifest(&manifest_path, None)?;
+        let bytes = read_manifest(&manifest_path)?;
         let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
         let architecture = match manifest.arch() {
             "aarch64-linux" => GuestArchitecture::Aarch64,
@@ -785,17 +785,12 @@ fn verify_disk(
     Ok(actual.bytes)
 }
 
-fn read_manifest(path: &Path, trusted_manifest_digest: Option<&str>) -> Result<Vec<u8>> {
-    let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
-        match trusted_manifest_digest {
-            Some(digest) => (MAX_MANIFEST_BYTES, digest.to_owned(), false),
-            None => {
-                let pin = crate::guest_layers::pinned_artifact(host_architecture()?, "base")?;
-                (pin.manifest_bytes(), pin.manifest_sha256().to_owned(), true)
-            }
-        };
+fn read_manifest(path: &Path) -> Result<Vec<u8>> {
+    let pin = crate::guest_layers::pinned_artifact(host_architecture()?, "base")?;
+    let manifest_limit = pin.manifest_bytes();
+    let trusted_manifest_digest = pin.manifest_sha256().to_owned();
     let bytes = read_artifact(path, MAX_MANIFEST_BYTES)?;
-    if exact_manifest_bytes && bytes.len() as u64 != manifest_limit {
+    if bytes.len() as u64 != manifest_limit {
         return Err(artifact_error(MicroVmRefusal::MissingGuestImage));
     }
     let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
@@ -807,18 +802,14 @@ fn read_manifest(path: &Path, trusted_manifest_digest: Option<&str>) -> Result<V
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     if manifest_digest != trusted_manifest_digest {
-        return Err(artifact_error(if exact_manifest_bytes {
-            MicroVmRefusal::MissingGuestImage
-        } else {
-            MicroVmRefusal::InvalidGuestDigest
-        }));
+        return Err(artifact_error(MicroVmRefusal::MissingGuestImage));
     }
     Ok(bytes)
 }
 
 pub fn check_preview_image(app_data: &Path) -> Result<()> {
     let directory = app_data.join(GUEST_DIRECTORY);
-    let bytes = read_manifest(&directory.join(MANIFEST_FILE), None)?;
+    let bytes = read_manifest(&directory.join(MANIFEST_FILE))?;
     let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
     open_artifact(&directory.join(KERNEL_FILE), manifest.kernel_bytes())?;
     open_artifact(&directory.join(BASE_DISK_FILE), manifest.rootfs_shipped_bytes())?;

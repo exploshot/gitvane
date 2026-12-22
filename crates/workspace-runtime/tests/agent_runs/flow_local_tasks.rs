@@ -1,5 +1,9 @@
 use super::*;
 use shared_errors::FlowRejection;
+use shared_types::agent_runtime::{
+    AgentRun, RunAttempt, RunFailure, RunGroupId, RunState, WorktreeDisposition, WorktreeId,
+};
+use shared_types::agent_tooling::CliSessionId;
 use shared_types::flow::FlowExecution;
 use shared_types::flow::FlowNode;
 use shared_types::flow::FlowNodeRun;
@@ -16,6 +20,21 @@ const FLOW_TEST_TASK: &str = "Implement the local task";
 const FLOW_TEST_PLAN_NODE: &str = "plan";
 
 const FLOW_TEST_REVISION_INCREMENT: u64 = 1;
+
+const CLEANUP_NOW_MS: i64 = 1;
+const CLEANUP_LEASE_ID: &str = "cleanup-regression-lease";
+const CLEANUP_OWNER: &str = "cleanup-regression-owner";
+const CLEANUP_LEASE_FENCE: u64 = 1;
+const CLEANUP_SESSION: &str = "cleanup-regression-session";
+const CLEANUP_DIRTY_FILE: &str = "untracked-cleanup.txt";
+const CLEANUP_DIRTY_CONTENT: &str = "preserve this work\n";
+const CLEANUP_REVIEWER_TASK: &str = "cleanup-reviewer-task";
+const CLEANUP_AUTHOR_TASK: &str = "cleanup-author-task";
+const CLEANUP_REVIEWER_FLOW: &str = "cleanup-reviewer-resume-flow";
+const CLEANUP_AUTHOR_FLOW: &str = "cleanup-author-failed-flow";
+const CLEANUP_LOCAL_PR: &str = "cleanup-regression-pr";
+const CLEANUP_FLOW_TITLE: &str = "Cleanup regression";
+const CLEANUP_FLOW_BRIEF: &str = "Guard worktree release at cleanup";
 
 struct LinkedPlannerRunner {
     run_id: AgentRunId,
@@ -173,4 +192,240 @@ async fn linked_review(fixture: &Fixture, run_id: AgentRunId) -> FlowExecution {
         .expect("persisted run owner");
     assert_eq!(owner.id, review.id);
     review
+}
+
+struct ActiveWorktreeRun {
+    record: store::AgentRunRecord,
+    checkout: PathBuf,
+}
+
+async fn apply_transition(
+    store: &Arc<store::SqlStore>,
+    current: &store::AgentRunRecord,
+    transition: &agents::RunTransition,
+) -> store::AgentRunRecord {
+    let (next, step) = agents::apply_run_transition(current, transition, CLEANUP_NOW_MS)
+        .expect("valid transition");
+    store
+        .transition_agent_run(current.run.run_id, current.run.revision, next.clone(), step)
+        .await
+        .expect("persisted transition");
+    next
+}
+
+async fn admit_active_worktree_run(
+    fixture: &Fixture,
+    repository_path: &str,
+    kind: RunKind,
+    task_ref: &str,
+) -> ActiveWorktreeRun {
+    let run_id = AgentRunId::generate().expect("run id");
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let repository_id = admission.common().to_str().expect("utf8 common directory").to_owned();
+    let queued = store::AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(run_id.to_hex()).expect("run group"),
+            repository_id,
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: CLEANUP_NOW_MS,
+            updated_at_ms: CLEANUP_NOW_MS,
+        },
+        resume_session_id: None,
+        source_worktree_path: Some(repository_path.to_owned()),
+        task_ref: task_ref.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    };
+    fixture.store.insert_agent_run(queued.clone()).await.expect("queued run");
+    let preparing = apply_transition(
+        &fixture.store,
+        &queued,
+        &agents::RunTransition::Prepare {
+            lease_id: CLEANUP_LEASE_ID.to_owned(),
+            fence: agents::RepositoryLeaseFence::new(CLEANUP_LEASE_FENCE).expect("lease fence"),
+            owner_instance_id: CLEANUP_OWNER.to_owned(),
+        },
+    )
+    .await;
+    let worktree_id = WorktreeId::generate().expect("worktree id");
+    let identity = git_engine::create_agent_worktree(repository_path, run_id, worktree_id)
+        .expect("real agent worktree");
+    let checkout = identity.canonical_path.clone();
+    let active = apply_transition(
+        &fixture.store,
+        &preparing,
+        &agents::RunTransition::WorktreeCreated(identity),
+    )
+    .await;
+    assert_eq!(active.run.disposition, WorktreeDisposition::Active);
+    std::fs::write(checkout.join(CLEANUP_DIRTY_FILE), CLEANUP_DIRTY_CONTENT).expect("dirty file");
+    ActiveWorktreeRun { record: active, checkout }
+}
+
+async fn admit_cleanup_execution(
+    fixture: &Fixture,
+    repository_path: &str,
+    flow_id: &str,
+    node_id: &str,
+    run_id: AgentRunId,
+    role: FlowNodeRunRole,
+    local_pull_request_id: Option<String>,
+) -> FlowExecution {
+    let mut definition = workspace_runtime::flows::built_in_definition();
+    definition.id = flow_id.to_owned();
+    fixture.store.create_flow(definition.clone()).await.expect("created flow");
+    fixture
+        .store
+        .save_flow_version(definition.id.clone(), workspace_runtime::flows::validate)
+        .await
+        .expect("saved flow version");
+    let package = FlowPackage {
+        repository_path: repository_path.to_owned(),
+        title: CLEANUP_FLOW_TITLE.to_owned(),
+        brief: CLEANUP_FLOW_BRIEF.to_owned(),
+        target_branch: FLOW_TARGET_BRANCH.to_owned(),
+        plan: None,
+        multiplan_approval: None,
+    };
+    let execution = workspace_runtime::flow_execution::start(
+        flow_id.to_owned(),
+        1,
+        definition,
+        package,
+        CLEANUP_NOW_MS,
+    )
+    .expect("flow execution start");
+    let mut execution = fixture
+        .store
+        .admit_flow_execution(execution, false, workspace_runtime::flows::validate)
+        .await
+        .expect("admitted execution");
+    let prior_revision = execution.revision;
+    execution.revision += 1;
+    let node =
+        execution.nodes.iter_mut().find(|node| node.node_id == node_id).expect("target node");
+    let mut run = FlowNodeRun::new(run_id.to_hex(), role);
+    run.local_pull_request_id = local_pull_request_id;
+    node.runs.push(run);
+    fixture.store.update_flow_execution(execution, prior_revision).await.expect("linked run")
+}
+
+#[tokio::test]
+async fn cleanup_refuses_a_recorded_reviewer_resumed_after_review() {
+    let fixture = fixture().await;
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let ActiveWorktreeRun { record: active, checkout } = admit_active_worktree_run(
+        &fixture,
+        &repository_path,
+        RunKind::Reviewer,
+        CLEANUP_REVIEWER_TASK,
+    )
+    .await;
+    let running = apply_transition(
+        &fixture.store,
+        &active,
+        &agents::RunTransition::Started(IsolationClass::MicroVm),
+    )
+    .await;
+    let idle = apply_transition(
+        &fixture.store,
+        &running,
+        &agents::RunTransition::Idle {
+            session_id: CliSessionId::new(CLEANUP_SESSION.to_owned()).expect("session id"),
+        },
+    )
+    .await;
+    assert_eq!(idle.run.state, RunState::Idle);
+    assert_eq!(idle.run.disposition, WorktreeDisposition::Active);
+    let execution = admit_cleanup_execution(
+        &fixture,
+        &repository_path,
+        CLEANUP_REVIEWER_FLOW,
+        "review",
+        idle.run.run_id,
+        FlowNodeRunRole::Reviewer,
+        None,
+    )
+    .await;
+    let resumed =
+        apply_transition(&fixture.store, &idle, &agents::RunTransition::ResumeQueued).await;
+    assert_eq!(resumed.run.state, RunState::Queued);
+    assert_eq!(resumed.run.disposition, WorktreeDisposition::Active);
+    let live =
+        LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
+    let error = live.cleanup_stopped(&execution).await.err().expect("resumed reviewer refused");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::WorktreeChanged { run_id } }
+            if run_id == resumed.run.run_id.to_hex()
+    ));
+    let retained = fixture.store.get_agent_run(resumed.run.run_id).await.expect("retained run");
+    assert_eq!(retained.run.state, RunState::Queued);
+    assert_eq!(retained.run.disposition, WorktreeDisposition::Active);
+    assert!(checkout.exists());
+    assert_eq!(
+        std::fs::read_to_string(checkout.join(CLEANUP_DIRTY_FILE)).expect("dirty file present"),
+        CLEANUP_DIRTY_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn cleanup_refuses_a_failed_author_with_an_unreleased_worktree() {
+    let fixture = fixture().await;
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let ActiveWorktreeRun { record: active, checkout } =
+        admit_active_worktree_run(&fixture, &repository_path, RunKind::Author, CLEANUP_AUTHOR_TASK)
+            .await;
+    let execution = admit_cleanup_execution(
+        &fixture,
+        &repository_path,
+        CLEANUP_AUTHOR_FLOW,
+        "implement",
+        active.run.run_id,
+        FlowNodeRunRole::Author,
+        Some(CLEANUP_LOCAL_PR.to_owned()),
+    )
+    .await;
+    let failed = apply_transition(
+        &fixture.store,
+        &active,
+        &agents::RunTransition::Failed(RunFailure::RunnerLost),
+    )
+    .await;
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.disposition, WorktreeDisposition::Active);
+    let live =
+        LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
+    let error = live.cleanup_stopped(&execution).await.err().expect("failed author refused");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::WorktreeChanged { run_id } }
+            if run_id == failed.run.run_id.to_hex()
+    ));
+    let retained = fixture.store.get_agent_run(failed.run.run_id).await.expect("retained run");
+    assert_eq!(retained.run.state, RunState::Failed);
+    assert_eq!(retained.run.disposition, WorktreeDisposition::Active);
+    assert!(checkout.exists());
+    assert_eq!(
+        std::fs::read_to_string(checkout.join(CLEANUP_DIRTY_FILE)).expect("dirty file present"),
+        CLEANUP_DIRTY_CONTENT
+    );
 }

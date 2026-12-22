@@ -21,7 +21,7 @@ use crate::{
 };
 
 const CHECKOUT: &str = "checkout";
-const CHECKOUT_REFUSED: &str = "checkout_refused";
+pub(crate) const CHECKOUT_REFUSED: &str = "checkout_refused";
 const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";

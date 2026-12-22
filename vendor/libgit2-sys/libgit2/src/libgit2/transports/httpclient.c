@@ -1044,7 +1044,7 @@ static int server_trust_location(
 	char *configured = NULL;
 	int error;
 
-	error = git_socket_stream__has_checkpoint() ? GIT_ENOTFOUND :
+	error = git_socket_stream__pinned_trust() ? GIT_ENOTFOUND :
 		git__getenv(&value, environment);
 	if (!error) {
 		if (!(error = git_str_sets(source, environment)))

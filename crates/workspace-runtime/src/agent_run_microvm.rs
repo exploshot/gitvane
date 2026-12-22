@@ -694,18 +694,7 @@ impl MicroVmBundle {
         let base_view_lease = Arc::new(cache.lease_base_view()?);
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
-        let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
-            match trusted_manifest_digest {
-                Some(digest) => (MAX_MANIFEST_BYTES, digest.to_owned(), false),
-                None => {
-                    let pin = crate::guest_layers::pinned_artifact(host_architecture()?, "base")?;
-                    (pin.manifest_bytes(), pin.manifest_sha256().to_owned(), true)
-                }
-            };
-        let bytes = read_artifact(&manifest_path, manifest_limit)?;
-        if exact_manifest_bytes && bytes.len() as u64 != manifest_limit {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-        }
+        let bytes = read_manifest(&manifest_path, trusted_manifest_digest)?;
         let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
         let architecture = match manifest.arch() {
             "aarch64-linux" => GuestArchitecture::Aarch64,
@@ -718,14 +707,6 @@ impl MicroVmBundle {
         let kernel_digest = manifest.kernel_digest();
         let base_digest = manifest.rootfs_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
-        if trusted_manifest_digest.len() != SHA256_HEX_BYTES
-            || !trusted_manifest_digest
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            || manifest_digest != trusted_manifest_digest
-        {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-        }
         #[cfg(target_os = "linux")]
         let sidecar = {
             let directory = resource_dir.join(SIDECAR_DIRECTORY);
@@ -1061,19 +1042,10 @@ fn verify_disk(
     bytes: u64,
     read_only: bool,
 ) -> Result<u64> {
-    let mut file = File::from(
-        open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(artifact_open_error)?,
-    );
+    let mut file = open_artifact(path, bytes)?;
     let metadata =
         file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    if !metadata.is_file()
-        || metadata.len() == 0
-        || metadata.len() != bytes
-        || metadata.nlink() != SINGLE_LINK
-        || (read_only && metadata.mode() & WRITABLE_MODE_BITS != 0)
-        || (metadata.uid() != 0 && metadata.uid() != rustix::process::geteuid().as_raw())
-    {
+    if metadata.len() != bytes || (read_only && metadata.mode() & WRITABLE_MODE_BITS != 0) {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     let actual = read_bounded_sha256(&mut file, bytes, bytes)
@@ -1084,7 +1056,47 @@ fn verify_disk(
     Ok(actual.bytes)
 }
 
-fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+fn read_manifest(path: &Path, trusted_manifest_digest: Option<&str>) -> Result<Vec<u8>> {
+    let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
+        match trusted_manifest_digest {
+            Some(digest) => (MAX_MANIFEST_BYTES, digest.to_owned(), false),
+            None => {
+                let pin = crate::guest_layers::pinned_artifact(host_architecture()?, "base")?;
+                (pin.manifest_bytes(), pin.manifest_sha256().to_owned(), true)
+            }
+        };
+    let bytes = read_artifact(path, MAX_MANIFEST_BYTES)?;
+    if exact_manifest_bytes && bytes.len() as u64 != manifest_limit {
+        return Err(artifact_error(MicroVmRefusal::MissingGuestImage));
+    }
+    let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
+    if trusted_manifest_digest.len() != SHA256_HEX_BYTES
+        || !trusted_manifest_digest
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    if manifest_digest != trusted_manifest_digest {
+        return Err(artifact_error(if exact_manifest_bytes {
+            MicroVmRefusal::MissingGuestImage
+        } else {
+            MicroVmRefusal::InvalidGuestDigest
+        }));
+    }
+    Ok(bytes)
+}
+
+pub fn check_preview_image(app_data: &Path) -> Result<()> {
+    let directory = app_data.join(GUEST_DIRECTORY);
+    let bytes = read_manifest(&directory.join(MANIFEST_FILE), None)?;
+    let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
+    open_artifact(&directory.join(KERNEL_FILE), manifest.kernel_bytes())?;
+    open_artifact(&directory.join(BASE_DISK_FILE), manifest.rootfs_shipped_bytes())?;
+    Ok(())
+}
+
+fn open_artifact(path: &Path, max_bytes: u64) -> Result<File> {
     let file = File::from(
         open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
             .map_err(artifact_open_error)?,
@@ -1099,11 +1111,18 @@ fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
+    Ok(file)
+}
+
+fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    let file = open_artifact(path, max_bytes)?;
+    let expected =
+        file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?.len();
     let mut bytes = Vec::new();
     file.take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    if bytes.len() as u64 != metadata.len() {
+    if bytes.len() as u64 != expected {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     Ok(bytes)
@@ -1157,10 +1176,9 @@ fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
 
 #[cfg(target_os = "macos")]
 pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
-    let verified = open_scratch_root(app_data_dir)
-        .and_then(|root| verify_external_scratch(app_data_dir, &root));
+    let verified = check_scratch_root(app_data_dir);
     match verified {
-        Ok(()) => Ok(None),
+        Ok(_) => Ok(None),
         Err(Error::MicroVmRefused {
             reason:
                 reason @ (MicroVmRefusal::ScratchRootMissing | MicroVmRefusal::ScratchRootInvalid),
@@ -1168,6 +1186,20 @@ pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal
         }) => Ok(Some(reason)),
         Err(error) => Err(error),
     }
+}
+
+pub fn check_scratch_root(app_data_dir: &Path) -> Result<()> {
+    let _root = open_scratch_root(app_data_dir)?;
+    #[cfg(target_os = "macos")]
+    verify_external_scratch(app_data_dir, &_root)?;
+    Ok(())
+}
+
+pub fn check_preview_sidecars(resource_dir: Option<&Path>) -> Result<()> {
+    let _directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
+    #[cfg(target_os = "linux")]
+    LinuxSidecars::resolve(&_directory.join(SIDECAR_DIRECTORY), host_architecture()?)?;
+    Ok(())
 }
 
 fn scratch_root_invalid(error: Error) -> Error {

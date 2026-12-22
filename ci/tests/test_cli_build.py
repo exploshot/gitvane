@@ -242,3 +242,24 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertFalse(capture.exists())
         self.assertEqual(artifact.read_bytes(), b'previous')
+
+
+class DaemonCommitTests(unittest.TestCase):
+    def test_daemon_refuses_dirty_and_invalid_provenance(self):
+        source = (ROOT / 'Makefile').read_text()
+        recipe = source.split('\nbuild-daemon:\n', 1)[1].split('\n\n', 1)[0]
+        guard = recipe.split('case "$${DAEMON_TARGET:-}"', 1)[0]
+        guard = guard.replace('$(GATE_PRECOMMAND)', '').replace('$$', '$').replace('@set', 'set')
+        for status, revision in [(' M file', REVISION), ('', ''), ('', 'a' * 39), ('', 'A' * 40), ('', 'g' * 40), ('', REVISION)]:
+            with self.subTest(status=status, revision=revision):
+                script = 'git() { if [ "$1" = status ]; then printf "%s" "$BUILD_STATUS"; else printf "%s" "$BUILD_REVISION"; fi; };\n' + guard + 'true'
+                result = subprocess.run(['sh', '-c', script], env={**os.environ, 'BUILD_STATUS': status, 'BUILD_REVISION': revision}, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, not status and revision == REVISION, result.stderr)
+
+    def test_e2e_build_receives_the_exported_revision(self):
+        module = (ROOT / 'ci/src/index.ts').read_text()
+        from ts_source import method_body
+        body = method_body(module, 'verifyBody')
+        self.assertIn('.with(withBuildCommit(buildCommit))', body)
+        gate = (ROOT / 'tools/ci/gate.py').read_text()
+        self.assertIn("gated.command.append(f'--build-commit={revision}')", gate)

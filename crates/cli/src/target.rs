@@ -1113,16 +1113,17 @@ impl Local {
             runtime,
             Arc::new(|_| Ok(())),
         );
+        let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
+            canonical.clone(),
+            interactive_credentials,
+        ));
         let services = ReadServices {
+            remote_credentials: Some(credential_source.clone()),
             graph_cache: Some(Arc::new(graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(pages))),
             history_index: Some(Arc::new(history_index)),
             review_store: None,
         };
-        let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
-            canonical.clone(),
-            interactive_credentials,
-        ));
         let credential_guard = credential_source.operation_guard();
         Ok(Self {
             scope,
@@ -1539,6 +1540,7 @@ impl Local {
                     path,
                     &request.prefix,
                     &request.remote_url,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
                 )?
             }
             _ => None,
@@ -1614,6 +1616,7 @@ impl Local {
                     path,
                     &request.prefix,
                     &request.remote_url,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
                 )? {
                     Some(remote) => {
                         Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?)))
@@ -2048,10 +2051,7 @@ pub(crate) async fn open_host_client(runtime: &Path, forwarded: bool) -> Result<
                 if !daemon_socket_absent(&socket, &error)? {
                     return Err(daemon_io(SOCKET_CONNECT_OPERATION, &socket, error));
                 }
-                if !forwarded
-                    || error.kind() != ErrorKind::NotFound
-                    || attempt >= HOST_CONNECT_ATTEMPTS
-                {
+                if !forwarded || attempt >= HOST_CONNECT_ATTEMPTS {
                     return Err(daemon_error());
                 }
                 attempt += 1;

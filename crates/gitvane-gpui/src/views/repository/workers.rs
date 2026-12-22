@@ -320,6 +320,8 @@ impl RepositoryView {
             WorkerAction::Type(text) => {
                 if text.len() <= MAX_WORKER_TASK_INPUT_BYTES {
                     self.workers.input = text;
+                } else {
+                    push_note(&self.messages, copy::WORKER_INPUT_INVALID, None, cx);
                 }
             }
             WorkerAction::Launch => {

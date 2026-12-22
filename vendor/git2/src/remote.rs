@@ -243,43 +243,43 @@ impl<'repo> Remote<'repo> {
     ) -> Result<RemoteConnection<'repo, 'connection, 'cb>, Error> {
         let cb = Box::new(cb.unwrap_or_default());
         let proxy_options = proxy_options.unwrap_or_default();
-        unsafe {
-            try_call!(raw::git_remote_connect(
-                self.raw,
-                dir,
-                &cb.raw(),
-                &proxy_options.raw(),
-                ptr::null()
-            ));
-        }
+        self.connect_auth_with_checkpoint(dir, cb, proxy_options, RemoteRedirect::Initial, || true)
+    }
 
-        Ok(RemoteConnection {
-            _callbacks: cb,
-            _proxy: proxy_options,
-            remote: self,
-        })
+    extern "C" fn check<F: FnMut() -> bool>(payload: *mut std::os::raw::c_void) -> i32 {
+        let callback = unsafe { &mut *(payload as *mut F) };
+        match crate::panic::wrap(std::panic::AssertUnwindSafe(callback)) {
+            Some(true) => 0,
+            Some(false) | None => raw::GIT_EUSER as i32,
+        }
     }
 
     /// Connect with an explicit redirect policy (NGG-143, NGG-144).
-    pub fn connect_auth_with_redirects<'connection, 'cb>(
+    pub fn connect_auth_with_checkpoint<'connection, 'cb, F: FnMut() -> bool>(
         &'connection mut self,
         dir: Direction,
-        cb: RemoteCallbacks<'cb>,
+        callbacks: Box<RemoteCallbacks<'cb>>,
+        proxy: ProxyOptions<'cb>,
         redirects: RemoteRedirect,
+        mut checkpoint: F,
     ) -> Result<RemoteConnection<'repo, 'connection, 'cb>, Error> {
-        let cb = Box::new(cb);
-        let proxy_options = ProxyOptions::new();
         unsafe {
             let mut opts: raw::git_remote_connect_options = mem::zeroed();
             try_call!(raw::git_remote_connect_options_init(&mut opts, 1));
-            opts.callbacks = cb.raw();
-            opts.proxy_opts = proxy_options.raw();
+            opts.callbacks = callbacks.raw();
+            opts.proxy_opts = proxy.raw();
             opts.follow_redirects = redirects.raw();
-            try_call!(raw::git_remote_connect_ext(self.raw, dir, &opts));
+            try_call!(raw::git_remote_connect_with_checkpoint(
+                self.raw,
+                dir,
+                &opts,
+                Self::check::<F>,
+                &mut checkpoint as *mut F as *mut std::os::raw::c_void
+            ));
         }
         Ok(RemoteConnection {
-            _callbacks: cb,
-            _proxy: proxy_options,
+            _callbacks: callbacks,
+            _proxy: proxy,
             remote: self,
         })
     }
@@ -405,13 +405,6 @@ impl<'repo> Remote<'repo> {
         Str: AsRef<str> + crate::IntoCString + Clone,
         F: FnMut() -> bool,
     {
-        extern "C" fn check<F: FnMut() -> bool>(payload: *mut std::os::raw::c_void) -> i32 {
-            let callback = unsafe { &mut *(payload as *mut F) };
-            match crate::panic::wrap(std::panic::AssertUnwindSafe(|| callback())) {
-                Some(true) => 0,
-                Some(false) | None => raw::GIT_EUSER as i32,
-            }
-        }
         let (_a, _b, arr) = crate::util::iter2cstrs(refspecs.iter())?;
         let msg = crate::opt_cstr(reflog_msg)?;
         let raw = opts.map(|o| o.raw());
@@ -421,7 +414,7 @@ impl<'repo> Remote<'repo> {
                 &arr,
                 raw.as_ref(),
                 msg,
-                check::<F> as extern "C" fn(*mut std::os::raw::c_void) -> i32,
+                Self::check::<F> as extern "C" fn(*mut std::os::raw::c_void) -> i32,
                 &mut checkpoint as *mut F as *mut std::os::raw::c_void
             ));
         }
@@ -616,6 +609,10 @@ impl<'remote> RemoteHead<'remote> {
     /// Advertised reference name bytes, absent when libgit2 reports none.
     pub fn name_bytes(&self) -> Option<&[u8]> {
         unsafe { crate::opt_bytes(self, (*self.raw).name) }
+    }
+
+    pub fn symref_target_bytes(&self) -> Option<&[u8]> {
+        unsafe { crate::opt_bytes(self, (*self.raw).symref_target) }
     }
 
     pub fn symref_target(&self) -> Option<&str> {

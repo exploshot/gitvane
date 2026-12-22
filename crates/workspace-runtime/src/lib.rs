@@ -84,6 +84,7 @@ pub mod preview_adapter;
 pub mod preview_configuration;
 pub mod preview_guest_layers;
 pub mod preview_mapping;
+pub mod preview_preflight;
 pub mod profile_writer;
 pub mod pull_request_checkout;
 pub mod pull_request_inbox_sweep;

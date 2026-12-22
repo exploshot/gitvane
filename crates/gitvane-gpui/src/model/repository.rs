@@ -1310,7 +1310,9 @@ impl LoadGate {
             Ok(data) => LoadEffect::Ready(Box::new(data)),
             Err(error) if is_scheduler_shutdown(&error) => LoadEffect::Stopped,
             Err(error) if is_superseded(&error) => LoadEffect::Superseded,
-            Err(error) if is_endpoint_unsupported(&error) => LoadEffect::EndpointUnsupported,
+            Err(error) if is_endpoint_unsupported(&error) => {
+                LoadEffect::EndpointUnsupported(error.to_string())
+            }
             Err(error @ Error::GitConfigurationUnreadable { .. }) => {
                 LoadEffect::Unreadable(error.to_string())
             }
@@ -1328,7 +1330,7 @@ pub enum LoadEffect {
     Ready(Box<RepositoryData>),
     Unavailable(RepositoryUnavailableReason),
     Unreadable(String),
-    EndpointUnsupported,
+    EndpointUnsupported(String),
     Superseded,
     Stopped,
     Failed(String),

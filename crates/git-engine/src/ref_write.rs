@@ -5,7 +5,6 @@ use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
-use crate::worktrees::list_worktrees;
 use crate::{branch_integration::REF_PREFIX, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
 const SET_REF: &str = "set_ref";
@@ -29,8 +28,10 @@ pub fn set_ref(
         return Err(Error::Validation { reason: ZERO_NEW_OID.to_owned() });
     }
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
-    refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
+    if let Some(branch) = strip_prefix_ignore_case(&request.ref_name, LOCAL_BRANCH_REF_PREFIX) {
+        crate::ref_transaction::refuse_checked_out_branch(&repo, branch)?;
+    }
     let mut transaction = transaction(&repo, environment, SET_REF)?;
     transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
@@ -55,8 +56,10 @@ pub fn delete_ref(
     }
     validated_ref_name(&request.ref_name, request.allow_protected)?;
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
-    refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
+    if let Some(branch) = strip_prefix_ignore_case(&request.ref_name, LOCAL_BRANCH_REF_PREFIX) {
+        crate::ref_transaction::refuse_branch_deletion(&repo, branch, |_| false)?;
+    }
     let mut transaction = transaction(&repo, environment, DELETE_REF)?;
     transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
@@ -90,21 +93,6 @@ pub(crate) fn validated_ref_name(ref_name: &str, allow_protected: bool) -> Resul
 fn strip_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
     let head = value.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix).then(|| &value[prefix.len()..])
-}
-
-pub(crate) fn refuse_checked_out_branch(repo_path: &str, ref_name: &str) -> Result<(), Error> {
-    let Some(branch_name) = strip_prefix_ignore_case(ref_name, LOCAL_BRANCH_REF_PREFIX) else {
-        return Ok(());
-    };
-    for worktree in list_worktrees(repo_path)? {
-        if worktree.branch_name.as_deref() == Some(branch_name) {
-            return Err(Error::WorktreeBranchCheckedOut {
-                branch_name: branch_name.to_owned(),
-                worktree_path: worktree.path,
-            });
-        }
-    }
-    Ok(())
 }
 
 fn current_target(repo: &Repository, ref_name: &str) -> Result<Option<Oid>, Error> {

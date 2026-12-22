@@ -7,7 +7,8 @@ use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gitvane_core::remote_stacks::pull_request_parents;
 use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
+    LinkedPullRequests, LocalListing, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE,
+    RepositoryPullRequests,
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{Error, Result};
@@ -374,6 +375,7 @@ fn freshness_view(freshness: &PrCacheFreshness) -> FreshnessView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedView {
+    pub local: Option<Vec<LocalRowView>>,
     pub rows: Vec<PullRequestRowView>,
     pub freshness: FreshnessView,
     pub stale_remote: Option<String>,
@@ -793,6 +795,7 @@ impl RepositoryPullRequestsModel {
             let mut next = match self.state_views.remove(&state) {
                 Some(cached) => cached,
                 None => LinkedView {
+                    local: view.local.clone(),
                     rows: Vec::new(),
                     freshness: view.freshness.clone(),
                     stale_remote: view.stale_remote.clone(),
@@ -803,6 +806,7 @@ impl RepositoryPullRequestsModel {
                     counts: NO_COUNTS,
                 },
             };
+            next.local.clone_from(&view.local);
             next.loading = true;
             next.paging = false;
             let previous = std::mem::replace(view, next);
@@ -1361,6 +1365,12 @@ impl RepositoryPullRequestsModel {
             .context(&linked.repository, &linked.open_pull_requests, now_seconds)
             .rows(&linked.page.items)?;
         Ok(LinkedView {
+            local: match &linked.local {
+                LocalListing::Listed(records) => Some(records.iter().map(local_row).collect()),
+                LocalListing::RemoteEndpoint
+                | LocalListing::Unavailable(_)
+                | LocalListing::Refused(_) => None,
+            },
             rows,
             freshness: freshness_view(&linked.page.freshness),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),

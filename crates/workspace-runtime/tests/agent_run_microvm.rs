@@ -395,7 +395,17 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
             }
             _ => unreachable!(),
         }
-        let actual = locate_fixture(&resource, &app_data);
+        let actual = if case == "wrong_arch" {
+            let manifest = fs::read(guest.join("manifest.json")).expect("wrong arch manifest");
+            MicroVmBundle::locate_with_trusted_manifest_for_test(
+                &resource,
+                &app_data,
+                configured_resource_limits().expect("resource limits"),
+                &digest(&manifest),
+            )
+        } else {
+            locate_fixture(&resource, &app_data)
+        };
         let observed = match &actual {
             Ok(_) => String::from("accepted"),
             Err(error) => format!("{error:?}"),

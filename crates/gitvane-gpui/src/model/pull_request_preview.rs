@@ -72,8 +72,19 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Capacity => copy::PREVIEW_UNAVAILABLE_CAPACITY,
         PreviewUnavailable::Session => copy::PREVIEW_UNAVAILABLE_SESSION,
         PreviewUnavailable::Workspace => copy::PREVIEW_UNAVAILABLE_WORKSPACE,
-        PreviewUnavailable::Guest => copy::PREVIEW_UNAVAILABLE_GUEST,
+        PreviewUnavailable::GuestRuntime => copy::PREVIEW_UNAVAILABLE_GUEST_RUNTIME,
+        PreviewUnavailable::GuestCommand => copy::PREVIEW_UNAVAILABLE_GUEST_COMMAND,
         PreviewUnavailable::Storage => copy::PREVIEW_UNAVAILABLE_STORAGE,
+        PreviewUnavailable::Kvm => copy::PREVIEW_PREFLIGHT_KVM,
+        PreviewUnavailable::UserNamespaces => copy::PREVIEW_PREFLIGHT_USERNS,
+        PreviewUnavailable::AppArmor => copy::PREVIEW_PREFLIGHT_APPARMOR,
+        PreviewUnavailable::Entitlement => copy::PREVIEW_PREFLIGHT_ENTITLEMENT,
+        PreviewUnavailable::ScratchDisk => copy::PREVIEW_PREFLIGHT_SCRATCH,
+        PreviewUnavailable::GuestImage => copy::PREVIEW_PREFLIGHT_IMAGE,
+        PreviewUnavailable::GuestImageInvalid => copy::PREVIEW_PREFLIGHT_IMAGE_INVALID,
+        PreviewUnavailable::Sidecars => copy::PREVIEW_PREFLIGHT_SIDECARS,
+        PreviewUnavailable::Isolation => copy::PREVIEW_PREFLIGHT_ISOLATION,
+        PreviewUnavailable::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
     }
 }
 
@@ -330,7 +341,9 @@ impl PreviewModel {
             PreviewBody::Open(opened) => match &opened.session {
                 PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
                 PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
-                PreviewSessionOutcome::Absent => None,
+                PreviewSessionOutcome::Absent => {
+                    opened.preconditions.first().copied().map(unavailable_line)
+                }
             },
             PreviewBody::Opening => None,
         }
@@ -373,8 +386,11 @@ impl PreviewModel {
                     format!("{}{}{seeded}", copy::PREVIEW_REQUIREMENTS_PREFIX, requirement.name)
                 }));
                 if approved(settings) {
-                    view.can_start =
-                        !self.busy && launchable(settings) && startable(&opened.session);
+                    view.can_start = !self.busy
+                        && opened.preflight_error.is_none()
+                        && launchable(settings)
+                        && startable(&opened.session)
+                        && opened.preconditions.iter().all(|reason| reason.is_image());
                     if !launchable(settings) {
                         view.notice = Some(copy::PREVIEW_BROWSER_REQUIRED);
                     }
@@ -384,6 +400,14 @@ impl PreviewModel {
                 }
             }
         }
+        view.commands
+            .extend(opened.preconditions.iter().copied().map(unavailable_line).map(str::to_owned));
+        view.commands.extend(
+            opened
+                .preflight_error
+                .iter()
+                .flat_map(|error| [copy::PREVIEW_PREFLIGHT_FAILED.to_owned(), error.to_string()]),
+        );
         view.can_stop = !self.busy && stoppable(&opened.session).is_some();
         match &opened.session {
             PreviewSessionOutcome::Session(session) => {

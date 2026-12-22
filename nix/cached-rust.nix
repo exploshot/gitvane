@@ -4,7 +4,20 @@
 
 let
   craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
-  src = pkgs.lib.cleanSource ../.;
+  inputs = [
+    "Cargo.toml" "Cargo.lock" "rust-toolchain.toml" ".cargo"
+    "LICENSE" "NOTICE" "THIRD_PARTY_NOTICES.txt" "crates" "vendor"
+    "nix/guest-commands.json" "nix/egress-timeouts.json" "tools/ci/daemon_bundle.py"
+  ];
+  src = pkgs.lib.cleanSourceWith {
+    src = ../.;
+    filter = path: type:
+      let relative = pkgs.lib.removePrefix (toString ../. + "/") path;
+      in pkgs.lib.cleanSourceFilter path type && builtins.any (input:
+        relative == input || pkgs.lib.hasPrefix (input + "/") relative
+        || (type == "directory" && pkgs.lib.hasPrefix (relative + "/") input)
+      ) inputs;
+  };
   vendor = pkgs.lib.cleanSource (../. + "/vendor");
   dummySrc = craneLib.mkDummySrc {
     cleanCargoTomlFilter = path: path != [ "test" ] && craneLib.filters.cargoTomlDefault path;

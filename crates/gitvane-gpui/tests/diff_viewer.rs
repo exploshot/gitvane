@@ -255,3 +255,30 @@ fn chosen_lines_reach_every_hunk_mutation_as_a_line_selection() {
         assert_eq!(carried, selection);
     }
 }
+
+#[test]
+fn file_view_retains_each_unavailable_reason() {
+    use gitvane_gpui::organisms::FileContent;
+    let refused =
+        Error::FileInspectionRefused { path: "huge.txt".into(), reason: "file exceeds limit" };
+    let expected = refused.to_string();
+    let FileContent::Unavailable(reason) =
+        FileContent::from_read(Err(refused)).expect("unavailable pane")
+    else {
+        panic!("refused file became text");
+    };
+    let _: &gpui::SharedString = &reason;
+    assert_eq!(reason, expected);
+    let FileContent::Unavailable(reason) =
+        FileContent::from_read(Ok(vec![255])).expect("unavailable pane")
+    else {
+        panic!("invalid UTF-8 became text");
+    };
+    assert!(!reason.is_empty());
+    assert!(
+        matches!(FileContent::from_read(Ok(b"hello".to_vec())).unwrap(), FileContent::Text(text) if text == "hello")
+    );
+    assert!(
+        FileContent::from_read(Err(Error::Validation { reason: "read failed".into() })).is_err()
+    );
+}

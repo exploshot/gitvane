@@ -3,16 +3,17 @@ use std::path::Path;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::dependency_local::{
-    RoutedRead, distinct_rows, filter_rows, matched_dependency_tree, registry_selectors,
-    require_complete, require_readable, resolve_identity, routed_read, unavailable,
+    LIST_ROW_LIMIT, RoutedRead, distinct_rows, filter_rows, list_nodes, matched_dependency_tree,
+    registry_selectors, require_complete, require_readable, resolve_identity, routed_read,
+    truncate_listing, unavailable,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
     BumpTarget, DependencyInsight, DependencyInsightSettings, DependencyNode,
-    DependencyOriginOutcome, DependencyRelation, DependencyRevision, DependencyUsageQuery,
-    Ecosystem, LockRewriteBlocker, ProjectFileWrite, SyncAdvisoryCorpusRequest,
+    DependencyOriginOutcome, DependencyRevision, DependencyUsageQuery, Ecosystem,
+    LockRewriteBlocker, ProjectFileWrite, SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -41,8 +42,6 @@ const CONFIG_COMMAND: &str = "dependency.config";
 const SYNC_COMMAND: &str = "dependency.corpus.sync";
 const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
 const SCHEDULED_UNAVAILABLE: &str = "scheduled advisory corpus snapshot is unavailable";
-const REPORT_ROW_LIMIT: usize = 256;
-const REPORT_FINDINGS_PER_ROW: usize = 16;
 const REPORT_FIELD_LIMIT: usize = 160;
 const FINDINGS_LIMIT: usize = 1024;
 const UNROUTED_READ: &str = "dependency command issued a read that is not a dependency read";
@@ -216,7 +215,7 @@ fn text<T: Serialize>(value: &T) -> Result<String, Error> {
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let rendered = serde_json::to_string_pretty(&serialized)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
-    Ok(views::bounded_report(&rendered, REPORT_FIELD_LIMIT * REPORT_ROW_LIMIT))
+    Ok(views::bounded_report(&rendered, REPORT_FIELD_LIMIT * LIST_ROW_LIMIT))
 }
 
 type Failures = RefCell<Vec<(String, Failure)>>;
@@ -327,15 +326,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                     .map_err(|error| settled(&failed, &rev, error))?;
             require_readable(&notices)?;
             distinct_rows(&mut dependencies);
-            let mut nodes: Vec<DependencyNode> = if transitive {
-                inventory
-                    .nodes
-                    .into_iter()
-                    .filter(|node| matches!(node.relation, DependencyRelation::Transitive { .. }))
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let mut nodes = list_nodes(inventory.nodes, transitive);
             let mut scan_capped = false;
             if let Some(generation) = generation {
                 let (selectors, capped) = registry_selectors(&dependencies);
@@ -353,17 +344,11 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 dependencies = scanned.insights;
             }
             filter_rows(&mut dependencies, vulnerable, outdated)?;
-            let truncated = scan_capped
+            let rows_truncated = truncate_listing(&mut dependencies, &mut nodes);
+            let truncated = rows_truncated
+                || scan_capped
                 || incomplete.is_some()
-                || (transitive && inventory.truncated)
-                || dependencies.len() > REPORT_ROW_LIMIT
-                || nodes.len() > REPORT_ROW_LIMIT
-                || dependencies.iter().any(|row| row.findings.len() > REPORT_FINDINGS_PER_ROW);
-            dependencies.truncate(REPORT_ROW_LIMIT);
-            nodes.truncate(REPORT_ROW_LIMIT);
-            for row in &mut dependencies {
-                row.findings.truncate(REPORT_FINDINGS_PER_ROW);
-            }
+                || (transitive && inventory.truncated);
             recheck()?;
             let listing = Listing {
                 revision: inventory.revision_oid,

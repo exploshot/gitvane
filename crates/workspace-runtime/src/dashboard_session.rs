@@ -229,6 +229,7 @@ impl DashboardSession {
             None => graph_cache,
         };
         let services = ReadServices {
+            remote_credentials: None,
             graph_cache: Some(Arc::new(graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
                 git_engine::GraphPageLimits::default(),

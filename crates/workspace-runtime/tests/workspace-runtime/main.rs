@@ -178,6 +178,8 @@ mod presence_trust;
 mod preview;
 #[path = "../preview_configuration.rs"]
 mod preview_configuration;
+#[path = "../preview_preflight.rs"]
+mod preview_preflight;
 #[path = "../profile_writer.rs"]
 mod profile_writer;
 #[path = "../pull_request_inbox_gate.rs"]

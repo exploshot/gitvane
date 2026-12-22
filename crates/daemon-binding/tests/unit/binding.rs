@@ -1389,3 +1389,67 @@ fn agent_run_host_preserves_incompatible_schema_refusal() {
         Err(Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::StoreBusy })
     ));
 }
+
+#[tokio::test]
+async fn local_subtree_push_respects_destination_publication_lease() {
+    let (source, scope, _, binding) = fixture();
+    let binding =
+        binding.with_transport_credentials(Arc::new(providers_remote::HostSshAgent::disabled()));
+    let library = tempfile::tempdir().unwrap();
+    commit_subtree_fixture(
+        &git2::Repository::init(library.path()).unwrap(),
+        library.path(),
+        "library\n",
+    );
+    let destination = tempfile::tempdir().unwrap();
+    let target = git2::build::RepoBuilder::new()
+        .bare(true)
+        .clone(library.path().to_str().unwrap(), destination.path())
+        .unwrap();
+    let repository = git2::Repository::open(source.path()).unwrap();
+    commit_subtree_fixture(&repository, source.path(), "source\n");
+    repository.config().unwrap().set_str("user.name", "Fixture").unwrap();
+    repository.config().unwrap().set_str("user.email", "fixture@example.test").unwrap();
+    git_engine::add_subtree_with_remote(
+        source.path().to_str().unwrap(),
+        &shared_types::SubtreeAddRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: destination.path().to_str().unwrap().to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+    .unwrap();
+    enroll(&scope, destination.path());
+    let session = welcome("subtree-push-destination-lease");
+    binding.session_opened(&session).unwrap();
+    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    let lease = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(destination.path()).unwrap()),
+        "worker",
+        "destination",
+    )
+    .unwrap();
+    let mut push = request(&session, source_grant.clone(), 1);
+    push.method = RpcMethod::RepositoryTransport;
+    push.params = RepositoryOperation::Transport(TransportOperation::PushSubtree {
+        request: shared_types::SubtreePushRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: destination.path().to_str().unwrap().to_owned(),
+            git_ref: "exported".to_owned(),
+            configured_remote: None,
+        },
+    });
+    let error = binding.execute(push.clone(), Cancellation::default()).await.unwrap_err();
+    assert!(matches!(error, Error::RepositoryScopeBusy), "{error:?}");
+    assert!(target.find_reference("refs/heads/exported").is_err());
+    drop(lease);
+    push.id = RequestId::new(2).unwrap();
+    binding.execute(push, Cancellation::default()).await.unwrap();
+    assert!(target.find_reference("refs/heads/exported").is_ok());
+}

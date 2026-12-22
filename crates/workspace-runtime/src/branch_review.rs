@@ -111,7 +111,7 @@ pub(crate) fn load_scoped<S: Schema>(
     let name = scoped_name::<S>(scope);
     let document = TeamDocument::new(fresh_team_document_peer()?)?;
     for stored in list_team_changes(store, &name)? {
-        document.merge(&stored)?;
+        document.merge_stored(&stored)?;
     }
     Ok(document)
 }
@@ -127,7 +127,7 @@ pub(crate) fn persist_scoped<S: Schema>(
     store::claim_team_document(store, &name, &trust_scope, ForeignOwner::Contest)?;
     merge_team_snapshot(store, &name, |stored| {
         for update in stored {
-            document.merge(update)?;
+            document.merge_stored(update)?;
         }
         document.snapshot()
     })?;

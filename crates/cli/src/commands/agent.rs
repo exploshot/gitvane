@@ -53,7 +53,6 @@ use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
 
 const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
 const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
@@ -1053,8 +1052,8 @@ async fn run_with_services_mode(
                     workspace_runtime::jobs::MutationInterruption::Unsupported,
                     move |path, context| {
                         context.checkpoint()?;
-                        let repository_path = path.to_str().ok_or_else(|| Error::Validation {
-                            reason: REPOSITORY_PATH_INVALID.to_owned(),
+                        let repository_path = path.to_str().ok_or_else(|| {
+                            Error::RepositoryPathUnavailable { path: path.to_path_buf() }
                         })?;
                         gitvane_core::stack_journal::block_on(publish_author_run(
                             repository_path,

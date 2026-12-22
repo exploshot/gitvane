@@ -67,6 +67,22 @@ fn open_with(activity: RepositoryActivity) -> InsightsModel {
     model
 }
 
+#[test]
+fn unchanged_bodies_share_dense_bars_and_picking_preserves_prior_bodies() {
+    let mut model = open_with(ready(true, true));
+    let first = expect_ready(&model);
+    let second = expect_ready(&model);
+    assert!(first.volume.len() > 1);
+    assert_eq!(first.volume.as_ptr(), second.volume.as_ptr());
+    let start = first.volume[0].start_day;
+    model.pick(InsightsPick::Period(start));
+    let selected = expect_ready(&model);
+    assert!(selected.volume[0].selected);
+    assert!(!first.volume[0].selected);
+    model.clear_pick();
+    assert!(!expect_ready(&model).volume[0].selected);
+}
+
 fn expect_ready(model: &InsightsModel) -> Box<gitvane_gpui::model::InsightsReady> {
     match model.body(TODAY) {
         InsightsBody::Ready(ready) => ready,

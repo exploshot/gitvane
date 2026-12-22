@@ -438,7 +438,6 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
 
 const PURGE_REPOSITORY: &str = "/work/secrets-repo";
 const PURGE_FINGERPRINT: &str = "plan-1";
-
 fn purge_model(paths: &str) -> HistoryPurgeModel {
     let mut model = HistoryPurgeModel::default();
     model.open();
@@ -630,4 +629,17 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
         }
         other => panic!("unexpected plan {other:?}"),
     }
+}
+
+#[test]
+fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
+    let mut report = purge_report(None);
+    report.removed_paths = vec!["secret\n\t\r\u{1b}\u{202e}.env".to_owned()];
+    report.removed_path_count = 3;
+    let (heading, paths) = copy::history_purge_paths(&report).expect("matched paths");
+    assert_eq!(heading, copy::HISTORY_PURGE_MATCHED_PATHS);
+    assert_eq!(paths, ["secret\\n\\t\\r\\u{1b}\\u{202e}.env", "and 2 more"]);
+    report.removed_paths.clear();
+    report.removed_path_count = 0;
+    assert!(copy::history_purge_paths(&report).is_none());
 }

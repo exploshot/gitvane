@@ -267,6 +267,34 @@ fn stage_create_multiplan_execution(
 }
 
 impl SqlStore {
+    pub async fn has_multiplan_build(
+        &self,
+        multiplan_id: String,
+        pr_id: String,
+        content_hash: String,
+    ) -> Result<bool> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            let snapshot = durable.snapshot()?;
+            snapshot.try_any_in_prefix(
+                &crate::engine::FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
+                &crate::engine::RecordKey::new().text(&multiplan_id).text(&pr_id),
+                |(_, id)| {
+                    let execution = get_flow_execution(&snapshot, id)?;
+                    Ok(!matches!(
+                        execution.state,
+                        FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
+                    ) && execution
+                        .package
+                        .multiplan_approval
+                        .as_ref()
+                        .is_some_and(|gate| gate.approved_content_hash == content_hash))
+                },
+            )
+        })
+        .await
+    }
+
     pub async fn list_multiplan_flow_executions(
         &self,
         multiplan_id: String,

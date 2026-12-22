@@ -2,10 +2,8 @@ use gitvane_gpui::model::{CardView, IssuePill, ProviderReference};
 use shared_types::provider::{
     ProviderIssue, ProviderKind, ProviderReferenceOutcome, ProviderRequestState,
 };
-
 const UNSAFE_URL: &str = "javascript:alert(1)";
 const KEY: &str = "#7";
-
 fn issue(url: &str) -> ProviderReferenceOutcome {
     ProviderReferenceOutcome::Issue {
         issue: ProviderIssue {
@@ -49,4 +47,13 @@ fn a_failed_lookup_leaves_no_card_and_can_be_retried() {
     assert!(pill.ready(KEY).is_none());
     assert!(!pill.take_clicked(generation, KEY));
     assert!(pill.begin(KEY).is_some());
+}
+
+#[test]
+fn review_tree_progress_hides_a_total_below_the_loaded_population() {
+    use gitvane_gpui::copy::review_tree_progress;
+    assert_eq!(review_tree_progress(4, Some(3)), "4");
+    assert_eq!(review_tree_progress(4, Some(4)), "4 of 4");
+    assert_eq!(review_tree_progress(4, Some(5)), "4 of 5");
+    assert_eq!(review_tree_progress(4, None), "4");
 }

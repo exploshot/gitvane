@@ -6,9 +6,9 @@ use std::rc::Rc;
 use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
-    muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action, text_input,
-    virtual_list,
+    ActionHandler, ButtonKind, ScrollRegion, TooltipExt, action_click, button, edit_action,
+    mono_text, muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -234,20 +234,21 @@ fn local_list(
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    div()
-        .debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(copy::REPO_PR_LOCAL_TITLE))
-        .child(if rows.is_empty() {
-            empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
-        } else {
-            layout::column(layout::COMPACT).children(
-                rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)),
-            )
-        })
-        .child(local_form(form, branches, on_action))
+    v_flex().debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned()).min_h_0().child(
+        v_flex()
+            .gap_1()
+            .child(section_title(copy::REPO_PR_LOCAL_TITLE))
+            .child(if rows.is_empty() {
+                empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
+            } else {
+                layout::column(layout::COMPACT).children(
+                    rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)),
+                )
+            })
+            .child(local_form(form, branches, on_action))
+            .min_h_0()
+            .scroll_y_fit(REPO_PR_LOCAL_SELECTOR),
+    )
 }
 
 fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
@@ -299,8 +300,15 @@ fn linked(
 ) -> Div {
     let filter = panel.filter;
     let visible = &panel.shown;
-    v_flex().flex_1().min_h_0().gap_1().child(
-        if (view.loading || view.paging) && visible.is_empty() {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap_1()
+        .children(view.local.as_ref().filter(|rows| !rows.is_empty()).map(|rows| {
+            local_list(rows, panel.local_form, &panel.branches, on_action)
+                .max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
+        }))
+        .child(if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
@@ -310,8 +318,7 @@ fn linked(
             filtered_out(filter, on_action).into_any_element()
         } else {
             repository_list(visible, panel, on_action).into_any_element()
-        },
-    )
+        })
 }
 
 fn unloaded() -> Div {
@@ -328,7 +335,7 @@ fn body_content(
             .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => {
-            local_list(rows, view.local_form, &view.branches, on_action)
+            local_list(rows, view.local_form, &view.branches, on_action).flex_1()
         }
         RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }
@@ -368,7 +375,7 @@ pub fn repository_pull_requests_panel(
     header: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    panel_frame(REPO_PR_PANEL_SELECTOR).child(header).child(match view.body {
+    panel_frame(REPO_PR_PANEL_SELECTOR).flex_1().min_h_0().child(header).child(match view.body {
         Some(body) => body_content(body, view, on_action),
         None => unloaded(),
     })

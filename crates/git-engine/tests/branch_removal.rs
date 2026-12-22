@@ -833,8 +833,13 @@ fn delete_branch_if_tip_refuses_the_bare_repository_head_branch() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init_bare(directory.path()).unwrap();
     let symbolic_head = repo.find_reference("HEAD").unwrap();
-    let head_branch =
-        symbolic_head.symbolic_target().unwrap().strip_prefix("refs/heads/").unwrap().to_owned();
+    let head_branch = symbolic_head
+        .symbolic_target()
+        .unwrap()
+        .unwrap()
+        .strip_prefix("refs/heads/")
+        .unwrap()
+        .to_owned();
     let tip = root_commit(&repo);
     repo.reference(&format!("refs/heads/{head_branch}"), tip, true, "seed head branch").unwrap();
 

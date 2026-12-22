@@ -6,6 +6,7 @@ use providers_remote::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_codec::{decode_hello, decode_welcome, encode_hello};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;

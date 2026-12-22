@@ -389,8 +389,8 @@ fn a_vanished_inspected_worktree_clears_its_file_rows() {
     let displaced = fixture.root.path().join("vanished");
     fs::rename(&fixture.linked, &displaced).expect("move worktree");
     mounted.click(
-        &gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_REFRESH)
-            .to_string(),
+        gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_REFRESH)
+            .as_ref(),
     );
     for _ in 0..POLLS {
         mounted.redraw();

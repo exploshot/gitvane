@@ -4,6 +4,8 @@ const GIB = 1024 ** 3
 // Measured maximum RSS of one rustc is 2.15 GiB (NGG-4143 review), so a job is budgeted at 2 GiB.
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
+// 198 rustc threads on the musl allocator spent 98% of 72 CPU hours in the kernel (NGG-3711).
+const MAX_MUSL_RELEASE_JOBS = 16
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
@@ -123,6 +125,10 @@ export function sizeReleaseBuild(capacity: EngineCapacity): number {
     throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
   }
   return jobs
+}
+
+export function sizeMuslReleaseBuild(capacity: EngineCapacity): number {
+  return Math.min(sizeReleaseBuild(capacity), MAX_MUSL_RELEASE_JOBS)
 }
 
 export function sizeRustTestThreads(cargoJobs: number, concurrentShards: number = 1): number {

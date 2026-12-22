@@ -79,7 +79,10 @@ fn device_row(
         .child(section_title(entry.label.clone()))
         .child(badge(copy::space_role_label(entry.role), BadgeTone::Neutral))
         .children(ownership.map(|line| badge(line, BadgeTone::Accent)));
-    let account = space.accounts.get(&entry.device_id).map(copy::space_account_name);
+    let account = space
+        .accounts
+        .get(&entry.device_id)
+        .map(|account| escape_control(&copy::space_account_name(account)));
     let line = copy::space_device_line(*device, account);
     let line = mono_text(line, theme::palette().text_muted);
     row(&entry.device_id, title, line, controls)

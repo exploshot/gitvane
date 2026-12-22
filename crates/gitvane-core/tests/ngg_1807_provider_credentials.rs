@@ -174,7 +174,7 @@ async fn connect_during_keychain_approval_survives_restore() {
                 deployment: ProviderDeployment::Cloud,
                 api_origin: "https://api.github.com".to_owned(),
                 web_origin: "https://github.com".to_owned(),
-                token: CREDENTIAL.to_owned(),
+                token: CREDENTIAL.to_owned().into(),
                 token_kind: ProviderTokenKind::PersonalAccess,
                 proxy: None,
                 trusted_root_pem: None,

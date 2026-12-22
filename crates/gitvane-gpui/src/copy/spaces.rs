@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use gitvane_core::space_service::{
     GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceAccountName, SpaceDeletion,
 };
@@ -7,7 +5,7 @@ use shared_errors::Error;
 use shared_types::SpaceRole;
 use team_docs::{DeviceId, RecordChange, SpaceId};
 use workspace_runtime::space_admin::{AccessCut, AdminOutcome, Removal};
-use workspace_runtime::space_replica::PullOutcome;
+use workspace_runtime::space_replica::{PullOutcome, TakenVersion};
 
 use super::{CANCEL, DETAIL_SEPARATOR};
 use crate::model::{SpaceState, SpaceStep};
@@ -251,8 +249,9 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
         }
         SpaceStep::TakeVersion { scope, .. } => {
             step(SPACE_TAKE_VERSION, SPACE_TAKE_VERSION).text(format!(
-                "{scope}: your copy is replaced by the version of the space. It is kept in a \
-                file first, and the message list names that file."
+                "{scope}: your copy is replaced by the version of the space, made of what was \
+                published to it first. Comments of yours that are not in the space leave the \
+                review. Your copy is kept in a file first, and the message list names that file."
             ))
         }
         SpaceStep::DropTrust { label, .. } => {
@@ -294,7 +293,7 @@ pub fn space_fingerprint(device: DeviceId) -> String {
 }
 
 pub fn space_account_name(account: &SpaceAccountName) -> String {
-    format!("{} account {}", account.provider, account.subject)
+    format!("Relay says: {} account {}", account.provider, account.subject)
 }
 
 pub fn space_device_line(device: DeviceId, account: Option<String>) -> String {
@@ -305,8 +304,15 @@ pub fn space_device_line(device: DeviceId, account: Option<String>) -> String {
     }
 }
 
-pub fn space_version_taken(copy: &Path) -> String {
-    format!("Your earlier copy is kept in {}", copy.display())
+pub fn space_version_taken(taken: &TakenVersion) -> String {
+    let mut lines = vec![format!("Your earlier copy is kept in {}", taken.copy.display())];
+    lines.extend(taken.refused.iter().map(|device| {
+        format!("Still refused: conflicting edits of device {}", device.fingerprint())
+    }));
+    if taken.dropped > 0 {
+        lines.push(format!("{} earlier entries are not part of this version", taken.dropped));
+    }
+    lines.join("\n")
 }
 
 pub fn space_device(label: &str, device: DeviceId) -> String {

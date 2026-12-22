@@ -143,7 +143,7 @@ pub(crate) async fn advance(
         }
         (SpaceStep::TakeVersion { space, document, .. }, _) => {
             let taken = service.take_space_version(space, document).await?;
-            Next { done: Some((space, copy::space_version_taken(&taken.copy))), ..Next::default() }
+            Next { done: Some((space, copy::space_version_taken(&taken))), ..Next::default() }
         }
         (SpaceStep::DropTrust { space, device, .. }, _) => {
             service.drop_removed_trust(space, device).await?;

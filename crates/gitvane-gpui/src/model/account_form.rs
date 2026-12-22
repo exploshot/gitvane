@@ -442,7 +442,7 @@ impl AccountForm {
                 deployment: self.deployment,
                 api_origin: self.api_origin.trim().to_owned(),
                 web_origin: self.web_origin.trim().to_owned(),
-                token: self.token.trim().to_owned(),
+                token: self.token.trim().to_owned().into(),
                 token_kind: self.token_kind,
                 proxy: optional(&self.proxy),
                 trusted_root_pem: optional(&self.trusted_root),

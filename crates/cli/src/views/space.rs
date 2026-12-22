@@ -22,7 +22,8 @@ pub const REPLACE_QUESTION: &str = "This device already has this space. Joining 
     the device list it trusts now. Continue only if a member told you over another channel that \
     the space needs it.\n";
 pub const TAKE_VERSION_QUESTION: &str = "Your copy of the document is replaced by the version \
-    of the space. Your copy is kept in a file first.\n";
+    of the space, made of what was published to it first. Comments of yours that are not in the \
+    space leave the review. Your copy is kept in a file first.\n";
 const TITLE: &str = "Spaces";
 const MILLIS_PER_MINUTE: i64 = 60 * 1000;
 const NO_SPACES: &str = "Spaces\nThis device has no space.\n";
@@ -111,10 +112,10 @@ pub fn listing(listing: &MemberListing) -> Result<String> {
     let mut text = members(&listing.status)?;
     for (device, account) in &listing.accounts {
         text.push_str(&format!(
-            "Account of {}: {} {}\n",
+            "Relay says: {} is {} account {}\n",
             fingerprint(device)?,
-            sanitize(&account.provider),
-            sanitize(&account.subject)
+            account.provider.escape_default(),
+            account.subject.escape_default()
         ));
     }
     for conflict in &listing.conflicts {
@@ -138,11 +139,21 @@ pub fn listing(listing: &MemberListing) -> Result<String> {
 }
 
 pub fn version_taken(taken: &TakenVersion) -> String {
-    format!(
+    let mut text = format!(
         "Took the space's version of {}. Your copy is in {}\n",
         taken.document,
         taken.copy.display()
-    )
+    );
+    for device in &taken.refused {
+        text.push_str(&format!(
+            "Still refused: conflicting edits of device {}\n",
+            device.fingerprint()
+        ));
+    }
+    if taken.dropped > 0 {
+        text.push_str(&format!("{} earlier entries are not part of this version\n", taken.dropped));
+    }
+    text
 }
 
 pub fn trust_dropped(device: DeviceId) -> String {

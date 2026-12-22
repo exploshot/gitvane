@@ -451,11 +451,15 @@ async fn taking_the_space_version_keeps_the_own_copy_in_a_file() {
         scope: identity_of_document.scope().to_owned(),
     };
     store::register_linked_document(&reader.store, REPOSITORY, &stored).expect("registered");
-    let payload = version("theirs").all_updates().expect("updates");
-    let signer = identity(OWNER);
-    let form = UpdateForm::Difference;
-    let sealed = SpaceEntry::seal(&team.keys, &signer, &identity_of_document, form, &payload);
-    let hash = team.log.add(&sealed.expect("sealed"));
+    let publish_as = |seed: u8, thread: &str| {
+        let payload = version(thread).all_updates().expect("updates");
+        let signer = identity(seed);
+        let form = UpdateForm::Difference;
+        let sealed = SpaceEntry::seal(&team.keys, &signer, &identity_of_document, form, &payload);
+        team.log.add(&sealed.expect("sealed"))
+    };
+    let hash = publish_as(OWNER, "theirs");
+    let forked = publish_as(REMOVED, "forked");
     reader.pull().await;
     let refused = StoredSpaceEntryState::Rejected(SpaceRejection::ReusedOperation);
     assert_eq!(reader.state(hash), Some(refused));
@@ -465,6 +469,8 @@ async fn taking_the_space_version_keeps_the_own_copy_in_a_file() {
     let taken = take_space_version(&mut replica, &mut log, name).await.expect("taken");
     assert_eq!(reader.threads(), ["theirs"]);
     assert_eq!(reader.state(hash), Some(StoredSpaceEntryState::Merged));
+    assert_eq!(reader.state(forked), Some(refused));
+    assert_eq!(taken.refused, [identity(REMOVED).device_id()]);
     let kept = TeamDocument::<Threads>::new(78).expect("replica");
     kept.merge(&std::fs::read(taken.copy).expect("copy")).expect("merged");
     let threads = kept.threads().expect("threads");

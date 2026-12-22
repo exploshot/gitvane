@@ -343,6 +343,7 @@ pub fn keep_team_document_copy(store: &SqlStore, copy: &[u8]) -> Result<PathBuf>
         .write(true)
         .open(&path)
         .and_then(|mut file| file.write_all(copy).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::File::open(&directory)?.sync_all())
         .map_err(|error| failed(&error.to_string()))?;
     Ok(path)
 }

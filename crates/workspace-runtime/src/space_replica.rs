@@ -54,6 +54,9 @@ pub struct PullOutcome {
 pub struct TakenVersion {
     pub document: String,
     pub copy: PathBuf,
+    #[serde(serialize_with = "devices_hex")]
+    pub refused: Vec<DeviceId>,
+    pub dropped: usize,
 }
 
 pub(crate) struct Arrival {
@@ -348,23 +351,36 @@ impl OpenSpace {
         let copy = store::keep_team_document_copy(&self.store, &own)?;
         let snapshot = taken.document().snapshot()?;
         store::replace_team_changes(&self.store, name, &held, &snapshot)?;
-        let settled: Vec<_> = self
-            .rows()?
-            .into_iter()
-            .filter(|(_, row)| row.document.as_deref() == Some(name))
-            .filter(|(_, row)| {
-                row.state == REUSED || (row.state == RETRY && applied.contains_key(&row.hash))
-            })
-            .map(|(seq, row)| {
-                let spans = applied.get(&row.hash).into_iter().flatten().copied().collect();
-                let state = StoredSpaceEntryState::Merged;
-                (seq, StoredSpaceEntry { state, spans, ..row })
-            })
-            .collect();
+        let mut refused = Vec::new();
+        let mut dropped = BTreeSet::new();
+        let mut settled = Vec::new();
+        for (seq, row) in self.rows()? {
+            if row.document.as_deref() != Some(name) {
+                continue;
+            }
+            match applied.get(&row.hash) {
+                Some(spans) if row.state == REUSED || row.state == RETRY => {
+                    let state = StoredSpaceEntryState::Merged;
+                    settled.push((seq, StoredSpaceEntry { state, spans: spans.clone(), ..row }));
+                }
+                Some(_) => {}
+                None if row.state == REUSED => {
+                    let author = DeviceId::from_bytes(row.author);
+                    if !refused.contains(&author) {
+                        refused.push(author);
+                    }
+                }
+                None if row.state == StoredSpaceEntryState::Merged => {
+                    dropped.insert(row.hash);
+                }
+                None => {}
+            }
+        }
         for part in settled.chunks(SETTLE_ROWS) {
             self.settle(part.to_vec(), Vec::new())?;
         }
-        Ok(TakenVersion { document: name.to_owned(), copy })
+        let dropped = dropped.len();
+        Ok(TakenVersion { document: name.to_owned(), copy, refused, dropped })
     }
 
     pub(crate) fn missing_records(&self, present: &BTreeSet<SpaceHash>) -> Result<MissingRecords> {

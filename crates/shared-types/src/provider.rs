@@ -1,5 +1,7 @@
 use std::fmt;
 
+use zeroize::Zeroizing;
+
 const GITHUB_LABEL: &str = "github";
 const GITLAB_LABEL: &str = "gitlab";
 const FORGEJO_LABEL: &str = "forgejo";
@@ -69,6 +71,12 @@ pub enum ProviderTokenKind {
     OAuth,
 }
 
+fn secret<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Zeroizing<String>, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(Zeroizing::new)
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConnectRequest {
@@ -76,7 +84,8 @@ pub struct ProviderConnectRequest {
     pub deployment: ProviderDeployment,
     pub api_origin: String,
     pub web_origin: String,
-    pub token: String,
+    #[serde(deserialize_with = "secret")]
+    pub token: Zeroizing<String>,
     pub token_kind: ProviderTokenKind,
     pub proxy: Option<String>,
     pub trusted_root_pem: Option<String>,

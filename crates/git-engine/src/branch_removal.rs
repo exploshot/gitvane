@@ -12,7 +12,10 @@ use crate::{
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
-    worktrees::{get_worktree_state, list_worktrees, remove_ignored_only_worktree},
+    worktrees::{
+        StagedWorktreeRemoval, finish_staged_worktree_removal, get_worktree_state, list_worktrees,
+        stage_worktree_removal,
+    },
 };
 
 // see NGG-445
@@ -34,12 +37,42 @@ pub fn remove_branch_and_worktree(
     remove_branch_and_worktree_with(repo_path, base_ref, request, || {}, environment)
 }
 
+pub fn stage_branch_and_worktree_removal(
+    repo_path: &str,
+    base_ref: &str,
+    request: &BranchRemovalRequest,
+    environment: crate::GitEnvironmentPolicy,
+    staged: &mut Option<StagedWorktreeRemoval>,
+) -> Result<BranchRemovalOutcome, Error> {
+    stage_removal(repo_path, base_ref, request, || {}, environment, staged)
+}
+
 pub fn remove_branch_and_worktree_with(
     repo_path: &str,
     base_ref: &str,
     request: &BranchRemovalRequest,
     before_worktree_removal: impl FnOnce(),
     environment: crate::GitEnvironmentPolicy,
+) -> Result<BranchRemovalOutcome, Error> {
+    let mut staged = None;
+    let removed = stage_removal(
+        repo_path,
+        base_ref,
+        request,
+        before_worktree_removal,
+        environment,
+        &mut staged,
+    );
+    finish_staged_worktree_removal(removed, staged)
+}
+
+fn stage_removal(
+    repo_path: &str,
+    base_ref: &str,
+    request: &BranchRemovalRequest,
+    before_worktree_removal: impl FnOnce(),
+    environment: crate::GitEnvironmentPolicy,
+    staged: &mut Option<StagedWorktreeRemoval>,
 ) -> Result<BranchRemovalOutcome, Error> {
     if base_ref.is_empty() || base_ref.chars().any(char::is_control) {
         return Err(rejected(BranchRemovalRejection::BaseRefMalformed));
@@ -184,7 +217,7 @@ pub fn remove_branch_and_worktree_with(
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
             before_worktree_removal();
-            remove_ignored_only_worktree(repo_path, &worktree.path)?;
+            stage_worktree_removal(repo_path, &worktree.path, 0, staged)?;
             Some(worktree.path.clone())
         }
         None => None,

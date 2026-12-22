@@ -33,6 +33,7 @@ const DIRTY_REASON: &str = "contains modified or untracked files";
 const UNPUSHED_BRANCH: &str = "unpushed-work";
 const NESTED_WORKTREE: &str = "submodule-worktree";
 const SUBMODULE_PATH: &str = "vendor-sub";
+const SUBMODULE_ORIGIN: &str = "submodule-origin";
 const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 const ALLOW_FILE_PROTOCOL: [&str; 2] = ["-c", "protocol.file.allow=always"];
 const EXCLUDE_FILE: &str = "info/exclude";
@@ -323,8 +324,10 @@ fn git_in(directory: &Path, arguments: &[&str]) {
 }
 
 fn submodule_worktree(fixture: &common::Fixture) -> PathBuf {
+    let origin = fixture.temp.path().canonicalize().unwrap().join(SUBMODULE_ORIGIN);
     let remote = common::repository();
-    git_in(&fixture.path, &["submodule", "add", remote.path.to_str().unwrap(), SUBMODULE_PATH]);
+    std::fs::rename(&remote.path, &origin).unwrap();
+    git_in(&fixture.path, &["submodule", "add", origin.to_str().unwrap(), SUBMODULE_PATH]);
     git_in(&fixture.path, &["commit", "-m", "record submodule"]);
     create_contained_branch(fixture, SUBMODULE_BRANCH);
     let worktree = add_worktree(fixture, SUBMODULE_BRANCH);
@@ -390,6 +393,14 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_worktree_holds_a_deta
         let nested = submodule.ancestors().nth(2).unwrap().join(NESTED_WORKTREE);
         git_in(submodule, &["worktree", "add", "--detach", nested.to_str().unwrap()]);
         git_in(&nested, &["commit", "--allow-empty", "-m", "unpushed"]);
+    });
+}
+
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_origin_no_longer_exists() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        let missing = submodule.join(NESTED_WORKTREE);
+        git_in(submodule, &["remote", "set-url", "origin", missing.to_str().unwrap()]);
     });
 }
 

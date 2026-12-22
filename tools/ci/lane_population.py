@@ -152,7 +152,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 45),
-    'git-engine': ('git_engine_integration', 1078),
+    'git-engine': ('git_engine_integration', 1079),
     'agents': ('agents_integration', 251),
     'gitvane-core': ('issue_tracker_origin', 10),
     'store': ('store_integration', 424),
@@ -160,14 +160,14 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 15),
     'shared-types': ('shared_types_integration', 216),
     'workspace-runtime': ('workspace_runtime_integration', 737),
-    'gitvane-cli': ('gitvane_cli_integration', 616),
-    'gitvane-gpui': ('gitvane_gpui_integration', 410),
+    'gitvane-cli': ('gitvane_cli_integration', 617),
+    'gitvane-gpui': ('gitvane_gpui_integration', 411),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 250,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 239, 'git-engine': 1075, 'shared-types': 217, 'workspace-runtime': 738, 'gitvane-cli': 614, 'providers': 452}
+MACOS_CONSOLIDATED_TESTS = {'agents': 239, 'git-engine': 1076, 'shared-types': 217, 'workspace-runtime': 738, 'gitvane-cli': 615, 'providers': 452}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 745}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 9),
@@ -213,7 +213,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',
     'agent-mcp': '890d2495604b919ebc14e5db557c9a9ff62e451312423be96cb3503f157d6206',
-    'git-engine': 'ff4a5ea092939324a346093974ec3e0952a9bc4a1124eac4aa9ae36c44799856',
+    'git-engine': '0f6c2c5b9273d6f421d665f3062d696427d50be2cf1f51c1105bb0200c0ce7d7',
     'agents': '45fe57ace464ffe9f06b4028208fc7cded3240684d06b22237f83b65b9e8eeb7',
     'gitvane-core': '15beb86dc1526eadf4c42ade2aa8c74804d6d28845d66c142ac91f7327c72fee',
     'gitvane-core/remote_integrations': '11ba2ec06ce6b18ef5c35bfa6051d660d773f802a4bd10a9c8e5a21938dfaf54',
@@ -236,8 +236,8 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '854b96f7e92d66b70773d6d3fca407ce866471066f5badd102fbc813d33e0ddb',
     'shared-errors': '5f9425d82c163ee366a7051b28ddf4b00bd4928acb0ead41fd811a5671a7fcd0',
     'shared-types': '5b82503822b5134cc99a2386540b27479fb783924f3b871fd35709f263704788',
-    'gitvane-cli': 'ffc14cf3328e3f27392671e4cd7635b4259ca71e704d5fde5e7de9bc7c0cd1a5',
-    'gitvane-gpui': 'a5806d7becc7694af3e076d45c71a1a2c7c61669afd643321d5b30135d417ef4',
+    'gitvane-cli': '241f8752e77b2630912f56bb424a3212e6ca687367023805f28edbcce5d20ca2',
+    'gitvane-gpui': '4b2a1c3f47aba050cd4f2bf5f04dfba79d0ac4679ce24ea73f1899be6d277307',
     'workspace-runtime': '3b9404338f5df3dff112aa25f8734f4f3000b16b5b0b9a1132729992960a1f74',
     'workspace-runtime+lease-test-support': 'f7fc2efce650fae38729bcfa2af695a5f755f6595f81a373a85e05ffc537e6ba',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
@@ -250,10 +250,10 @@ AARCH64_LINUX_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'providers': '0b17a14bfe96fc127f71496903603ded2574549f11c114e20c78bf9bba9dee4f',
-    'git-engine': '69bfecf6e51f1791ef7d0ef71be78fe9789309e23cd53fdc7609d1f5b9452cf0',
+    'git-engine': '9b9790d13bd01ce41349031e184e96520b2516475590049f72078a2f330dc4e5',
     'agents': '9f83e953615dd8e8e4c3d36765b469ecc1c20fa5633a3a30ac59fbee5ae92d3a',
     'shared-types': 'dfe8657056fbbcc24317f5485a77143569190da74406439e0e5f954cb68994c2',
-    'gitvane-cli': 'e35bf8f49dafa59abc5de0ba272c1993bdbbd77d5a391b9341fd079a476a332a',
+    'gitvane-cli': 'df4b29f3d75ec976481d2bafba6ec73d42fc82791d9df121532a0c503fb0545c',
     'workspace-runtime': '8d82124b99ec577cd0e8e3a15d28b5c941e5d15e30c7c57baa31d0aaefb226c5',
     'workspace-runtime+lease-test-support': 'e857e4595118782c476ff3180d00608debce1d009d00722ace2a7397df059c24',
 }

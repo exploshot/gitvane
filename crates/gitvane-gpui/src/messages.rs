@@ -1185,9 +1185,6 @@ impl Render for MessageCentre {
         div()
             .id(TOAST_HOST_ID)
             .debug_selector(|| TOAST_HOST_ID.to_owned())
-            .absolute()
-            .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
-            .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
             .when(!toasts.is_empty(), InteractiveElement::occlude)
             .child(

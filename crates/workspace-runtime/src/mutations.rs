@@ -40,7 +40,9 @@ use shared_types::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tokio::sync::oneshot::{self, error::TryRecvError};
 
+const DELETE_WORKTREE_FILES: &str = "delete_worktree_files";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
@@ -981,7 +983,8 @@ where
     } else {
         MutationInterruption::Unsupported
     };
-    scheduler
+    let (deletion_sender, mut deletion) = oneshot::channel();
+    let outcome = scheduler
         .run_mutation(interruption, Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
@@ -995,7 +998,8 @@ where
                 }
             };
             let mut result = None;
-            guard.execute_with_publication(&mut |publication| {
+            let mut staged = None;
+            let executed = guard.execute_with_publication(&mut |publication| {
                 let checkpoint = || {
                     scope.validate_repository_admission(&admission)?;
                     context.checkpoint()?;
@@ -1029,17 +1033,31 @@ where
                         &checkpoint,
                         &progress,
                         &begin_publication,
+                        &mut staged,
                     )
                 })?);
                 Ok(())
-            })?;
+            });
+            if let Some(staged) = staged
+                && deletion_sender
+                    .send(tokio::task::spawn_blocking(move || staged.delete()))
+                    .is_err()
+            {
+                tracing::info!("worktree files are deleted after the caller left");
+            }
+            executed?;
             let mut result = result.ok_or_else(|| Error::Validation {
                 reason: "mutation publication returned no result".to_owned(),
             })?;
             crate::lease_gate::discard_removed_worktrees(&scope, &admission, removed, &mut result)?;
             Ok(result)
         })
-        .await
+        .await;
+    let deleted = match deletion.try_recv() {
+        Ok(deletion) => crate::blocking::joined(DELETE_WORKTREE_FILES, deletion).await,
+        Err(TryRecvError::Empty | TryRecvError::Closed) => Ok(()),
+    };
+    git_engine::settle_staged_worktree_removal(outcome, deleted)
 }
 
 struct MutationSettings<'a> {
@@ -1055,6 +1073,7 @@ fn dispatch_mutation(
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
+    staged: &mut Option<git_engine::StagedWorktreeRemoval>,
 ) -> Result<MutationResult, Error> {
     let MutationSettings { environment, submodule_source, data_dir } = settings;
     checkpoint()?;
@@ -1154,8 +1173,14 @@ fn dispatch_mutation(
                 .map(MutationResult::ResolveConflicts)
         }
         MutationOperation::RemoveBranchAndWorktree { base_ref, request } => {
-            git_engine::remove_branch_and_worktree(path, &base_ref, &request, environment)
-                .map(MutationResult::RemoveBranchAndWorktree)
+            git_engine::stage_branch_and_worktree_removal(
+                path,
+                &base_ref,
+                &request,
+                environment,
+                staged,
+            )
+            .map(MutationResult::RemoveBranchAndWorktree)
         }
         MutationOperation::UndoBranchRemoval { branch_name } => {
             git_engine::undo_branch_removal(path, &branch_name)
@@ -1380,7 +1405,7 @@ fn dispatch_mutation(
             .map(MutationResult::AddDetachedWorktree)
         }
         MutationOperation::RemoveWorktree { worktree_path, force } => {
-            git_engine::remove_worktree(path, &worktree_path, force)
+            git_engine::stage_worktree_removal(path, &worktree_path, force, staged)
                 .map(MutationResult::RemoveWorktree)
         }
         MutationOperation::RemoveWorktreeRegistration { worktree_path } => {
@@ -1391,8 +1416,14 @@ fn dispatch_mutation(
             git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)
         }
         MutationOperation::RemoveWorktreeWithBranch { request, force } => {
-            git_engine::remove_worktree_with_branch(path, &request, force, environment)
-                .map(MutationResult::RemoveWorktreeWithBranch)
+            git_engine::stage_worktree_removal_with_branch(
+                path,
+                &request,
+                force,
+                environment,
+                staged,
+            )
+            .map(MutationResult::RemoveWorktreeWithBranch)
         }
         MutationOperation::PruneWorktrees { abandon_cleanup } => {
             let abandoned = abandon_cleanup

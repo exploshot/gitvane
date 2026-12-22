@@ -44,21 +44,21 @@ fn exceeds_staged_depth(relative: &Path) -> bool {
     relative.components().count() >= MAX_STAGED_TREE_DEPTH
 }
 
-pub(crate) fn checkout_reaches_staged_depth_cap(checkout: &Path) -> io::Result<bool> {
+pub(crate) fn path_at_staged_depth_cap(checkout: &Path) -> io::Result<Option<std::path::PathBuf>> {
     let mut pending = vec![std::path::PathBuf::new()];
     while let Some(prefix) = pending.pop() {
         for entry in std::fs::read_dir(checkout.join(&prefix))? {
             let entry = entry?;
             let relative = prefix.join(entry.file_name());
             if exceeds_staged_depth(&relative) {
-                return Ok(true);
+                return Ok(Some(checkout.join(relative)));
             }
             if entry.file_type()?.is_dir() {
                 pending.push(relative);
             }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn reserve_quarantine_path(parent: &Path) -> io::Result<std::path::PathBuf> {
@@ -2430,6 +2430,28 @@ fn observed_bound_directory(
         Err(Errno::NOTDIR | Errno::LOOP) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+#[cfg(unix)]
+pub(crate) fn remove_staged_checkout(
+    staging: &Path,
+    checkout_name: &str,
+    expected_staging: (u64, u64),
+    expected_checkout: (u64, u64),
+) -> io::Result<()> {
+    if let Some(deep_path) = path_at_staged_depth_cap(&staging.join(checkout_name))? {
+        return Err(crate::merge_cleanup::invalid_cleanup(
+            &deep_path,
+            shared_errors::MergeCleanupCheck::StagedTreeDepth,
+        ));
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let staging_directory = open(staging, flags, Mode::empty()).map_err(io::Error::from)?;
+    if stat_identity(&fstat(&staging_directory).map_err(io::Error::from)?)? != expected_staging {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    remove_bound_tree(&staging_directory, OsStr::new(checkout_name), expected_checkout)?;
+    std::fs::File::from(staging_directory).sync_all()
 }
 
 #[cfg(unix)]

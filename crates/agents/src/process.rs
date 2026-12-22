@@ -4,7 +4,10 @@ use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerSpec, WorkerStartChecks,
     WorkerTiming, spawn_owned,
 };
-use crate::{DirectoryIdentity, LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
+use crate::{
+    ChildIoWait, DirectoryIdentity, LeaseError, LeaseId, LeaseService, MutationPermit,
+    PROCESS_CONTROL_INTERVAL, WorktreeHandle,
+};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::{Errno, FdFlags, fcntl_setfd, ioctl_fionread};
 use rustix::pipe::pipe;
@@ -1749,28 +1752,26 @@ impl ProcessGuard {
             }
             return Err(signal_error);
         }
+        let child = self.child_mut()?;
         let started = Instant::now();
-        let mut reaped = false;
-        let mut wait_failure = None;
-        while started.elapsed() < deadline {
-            match self.child_mut()?.try_wait() {
-                Ok(Some(_)) => {
-                    reaped = true;
-                    break;
+        if child.try_wait().map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?.is_none()
+        {
+            let wait = ChildIoWait::new(child)
+                .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+            while child
+                .try_wait()
+                .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?
+                .is_none()
+            {
+                if started.elapsed() >= deadline {
+                    return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
                 }
-                Ok(None) => thread::sleep(POLL_INTERVAL),
-                Err(error) => {
-                    wait_failure = Some(fault(WORKER_PROCESS_WAIT_OPERATION, error));
-                    break;
-                }
+                wait.wait(&[], &[], deadline.saturating_sub(started.elapsed()))
+                    .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
             }
         }
-        if reaped {
-            self.child = None;
-        } else if wait_failure.is_none() {
-            wait_failure = Some(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
-        }
-        completed(wait_failure)
+        self.child = None;
+        Ok(())
     }
 }
 impl Drop for ProcessGuard {
@@ -1922,6 +1923,7 @@ fn spawn(
 }
 
 struct Streams<'a> {
+    wait: ChildIoWait,
     input: &'a [u8],
     written: usize,
     stdin: Option<File>,
@@ -1933,6 +1935,7 @@ struct Streams<'a> {
 impl<'a> Streams<'a> {
     fn new(input: &'a [u8], sink: OutputSink) -> Self {
         Self {
+            wait: ChildIoWait::pipes_only(),
             input,
             written: 0,
             stdin: None,
@@ -1943,6 +1946,8 @@ impl<'a> Streams<'a> {
         }
     }
     fn attach(&mut self, child: &mut Child, input_pipe: InputPipe) -> WorkerResult<()> {
+        self.wait =
+            ChildIoWait::new(child).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
         let InputPipe { reader: stdin_reader, writer: stdin } = input_pipe;
         let stdout = child
             .stdout
@@ -1978,8 +1983,8 @@ impl<'a> Streams<'a> {
         started: Instant,
         limit: Duration,
     ) -> WorkerResult<Option<Stop>> {
-        let fed = self.feed()?;
-        let pumped = self.pump()?;
+        self.feed()?;
+        self.pump()?;
         if self.sink.detached() {
             return Ok(Some(Stop::Detached));
         }
@@ -1992,17 +1997,14 @@ impl<'a> Streams<'a> {
         if started.elapsed() >= limit {
             return Ok(Some(Stop::Expired));
         }
-        if !fed && !pumped {
-            thread::sleep(POLL_INTERVAL);
-        }
+        self.wait_io(limit.saturating_sub(started.elapsed()).min(PROCESS_CONTROL_INTERVAL), true)?;
         Ok(None)
     }
     fn linger(&mut self, group: Pid, grace: Duration) -> WorkerResult<()> {
         let started = Instant::now();
         while started.elapsed() < grace && !leader_exited(group)? {
-            if !self.pump()? {
-                thread::sleep(POLL_INTERVAL);
-            }
+            self.pump()?;
+            self.wait_io(grace.saturating_sub(started.elapsed()), false)?;
         }
         Ok(())
     }
@@ -2010,30 +2012,46 @@ impl<'a> Streams<'a> {
         self.stdin = None;
         let started = Instant::now();
         while started.elapsed() < window {
-            let pumped = self.pump()?;
-            if leader.reap()? && !group_alive(group)? {
+            self.pump()?;
+            let reaped = leader.reap()?;
+            if reaped {
+                self.wait = ChildIoWait::pipes_only();
+            }
+            if reaped && !group_alive(group)? {
                 while self.pump()? && started.elapsed() < window {}
                 return Ok(true);
             }
-            if !pumped {
-                thread::sleep(POLL_INTERVAL);
-            }
+            self.wait_io(
+                window.saturating_sub(started.elapsed()).min(PROCESS_CONTROL_INTERVAL),
+                false,
+            )?;
         }
         Ok(false)
     }
-    fn feed(&mut self) -> WorkerResult<bool> {
+    fn wait_io(&self, timeout: Duration, feed: bool) -> WorkerResult<()> {
+        let readable: Vec<_> = self
+            .stdout
+            .reader
+            .iter()
+            .map(AsFd::as_fd)
+            .chain(self.stderr.reader.iter().map(AsFd::as_fd))
+            .collect();
+        let writable: Vec<_> = self.stdin.iter().filter(|_| feed).map(AsFd::as_fd).collect();
+        self.wait
+            .wait(&readable, &writable, timeout)
+            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
+    }
+    fn feed(&mut self) -> WorkerResult<()> {
         let Some(stdin) = self.stdin.as_mut() else {
-            return Ok(false);
+            return Ok(());
         };
-        let mut progressed = false;
         while self.written < self.input.len() {
             match stdin.write(&self.input[self.written..]) {
                 Ok(0) => break,
                 Ok(count) => {
                     self.written += count;
-                    progressed = true;
                 }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(progressed),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(()),
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) if error.kind() == ErrorKind::BrokenPipe => {
                     return Err(fault(WORKER_PROCESS_INPUT_OPERATION, error));
@@ -2042,7 +2060,7 @@ impl<'a> Streams<'a> {
             }
         }
         self.stdin = None;
-        Ok(progressed)
+        Ok(())
     }
     fn verify_input_delivery(&self) -> WorkerResult<()> {
         let reader = self

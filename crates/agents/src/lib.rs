@@ -19,7 +19,12 @@ pub use worker::{
     OwnedWorker, WorkerContext, WorkerStartChecks, WorkerTiming, cancellation_refusal,
     start_owned_worker,
 };
+mod child_io;
 mod host_process;
+pub use child_io::{
+    CapturedOutput, ChildCapture, ChildCaptureOptions, ChildIoWait, PROCESS_CONTROL_INTERVAL,
+    capture_child,
+};
 pub mod os_sandbox;
 mod process;
 pub use host_process::{

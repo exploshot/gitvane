@@ -1,7 +1,6 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::io::Cursor;
 use std::num::IntErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
@@ -19,24 +18,7 @@ mod capture;
 const EXECUTABLE_MODE: u32 = 0o700;
 const CONFIG_TIMEOUT_TEST_LIMIT: Duration = Duration::from_secs(15);
 const OVERSIZED_OUTPUT_TEST_LIMIT: Duration = Duration::from_secs(5);
-const OVERSIZED_OUTPUT_BYTES: usize = 16 * 1024 + 1;
-const CAPTURE_TEST_MULTIPLIER: usize = 4;
-
-#[test]
-fn oversized_capture_never_retains_more_than_the_limit() {
-    let input = vec![b'x'; capture::OUTPUT_LIMIT * CAPTURE_TEST_MULTIPLIER];
-    let mut reader = Cursor::new(input);
-    let mut bytes = Vec::new();
-    loop {
-        match capture::read_available(&mut reader, &mut bytes).unwrap() {
-            capture::CaptureState::Pending => {}
-            capture::CaptureState::TooLarge => break,
-            capture::CaptureState::Complete => panic!("oversized input ended before refusal"),
-        }
-    }
-    assert_eq!(bytes.len(), capture::OUTPUT_LIMIT);
-    assert_eq!(reader.position(), (capture::OUTPUT_LIMIT + 1) as u64);
-}
+const OVERSIZED_OUTPUT_BYTES: usize = capture::OUTPUT_LIMIT + 1;
 
 #[test]
 fn oversized_capture_returns_cleanup_failure() {

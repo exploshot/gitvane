@@ -3,18 +3,17 @@ use crate::output::write_output;
 use crate::reply::{EXIT_SUCCESS, Failure, Output, Reply, to_value};
 use crate::target::Target;
 use crate::views;
+use agents::{ChildCaptureOptions, capture_child};
 use clap::Subcommand;
 use serde::Serialize;
 use serde_json::Value;
 use shared_errors::Error;
 use std::ffi::OsString;
 use std::future::Future;
-use std::io::Read;
 use std::process::Command;
 use std::process::{ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseState, RepositoryLeaseView, break_repository_lease, hold_repository_lease,
@@ -35,12 +34,9 @@ const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
-const CHILD_STDOUT_PIPE_MISSING: &str = "child stdout pipe is missing";
-const CHILD_STDERR_PIPE_MISSING: &str = "child stderr pipe is missing";
 const CHILD_SETUP_OPERATION: &str = "cli_child_setup";
 pub const STDIN_DRAIN_BUFFER_BYTES: usize = 8_192;
 pub const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
-const CHILD_OUTPUT_READ_BYTES: usize = 8_192;
 const CHILD_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 #[cfg(unix)]
 const SIGNAL_EXIT_BASE: i32 = 128;
@@ -86,17 +82,6 @@ struct ChildRecord {
     stderr: String,
     stdout_truncated: bool,
     stderr_truncated: bool,
-}
-
-#[derive(Clone, Default)]
-struct ChildOutput {
-    bytes: Vec<u8>,
-    truncated: bool,
-}
-
-enum ChildStream {
-    Stdout,
-    Stderr,
 }
 
 #[derive(Debug, Serialize)]
@@ -283,105 +268,26 @@ fn run_child(
                 path: None,
                 detail: error.to_string(),
             })?;
-        let (stdout, stderr) = with_child_setup(&mut process, |process| {
-            let stdout = process.stdout.take().ok_or_else(|| Error::Repo {
-                operation: CHILD_OPERATION,
-                path: None,
-                detail: CHILD_STDOUT_PIPE_MISSING.to_owned(),
-            })?;
-            let stderr = process.stderr.take().ok_or_else(|| Error::Repo {
-                operation: CHILD_OPERATION,
-                path: None,
-                detail: CHILD_STDERR_PIPE_MISSING.to_owned(),
-            })?;
-            set_nonblocking(&stdout)?;
-            set_nonblocking(&stderr)?;
-            Ok((stdout, stderr))
+        let capture = with_child_setup(&mut process, |process| {
+            capture_child(
+                process,
+                ChildCaptureOptions {
+                    input: None,
+                    max_output_bytes: MAX_CHILD_OUTPUT_BYTES,
+                    truncate: true,
+                    timeout: None,
+                    drain_timeout: CHILD_DRAIN_TIMEOUT,
+                    cancelled: None,
+                },
+            )
+            .map_err(child_io_error)
         })?;
-        let stdout_output = Arc::new(Mutex::new(ChildOutput::default()));
-        let stderr_output = Arc::new(Mutex::new(ChildOutput::default()));
-        let stop_readers = Arc::new(AtomicBool::new(false));
-        let (completion, completed) = mpsc::channel();
-        let stdout_capture = Arc::clone(&stdout_output);
-        let stdout_stop = Arc::clone(&stop_readers);
-        let stdout_completion = completion.clone();
-        let stdout_reader = std::thread::spawn(move || {
-            let result = read_child_output(stdout, stdout_capture, stdout_stop);
-            let _ = stdout_completion.send((ChildStream::Stdout, result));
-        });
-        let stderr_capture = Arc::clone(&stderr_output);
-        let stderr_stop = Arc::clone(&stop_readers);
-        let stderr_reader = std::thread::spawn(move || {
-            let result = read_child_output(stderr, stderr_capture, stderr_stop);
-            let _ = completion.send((ChildStream::Stderr, result));
-        });
-        let status = process.wait().map_err(child_io_error)?;
-        let deadline = Instant::now() + CHILD_DRAIN_TIMEOUT;
-        let mut stdout_complete = false;
-        let mut stderr_complete = false;
-        let mut drain_timed_out = false;
-        let mut completed_readers = 0;
-        let mut reader_error = None;
-        while completed_readers < 2 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            match completed.recv_timeout(remaining) {
-                Ok((stream, result)) => {
-                    let complete = match result {
-                        Ok(complete) => complete,
-                        Err(error) => {
-                            stop_readers.store(true, Ordering::Release);
-                            reader_error = Some(child_io_error(error));
-                            false
-                        }
-                    };
-                    completed_readers += 1;
-                    match stream {
-                        ChildStream::Stdout => stdout_complete = complete,
-                        ChildStream::Stderr => stderr_complete = complete,
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    drain_timed_out = true;
-                    break;
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(child_thread_error()),
-            }
-        }
-        if drain_timed_out {
-            stop_readers.store(true, Ordering::Release);
-        }
-        while completed_readers < 2 {
-            match completed.recv() {
-                Ok((stream, result)) => {
-                    let complete = match result {
-                        Ok(complete) => complete,
-                        Err(error) => {
-                            reader_error = Some(child_io_error(error));
-                            false
-                        }
-                    };
-                    completed_readers += 1;
-                    match stream {
-                        ChildStream::Stdout => stdout_complete = complete,
-                        ChildStream::Stderr => stderr_complete = complete,
-                    }
-                }
-                Err(_) => return Err(child_thread_error()),
-            }
-        }
-        stdout_reader.join().map_err(|_| child_thread_error())?;
-        stderr_reader.join().map_err(|_| child_thread_error())?;
-        if let Some(error) = reader_error {
-            return Err(error);
-        }
-        let stdout = stdout_output.lock().map_err(|_| child_thread_error())?.clone();
-        let stderr = stderr_output.lock().map_err(|_| child_thread_error())?.clone();
         Ok(ChildRecord {
-            exit_code: child_exit_code(status)?,
-            stdout: String::from_utf8_lossy(&stdout.bytes).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
-            stdout_truncated: stdout.truncated || !stdout_complete,
-            stderr_truncated: stderr.truncated || !stderr_complete,
+            exit_code: child_exit_code(capture.status)?,
+            stdout: String::from_utf8_lossy(&capture.stdout.bytes).into_owned(),
+            stderr: String::from_utf8_lossy(&capture.stderr.bytes).into_owned(),
+            stdout_truncated: capture.stdout.truncated,
+            stderr_truncated: capture.stderr.truncated,
         })
     } else {
         let status = child.status().map_err(|error| Error::Repo {
@@ -430,63 +336,8 @@ pub fn with_child_setup<T>(
     }
 }
 
-const CHILD_OUTPUT_POLL_INTERVAL: Duration = Duration::from_millis(1);
-
-#[cfg(unix)]
-fn set_nonblocking(pipe: &impl std::os::fd::AsRawFd) -> Result<(), Error> {
-    let descriptor = pipe.as_raw_fd();
-    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(child_io_error(std::io::Error::last_os_error()));
-    }
-    if unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(child_io_error(std::io::Error::last_os_error()));
-    }
-    Ok(())
-}
-
-fn read_child_output(
-    mut pipe: impl Read,
-    output: Arc<Mutex<ChildOutput>>,
-    stop: Arc<AtomicBool>,
-) -> std::io::Result<bool> {
-    let mut chunk = [0; CHILD_OUTPUT_READ_BYTES];
-    loop {
-        if stop.load(Ordering::Acquire) {
-            return Ok(false);
-        }
-        let count = match pipe.read(&mut chunk) {
-            Ok(count) => count,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if stop.load(Ordering::Acquire) {
-                    return Ok(false);
-                }
-                std::thread::sleep(CHILD_OUTPUT_POLL_INTERVAL);
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        if count == 0 {
-            return Ok(true);
-        }
-        let mut capture = output.lock().map_err(|_| std::io::Error::other(CHILD_FAILED))?;
-        let available = MAX_CHILD_OUTPUT_BYTES.saturating_sub(capture.bytes.len());
-        let retained = count.min(available);
-        capture.bytes.extend_from_slice(&chunk[..retained]);
-        capture.truncated |= retained < count;
-    }
-}
-
 fn child_io_error(error: std::io::Error) -> Error {
     Error::Repo { operation: CHILD_OPERATION, path: None, detail: error.to_string() }
-}
-
-fn child_thread_error() -> Error {
-    Error::Repo {
-        operation: CHILD_OPERATION,
-        path: None,
-        detail: "child output reader stopped unexpectedly".to_owned(),
-    }
 }
 
 fn child_exit_code(status: ExitStatus) -> Result<u8, Error> {

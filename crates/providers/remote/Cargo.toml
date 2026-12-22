@@ -8,6 +8,7 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+agents = { workspace = true }
 git-engine = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }

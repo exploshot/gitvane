@@ -33,15 +33,18 @@ use team_docs::{DeviceId, encode_hex};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use workspace_runtime::agent_history::AgentHistoryService;
+use workspace_runtime::agent_run_remote::{AgentRunOperation, RunInstruction};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard::summarize;
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::flow_service::{self, FlowService};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::repository_operation::RepositoryOperation;
 use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
@@ -538,12 +541,12 @@ impl CompanionHost {
         Ok(record)
     }
 
-    async fn require_revision(&self, run_id: AgentRunId, revision: u64) -> Result<RunState> {
+    async fn require_revision(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let run = self.require_run(run_id).await?.run;
         if run.revision != revision {
             return Err(rejected(CompanionRejection::StateChanged));
         }
-        Ok(run.state)
+        Ok(run)
     }
 
     fn reads_tool_output(&self, device: &DeviceId) -> Result<bool> {
@@ -627,7 +630,13 @@ impl CompanionHost {
         redact_for_remote(&paths.redact(text))
     }
 
-    async fn decide(&self, execution: String, revision: u64, approve: bool) -> Result<Work> {
+    async fn decide(
+        &self,
+        execution: String,
+        revision: u64,
+        approve: bool,
+        right: Right,
+    ) -> Result<Work> {
         let store = self.session.store();
         let current = store.get_flow_execution(execution.clone()).await?;
         if self.repository_of(&current).is_none() {
@@ -636,14 +645,34 @@ impl CompanionHost {
         if !waits_for_decision(current.state) || current.revision != revision {
             return Err(rejected(CompanionRejection::ApprovalSettled));
         }
-        let runner = live_flow_runner(
-            (self.runs)()?,
-            Arc::clone(&store),
-            installed_check_guest()?,
-            self.session.repository_scope(),
-        );
-        let service = FlowService::new(store, runner);
+        let services = (self.runs)()?;
+        let owner = match services.bus() {
+            Some(_) => None,
+            None => {
+                let repository = Path::new(&current.package.repository_path);
+                let common = self.session.granted_common(repository)?;
+                Some(self.owners.shared(&common).await)
+            }
+        };
+        let scope = self.session.repository_scope();
         Ok(Box::pin(async move {
+            if let Some(owner) = owner {
+                let probe = RepositoryOperation::Flow(FlowOperation::Get { id: execution.clone() });
+                if let Some(host) = owner.serving(&probe).await? {
+                    let (id, expected_revision) = (execution, revision);
+                    let operation = if approve {
+                        FlowOperation::Approve { id, expected_revision }
+                    } else {
+                        FlowOperation::Reject { id, expected_revision }
+                    };
+                    right.require()?;
+                    return host.request(RepositoryOperation::Flow(operation)).await.map(drop);
+                }
+            }
+            let runner =
+                live_flow_runner(services, Arc::clone(&store), installed_check_guest()?, scope);
+            let service = FlowService::new(store, runner);
+            right.require()?;
             if approve {
                 service.approve_remote(execution, revision).await.map(drop)
             } else {
@@ -679,25 +708,26 @@ impl CompanionHost {
         if body.is_empty() {
             return Err(rejected(CompanionRejection::MalformedRequest));
         }
-        if is_terminal(self.require_revision(run_id, revision).await?) {
+        let run = self.require_revision(run_id, revision).await?;
+        if is_terminal(run.state) {
             return Err(rejected(CompanionRejection::RunNotListening));
         }
         let services = (self.runs)()?;
-        let bus = services.bus().cloned().ok_or(Error::AgentRunHostUnavailable {
-            reason: RunHostUnavailableReason::InitializationFailed,
-        })?;
+        let phone = right.require()?.fingerprint;
+        let instruction = RunInstruction { run_id, phone, body, idempotency_key };
+        if let Some(bus) = services.bus().cloned() {
+            return Ok(Box::pin(async move {
+                services.instruct(bus, instruction, || right.require().map(drop)).await
+            }));
+        }
+        let owner = self.owners.shared(Path::new(&run.repository_id)).await;
+        let probe = RepositoryOperation::AgentRun(AgentRunOperation::Show { run_id });
         Ok(Box::pin(async move {
-            let recipients = services
-                .get_run_bus_mailboxes(bus.clone(), run_id)
-                .await?
-                .into_iter()
-                .map(|mailbox| mailbox.principal_id)
-                .collect::<Vec<_>>();
-            if recipients.is_empty() {
-                return Err(rejected(CompanionRejection::RunNotListening));
-            }
-            let phone = right.require()?.fingerprint;
-            bus.steer_run(run_id, Some(&phone), recipients, body, idempotency_key).await
+            let host = owner.serving(&probe).await?.ok_or(Error::AgentRunHostUnavailable {
+                reason: RunHostUnavailableReason::InitializationFailed,
+            })?;
+            right.require()?;
+            host.agent_run(AgentRunOperation::Steer { revision, instruction }).await.map(drop)
         }))
     }
 
@@ -770,7 +800,7 @@ impl CompanionHost {
     ) -> Result<Work> {
         match action {
             CompanionAction::Decide { execution, revision, approve } => {
-                self.decide(execution, revision, approve).await
+                self.decide(execution, revision, approve, right).await
             }
             CompanionAction::CancelRun { run_id, revision } => {
                 self.cancel(run_id, revision, right).await

@@ -15,6 +15,7 @@ use crate::github_review_comment::{
 pub(crate) trait ReadQuery: GraphQLQuery {}
 
 impl ReadQuery for PullRequestHoverReview {}
+impl ReadQuery for RepositoryIssues {}
 impl ReadQuery for PullRequestMergeOptions {}
 impl ReadQuery for RepositoryCollaborators {}
 impl ReadQuery for RepositoryAssignableUsers {}
@@ -283,3 +284,10 @@ pub(crate) struct EnqueuePullRequest;
     query_path = "graphql/github/dequeue_pull_request.graphql"
 )]
 pub(crate) struct DequeuePullRequest;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/repository_issues.graphql"
+)]
+pub(crate) struct RepositoryIssues;

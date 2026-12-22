@@ -5,8 +5,13 @@
  * a Linking Exception. For full terms see the included COPYING file.
  */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+# define _GNU_SOURCE
+#endif
+
 #include <stdio.h>
 #include <sys/wait.h>
+#include <poll.h>
 #include <signal.h>
 #include <git2.h>
 
@@ -32,7 +37,9 @@ struct git_process {
 	unsigned int use_shell   : 1,
 	             capture_in  : 1,
 	             capture_out : 1,
-	             capture_err : 1;
+	             capture_err : 1,
+	             new_session : 1,
+	             new_group   : 1;
 
 	pid_t pid;
 
@@ -179,6 +186,8 @@ int git_process_new(
 		process->capture_in = opts->capture_in;
 		process->capture_out = opts->capture_out;
 		process->capture_err = opts->capture_err;
+		process->new_session = opts->new_session;
+		process->new_group = opts->new_group;
 
 		if (opts->cwd) {
 			process->cwd = git__strdup(opts->cwd);
@@ -346,11 +355,30 @@ done:
 	return error;
 }
 
+static int create_pipe(int fds[2])
+{
+#ifdef __linux__
+	return pipe2(fds, O_CLOEXEC);
+#else
+	if (pipe(fds) < 0 ||
+	    fcntl(fds[0], F_SETFD, FD_CLOEXEC) < 0 ||
+	    fcntl(fds[1], F_SETFD, FD_CLOEXEC) < 0)
+		return -1;
+
+	return 0;
+#endif
+}
+
+static int redirect_fd(int fd, int target)
+{
+	return fd == target ? fcntl(fd, F_SETFD, 0) : dup2(fd, target);
+}
+
 int git_process_start(git_process *process)
 {
 	int in[2] = { -1, -1 }, out[2] = { -1, -1 },
 	    err[2] = { -1, -1 }, status[2] = { -1, -1 };
-	int fdflags, state, error;
+	int state, error;
 	pid_t pid;
 
 	/* Locate the path (unless we're letting the shell do it for us) */
@@ -358,17 +386,15 @@ int git_process_start(git_process *process)
 		goto on_error;
 
 	/* Set up the pipes to read from/write to the process */
-	if ((process->capture_in && pipe(in) < 0) ||
-	    (process->capture_out && pipe(out) < 0) ||
-	    (process->capture_err && pipe(err) < 0)) {
+	if ((process->capture_in && create_pipe(in) < 0) ||
+	    (process->capture_out && create_pipe(out) < 0) ||
+	    (process->capture_err && create_pipe(err) < 0)) {
 		git_error_set(GIT_ERROR_OS, "could not create pipe");
 		goto on_error;
 	}
 
 	/* Set up a self-pipe for status from the forked process. */
-	if (pipe(status) < 0 ||
-	    (fdflags = fcntl(status[1], F_GETFD)) < 0 ||
-	    fcntl(status[1], F_SETFD, fdflags | FD_CLOEXEC) < 0) {
+	if (create_pipe(status) < 0) {
 		git_error_set(GIT_ERROR_OS, "could not create pipe");
 		goto on_error;
 	}
@@ -383,19 +409,25 @@ int git_process_start(git_process *process)
 		/* Close the opposing side of the pipes */
 		CLOSE_FD(status[0]);
 
+		if ((process->new_session && setsid() < 0) ||
+		    (process->new_group && setpgid(0, 0) < 0)) {
+			write_status(status[1], "setpgid", -1, errno);
+			exit(0);
+		}
+
 		if (process->capture_in) {
 			CLOSE_FD(in[1]);
-			dup2(in[0],  STDIN_FILENO);
+			redirect_fd(in[0], STDIN_FILENO);
 		}
 
 		if (process->capture_out) {
 			CLOSE_FD(out[0]);
-			dup2(out[1], STDOUT_FILENO);
+			redirect_fd(out[1], STDOUT_FILENO);
 		}
 
 		if (process->capture_err) {
 			CLOSE_FD(err[0]);
-			dup2(err[1], STDERR_FILENO);
+			redirect_fd(err[1], STDERR_FILENO);
 		}
 
 		if (process->cwd && (error = chdir(process->cwd)) < 0) {
@@ -436,9 +468,11 @@ int git_process_start(git_process *process)
 		}
 
 		/* Try to read the status */
-		process->status = status[0];
-		if ((error = read_status(status[0])) < 0) {
-			waitpid(process->pid, &state, 0);
+		error = read_status(status[0]);
+		CLOSE_FD(status[0]);
+
+		if (error < 0) {
+			while (waitpid(pid, &state, 0) < 0 && errno == EINTR);
 			goto on_error;
 		}
 
@@ -705,4 +739,117 @@ void git_process_free(git_process *process)
 	git_strlist_free_with_null(process->args);
 	git_strlist_free_with_null(process->env);
 	git__free(process);
+}
+
+int git_process_wait_io(
+	unsigned int *ready,
+	git_process *process,
+	unsigned int wanted,
+	int timeout_ms)
+{
+	struct pollfd fds[3];
+
+	GIT_ASSERT_ARG(ready);
+	GIT_ASSERT_ARG(process);
+
+	memset(fds, 0, sizeof(fds));
+	fds[0].fd = (wanted & GIT_PROCESS_STDIN) ? process->child_in : -1;
+	fds[0].events = POLLOUT;
+	fds[1].fd = (wanted & GIT_PROCESS_STDOUT) ? process->child_out : -1;
+	fds[1].events = POLLIN;
+	fds[2].fd = (wanted & GIT_PROCESS_STDERR) ? process->child_err : -1;
+	fds[2].events = POLLIN;
+
+	*ready = 0;
+
+	if (poll(fds, 3, timeout_ms) < 0) {
+		if (errno == EINTR)
+			return 0;
+
+		git_error_set(GIT_ERROR_OS, "could not poll process");
+		return -1;
+	}
+
+	if (fds[0].revents)
+		*ready |= GIT_PROCESS_STDIN;
+	if (fds[1].revents)
+		*ready |= GIT_PROCESS_STDOUT;
+	if (fds[2].revents)
+		*ready |= GIT_PROCESS_STDERR;
+
+	return 0;
+}
+
+ssize_t git_process_write_some(
+	git_process *process,
+	const void *buf,
+	size_t count)
+{
+	ssize_t ret;
+	int flags;
+
+	GIT_ASSERT_ARG(process);
+	GIT_ASSERT(process->capture_in);
+
+	if ((flags = fcntl(process->child_in, F_GETFL)) < 0 ||
+	    fcntl(process->child_in, F_SETFL, flags | O_NONBLOCK) < 0) {
+		git_error_set(GIT_ERROR_OS, "could not configure process pipe");
+		return -1;
+	}
+
+	errno = 0;
+
+	if ((ret = git_process_write(process, buf, count)) < 0 &&
+	    (errno == EAGAIN || errno == EINTR)) {
+		git_error_clear();
+		return 0;
+	}
+
+	return ret;
+}
+
+int git_process_try_wait(
+	git_process_result *result,
+	bool *exited,
+	git_process *process)
+{
+	int state = 0;
+	pid_t pid;
+
+	GIT_ASSERT_ARG(result);
+	GIT_ASSERT_ARG(exited);
+	GIT_ASSERT_ARG(process && process->pid);
+
+	*exited = false;
+	memset(result, 0, sizeof(git_process_result));
+
+	pid = waitpid(process->pid, &state, WNOHANG);
+
+	if (pid == 0 || (pid < 0 && errno == EINTR))
+		return 0;
+
+	if (pid < 0) {
+		git_error_set(GIT_ERROR_OS, "could not wait for child");
+		return -1;
+	}
+
+	if (WIFEXITED(state)) {
+		result->status = GIT_PROCESS_STATUS_NORMAL;
+		result->exitcode = WEXITSTATUS(state);
+	} else if (WIFSIGNALED(state)) {
+		result->status = GIT_PROCESS_STATUS_ERROR;
+		result->signal = WTERMSIG(state);
+	} else {
+		return 0;
+	}
+
+	process->pid = 0;
+	*exited = true;
+	return 0;
+}
+
+void git_process_kill_group(git_process *process)
+{
+	if (process && process->pid > 0 && kill(-process->pid, SIGKILL) < 0)
+		kill(process->pid, SIGKILL);
 }

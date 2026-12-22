@@ -21,9 +21,7 @@ use gpui::{
     px,
 };
 use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use crate::click_support;
 use crate::git_fixture;
@@ -321,17 +319,7 @@ pub(crate) fn mount<'a>(
     repository: &Path,
 ) -> Mounted<'a> {
     let database = Arc::new(store::open_app_sql_store(data).expect("store"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    database,
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, database);
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));

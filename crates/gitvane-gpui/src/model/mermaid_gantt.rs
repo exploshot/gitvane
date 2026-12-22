@@ -2,7 +2,7 @@ use chrono::{Datelike, NaiveDate};
 
 use crate::model::Vertex;
 use crate::model::mermaid_flowchart::{
-    DiagramShape, MermaidError, PlacedNode, content_lines, split_while,
+    MermaidError, PlacedNode, below_limit, body_lines, split_while,
 };
 use crate::model::mermaid_sequence::{DiagramLayout, checked_label, text_width};
 use crate::theme;
@@ -73,9 +73,7 @@ impl Chart {
     }
 
     fn task(&mut self, line: &str) -> Result<(), MermaidError> {
-        if self.rows.len() >= theme::DIAGRAM_MAX_NODES {
-            return Err(MermaidError::TooLarge);
-        }
+        below_limit(self.rows.len(), theme::DIAGRAM_MAX_NODES)?;
         let (name, spec) = line.split_once(TASK_SEPARATOR).ok_or(MermaidError::Malformed)?;
         let fields: Vec<&str> =
             spec.split(FIELD_SEPARATOR).map(str::trim).filter(|f| !TAGS.contains(f)).collect();
@@ -120,10 +118,7 @@ impl Chart {
 }
 
 pub fn gantt_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
-    let mut lines = content_lines(source);
-    if lines.next() != Some(HEADER) {
-        return Err(MermaidError::WrongKind);
-    }
+    let lines = body_lines(source, &[HEADER])?;
     let mut chart = Chart::default();
     for line in lines {
         chart.statement(line)?;
@@ -157,15 +152,12 @@ pub fn gantt_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
             Row::Task { name, start, end } => {
                 labels.push((text_at, name));
                 let width = ((end - start) as f32 * scale).max(theme::GANTT_MIN_BAR_PX);
-                nodes.push(PlacedNode {
-                    label: String::new(),
-                    shape: DiagramShape::Box,
-                    center: (
-                        origin + (start - first) as f32 * scale + width / 2.0,
-                        y + height / 2.0,
-                    ),
-                    size: (width, height),
-                });
+                let x = origin + (start - first) as f32 * scale + width / 2.0;
+                nodes.push(PlacedNode::boxed(
+                    String::new(),
+                    (x, y + height / 2.0),
+                    (width, height),
+                ));
             }
         }
         y += pitch;
@@ -174,8 +166,7 @@ pub fn gantt_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
     Ok(DiagramLayout {
         size: (right + margin, y - theme::DIAGRAM_NODE_GAP_PX / 2.0 + margin),
         nodes,
-        strokes: Vec::new(),
-        arrows: Vec::new(),
         labels,
+        ..DiagramLayout::default()
     })
 }

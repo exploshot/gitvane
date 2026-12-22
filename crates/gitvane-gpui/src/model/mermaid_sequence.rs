@@ -1,7 +1,7 @@
 use crate::copy;
 use crate::model::Vertex;
 use crate::model::mermaid_flowchart::{
-    DiagramShape, MermaidError, PlacedNode, QUOTE, content_lines, is_id_char, split_while,
+    MermaidError, PlacedNode, QUOTE, below_limit, body_lines, is_id_char, split_while,
 };
 use crate::theme;
 
@@ -83,7 +83,7 @@ pub struct SequenceDiagram {
     title: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DiagramLayout {
     pub size: (f32, f32),
     pub nodes: Vec<PlacedNode>,
@@ -98,6 +98,14 @@ pub(super) fn checked_label(text: &str) -> Result<String, MermaidError> {
         return Err(MermaidError::TooLarge);
     }
     Ok(label.to_owned())
+}
+
+pub(super) fn trailing_label(rest: &str) -> Result<String, MermaidError> {
+    match rest.trim_start().strip_prefix(LABEL_SEPARATOR) {
+        Some(text) => checked_label(text),
+        None if rest.trim().is_empty() => Ok(String::new()),
+        None => Err(MermaidError::Malformed),
+    }
 }
 
 fn parse_arrow(token: &str) -> Result<(bool, bool), MermaidError> {
@@ -157,18 +165,14 @@ impl SequenceDiagram {
             }
             return Ok(index);
         }
-        if self.participants.len() >= theme::SEQUENCE_MAX_PARTICIPANTS {
-            return Err(MermaidError::TooLarge);
-        }
+        below_limit(self.participants.len(), theme::SEQUENCE_MAX_PARTICIPANTS)?;
         let label = checked_label(label.unwrap_or(id))?;
         self.participants.push(Participant { id: id.to_owned(), label });
         Ok(self.participants.len() - 1)
     }
 
     fn push_event(&mut self, event: Event) -> Result<(), MermaidError> {
-        if self.events.len() >= theme::SEQUENCE_MAX_EVENTS {
-            return Err(MermaidError::TooLarge);
-        }
+        below_limit(self.events.len(), theme::SEQUENCE_MAX_EVENTS)?;
         self.events.push(event);
         Ok(())
     }
@@ -333,11 +337,7 @@ impl SequenceDiagram {
         if to_id.is_empty() {
             return Err(MermaidError::Malformed);
         }
-        let label = match rest.trim_start().strip_prefix(LABEL_SEPARATOR) {
-            Some(text) => checked_label(text)?,
-            None if rest.trim().is_empty() => String::new(),
-            None => return Err(MermaidError::Malformed),
-        };
+        let label = trailing_label(rest)?;
         let from = self.participant_index(from_id, None)?;
         let to = self.participant_index(to_id, None)?;
         let label = self.numbered(label)?;
@@ -393,10 +393,7 @@ impl SequenceDiagram {
     }
 
     pub fn parse(source: &str) -> Result<Self, MermaidError> {
-        let mut lines = content_lines(source);
-        if lines.next() != Some(HEADER) {
-            return Err(MermaidError::WrongKind);
-        }
+        let lines = body_lines(source, &[HEADER])?;
         let mut diagram =
             Self { participants: Vec::new(), events: Vec::new(), numbering: None, title: None };
         for line in lines {
@@ -462,27 +459,15 @@ impl SequenceDiagram {
         let mut nodes = Vec::new();
         for (index, participant) in self.participants.iter().enumerate() {
             let size = (box_width(&participant.label), height);
-            let end = match destroyed[index] {
-                Some(at) => PlacedNode {
-                    label: copy::DIAGRAM_DESTROY_MARK.to_owned(),
-                    shape: DiagramShape::Box,
-                    center: (column(index), at),
-                    size: (height, height),
-                },
-                None => PlacedNode {
-                    label: participant.label.clone(),
-                    shape: DiagramShape::Box,
-                    center: (column(index), bottom),
-                    size,
-                },
-            };
-            nodes.push(PlacedNode {
-                label: participant.label.clone(),
-                shape: DiagramShape::Box,
-                center: (column(index), starts[index]),
-                size,
+            let label = &participant.label;
+            nodes.push(PlacedNode::boxed(label.clone(), (column(index), starts[index]), size));
+            nodes.push(match destroyed[index] {
+                Some(at) => {
+                    let mark = copy::DIAGRAM_DESTROY_MARK.to_owned();
+                    PlacedNode::boxed(mark, (column(index), at), (height, height))
+                }
+                None => PlacedNode::boxed(label.clone(), (column(index), bottom), size),
             });
-            nodes.push(end);
         }
         let mut strokes = Vec::new();
         let mut arrows = Vec::new();
@@ -517,17 +502,14 @@ impl SequenceDiagram {
         let mut y = height;
         let mut frames: Vec<(&str, f32)> = Vec::new();
         let mut bars: Vec<Vec<f32>> = vec![Vec::new(); self.participants.len()];
-        let bar_node = |participant: usize, from: f32, to: f32, depth: usize| PlacedNode {
-            label: String::new(),
-            shape: DiagramShape::Box,
-            center: (
-                column(participant) + depth as f32 * theme::SEQUENCE_ACTIVATION_WIDTH_PX / 2.0,
-                (from + to) / 2.0,
-            ),
-            size: (
-                theme::SEQUENCE_ACTIVATION_WIDTH_PX,
-                to - from + theme::SEQUENCE_ACTIVATION_PAD_PX * 2.0,
-            ),
+        let bar_node = |participant: usize, from: f32, to: f32, depth: usize| {
+            let shift = depth as f32 * theme::SEQUENCE_ACTIVATION_WIDTH_PX / 2.0;
+            let height = to - from + theme::SEQUENCE_ACTIVATION_PAD_PX * 2.0;
+            PlacedNode::boxed(
+                String::new(),
+                (column(participant) + shift, (from + to) / 2.0),
+                (theme::SEQUENCE_ACTIVATION_WIDTH_PX, height),
+            )
         };
         for event in &self.events {
             if event.takes_row() {
@@ -585,12 +567,7 @@ impl SequenceDiagram {
                             (column(target) + theme::SEQUENCE_NOTE_GAP_PX + own / 2.0, own)
                         }
                     };
-                    nodes.push(PlacedNode {
-                        label: label.clone(),
-                        shape: DiagramShape::Box,
-                        center: (center, y),
-                        size: (width, height),
-                    });
+                    nodes.push(PlacedNode::boxed(label.clone(), (center, y), (width, height)));
                 }
                 Event::Open { keyword, label } => {
                     let top = y - half_row;

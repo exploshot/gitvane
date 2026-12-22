@@ -1,13 +1,15 @@
 use gitvane_core::remote_integrations::{RemoteIntegrationStatus, remote_integrations};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    PendingChange, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
+    CardTarget, PendingChange, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,
     RepositorySettingsTab, RevokeRefusal,
 };
-use shared_types::RemoteEntry;
-use shared_types::provider::{ProviderAccount, ProviderDeployment, ProviderKind};
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderRepository,
+};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
+use shared_types::{RemoteEntry, TrackerConnection, TrackerSource};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 const PATH: &str = "/work/repo";
@@ -253,4 +255,108 @@ fn grants_with_an_out_of_range_time_are_a_typed_error_not_a_silent_drop() {
     assert!(error.to_string().contains("/work/c"));
     model.open(RepositorySettingsTab::Access);
     assert_eq!(access_grants(&model), None);
+}
+
+fn linked(url: &str, kind: ProviderKind) -> RepositorySettingsModel {
+    let mut model = RepositorySettingsModel::default();
+    let repository = ProviderRepository {
+        connection_id: "connected".into(),
+        remote_id: "widgets".into(),
+        full_path: "acme/widgets".into(),
+        web_url: url.into(),
+        can_write: false,
+    };
+    model.set_provider(Some((repository, kind)));
+    model
+}
+
+fn tracked(source: TrackerSource) -> RepositorySettingsModel {
+    let mut model = RepositorySettingsModel::default();
+    model.set_trackers(vec![TrackerConnection {
+        connection_id: "tracker".into(),
+        label: "Tracker".into(),
+        base_url: "https://tracker.example/jira/".into(),
+        source,
+    }]);
+    model
+}
+
+#[test]
+fn connected_provider_links_preserve_repository_and_entity_for_in_app_navigation() {
+    let oid = "a".repeat(40);
+    for (web_url, prefix, pulls, kind) in [
+        (
+            "https://github.com/acme/widgets",
+            "https://github.com/acme/widgets",
+            "pull",
+            ProviderKind::GitHub,
+        ),
+        (
+            "https://forge.example/team/acme/widgets/",
+            "https://forge.example/team/acme/widgets/-",
+            "merge_requests",
+            ProviderKind::GitLab,
+        ),
+    ] {
+        let model = linked(web_url, kind);
+        assert_eq!(
+            model.markdown_link_target(&format!("{prefix}/{pulls}/572#discussion")),
+            Some(CardTarget::PullRequest(572))
+        );
+        assert_eq!(
+            model.markdown_link_target(&format!("{prefix}/issues/573?tab=comments")),
+            Some(CardTarget::Reference("acme/widgets#573".into()))
+        );
+        let url = format!("{prefix}/commit/{oid}");
+        assert_eq!(
+            model.markdown_link_target(&url),
+            Some(CardTarget::Commit { oid: oid.clone(), url })
+        );
+    }
+}
+
+#[test]
+fn foreign_malformed_and_unsafe_links_do_not_resolve_to_connected_entities() {
+    let model = linked("https://github.com/acme/widgets", ProviderKind::GitHub);
+    for url in [
+        "https://github.com.evil.example/acme/widgets/pull/572",
+        "https://github.com/other/widgets/pull/572",
+        "https://github.com/acme/widgets-more/pull/572",
+        "https://github.com/acme/widgets/pull/0",
+        "https://github.com/acme/widgets/pull/+572",
+        "https://github.com/acme/widgets/pull/572/../../other",
+        "https://github.com/acme/widgets/commit/HEAD",
+        "https://github.com/acme/widgets/commit/aaaaaaa/extra",
+        "javascript:alert(1)",
+        "file:///repository/commit/aaaaaaa",
+    ] {
+        assert_eq!(model.markdown_link_target(url), None, "{url}");
+    }
+}
+
+#[test]
+fn tracker_links_require_the_connected_origin_and_a_complete_issue_key() {
+    let jira = tracked(TrackerSource::Jira);
+    assert_eq!(
+        jira.markdown_link_target("https://tracker.example/jira/browse/NGG-4288"),
+        Some(CardTarget::Reference("NGG-4288".into()))
+    );
+    for url in [
+        "https://tracker.example.evil/jira/browse/NGG-4288",
+        "https://tracker.example/jira/browse/NGG-4288/extra",
+    ] {
+        assert_eq!(jira.markdown_link_target(url), None, "{url}");
+    }
+    let youtrack = tracked(TrackerSource::YouTrack);
+    for suffix in ["NGG-4288", "ngg-4288", "NGG-4288/Markdown-links", "ngg-4288/Markdown-links"] {
+        let url = format!("https://tracker.example/jira/issue/{suffix}");
+        assert_eq!(
+            youtrack.markdown_link_target(&url),
+            Some(CardTarget::Reference("NGG-4288".into()))
+        );
+    }
+    for suffix in ["NGG-4288/../other", "NGG-4288/.", "NGG-4288/title/extra"] {
+        let url = format!("https://tracker.example/jira/issue/{suffix}");
+        assert_eq!(youtrack.markdown_link_target(&url), None, "{url}");
+    }
 }

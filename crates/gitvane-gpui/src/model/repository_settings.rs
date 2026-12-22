@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gitvane_core::issue_references::ReferenceBinding;
+use gitvane_core::issue_references::{
+    IssueReferenceKind, ReferenceBinding, parse_issue_references,
+};
 use gitvane_core::remote_integrations::{
     RemoteIntegration, RemoteIntegrationStatus, remote_integrations,
 };
@@ -9,16 +11,27 @@ use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
 use shared_types::{
     RemoteEntry, RepositoryTrackerBinding, TrackerConnection, TrackerProjectLookupFailure,
+    TrackerSource,
 };
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 use crate::copy;
 use crate::element_ids;
 
-use super::ManagementConfirmation;
 use super::issues::lookup_failure_detail;
 use super::managed::tracker_detail;
 use super::times::grant_time_label;
+use super::{CardTarget, ManagementConfirmation, is_browsable};
+
+const ISSUE_PATH: &str = "issues";
+const PULL_REQUEST_PATH: &str = "pull";
+const MERGE_REQUEST_PATH: &str = "merge_requests";
+const COMMIT_PATH: &str = "commit";
+const GITLAB_SEPARATOR: &str = "-/";
+const YOUTRACK_ISSUE_PATH: &str = "/issue/";
+const JIRA_ISSUE_PATH: &str = "/browse/";
+const MIN_COMMIT_PREFIX: usize = 7;
+const MAX_COMMIT_OID: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositorySettingsTab {
@@ -188,6 +201,12 @@ pub struct DetectedTrackerBindings {
     pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
 
+struct LinkedRepository {
+    full_path: Rc<str>,
+    web_url: String,
+    kind: ProviderKind,
+}
+
 #[derive(Default)]
 pub struct RepositorySettingsModel {
     tab: Option<RepositorySettingsTab>,
@@ -197,7 +216,7 @@ pub struct RepositorySettingsModel {
     bindings: Vec<RepositoryTrackerBinding>,
     issue_prefixes: Rc<[String]>,
     lookup_report: Option<String>,
-    provider_path: Option<Rc<str>>,
+    provider: Option<LinkedRepository>,
     grants: Option<Rc<[RepositoryGrantRow]>>,
     unreadable: usize,
     reported_unreadable: usize,
@@ -310,18 +329,23 @@ impl RepositorySettingsModel {
         self.lookup_report.take()
     }
 
-    pub fn set_provider(&mut self, provider: Option<ProviderRepository>) {
-        self.provider_path = provider.map(|provider| Rc::from(provider.full_path));
+    pub fn set_provider(&mut self, linked: Option<(ProviderRepository, ProviderKind)>) {
+        self.provider = linked.map(|(repository, kind)| LinkedRepository {
+            full_path: repository.full_path.into(),
+            web_url: repository.web_url,
+            kind,
+        });
     }
 
     pub fn shared_issue_binding(&self) -> (Rc<[String]>, Option<Rc<str>>) {
-        (Rc::clone(&self.issue_prefixes), self.provider_path.clone())
+        let path = self.provider.as_ref().map(|provider| Rc::clone(&provider.full_path));
+        (Rc::clone(&self.issue_prefixes), path)
     }
 
     pub fn issue_binding(&self) -> ReferenceBinding<'_> {
         ReferenceBinding {
             prefixes: &self.issue_prefixes,
-            provider_path: self.provider_path.as_deref(),
+            provider_path: self.provider.as_ref().map(|provider| &*provider.full_path),
         }
     }
 
@@ -329,8 +353,11 @@ impl RepositorySettingsModel {
         self.bindings.iter().find(|binding| binding.connection_id == connection_id)
     }
 
-    pub fn markdown_link_target(&self, url: &str) -> Option<super::MarkdownTarget> {
-        self.trackers.iter().find_map(|connection| super::tracker_markdown_target(url, connection))
+    pub fn markdown_link_target(&self, url: &str) -> Option<CardTarget> {
+        self.provider
+            .as_ref()
+            .and_then(|provider| provider_link(url, provider))
+            .or_else(|| self.trackers.iter().find_map(|tracker| tracker_link(url, tracker)))
     }
 
     pub fn tracker(&self, connection_id: &str) -> Option<&TrackerConnection> {
@@ -613,4 +640,64 @@ impl RepositorySettingsModel {
     fn access(&self) -> RepositoryAccessBody {
         RepositoryAccessBody { authorizing: self.authorizing, grants: self.grants.clone() }
     }
+}
+
+fn provider_link(url: &str, provider: &LinkedRepository) -> Option<CardTarget> {
+    if !is_browsable(url) || !is_browsable(&provider.web_url) {
+        return None;
+    }
+    let path = url.split(['?', '#']).next()?;
+    let tail = path.strip_prefix(provider.web_url.trim_end_matches('/'))?.strip_prefix('/')?;
+    let tail = match provider.kind {
+        ProviderKind::GitHub => tail,
+        ProviderKind::GitLab => tail.strip_prefix(GITLAB_SEPARATOR)?,
+    };
+    let (entity, value) = tail.split_once('/')?;
+    match (provider.kind, entity) {
+        (_, COMMIT_PATH)
+            if (MIN_COMMIT_PREFIX..=MAX_COMMIT_OID).contains(&value.len())
+                && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            Some(CardTarget::Commit { oid: value.to_owned(), url: url.to_owned() })
+        }
+        (ProviderKind::GitHub, PULL_REQUEST_PATH | ISSUE_PATH)
+        | (ProviderKind::GitLab, MERGE_REQUEST_PATH | ISSUE_PATH) => {
+            let number: u64 = value.parse().ok()?;
+            if number == 0 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            if entity == ISSUE_PATH {
+                Some(CardTarget::Reference(format!("{}#{number}", provider.full_path)))
+            } else {
+                Some(CardTarget::PullRequest(number))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn tracker_link(url: &str, connection: &TrackerConnection) -> Option<CardTarget> {
+    if !is_browsable(url) {
+        return None;
+    }
+    let path = url.split(['?', '#']).next()?;
+    let tail = path.strip_prefix(connection.base_url.trim_end_matches('/'))?;
+    let key = match connection.source {
+        TrackerSource::YouTrack => {
+            let tail = tail.strip_prefix(YOUTRACK_ISSUE_PATH)?;
+            match tail.split_once('/') {
+                Some((key, slug))
+                    if !slug.is_empty() && !slug.contains('/') && slug != "." && slug != ".." =>
+                {
+                    key
+                }
+                Some(_) => return None,
+                None => tail,
+            }
+        }
+        TrackerSource::Jira => tail.strip_prefix(JIRA_ISSUE_PATH)?,
+    };
+    let reference = parse_issue_references(key).into_iter().next()?;
+    (reference.kind == IssueReferenceKind::Tracker && reference.issue_id.eq_ignore_ascii_case(key))
+        .then_some(CardTarget::Reference(reference.issue_id))
 }

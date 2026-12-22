@@ -8,7 +8,7 @@ use store::jira_triage::{self, DEFAULT_ISSUE_LIMIT, IssueWindow, Snapshot};
 
 use super::{
     CONNECTION_NOT_CONFIGURED, JIRA_CONNECTION_REQUIRED, TrackerService, blocking_store, invalid,
-    previous_connection_at_origin,
+    previous_connection_at_origin, require_connection_impl,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +88,16 @@ impl TrackerService {
                 self.youtrack_client(&connection)?.transition_issue(&key, &transition_id).await
             }
         }
+    }
+
+    pub(crate) async fn attachment_image(
+        &self,
+        connection_id: &str,
+        issue_id: &str,
+        name: &str,
+    ) -> Result<Vec<u8>> {
+        let connection = require_connection_impl(self, connection_id).await?;
+        self.youtrack_client(&connection)?.attachment_image(issue_id, name).await
     }
 
     fn youtrack_client(

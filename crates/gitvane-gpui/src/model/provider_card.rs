@@ -53,6 +53,8 @@ pub enum CardTarget {
     Issue,
     PullRequest(u64),
     Link(String),
+    Reference(String),
+    Commit { oid: String, url: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

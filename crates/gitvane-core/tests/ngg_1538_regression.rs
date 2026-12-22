@@ -162,24 +162,29 @@ impl HttpTransport for OAuthHttp {
                     "id": 42, "full_name": "team/repo", "fork": false,
                     "default_branch": "main", "html_url": "https://github.com/team/repo"
                 })
-            } else if path == "/repositories/42/issues" {
-                if request
-                    .url()
-                    .query_pairs()
-                    .any(|(key, value)| key == "state" && value == "closed")
-                {
-                    serde_json::json!([{
-                        "number": 6, "state": "closed", "title": "Closed issue",
-                        "user": {"login": "author"},
-                        "html_url": "https://github.com/team/repo/issues/6"
-                    }])
+            } else if path == "/graphql" {
+                let query: serde_json::Value =
+                    serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+                let (number, state, title) = if query["variables"]["states"][0] == "CLOSED" {
+                    (6, "CLOSED", "Closed issue")
                 } else {
-                    serde_json::json!([{
-                        "number": 7, "state": "open", "title": "Signed-in issue",
-                        "user": {"login": "author"},
-                        "html_url": "https://github.com/team/repo/issues/7"
-                    }])
-                }
+                    (7, "OPEN", "Signed-in issue")
+                };
+                serde_json::json!({"data": {
+                    "repository": {"databaseId": 42, "hasIssuesEnabled": true, "issues": {
+                        "nodes": [{
+                            "number": number, "state": state, "title": title, "body": "",
+                            "url": format!("https://github.com/team/repo/issues/{number}"),
+                            "updatedAt": "2026-10-07T09:30:00Z",
+                            "author": {"__typename": "User", "login": "author"},
+                            "assignedActors": {"nodes": [], "pageInfo": {"hasNextPage": false}},
+                            "labels": {"nodes": [], "pageInfo": {"hasNextPage": false}},
+                            "comments": {"totalCount": 0}
+                        }],
+                        "pageInfo": {"hasNextPage": false, "endCursor": null}
+                    }},
+                    "rateLimit": {"cost": 1}
+                }})
             } else if path == "/repositories/42/issues/7/comments"
                 || path == "/repositories/42/issues/7/timeline"
             {

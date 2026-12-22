@@ -4,7 +4,7 @@ Generated from Cargo.lock.
 Each entry lists the package's declared license. Upstream package distributions
 contain the corresponding license texts and copyright notices.
 
-Cargo packages: 1154
+Cargo packages: 1153
 
 Cargo:
 accesskit@0.24.1 | MIT OR Apache-2.0
@@ -467,7 +467,6 @@ libloading@0.8.9 | ISC
 libm@0.2.16 | MIT
 libredox@0.1.25 | MIT
 libsqlite3-sys@0.35.0 | MIT
-libssh2-sys@0.3.3 | MIT OR Apache-2.0
 libz-sys@1.1.29 | MIT OR Apache-2.0
 linebender_resource_handle@0.1.1 | Apache-2.0 OR MIT
 link-section@0.19.3 | Apache-2.0 OR MIT

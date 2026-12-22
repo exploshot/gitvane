@@ -12,6 +12,9 @@ use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    COMMIT_CARD_ISSUE_SELECTOR, commit_card_copy_selector, commit_row_selector,
+};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
@@ -35,9 +38,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderProfile;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
@@ -256,17 +257,7 @@ fn mount<'a>(
     let pull_requests =
         Arc::new(PullRequestRuntime::new(tokio.handle().clone(), Arc::clone(&environment)));
     let cache = Arc::new(store::open_gui_cache_store(data).expect("cache"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, Arc::clone(&database));
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
@@ -409,6 +400,10 @@ fn linked_titles(body: &RepositoryPullRequestsBody) -> Vec<String> {
 fn signing_in_links_the_open_repository_and_syncs_its_pull_requests_without_reopening() {
     let tokio = Runtime::new().expect("tokio");
     let (data, repository) = repository_with_github_remote();
+    let referencing = ["#7", "octo/widgets#7"].map(|reference| {
+        git(repository.path(), &["commit", "--allow-empty", "--quiet", "-m", reference]);
+        crate::git_fixture::git(repository.path(), &["rev-parse", "HEAD"])
+    });
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
     mounted
@@ -423,6 +418,22 @@ fn signing_in_links_the_open_repository_and_syncs_its_pull_requests_without_reop
     let titles = linked_titles(&linked);
     assert_eq!(titles, vec![PULL_REQUEST_TITLE.to_owned()]);
     assert!(mounted.double.graphql_calls.load(Ordering::SeqCst) >= 1);
+
+    mounted.settings.update(mounted.window, |settings, cx| settings.close(cx));
+    mounted
+        .view
+        .update(mounted.window, |view, cx| view.show_subview(RepositorySubview::History, cx));
+    for sha in referencing {
+        crate::repository_mount::wait_until(mounted.window, "history", |cx| {
+            mounted.view.read_with(&*cx, |view, _| view.history_settled())
+                && crate::support::bounds(cx, commit_row_selector(&sha)).is_some()
+        });
+        mounted.view.update(mounted.window, |view, cx| view.pin_commit_card(sha.clone(), cx));
+        crate::repository_mount::wait_until(mounted.window, "bound reference", |cx| {
+            crate::support::bounds(cx, commit_card_copy_selector(&sha)).is_some()
+                && crate::support::bounds(cx, COMMIT_CARD_ISSUE_SELECTOR.into()).is_some()
+        });
+    }
 }
 
 #[test]
@@ -453,11 +464,10 @@ fn signing_out_clears_the_repository_list_and_the_dashboard_panel() {
     wait_until_panel(mounted.window, &panel, |rows| rows.is_empty());
 }
 
-#[test]
-fn unknown_markdown_commit_opens_browser_without_changing_subview() {
+fn assert_commit_link_opens_browser(prepare: impl FnOnce(&Path) -> String) {
     let tokio = Runtime::new().expect("tokio");
     let (data, repository) = repository_with_github_remote();
-    let url = format!("{WEB_ORIGIN}/octo/widgets/commit/{HEAD_OID}");
+    let url = format!("{WEB_ORIGIN}/octo/widgets/commit/{}", prepare(repository.path()));
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
     sign_in(&mut mounted);
@@ -482,46 +492,37 @@ fn unknown_markdown_commit_opens_browser_without_changing_subview() {
 }
 
 #[test]
+fn unknown_markdown_commit_opens_browser_without_changing_subview() {
+    assert_commit_link_opens_browser(|_| HEAD_OID.to_owned());
+}
+
+#[test]
 fn unreachable_markdown_commit_opens_browser_without_changing_subview() {
-    let tokio = Runtime::new().expect("tokio");
-    let (data, repository) = repository_with_github_remote();
-    git(repository.path(), &["checkout", "-b", "unreachable-markdown"]);
-    git(repository.path(), &["commit", "--allow-empty", "--quiet", "-m", "unreachable"]);
-    let oid = crate::git_fixture::git(repository.path(), &["rev-parse", "HEAD"]);
-    git(repository.path(), &["checkout", "-"]);
-    git(repository.path(), &["branch", "-D", "unreachable-markdown"]);
-    git(repository.path(), &["cat-file", "-e", &format!("{oid}^{{commit}}")]);
-    let url = format!("{WEB_ORIGIN}/octo/widgets/commit/{oid}");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
-    sign_in(&mut mounted);
-    wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
-    crate::repository_mount::wait_until(mounted.window, "markdown provider", |cx| {
-        mounted.view.read_with(&*cx, |view, _| view.markdown_link_target(&url).is_some())
+    assert_commit_link_opens_browser(|repository| {
+        git(repository, &["checkout", "-b", "unreachable-markdown"]);
+        git(repository, &["commit", "--allow-empty", "--quiet", "-m", "unreachable"]);
+        let oid = crate::git_fixture::git(repository, &["rev-parse", "HEAD"]);
+        git(repository, &["checkout", "-"]);
+        git(repository, &["branch", "-D", "unreachable-markdown"]);
+        git(repository, &["cat-file", "-e", &format!("{oid}^{{commit}}")]);
+        oid
     });
-    mounted
-        .view
-        .update(mounted.window, |view, cx| view.show_subview(RepositorySubview::PullRequests, cx));
-    mounted.shell.update(mounted.window, |shell, cx| shell.open_markdown_link(&url, cx));
-    crate::repository_mount::wait_until(mounted.window, "browser fallback", |cx| {
-        mounted.view.read_with(&*cx, |view, _| {
-            assert_eq!(view.subview(), RepositorySubview::PullRequests);
-        });
-        cx.opened_url().is_some()
-    });
-    assert_eq!(mounted.window.opened_url().as_deref(), Some(url.as_str()));
-    mounted.view.read_with(&*mounted.window, |view, _| {
-        assert_eq!(view.subview(), RepositorySubview::PullRequests);
+}
+
+#[test]
+fn hex_named_branch_is_not_a_markdown_commit_link_target() {
+    assert_commit_link_opens_browser(|repository| {
+        git(repository, &["branch", "deadbeef"]);
+        "deadbeef".to_owned()
     });
 }
 
 #[test]
 fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_tab() {
     use crate::{git_fixture, repository_mount, support};
-    use gitvane_gpui::element_ids::{
-        DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR, commit_row_selector,
-    };
-    use gitvane_gpui::model::MarkdownTarget;
+    use gitvane_gpui::element_ids::{DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR};
+    use gitvane_gpui::model::CardTarget;
+    use gitvane_gpui::molecules::IssueClick;
 
     for pull_request in [false, true] {
         let tokio = Runtime::new().expect("tokio");
@@ -561,7 +562,8 @@ fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_ta
                 && support::bounds(cx, commit_row_selector(&source)).is_some()
         });
         clicked.update(mounted.window, |view, cx| {
-            view.open_markdown_target(MarkdownTarget::Commit(source.clone()), cx)
+            let open = CardTarget::Commit { oid: source.clone(), url: url.clone() };
+            view.open_issue("", IssueClick::OpenCard(open), Default::default(), cx)
         });
         repository_mount::wait_until(mounted.window, "source body", |cx| {
             clicked.read_with(&*cx, |view, _| view.detail_sha() == Some(source.as_str()))

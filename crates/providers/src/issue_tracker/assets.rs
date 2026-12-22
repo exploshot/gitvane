@@ -1,12 +1,15 @@
 use super::{
-    REQUEST_LIMIT, TrackerClient, ValidatedTrackerConnection, config::within_base_path, failure,
-    parser, validate_issue_id,
+    REQUEST_CAPACITY_UNAVAILABLE, REQUEST_LIMIT, TrackerClient, ValidatedTrackerConnection,
+    config::within_base_path, failure, parser, read_body, validate_issue_id,
 };
 use crate::contract::auth::ApiToken;
-use crate::image_download::{DownloadError, MAX_URL_BYTES, download_image};
+use crate::image_download::{
+    DownloadError, MAX_URL_BYTES, bounded_body, description_png, download_image,
+};
+use crate::transport::MAX_RESPONSE_BYTES;
 use crate::wire;
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
-use reqwest::{Url, header::AUTHORIZATION};
+use reqwest::{Response, StatusCode, Url, header::AUTHORIZATION};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
@@ -26,6 +29,11 @@ const MAX_DECODE_ALLOCATION: u64 = 4 * 1024 * 1024;
 const PERCENT_ENCODING_RADIX: u32 = 16;
 const ID_BYTES: usize = 16;
 const ASSET_TTL: Duration = Duration::from_secs(300);
+const ATTACHMENT_FILES_PATH: &str = "api/files/";
+const ATTACHMENT_FIELDS: &str = "name,url";
+const ATTACHMENT_PAGE_SIZE: &str = "100";
+const ATTACHMENT_SUBJECT: &str = "issue attachment";
+const ATTACHMENT_UNAVAILABLE: &str = "issue attachment is unavailable";
 
 #[derive(Default)]
 pub struct TrackerAssets {
@@ -229,6 +237,58 @@ impl TrackerClient {
         entry.sequence = sequence;
         Ok(bytes)
     }
+
+    pub async fn attachment_image(&self, issue_id: &str, name: &str) -> Result<Vec<u8>> {
+        validate_issue_id(issue_id)?;
+        let permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
+        let mut listing =
+            self.connection.endpoint(&format!("api/issues/{issue_id}/attachments"))?;
+        listing
+            .query_pairs_mut()
+            .append_pair("fields", ATTACHMENT_FIELDS)
+            .append_pair("$top", ATTACHMENT_PAGE_SIZE);
+        let listing = read_body(self.authorized(listing).await?)
+            .await
+            .map_err(|_| failure(ATTACHMENT_UNAVAILABLE))?;
+        let url = attachment_image_url(&self.connection, &listing, name)?
+            .ok_or_else(|| failure(ATTACHMENT_UNAVAILABLE))?;
+        let response = self.authorized(url).await?;
+        let bytes = bounded_body(response, MAX_RESPONSE_BYTES, ATTACHMENT_SUBJECT, failure)
+            .await
+            .map_err(DownloadError::into_error)?;
+        drop(permit);
+        description_png(bytes).await
+    }
+
+    async fn authorized(&self, url: Url) -> Result<Response> {
+        let response = self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .send()
+            .await
+            .map_err(|_| failure(ATTACHMENT_UNAVAILABLE))?;
+        if response.status() != StatusCode::OK {
+            return Err(failure(ATTACHMENT_UNAVAILABLE));
+        }
+        Ok(response)
+    }
+}
+
+pub fn attachment_image_url(
+    connection: &ValidatedTrackerConnection,
+    listing: &Value,
+    name: &str,
+) -> Result<Option<Url>> {
+    let rows = wire::root_list(listing, "attachments")?;
+    let Some(row) = rows.iter().find(|row| row.get("name").and_then(Value::as_str) == Some(name))
+    else {
+        return Ok(None);
+    };
+    let Some(raw) = optional_asset_text(row, "url")? else { return Ok(None) };
+    let files = connection.endpoint(ATTACHMENT_FILES_PATH)?;
+    Ok(asset_url(connection, &raw)?.filter(|url| url.path().starts_with(files.path())))
 }
 
 fn register(

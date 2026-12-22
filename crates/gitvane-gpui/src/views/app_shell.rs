@@ -2628,7 +2628,10 @@ impl AppShell {
             });
         match resolved {
             Some((index, view, target)) => {
-                view.update(cx, |view, cx| view.open_markdown_link(target, url.to_owned(), cx));
+                view.update(cx, |view, cx| {
+                    let click = crate::molecules::IssueClick::OpenCard(target);
+                    view.open_issue("", click, Default::default(), cx)
+                });
                 self.select_tab(index, cx);
             }
             None => super::open_external(

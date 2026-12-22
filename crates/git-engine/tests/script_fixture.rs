@@ -25,7 +25,7 @@ fn executable_uses_prebuilt_inode_while_body_is_open_for_writing() {
 const SHELL_PREFIX: &[u8] = concat!("#!", "/bin/sh").as_bytes();
 // see NGG-1926
 // see NGG-1826
-const EXPECTED_SHELL_FILE_COUNT: usize = 85;
+const EXPECTED_SHELL_FILE_COUNT: usize = 84;
 const MIN_SHELL_FILE_POPULATION: usize = 30;
 
 fn count_shell_files(directory: &Path) -> usize {

@@ -80,7 +80,6 @@ mod local_pull_requests;
 mod local_review;
 mod managed;
 mod management;
-mod markdown_link;
 mod menu_highlight;
 mod mermaid_class;
 mod mermaid_flowchart;
@@ -202,7 +201,9 @@ pub use branch_review::{
     BranchReviewWrite,
 };
 pub use change_request_links::link_references;
-pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
+pub use check_log::{
+    CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step,
+};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
 };
@@ -362,7 +363,7 @@ pub use issues::{
     source_name,
 };
 pub use lane_geometry::{
-    Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
+    Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, lane_color,
     lane_x, level_y, node_shape, overflows, pass_through, spans,
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
@@ -391,7 +392,6 @@ pub use management::{
     SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
-pub use markdown_link::{MarkdownTarget, markdown_target, tracker_markdown_target};
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use mermaid_class::class_layout;
 pub use mermaid_flowchart::{

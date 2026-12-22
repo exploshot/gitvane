@@ -15,7 +15,9 @@ typedef struct {
 	             capture_in  : 1,
 	             capture_out : 1,
 	             capture_err : 1,
-	             exclude_env : 1;
+	             exclude_env : 1,
+	             new_session : 1,
+	             new_group   : 1;
 
 	char *cwd;
 } git_process_options;
@@ -167,6 +169,30 @@ extern ssize_t git_process_read_err(git_process *process, void *buf, size_t coun
  * @return number of bytes written or an error code
  */
 extern ssize_t git_process_write(git_process *process, const void *buf, size_t count);
+
+#ifndef GIT_WIN32
+# define GIT_PROCESS_STDIN  1u
+# define GIT_PROCESS_STDOUT 2u
+# define GIT_PROCESS_STDERR 4u
+
+extern int git_process_wait_io(
+	unsigned int *ready,
+	git_process *process,
+	unsigned int wanted,
+	int timeout_ms);
+
+extern ssize_t git_process_write_some(
+	git_process *process,
+	const void *buf,
+	size_t count);
+
+extern int git_process_try_wait(
+	git_process_result *result,
+	bool *exited,
+	git_process *process);
+
+extern void git_process_kill_group(git_process *process);
+#endif
 
 /**
  * Wait for the process to finish.

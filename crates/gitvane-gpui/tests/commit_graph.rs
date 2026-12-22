@@ -29,7 +29,7 @@ use gitvane_gpui::model::{
     worktree_status_targets,
 };
 use gitvane_gpui::model::{
-    Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
+    Dimming, NodeShape, bezier, edge_dash, edge_points, lane_x, node_shape, overflows, spans,
 };
 use gitvane_gpui::molecules::DismissHandler;
 use gitvane_gpui::molecules::{
@@ -48,13 +48,12 @@ use gpui::{
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, CommitNode, GraphCursor, GraphHoverLineage, GraphLayoutEdge, GraphLayoutRow,
     GraphPage, HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature,
     Worktree, WorktreeUnavailableReason,
 };
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -751,17 +750,7 @@ impl Fixture {
 
     fn open(&self, data_directory: &Path) -> (Arc<DashboardSession>, RepositoryRuntime, PathBuf) {
         let database = Arc::new(store::open_app_sql_store(data_directory).unwrap());
-        let dashboard = Arc::new(
-            self.tokio
-                .block_on(async {
-                    DashboardSession::open(
-                        database,
-                        RecentRepositoryProfile::Development,
-                        Arc::new(UnsupportedRemoteReopener),
-                    )
-                })
-                .unwrap(),
-        );
+        let dashboard = crate::support::open_session(&self.tokio, database);
         let runtime = RepositoryRuntime::new(self.tokio.handle().clone(), Arc::clone(&dashboard));
         let canonical =
             self.tokio.block_on(dashboard.open_repository(self.repository.clone())).unwrap();
@@ -1614,6 +1603,113 @@ fn a_lane_changing_edge_is_one_continuous_curve_across_every_row_it_spans() {
 }
 
 #[test]
+fn lane_changing_edges_meet_across_worktree_rows() {
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
+    for (parent_row, anchors, unanchored) in [
+        (EDGE_ROWS - 1, vec![], false),
+        (EDGE_ROWS - 1, vec![1], false),
+        (EDGE_ROWS - 1, vec![1, 1], false),
+        (EDGE_ROWS - 1, vec![0], false),
+        (EDGE_ROWS - 1, vec![3], false),
+        (EDGE_ROWS - 1, vec![3, 3], false),
+        (EDGE_ROWS - 1, vec![0, 3], false),
+        (EDGE_ROWS - 1, vec![1, 2], true),
+        (EDGE_ROWS - 1, vec![], true),
+        (EDGE_ROWS + 5, vec![1], true),
+        (HUGE_HISTORY / PAGE_ROWS, vec![1, 1], false),
+    ] {
+        let mut chain = page(SNAPSHOT, 0, EDGE_ROWS, false);
+        chain.layout[0].lane = 1;
+        chain.nodes[0].parents = vec![sha(parent_row)];
+        chain.layout[0].edges =
+            vec![GraphLayoutEdge { parent_sha: sha(parent_row), parent_lane: 0, parent_row }];
+        let mut model = GraphModel::default();
+        let generation = model.begin_reload();
+        issue(&mut model);
+        assert_eq!(model.apply(generation, Ok(chain)), PageEffect::Applied);
+        let mut trees: Vec<_> = anchors
+            .iter()
+            .enumerate()
+            .map(|(index, anchor)| {
+                let mut worktree = tree(&format!("/trees/{index}"), ALL_COUNTS, false);
+                worktree.head = Some(sha(*anchor));
+                worktree
+            })
+            .collect();
+        if unanchored {
+            trees.push(unavailable_tree(SPARE));
+        }
+        model.set_wip(trees);
+        let rows = model.rows(0..model.display_len());
+        assert_eq!(rows.len(), EDGE_ROWS + anchors.len() + usize::from(unanchored));
+        let child = model.display_index(&sha(0)).unwrap();
+        let parent = parent_row
+            + anchors.iter().filter(|anchor| **anchor <= parent_row).count()
+            + usize::from(unanchored);
+        let unchanged = edge_rails(1, 0);
+        let mut previous: Option<(f32, f32)> = None;
+        for (display, row) in rows.iter().enumerate() {
+            let rail = match row {
+                GraphRow::Commit(_, rail) | GraphRow::Wip { rail, .. } => rail,
+            };
+            let segments: Vec<_> = rail
+                .segments
+                .iter()
+                .filter(|segment| segment.style == RailStyle::Committed && segment.child_row == 0)
+                .collect();
+            if display < child {
+                assert_eq!(segments.len(), 0);
+                continue;
+            }
+            assert_eq!(segments.len(), 1, "anchors {anchors:?}, display {display}");
+            let points = rail.points(segments[0], height);
+            assert_eq!(points.len(), theme::GRAPH_CURVE_STEPS + 1);
+            if anchors.is_empty() && !unanchored {
+                assert_eq!(
+                    points,
+                    edge_points(&child_segment(&unchanged[display]), display, height)
+                );
+            }
+            let single = model.rows(display..display + 1);
+            assert_eq!(single.len(), 1);
+            let single_rail = match &single[0] {
+                GraphRow::Commit(_, rail) | GraphRow::Wip { rail, .. } => rail,
+            };
+            assert_eq!(rail.segments, single_rail.segments);
+            assert_eq!(points, single_rail.points(segments[0], height));
+            let mapped = RailSegment { child_row: child, parent_row: parent, ..*segments[0] };
+            assert_eq!(points, edge_points(&mapped, display, height));
+            let hover =
+                GraphHover::new(sha(0), 0, HashSet::from([0, parent_row]), GraphHoverLineage::Both);
+            assert_eq!(Dimming::new(Some(hover), 0).edge(segments[0]), 1.0);
+            let child_only =
+                GraphHover::new(sha(0), 0, HashSet::from([0]), GraphHoverLineage::Both);
+            assert_eq!(
+                Dimming::new(Some(child_only), 0).edge(segments[0]),
+                theme::GRAPH_HOVER_DIM_OPACITY
+            );
+            let entry = points[0];
+            if let Some((x, y)) = previous {
+                assert!((entry.0 - x).abs() < EDGE_EPSILON);
+                assert!((entry.1 + height - y).abs() < EDGE_EPSILON);
+                assert!(entry.1.abs() < EDGE_EPSILON);
+            } else {
+                assert_eq!(entry, (lane_x(1), height * 0.5));
+            }
+            let exit = *points.last().unwrap();
+            if display == parent {
+                assert!((exit.0 - lane_x(0)).abs() < EDGE_EPSILON);
+                assert!((exit.1 - height * 0.5).abs() < EDGE_EPSILON);
+            } else {
+                assert!((exit.1 - height).abs() < EDGE_EPSILON);
+            }
+            previous = Some(exit);
+        }
+        assert!(previous.is_some());
+    }
+}
+
+#[test]
 fn an_edge_to_a_parent_beyond_the_loaded_rows_runs_to_the_last_row() {
     let mut chain = page(SNAPSHOT, 0, EDGE_ROWS, true);
     chain.layout[0].lane = 1;
@@ -1662,6 +1758,8 @@ fn the_curve_samples_the_requested_window_of_a_two_pixel_bezier() {
 #[test]
 fn edges_past_the_visible_lanes_dash_with_the_overflow_pattern() {
     let height = theme::COMMIT_ROW_HEIGHT_PX;
+    let edge_spans =
+        |segment: &RailSegment| spans(&edge_points(segment, 0, height), edge_dash(segment));
     let [on, off] = theme::GRAPH_OVERFLOW_DASH_PX;
     let visible = edge_rails(theme::GRAPH_VISIBLE_LANES - 1, theme::GRAPH_VISIBLE_LANES - 1);
     let past = edge_rails(theme::GRAPH_VISIBLE_LANES, theme::GRAPH_VISIBLE_LANES);
@@ -1669,14 +1767,13 @@ fn edges_past_the_visible_lanes_dash_with_the_overflow_pattern() {
     let dashed = child_segment(&past[0]);
     assert_eq!(edge_dash(&solid), None);
     assert_eq!(edge_dash(&dashed), Some([on, off]));
-    let solid_spans = edge_spans(&solid, 0, height);
+    let solid_spans = edge_spans(&solid);
     assert_eq!(solid_spans.len(), 1);
-    let lit: f32 =
-        edge_spans(&dashed, 0, height).iter().map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
+    let lit: f32 = edge_spans(&dashed).iter().map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
     let drawn = height * 0.5;
     let expected = (drawn / (on + off)).floor() * on + (drawn % (on + off)).min(on);
     assert!((lit - expected).abs() < EDGE_EPSILON);
-    assert!(edge_spans(&dashed, 0, height).len() > 1);
+    assert!(edge_spans(&dashed).len() > 1);
 }
 
 #[test]
@@ -2119,7 +2216,7 @@ fn a_wip_row_is_a_hollow_node_with_a_dashed_edge_and_commit_rows_stay_solid() {
     assert_eq!(rail.style, RailStyle::Pending);
     assert!(!rail.segments.is_empty());
     assert!(rail.segments.iter().all(|segment| edge_dash(segment).is_some()));
-    let committed: Vec<&RowRail> = rows
+    let committed: Vec<_> = rows
         .iter()
         .filter_map(|row| match row {
             GraphRow::Commit(_, rail) => Some(rail),

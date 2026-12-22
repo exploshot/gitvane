@@ -68,12 +68,14 @@ impl PreviewHost {
                 Arc::clone(&self.store),
                 &self.directory,
                 Some(resources.as_path()),
+                Arc::new(gitvane_core::guest_layers::preview_layers(
+                    Arc::clone(&self.store),
+                    dashboard.scheduler(),
+                    self.directory.clone(),
+                )),
             )
             .with_repository_scope(dashboard.repository_scope())
-            .with_scheduler(dashboard.scheduler())
-            .with_guest_layer_fetcher(Arc::new(gitvane_core::guest_layers::fetcher(
-                Arc::clone(&self.store),
-            )?)),
+            .with_scheduler(dashboard.scheduler()),
         );
         *slot = Some(Arc::clone(&service));
         Ok(Some(service))

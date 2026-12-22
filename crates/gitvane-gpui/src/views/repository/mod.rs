@@ -63,8 +63,8 @@ use crate::instrumentation::{
     RepositoryOpenProbe,
 };
 use crate::jobs::{
-    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_scheduler_shutdown,
-    is_superseded, track, track_read,
+    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_live_duplicate,
+    is_scheduler_shutdown, is_superseded, track, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -173,7 +173,6 @@ mod issue_pill;
 mod issues;
 mod local_review;
 mod management;
-mod markdown_link;
 mod modal_focus;
 mod operations;
 mod ownership;
@@ -363,8 +362,6 @@ pub struct RepositoryView {
     pill_card: CommitCard,
     branch_card: CommitCard,
     issue_pill: IssuePill,
-    markdown_provider:
-        Option<(shared_types::provider::ProviderRepository, shared_types::provider::ProviderKind)>,
     dependency_card: CommitCard,
     blame_card: CommitCard,
     stack_pr_card: CommitCard,
@@ -578,7 +575,6 @@ impl RepositoryView {
             pill_card: CommitCard::default(),
             branch_card: CommitCard::default(),
             issue_pill: IssuePill::default(),
-            markdown_provider: None,
             dependency_card: CommitCard::default(),
             blame_card: CommitCard::default(),
             stack_pr_card: CommitCard::default(),
@@ -2047,6 +2043,7 @@ impl RepositoryView {
 
     fn scroll_to_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
         self.supersede_reveal();
+        self.reveal_retries = 0;
         if self.show_revealed(sha, cx) {
             return;
         }
@@ -4700,14 +4697,18 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
-        self.supersede_reveal();
-        self.reveal_retries = 0;
-        self.open_diff(cx);
+        self.begin_reveal(cx);
         if self.show_revealed(revision, cx) {
             return;
         }
         let known_snapshot = self.graph.snapshot().map(str::to_owned);
         self.reveal_window(revision, known_snapshot, cx);
+    }
+
+    fn begin_reveal(&mut self, cx: &mut Context<Self>) {
+        self.supersede_reveal();
+        self.reveal_retries = 0;
+        self.open_diff(cx);
     }
 
     fn supersede_reveal(&mut self) {
@@ -4795,17 +4796,17 @@ impl RepositoryView {
                 push_note(&self.messages, copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx);
                 self.load_page(cx);
             }
+            Err(error) if is_live_duplicate(&error) && !is_scheduler_shutdown(&error) => {
+                self.reveal_window(revision, None, cx);
+            }
             Err(error) if is_superseded(&error) && self.reveal_retries < REVEAL_RETRY_LIMIT => {
                 self.reveal_retries += 1;
                 self.reveal_window(revision, None, cx);
             }
-            Err(error) if is_superseded(&error) => {
-                self.load_page(cx);
-                self.verify_selection(cx);
-            }
             Err(error) => {
                 self.report_history_failure(error.to_string(), cx);
                 self.load_page(cx);
+                self.verify_selection(cx);
             }
         }
         self.sync_history_job(cx);

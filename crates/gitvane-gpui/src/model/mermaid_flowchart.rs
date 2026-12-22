@@ -46,7 +46,7 @@ pub enum DiagramShape {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Node {
+pub(super) struct Node {
     id: String,
     label: String,
     shape: DiagramShape,
@@ -57,21 +57,19 @@ struct Node {
 struct Edge {
     from: usize,
     to: usize,
-    label: Option<String>,
-    arrow: bool,
-    visible: bool,
+    spec: EdgeSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct EdgeSpec {
-    label: Option<String>,
-    arrow: bool,
-    visible: bool,
+pub(super) struct EdgeSpec {
+    pub(super) label: Option<String>,
+    pub(super) arrow: bool,
+    pub(super) visible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flowchart {
-    direction: Direction,
+    pub(super) direction: Direction,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
 }
@@ -116,6 +114,24 @@ pub(super) fn content_lines(source: &str) -> impl Iterator<Item = &str> {
         .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_PREFIX))
 }
 
+pub(super) fn body_lines<'a>(
+    source: &'a str,
+    headers: &[&str],
+) -> Result<impl Iterator<Item = &'a str>, MermaidError> {
+    let mut lines = content_lines(source);
+    match lines.next() {
+        Some(header) if headers.contains(&header) => Ok(lines),
+        _ => Err(MermaidError::WrongKind),
+    }
+}
+
+pub(super) fn below_limit(count: usize, limit: usize) -> Result<(), MermaidError> {
+    if count >= limit {
+        return Err(MermaidError::TooLarge);
+    }
+    Ok(())
+}
+
 pub(super) fn is_id_char(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
@@ -127,6 +143,12 @@ pub(super) fn split_while(text: &str, keep: impl Fn(char) -> bool) -> (&str, &st
     }
 }
 
+impl Node {
+    pub(super) fn plain(id: &str, shape: DiagramShape) -> Self {
+        Self { id: id.to_owned(), label: id.to_owned(), shape, labelled: false }
+    }
+}
+
 fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     let text = text.trim_start();
     let (id, rest) = split_while(text, is_id_char);
@@ -135,13 +157,7 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     }
     let Some(&(open, ..)) = SHAPE_DELIMITERS.iter().find(|(open, ..)| rest.starts_with(open))
     else {
-        let node = Node {
-            id: id.to_owned(),
-            label: id.to_owned(),
-            shape: DiagramShape::Box,
-            labelled: false,
-        };
-        return Ok((node, rest));
+        return Ok((Node::plain(id, DiagramShape::Box), rest));
     };
     let inner = &rest[open.len()..];
     let (close, shape, length) = SHAPE_DELIMITERS
@@ -201,16 +217,14 @@ fn parse_edge(text: &str) -> Result<(EdgeSpec, &str), MermaidError> {
 }
 
 impl Flowchart {
-    fn node_index(&mut self, node: Node) -> Result<usize, MermaidError> {
+    pub(super) fn node_index(&mut self, node: Node) -> Result<usize, MermaidError> {
         if let Some(index) = self.nodes.iter().position(|known| known.id == node.id) {
             if node.labelled {
                 self.nodes[index] = node;
             }
             return Ok(index);
         }
-        if self.nodes.len() >= theme::DIAGRAM_MAX_NODES {
-            return Err(MermaidError::TooLarge);
-        }
+        below_limit(self.nodes.len(), theme::DIAGRAM_MAX_NODES)?;
         self.nodes.push(node);
         Ok(self.nodes.len() - 1)
     }
@@ -228,35 +242,22 @@ impl Flowchart {
         self.node_index(Node { id: id.to_owned(), label: label.to_owned(), shape, labelled: true })
     }
 
-    pub(super) fn known_state(&self, id: &str) -> Option<usize> {
-        self.nodes.iter().position(|node| node.id == id)
-    }
-
-    pub(super) fn connect(
+    pub(super) fn link(
         &mut self,
         from: usize,
         to: usize,
-        label: Option<String>,
-        arrow: bool,
+        spec: EdgeSpec,
     ) -> Result<(), MermaidError> {
-        self.link(from, to, EdgeSpec { label, arrow, visible: true })
-    }
-
-    fn link(&mut self, from: usize, to: usize, spec: EdgeSpec) -> Result<(), MermaidError> {
-        if self.edges.len() >= theme::DIAGRAM_MAX_EDGES {
-            return Err(MermaidError::TooLarge);
-        }
-        let EdgeSpec { label, arrow, visible } = spec;
-        self.edges.push(Edge { from, to, label, arrow, visible });
+        below_limit(self.edges.len(), theme::DIAGRAM_MAX_EDGES)?;
+        self.edges.push(Edge { from, to, spec });
         Ok(())
     }
 
-    pub(super) fn set_direction(&mut self, direction: Direction) {
-        self.direction = direction;
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+    pub(super) fn populated(self) -> Result<Self, MermaidError> {
+        if self.nodes.is_empty() {
+            return Err(MermaidError::Malformed);
+        }
+        Ok(self)
     }
 
     fn node_group<'a>(&mut self, text: &'a str) -> Result<(Vec<usize>, &'a str), MermaidError> {
@@ -313,7 +314,7 @@ impl Flowchart {
         if words.next().is_some() {
             return Err(MermaidError::Unsupported);
         }
-        let mut chart = Self { direction, nodes: Vec::new(), edges: Vec::new() };
+        let mut chart = Self::empty(direction);
         let statements = lines.flat_map(|line| {
             let mut quoted = false;
             line.split(move |character| {
@@ -328,10 +329,7 @@ impl Flowchart {
                 chart.statement(statement)?;
             }
         }
-        if chart.nodes.is_empty() {
-            return Err(MermaidError::Malformed);
-        }
-        Ok(chart)
+        chart.populated()
     }
 
     fn forward_edges(&self) -> Vec<(usize, usize)> {
@@ -405,8 +403,8 @@ impl Flowchart {
         }
         let mut chains = Vec::new();
         let mut loops = Vec::new();
-        for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| edge.visible) {
-            let label = edge.label.as_deref().map(|text| axes(label_size(text)));
+        for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| edge.spec.visible) {
+            let label = edge.spec.label.as_deref().map(|text| axes(label_size(text)));
             if edge.from == edge.to {
                 let cross = label.map_or(0.0, |(_, cross)| cross);
                 if let Some((main, _)) = label {
@@ -508,9 +506,13 @@ impl Flowchart {
                 edges.push(PlacedEdge {
                     tail,
                     tip: screen(pair[1].0, pair[1].1),
-                    label: edge.label.clone().filter(|_| label.is_some_and(|(at, _)| at == step)),
+                    label: edge
+                        .spec
+                        .label
+                        .clone()
+                        .filter(|_| label.is_some_and(|(at, _)| at == step)),
                     label_center: label.map_or(tail, |(_, at)| screen(at.0, at.1)),
-                    arrow: edge.arrow && step + 2 == points.len(),
+                    arrow: edge.spec.arrow && step + 2 == points.len(),
                 });
             }
         };
@@ -647,6 +649,12 @@ pub struct PlacedNode {
     pub shape: DiagramShape,
     pub center: Vertex,
     pub size: (f32, f32),
+}
+
+impl PlacedNode {
+    pub(super) fn boxed(label: String, center: Vertex, size: (f32, f32)) -> Self {
+        Self { label, shape: DiagramShape::Box, center, size }
+    }
 }
 
 #[derive(Debug, Clone)]

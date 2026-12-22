@@ -31,9 +31,8 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::{Builder, Runtime};
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::DashboardSession;
 
 use crate::click_support;
 use crate::support;
@@ -200,17 +199,7 @@ impl Mounted<'_> {
 fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempDir) -> Mounted<'a> {
     let data = root.path().join("state");
     let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, Arc::clone(&database));
     let canonical =
         tokio.block_on(session.open_repository(root.path().join("repository"))).expect("path");
     seed_stacks(tokio, &session, &canonical);

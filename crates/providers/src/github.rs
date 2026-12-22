@@ -4,9 +4,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
-use shared_types::provider::{
-    ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
-};
+use shared_types::provider::{ProviderIssue, ProviderMergeMethod, ProviderPullRequestAction};
 use shared_types::{
     MAX_VIEWER_TEAMS, PrInboxBucket, PrInboxStateScope, PrTeamMembershipUnavailableReason,
     ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
@@ -57,7 +55,6 @@ const INVALID_GHES_ORIGINS: &str =
     "GitHub Enterprise API origin must match the web origin with /api/v3";
 pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
 pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
-pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
 const GITHUB_REASON_COMPLETED: &str = "completed";
 const GITHUB_REASON_NOT_PLANNED: &str = "not_planned";
 const GITHUB_ISSUE_STATE_OPEN: &str = "open";
@@ -486,52 +483,6 @@ impl GithubAdapter {
         map_page(page, |value| {
             parse_change_request(value, self.scope().instance(), repository.remote_id())
         })
-    }
-
-    pub async fn list_issues(
-        &self,
-        repository: &RepositoryIdentity,
-        cursor: PageCursor,
-        state: ProviderIssueState,
-    ) -> Result<Page<ProviderIssue>> {
-        let mut path = self.repository_path(repository).await?;
-        path.push("issues".into());
-        let query = [
-            ("per_page", DEFAULT_PAGE_SIZE.to_string()),
-            (
-                "state",
-                match state {
-                    ProviderIssueState::Open => GITHUB_ISSUE_STATE_OPEN,
-                    ProviderIssueState::Closed => GITHUB_ISSUE_STATE_CLOSED,
-                }
-                .to_owned(),
-            ),
-        ];
-        let mut cursor = cursor;
-        let mut scanned = 0;
-        loop {
-            let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
-            scanned += 1;
-            let mut items = Vec::new();
-            for value in &page.items {
-                if let Some(issue) = crate::provider_issues::github_issue(
-                    value,
-                    self.scope().instance(),
-                    repository.locator(),
-                )? {
-                    items.push(issue);
-                }
-            }
-            if !items.is_empty() || page.next.is_none() || scanned >= MAX_GITHUB_ISSUE_SCAN_PAGES {
-                return Ok(Page {
-                    items,
-                    next: page.next,
-                    rate_limit: page.rate_limit,
-                    visited_pages: page.visited_pages,
-                });
-            }
-            cursor = page.cursor().ok_or_else(|| wire::rejected("issues next page"))?;
-        }
     }
 
     pub async fn reference_issue(

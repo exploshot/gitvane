@@ -141,10 +141,8 @@ const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refu
 const STORE_PACKAGE = 'store'
 const STORE_INTEGRATION_TEST = 'store_integration'
 const STORE_PERMISSION_TEST_PREFIX = 'sql_permissions::'
-const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
 const ROOT_ONLY_TESTS = [
   { package: STORE_PACKAGE, target: STORE_INTEGRATION_TEST, name: `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}` },
-  { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const rootOnlyTests = (packageName: string, selects: (target: string) => boolean) =>
   ROOT_ONLY_TESTS.filter(test => test.package === packageName && selects(test.target))

@@ -20,11 +20,9 @@ use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
     AppContext, Bounds, Entity, FocusHandle, Pixels, TestAppContext, VisualTestContext, px,
 };
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{RepositoryPaneLayout, WorktreeViewPatch};
 use store::SqlStore;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use crate::click_support;
 use crate::git_fixture;
@@ -142,17 +140,7 @@ fn mount<'a>(
     database: &Arc<SqlStore>,
     repository: &Path,
 ) -> Mounted<'a> {
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, Arc::clone(database));
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));

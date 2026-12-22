@@ -10,7 +10,9 @@ use tempfile::TempDir;
 use workspace_runtime::preview_configuration::{
     export_preview_yaml, parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
+use workspace_runtime::preview_guest_layers::required_layers;
 
+const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn fixture() -> (TempDir, Repository) {
@@ -75,11 +77,10 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
         ("package.json", "{\"scripts\":{\"dev\":\"vite\"}}", "node"),
         ("manage.py", "from django.core.management import execute_from_command_line", "python"),
         ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['uvicorn']\n", "python"),
-        ("Trunk.toml", "[build]\n", "rust"),
-        ("Dioxus.toml", "[application]\n", "rust"),
-        ("Cargo.toml", "[dependencies]\nleptos = '0.8'\n", "rust"),
     ];
+    let shipped: Vec<serde_json::Value> = serde_json::from_str(GUEST_COMMANDS).unwrap();
     let mut detected = 0;
+    let mut checked = 0;
     for (marker, contents, toolchain) in cases {
         let (directory, repository) = fixture();
         let revision = commit(&repository, &[(marker, contents)]);
@@ -89,9 +90,20 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
         assert_eq!(draft.source, PreviewConfigurationSource::Detected);
         assert_eq!(draft.proposal.toolchain, toolchain);
         assert_eq!(draft.proposal.image, IMAGE);
+        let layers = required_layers(&draft.proposal).unwrap();
+        for command in [&draft.proposal.install, &draft.proposal.start] {
+            let path = format!("/bin/{}", command.executable);
+            assert!(
+                shipped.iter().any(|entry| entry["path"] == path.as_str()
+                    && layers.iter().any(|layer| entry["layer"] == *layer)),
+                "{marker} proposes {path} outside {layers:?}"
+            );
+            checked += 1;
+        }
         detected += 1;
     }
     assert!(detected > 0);
+    assert_eq!(checked, detected * 2);
 }
 
 type DetectionCase<'a> = (&'a [(&'a str, &'a str)], &'a str, u16);
@@ -148,11 +160,10 @@ fn package_script_fallbacks_use_preview_then_start() {
 }
 
 #[test]
-fn detects_python_and_rust_dependency_manifests() {
+fn detects_python_manifests_and_refuses_unshipped_rust_tools() {
     let cases = [
         ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['Django>=5']\n", "django"),
         ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['flask']\n", "flask"),
-        ("Cargo.toml", "[dependencies]\ndioxus = '0.6'\n", "dx"),
     ];
     let mut detected = 0;
     for (marker, contents, executable) in cases {
@@ -166,6 +177,23 @@ fn detects_python_and_rust_dependency_manifests() {
         detected += 1;
     }
     assert!(detected > 0);
+    let unshipped_tools: [&[(&str, &str)]; 4] = [
+        &[("Trunk.toml", "[build]\n")],
+        &[("Dioxus.toml", "[application]\n")],
+        &[("Cargo.toml", "[dependencies]\nleptos = '0.8'\n")],
+        &[("Cargo.toml", "[dependencies]\ndioxus = '0.6'\n")],
+    ];
+    let mut refused = 0;
+    for files in unshipped_tools {
+        let (directory, repository) = fixture();
+        let revision = commit(&repository, files);
+        assert_eq!(
+            source(directory.path(), &revision),
+            PreviewConfigurationOutcome::Rejected(PreviewRejection::NoProjectDetected)
+        );
+        refused += 1;
+    }
+    assert!(refused > 0);
 }
 
 #[test]

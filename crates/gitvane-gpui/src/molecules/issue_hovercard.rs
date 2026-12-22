@@ -85,7 +85,10 @@ pub fn issue_hovercard(
 ) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let open_label = match &card.target {
-        CardTarget::Issue | CardTarget::PullRequest(_) => copy::ISSUE_OPEN,
+        CardTarget::Issue
+        | CardTarget::PullRequest(_)
+        | CardTarget::Reference(_)
+        | CardTarget::Commit { .. } => copy::ISSUE_OPEN,
         CardTarget::Link(_) => copy::REPO_PR_OPEN_BROWSER,
     };
     hovercard_frame(

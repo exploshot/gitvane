@@ -40,9 +40,7 @@ use gitvane_gpui::model::{
 use gitvane_gpui::molecules::switcher_item_id;
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
-use gitvane_gpui::shortcuts::{
-    APP_SHELL_CONTEXT, FocusNext, FocusPrev, Platform, ShortcutRegistry,
-};
+use gitvane_gpui::shortcuts::{APP_SHELL_CONTEXT, FocusNext, FocusPrev};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{RepositoryEvent, RepositoryHeader, RepositoryView};
 use gpui::prelude::*;
@@ -52,7 +50,6 @@ use gpui::{
 use providers::transport::SpendCaller;
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
@@ -68,7 +65,6 @@ use shared_types::remote_workers::{
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_actions::{RecentAction, RecentActions};
 use workspace_runtime::dashboard_reopen::RemoteReopener;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::click_support;
@@ -334,17 +330,7 @@ fn fixture_with(faults: Faults) -> Fixture {
     } else {
         remote
     });
-    let dashboard = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .unwrap(),
-    );
+    let dashboard = crate::support::open_session(&tokio, Arc::clone(&database));
     let runtime = provider_wired(
         RepositoryRuntime::new(tokio.handle().clone(), dashboard).with_remote(remote),
         &database,
@@ -365,7 +351,7 @@ fn mount(cx: &mut TestAppContext, runtime: RepositoryRuntime) -> Mounted {
     let jobs = cx.new(|_| BackgroundJobs::new());
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
     let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
-    install_shortcuts(cx);
+    crate::support::install_shortcuts(cx);
     cx.update(gpui_component::init);
     let view = cx.new(|cx| {
         RepositoryView::new(
@@ -509,14 +495,6 @@ fn mount_path_in_window(
     mount_with_recents(cx, runtime, path, Vec::new())
 }
 
-fn install_shortcuts(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        let registry = ShortcutRegistry::defaults(Platform::current());
-        registry.bind(cx).unwrap();
-        cx.set_global(registry);
-    });
-}
-
 fn header(recents: Vec<RowView>) -> RepositoryHeader {
     RepositoryHeader { label: "repository".into(), location: None, recents }
 }
@@ -563,7 +541,7 @@ fn mount_with_recents(
     recents: Vec<RowView>,
 ) -> (Mounted, &mut VisualTestContext) {
     cx.executor().allow_parking();
-    install_shortcuts(cx);
+    crate::support::install_shortcuts(cx);
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
@@ -713,17 +691,7 @@ fn local_fixture() -> LocalFixture {
     let repository = tempfile::tempdir().unwrap();
     assert!(Command::new("git").arg("init").arg(repository.path()).status().unwrap().success());
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
-    let dashboard = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .unwrap(),
-    );
+    let dashboard = crate::support::open_session(&tokio, Arc::clone(&database));
     tokio.block_on(dashboard.open_repository(repository.path().to_path_buf())).unwrap();
     let runtime = provider_wired(
         RepositoryRuntime::new(tokio.handle().clone(), dashboard),

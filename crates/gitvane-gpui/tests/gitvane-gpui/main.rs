@@ -232,6 +232,3 @@ mod worktree_health_mounted;
 mod worktree_inspection;
 #[path = "../worktree_wip_graph.rs"]
 mod worktree_wip_graph;
-
-#[path = "../markdown_link.rs"]
-mod markdown_link;

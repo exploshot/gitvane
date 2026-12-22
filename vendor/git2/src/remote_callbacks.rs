@@ -1,9 +1,10 @@
 use libc::{c_char, c_int, c_uint, c_void, size_t};
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::mem;
 use std::ptr;
 use std::slice;
 use std::str;
+use std::time::Duration;
 
 use crate::cert::Cert;
 use crate::util::Binding;
@@ -27,6 +28,37 @@ pub struct RemoteCallbacks<'a> {
     certificate_check: Option<Box<CertificateCheck<'a>>>,
     push_update_reference: Option<Box<PushUpdateReference<'a>>>,
     push_negotiation: Option<Box<PushNegotiation<'a>>>,
+    ssh_exec: Option<SshExec<'a>>,
+}
+
+/// Observes the ssh process of the operation that owns these callbacks.
+pub trait SshExecMonitor {
+    /// Called while waiting on ssh; `false` kills its process group.
+    fn keep_running(&self, pid: i32, idle: Duration) -> bool;
+    /// Bytes ssh wrote to its standard error.
+    fn error_output(&self, data: &[u8]);
+    /// Exit code and terminating signal of an ssh that ended mid-operation.
+    fn exited(&self, exit_code: i32, signal: i32);
+}
+
+/// How to run ssh for an operation on an ssh remote.
+pub struct SshExec<'a> {
+    /// Shell command line or program.
+    pub command: CString,
+    /// Whether `command` is run by `/bin/sh`.
+    pub command_is_shell: bool,
+    /// Working directory of the ssh process.
+    pub cwd: Option<CString>,
+    /// The complete `KEY=VALUE` environment of the ssh process.
+    pub env: Vec<CString>,
+    /// Start a new session, without a controlling terminal.
+    pub detach_terminal: bool,
+    /// Server-side upload-pack command.
+    pub upload_pack: Option<CString>,
+    /// Server-side receive-pack command.
+    pub receive_pack: Option<CString>,
+    /// Observer of the process.
+    pub monitor: &'a dyn SshExecMonitor,
 }
 
 /// Callback used to acquire credentials for when a remote is fetched.
@@ -119,7 +151,14 @@ impl<'a> RemoteCallbacks<'a> {
             push_update_reference: None,
             push_progress: None,
             push_negotiation: None,
+            ssh_exec: None,
         }
+    }
+
+    /// Run ssh as `ssh` describes for operations using these callbacks.
+    pub fn ssh_exec(&mut self, ssh: SshExec<'a>) -> &mut RemoteCallbacks<'a> {
+        self.ssh_exec = Some(ssh);
+        self
     }
 
     /// The callback through which to fetch credentials if required.
@@ -300,6 +339,9 @@ impl<'a> Binding for RemoteCallbacks<'a> {
         if self.push_negotiation.is_some() {
             callbacks.push_negotiation = Some(push_negotiation_cb);
         }
+        if self.ssh_exec.is_some() {
+            callbacks.transport = Some(ssh_exec_transport_cb);
+        }
         callbacks.payload = self as *const _ as *mut _;
         callbacks
     }
@@ -414,6 +456,68 @@ extern "C" fn update_tips_cb(
     } else {
         -1
     }
+}
+
+extern "C" fn ssh_exec_transport_cb(
+    out: *mut *mut raw::git_transport,
+    owner: *mut raw::git_remote,
+    data: *mut c_void,
+) -> c_int {
+    let ok = panic::wrap(|| {
+        let payload = unsafe { &*(data as *const RemoteCallbacks<'_>) };
+        let ssh = payload.ssh_exec.as_ref()?;
+        let env: Vec<*const c_char> = ssh.env.iter().map(|entry| entry.as_ptr()).collect();
+        let optional =
+            |value: &Option<CString>| value.as_ref().map_or(ptr::null(), |value| value.as_ptr());
+        let options = raw::git_ssh_exec_options {
+            command: ssh.command.as_ptr(),
+            command_is_shell: c_int::from(ssh.command_is_shell),
+            cwd: optional(&ssh.cwd),
+            env: env.as_ptr(),
+            env_count: env.len(),
+            detach_terminal: c_int::from(ssh.detach_terminal),
+            upload_pack: optional(&ssh.upload_pack),
+            receive_pack: optional(&ssh.receive_pack),
+            poll: Some(ssh_exec_poll_cb),
+            error_output: Some(ssh_exec_error_cb),
+            exited: Some(ssh_exec_exited_cb),
+        };
+        Some(unsafe { raw::git_transport_ssh_exec(out, owner, &options) })
+    });
+    ok.flatten().unwrap_or(-1)
+}
+
+fn ssh_exec_monitor<'a>(data: *mut c_void) -> Option<&'a dyn SshExecMonitor> {
+    let payload = unsafe { (data as *const RemoteCallbacks<'a>).as_ref() }?;
+    payload.ssh_exec.as_ref().map(|ssh| ssh.monitor)
+}
+
+extern "C" fn ssh_exec_poll_cb(pid: c_int, idle_ms: c_uint, data: *mut c_void) -> c_int {
+    let keep = panic::wrap(|| {
+        ssh_exec_monitor(data).map_or(true, |monitor| {
+            monitor.keep_running(pid, Duration::from_millis(u64::from(idle_ms)))
+        })
+    });
+    match keep {
+        Some(true) => 0,
+        _ => -1,
+    }
+}
+
+extern "C" fn ssh_exec_error_cb(bytes: *const c_char, len: size_t, data: *mut c_void) {
+    panic::wrap(|| {
+        if let Some(monitor) = ssh_exec_monitor(data) {
+            monitor.error_output(unsafe { slice::from_raw_parts(bytes.cast::<u8>(), len) });
+        }
+    });
+}
+
+extern "C" fn ssh_exec_exited_cb(exit_code: c_int, signal: c_int, data: *mut c_void) {
+    panic::wrap(|| {
+        if let Some(monitor) = ssh_exec_monitor(data) {
+            monitor.exited(exit_code, signal);
+        }
+    });
 }
 
 extern "C" fn certificate_check_cb(

@@ -1,23 +1,14 @@
-use std::io::Cursor;
-
-use image::{ImageFormat, ImageReader, Limits};
 use percent_encoding::percent_decode_str;
 use reqwest::Url;
-use shared_errors::{Error, Result};
-use shared_types::provider::ProviderKind;
-use tokio::sync::Semaphore;
+use shared_errors::Result;
 
 use crate::contract::identity::{Deployment, RepositoryIdentity};
 use crate::github::{GithubAdapter, borrow_path};
-use crate::image_download::MAX_URL_BYTES;
-use crate::transport::{MAX_RESPONSE_BYTES, is_cloud_github_api};
+use crate::image_download::{MAX_URL_BYTES, description_png};
+use crate::transport::is_cloud_github_api;
 use crate::wire;
 
 const GITHUB: &str = "https://github.com/";
-const MAX_DIMENSION: u32 = 8_192;
-const MAX_ALLOCATION: u64 = 32 * 1024 * 1024;
-const MAX_CONCURRENT_DECODES: usize = 2;
-const INVALID_IMAGE: &str = "GitHub image is not a supported or decodable image";
 const UNSUPPORTED_SCOPE: &str = "GitHub image requests are limited to the GitHub cloud API origin";
 const HTTPS_SCHEME: &str = "https";
 const ATTACHMENT_HOST: &str = "github.com";
@@ -32,10 +23,6 @@ const ATTACHMENT_REDIRECT_HOSTS: [&str; 3] = [
     "objects.githubusercontent.com",
     "github-production-user-asset-6210df.s3.amazonaws.com",
 ];
-const DECODE_CAPACITY_CLOSED: &str = "GitHub image decoding capacity is unavailable";
-const IMAGE_TASK_FAILED: &str = "GitHub image decoding did not complete";
-
-static DECODE_PERMITS: Semaphore = Semaphore::const_new(MAX_CONCURRENT_DECODES);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DescriptionImage {
@@ -172,17 +159,7 @@ impl GithubAdapter {
                     .await?
             }
         };
-        let permit =
-            DECODE_PERMITS.acquire().await.map_err(|_| wire::invalid(DECODE_CAPACITY_CLOSED))?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            normalize(&bytes)
-        })
-        .await
-        .map_err(|error| Error::Provider {
-            provider: ProviderKind::GitHub.label().to_owned(),
-            detail: format!("{IMAGE_TASK_FAILED}: {error}"),
-        })?
+        description_png(bytes).await
     }
 
     async fn blob_bytes(
@@ -203,31 +180,4 @@ impl GithubAdapter {
             self.client().public_github_file(&path).await
         }
     }
-}
-
-fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err(wire::invalid(INVALID_IMAGE));
-    }
-    let format = image::guess_format(bytes).map_err(undecodable)?;
-    if !matches!(
-        format,
-        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
-    ) {
-        return Err(wire::invalid(INVALID_IMAGE));
-    }
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_DIMENSION);
-    limits.max_image_height = Some(MAX_DIMENSION);
-    limits.max_alloc = Some(MAX_ALLOCATION);
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
-    let image = reader.decode().map_err(undecodable)?;
-    let mut png = Cursor::new(Vec::new());
-    image.write_to(&mut png, ImageFormat::Png).map_err(undecodable)?;
-    Ok(png.into_inner())
-}
-
-fn undecodable(error: image::ImageError) -> Error {
-    wire::invalid(&format!("{INVALID_IMAGE}: {error}"))
 }

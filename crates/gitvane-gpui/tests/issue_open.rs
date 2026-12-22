@@ -2,10 +2,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui::{AppContext, Context, Entity, TestAppContext};
 use shared_types::provider::ProviderReferenceOutcome;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{IssueDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_gpui::jobs::BackgroundJobs;
@@ -34,14 +32,7 @@ pub(super) fn with_repository_app(
     let runtime = Runtime::new().expect("runtime");
     let _runtime_guard = runtime.enter();
     let database = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
-    let session = Arc::new(
-        DashboardSession::open(
-            Arc::clone(&database),
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-        )
-        .expect("session"),
-    );
+    let session = crate::support::open_session(&runtime, Arc::clone(&database));
     let tracker = TrackerConnection {
         connection_id: "yt".into(),
         base_url: "https://tracker.example.com/".into(),
@@ -208,7 +199,7 @@ fn markdown_tracker_link_opens_the_issue_in_app_without_opening_a_browser() {
                 "https://tracker.example.com/issue/ngg-4283/Open-issue?tab=comments#reply",
             )
             .expect("connected tracker target");
-        view.open_markdown_target(target, cx);
+        view.open_issue("", IssueClick::OpenCard(target), Default::default(), cx);
         assert_eq!(view.subview(), RepositorySubview::Issues);
         assert!(view.issues.detail_expanded());
         let selected = view.issues.selected().expect("selected issue");
@@ -217,7 +208,7 @@ fn markdown_tracker_link_opens_the_issue_in_app_without_opening_a_browser() {
         assert_eq!(view.issues.visible().len(), 0);
         assert_eq!(
             view.markdown_link_target("https://tracker.example.com/issue/ngg-4283/Open-issue"),
-            Some(gitvane_gpui::model::MarkdownTarget::Reference(ISSUE.into()))
+            Some(CardTarget::Reference(ISSUE.into()))
         );
         assert_eq!(view.markdown_link_target("https://unconnected.example/issue/NGG-4283"), None);
     });

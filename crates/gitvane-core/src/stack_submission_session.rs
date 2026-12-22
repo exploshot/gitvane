@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::identity::AccountScope;
+use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::token_credentials::StoredProviderCredentialSource;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
@@ -11,7 +12,10 @@ use shared_types::{
     ProviderRepositoryKey, StackOperation, StackOperationKind, StackStepAction, StackStepState,
 };
 
-use crate::cli_provider::{LinkedAccount, LinkedAccountLookup, find_linked_account};
+use crate::cli_provider::{
+    HeadlessConnection, LinkedAccount, LinkedAccountLookup, find_linked_account,
+};
+use crate::provider_accounts::session_dependencies;
 use crate::provider_commands::ProviderFuture;
 use crate::repository_provider_links;
 use crate::stack_commands::{STACK_SERVICES, list_recoverable_stack_operation_candidates_impl};
@@ -60,7 +64,7 @@ pub fn resolve_linked_account_blocking(
 
 pub struct LinkedSubmissionProvider {
     account: ProviderAccountView,
-    connection: Arc<crate::cli_provider::HeadlessConnection>,
+    connection: Arc<HeadlessConnection>,
     repository: ProviderRepositoryKey,
     warnings: CredentialWarningSink,
 }
@@ -72,7 +76,13 @@ impl LinkedSubmissionProvider {
         token: Option<ApiToken>,
         warnings: CredentialWarningSink,
     ) -> Result<Arc<dyn SubmissionProvider>> {
-        let connection = Arc::new(linked.connect(token, SpendCaller::Cli)?);
+        let sessions = session_dependencies(Arc::clone(store), Arc::new(OsOAuthCredentialStore))?;
+        let connection = Arc::new(HeadlessConnection::open_signed_in(
+            &linked.profile,
+            token,
+            SpendCaller::Cli,
+            &sessions,
+        )?);
         let repository = linked.cached_repository(store).await?;
         let key = ProviderRepositoryKey {
             provider: linked.profile.account.kind,
@@ -187,6 +197,13 @@ impl git_engine::CredentialSource for ProviderFirstSource {
         request: &git_engine::CredentialRequest,
     ) -> Result<git_engine::GitCredential> {
         self.resolve(request.remote())?.credential(request)
+    }
+
+    fn ssh_transport(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::SshTransport> {
+        self.helper.ssh_transport(request)
     }
 
     fn authenticated(&self) {

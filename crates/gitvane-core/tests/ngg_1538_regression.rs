@@ -7,12 +7,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use git_engine::{AllowedCredentialKinds, CredentialRequest, RemoteIntent, SshTransport};
+use gitvane_core::cli_provider::HeadlessConnection;
 use gitvane_core::provider_accounts::{
     admit_provider_issue_repository, disconnect_profile, persist_oauth_profile_with_credential,
+    session_dependencies,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::stack_submission_session::{git_config_source, provider_first_source};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::contract::time::Clock;
@@ -224,6 +228,34 @@ fn saved_oauth(expiry: i64) -> SavedOAuth {
         reads: AtomicUsize::new(0),
         writes: AtomicUsize::new(0),
     }
+}
+
+#[test]
+fn a_signed_in_account_submits_from_an_ssh_origin_without_a_credential_helper() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    store::put_provider_profile(&database, &profile(true)).unwrap();
+    let sessions =
+        session_dependencies(Arc::clone(&database), Arc::new(saved_oauth(FUTURE))).unwrap();
+    HeadlessConnection::open_signed_in(&profile(true), None, SpendCaller::Cli, &sessions).unwrap();
+
+    let source = provider_first_source(
+        Box::new(move || Ok(Arc::clone(&database))),
+        git_config_source(directory.path()),
+    );
+    let request = CredentialRequest::for_remote_url(
+        "git@github.com:team/repo.git",
+        Some("git"),
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: true,
+            ssh_agent: true,
+            user_pass_plaintext: false,
+        },
+        RemoteIntent::Push,
+    )
+    .unwrap();
+    assert!(matches!(source.ssh_transport(&request), Ok(SshTransport::UserConfig)));
 }
 
 #[test]

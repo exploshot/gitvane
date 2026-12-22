@@ -21,7 +21,9 @@ use store::{
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
-use crate::provider_adapter::{self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission};
+use crate::provider_adapter::{
+    self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission, SessionDependencies,
+};
 use crate::provider_commands::{map_linked_repository, persist_repository_rename, profile_scope};
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
@@ -552,6 +554,30 @@ impl HeadlessConnection {
                 &OsApiCredentialStore,
             )?),
         };
+        Self::restore(profile, credential, caller)
+    }
+
+    pub fn open_signed_in(
+        profile: &ProviderProfile,
+        token: Option<ApiToken>,
+        caller: SpendCaller,
+        sessions: &SessionDependencies,
+    ) -> Result<Self> {
+        match token {
+            None if profile.oauth.is_some() => Self::restore(
+                profile,
+                AdapterCredential::Stored { credentials: &OsApiCredentialStore, sessions },
+                caller,
+            ),
+            token => Self::open(profile, token, caller),
+        }
+    }
+
+    fn restore(
+        profile: &ProviderProfile,
+        credential: AdapterCredential<'_>,
+        caller: SpendCaller,
+    ) -> Result<Self> {
         let restored = provider_adapter::restore_adapter(profile, credential, caller)?;
         let can_review = provider_adapter::review_permitted(
             restored.adapter.scope().instance().kind(),

@@ -6,7 +6,6 @@ use providers_remote::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
-use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_codec::{decode_hello, decode_welcome, encode_hello};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
@@ -18,7 +17,6 @@ use std::time::Duration;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
-use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;

@@ -1,13 +1,17 @@
 use super::*;
 use agents::MAX_WORKER_OUTPUT_UPDATES;
 use agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
-use shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES;
+use shared_types::microvm::EventBytes;
+use shared_types::remote_workers::{
+    MAX_WORKER_OUTPUT_CHUNK_BYTES, WorkerOutputUpdate, WorkerStream,
+};
 
 const UTF8_SCALARS: [&str; 3] = ["¢", "€", "🦀"];
 const FOUR_BYTE_SCALAR: &str = "🦀";
 const REPLACEMENT: &str = "\u{fffd}";
 const STREAM_COUNT: usize = 2;
 const CONTROL_UPDATES: usize = 2;
+const TEST_DROPPED: u64 = 7;
 
 fn event(sequence: u64, stream: WorkerStream, bytes: Vec<u8>) -> SessionEvent {
     let bytes = EventBytes::try_from(bytes).expect("bounded frame");

@@ -13,7 +13,7 @@ use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
-use workspace_runtime::transport::{TransportOperation, TransportResult};
+use workspace_runtime::transport::TransportOperation;
 
 const CONFIRMED_OID_HEX_BYTES: usize = 40;
 const OVERSIZED_OID_HEX_BYTES: usize = CONFIRMED_OID_HEX_BYTES + 1;

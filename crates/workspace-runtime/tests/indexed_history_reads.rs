@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use git_fixtures::git;
@@ -84,6 +84,7 @@ struct Fixture {
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     services: ReadServices,
+    events: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fixture {
@@ -111,13 +112,18 @@ impl Fixture {
             )
             .unwrap();
         let scheduler = GitScheduler::new(Default::default()).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
         let db = Arc::new(store::open_in_memory().unwrap());
         let history = Arc::new(HistoryIndexService::new(
             db,
             Arc::clone(&scope),
             scheduler.clone(),
             tokio::runtime::Handle::current(),
-            Arc::new(|_| Ok(())),
+            Arc::new(move |progress: workspace_runtime::history_index::IndexProgress| {
+                sink.lock().unwrap().push(progress.snapshot);
+                Ok(())
+            }),
         ));
         let services = ReadServices {
             graph_cache: None,
@@ -125,7 +131,7 @@ impl Fixture {
             history_index: Some(history),
             review_store: None,
         };
-        Self { _root: root, path, scope, scheduler, services }
+        Self { _root: root, path, scope, scheduler, services, events }
     }
 
     async fn read(&self, operation: ReadOperation) -> Result<ReadResult> {

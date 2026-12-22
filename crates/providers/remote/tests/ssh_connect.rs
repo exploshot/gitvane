@@ -1,15 +1,12 @@
 #![cfg(target_os = "linux")]
 
 use providers_remote::{
-    AuthSecret, Cancellation, DAEMON_READY_NONCE_ENV, DaemonDeploymentConsent, ReadHandler,
-    RemoteServer, SshConnectConfig, TransportLimits, connect_owned_remote, daemon_ready_line,
-    verify_daemon_artifact_bundle,
+    AuthSecret, Cancellation, DAEMON_READY_NONCE_ENV, ReadHandler, RemoteServer, SshConnectConfig,
+    TransportLimits, connect_owned_remote, daemon_ready_line, verify_daemon_artifact_bundle,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
-use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
-use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 use shared_types::remote_protocol::*;
 use std::fs;
 use std::io::{Read, Write};

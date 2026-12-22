@@ -3,9 +3,6 @@ use shared_errors::Error;
 use shared_types::BranchFastForwardRequest;
 use std::{path::Path, process::Command};
 
-#[path = "../src/branch_fast_forward_tip.rs"]
-mod branch_fast_forward_tip;
-
 const BRANCH: &str = "topic";
 const TARGET: &str = "base";
 const AUTHOR: &str = "Fixture";

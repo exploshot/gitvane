@@ -1,7 +1,7 @@
 use crate::common;
 
 use crate::common::configure_identity;
-use common::{gv, json_in, repository};
+use common::{json_in, repository};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;

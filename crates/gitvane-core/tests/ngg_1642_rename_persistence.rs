@@ -484,7 +484,7 @@ async fn linked_fixture(source: &RenamedSource) -> LinkedFixture {
         .persist_repository_provider_link(local.clone(), provider_repository, TEST_TIMESTAMP)
         .await
         .unwrap();
-    let RepositoryProviderLinkOutcome::Linked(link) = outcome else {
+    let RepositoryProviderLinkOutcome::Linked(_) = outcome else {
         panic!("the fixture link must be created: {outcome:?}");
     };
     LinkedFixture {

@@ -435,6 +435,20 @@ async fn list_row_enqueues_a_sync_only_when_updated_at_moved() {
     assert_eq!(after_moved, 1);
 }
 
+pub(super) fn watch_coordinator() -> (tempfile::TempDir, Arc<PullRequestSyncCoordinator>) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let coordinator = PullRequestSyncCoordinator::new(
+        store,
+        Arc::new(UnusedSources),
+        Arc::new(SaturatedBudget),
+        Arc::new(NoopEnforcer),
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(CONCURRENCY).expect("concurrency"),
+    );
+    (directory, coordinator)
+}
+
 #[tokio::test]
 async fn hint_refreshes_unchanged_open_reviews_only_in_its_repository_without_duplicates() {
     let directory = tempfile::tempdir().expect("directory");

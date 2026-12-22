@@ -39,7 +39,6 @@ const LOST_CHILD: &str = "lost/child";
 const LOST_PARENT: &str = "lost/parent";
 const TRUNK_RESULT: &str = "TRUNK";
 const VALID_RESULT: &str = "VALID";
-const SUBMITTED_VERSION_NUMBER: u64 = 4;
 const SCHEMA_SQL: &str = "
     CREATE TABLE kysely_migration (name VARCHAR(255) NOT NULL PRIMARY KEY, timestamp VARCHAR(255) NOT NULL);
     CREATE TABLE kysely_migration_lock (id VARCHAR(255) NOT NULL PRIMARY KEY, is_locked INTEGER NOT NULL DEFAULT 0);
@@ -240,15 +239,6 @@ fn write_database(
         br#"{"trunk":"main","lastFetchedFeatureFlagsInMs":1}"#,
     )
     .unwrap();
-}
-
-fn submitted_version(head: Oid, base: Oid, base_name: &str) -> serde_json::Value {
-    serde_json::json!({
-        "headSha": head.to_string(),
-        "baseSha": base.to_string(),
-        "baseName": base_name,
-        "versionNumber": SUBMITTED_VERSION_NUMBER
-    })
 }
 
 fn write_tree(fixture: &BareRemoteFixture) -> Tree {

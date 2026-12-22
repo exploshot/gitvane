@@ -3,7 +3,7 @@
 use providers_remote::{
     AuthSecret, Cancellation, ReadHandler, RemoteClient, RemoteServer, TransportLimits,
 };
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,

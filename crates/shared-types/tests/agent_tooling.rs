@@ -10,7 +10,6 @@ use shared_types::{
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const MARKER_CONSTANT_NAMES: &[&str] = &["CREDENTIAL_MARKERS", "CREDENTIAL_FLAG_MARKERS"];
-const QUOTE_STYLES: &[char] = &['\'', '"', '`'];
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const VALID_FENCE: u64 = 1;

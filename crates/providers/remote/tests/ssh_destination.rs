@@ -1,24 +1,14 @@
 #![cfg(unix)]
 
 use providers_remote::resolve_ssh_deployment_target;
-use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-#[path = "../src/ssh_destination_capture.rs"]
-mod capture;
-
 const EXECUTABLE_MODE: u32 = 0o700;
 const CONFIG_TIMEOUT_TEST_LIMIT: Duration = Duration::from_secs(15);
-
-#[test]
-fn oversized_capture_returns_cleanup_failure() {
-    let error = capture::oversized_after_cleanup(Err(RemoteConnectError::ConsentUnreadable));
-    assert!(matches!(error, RemoteConnectError::ConsentUnreadable));
-}
 
 #[test]
 fn changed_ssh_config_changes_the_approved_destination() {

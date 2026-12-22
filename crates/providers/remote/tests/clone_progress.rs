@@ -17,7 +17,7 @@ use shared_types::remote_events::ServerMessage;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION,
     RemoteCloneJobId, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, RpcMethod,
-    RpcOperation, RpcRequest, RpcResponse, ServerWelcome,
+    RpcOperation, RpcRequest, ServerWelcome,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -238,13 +238,6 @@ async fn sink(fixtures: &Fixtures) -> Fixture<CloneProgressSink> {
     })
     .await?;
     Ok(sink)
-}
-
-fn value(response: RpcResponse<u32>) -> Fixture<u32> {
-    match response {
-        RpcResponse::Success(response) => Ok(response.result),
-        RpcResponse::Failure(_) => Err("unexpected failure response".into()),
-    }
 }
 
 #[tokio::test]

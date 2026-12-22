@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::future::Future;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-use std::net::IpAddr;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -54,10 +53,6 @@ use agents::{
 };
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
-use gitvane_core::agent_run_egress::ProviderSessionGateway;
-use providers::egress::{
-    EgressBody, EgressRequest, HttpFuture, HttpResponse, HttpTransport, PinnedDestination, Resolver,
-};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{

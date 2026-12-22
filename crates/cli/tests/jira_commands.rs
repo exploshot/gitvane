@@ -1,6 +1,5 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::process::Output;
 
 use gitvane_cli::commands::issue::{JiraIssueCommand, jira_with_source};
 use gitvane_core::issue_trackers::JiraIssueSource;

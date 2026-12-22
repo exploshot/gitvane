@@ -23,6 +23,7 @@ const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-
 const DAEMON_FAILURE_EXIT: i32 = 17;
 const PACKAGED_RESOURCES: &str = "/usr/lib/GitVane";
 const RESOURCE_REFUSAL_EXIT: i32 = 94;
+const RESOURCE_REFUSAL_MARKER: &str = "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE";
 const FIXTURE_EXECUTABLE_MODE: u32 = 0o755;
 
 struct Fixture {

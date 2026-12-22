@@ -9,8 +9,7 @@ use providers::contract::dto::{RepositoryPermissions, RepositorySummary};
 use providers::contract::identity::{ProviderKind, RemoteRepositoryId, RepositoryLocator};
 use serde_json::Value;
 use shared_errors::Error;
-use shared_types::provider::ProviderRepository;
-use shared_types::{MappedProviderRepository, StaleRemoteUrl};
+use shared_types::MappedProviderRepository;
 
 const CONNECTION_ID: &str = "gitlab|https://gitlab.com|1";
 const GITHUB_CONNECTION_ID: &str = "github|https://github.com|1";
@@ -22,19 +21,6 @@ const WEB_URL: &str = "https://gitlab.com/example/new-name";
 const GITHUB_WEB_URL: &str = "https://github.com/example/old-name";
 const MOVED_STATUS: u16 = 301;
 const ISSUE_NUMBER: &str = "7";
-
-fn mapped(stale_remote_url: Option<StaleRemoteUrl>) -> MappedProviderRepository {
-    MappedProviderRepository {
-        repository: ProviderRepository {
-            connection_id: CONNECTION_ID.to_owned(),
-            remote_id: REMOTE_ID.to_owned(),
-            full_path: NEW_PATH.to_owned(),
-            web_url: WEB_URL.to_owned(),
-            can_write: false,
-        },
-        stale_remote_url,
-    }
-}
 
 fn reply_json(mapped: &MappedProviderRepository) -> Value {
     let output = provider_map_output(mapped).unwrap();

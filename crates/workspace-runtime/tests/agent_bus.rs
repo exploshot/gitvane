@@ -89,7 +89,7 @@ fn fixture() -> Fixture {
         .expect("seed principals");
     connection.put_thread(&stored_thread()).expect("seed thread");
     let clock = Arc::new(TestClock::new());
-    let store = open_app_sql_store(directory.path()).expect("GUI store");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
     let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
     let service = BusService::with_clock(bus, clock.clone());
     Fixture { _directory: directory, connection, service, clock }

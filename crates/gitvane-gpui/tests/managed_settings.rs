@@ -37,8 +37,6 @@ use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
-use crate::support;
-
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
 const SEEDED_LOGIN: &str = "seeded-login";

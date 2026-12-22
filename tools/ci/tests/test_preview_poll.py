@@ -38,20 +38,16 @@ class PreviewPollTests(unittest.TestCase):
         self.assertIn('await_guest_task_close_bounded', body)
         self.assertLess(body.index('await_guest_task_close_bounded'), body.index('start_task'))
 
-    def test_guest_sends_fixed_ready_frame_after_successful_reap_and_cleanup(self):
+    def test_guest_closes_channel_after_reap_and_cleanup(self):
         source = (ROOT / 'nix/guest-task-service.c').read_text()
         reaped = source.index('if (reaped == active) {')
         recovered = source.index('int recovered = recover_agent_overlays();', reaped)
         completed = source.index('int completed = WIFEXITED(status)', recovered)
-        ready = source.index('if (completed && send(active_channel, REAPED_READY_FRAME,', completed)
-        closed = source.index('close(active_channel); active_channel = -1;', ready)
+        closed = source.index('close(active_channel); active_channel = -1;', completed)
         self.assertLess(reaped, recovered)
         self.assertLess(recovered, completed)
-        self.assertLess(completed, ready)
-        self.assertLess(ready, closed)
-        self.assertIn('MSG_NOSIGNAL | MSG_DONTWAIT', source[ready:closed])
-        self.assertIn('#define REAPED_READY_FRAME "RDY1"', source)
-        self.assertIn('#define REAPED_READY_FRAME_BYTES 4', source)
+        self.assertLess(completed, closed)
+        self.assertNotIn('send(', source[completed:closed])
 
 
 if __name__ == '__main__':

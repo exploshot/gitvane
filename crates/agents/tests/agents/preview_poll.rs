@@ -1,4 +1,4 @@
-#[path = "../src/microvm/preview_poll.rs"]
+#[path = "../../src/microvm/preview_poll.rs"]
 mod preview_poll;
 
 use std::io::Write;
@@ -19,7 +19,7 @@ fn hangup_releases_wait_and_shutdown_interrupts_idle_accept() {
     let (stop, wake) = UnixStream::pair().expect("shutdown socket");
     drop(peer);
     assert!(
-        wait_socket(client.as_raw_fd(), &wake, 0, Some(Instant::now() + DEADLINE))
+        wait_socket(client.as_raw_fd(), &wake, libc::POLLHUP, Some(Instant::now() + DEADLINE))
             .expect("hangup poll")
     );
     let waiter = std::thread::spawn(move || {
@@ -43,7 +43,10 @@ fn capacity_wait_expires_at_deadline_without_consuming_client_input() {
     let (_stop, wake) = UnixStream::pair().expect("shutdown socket");
     peer.write_all(b"pending request").expect("client input");
     let deadline = Instant::now() + WAIT;
-    assert!(!wait_socket(client.as_raw_fd(), &wake, 0, Some(deadline)).expect("capacity poll"));
+    assert!(
+        !wait_socket(client.as_raw_fd(), &wake, libc::POLLHUP, Some(deadline))
+            .expect("capacity poll")
+    );
     assert!(Instant::now() >= deadline);
 }
 

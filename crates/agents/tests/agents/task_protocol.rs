@@ -600,17 +600,6 @@ const INVALID_EXIT_RESIDUE: u8 = 2;
 const EXIT_RESIDUE_OFFSET: usize = GUEST_EXIT_FRAME.len() - 1;
 
 #[test]
-fn reaped_ready_frame_is_bounded_and_requires_close() {
-    use agents::microvm::task_protocol::await_close;
-    let deadline = Instant::now() + TEST_WINDOW;
-    await_close(&mut Cursor::new(b"RDY1"), deadline).expect("reaped and ready");
-    assert!(await_close(&mut Cursor::new(b"RDY"), deadline).is_err());
-    assert!(await_close(&mut Cursor::new(b"RDY2"), deadline).is_err());
-    assert!(await_close(&mut Cursor::new(b"RDY1RDY1"), deadline).is_err());
-    assert!(await_close(&mut Cursor::new(b"RDY1x"), deadline).is_err());
-}
-
-#[test]
 fn silent_task_ack_exit_and_eof_complete_without_output() -> shared_errors::Result<()> {
     let mut stream = Cursor::new(length_prefixed(&[b"ACK1".to_vec(), GUEST_EXIT_FRAME.to_vec()]));
     let mut protocol = GuestTaskProtocol::new();

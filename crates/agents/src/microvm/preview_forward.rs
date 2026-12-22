@@ -18,6 +18,7 @@ const MAX_CONNECTIONS: usize = 16;
 const MAX_PENDING_CONNECTIONS: usize = 1;
 const TRANSFER_BUFFER_BYTES: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+const BAD_GATEWAY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
@@ -46,6 +47,11 @@ const BAD_GATEWAY_RESPONSE: &[u8] =
     b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const CAPACITY_RESPONSE: &[u8] =
     b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+fn write_bad_gateway(client: &mut TcpStream) -> Result<()> {
+    client.set_write_timeout(Some(BAD_GATEWAY_WRITE_TIMEOUT)).map_err(|_| failure())?;
+    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())
+}
 
 fn failure() -> Error {
     Error::MicroVmRefused {
@@ -132,16 +138,18 @@ impl PreviewForwarder {
                             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                             Err(_) => return Err(failure()),
                         };
-                        client.set_write_timeout(Some(HEAD_TIMEOUT)).map_err(|_| failure())?;
                         let id = next_id.fetch_add(1, Ordering::AcqRel);
-                        let close_handle = client.try_clone().map_err(|_| failure())?;
+                        let close_handle = match client.try_clone() {
+                            Ok(handle) => handle,
+                            Err(_) => continue,
+                        };
                         let mut registered = thread_connections.lock().map_err(|_| failure())?;
                         if thread_stop.load(Ordering::Acquire) {
                             break;
                         }
                         if registered.len() >= MAX_CONNECTIONS + MAX_PENDING_CONNECTIONS {
                             drop(registered);
-                            client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                            let _ = write_bad_gateway(&mut client);
                             continue;
                         }
                         registered.insert(
@@ -162,7 +170,7 @@ impl PreviewForwarder {
                         };
                         let connection_backend = Arc::clone(&thread_backend);
                         let connection_capability = Arc::clone(&thread_capability);
-                        thread::Builder::new()
+                        if thread::Builder::new()
                             .name("gitvane-preview-connection".to_owned())
                             .spawn(move || {
                                 if !slot.stopping.load(Ordering::Acquire) {
@@ -175,7 +183,10 @@ impl PreviewForwarder {
                                     );
                                 }
                             })
-                            .map_err(|_| failure())?;
+                            .is_err()
+                        {
+                            continue;
+                        }
                     }
                     Ok(())
                 };
@@ -340,8 +351,10 @@ fn admit_authenticated_connection(
     };
     if established_at_capacity {
         let deadline = Some(Instant::now() + ADMISSION_DISCONNECT_GRACE);
-        if wait_socket(client.as_raw_fd(), wake, 0, deadline)? && !client_disconnected(client)? {
-            wait_socket(-1, wake, 0, deadline)?;
+        if wait_socket(client.as_raw_fd(), wake, libc::POLLHUP, deadline)?
+            && !client_disconnected(client)?
+        {
+            wait_socket(-1, wake, libc::POLLHUP, deadline)?;
         }
     }
     let mut connections = connections.lock().map_err(|_| failure())?;
@@ -399,7 +412,7 @@ fn shutdown_guest_stream(stream: &dyn VmStream) -> Result<()> {
 }
 
 fn client_disconnected(client: &TcpStream) -> Result<bool> {
-    let mut descriptor = libc::pollfd { fd: client.as_raw_fd(), events: 0, revents: 0 };
+    let mut descriptor = libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLHUP, revents: 0 };
     loop {
         let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
         if ready >= 0 {
@@ -773,14 +786,14 @@ fn forward(
     let mut guest = match backend.connect_vsock(PREVIEW_PORT) {
         Ok(guest) => guest,
         Err(error) => {
-            client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+            write_bad_gateway(&mut client)?;
             return Err(error);
         }
     };
     if guest.write_all(&target.guest_port.to_be_bytes()).is_err()
         || guest.write_all(request_head.as_bytes()).is_err()
     {
-        client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+        write_bad_gateway(&mut client)?;
         return Err(failure());
     }
     client.set_read_timeout(None).map_err(|_| failure())?;
@@ -831,7 +844,7 @@ fn forward(
             }) {
                 Ok(head) if parse_head(&head, true).is_ok() => head,
                 _ => {
-                    let _ = client.write_all(BAD_GATEWAY_RESPONSE);
+                    let _ = write_bad_gateway(&mut client);
                     return Err(failure());
                 }
             };
@@ -843,7 +856,7 @@ fn forward(
                 .parse::<u16>()
                 .map_err(|_| failure())?;
             if code == HTTP_EARLY_HINTS {
-                client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                write_bad_gateway(&mut client)?;
                 return Err(failure());
             }
             let informational = (HTTP_INFORMATIONAL_START..HTTP_SUCCESS_START).contains(&code)
@@ -851,7 +864,7 @@ fn forward(
             if informational {
                 informational_heads += 1;
                 if informational_heads > MAX_INFORMATIONAL_HEADS {
-                    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                    write_bad_gateway(&mut client)?;
                     return Err(failure());
                 }
             }

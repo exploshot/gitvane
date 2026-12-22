@@ -786,27 +786,16 @@ fn native_task_close_still_requires_peer_eof_before_deadline()
 }
 
 #[test]
-fn native_ready_waits_for_slow_reap_and_bounds_partial_frame()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+fn native_task_close_waits_for_slow_reap() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, guest) = std::os::unix::net::UnixStream::pair()?;
     let release = std::thread::spawn(move || {
         std::thread::sleep(NATIVE_SLOW_REAP);
-        guest.write_all(b"RDY1").expect("ready after reap");
+        drop(guest);
     });
     let started = Instant::now();
     await_guest_task_close_bounded(&mut host, &session_id(), started + NATIVE_READ_DEADLINE)?;
     assert!(started.elapsed() >= NATIVE_SLOW_REAP);
     release.join().expect("guest joined");
-    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
-    guest.write_all(b"R")?;
-    assert!(matches!(
-        await_guest_task_close_bounded(
-            &mut host,
-            &session_id(),
-            Instant::now() + NATIVE_SILENT_DEADLINE
-        ),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestTaskTimedOut, .. })
-    ));
     Ok(())
 }
 

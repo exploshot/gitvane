@@ -1506,6 +1506,9 @@ fn preview_owner_identity_proves_live_process_and_rejects_stale_boot() {
 const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
 const PREVIEW_TEST_MAX_CONNECTIONS: usize = 16;
+const PREVIEW_TEST_RESET_ATTEMPTS: usize = 32;
+const PREVIEW_TEST_HANGUP_BOUND: Duration = Duration::from_millis(150);
+const PREVIEW_TEST_ADMISSION_SETTLE: Duration = Duration::from_millis(20);
 const PREVIEW_TEST_ADMISSION_MARKER: u8 = b'a';
 const PREVIEW_TEST_RESPONSE_HEAD_BYTES: usize = 4096;
 const PREVIEW_TEST_STOP_TIMEOUT: Duration = Duration::from_secs(1);
@@ -3361,6 +3364,66 @@ fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
 }
 
 #[test]
+fn preview_forwarding_serves_clients_after_resets_at_capacity() {
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewActivityDriver {
+        active_guest: Arc::new(Mutex::new(None)),
+        idle_closed: Arc::new(AtomicUsize::new(0)),
+    })));
+    let mut forwarder =
+        PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
+    let endpoint = forwarder.endpoint();
+    let address: SocketAddr =
+        endpoint.strip_prefix("http://").expect("scheme").parse().expect("address");
+    let route = forwarder.bootstrap_url().expect("bootstrap URL");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        route.strip_prefix(&endpoint).expect("bootstrap route"),
+        "",
+    ));
+    for _ in 0..PREVIEW_TEST_RESET_ATTEMPTS {
+        preview_reset_client(TcpStream::connect(address).expect("reset client"));
+        assert!(preview_request(address, "/fresh", &cookie).starts_with(b"HTTP/1.1 200"));
+        assert!(forwarder.is_available());
+    }
+    let pending: Vec<_> = (0..=PREVIEW_TEST_MAX_CONNECTIONS)
+        .map(|_| TcpStream::connect(address).expect("pending client"))
+        .collect();
+    assert_eq!(pending.len(), PREVIEW_TEST_MAX_CONNECTIONS + 1);
+    assert!(preview_request(address, "/overflow", &cookie).starts_with(b"HTTP/1.1 502"));
+    for _ in 0..PREVIEW_TEST_RESET_ATTEMPTS {
+        preview_reset_client(TcpStream::connect(address).expect("overflow reset client"));
+    }
+    assert!(preview_request(address, "/following", &cookie).starts_with(b"HTTP/1.1 502"));
+    assert!(forwarder.is_available());
+    drop(pending);
+    let deadline = std::time::Instant::now() + PREVIEW_TEST_DISCONNECT_BOUND;
+    loop {
+        let response = preview_request(address, "/fresh", &cookie);
+        if response.starts_with(b"HTTP/1.1 200") {
+            break;
+        }
+        assert!(response.starts_with(b"HTTP/1.1 502"));
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(PREVIEW_TEST_IDLE_POLL_INTERVAL);
+    }
+    forwarder.stop().expect("stop forwarder");
+}
+
+fn preview_reset_client(client: TcpStream) {
+    let reset = unsafe {
+        libc::setsockopt(
+            client.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            (&raw const PREVIEW_TEST_RESET_LINGER).cast(),
+            std::mem::size_of::<libc::linger>() as libc::socklen_t,
+        )
+    };
+    assert_eq!(reset, 0);
+    drop(client);
+}
+
+#[test]
 fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
@@ -3830,12 +3893,17 @@ fn preview_forwarding_half_closed_replacement_evicts_oldest_stream() {
 
 #[test]
 fn preview_forwarding_reset_replacement_does_not_evict_established_streams() {
-    preview_forwarding_closed_replacement_keeps_established_streams(true);
+    preview_forwarding_closed_replacement_keeps_established_streams(true, false);
 }
 
 #[test]
 fn preview_forwarding_gracefully_closed_replacement_does_not_evict_established_streams() {
-    preview_forwarding_closed_replacement_keeps_established_streams(false);
+    preview_forwarding_closed_replacement_keeps_established_streams(false, false);
+}
+
+#[test]
+fn preview_forwarding_capacity_wait_ends_on_hangup_before_grace() {
+    preview_forwarding_closed_replacement_keeps_established_streams(true, true);
 }
 
 #[test]
@@ -3887,7 +3955,10 @@ fn preview_forwarding_pending_replacements_below_cap_do_not_evict_established_st
     second_gate.release();
 }
 
-fn preview_forwarding_closed_replacement_keeps_established_streams(reset_connection: bool) {
+fn preview_forwarding_closed_replacement_keeps_established_streams(
+    reset_connection: bool,
+    disconnect_during_admission: bool,
+) {
     let guests = Arc::new(Mutex::new(Vec::new()));
     let replacement_ready = Arc::new(AtomicBool::new(false));
     let release_replacement = Arc::new(AtomicBool::new(false));
@@ -3924,25 +3995,33 @@ fn preview_forwarding_closed_replacement_keeps_established_streams(reset_connect
         std::thread::sleep(PREVIEW_TEST_IDLE_POLL_INTERVAL);
     }
     assert!(replacement_ready.load(Ordering::Acquire));
-    if reset_connection {
-        let reset = unsafe {
-            libc::setsockopt(
-                replacement.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_LINGER,
-                (&raw const PREVIEW_TEST_RESET_LINGER).cast(),
-                std::mem::size_of::<libc::linger>() as libc::socklen_t,
-            )
-        };
-        assert_eq!(reset, 0);
+    if disconnect_during_admission {
+        release_replacement.store(true, Ordering::Release);
+        replacement
+            .set_read_timeout(Some(PREVIEW_TEST_DISCONNECT_BOUND))
+            .expect("replacement response timeout");
+        assert!(preview_read_response_head(&mut replacement).starts_with(b"HTTP/1.1 200"));
+        std::thread::sleep(PREVIEW_TEST_ADMISSION_SETTLE);
+        assert!(!replacement_finished.load(Ordering::Acquire));
     }
-    drop(replacement);
+    let disconnected = std::time::Instant::now();
+    if reset_connection {
+        preview_reset_client(replacement);
+    } else {
+        drop(replacement);
+    }
     release_replacement.store(true, Ordering::Release);
-    let deadline = std::time::Instant::now() + PREVIEW_TEST_DISCONNECT_BOUND;
+    let bound = if disconnect_during_admission {
+        PREVIEW_TEST_HANGUP_BOUND
+    } else {
+        PREVIEW_TEST_DISCONNECT_BOUND
+    };
+    let deadline = disconnected + bound;
     while !replacement_finished.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
         std::thread::sleep(PREVIEW_TEST_IDLE_POLL_INTERVAL);
     }
     assert!(replacement_finished.load(Ordering::Acquire));
+    assert!(std::time::Instant::now() < deadline);
     assert_preview_existing_streams_alive(&mut clients, &guests);
 }
 

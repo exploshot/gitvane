@@ -323,16 +323,25 @@ impl PreviewAdapterState {
     }
 
     fn ensure_root(&mut self) -> bool {
-        let valid = self.expected_root.as_ref().is_some_and(|expected| {
-            self.root.canonicalize().is_ok_and(|current| {
-                current.as_path() == expected.path.as_path()
-                    && current.metadata().is_ok_and(|metadata| {
-                        metadata.is_dir()
-                            && metadata.dev() == expected.device
-                            && metadata.ino() == expected.inode
-                    })
-            })
-        });
+        let checked = (|| {
+            let Some(expected) = &self.expected_root else {
+                return Ok(false);
+            };
+            let current =
+                self.root.canonicalize().map_err(|error| source_io_error(&self.root, error))?;
+            let metadata = current.metadata().map_err(|error| source_io_error(&current, error))?;
+            Ok(current == expected.path
+                && metadata.is_dir()
+                && metadata.dev() == expected.device
+                && metadata.ino() == expected.inode)
+        })();
+        let valid = match checked {
+            Ok(valid) => valid,
+            Err(error) => {
+                self.unavailable_source = Some(error);
+                false
+            }
+        };
         if !valid {
             self.instances.clear();
             self.route_sources.clear();

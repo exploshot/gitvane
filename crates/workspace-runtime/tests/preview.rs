@@ -155,11 +155,20 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
     state.can_focus("first").expect("mounted before root loss");
     let moved = tempfile::tempdir().expect("moved snapshot parent");
     std::fs::rename(root.path(), moved.path().join("original")).expect("move snapshot root away");
-    assert!(matches!(state.can_focus("first"), Err(Error::RepositoryPathUnavailable { .. })));
+    assert!(matches!(
+        state.can_focus("first"),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
+    ));
     assert!(state.document_source_paths().is_empty());
     assert!(matches!(
         state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION),
-        Err(Error::RepositoryPathUnavailable { .. })
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
     ));
     std::fs::rename(moved.path().join("original"), root.path())
         .expect("restore original snapshot root");
@@ -169,7 +178,10 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
             ADAPTER_SESSION_ID,
             ADAPTER_REVISION
         ),
-        Err(Error::RepositoryPathUnavailable { .. })
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
     ));
     std::fs::rename(root.path(), moved.path().join("original"))
         .expect("move original snapshot root away again");
@@ -180,7 +192,10 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
             ADAPTER_SESSION_ID,
             ADAPTER_REVISION,
         ),
-        Err(Error::RepositoryPathUnavailable { .. })
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
     ));
 }
 
@@ -436,11 +451,12 @@ async fn preview_start_reports_a_vanished_granted_repository() {
             revision: "a".repeat(PREVIEW_OID_BYTES),
         },
     };
-    std::fs::remove_dir_all(repository_path).expect("remove repository");
-    assert_eq!(
-        service.start(request).await.expect("typed unavailable"),
-        PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)
+    std::fs::remove_dir_all(&repository_path).expect("remove repository");
+    let error = service.start(request).await.expect_err("missing repository error");
+    assert!(
+        matches!(&error, Error::RepositoryPathUnavailable { path } if path == &repository_path)
     );
+    assert!(error.to_string().contains(repository_path.to_str().expect("repository path")));
 }
 
 #[test]
@@ -765,7 +781,7 @@ fn preview_snapshot_rejects_symlink_to_host_path() {
 }
 
 #[test]
-fn missing_recovery_repository_is_a_typed_unavailable_session() {
+fn missing_recovery_repository_preserves_the_error() {
     let data = tempfile::tempdir().expect("app data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let identity = PreviewIdentity {
@@ -802,10 +818,8 @@ fn missing_recovery_repository_is_a_typed_unavailable_session() {
         )
         .expect("record");
     let service = PreviewService::new(Arc::clone(&store));
-    assert_eq!(
-        service.session(identity.clone()).expect("outcome"),
-        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
-    );
+    let error = service.session(identity.clone()).expect_err("recovery error");
+    assert!(error.to_string().contains("/missing/gitvane/repository/.git"));
     assert_eq!(
         store.get_preview_session(identity).expect("load").expect("session").phase,
         PreviewPhase::Preparing
@@ -1622,4 +1636,49 @@ async fn preview_open_retains_the_preflight_error_alongside_open_data() {
     assert_eq!(error.code(), expected.code());
     assert_eq!(error.class(), expected.class());
     assert_eq!(error.to_string(), expected.to_string());
+}
+
+#[tokio::test]
+async fn preview_identity_preserves_removed_directory_cause_and_validates_external_id() {
+    let data = tempfile::tempdir().expect("data");
+    let repository = data.path().join("repository");
+    std::fs::create_dir(&repository).expect("repository directory");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::peer(store);
+    std::fs::remove_dir(&repository).expect("remove repository");
+    let cause = match shared_types::RepositoryIdentity::from_directory(&repository)
+        .expect_err("missing directory")
+    {
+        shared_types::RepositoryIdentityError::Metadata { detail, .. } => detail,
+        error => panic!("expected metadata fault: {error:?}"),
+    };
+    let error = service
+        .resolve_identity(&repository, VM_SESSION_ID, ADAPTER_REVISION)
+        .await
+        .expect_err("repository read error");
+    assert!(matches!(&error, Error::Repo { path: Some(path), detail, .. }
+        if path == &repository && detail == &cause));
+    assert_eq!(error.to_string().matches(cause.as_str()).count(), 1);
+    let error = service
+        .resolve_identity(&repository, "invalid-id", ADAPTER_REVISION)
+        .await
+        .expect_err("invalid external id");
+    assert!(matches!(error, Error::Validation { reason } if reason.contains("invalid-id")));
+}
+
+#[test]
+fn adapter_rechecking_root_preserves_a_new_symlink_loop_cause() {
+    let data = adapter_root();
+    let root = data.path().join("revision");
+    std::fs::create_dir(&root).expect("revision root");
+    std::fs::write(root.join("App.vue"), "component").expect("source");
+    let mut state = PreviewAdapterState::new(root.clone());
+    state.source_paths(&["App.vue".to_owned()]).expect("initial source");
+    std::fs::rename(&root, data.path().join("retained")).expect("retain root");
+    symlink("revision", &root).expect("looping root");
+    let error = state.source_paths(&["App.vue".to_owned()]).expect_err("root read error");
+    assert!(matches!(error, Error::PreviewSourceUnavailable {
+        path, reason: PreviewSourceUnavailableReason::Other,
+    } if path == root));
+    assert!(data.path().join("retained/App.vue").exists());
 }

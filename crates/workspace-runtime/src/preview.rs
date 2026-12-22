@@ -12,7 +12,6 @@ pub use agents::microvm::preview::{
 };
 use serde::Serialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
-use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
     GuestLiveness, PreviewAdapterSnapshot, PreviewComparisonIdentities,
@@ -23,6 +22,7 @@ use shared_types::preview::{
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
+use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 use store::{LocalDirectoryPath, RecordId, SqlStore};
 
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
@@ -31,7 +31,10 @@ use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
 use crate::repository_scope::RepositoryScope;
 
 const INVALID_REQUEST: &str = "invalid preview request";
+const PREVIEW_IDENTITY_OPERATION: &str = "preview_identity";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
+const PREVIEW_LIVENESS_UNKNOWN: &str =
+    "preview guest liveness cannot be proven; resources were retained";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
 const PREVIEW_PROJECT_ROOT_UNAVAILABLE: &str = "preview project root is unavailable";
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = store::PREVIEW_LOG_CAPACITY_BYTES;
@@ -140,17 +143,24 @@ fn state_error() -> Error {
     Error::Ipc { detail: PREVIEW_STATE_POISONED.to_owned() }
 }
 
-pub fn preview_start_error_requires_confirmation(
-    before: &PreviewSessionOutcome,
-    after: &PreviewSessionOutcome,
-) -> bool {
-    match (before, after) {
-        (PreviewSessionOutcome::Absent, PreviewSessionOutcome::Absent) => false,
-        (PreviewSessionOutcome::Session(before), PreviewSessionOutcome::Session(after)) => {
-            after.generation != before.generation
-        }
-        _ => true,
+fn finish_cleanup<T>(operation: Result<T>, cleanup: Result<()>) -> Result<T> {
+    match (operation, cleanup) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(check), Err(cleanup)) => Err(Error::LocalCheckCleanupFailed {
+            check: Box::new(check),
+            cleanup: Box::new(cleanup),
+        }),
     }
+}
+
+fn repository_identity(path: &Path) -> Result<RepositoryIdentity> {
+    RepositoryIdentity::from_directory(path).map_err(|error| match error {
+        RepositoryIdentityError::Metadata { path, detail, .. } => {
+            Error::Repo { operation: PREVIEW_IDENTITY_OPERATION, path: Some(path), detail }
+        }
+        _ => invalid(),
+    })
 }
 
 pub fn cleanup_pending(session: &PreviewSession) -> bool {
@@ -191,9 +201,8 @@ pub fn prepare_preview_workspace_recorded(
     let root = if proposal.project_root == "." {
         match std::fs::symlink_metadata(workspace.path()) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
-            Ok(_) | Err(_) => {
-                Err(Error::Validation { reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() })
-            }
+            Ok(_) => Err(Error::Validation { reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() }),
+            Err(error) => Err(Error::Ipc { detail: error.to_string() }),
         }
     } else {
         shared_types::repository_configuration::open_repository_directory(
@@ -201,7 +210,7 @@ pub fn prepare_preview_workspace_recorded(
             &proposal.project_root,
         )
         .map(|_| ())
-        .map_err(|_| Error::Validation { reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() })
+        .map_err(|error| Error::Ipc { detail: error.to_string() })
     };
     if let Err(primary) = root {
         return match workspace.remove() {
@@ -219,8 +228,7 @@ pub fn prepare_preview_workspace_recorded(
 pub struct PreviewService {
     store: Arc<SqlStore>,
     live: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>>,
-    recovery:
-        std::result::Result<BTreeMap<PreviewIdentity, PreviewUnavailable>, PreviewUnavailable>,
+    recovery: Result<BTreeMap<PreviewIdentity, PreviewUnavailable>>,
     launcher: Arc<dyn PreviewGuestLauncher>,
     clock: Arc<dyn PreviewClock>,
     logs: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewLogs>>>,
@@ -348,19 +356,6 @@ impl PreviewService {
         self.scheduled_repository(repository_path, || Ok(())).await
     }
 
-    async fn admit_start_repository(
-        &self,
-        repository_path: &str,
-    ) -> Result<Option<PreviewStartOutcome>> {
-        match self.admit_repository(repository_path).await {
-            Ok(()) => Ok(None),
-            Err(error) if error.is_repository_unavailable() => {
-                Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
-            }
-            Err(error) => Err(error),
-        }
-    }
-
     pub fn from_resources(
         store: Arc<SqlStore>,
         app_data_dir: &Path,
@@ -397,10 +392,12 @@ impl PreviewService {
         for vm in residue.vms {
             if unproven_vm_may_be_running {
                 match &vm.liveness {
-                    GuestLiveness::Unknown => return Err(state_error()),
+                    GuestLiveness::Unknown => {
+                        return Err(Error::Ipc { detail: PREVIEW_LIVENESS_UNKNOWN.to_owned() });
+                    }
                     GuestLiveness::ProcessIdentity(identity) => {
                         if agents::process_identity_live_json(identity)
-                            .map_err(|_| state_error())?
+                            .map_err(|error| Error::Ipc { detail: error.to_string() })?
                         {
                             return Err(state_error());
                         }
@@ -450,13 +447,12 @@ impl PreviewService {
         store: &SqlStore,
         launcher: &dyn PreviewGuestLauncher,
         owner_process_identity: &str,
-    ) -> std::result::Result<BTreeMap<PreviewIdentity, PreviewUnavailable>, PreviewUnavailable>
-    {
+    ) -> Result<BTreeMap<PreviewIdentity, PreviewUnavailable>> {
         let mut unavailable = BTreeMap::new();
         let mut claims = BTreeMap::new();
         let mut residues = BTreeSet::new();
         let mut unproven_vms = BTreeSet::new();
-        for vm in store.list_preview_recovery_vms().map_err(|_| PreviewUnavailable::Storage)? {
+        for vm in store.list_preview_recovery_vms()? {
             if cfg!(target_os = "linux")
                 && vm.owner_process_identity.is_some()
                 && vm.liveness == GuestLiveness::Unknown
@@ -465,99 +461,63 @@ impl PreviewService {
             }
             residues.insert((vm.identity, vm.generation));
         }
-        for workspace in
-            store.list_preview_recovery_workspaces().map_err(|_| PreviewUnavailable::Storage)?
-        {
+        for workspace in store.list_preview_recovery_workspaces()? {
             residues.insert((workspace.identity, workspace.generation));
         }
-        for snapshot in
-            store.list_preview_recovery_snapshots().map_err(|_| PreviewUnavailable::Storage)?
-        {
+        for snapshot in store.list_preview_recovery_snapshots()? {
             residues.insert((snapshot.identity, snapshot.generation));
         }
         for (identity, generation) in residues {
-            if !Self::should_recover(
+            if !Self::claim_for_recovery(
                 store,
                 &mut claims,
-                &mut unavailable,
                 &identity,
                 generation,
                 owner_process_identity,
-            ) {
+            )? {
                 continue;
             }
-            let session = store
-                .get_preview_session(identity.clone())
-                .map_err(|_| PreviewUnavailable::Storage)?
-                .ok_or(PreviewUnavailable::Session)?;
-            if Self::drain_recorded_residue_with(
+            let session = store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
+            Self::drain_recorded_residue_with(
                 store,
                 launcher,
                 &identity,
                 generation,
                 false,
                 session.cleanup_error || unproven_vms.contains(&identity),
-            )
-            .is_err()
-            {
-                unavailable.insert(identity, PreviewUnavailable::Workspace);
-            }
+            )?;
         }
-        let sessions =
-            store.list_preview_sessions_for_recovery().map_err(|_| PreviewUnavailable::Storage)?;
+        let sessions = store.list_preview_sessions_for_recovery()?;
         for record in sessions {
             if record.owner_process_identity.is_some()
                 && !unavailable.contains_key(&record.session.identity)
             {
-                Self::should_recover(
+                Self::claim_for_recovery(
                     store,
                     &mut claims,
-                    &mut unavailable,
                     &record.session.identity,
                     record.session.generation,
                     owner_process_identity,
-                );
+                )?;
             }
         }
         for (identity, claimed) in claims {
             if claimed && !unavailable.contains_key(&identity) {
                 let generation = store
-                    .get_preview_session(identity.clone())
-                    .map_err(|_| PreviewUnavailable::Storage)?
-                    .ok_or(PreviewUnavailable::Session)?
+                    .get_preview_session(identity.clone())?
+                    .ok_or_else(state_error)?
                     .generation;
-                if !store
-                    .finish_preview_session_recovery(
-                        identity.clone(),
-                        generation,
-                        owner_process_identity.to_owned(),
-                    )
-                    .map_err(|_| PreviewUnavailable::Storage)?
-                {
+                if !store.finish_preview_session_recovery(
+                    identity.clone(),
+                    generation,
+                    owner_process_identity.to_owned(),
+                )? {
                     unavailable.insert(identity, PreviewUnavailable::Workspace);
                 }
             }
         }
-        store.recover_preview_sessions().map_err(|_| PreviewUnavailable::Storage)?;
+        store.recover_preview_sessions()?;
         Ok(unavailable)
-    }
-
-    fn should_recover(
-        store: &SqlStore,
-        claims: &mut BTreeMap<PreviewIdentity, bool>,
-        unavailable: &mut BTreeMap<PreviewIdentity, PreviewUnavailable>,
-        identity: &PreviewIdentity,
-        generation: u64,
-        owner_process_identity: &str,
-    ) -> bool {
-        match Self::claim_for_recovery(store, claims, identity, generation, owner_process_identity)
-        {
-            Ok(claimed) => claimed,
-            Err(reason) => {
-                unavailable.insert(identity.clone(), reason);
-                false
-            }
-        }
     }
 
     fn claim_for_recovery(
@@ -566,35 +526,29 @@ impl PreviewService {
         identity: &PreviewIdentity,
         generation: u64,
         owner_process_identity: &str,
-    ) -> std::result::Result<bool, PreviewUnavailable> {
+    ) -> Result<bool> {
         if let Some(claimed) = claims.get(identity) {
             return Ok(*claimed);
         }
-        let record = store
-            .get_durable_preview_session(identity.clone())
-            .map_err(|_| PreviewUnavailable::Storage)?
-            .ok_or(PreviewUnavailable::Session)?;
+        let record =
+            store.get_durable_preview_session(identity.clone())?.ok_or_else(state_error)?;
         if record.session.generation != generation {
-            return Err(PreviewUnavailable::Session);
+            return Err(state_error());
         }
         if let Some(owner) = &record.owner_process_identity {
-            match agents::process_identity_live_json(owner) {
-                Ok(true) => {
-                    claims.insert(identity.clone(), false);
-                    return Ok(false);
-                }
-                Ok(false) => {}
-                Err(_) => return Err(PreviewUnavailable::Workspace),
+            if agents::process_identity_live_json(owner)
+                .map_err(|error| Error::Ipc { detail: error.to_string() })?
+            {
+                claims.insert(identity.clone(), false);
+                return Ok(false);
             }
         }
-        let claimed = store
-            .claim_preview_session_owner(
-                identity.clone(),
-                generation,
-                record.owner_process_identity,
-                owner_process_identity.to_owned(),
-            )
-            .map_err(|_| PreviewUnavailable::Storage)?;
+        let claimed = store.claim_preview_session_owner(
+            identity.clone(),
+            generation,
+            record.owner_process_identity,
+            owner_process_identity.to_owned(),
+        )?;
         claims.insert(identity.clone(), claimed);
         Ok(claimed)
     }
@@ -611,10 +565,9 @@ impl PreviewService {
     }
 
     fn fail_preparation(&self, session: &PreviewSession, cleanup_error: bool) -> Result<()> {
-        let recovery_failed = self
-            .drain_recorded_residue(&session.identity, session.generation, false, false)
-            .is_err();
-        let cleanup_error = cleanup_error || recovery_failed;
+        let recovery =
+            self.drain_recorded_residue(&session.identity, session.generation, false, false);
+        let cleanup_error = cleanup_error || recovery.is_err();
         let mut live = self.live.lock().map_err(|_| state_error())?;
         let cancelled = match live.remove(&session.identity).ok_or_else(state_error)? {
             PreviewWorkspace::Preparing { cancelled } => cancelled,
@@ -641,7 +594,7 @@ impl PreviewService {
                 cleanup_error,
             )?;
         }
-        Ok(())
+        recovery.map(|_| ())
     }
 
     fn discard_preparation(
@@ -672,15 +625,14 @@ impl PreviewService {
                 )
                 .map(|_| ())
         };
-        let cleanup_failed = self
-            .drain_recorded_residue(&session.identity, session.generation, false, false)
-            .is_err();
+        let cleanup =
+            self.drain_recorded_residue(&session.identity, session.generation, false, false);
+        let cleanup_failed = cleanup.is_err();
         if cleanup_failed {
             workspace.preserve();
         } else {
             drop(workspace);
         }
-        transition?;
         match cleanup_failed {
             false => {
                 self.store.advance_preview_session(
@@ -703,7 +655,7 @@ impl PreviewService {
                 )?;
             }
         }
-        Ok(())
+        finish_cleanup(transition, cleanup.map(|_| ()))
     }
 
     pub fn new(store: Arc<SqlStore>) -> Self {
@@ -737,10 +689,12 @@ impl PreviewService {
         clock: Arc<dyn PreviewClock>,
         guest_layers: Arc<dyn PreviewGuestLayers>,
     ) -> Self {
-        let owner_process_identity = agents::current_process_identity_json().ok();
-        let recovery = match &owner_process_identity {
-            Some(owner) => Self::recover(&store, launcher.as_ref(), owner),
-            None => Err(PreviewUnavailable::Workspace),
+        let (owner_process_identity, recovery) = match agents::current_process_identity_json() {
+            Ok(owner) => {
+                let recovery = Self::recover(&store, launcher.as_ref(), &owner);
+                (Some(owner), recovery)
+            }
+            Err(error) => (None, Err(Error::Ipc { detail: error.to_string() })),
         };
         Self {
             store,
@@ -786,9 +740,7 @@ impl PreviewService {
         context: &ResolutionContext,
         detection_only: bool,
     ) -> Result<PreviewConfigurationOutcome> {
-        if identity.validate().is_err() {
-            return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision));
-        }
+        identity.validate().map_err(|_| invalid())?;
         let launcher = Arc::clone(&self.launcher);
         let images = match crate::blocking::run_blocking(PREVIEW_REPOSITORY_JOB, move || {
             launcher.managed_images()
@@ -829,12 +781,12 @@ impl PreviewService {
         &self,
         repository_path: &str,
         identity: &PreviewIdentity,
-    ) -> std::result::Result<ResolutionContext, PreviewUnavailable> {
+    ) -> Result<std::result::Result<ResolutionContext, PreviewUnavailable>> {
         let request = StartPreviewRequest {
             repository_path: repository_path.to_owned(),
             identity: identity.clone(),
         };
-        request.validate().map_err(|_| PreviewUnavailable::Repository)?;
+        request.validate().map_err(|_| invalid())?;
         self.check_source(&request).await
     }
 
@@ -844,16 +796,11 @@ impl PreviewService {
         identity: &PreviewIdentity,
         detection_only: bool,
     ) -> Result<PreviewConfigurationOutcome> {
-        let context = match self.configuration_context(repository_path, identity).await {
+        let context = match self.configuration_context(repository_path, identity).await? {
             Ok(context) => context,
             Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
         };
-        match self.configuration_source(repository_path, identity, &context, detection_only).await {
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
-                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
-            }
-            outcome => outcome,
-        }
+        self.configuration_source(repository_path, identity, &context, detection_only).await
     }
 
     pub async fn open_review(
@@ -863,7 +810,7 @@ impl PreviewService {
         pull_request_id: &str,
         revision: &str,
     ) -> Result<PreviewReview> {
-        let identity = match self.resolve_identity(common, pull_request_id, revision).await {
+        let identity = match self.resolve_identity(common, pull_request_id, revision).await? {
             PreviewIdentityOutcome::Identity(identity) => identity,
             PreviewIdentityOutcome::Unavailable(reason) => {
                 return Ok(PreviewReview::Unavailable(reason));
@@ -922,12 +869,11 @@ impl PreviewService {
         self.store.get_preview_settings(identity)
     }
 
-    pub fn settings_outcome(&self, identity: PreviewIdentity) -> PreviewSettingsOutcome {
-        match self.settings(identity) {
-            Ok(Some(settings)) => PreviewSettingsOutcome::Settings(Box::new(settings)),
-            Ok(None) => PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration),
-            Err(_) => PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Storage),
-        }
+    pub fn settings_outcome(&self, identity: PreviewIdentity) -> Result<PreviewSettingsOutcome> {
+        Ok(match self.settings(identity)? {
+            Some(settings) => PreviewSettingsOutcome::Settings(Box::new(settings)),
+            None => PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration),
+        })
     }
 
     pub async fn resolve_identity(
@@ -935,50 +881,31 @@ impl PreviewService {
         common: &Path,
         pull_request_id: &str,
         revision: &str,
-    ) -> PreviewIdentityOutcome {
-        let repository_identity = match RepositoryIdentity::from_directory(common) {
-            Ok(identity) => identity,
-            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
+    ) -> Result<PreviewIdentityOutcome> {
+        let id = RecordId::parse(pull_request_id)?;
+        let repository_identity = repository_identity(common)?;
+        let common_path = LocalDirectoryPath::parse(common.to_str().ok_or_else(invalid)?)?;
+        let Some(repository) = self.store.find_repository_by_canonical_git_dir(common_path).await?
+        else {
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository));
         };
-        let Some(common_path) = common.to_str() else {
-            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository);
+        let Some(link) =
+            self.store.find_repository_provider_link_by_local_repository(repository.id).await?
+        else {
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository));
         };
-        let Ok(common_path) = LocalDirectoryPath::parse(common_path) else {
-            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository);
-        };
-        let repository = match self.store.find_repository_by_canonical_git_dir(common_path).await {
-            Ok(Some(repository)) => repository,
-            Ok(None) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
-            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
-        };
-        let link = match self
-            .store
-            .find_repository_provider_link_by_local_repository(repository.id)
-            .await
-        {
-            Ok(Some(link)) => link,
-            Ok(None) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
-            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
-        };
-        let Ok(id) = RecordId::parse(pull_request_id) else {
-            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
-        };
-        let pull_request = match self.store.find_pull_request(id).await {
-            Ok(Some(pull_request)) => pull_request,
-            Ok(None) => {
-                return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
-            }
-            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
+        let Some(pull_request) = self.store.find_pull_request(id).await? else {
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest));
         };
         if pull_request.provider_repository_id != link.provider_repository_id {
-            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest));
         }
         if !preview_revision_is_current(
             revision,
             pull_request.head_oid.as_str(),
             pull_request.base_oid.as_ref().map(|oid| oid.as_str()),
         ) {
-            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision));
         }
         let identity = PreviewIdentity {
             repository_identity: repository_identity.as_str().to_owned(),
@@ -986,44 +913,34 @@ impl PreviewService {
             pull_request_id: pull_request.id.as_str().to_owned(),
             revision: revision.to_owned(),
         };
-        if identity.validate().is_err() {
-            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
-        }
-        PreviewIdentityOutcome::Identity(identity)
+        identity.validate().map_err(|_| invalid())?;
+        Ok(PreviewIdentityOutcome::Identity(identity))
     }
 
     pub async fn resolve_comparison(
         &self,
         common: &Path,
         pull_request_id: &str,
-    ) -> PreviewComparisonIdentityOutcome {
-        let Ok(id) = RecordId::parse(pull_request_id) else {
-            return PreviewComparisonIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
-        };
-        let pull_request = match self.store.find_pull_request(id).await {
-            Ok(Some(pull_request)) => pull_request,
-            Ok(None) => {
-                return PreviewComparisonIdentityOutcome::Unavailable(
-                    PreviewUnavailable::PullRequest,
-                );
-            }
-            Err(_) => {
-                return PreviewComparisonIdentityOutcome::Unavailable(PreviewUnavailable::Storage);
-            }
+    ) -> Result<PreviewComparisonIdentityOutcome> {
+        let id = RecordId::parse(pull_request_id)?;
+        let Some(pull_request) = self.store.find_pull_request(id).await? else {
+            return Ok(PreviewComparisonIdentityOutcome::Unavailable(
+                PreviewUnavailable::PullRequest,
+            ));
         };
         let after =
-            self.resolve_identity(common, pull_request_id, pull_request.head_oid.as_str()).await;
+            self.resolve_identity(common, pull_request_id, pull_request.head_oid.as_str()).await?;
         if let PreviewIdentityOutcome::Unavailable(reason) = &after {
-            return PreviewComparisonIdentityOutcome::Unavailable(*reason);
+            return Ok(PreviewComparisonIdentityOutcome::Unavailable(*reason));
         }
         let before = match pull_request.base_oid {
-            Some(base) => self.resolve_identity(common, pull_request_id, base.as_str()).await,
+            Some(base) => self.resolve_identity(common, pull_request_id, base.as_str()).await?,
             None => PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision),
         };
-        PreviewComparisonIdentityOutcome::Comparison(Box::new(PreviewComparisonIdentities {
+        Ok(PreviewComparisonIdentityOutcome::Comparison(Box::new(PreviewComparisonIdentities {
             before,
             after,
-        }))
+        })))
     }
 
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
@@ -1054,13 +971,13 @@ impl PreviewService {
                     if !matches!(
                         record.session.phase,
                         PreviewPhase::Stopped | PreviewPhase::Failed
-                    ) && !matches!(
-                        record
-                            .owner_process_identity
-                            .as_deref()
-                            .map(agents::process_identity_live_json),
-                        Some(Ok(true))
-                    ) =>
+                    ) && record
+                        .owner_process_identity
+                        .as_deref()
+                        .map(agents::process_identity_live_json)
+                        .transpose()
+                        .map_err(|error| Error::Ipc { detail: error.to_string() })?
+                        != Some(true) =>
                 {
                     PreviewSessionOutcome::Unavailable(PreviewUnavailable::GuestRuntime)
                 }
@@ -1177,7 +1094,7 @@ impl PreviewService {
     ) -> Result<PreviewSessionOutcome> {
         let unavailable = match &self.recovery {
             Ok(unavailable) => unavailable,
-            Err(reason) => return Ok(PreviewSessionOutcome::Unavailable(*reason)),
+            Err(error) => return Err(error.clone()),
         };
         if let Some(reason) = unavailable.get(&identity) {
             return Ok(PreviewSessionOutcome::Unavailable(*reason));
@@ -1218,10 +1135,13 @@ impl PreviewService {
                 session.phase,
                 PreviewPhase::Stopped | PreviewPhase::Failed | PreviewPhase::Stopping
             )
-            && matches!(
-                record.owner_process_identity.as_deref().map(agents::process_identity_live_json),
-                Some(Ok(true))
-            )
+            && record
+                .owner_process_identity
+                .as_deref()
+                .map(agents::process_identity_live_json)
+                .transpose()
+                .map_err(|error| Error::Ipc { detail: error.to_string() })?
+                == Some(true)
         {
             return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::GuestRuntime));
         }
@@ -1229,9 +1149,9 @@ impl PreviewService {
         if let Some(PreviewWorkspace::Live { guest, guest_running, last_activity, .. }) =
             live.get_mut(&identity)
         {
-            let chunks = guest.logs();
-            let exit = if *guest_running { guest.wait() } else { Ok(None) };
-            if let Ok(chunks) = &chunks {
+            let chunks = guest.logs()?;
+            let exit = if *guest_running { guest.wait()? } else { None };
+            {
                 let mut logs = self.logs.lock().map_err(|_| state_error())?;
                 if logs.is_empty() {
                     return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
@@ -1240,13 +1160,11 @@ impl PreviewService {
                 let Some(buffer) = logs.get_mut(&identity) else {
                     return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
                 };
-                for chunk in chunks {
-                    if buffer.push(chunk, capacity).is_err() {
-                        return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage));
-                    }
+                for chunk in &chunks {
+                    buffer.push(chunk, capacity)?;
                 }
             }
-            if chunks.is_err() || exit.is_err() || matches!(exit, Ok(Some(()))) {
+            if exit.is_some() {
                 terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
             } else if *guest_running
                 && self.clock.now().saturating_duration_since(*last_activity)
@@ -1259,9 +1177,7 @@ impl PreviewService {
         }
         drop(live);
         if let Some((reason, failure)) = terminal {
-            if self.stop_live(identity.clone(), session.generation, reason, failure).is_err() {
-                return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage));
-            }
+            self.stop_live(identity.clone(), session.generation, reason, failure)?;
             session = match self.store.get_preview_session(identity.clone()) {
                 Ok(Some(session)) => session,
                 Ok(None) => {
@@ -1278,19 +1194,10 @@ impl PreviewService {
             session.dropped_log_bytes = logs.dropped;
         }
         drop(logs);
-        if (session.logs != persisted_logs
-            || session.dropped_log_bytes != persisted_dropped_log_bytes)
-            && self
-                .store
-                .put_preview_logs(
-                    identity.clone(),
-                    session.generation,
-                    session.logs.clone(),
-                    session.dropped_log_bytes,
-                )
-                .is_err()
+        if session.logs != persisted_logs
+            || session.dropped_log_bytes != persisted_dropped_log_bytes
         {
-            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage));
+            self.persist_session_logs(&session)?;
         }
         let live = self.live.lock().map_err(|_| state_error())?;
         if let Some(PreviewWorkspace::Live { guest, guest_running, .. }) = live.get(&identity) {
@@ -1317,77 +1224,56 @@ impl PreviewService {
     async fn check_source(
         &self,
         request: &StartPreviewRequest,
-    ) -> std::result::Result<ResolutionContext, PreviewUnavailable> {
+    ) -> Result<std::result::Result<ResolutionContext, PreviewUnavailable>> {
+        let pull_request_id = RecordId::parse(&request.identity.pull_request_id)?;
         let repository_path = request.repository_path.clone();
         let (common, branch_name, worktree_identity, actual) = self
             .scheduled_repository(&request.repository_path, move || {
                 let common = git_engine::repository_identity(&repository_path)?;
                 let (worktree_path, branch_name) =
                     git_engine::preview_source_context(&repository_path)?;
-                let worktree_identity = RepositoryIdentity::from_directory(&worktree_path)
-                    .map_err(|_| Error::RepositoryPathUnavailable { path: worktree_path.clone() })?
-                    .as_str()
-                    .to_owned();
-                let actual = RepositoryIdentity::from_directory(&common)
-                    .map_err(|_| Error::RepositoryPathUnavailable { path: common.clone() })?
-                    .as_str()
-                    .to_owned();
+                let worktree_identity = repository_identity(&worktree_path)?.as_str().to_owned();
+                let actual = repository_identity(&common)?.as_str().to_owned();
                 Ok((common, branch_name, worktree_identity, actual))
             })
-            .await
-            .map_err(|_| PreviewUnavailable::Repository)?;
+            .await?;
         if actual != request.identity.repository_identity {
-            return Err(PreviewUnavailable::Repository);
+            return Ok(Err(PreviewUnavailable::Repository));
         }
-        let Some(common_text) = common.to_str() else {
-            return Err(PreviewUnavailable::Repository);
+        let local_path = LocalDirectoryPath::parse(common.to_str().ok_or_else(invalid)?)?;
+        let Some(local_repository) =
+            self.store.find_repository_by_canonical_git_dir(local_path).await?
+        else {
+            return Ok(Err(PreviewUnavailable::Repository));
         };
-        let local_path = match LocalDirectoryPath::parse(common_text) {
-            Ok(path) => path,
-            Err(_) => return Err(PreviewUnavailable::Repository),
-        };
-        let local_repository =
-            match self.store.find_repository_by_canonical_git_dir(local_path).await {
-                Ok(Some(repository)) => repository,
-                Ok(None) => return Err(PreviewUnavailable::Repository),
-                Err(_) => return Err(PreviewUnavailable::Storage),
-            };
-        let link = match self
+        let Some(link) = self
             .store
             .find_repository_provider_link_by_local_repository(local_repository.id)
-            .await
-        {
-            Ok(Some(link)) => link,
-            Ok(None) => return Err(PreviewUnavailable::Repository),
-            Err(_) => return Err(PreviewUnavailable::Storage),
+            .await?
+        else {
+            return Ok(Err(PreviewUnavailable::Repository));
         };
         if link.provider_repository_id.as_str() != request.identity.provider_repository_id {
-            return Err(PreviewUnavailable::Repository);
+            return Ok(Err(PreviewUnavailable::Repository));
         }
-        let pull_request_id = match RecordId::parse(&request.identity.pull_request_id) {
-            Ok(id) => id,
-            Err(_) => return Err(PreviewUnavailable::PullRequest),
-        };
-        let pull_request = match self.store.find_pull_request(pull_request_id).await {
-            Ok(Some(pull_request)) => pull_request,
-            Ok(None) => return Err(PreviewUnavailable::PullRequest),
-            Err(_) => return Err(PreviewUnavailable::Storage),
+        let Some(pull_request) = self.store.find_pull_request(pull_request_id).await? else {
+            return Ok(Err(PreviewUnavailable::PullRequest));
         };
         if pull_request.provider_repository_id != link.provider_repository_id {
-            return Err(PreviewUnavailable::PullRequest);
+            return Ok(Err(PreviewUnavailable::PullRequest));
         }
         if !preview_revision_is_current(
             &request.identity.revision,
             pull_request.head_oid.as_str(),
             pull_request.base_oid.as_ref().map(|oid| oid.as_str()),
         ) {
-            return Err(PreviewUnavailable::Revision);
+            return Ok(Err(PreviewUnavailable::Revision));
         }
-        Ok(ResolutionContext { branch_name, worktree_identity: Some(worktree_identity) })
+        Ok(Ok(ResolutionContext { branch_name, worktree_identity: Some(worktree_identity) }))
     }
 
     pub async fn start(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
-        self.start_with_optional_capacity(request, None).await
+        self.start_inner(request, None).await
     }
 
     pub async fn start_with_capacity(
@@ -1395,29 +1281,7 @@ impl PreviewService {
         request: StartPreviewRequest,
         capacity: usize,
     ) -> Result<PreviewStartOutcome> {
-        self.start_with_optional_capacity(request, Some(capacity)).await
-    }
-
-    async fn start_with_optional_capacity(
-        &self,
-        request: StartPreviewRequest,
-        capacity: Option<usize>,
-    ) -> Result<PreviewStartOutcome> {
-        let identity = request.identity.clone();
-        let before = self.session(identity.clone());
-        let result = self.start_inner(request, capacity).await;
-        if result.is_ok() || matches!(&result, Err(Error::MicroVmTeardown { .. })) {
-            return result;
-        }
-        let after = self.session(identity);
-        match (before, after) {
-            (Ok(before), Ok(after))
-                if !preview_start_error_requires_confirmation(&before, &after) =>
-            {
-                result
-            }
-            _ => Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session)),
-        }
+        self.start_inner(request, Some(capacity)).await
     }
 
     async fn start_inner(
@@ -1425,49 +1289,39 @@ impl PreviewService {
         request: StartPreviewRequest,
         capacity: Option<usize>,
     ) -> Result<PreviewStartOutcome> {
-        if request.validate().is_err() {
-            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
-        }
-        if let Some(outcome) = self.admit_start_repository(&request.repository_path).await? {
-            return Ok(outcome);
-        }
+        request.validate().map_err(|_| invalid())?;
+        self.admit_repository(&request.repository_path).await?;
         if self.peer {
-            return Ok(PreviewStartOutcome::Unavailable(match self.check_source(&request).await {
-                Ok(_) => PreviewUnavailable::GuestRuntime,
-                Err(reason) => reason,
-            }));
+            return Ok(PreviewStartOutcome::Unavailable(
+                match self.check_source(&request).await? {
+                    Ok(_) => PreviewUnavailable::GuestRuntime,
+                    Err(reason) => reason,
+                },
+            ));
         }
-        let canonical_repository_path =
-            Path::new(&request.repository_path).canonicalize().map_err(|_| {
-                Error::RepositoryPathUnavailable { path: PathBuf::from(&request.repository_path) }
-            })?;
+        let canonical_repository_path = Path::new(&request.repository_path)
+            .canonicalize()
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
         let canonical_repository_path =
             canonical_repository_path.to_str().ok_or_else(invalid)?.to_owned();
-        let Some(owner_process_identity) = &self.owner_process_identity else {
-            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
-        };
         let unavailable = match &self.recovery {
             Ok(unavailable) => unavailable,
-            Err(reason) => return Ok(PreviewStartOutcome::Unavailable(*reason)),
+            Err(error) => return Err(error.clone()),
         };
+        let owner_process_identity =
+            self.owner_process_identity.as_ref().ok_or_else(state_error)?;
         if let Some(reason) = unavailable.get(&request.identity) {
             return Ok(PreviewStartOutcome::Unavailable(*reason));
         }
         let authorization = PreviewStartAuthorization::reviewer_action(request.identity.clone())
             .map_err(|_| invalid())?;
-        let context = match self.check_source(&request).await {
+        let context = match self.check_source(&request).await? {
             Ok(context) => context,
             Err(reason) => {
-                if let Some(outcome) = self.admit_start_repository(&request.repository_path).await?
-                {
-                    return Ok(outcome);
-                }
                 return Ok(PreviewStartOutcome::Unavailable(reason));
             }
         };
-        if let Some(outcome) = self.admit_start_repository(&request.repository_path).await? {
-            return Ok(outcome);
-        }
+        self.admit_repository(&request.repository_path).await?;
         let settings = match self.store.get_preview_settings(request.identity.clone()) {
             Ok(Some(settings)) => settings,
             Ok(None) => {
@@ -1482,9 +1336,9 @@ impl PreviewService {
             }
             Err(error) => return Err(error),
         };
-        let proposal = match resolve_preview_proposal(&layers, &context) {
-            Ok(Some(proposal)) => proposal,
-            Ok(None) | Err(_) => {
+        let proposal = match resolve_preview_proposal(&layers, &context).map_err(|_| invalid())? {
+            Some(proposal) => proposal,
+            None => {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Configuration));
             }
         };
@@ -1589,21 +1443,13 @@ impl PreviewService {
             Ok(Ok(workspace)) => workspace,
             Ok(Err(error)) => {
                 let cleanup_error = matches!(error, Error::LocalCheckCleanupFailed { .. });
-                self.fail_preparation(&session, cleanup_error)?;
-                if let Some(outcome) = self.admit_start_repository(&repository_path).await? {
-                    return Ok(outcome);
-                }
-                if git_engine::repository_metadata(&repository_path).is_err() {
-                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
-                }
-                if error.is_repository_unavailable() {
-                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
-                }
-                return Err(error);
+                return finish_cleanup(Err(error), self.fail_preparation(&session, cleanup_error));
             }
             Err(error) => {
-                self.fail_preparation(&session, true)?;
-                return Err(Error::Ipc { detail: error.to_string() });
+                return finish_cleanup(
+                    Err(Error::Ipc { detail: error.to_string() }),
+                    self.fail_preparation(&session, true),
+                );
             }
         };
         let pull_request_id = RecordId::parse(&session.identity.pull_request_id)?;
@@ -1621,8 +1467,10 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision));
             }
             Err(error) => {
-                self.discard_preparation(session, workspace, PreviewStopReason::Disconnected)?;
-                return Err(error);
+                return finish_cleanup(
+                    Err(error),
+                    self.discard_preparation(session, workspace, PreviewStopReason::Disconnected),
+                );
             }
         }
         let cancelled = {
@@ -1658,9 +1506,8 @@ impl PreviewService {
         let launch_identity = session.identity.clone();
         let launch_generation = session.generation;
         let launched = tokio::task::spawn_blocking(move || {
-            let held = File::open(&directory).map_err(|_| Error::Validation {
-                reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned(),
-            })?;
+            let held =
+                File::open(&directory).map_err(|error| Error::Ipc { detail: error.to_string() })?;
             launcher.launch(
                 PreviewLaunchRequest {
                     snapshot: held,
@@ -1713,14 +1560,13 @@ impl PreviewService {
                     _ => return Err(state_error()),
                 };
                 drop(live);
-                let cleanup_failed = self
-                    .drain_recorded_residue(
-                        &session.identity,
-                        session.generation,
-                        launch_residue,
-                        launch_residue,
-                    )
-                    .is_err();
+                let cleanup = self.drain_recorded_residue(
+                    &session.identity,
+                    session.generation,
+                    launch_residue,
+                    launch_residue,
+                );
+                let cleanup_failed = cleanup.is_err();
                 if cleanup_failed {
                     workspace.preserve();
                 } else {
@@ -1751,7 +1597,7 @@ impl PreviewService {
                     cancelled.then_some(PreviewStopReason::Cancelled),
                     cleanup_failed,
                 )?;
-                return Err(error);
+                return finish_cleanup(Err(error), cleanup.map(|_| ()));
             }
         };
         let mut live = self.live.lock().map_err(|_| state_error())?;
@@ -1760,7 +1606,8 @@ impl PreviewService {
             _ => return Err(state_error()),
         };
         let endpoint = guest.endpoint();
-        let guest_exited = !matches!(guest.wait(), Ok(None));
+        let guest_exit = guest.wait();
+        let guest_exited = matches!(guest_exit, Ok(Some(())));
         let missing_endpoint = endpoint.is_none();
         live.insert(
             session.identity.clone(),
@@ -1772,6 +1619,7 @@ impl PreviewService {
                 last_activity: self.clock.now(),
             },
         );
+        guest_exit?;
         if !cancelled && !guest_exited && !missing_endpoint {
             let monitor_identity = session.identity.clone();
             let mut running = self.store.advance_preview_session(
@@ -1783,53 +1631,70 @@ impl PreviewService {
                 false,
             )?;
             let endpoint = endpoint.ok_or_else(state_error)?;
-            if self
-                .store
-                .set_preview_endpoint(
-                    running.identity.clone(),
-                    running.generation,
-                    endpoint.clone(),
-                )
-                .is_err()
-            {
+            if let Err(error) = self.store.set_preview_endpoint(
+                running.identity.clone(),
+                running.generation,
+                endpoint.clone(),
+            ) {
                 drop(live);
-                if self
-                    .stop_live(
-                        running.identity,
-                        running.generation,
-                        PreviewStopReason::Cancelled,
-                        Some(PreviewFailure::Unknown),
-                    )
-                    .is_err()
-                {
-                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
-                }
-                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage));
+                return match self.stop_live(
+                    running.identity,
+                    running.generation,
+                    PreviewStopReason::Cancelled,
+                    Some(PreviewFailure::Unknown),
+                ) {
+                    Ok(_) => Err(error),
+                    Err(cleanup) => Err(Error::LocalCheckCleanupFailed {
+                        check: Box::new(error),
+                        cleanup: Box::new(cleanup),
+                    }),
+                };
             }
             running.endpoint = Some(endpoint);
             let monitor_generation = running.generation;
             let monitor = self.clone();
             tokio::spawn(async move {
+                let mut last_error = None;
                 loop {
                     tokio::time::sleep(PREVIEW_MONITOR_INTERVAL).await;
-                    let active = match monitor.poll_session(monitor_identity.clone(), false) {
-                        Ok(PreviewSessionOutcome::Session(current)) => {
-                            current.generation == monitor_generation
-                                && (matches!(
-                                    current.phase,
-                                    PreviewPhase::Running | PreviewPhase::Stopping
-                                ) || cleanup_pending(&current))
+                    let polled =
+                        monitor.poll_session(monitor_identity.clone(), false).and_then(|outcome| {
+                            Ok(match outcome {
+                                PreviewSessionOutcome::Session(current) => {
+                                    current.generation == monitor_generation
+                                        && (matches!(
+                                            current.phase,
+                                            PreviewPhase::Running | PreviewPhase::Stopping
+                                        ) || cleanup_pending(&current))
+                                }
+                                PreviewSessionOutcome::Absent => false,
+                                PreviewSessionOutcome::Unavailable(_) => monitor
+                                    .live
+                                    .lock()
+                                    .map_err(|_| state_error())?
+                                    .contains_key(&monitor_identity),
+                            })
+                        });
+                    let active = match polled {
+                        Ok(active) => active,
+                        Err(error) => {
+                            let text = error.to_string();
+                            if last_error.as_ref() != Some(&text) {
+                                monitor.record_session_error(
+                                    &monitor_identity,
+                                    monitor_generation,
+                                    &error,
+                                )?;
+                                last_error = Some(text);
+                            }
+                            true
                         }
-                        Ok(PreviewSessionOutcome::Absent) => false,
-                        Ok(PreviewSessionOutcome::Unavailable(_)) | Err(_) => monitor
-                            .live
-                            .lock()
-                            .is_ok_and(|live| live.contains_key(&monitor_identity)),
                     };
                     if !active {
                         break;
                     }
                 }
+                Ok::<(), Error>(())
             });
             return Ok(PreviewStartOutcome::Session(running));
         }
@@ -1880,13 +1745,13 @@ impl PreviewService {
             }
             _ => return Err(state_error()),
         };
-        let first_log_failed = self.drain_guest_logs(&identity, &guest);
+        let first_logs = self.drain_guest_logs(&identity, &guest);
         let stopped = guest.stop();
-        let final_log_failed = self.drain_guest_logs(&identity, &guest);
-        let log_failed = first_log_failed || final_log_failed;
+        let logs = finish_cleanup(first_logs, self.drain_guest_logs(&identity, &guest));
+        let log_failed = logs.is_err();
         let guest_running = matches!(stopped, PreviewGuestStop::Residue { guest_running: true });
-        let proof_failed = if guest_running {
-            false
+        let proof = if guest_running {
+            Ok(())
         } else {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1895,9 +1760,8 @@ impl PreviewService {
                 .and_then(|at| {
                     self.store.confirm_preview_vm_stopped(identity.clone(), generation, at)
                 })
-                .is_err()
         };
-        if matches!(stopped, PreviewGuestStop::Residue { .. }) || proof_failed {
+        if matches!(stopped, PreviewGuestStop::Residue { .. }) || proof.is_err() {
             live.insert(
                 identity.clone(),
                 PreviewWorkspace::Live {
@@ -1918,13 +1782,21 @@ impl PreviewService {
             )?;
             failed.guest_running = Some(guest_running);
             failed.snapshot_residue = Some(true);
+            for result in [&logs, &proof] {
+                if let Err(error) = result {
+                    self.record_session_error(&identity, generation, error)?;
+                }
+            }
             self.attach_logs(&identity, &mut failed)?;
             self.persist_session_logs(&failed)?;
-            return Ok(PreviewSessionOutcome::Session(failed));
+            return finish_cleanup(
+                Ok(PreviewSessionOutcome::Session(failed)),
+                finish_cleanup(logs, proof),
+            );
         }
         drop(live);
-        let cleanup_failed =
-            self.drain_recorded_residue(&identity, generation, false, false).is_err();
+        let cleanup = self.drain_recorded_residue(&identity, generation, false, false).map(|_| ());
+        let cleanup_failed = cleanup.is_err();
         if cleanup_failed {
             snapshot.preserve();
         } else {
@@ -1950,28 +1822,58 @@ impl PreviewService {
         )?;
         settled.guest_running = Some(false);
         settled.snapshot_residue = Some(cleanup_failed);
+        for result in [&logs, &cleanup] {
+            if let Err(error) = result {
+                self.record_session_error(&identity, generation, error)?;
+            }
+        }
         self.attach_logs(&identity, &mut settled)?;
         self.persist_session_logs(&settled)?;
-        Ok(PreviewSessionOutcome::Session(settled))
+        finish_cleanup(Ok(PreviewSessionOutcome::Session(settled)), finish_cleanup(logs, cleanup))
     }
 
-    fn drain_guest_logs(&self, identity: &PreviewIdentity, guest: &Arc<dyn PreviewGuest>) -> bool {
-        match guest.logs() {
-            Ok(chunks) => match self.logs.lock() {
-                Ok(mut logs) if !logs.is_empty() => {
-                    let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
-                    match logs.get_mut(identity) {
-                        Some(buffer) => {
-                            chunks.iter().any(|chunk| buffer.push(chunk, capacity).is_err())
-                        }
-                        None => true,
-                    }
-                }
-                Ok(_) => true,
-                Err(_) => true,
-            },
-            Err(_) => true,
+    fn drain_guest_logs(
+        &self,
+        identity: &PreviewIdentity,
+        guest: &Arc<dyn PreviewGuest>,
+    ) -> Result<()> {
+        let chunks = guest.logs()?;
+        let mut logs = self.logs.lock().map_err(|_| state_error())?;
+        let capacity =
+            PREVIEW_LOG_CAPACITY_BYTES.checked_div(logs.len()).ok_or_else(state_error)?;
+        let buffer = logs.get_mut(identity).ok_or_else(state_error)?;
+        for chunk in chunks {
+            buffer.push(&chunk, capacity)?;
         }
+        Ok(())
+    }
+
+    fn record_session_error(
+        &self,
+        identity: &PreviewIdentity,
+        generation: u64,
+        error: &Error,
+    ) -> Result<()> {
+        let mut logs = self.logs.lock().map_err(|_| state_error())?;
+        if let std::collections::btree_map::Entry::Vacant(entry) = logs.entry(identity.clone()) {
+            let session =
+                self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
+            entry.insert(PreviewLogs {
+                bytes: session.logs.into(),
+                dropped: session.dropped_log_bytes,
+            });
+        }
+        let capacity =
+            PREVIEW_LOG_CAPACITY_BYTES.checked_div(logs.len()).ok_or_else(state_error)?;
+        let buffer = logs.get_mut(identity).ok_or_else(state_error)?;
+        buffer.trim_to(capacity)?;
+        buffer.push(format!("{error}\n").as_bytes(), capacity)?;
+        self.store.put_preview_logs(
+            identity.clone(),
+            generation,
+            buffer.bytes.iter().copied().collect(),
+            buffer.dropped,
+        )
     }
 
     fn attach_logs(&self, identity: &PreviewIdentity, session: &mut PreviewSession) -> Result<()> {
@@ -2008,8 +1910,8 @@ impl PreviewService {
             Some(PreviewStopReason::Cancelled),
             true,
         )?;
-        let cleanup_failed =
-            self.drain_recorded_residue(&identity, generation, false, true).is_err();
+        let cleanup = self.drain_recorded_residue(&identity, generation, false, true);
+        let cleanup_failed = cleanup.is_err();
         let remaining = PreviewResidue::load(&self.store, &identity, generation)?;
         let cleanup_failed = cleanup_failed || !remaining.is_empty();
         let mut settled = self.store.advance_preview_session(
@@ -2026,8 +1928,12 @@ impl PreviewService {
         )?;
         settled.guest_running = remaining.vms.is_empty().then_some(false);
         settled.snapshot_residue = Some(!remaining.snapshots.is_empty());
+        if let Err(error) = &cleanup {
+            self.record_session_error(&identity, generation, error)?;
+        }
         self.attach_logs(&identity, &mut settled)?;
         self.persist_session_logs(&settled)?;
+        cleanup?;
         Ok(PreviewSessionOutcome::Session(settled))
     }
 
@@ -2045,9 +1951,8 @@ impl PreviewService {
         if record.session.phase == PreviewPhase::Stopped && !record.session.cleanup_error {
             return self.session(record.session.identity);
         }
-        let Some(current_owner) = agents::current_process_identity_json().ok() else {
-            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));
-        };
+        let current_owner = agents::current_process_identity_json()
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
         if let Some(owner) = &record.owner_process_identity {
             match agents::process_identity_live_json(owner) {
                 Ok(true) => {
@@ -2064,9 +1969,7 @@ impl PreviewService {
                     };
                 }
                 Ok(false) => {}
-                Err(_) => {
-                    return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));
-                }
+                Err(error) => return Err(Error::Ipc { detail: error.to_string() }),
             }
         }
         let unproven_vm_may_be_running = record.session.cleanup_error || cfg!(target_os = "linux");
@@ -2084,11 +1987,13 @@ impl PreviewService {
             }
             Err(error) => return Err(error),
         }
-        if self
-            .drain_recorded_residue(&identity, generation, false, unproven_vm_may_be_running)
-            .is_err()
-        {
-            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));
+        let cleanup =
+            self.drain_recorded_residue(&identity, generation, false, unproven_vm_may_be_running);
+        if let Err(error) = &cleanup {
+            return finish_cleanup(
+                Err(error.clone()),
+                self.record_session_error(&identity, generation, error),
+            );
         }
         match self.store.finish_preview_session_recovery(
             identity.clone(),

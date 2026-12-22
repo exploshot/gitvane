@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, Hsla, ScrollHandle, SharedString, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, ScrollHandle, SharedString, Window, div, px,
+    rgb,
 };
 
 use super::menu_row::menu_row;
@@ -117,7 +118,7 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = window
             .use_keyed_state(
-                (self.selector, crate::element_ids::SCROLL_FRAME_SUFFIX),
+                (ElementId::from(self.selector), crate::element_ids::SCROLL_FRAME_SUFFIX),
                 cx,
                 |_, _| ScrollHandle::new(),
             )

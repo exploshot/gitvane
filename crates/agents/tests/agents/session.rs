@@ -4529,7 +4529,7 @@ async fn live_microvm_subscription_reaches_ready() {
         measure_microvm,
     };
     const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
-    const RECORD_DIRECTORY: &str = "tools/benchmarks/microvm/records";
+    const RECORD_DIRECTORY: &str = "dist/microvm/records";
 
     fn required(name: &str) -> String {
         std::env::var(name).expect("required live benchmark setting")

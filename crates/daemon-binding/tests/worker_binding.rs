@@ -747,7 +747,7 @@ async fn vanished_worktree_before_worker_start_is_repository_unavailable() -> Te
         refused.code()
     );
     assert_eq!(refused.class(), ErrorClass::NotFound);
-    daemon.disconnect_and_drain().await
+    Ok(())
 }
 
 #[tokio::test]

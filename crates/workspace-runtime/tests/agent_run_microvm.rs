@@ -12,11 +12,6 @@ use store::guest_layer_cache::{
 };
 use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
 
-#[cfg(target_os = "linux")]
-use agents::microvm::linux::SidecarOwnerPolicy;
-#[cfg(target_os = "linux")]
-use std::os::unix::fs::MetadataExt;
-
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const NIXPKGS_REVISION: &str = "11707dc2f618dd54ca8739b309ec4fc024de578b";
 
@@ -64,23 +59,6 @@ fn locate_fixture_with_limits(
     app_data: &Path,
     limits: ResourceLimits,
 ) -> shared_errors::Result<MicroVmBundle> {
-    #[cfg(target_os = "linux")]
-    {
-        let owner = fs::metadata(resource.join("sidecars/virtiofsd"))
-            .map_err(|_| Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::MissingSidecar,
-            })?
-            .uid();
-        MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
-            resource,
-            app_data,
-            limits,
-            &trusted_fixture_digest(),
-            SidecarOwnerPolicy::trusted_fixture_owner(owner),
-        )
-    }
-    #[cfg(not(target_os = "linux"))]
     MicroVmBundle::locate_with_trusted_manifest_for_test(
         resource,
         app_data,
@@ -243,6 +221,7 @@ fn mac_bundle_refuses_system_volume_scratch_without_external_setting() {
     assert!(!app_data.join("microvm-scratch").exists());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
     const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";

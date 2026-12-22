@@ -1,7 +1,9 @@
-use agents::microvm::linux::linux_process_exited_for_test;
-use agents::{current_process_identity_json, process_identity_json_for_test};
+#[path = "../private/process_identity.rs"]
+mod process_identity;
+
+use agents::current_process_identity_json;
 use serde_json::{Value, json};
-use shared_errors::{Error, MicroVmSessionId, MicroVmStage};
+use shared_errors::MicroVmSessionId;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -52,8 +54,13 @@ fn process_proof(identity: &str) -> Value {
 }
 
 fn exited(proof: &Value) -> bool {
-    let identity = serde_json::to_string(proof).expect("process proof");
-    linux_process_exited_for_test(&identity, &session_id()).expect("inspection")
+    let mut identity = proof.clone();
+    identity["start_time"] = identity
+        .as_object_mut()
+        .expect("identity fields")
+        .remove("start_ticks")
+        .expect("start ticks");
+    !agents::process_identity_live_json(&identity.to_string()).expect("inspection")
 }
 
 #[test]
@@ -83,10 +90,7 @@ fn matching_pid_and_start_time_with_different_executable_is_exited() {
 fn identity_without_start_time_is_typed_unproven() {
     let mut proof = current_proof();
     proof.as_object_mut().expect("proof fields").remove("start_ticks").expect("start ticks");
-    assert!(matches!(
-        linux_process_exited_for_test(&proof.to_string(), &session_id()),
-        Err(Error::MicroVmFailed { stage: MicroVmStage::Reconcile, .. })
-    ));
+    assert!(agents::process_identity_live_json(&proof.to_string()).is_err());
 }
 
 struct RecoveryHost(Child);
@@ -126,9 +130,7 @@ impl LiveRecovery {
             .collect();
         let proofs: Vec<_> = hosts
             .iter()
-            .map(|host| {
-                process_proof(&process_identity_json_for_test(host.0.id()).expect("host identity"))
-            })
+            .map(|host| process_proof(&process_identity::process_identity_json(host.0.id())))
             .collect();
         assert_eq!(proofs.len(), RECOVERY_PROCESS_COUNT);
         assert_ne!(proofs[0]["pid"], proofs[1]["pid"]);

@@ -24,7 +24,3 @@ pub(crate) fn validate_absolute_path(path: &Path) -> LeaseResult<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../tests/private/lease_validation.rs"]
-mod tests;

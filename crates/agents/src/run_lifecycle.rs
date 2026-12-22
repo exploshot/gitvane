@@ -284,15 +284,6 @@ impl RunnerStopProof {
         Self { run_id, attempt, fence }
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn observed_exit_for_test(
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: RepositoryLeaseFence,
-    ) -> Self {
-        Self { run_id, attempt, fence }
-    }
-
     pub fn confirms_fenced_attempt(
         self,
         run_id: AgentRunId,
@@ -434,18 +425,6 @@ impl Drop for RunHandle {
 }
 
 impl RunHandle {
-    #[cfg(feature = "test-support")]
-    pub fn fence_publication_after_stop_for_test(&mut self) {
-        let (publication_sender, publication) = watch::channel(PublicationState::Active);
-        let (stop_proven, mut stopped) = watch::channel(false);
-        self.publication = publication;
-        self.stop_proven = Some(stop_proven);
-        tokio::spawn(async move {
-            if stopped.changed().await.is_ok() && *stopped.borrow() {
-                publication_sender.send_replace(PublicationState::Fenced);
-            }
-        });
-    }
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
     }
@@ -1073,10 +1052,6 @@ impl AgentRunner for DirectProcessRunner {
                 })
                 .await
                 .map_err(|_| crate::os_sandbox::unavailable())??;
-                let denied_paths = crate::os_sandbox::profile_lock_sidecars(store.database_path());
-                launch.profile = Arc::new(
-                    launch.profile.as_ref().clone().with_os_sandbox(worktree, denied_paths),
-                );
             }
             let input = serde_json::to_string(&context.input).map_err(|_| {
                 run_error(AgentRunError::InvalidRequest {

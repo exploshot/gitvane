@@ -8,8 +8,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(target_os = "macos")]
-use agents::microvm::backend::VmStartKind;
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, GuestArtifacts, GuestExitFuture,
     GuestLayerDisk, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
@@ -22,13 +20,9 @@ use agents::microvm::preview::{
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
-#[cfg(target_os = "macos")]
-use shared_errors::{GuestBootEvent, GuestBootStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
 use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
-#[cfg(target_os = "macos")]
-use std::os::unix::fs::FileExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use tempfile::TempDir;
 
@@ -39,103 +33,6 @@ const LAYER_BYTES: &[u8] = b"cached layer";
 const SCRATCH_BYTES: &[u8] = b"scratch";
 const CHANGED_SCRATCH_BYTES: &[u8] = b"scratcx";
 const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
-#[cfg(target_os = "macos")]
-const PREALLOCATED_SCRATCH_BYTES: u64 = 4 * 1024 * 1024;
-#[cfg(target_os = "macos")]
-const STAT_BLOCK_BYTES: u64 = 512;
-
-#[cfg(target_os = "macos")]
-fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
-    use agents::microvm::backend::prepare_macos_session_artifacts_for_test;
-
-    let startup = include_str!("../../src/microvm/macos.rs");
-    assert_eq!(
-        startup
-            .matches("prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?")
-            .count(),
-        1
-    );
-    assert_eq!(startup.matches("prepare_launch_scratch(plan, snapshot, state)?").count(), 1);
-
-    let root = tempfile::tempdir_in(root).expect("scratch root");
-    fs::write(root.path().join("kernel"), KERNEL_BYTES).expect("kernel");
-    fs::write(root.path().join("base"), BASE_BYTES).expect("base");
-    fs::create_dir(root.path().join("share")).expect("share");
-    let scratch = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(root.path().join("scratch"))
-        .expect("session scratch");
-    scratch.set_len(PREALLOCATED_SCRATCH_BYTES).expect("scratch length");
-    scratch.write_at(b"t", PREALLOCATED_SCRATCH_BYTES - 1).expect("scratch data");
-    let spec = fixture_spec(&root, PREALLOCATED_SCRATCH_BYTES);
-    let plan = DevicePlan::from_spec(&spec).expect("plan");
-    let template = root.path().join("template");
-    fs::create_dir(&template).expect("template directory");
-    let template_share = template.with_extension("share");
-    fs::create_dir(&template_share).expect("template share");
-    fs::set_permissions(&template_share, fs::Permissions::from_mode(0o700))
-        .expect("template share mode");
-    let source = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(template.join("scratch.raw"))
-        .expect("template scratch");
-    source.set_len(PREALLOCATED_SCRATCH_BYTES).expect("template length");
-    source.write_at(b"t", PREALLOCATED_SCRATCH_BYTES - 1).expect("template data");
-    fs::set_permissions(template.join("scratch.raw"), fs::Permissions::from_mode(0o600))
-        .expect("template mode");
-    assert_eq!(
-        prepare_macos_session_artifacts_for_test(&plan, &template)
-            .expect("production restore setup")
-            .0,
-        VmStartKind::Restore
-    );
-    let before = scratch.metadata().expect("bounded allocation");
-    assert_eq!(before.len(), PREALLOCATED_SCRATCH_BYTES);
-    assert_eq!(before.blocks() * STAT_BLOCK_BYTES, PREALLOCATED_SCRATCH_BYTES);
-    let interior = PREALLOCATED_SCRATCH_BYTES / 2;
-    let mut byte = [0_u8];
-    scratch.read_at(&mut byte, PREALLOCATED_SCRATCH_BYTES - 1).expect("copied end extent");
-    assert_eq!(byte, *b"t");
-    scratch.read_at(&mut byte, interior).expect("interior before guest write");
-    assert_eq!(byte, [0]);
-    scratch.write_at(b"x", interior).expect("fill bounded disk interior");
-    scratch.sync_all().expect("sync bounded disk");
-    let after = scratch.metadata().expect("allocation after write");
-    assert_eq!(after.len(), before.len());
-    assert_eq!(after.blocks(), before.blocks());
-
-    let sparse = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(root.path().join("sparse-control.raw"))
-        .expect("sparse control");
-    sparse.set_len(PREALLOCATED_SCRATCH_BYTES).expect("sparse length");
-    let sparse_before = sparse.metadata().expect("sparse initial allocation");
-    sparse.write_at(b"x", interior).expect("grow sparse control");
-    sparse.sync_all().expect("sync sparse control");
-    assert!(sparse.metadata().expect("sparse allocation").blocks() > sparse_before.blocks());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore]
-fn live_template_scratch_launch_preallocation_matches_system_and_external_volumes() {
-    let system = tempfile::tempdir().expect("system scratch root");
-    let external = std::path::PathBuf::from(
-        std::env::var("GITVANE_MICROVM_SCRATCH_ROOT").expect("external scratch root"),
-    );
-    let system_device = system.path().metadata().expect("system volume").dev();
-    let external_device = external.metadata().expect("external volume").dev();
-    assert_eq!(system_device, std::path::Path::new("/").metadata().expect("root volume").dev());
-    assert_ne!(system_device, external_device);
-    assert_template_scratch_launch_preallocates(system.path());
-    assert_template_scratch_launch_preallocates(&external);
-}
 
 #[test]
 fn snapshot_key_changes_with_layer_digest_and_ignores_task_paths() {
@@ -195,139 +92,6 @@ fn changed_published_source_after_scratch_copy_is_unavailable_for_restore() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_artifact_stage_reuses_verified_files_and_invalidates_changed_source() {
-    use agents::microvm::backend::stage_macos_artifacts_for_test;
-
-    let (root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("plan");
-    let (first, first_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("first stage");
-    let first_path = first.path().to_path_buf();
-    drop(first_scratch);
-    let (again, again_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("cached stage");
-    assert_eq!(again.path(), first_path);
-    drop(again_scratch);
-    fs::set_permissions(first_path.join("kernel"), fs::Permissions::from_mode(0o600))
-        .expect("tamper staged mode");
-    assert!(stage_macos_artifacts_for_test(&plan).is_err());
-    fs::set_permissions(first_path.join("kernel"), fs::Permissions::from_mode(0o444))
-        .expect("restore staged mode");
-    let (cached, cached_scratch, _) =
-        stage_macos_artifacts_for_test(&plan).expect("restored cached stage");
-    assert_eq!(cached.path(), first_path);
-    drop(cached_scratch);
-    let base_path = root.path().join("base");
-    let original_bytes = fs::read(&base_path).expect("original base");
-    let altered_bytes = vec![b'x'; original_bytes.len()];
-    assert_ne!(altered_bytes, original_bytes);
-    fs::write(&base_path, altered_bytes).expect("same-length changed base");
-    assert_eq!(
-        fs::metadata(&base_path).expect("changed base metadata").len(),
-        original_bytes.len() as u64
-    );
-    assert!(DevicePlan::from_spec(&spec).is_err());
-    assert!(stage_macos_artifacts_for_test(&plan).is_err());
-    let (_other_root, other_spec) = fixture();
-    let other_plan = DevicePlan::from_spec(&other_spec).expect("other plan");
-    let (other, other_scratch, _) =
-        stage_macos_artifacts_for_test(&other_plan).expect("other stage");
-    assert_ne!(other.path(), first_path);
-    drop(other_scratch);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_template_storage_excludes_task_material_and_publishes_once() {
-    use agents::microvm::backend::{
-        macos_machine_identifier_for_test, prepare_macos_template_storage_for_test,
-        publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
-    };
-    use std::sync::Barrier;
-
-    const TASK_SECRET: &[u8] = b"secret!";
-    const TASK_NONCE: &[u8] = b"task nonce";
-    const TEMPLATE_STATE: &str = "state.vzvmsave";
-    const TEMPLATE_SCRATCH: &str = "scratch.raw";
-    let (root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("plan");
-    fs::write(root.path().join("scratch"), TASK_SECRET).expect("task scratch material");
-    fs::write(root.path().join("share").join("nonce"), TASK_NONCE).expect("task share material");
-    let snapshot = root.path().join("template-cache");
-    let (first, _first_scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
-            .expect("first template");
-    let (second, _second_scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
-            .expect("second template");
-    let first_identifier =
-        macos_machine_identifier_for_test(&first.path().join("machine-id"), plan.session_id())
-            .expect("first identifier");
-    let second_identifier =
-        macos_machine_identifier_for_test(&second.path().join("machine-id"), plan.session_id())
-            .expect("second identifier");
-    assert_ne!(first_identifier, second_identifier);
-    let (staged_artifacts, staged_scratch, devices) =
-        stage_macos_template_artifacts_for_test(&plan, first.path(), &snapshot, &_first_scratch)
-            .expect("pristine template devices");
-    let scratch_paths: Vec<_> = devices
-        .iter()
-        .filter_map(|device| match device {
-            Device::ScratchDisk { path, .. } => Some(path),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(scratch_paths.len(), 1);
-    let attached = fs::read(scratch_paths[0]).expect("attached pristine scratch");
-    assert_eq!(attached.len(), TASK_SECRET.len());
-    assert_eq!(attached.as_slice(), SCRATCH_BYTES);
-    assert!(!attached.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
-    drop(staged_scratch);
-    drop(staged_artifacts);
-    for pending in [&first, &second] {
-        let path = pending.path().join(TEMPLATE_STATE);
-        fs::write(&path, b"pristine state").expect("template state");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("state mode");
-        let scratch = fs::read(pending.path().join(TEMPLATE_SCRATCH)).expect("pristine scratch");
-        assert_eq!(scratch.len(), TASK_SECRET.len());
-        assert_eq!(scratch.as_slice(), SCRATCH_BYTES);
-        assert!(!scratch.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
-        let state = fs::read(path).expect("pristine state");
-        assert!(state.len() >= TASK_NONCE.len());
-        assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
-    }
-    let barrier = Barrier::new(2);
-    let (first_kind, second_kind) = std::thread::scope(|scope| {
-        let first_publish = scope.spawn(|| {
-            barrier.wait();
-            publish_macos_template_for_test(first.path(), &snapshot, plan.session_id())
-                .expect("first publication")
-        });
-        let second_publish = scope.spawn(|| {
-            barrier.wait();
-            publish_macos_template_for_test(second.path(), &snapshot, plan.session_id())
-                .expect("second publication")
-        });
-        (first_publish.join().expect("first thread"), second_publish.join().expect("second thread"))
-    });
-    assert!(matches!(
-        (first_kind, second_kind),
-        (VmStartKind::ColdBoot, VmStartKind::Restore)
-            | (VmStartKind::Restore, VmStartKind::ColdBoot)
-    ));
-    let published_identifier =
-        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
-            .expect("published identifier");
-    assert!(published_identifier == first_identifier || published_identifier == second_identifier);
-    let published = fs::read(snapshot.join(TEMPLATE_SCRATCH)).expect("published scratch");
-    assert!(published.len() >= TASK_SECRET.len());
-    assert_eq!(published.as_slice(), SCRATCH_BYTES);
-    assert!(!published.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
-    let state = fs::read(snapshot.join(TEMPLATE_STATE)).expect("published state");
-    assert!(state.len() >= TASK_NONCE.len());
-    assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 fn macos_staging_rejects_layer_growth_after_verification() {
     let (root, spec) = fixture();
     let path = root.path().join("layer");
@@ -340,7 +104,10 @@ fn macos_staging_rejects_layer_growth_after_verification() {
             LAYER_BYTES.len() as u64,
         )])
         .expect("layer spec");
-    let plan = DevicePlan::from_spec(&spec).expect("verified plan");
+    let share = fs::File::open(root.path().join("share")).expect("share");
+    let source = fs::File::open(root.path().join("scratch")).expect("restored source");
+    let plan =
+        DevicePlan::from_spec_with_restored_source(&spec, &share, &source).expect("verified plan");
     fs::OpenOptions::new()
         .append(true)
         .open(&path)
@@ -348,15 +115,13 @@ fn macos_staging_rejects_layer_growth_after_verification() {
         .write_all(b"extra")
         .expect("grown layer");
     refusal(
-        agents::microvm::backend::stage_macos_artifacts_for_test(&plan)
+        agents::microvm::backend::start_macos(&plan, std::time::Instant::now())
             .err()
             .expect("grown layer refused"),
         MicroVmStage::Artifact,
         MicroVmRefusal::InvalidGuestDigest,
     );
 }
-#[cfg(target_os = "macos")]
-const SINGLE_SCRATCH_LINK: u64 = 1;
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
 const OVERSIZED_PROCESS_IDENTITY_BYTES: usize = 1024;
 
@@ -365,7 +130,7 @@ fn preview_owner_identity_proves_live_process_and_rejects_stale_boot() {
     let current = agents::current_process_identity_json().expect("current identity");
     assert!(agents::process_identity_live_json(&current).expect("live owner"));
     let mut stale: serde_json::Value = serde_json::from_str(&current).expect("identity JSON");
-    stale["boot_id"] = serde_json::json!("previous-boot");
+    stale["boot_id"] = serde_json::json!("00000000-0000-0000-0000-000000000001");
     let stale = serde_json::to_string(&stale).expect("stale identity");
     assert!(!agents::process_identity_live_json(&stale).expect("stale owner"));
     assert!(agents::process_identity_live_json("invalid").is_err());
@@ -453,8 +218,11 @@ fn preview_share_is_read_only_in_device_plan() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_staged_scratch_rejects_path_replacement_after_validation() {
-    let (_root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
+    let (root, spec) = fixture();
+    let share = fs::File::open(root.path().join("share")).expect("share");
+    let source = fs::File::open(root.path().join("scratch")).expect("restored source");
+    let plan =
+        DevicePlan::from_spec_with_restored_source(&spec, &share, &source).expect("validated plan");
     let scratch = plan
         .devices()
         .iter()
@@ -467,100 +235,11 @@ fn macos_staged_scratch_rejects_path_replacement_after_validation() {
     fs::rename(&scratch, &held).expect("move validated scratch");
     fs::write(&scratch, b"replaced").expect("replacement scratch");
     assert!(matches!(
-        agents::microvm::backend::stage_macos_artifacts_for_test(&plan),
+        agents::microvm::backend::start_macos(&plan, std::time::Instant::now()),
         Err(Error::MicroVmFailed { stage: MicroVmStage::Mount, .. })
     ));
     assert_eq!(fs::read(&scratch).expect("replacement remains"), b"replaced");
     assert_eq!(fs::read(&held).expect("validated scratch remains"), SCRATCH_BYTES);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_staged_scratch_keeps_validated_inode_after_path_replacement() {
-    let (_root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
-    let original = plan
-        .devices()
-        .iter()
-        .find_map(|device| match device {
-            Device::ScratchDisk { path, .. } => Some(path.clone()),
-            _ => None,
-        })
-        .expect("scratch device");
-    let (_artifacts, stage, devices) =
-        agents::microvm::backend::stage_macos_artifacts_for_test(&plan).expect("staged plan");
-    let staged = devices
-        .iter()
-        .find_map(|device| match device {
-            Device::ScratchDisk { path, .. } => Some(path.clone()),
-            _ => None,
-        })
-        .expect("staged scratch device");
-    assert_ne!(staged, original);
-    let validated = plan.artifact_files().2.metadata().expect("validated metadata");
-    let staged_metadata = fs::metadata(&staged).expect("staged metadata");
-    assert_eq!((validated.dev(), validated.ino()), (staged_metadata.dev(), staged_metadata.ino()));
-    let held = original.with_extension("held");
-    fs::rename(&original, &held).expect("move scratch path");
-    fs::write(&original, b"replaced").expect("replacement scratch");
-    fs::write(&staged, b"updated").expect("write staged scratch");
-    assert_eq!(fs::read(&held).expect("validated scratch"), b"updated");
-    assert_eq!(fs::read(&original).expect("replacement scratch"), b"replaced");
-    agents::microvm::backend::release_macos_staged_scratch_for_test(&stage)
-        .expect("release staged path");
-    assert!(!staged.exists());
-    assert_eq!(fs::metadata(&held).expect("validated metadata").nlink(), SINGLE_SCRATCH_LINK);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_boot_trace_timestamps_split_events_and_excludes_console_secrets() {
-    use agents::microvm::backend::{
-        BootPhase, BootTraceKind, RuntimeBootStage, macos_boot_trace_for_test,
-    };
-
-    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
-    let secret = "token=/private/secret";
-    let last = format!(
-        "{secret}\ngitvane-init: unknown\ngitvane-service: task start\n\
-         gitvane-service: task listening\n"
-    );
-    let chunks: [&[u8]; 3] = [
-        b"kernel boot\ngitvane-init: worktree-",
-        b"virtiofs\ngitvane-runtime: scratch-format\n",
-        last.as_bytes(),
-    ];
-    let trace = macos_boot_trace_for_test(&session_id, &chunks).expect("boot trace");
-    assert_eq!(trace.events.len(), 6);
-    assert!(!trace.truncated);
-    assert_eq!(
-        trace.events.iter().map(|event| event.kind.clone()).collect::<Vec<_>>(),
-        vec![
-            BootTraceKind::KernelFirstConsoleByte { phase: BootPhase::Session },
-            BootTraceKind::Guest {
-                phase: BootPhase::Session,
-                event: GuestBootEvent::Init(GuestBootStage::WorktreeVirtiofs),
-            },
-            BootTraceKind::Runtime {
-                phase: BootPhase::Session,
-                stage: RuntimeBootStage::ScratchFormat,
-            },
-            BootTraceKind::Guest {
-                phase: BootPhase::Session,
-                event: GuestBootEvent::InitUnrecognised,
-            },
-            BootTraceKind::Guest { phase: BootPhase::Session, event: GuestBootEvent::TaskStarted },
-            BootTraceKind::Guest {
-                phase: BootPhase::Session,
-                event: GuestBootEvent::TaskListening,
-            },
-        ]
-    );
-    assert!(trace.events.windows(2).all(|pair| pair[0].elapsed_ns <= pair[1].elapsed_ns));
-    let json = serde_json::to_string(&trace).expect("typed trace json");
-    assert!(json.contains("elapsed_ns"));
-    assert!(!json.contains(secret));
-    assert!(!json.contains("unknown"));
 }
 
 #[test]

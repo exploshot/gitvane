@@ -58,6 +58,24 @@ fn a_first_record_must_be_signed_by_its_own_admin() {
 }
 
 #[test]
+fn the_signer_of_the_pinned_record_is_the_one_who_signed_not_the_listed_admin() {
+    let forged = Forged {
+        epoch: 0,
+        link: [0; 32],
+        author: STRANGER,
+        previous: None,
+        slots: vec![owner_slot(), listed(STRANGER, 1, [7; 16])],
+        ..faithful()
+    };
+    let record = forged.record();
+    let joined = pinned(&[&record], &record).unwrap();
+    assert_eq!(joined.head_signer(), device(STRANGER).device_id());
+    let shown = joined.head_signer().fingerprint();
+    assert_eq!(shown.len(), 32);
+    assert_ne!(shown, device(OWNER).device_id().fingerprint());
+}
+
+#[test]
 fn a_first_record_may_not_name_a_parent() {
     let forged = Forged { epoch: 0, link: [9; 32], previous: None, ..faithful() };
     let record = forged.record();
@@ -89,7 +107,7 @@ fn a_record_holds_at_most_128_devices() {
     keys.accept(&identity(OWNER), &crowd(128).record()).unwrap();
     assert_eq!(keys.status().devices.len(), 128);
     let code = code_of(STRANGER);
-    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
     let refused = keys.propose(&identity(OWNER), &[change]);
     assert_eq!(reason(refused), RelaySpaceError::DeviceLimit);
 }

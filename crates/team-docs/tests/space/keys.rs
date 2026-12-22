@@ -136,7 +136,7 @@ fn an_altered_chain_is_refused() {
     let by_writer = resign(&by_writer, WRITER);
     assert_eq!(reason(keys.accept(&owner, &by_writer)), RelaySpaceError::NotAdmin);
     let code = code_of(NEWCOMER);
-    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
     let refused = keys.propose(&identity(WRITER), &[change]);
     assert_eq!(reason(refused), RelaySpaceError::NotAdmin);
     assert_eq!(keys.epoch_number(), 0);
@@ -159,7 +159,7 @@ fn a_change_that_lost_a_race_is_applied_to_the_winners_list() {
     let owner = identity(OWNER);
     let mut keys = keys_of(OWNER);
     let code = code_of(NEWCOMER);
-    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
     let winner = remove_writer(&keys);
     let loser = keys.propose(&owner, &[change]).unwrap();
     keys.accept(&owner, &winner).unwrap();
@@ -180,7 +180,8 @@ fn a_recovery_device_can_admit_a_replacement_and_rotate_itself() {
     let first = RecoveryKey::generate().unwrap();
     let recovery = SpaceIdentity::of_recovery(&first).unwrap();
     let code = DeviceCode::new(&recovery, "recovery").unwrap();
-    let record = keys.propose(&owner, &[SpaceChange::Recovery(Some(&code))]).unwrap();
+    let record =
+        keys.propose(&owner, &[SpaceChange::Recovery(Some((&code, keys.head())))]).unwrap();
     keys.accept(&owner, &record).unwrap();
     let genesis = genesis();
     let log = [genesis.as_slice(), record.as_slice()];
@@ -192,8 +193,12 @@ fn a_recovery_device_can_admit_a_replacement_and_rotate_itself() {
         .propose(
             &recovery,
             &[
-                SpaceChange::Admit { code: &replacement, seat: Seat::Owner },
-                SpaceChange::Recovery(Some(&next)),
+                SpaceChange::Admit {
+                    code: &replacement,
+                    seat: Seat::Owner,
+                    pasted_at: unlocked.head(),
+                },
+                SpaceChange::Recovery(Some((&next, unlocked.head()))),
             ],
         )
         .unwrap();
@@ -213,7 +218,7 @@ fn a_change_may_not_remove_the_last_admin_or_add_a_device_twice() {
     let last = SpaceChange::RemoveDevice(device(OWNER).device_id());
     assert_eq!(reason(keys.propose(&owner, &[last])), RelaySpaceError::NoAdminLeft);
     let code = code_of(WRITER);
-    let again = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    let again = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
     assert_eq!(reason(keys.propose(&owner, &[again])), RelaySpaceError::DuplicateDevice);
 }
 
@@ -272,21 +277,103 @@ fn a_used_admission_never_works_again_but_a_new_code_does() {
     let owner = identity(OWNER);
     let mut keys = keys_of(OWNER);
     let code = code_of(NEWCOMER);
-    let admit = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
-    let record = keys.propose(&owner, &[admit]).unwrap();
+    let pasted = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
+    let record = keys.propose(&owner, &[pasted]).unwrap();
     keys.accept(&owner, &record).unwrap();
-    let again = keys.propose(&owner, &[admit]).unwrap();
+    let again = keys.propose(&owner, &[pasted]).unwrap();
     keys.accept(&owner, &again).unwrap();
     assert_eq!(keys.status().devices.len(), 3);
     let gone = SpaceChange::RemoveDevice(device(NEWCOMER).device_id());
     let record = keys.propose(&owner, &[gone]).unwrap();
     keys.accept(&owner, &record).unwrap();
-    assert_eq!(reason(keys.propose(&owner, &[admit])), RelaySpaceError::AdmissionSpent);
+    let repasted =
+        SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
+    assert_eq!(reason(keys.propose(&owner, &[repasted])), RelaySpaceError::AdmissionSpent);
     let renewed = code_of(NEWCOMER);
-    let readmit = SpaceChange::Admit { code: &renewed, seat: Seat::NewMember };
+    let readmit =
+        SpaceChange::Admit { code: &renewed, seat: Seat::NewMember, pasted_at: keys.head() };
     let record = keys.propose(&owner, &[readmit]).unwrap();
     keys.accept(&owner, &record).unwrap();
     assert_eq!(keys.status().devices.len(), 3);
+}
+
+#[test]
+fn a_second_unused_code_pasted_before_a_removal_does_not_bring_the_device_back() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let spare = code_of(NEWCOMER);
+    let stored = SpaceChange::Admit { code: &spare, seat: Seat::NewMember, pasted_at: keys.head() };
+    let record = admit(&keys, NEWCOMER, Seat::NewMember);
+    keys.accept(&owner, &record).unwrap();
+    let gone = SpaceChange::RemoveDevice(device(NEWCOMER).device_id());
+    let record = keys.propose(&owner, &[gone]).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    assert_eq!(reason(keys.propose(&owner, &[stored])), RelaySpaceError::AdmissionSpent);
+}
+
+#[test]
+fn a_listed_device_asked_for_another_role_is_an_error() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let code = code_of(NEWCOMER);
+    let writer = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
+    let record = keys.propose(&owner, &[writer]).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    let own = SpaceChange::Admit { code: &code, seat: Seat::Owner, pasted_at: keys.head() };
+    assert_eq!(reason(keys.propose(&owner, &[own])), RelaySpaceError::DuplicateDevice);
+}
+
+#[test]
+fn a_stored_seat_under_another_member_is_refused() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let record = admit(&keys, NEWCOMER, Seat::NewMember);
+    keys.accept(&owner, &record).unwrap();
+    let code = code_of(STRANGER);
+    let listed = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at: keys.head() };
+    let record = keys.propose(&owner, &[listed]).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    let alice = device(NEWCOMER).device_id();
+    let devices = keys.status().devices;
+    let member = &devices.iter().find(|one| one.device_id == alice.to_hex()).unwrap().member_id;
+    let member: [u8; 16] = hex(member).try_into().unwrap();
+    let seat = Seat::SameMemberAs(alice);
+    let stored = SpaceChange::Admit { code: &code, seat, pasted_at: keys.head() };
+    assert_eq!(reason(keys.propose(&owner, &[stored])), RelaySpaceError::DuplicateDevice);
+    let both = [stored, SpaceChange::RemoveMember(member)];
+    assert_eq!(reason(keys.propose(&owner, &both)), RelaySpaceError::DuplicateDevice);
+}
+
+#[test]
+fn a_recovery_code_pasted_before_a_removal_does_not_bring_it_back() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let recovery = SpaceIdentity::of_recovery(&RecoveryKey::generate().unwrap()).unwrap();
+    let used = DeviceCode::new(&recovery, "recovery").unwrap();
+    let spare = DeviceCode::new(&recovery, "recovery").unwrap();
+    let stored = SpaceChange::Recovery(Some((&spare, keys.head())));
+    let set = SpaceChange::Recovery(Some((&used, keys.head())));
+    for change in [set, SpaceChange::Recovery(None)] {
+        let record = keys.propose(&owner, &[change]).unwrap();
+        keys.accept(&owner, &record).unwrap();
+    }
+    assert_eq!(reason(keys.propose(&owner, &[stored])), RelaySpaceError::AdmissionSpent);
+}
+
+#[test]
+fn a_paste_on_an_unknown_or_losing_record_asks_for_a_new_one() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let winner = remove_writer(&keys);
+    let loser = admit(&keys, STRANGER, Seat::NewMember);
+    keys.accept(&owner, &winner).unwrap();
+    let code = code_of(NEWCOMER);
+    let strangers = [RecordId::of(b"record"), RecordId::of(&loser)];
+    assert_eq!(strangers.len(), 2);
+    for pasted_at in strangers {
+        let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember, pasted_at };
+        assert_eq!(reason(keys.propose(&owner, &[change])), RelaySpaceError::UnknownEpoch);
+    }
 }
 
 #[test]

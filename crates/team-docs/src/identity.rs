@@ -9,6 +9,7 @@ use crate::rejected;
 pub const KEY_BYTES: usize = 32;
 pub const SIGNATURE_BYTES: usize = 64;
 pub const MAX_AGENT_BYTES: usize = 128;
+const FINGERPRINT_BYTES: usize = 16;
 
 pub trait KeyVault {
     fn read(&self) -> Result<Option<Vec<u8>>>;
@@ -71,6 +72,12 @@ impl DeviceId {
 
     pub fn to_hex(&self) -> String {
         encode_hex(&self.0)
+    }
+
+    pub fn fingerprint(&self) -> String {
+        let digest = Sha256::digest(self.0);
+        let short: Vec<u8> = digest.iter().copied().take(FINGERPRINT_BYTES).collect();
+        encode_hex(&short)
     }
 
     fn verifying_key(&self) -> Result<VerifyingKey> {

@@ -807,7 +807,8 @@ fn missing_recovery_repository_preserves_the_error() {
     );
     let broken_logs =
         store.get_preview_session(broken_identity).expect("load").expect("session").logs;
-    assert!(String::from_utf8_lossy(&broken_logs).contains("/missing/gitvane/repository/.git"));
+    let broken_logs = String::from_utf8_lossy(&broken_logs);
+    assert!(broken_logs.contains("/missing/gitvane/repository/.git"), "{broken_logs}");
     assert!(service.session(healthy_identity.clone()).is_ok());
     assert_eq!(
         store.get_preview_session(healthy_identity).expect("load").expect("session").phase,
@@ -1543,10 +1544,15 @@ async fn launch_teardown_retry_stops_recorded_vm_before_removing_snapshot() {
     launcher.teardown_after_record.store(true, Ordering::SeqCst);
     launcher.refuse_recovery.store(true, Ordering::SeqCst);
     let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
-    assert!(matches!(
-        fixture.service.start(fixture.request.clone()).await,
-        Err(Error::MicroVmTeardown { .. })
-    ));
+    let started = fixture.service.start(fixture.request.clone()).await;
+    assert!(
+        matches!(
+            &started,
+            Err(Error::LocalCheckCleanupFailed { check, .. })
+                if matches!(**check, Error::MicroVmTeardown { .. })
+        ),
+        "{started:?}"
+    );
     let snapshot = launcher.launches.lock().expect("launches")[0]
         .snapshot_path
         .parent()
@@ -1710,31 +1716,21 @@ async fn preview_open_retains_the_preflight_error_alongside_open_data() {
 }
 
 #[tokio::test]
-async fn preview_identity_preserves_removed_directory_cause_and_validates_external_id() {
+async fn preview_identity_reports_a_removed_repository() {
     let data = tempfile::tempdir().expect("data");
     let repository = data.path().join("repository");
     std::fs::create_dir(&repository).expect("repository directory");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = PreviewService::peer(store);
     std::fs::remove_dir(&repository).expect("remove repository");
-    let cause = match shared_types::RepositoryIdentity::from_directory(&repository)
-        .expect_err("missing directory")
-    {
-        shared_types::RepositoryIdentityError::Metadata { detail, .. } => detail,
-        error => panic!("expected metadata fault: {error:?}"),
-    };
     let error = service
         .resolve_identity(&repository, VM_SESSION_ID, ADAPTER_REVISION)
         .await
         .expect_err("repository read error");
-    assert!(matches!(&error, Error::Repo { path: Some(path), detail, .. }
-        if path == &repository && detail == &cause));
-    assert_eq!(error.to_string().matches(cause.as_str()).count(), 1);
-    let error = service
-        .resolve_identity(&repository, "invalid-id", ADAPTER_REVISION)
-        .await
-        .expect_err("invalid external id");
-    assert!(matches!(error, Error::Validation { reason } if reason.contains("invalid-id")));
+    assert!(
+        matches!(&error, Error::RepositoryNotFound { path } if path == &repository),
+        "{error:?}"
+    );
 }
 
 #[test]

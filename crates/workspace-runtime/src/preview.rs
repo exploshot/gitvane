@@ -945,9 +945,6 @@ impl PreviewService {
         pull_request_id: &str,
         revision: &str,
     ) -> Result<PreviewIdentityOutcome> {
-        let Ok(id) = RecordId::parse(pull_request_id) else {
-            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest));
-        };
         let repository_identity = repository_identity_from_directory(common)?;
         let common_path = LocalDirectoryPath::parse(common.to_str().ok_or_else(invalid)?)?;
         let Some(repository) = self.store.find_repository_by_canonical_git_dir(common_path).await?
@@ -958,6 +955,9 @@ impl PreviewService {
             self.store.find_repository_provider_link_by_local_repository(repository.id).await?
         else {
             return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository));
+        };
+        let Ok(id) = RecordId::parse(pull_request_id) else {
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest));
         };
         let Some(pull_request) = self.store.find_pull_request(id).await? else {
             return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest));
@@ -978,7 +978,9 @@ impl PreviewService {
             pull_request_id: pull_request.id.as_str().to_owned(),
             revision: revision.to_owned(),
         };
-        identity.validate().map_err(|_| invalid())?;
+        if identity.validate().is_err() {
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision));
+        }
         Ok(PreviewIdentityOutcome::Identity(identity))
     }
 
@@ -1900,23 +1902,14 @@ impl PreviewService {
         generation: u64,
         error: &Error,
     ) -> Result<()> {
-        let present = self.logs.lock().map_err(|_| state_error())?.contains_key(identity);
-        let recovered_session = if present {
-            None
-        } else {
-            Some(self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?)
-        };
+        let session = self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
         let line = format!("{error}\n");
         let persisted = {
             let mut logs = self.logs.lock().map_err(|_| state_error())?;
-            if let std::collections::btree_map::Entry::Vacant(entry) = logs.entry(identity.clone())
-            {
-                let session = recovered_session.ok_or_else(state_error)?;
-                entry.insert(PreviewLogs {
-                    bytes: session.logs.into(),
-                    dropped: session.dropped_log_bytes,
-                });
-            }
+            logs.entry(identity.clone()).or_insert_with(|| PreviewLogs {
+                bytes: session.logs.into(),
+                dropped: session.dropped_log_bytes,
+            });
             let capacity =
                 PREVIEW_LOG_CAPACITY_BYTES.checked_div(logs.len()).ok_or_else(state_error)?;
             let buffer = logs.get_mut(identity).ok_or_else(state_error)?;

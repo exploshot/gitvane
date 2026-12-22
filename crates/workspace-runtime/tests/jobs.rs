@@ -54,7 +54,8 @@ async fn job_registry_restricts_progress_and_cancellation_to_the_owning_reposito
 
 #[tokio::test]
 async fn cancellation_before_registration_never_executes_or_takes_a_permit() {
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 1, ..SchedulerLimits::default() }).unwrap();
     let id = job("cancel-before-register");
     let progress = scheduler
         .cancel(&JobCancelRequest {
@@ -77,6 +78,7 @@ async fn cancellation_before_registration_never_executes_or_takes_a_permit() {
     assert!(matches!(result, Err(Error::JobCancelled { .. })));
     assert!(!executed.load(Ordering::Acquire));
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
+    scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap();
 }
 
 #[tokio::test]
@@ -704,6 +706,7 @@ async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on
     release.send(()).unwrap();
     assert!(matches!(pending.await.unwrap(), Err(Error::JobCancelled { .. })));
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
+    scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap();
 }
 
 #[tokio::test]

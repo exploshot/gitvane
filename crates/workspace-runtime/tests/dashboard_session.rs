@@ -65,10 +65,6 @@ async fn settled_rows(session: &DashboardSession, rows: usize) -> DashboardSnaps
     settled.clone()
 }
 
-fn gui_grants(store: &store::SqlStore) -> Vec<store::AuthorizedRepositoryGrant> {
-    store::load_authorized_repositories(store, store::DurableGrantee::Gui).expect("grants").grants
-}
-
 fn session_with_store(root: &std::path::Path) -> (Arc<store::SqlStore>, DashboardSession) {
     let store = Arc::new(store::open_app_sql_store(root).expect("store"));
     let session = DashboardSession::open(

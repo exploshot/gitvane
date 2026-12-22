@@ -85,7 +85,8 @@ class RustcTokenTests(unittest.TestCase):
         body = body[:body.index('\n  }\n')]
         for variable in (rustc_tokens.DIRECTORY_VARIABLE, rustc_tokens.COUNT_VARIABLE, 'RUSTC_WRAPPER'):
             self.assertIn(f"'{variable}'", body)
-        self.assertGreaterEqual(len(re.findall(r'this\.withRustcTokens\(', source)), 3)
+        self.assertGreaterEqual(len(re.findall(r'this\.withRustcTokens\(', source)), 2)
+        self.assertGreaterEqual(source.count('gateRust('), 4)
 
 
 if __name__ == '__main__':

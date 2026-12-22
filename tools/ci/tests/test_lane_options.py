@@ -126,7 +126,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertNotIn('gates.reduce(', run)
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
-        self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
+        self.assertIn('const lint = gateRust(CARGO_CLIPPY_VOLUME)', verify_body)
         self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])", verify_body)
         self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)
@@ -160,7 +160,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertNotIn('PRODUCTION_CHECK_LANE', source)
         self.assertNotIn('productionCheckRunner', source)
         verify_body = source[source.index('private async verifyBody('):]
-        clippy = re.search(r'const clippyLinted = [^\n]*', verify_body).group(0)
+        clippy = re.search(r'const clippy = [^\n]*', verify_body).group(0)
         self.assertIn('clippyProduction(', clippy)
         checks = re.search(r'const PRODUCTION_CHECKS = (.*)\n', source).group(1)
         self.assertGreaterEqual(len(re.findall(r"'-p'", checks)), 2)

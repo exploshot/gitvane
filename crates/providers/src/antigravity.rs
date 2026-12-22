@@ -8,6 +8,7 @@ use store::antigravity::{AntigravityDownload, AntigravityPin};
 use crate::guest_layers::GuestLayerFetcher;
 
 pub const ANTIGRAVITY_TERMS_URL: &str = "https://antigravity.google/terms";
+pub const ANTIGRAVITY_ACCESS_URL: &str = "https://myaccount.google.com/connections";
 const VERSION: &str = "1.6.2";
 const X86_64: AntigravityPin = AntigravityPin {
     version: VERSION,

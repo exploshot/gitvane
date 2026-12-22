@@ -244,18 +244,30 @@ pub(super) fn observe_cause(observed: &mut Option<AgentRunOutputInvalidCause>, c
     }
 }
 
-pub(super) fn recoverable_output_cause(cause: &AgentRunOutputInvalidCause) -> bool {
+pub(super) fn ends_run(cause: &AgentRunOutputInvalidCause) -> bool {
     matches!(
         cause,
-        AgentRunOutputInvalidCause::TextBudget
-            | AgentRunOutputInvalidCause::StderrBudget
-            | AgentRunOutputInvalidCause::StdoutNotUtf8
-            | AgentRunOutputInvalidCause::StderrNotUtf8
-            | AgentRunOutputInvalidCause::CliRecordMalformed
-            | AgentRunOutputInvalidCause::CliRecordRejected { .. }
-            | AgentRunOutputInvalidCause::CliRecordTooLarge
-            | AgentRunOutputInvalidCause::CliEventUnknown { .. }
+        AgentRunOutputInvalidCause::CliRecordRejected {
+            rejection: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::BuiltInTool
+            }
+        }
     )
+}
+
+pub(super) fn recoverable_output_cause(cause: &AgentRunOutputInvalidCause) -> bool {
+    !ends_run(cause)
+        && matches!(
+            cause,
+            AgentRunOutputInvalidCause::TextBudget
+                | AgentRunOutputInvalidCause::StderrBudget
+                | AgentRunOutputInvalidCause::StdoutNotUtf8
+                | AgentRunOutputInvalidCause::StderrNotUtf8
+                | AgentRunOutputInvalidCause::CliRecordMalformed
+                | AgentRunOutputInvalidCause::CliRecordRejected { .. }
+                | AgentRunOutputInvalidCause::CliRecordTooLarge
+                | AgentRunOutputInvalidCause::CliEventUnknown { .. }
+        )
 }
 
 pub(super) fn observe_control_cause(
@@ -581,7 +593,12 @@ pub async fn validate_runner_output_with_limit(
         observe_cli_limits,
         strict_cli_records,
         egress,
-        OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
+        OutputStopSignals {
+            stop: None,
+            await_on_interruption: false,
+            pending_inbox_failure: None,
+            handle: None,
+        },
         OutputCapture {
             stderr_tail: None,
             diagnostic_signal: None,
@@ -604,7 +621,12 @@ pub async fn validate_runner_output_with_stderr_for_test(
         false,
         false,
         None,
-        OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
+        OutputStopSignals {
+            stop: None,
+            await_on_interruption: false,
+            pending_inbox_failure: None,
+            handle: None,
+        },
         OutputCapture {
             stderr_tail: Some(&stderr_tail),
             diagnostic_signal: None,
@@ -620,6 +642,7 @@ pub(super) struct OutputStopSignals<'a> {
     pub(super) stop: Option<(&'a AtomicBool, &'a Notify)>,
     pub(super) await_on_interruption: bool,
     pub(super) pending_inbox_failure: Option<&'a AtomicBool>,
+    pub(super) handle: Option<&'a RunHandle>,
 }
 
 pub(super) struct OutputCapture<'a> {
@@ -652,6 +675,7 @@ pub(super) async fn validate_runner_output_until_stop(
         stop: stop_output,
         await_on_interruption: await_stop_on_interruption,
         pending_inbox_failure: pending_inbox_failure_stop,
+        handle,
     } = stop_signals;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
@@ -758,6 +782,15 @@ pub(super) async fn validate_runner_output_until_stop(
                 } else {
                     append_within_text_budget(&mut stdout, stderr.len(), chunk.as_slice())
                 };
+                if let Err(cause) = &retained
+                    && ends_run(cause)
+                    && !invalid.as_ref().is_some_and(ends_run)
+                {
+                    observe_control_cause(&mut invalid, cause.clone());
+                    if let Some(handle) = handle {
+                        handle.cancel();
+                    }
+                }
                 observe_cause(&mut invalid, retained);
             }
             RunnerOutputFrame::Stderr(chunk) => {

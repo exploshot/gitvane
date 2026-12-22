@@ -450,6 +450,10 @@ impl RunHandle {
         self.run_id
     }
 
+    pub fn cancel(&self) {
+        self.runner.cancel();
+    }
+
     pub fn open_host_mcp_channel(
         &self,
         fence: RepositoryLeaseFence,

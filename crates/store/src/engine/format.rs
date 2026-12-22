@@ -8,6 +8,7 @@ use redb::{ConcurrencyMode, Database, DatabaseError, ReadableDatabase};
 use shared_errors::Error;
 
 use super::{
+    agent_records_migration::upgrade_agent_records,
     bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
     dependency_inventory_migration::clear_dependency_inventory,
@@ -25,7 +26,6 @@ use super::{
     repository_settings_migration::migrate_repository_settings,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable, typed_record, write_format_version},
     team_trusted_devices_migration::clear_team_trusted_devices,
-    tool_call_answer_migration::admit_answered_tool_calls,
     transfer,
 };
 use crate::{
@@ -69,7 +69,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     clear_retired_issue_caches,
     append_default_jira_progress_window,
     clear_team_trusted_devices,
-    admit_answered_tool_calls,
+    upgrade_agent_records,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

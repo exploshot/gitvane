@@ -8,6 +8,7 @@ use std::time::Duration;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::{Error, FlowRejection, MicroVmRefusal};
+use shared_types::AgentCli;
 use shared_types::agent_runtime::{IsolationClass, validate_agent_run_repository_path};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
@@ -673,7 +674,7 @@ async fn run_remote_execution(
                 (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)
             }
             FlowRunCommand::Start { id, version, package } => {
-                let definition = remote_saved_definition(&id, version).await?;
+                let definition = saved_definition(&id, version).await?;
                 (
                     FlowOperation::Start {
                         flow_id: id,
@@ -770,7 +771,43 @@ fn record_definition(record: FlowRecord, version: Option<u32>) -> Result<FlowDef
         .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))
 }
 
-async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
+async fn saved_execution(id: &str, global: &GlobalArgs) -> Result<FlowExecution, Failure> {
+    if global.remote.is_none() {
+        return Ok(connection()?.get_flow_execution(id.to_owned()).await?);
+    }
+    let target = Target::open(global).await?;
+    let result = async {
+        let response = target.flow(FlowOperation::Get { id: id.to_owned() }).await?;
+        expect_variant!(response, FlowResult::Execution(execution), FLOW_RUN_STATUS);
+        Ok(execution)
+    }
+    .await;
+    Failure::settle(result, target.close().await)
+}
+
+pub(crate) async fn starts_antigravity(
+    command: &FlowCommand,
+    global: &GlobalArgs,
+) -> Result<bool, Failure> {
+    let definition = match command {
+        FlowCommand::Start { id, version, .. }
+        | FlowCommand::Run { command: FlowRunCommand::Start { id, version, .. } } => {
+            *saved_definition(id, *version).await?
+        }
+        FlowCommand::Run { command: FlowRunCommand::Resume { id, .. } } => {
+            saved_execution(id, global).await?.definition
+        }
+        _ => return Ok(false),
+    };
+    for provider in definition.nodes.iter().filter_map(|node| node.settings.provider.as_deref()) {
+        if flows::FlowAgent::parse(provider)?.cli() == Some(AgentCli::Antigravity) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+async fn saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
     let store = connection()?;
     if id == flows::BUILTIN_FLOW_ID {
         flows::ensure_builtin(&store).await?;

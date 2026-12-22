@@ -1966,6 +1966,11 @@ async fn run_contained(
         let granted_id = granted_pr_account_id(global).await?;
         pr_command.enforce_mcp_account_scope(&granted_id)?;
     }
+    if let Command::Flow { command } = &command
+        && Box::pin(commands::flow::starts_antigravity(command, global)).await?
+    {
+        return Err(validation(ANTIGRAVITY_REFUSED));
+    }
     if let Command::Account {
         command:
             AccountCommand::Provider {

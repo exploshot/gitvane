@@ -5,6 +5,7 @@ pub struct ReviewPanes {
     tree: SplitLayout,
     side: SplitLayout,
     preview: SplitLayout,
+    widths_initialized: bool,
 }
 
 impl Default for ReviewPanes {
@@ -13,11 +14,20 @@ impl Default for ReviewPanes {
             tree: SplitLayout::new(SplitSide::ReviewTree),
             side: SplitLayout::new(SplitSide::ReviewSide),
             preview: SplitLayout::new(SplitSide::ReviewPreview),
+            widths_initialized: false,
         }
     }
 }
 
 impl ReviewPanes {
+    pub fn restore(&mut self, saved: store::SavedPaneWidths) {
+        if !self.widths_initialized {
+            self.tree.set_width(SplitLayout::restored(SplitSide::ReviewTree, saved.nav).width());
+            self.side.set_width(SplitLayout::restored(SplitSide::ReviewSide, saved.detail).width());
+            self.widths_initialized = true;
+        }
+    }
+
     pub fn tree(&self) -> &SplitLayout {
         &self.tree
     }
@@ -35,6 +45,7 @@ impl ReviewPanes {
     }
 
     pub fn layout_mut(&mut self, side: SplitSide) -> &mut SplitLayout {
+        self.widths_initialized = true;
         match side {
             SplitSide::ReviewTree => &mut self.tree,
             SplitSide::ReviewPreview => &mut self.preview,

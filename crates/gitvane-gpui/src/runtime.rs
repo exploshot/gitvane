@@ -3186,6 +3186,16 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn review_pane_widths(&self) -> RuntimeFuture<Option<store::SavedPaneWidths>> {
+        let store = self.session.store();
+        run_on(&self.handle, async move { store::get_review_panes(&store) })
+    }
+
+    pub fn save_review_pane_widths(&self, widths: store::SavedPaneWidths) -> RuntimeFuture<()> {
+        let store = self.session.store();
+        run_on(&self.handle, async move { store::put_review_panes(&store, &widths) })
+    }
+
     pub fn pane_layout(
         &self,
         path: PathBuf,

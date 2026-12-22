@@ -9,6 +9,7 @@ mod external_browser;
 mod feedback;
 mod forge_clone;
 mod hover_card;
+mod pane_persistence;
 mod pull_request_commands;
 mod pull_requests;
 mod repository;

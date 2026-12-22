@@ -84,6 +84,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
+use crate::views::pane_persistence::PanePersistence;
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
     drive_hover_card, open_external, pull_request_command_work, spawn_ci_insights,
@@ -177,6 +178,7 @@ pub struct ReviewView {
     diff_focused: bool,
     submit_focus: FocusHandle,
     panes: Entity<ReviewPanes>,
+    pane_persistence: PanePersistence,
     drag: Option<SplitDrag>,
     autoscroll_at: Option<Instant>,
     escape_watch: Option<Subscription>,
@@ -290,6 +292,19 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
+            pane_persistence: PanePersistence::new(
+                runtime.review_pane_widths(),
+                {
+                    let runtime = runtime.clone();
+                    move |widths| runtime.save_review_pane_widths(widths)
+                },
+                [copy::REVIEW_PANES_RESTORE_FAILED, copy::REVIEW_PANES_SAVE_FAILED],
+                messages.clone(),
+                |view: &mut Self, saved, cx| {
+                    view.panes.update(cx, |panes, _| panes.restore(saved));
+                },
+                cx,
+            ),
             runtime,
             messages,
             jobs,
@@ -3216,6 +3231,7 @@ impl ReviewView {
     }
 
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.pane_persistence.cancel_restore();
         let width = self.panes.read(cx).layout(side).width();
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
         cx.notify();
@@ -3230,7 +3246,7 @@ impl ReviewView {
             let width = drag.size_at(side.pointer(event.position));
             self.panes.update(cx, |panes, _| panes.layout_mut(side).set_width(width));
         } else {
-            self.drag = None;
+            self.end_drag(cx);
         }
         cx.notify();
     }
@@ -3374,7 +3390,21 @@ impl ReviewView {
 
     fn reset_width(&mut self, side: SplitSide, cx: &mut Context<Self>) {
         self.panes.update(cx, |panes, _| panes.reset(side));
+        self.save_panes(cx);
         cx.notify();
+    }
+
+    fn save_panes(&mut self, cx: &mut Context<Self>) {
+        let panes = self.panes.read(cx);
+        let saved =
+            store::SavedPaneWidths { nav: panes.tree().width(), detail: panes.side().width() };
+        self.pane_persistence.save(saved, cx);
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            self.save_panes(cx);
+        }
     }
 
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
@@ -4224,7 +4254,7 @@ impl Render for ReviewView {
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                this.drag = None;
+                this.end_drag(cx);
                 this.finish_pointer(event.position, cx);
             }),
         )

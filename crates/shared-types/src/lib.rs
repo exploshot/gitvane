@@ -388,7 +388,7 @@ pub use durable::{
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
     KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
     StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession,
-    WorkspaceTab, WorktreeSettings, team_relay_url_valid,
+    WorkspaceTab, WorktreeSettings, ascii_relay_url, team_relay_url_valid,
 };
 
 pub use signing::{

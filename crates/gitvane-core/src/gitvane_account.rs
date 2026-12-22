@@ -19,12 +19,14 @@ use shared_errors::{Error, Result};
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
 };
+use shared_types::team_relay_url_valid;
 use workspace_runtime::gitvane_account::{
     AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
     RelayFuture, WatchHint, account_status,
 };
 
 const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
+const INSECURE_ACCOUNT_RELAY: &str = "GitVane account relay needs https";
 const OPERATION: &str = "gitvane_account";
 const UNAUTHORIZED_STATUS: u16 = 401;
 
@@ -60,10 +62,16 @@ pub fn signed_in_relay(baked: Option<&'static str>) -> Result<Option<String>> {
     let Some(origin) = configured_origin(baked)? else {
         return Ok(None);
     };
-    Ok(match OsGitVaneAccountStore::new(&origin).inspect()? {
-        StoredAccount::Present(_) => Some(origin.text()),
-        StoredAccount::Absent | StoredAccount::Malformed => None,
-    })
+    match OsGitVaneAccountStore::new(&origin).inspect()? {
+        StoredAccount::Present(_) => {
+            let address = origin.text();
+            if !team_relay_url_valid(&address) {
+                return Err(Error::Validation { reason: INSECURE_ACCOUNT_RELAY.to_owned() });
+            }
+            Ok(Some(address))
+        }
+        StoredAccount::Absent | StoredAccount::Malformed => Ok(None),
+    }
 }
 
 pub struct GitVaneAccountRelay {

@@ -390,7 +390,16 @@ impl ManagedBackend {
 
     pub fn gitvane_disconnect(&self) -> RuntimeFuture<()> {
         let service = self.gitvane_service();
-        run_on(&self.handle, async move { service?.disconnect().await })
+        let companion = self.companion.clone();
+        run_on(&self.handle, async move {
+            service?.disconnect().await?;
+            if let Some(companion) = companion
+                && let Err(error) = companion.reconnect().await
+            {
+                tracing::warn!(code = error.code(), "companion listener failed");
+            }
+            Ok(())
+        })
     }
 
     fn registry(&self) -> Result<Arc<SignInRegistry>> {

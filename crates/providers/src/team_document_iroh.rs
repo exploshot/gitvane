@@ -192,6 +192,19 @@ impl TeamDocumentEndpoint {
         self.relay.is_some()
     }
 
+    fn waits_on_dead_relay(&self, addresses: &[SocketAddr]) -> bool {
+        addresses.is_empty()
+            && self.has_relay()
+            && !self.endpoint.home_relay_status().get().iter().any(|relay| relay.is_connected())
+    }
+
+    pub fn report_relay_failure(&self, error: Error) {
+        tracing::warn!(%error, "team relay is unavailable, connecting directly");
+        if self.failures.try_send(error).is_err() {
+            tracing::warn!("team document exchange failure queue is full");
+        }
+    }
+
     fn target(&self, peer: EndpointId, addresses: &[SocketAddr]) -> EndpointAddr {
         let mut target = EndpointAddr::new(peer);
         if let Some(relay) = &self.relay {
@@ -241,6 +254,9 @@ impl TeamDocumentEndpoint {
         let Some(payload) = presence.outgoing(document)? else {
             return Ok(());
         };
+        if self.waits_on_dead_relay(addresses) {
+            return Err(transport(&endpoint.to_string(), TransportCause::Unreachable));
+        }
         let request = encode_request(document, &payload)?;
         let target = self.target(endpoint, addresses);
         let host = endpoint.to_string();
@@ -406,7 +422,7 @@ impl TeamDocumentEndpoint {
         drained
     }
 
-    pub async fn close(self) {
+    pub async fn close(&self) {
         self.endpoint.close().await;
     }
 }

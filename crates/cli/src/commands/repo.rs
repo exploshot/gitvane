@@ -1004,8 +1004,11 @@ impl SettingsKey {
                     serde_json::from_value(string()).map_err(|_| invalid())?
             }
             Self::TeamRelayUrl => {
-                settings.app.presence.relay_url =
-                    if value == SETTINGS_DEFAULT_VALUE { String::new() } else { value.to_owned() }
+                settings.app.presence.relay_url = if value == SETTINGS_DEFAULT_VALUE {
+                    String::new()
+                } else {
+                    shared_types::ascii_relay_url(value.to_owned())
+                }
             }
             Self::SigningFormat
             | Self::SigningKey

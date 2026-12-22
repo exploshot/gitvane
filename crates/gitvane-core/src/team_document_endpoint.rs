@@ -60,12 +60,19 @@ pub async fn bind_team_endpoint(
             return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
         }
     };
-    let relay = run_blocking(RELAY_CHOICE_OPERATION, move || {
+    let chosen = run_blocking(RELAY_CHOICE_OPERATION, move || {
         let settings = app_settings(&store)?;
         choose_team_relay(overridden, &settings.presence, || signed_in_relay(baked_account_url))
     })
-    .await?;
+    .await;
+    let (relay, unavailable) = match chosen {
+        Ok(relay) => (relay, None),
+        Err(error) => (None, Some(error)),
+    };
     let endpoint = TeamDocumentEndpoint::bind(key, relay.as_deref()).await?;
+    if let Some(error) = unavailable {
+        endpoint.report_relay_failure(error);
+    }
     let presence = Arc::new(PresenceHost::new(key.device_id(), trusted).with_room(room));
     Ok((endpoint, presence))
 }

@@ -575,7 +575,21 @@ pub enum PointerSharing {
 pub struct PresenceSettings {
     pub show_pointer: PointerSharing,
     pub relay: TeamRelay,
+    #[serde(deserialize_with = "deserialize_relay_url")]
     pub relay_url: String,
+}
+
+fn deserialize_relay_url<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(ascii_relay_url)
+}
+
+pub fn ascii_relay_url(raw: String) -> String {
+    match url::Url::parse(&raw) {
+        Ok(url) if !raw.is_ascii() => url.into(),
+        _ => raw,
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

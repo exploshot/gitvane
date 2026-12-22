@@ -562,3 +562,72 @@ async fn row_without_provider_updated_at_is_enqueued() {
 
     assert_eq!(queued, 1);
 }
+
+pub(super) fn watch_coordinator() -> (tempfile::TempDir, Arc<PullRequestSyncCoordinator>) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let coordinator = PullRequestSyncCoordinator::new(
+        store,
+        Arc::new(UnusedSources),
+        Arc::new(SaturatedBudget),
+        Arc::new(NoopEnforcer),
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(CONCURRENCY).expect("concurrency"),
+    );
+    (directory, coordinator)
+}
+
+#[tokio::test]
+async fn hint_refreshes_unchanged_open_reviews_only_in_its_repository_without_duplicates() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let repository = seed_repository(&store).await;
+    let other = seed_repository(&store).await;
+    let keys = [
+        key(&repository, CACHED_NUMBER),
+        key(&repository, FOLLOWING_NUMBER),
+        key(&other, CACHED_NUMBER),
+    ];
+    let coordinator = PullRequestSyncCoordinator::new(
+        store.clone(),
+        Arc::new(CompleteSources),
+        Arc::new(OpenBudget),
+        Arc::new(NoopEnforcer),
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(1).expect("concurrency"),
+    );
+    let mut events = coordinator.subscribe();
+    for key in &keys {
+        let owner =
+            if key.provider_repository_id == repository.as_str() { &repository } else { &other };
+        cache_pull_request(&store, owner, key.number).await;
+        open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), OPENED_AT)
+            .await
+            .expect("open");
+        coordinator.prioritize(key.clone(), Default::default()).expect("prioritize");
+        assert!(matches!(next_terminal(&mut events).await, SyncEvent::Synced(_)));
+    }
+    assert_eq!(
+        coordinator
+            .on_list_page(
+                repository.as_str(),
+                &[observation(CACHED_NUMBER), observation(FOLLOWING_NUMBER)]
+            )
+            .await,
+        0
+    );
+    while events.try_recv().is_ok() {}
+    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).expect("refresh"), 2);
+    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).expect("repeat"), 0);
+    let mut queued = HashSet::new();
+    while let Ok(event) = events.try_recv() {
+        if let SyncEvent::DeltaQueued(key) = event {
+            queued.insert(key);
+        }
+    }
+    assert_eq!(queued, HashSet::from([keys[0].clone(), keys[1].clone()]));
+    for key in &keys {
+        coordinator.cancel(key).expect("cancel");
+    }
+    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).expect("closed"), 0);
+}

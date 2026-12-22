@@ -17,7 +17,8 @@ use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
 };
 use workspace_runtime::gitvane_account::{
-    AccountRelay, AttemptCredential, EnrolledAttempt, GitVaneAccountService, RelayFuture,
+    AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
+    RelayFuture,
 };
 
 const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
@@ -188,6 +189,16 @@ impl AccountRelay for GitVaneAccountRelay {
         })
     }
 
+    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>> {
+        Box::pin(async move {
+            let relay = self.configured()?;
+            let credential = relay.store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
+            let limits = git_engine::network_timeouts::NetworkTimeouts::from_overrides(None, None)?;
+            let session = relay.client.watch(&credential.token, &limits).await?;
+            Ok(Box::new(WatchTransport(session)) as Box<dyn AccountWatch>)
+        })
+    }
+
     fn disconnect(&self) -> RelayFuture<'_, ()> {
         Box::pin(async move {
             let relay = self.configured()?;
@@ -205,5 +216,15 @@ impl AccountRelay for GitVaneAccountRelay {
             *relay.bound.lock().await = None;
             Ok(())
         })
+    }
+}
+
+struct WatchTransport(providers::relay_watch::RelayWatch);
+
+impl AccountWatch for WatchTransport {
+    fn next_event(
+        &mut self,
+    ) -> RelayFuture<'_, Option<shared_types::gitvane_account::RelayWatchEvent>> {
+        Box::pin(self.0.next_event())
     }
 }

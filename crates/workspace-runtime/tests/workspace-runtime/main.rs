@@ -86,6 +86,8 @@ mod flows;
 mod gitvane_account_drop_guard;
 #[path = "../gitvane_account_service.rs"]
 mod gitvane_account_service;
+#[path = "../gitvane_account_watch.rs"]
+mod gitvane_account_watch;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
 #[path = "../graph_insights_contract.rs"]

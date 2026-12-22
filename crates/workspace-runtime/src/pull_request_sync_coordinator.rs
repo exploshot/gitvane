@@ -312,6 +312,25 @@ impl PullRequestSyncCoordinator {
         Ok(())
     }
 
+    pub fn refresh_open_reviews(self: &Arc<Self>, repository: &str) -> Result<usize, Error> {
+        let mut state = self.locked()?;
+        let keys: Vec<_> = state
+            .external_watches
+            .keys()
+            .filter(|key| key.provider_repository_id == repository)
+            .cloned()
+            .collect();
+        let mut queued = 0;
+        for key in keys {
+            if !state.queued.contains(&key) {
+                queued += usize::from(self.enqueue_locked(&mut state, key));
+            }
+        }
+        drop(state);
+        self.pump()?;
+        Ok(queued)
+    }
+
     pub fn report_saas(&self, next: SaasState) -> Result<(), Error> {
         let mut state = self.locked()?;
         if std::mem::replace(&mut state.saas, next) != next {
@@ -330,17 +349,21 @@ impl PullRequestSyncCoordinator {
 
     fn enqueue(&self, key: PullRequestSnapshotKey) -> Result<bool, Error> {
         let mut state = self.locked()?;
+        Ok(self.enqueue_locked(&mut state, key))
+    }
+
+    fn enqueue_locked(&self, state: &mut CoordinatorState, key: PullRequestSnapshotKey) -> bool {
         let priority = if state.visible.as_ref() == Some(&key) {
             SyncPriority::Visible
         } else {
             SyncPriority::Background
         };
         if state.running.contains_key(&key) {
-            return Ok(false);
+            return false;
         }
         let newly_queued = state.queued.insert(key.clone());
         if !newly_queued && priority == SyncPriority::Background {
-            return Ok(false);
+            return false;
         }
         state.sequence += 1;
         let sequence = std::cmp::Reverse(state.sequence);
@@ -353,7 +376,7 @@ impl PullRequestSyncCoordinator {
         if newly_queued {
             self.emit(SyncEvent::DeltaQueued(key));
         }
-        Ok(newly_queued)
+        newly_queued
     }
 
     fn pump(self: &Arc<Self>) -> Result<(), Error> {

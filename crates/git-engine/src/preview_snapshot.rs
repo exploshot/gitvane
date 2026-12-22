@@ -26,7 +26,6 @@ const EXECUTABLE_MODE: i32 = 0o100755;
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const PRIVATE_EXECUTABLE_MODE: u32 = 0o700;
-const LFS_POINTER_PREFIX: &[u8] = b"version https://git-lfs.github.com/spec/v1\n";
 const VUE_SOURCE_EXTENSION: &str = "vue";
 
 #[must_use]
@@ -186,7 +185,7 @@ fn write_tree(
                 let blob = repository
                     .find_blob(entry.id())
                     .map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
-                if blob.content().starts_with(LFS_POINTER_PREFIX) {
+                if crate::lfs_pointer::is_lfs_pointer(blob.content()) {
                     return Err(invalid(UNSUPPORTED_CONTENT));
                 }
                 budget.files =

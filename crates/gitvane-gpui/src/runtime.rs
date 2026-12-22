@@ -137,8 +137,8 @@ use shared_types::{
     ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
     RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
     ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
-    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceReview,
+    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -4532,6 +4532,17 @@ impl RepositoryRuntime {
 
     pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
         self.read_operation(path, ReadOperation::ImageBlob { oid }, ReadResult::into_image_blob)
+    }
+
+    pub fn uasset_summary(
+        &self,
+        path: PathBuf,
+        source: shared_types::DiffBlob,
+    ) -> RuntimeFuture<UassetSummaryRead> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::UassetSummary { source }).await?.into_uasset_summary()
+        })
     }
 
     pub fn review_file_diff(

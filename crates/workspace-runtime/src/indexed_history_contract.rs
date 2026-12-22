@@ -359,6 +359,7 @@ impl ReadOperation {
             | Self::DiffStats { .. }
             | Self::DiffFile { .. }
             | Self::ImageBlob { .. }
+            | Self::UassetSummary { .. }
             | Self::ReviewFileDiff { .. }
             | Self::ReviewFiles { .. }
             | Self::DiffPath { .. }
@@ -885,6 +886,7 @@ impl ReadResult {
                 | Self::DiffStats(_)
                 | Self::DiffFile(_)
                 | Self::ImageBlob(_)
+                | Self::UassetSummary(_)
                 | Self::ReviewFileDiff(_)
                 | Self::ReviewFiles(_)
                 | Self::DiffPath(_)

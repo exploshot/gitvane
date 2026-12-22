@@ -2624,6 +2624,8 @@ const FLOW_RUN_ROW_PREFIX: &str = "flow-runs-row-";
 prefixed_id!(flow_run_filter_id, FLOW_RUN_FILTER_PREFIX, &str);
 prefixed_id!(flow_run_row_id, FLOW_RUN_ROW_PREFIX, &str);
 pub const IMAGE_SWIPE_SELECTOR: &str = "image-swipe";
+pub const UASSET_COMPARE_SELECTOR: &str = "uasset-compare";
+pub const UASSET_TABLE_SELECTOR: &str = "uasset-table";
 
 pub const MULTIPLAN_PANEL_SELECTOR: &str = "multiplan-panel";
 pub const MULTIPLAN_REPOSITORY_ACTION_ID: &str = "multiplan-repository-action";

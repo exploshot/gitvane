@@ -318,7 +318,8 @@ pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths,
     GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache,
-    diff_read, flatten, image_change_line, image_preview, is_image_path,
+    UassetPreview, UassetReady, diff_read, flatten, image_change_line, image_preview,
+    is_image_path, is_uasset_path, uasset_notice_line, uasset_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;

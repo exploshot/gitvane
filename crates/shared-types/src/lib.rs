@@ -685,7 +685,16 @@ pub enum DiffEncoding {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkingBlob {
+    pub path: String,
+    pub modified: (i64, i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiffBlob {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working: Option<WorkingBlob>,
     pub oid: Option<String>,
     pub bytes: u64,
 }
@@ -706,6 +715,36 @@ pub enum ImageBlobRead {
         size: u64,
     },
     Unavailable,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum UassetSummaryRead {
+    Ready { summary: UassetPackageSummary },
+    TooLarge { size: u64 },
+    NotAPackage,
+    UnsupportedVersion,
+    Unversioned,
+    Cooked,
+    Malformed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UassetPackageSummary {
+    pub asset_class: Option<String>,
+    pub engine_version: String,
+    pub imported_packages: Vec<String>,
+    pub thumbnail: Option<UassetThumbnail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UassetThumbnail {
+    #[serde(rename = "mimeType")]
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -106,22 +106,7 @@ impl TokenArgs {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum PullPolicyArg {
-    FastForwardOnly,
-    Merge,
-    Rebase,
-}
-
-impl From<PullPolicyArg> for PullPolicy {
-    fn from(value: PullPolicyArg) -> Self {
-        match value {
-            PullPolicyArg::FastForwardOnly => PullPolicy::FastForwardOnly,
-            PullPolicyArg::Merge => PullPolicy::Merge,
-            PullPolicyArg::Rebase => PullPolicy::Rebase,
-        }
-    }
-}
+crate::value_enum! { pub enum PullPolicyArg => PullPolicy { FastForwardOnly, Merge, Rebase, } }
 
 pub async fn fetch(
     target: &Target,

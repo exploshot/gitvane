@@ -5,7 +5,10 @@ use crate::repository_scope::{RepositoryAdmission, repository_identity_from_dire
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, TeamLogHead};
-use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, KeyVault, SignedChange, rejected};
+use team_docs::{
+    AttributedGraph, ChangeId, DeviceId, DeviceKey, KeyVault, SignedChange, TeamDocumentKind,
+    rejected,
+};
 
 pub const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
 const LOCAL_PEER: u64 = 1;
@@ -149,6 +152,9 @@ pub fn create_graph_document(
     document: &str,
 ) -> Result<ChangeSummary> {
     git_engine::validated_team_document_identifier(document)?;
+    if TeamDocumentKind::for_document(document).is_some() {
+        return Err(rejected(TeamDocumentRejection::ReservedIdentifier));
+    }
     let repository = repository_identity_from_directory(admission.common())?;
     let key = local_device_key(store, vault, repository.as_str())?;
     let change = SignedChange::sign(&key, document, None, Vec::new(), None)?;
@@ -185,8 +191,8 @@ pub fn revert_change(
     agent: Option<String>,
 ) -> Result<ChangeSummary> {
     let target = ChangeId::from_hex(change_hex)?;
-    let (mut graph, head) = load_log(store, document)?;
     let key = local_device_key(store, vault, &document_trust_scope(store, document)?)?;
+    let (mut graph, head) = load_log(store, document)?;
     let change = graph.revert(&key, agent, target)?;
     persist_change(store, &change, head)?;
     Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))

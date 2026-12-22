@@ -37,20 +37,7 @@ impl CloneProgressPublisher for LocalProgressPublisher {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum CloneDepthArg {
-    Full,
-    Shallow,
-}
-
-impl From<CloneDepthArg> for CloneDepthMode {
-    fn from(depth: CloneDepthArg) -> Self {
-        match depth {
-            CloneDepthArg::Full => Self::Full,
-            CloneDepthArg::Shallow => Self::Shallow,
-        }
-    }
-}
+crate::value_enum! { pub enum CloneDepthArg => CloneDepthMode { Full, Shallow, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum CloneCommand {

@@ -240,6 +240,8 @@ mod status_cache;
 mod stored_devices;
 #[path = "../team_document_replica_iroh.rs"]
 mod team_document_replica_iroh;
+#[path = "../team_identity.rs"]
+mod team_identity;
 #[path = "../team_thread_mirror.rs"]
 mod team_thread_mirror;
 #[path = "../transport.rs"]

@@ -18,38 +18,22 @@ const WORKTREE_START_DEFAULT: &str = "HEAD";
 const BRANCH_PATH_SEPARATOR: char = '/';
 const BRANCH_PATH_REPLACEMENT: &str = "-";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum WorktreeGroup {
-    Current,
-    Changes,
-    Clean,
-    Locked,
-    Stale,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum WorktreeGroup {
+        Current => (copy::WORKTREE_GROUP_CURRENT, element_ids::SLUG_WORKTREE_CURRENT),
+        Changes => (copy::WORKTREE_GROUP_CHANGES, element_ids::SLUG_WORKTREE_CHANGES),
+        Clean => (copy::WORKTREE_GROUP_CLEAN, element_ids::SLUG_WORKTREE_CLEAN),
+        Locked => (copy::WORKTREE_GROUP_LOCKED, element_ids::SLUG_WORKTREE_LOCKED),
+        Stale => (copy::WORKTREE_GROUP_STALE, element_ids::SLUG_WORKTREE_STALE),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 impl WorktreeGroup {
     pub const ALL: [Self; 5] =
         [Self::Current, Self::Changes, Self::Clean, Self::Locked, Self::Stale];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Current => copy::WORKTREE_GROUP_CURRENT,
-            Self::Changes => copy::WORKTREE_GROUP_CHANGES,
-            Self::Clean => copy::WORKTREE_GROUP_CLEAN,
-            Self::Locked => copy::WORKTREE_GROUP_LOCKED,
-            Self::Stale => copy::WORKTREE_GROUP_STALE,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Current => element_ids::SLUG_WORKTREE_CURRENT,
-            Self::Changes => element_ids::SLUG_WORKTREE_CHANGES,
-            Self::Clean => element_ids::SLUG_WORKTREE_CLEAN,
-            Self::Locked => element_ids::SLUG_WORKTREE_LOCKED,
-            Self::Stale => element_ids::SLUG_WORKTREE_STALE,
-        }
-    }
 
     pub fn color(self) -> u32 {
         let palette = theme::palette();

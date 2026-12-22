@@ -2,61 +2,57 @@ use gpui::{Axis, Pixels, Point};
 
 use crate::theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SplitSide {
-    Sidebar,
-    Inspector,
-    PullRequest,
-    Diff,
-    ReviewTree,
-    ReviewSide,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SplitSide {
+        Sidebar => (
+            (theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX),
+            theme::PANE_NAV_DEFAULT_PX,
+            Axis::Horizontal,
+            1.0,
+        ),
+        Inspector => (
+            (theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
+            theme::PANE_ASIDE_DEFAULT_PX,
+            Axis::Horizontal,
+            -1.0,
+        ),
+        PullRequest => (
+            (theme::PANE_DETAIL_MIN_PX, theme::PANE_DETAIL_MAX_PX),
+            theme::PANE_DETAIL_DEFAULT_PX,
+            Axis::Horizontal,
+            -1.0,
+        ),
+        Diff => (
+            (theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX),
+            theme::DIFF_DEFAULT_HEIGHT_PX,
+            Axis::Vertical,
+            -1.0,
+        ),
+        ReviewTree => (
+            (theme::REVIEW_TREE_MIN_WIDTH_PX, theme::REVIEW_TREE_MAX_WIDTH_PX),
+            theme::REVIEW_TREE_DEFAULT_WIDTH_PX,
+            Axis::Horizontal,
+            1.0,
+        ),
+        ReviewSide => (
+            (theme::REVIEW_SIDE_MIN_WIDTH_PX, theme::REVIEW_SIDE_MAX_WIDTH_PX),
+            theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,
+            Axis::Horizontal,
+            -1.0,
+        ),
+    }
+    bounds: (f32, f32) = 0;
+    default_size: f32 = 1;
+    axis: Axis = 2;
+    direction: f32 = 3;
 }
 
 impl SplitSide {
-    fn bounds(self) -> (f32, f32) {
-        match self {
-            Self::Sidebar => (theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX),
-            Self::Inspector => (theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
-            Self::PullRequest => (theme::PANE_DETAIL_MIN_PX, theme::PANE_DETAIL_MAX_PX),
-            Self::Diff => (theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX),
-            Self::ReviewTree => (theme::REVIEW_TREE_MIN_WIDTH_PX, theme::REVIEW_TREE_MAX_WIDTH_PX),
-            Self::ReviewSide => (theme::REVIEW_SIDE_MIN_WIDTH_PX, theme::REVIEW_SIDE_MAX_WIDTH_PX),
-        }
-    }
-
-    pub fn default_size(self) -> f32 {
-        match self {
-            Self::Sidebar => theme::PANE_NAV_DEFAULT_PX,
-            Self::Inspector => theme::PANE_ASIDE_DEFAULT_PX,
-            Self::PullRequest => theme::PANE_DETAIL_DEFAULT_PX,
-            Self::Diff => theme::DIFF_DEFAULT_HEIGHT_PX,
-            Self::ReviewTree => theme::REVIEW_TREE_DEFAULT_WIDTH_PX,
-            Self::ReviewSide => theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,
-        }
-    }
-
-    pub fn axis(self) -> Axis {
-        match self {
-            Self::Sidebar
-            | Self::Inspector
-            | Self::PullRequest
-            | Self::ReviewTree
-            | Self::ReviewSide => Axis::Horizontal,
-            Self::Diff => Axis::Vertical,
-        }
-    }
-
     pub fn pointer(self, position: Point<Pixels>) -> f32 {
         match self.axis() {
             Axis::Horizontal => f32::from(position.x),
             Axis::Vertical => f32::from(position.y),
-        }
-    }
-
-    fn direction(self) -> f32 {
-        match self {
-            Self::Sidebar | Self::ReviewTree => 1.0,
-            Self::Inspector | Self::PullRequest | Self::Diff | Self::ReviewSide => -1.0,
         }
     }
 }

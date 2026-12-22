@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use gitvane_core::cli_provider::LinkedAccount;
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
@@ -371,39 +371,9 @@ pub enum PrCacheCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum OutboxResolutionArg {
-    ReAnchor,
-    SendAsGeneral,
-}
+crate::value_enum! { pub enum OutboxResolutionArg => OutboxAnchorResolution { ReAnchor, SendAsGeneral, } }
 
-impl From<OutboxResolutionArg> for OutboxAnchorResolution {
-    fn from(value: OutboxResolutionArg) -> Self {
-        match value {
-            OutboxResolutionArg::ReAnchor => Self::ReAnchor,
-            OutboxResolutionArg::SendAsGeneral => Self::SendAsGeneral,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum PrStateArg {
-    Open,
-    Merged,
-    Closed,
-    Locked,
-}
-
-impl From<PrStateArg> for PrQueryState {
-    fn from(value: PrStateArg) -> Self {
-        match value {
-            PrStateArg::Open => Self::Open,
-            PrStateArg::Merged => Self::Merged,
-            PrStateArg::Closed => Self::Closed,
-            PrStateArg::Locked => Self::Locked,
-        }
-    }
-}
+crate::value_enum! { pub enum PrStateArg => PrQueryState { Open, Merged, Closed, Locked, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InboxCommand {
@@ -439,20 +409,7 @@ pub enum InboxCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum InboxBucketArg {
-    Authored,
-    ReviewRequested,
-}
-
-impl From<InboxBucketArg> for PrInboxBucket {
-    fn from(value: InboxBucketArg) -> Self {
-        match value {
-            InboxBucketArg::Authored => Self::Authored,
-            InboxBucketArg::ReviewRequested => Self::ReviewRequested,
-        }
-    }
-}
+crate::value_enum! { pub enum InboxBucketArg => PrInboxBucket { Authored, ReviewRequested, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InboxFilterCommand {
@@ -550,22 +507,7 @@ pub enum LinkCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum MergeMethodArg {
-    Merge,
-    Squash,
-    Rebase,
-}
-
-impl From<MergeMethodArg> for ProviderMergeMethod {
-    fn from(method: MergeMethodArg) -> Self {
-        match method {
-            MergeMethodArg::Merge => Self::Merge,
-            MergeMethodArg::Squash => Self::Squash,
-            MergeMethodArg::Rebase => Self::Rebase,
-        }
-    }
-}
+crate::value_enum! { pub enum MergeMethodArg => ProviderMergeMethod { Merge, Squash, Rebase, } }
 
 impl PrCommand {
     pub fn detached(&self) -> bool {

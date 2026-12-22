@@ -8,63 +8,34 @@ use crate::element_ids::{
 };
 use crate::model::repository::stash_meta;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StashCommand {
-    Apply,
-    Pop,
-    CopyPatch,
-    AskDrop,
-    ConfirmDrop,
-    CancelDrop,
-    ShowBase,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StashCommand {
+        Apply => (STASH_APPLY_ID, copy::STASH_APPLY),
+        Pop => (STASH_POP_ID, copy::STASH_POP),
+        CopyPatch => (STASH_COPY_PATCH_ID, copy::STASH_COPY_PATCH),
+        AskDrop => (STASH_ASK_DROP_ID, copy::STASH_ASK_DROP),
+        ConfirmDrop => (STASH_CONFIRM_DROP_ID, copy::STASH_CONFIRM_DROP),
+        CancelDrop => (STASH_CANCEL_DROP_ID, copy::CANCEL),
+        ShowBase => (STASH_SHOW_BASE_ID, copy::STASH_SHOW_BASE),
+    }
+    id: &'static str = 0;
+    label: &'static str = 1;
 }
 
-impl StashCommand {
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Apply => STASH_APPLY_ID,
-            Self::Pop => STASH_POP_ID,
-            Self::CopyPatch => STASH_COPY_PATCH_ID,
-            Self::AskDrop => STASH_ASK_DROP_ID,
-            Self::ConfirmDrop => STASH_CONFIRM_DROP_ID,
-            Self::CancelDrop => STASH_CANCEL_DROP_ID,
-            Self::ShowBase => STASH_SHOW_BASE_ID,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StashPart {
+        Tracked => (STASH_PART_TRACKED_ID, copy::STASH_PART_TRACKED),
+        Untracked => (STASH_PART_UNTRACKED_ID, copy::STASH_PART_UNTRACKED),
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Apply => copy::STASH_APPLY,
-            Self::Pop => copy::STASH_POP,
-            Self::CopyPatch => copy::STASH_COPY_PATCH,
-            Self::AskDrop => copy::STASH_ASK_DROP,
-            Self::ConfirmDrop => copy::STASH_CONFIRM_DROP,
-            Self::CancelDrop => copy::CANCEL,
-            Self::ShowBase => copy::STASH_SHOW_BASE,
-        }
-    }
+    id: &'static str = 0;
+    label: &'static str = 1;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum StashPart {
-    #[default]
-    Tracked,
-    Untracked,
-}
-
-impl StashPart {
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Tracked => STASH_PART_TRACKED_ID,
-            Self::Untracked => STASH_PART_UNTRACKED_ID,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Tracked => copy::STASH_PART_TRACKED,
-            Self::Untracked => copy::STASH_PART_UNTRACKED,
-        }
+impl Default for StashPart {
+    fn default() -> Self {
+        Self::Tracked
     }
 }
 

@@ -12,40 +12,29 @@ use crate::copy;
 const EMAIL_SEPARATOR: char = '@';
 const ATTACHMENT_COUNT_REASON: &str = "file count";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FeedbackField {
-    Email,
-    Summary,
-    Description,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FeedbackField {
+        Email => (copy::FEEDBACK_EMAIL, copy::FEEDBACK_EMAIL_PLACEHOLDER, FEEDBACK_MAX_EMAIL_BYTES),
+        Summary => (
+            copy::FEEDBACK_SUMMARY,
+            copy::FEEDBACK_SUMMARY_PLACEHOLDER,
+            FEEDBACK_MAX_SUMMARY_BYTES,
+        ),
+        Description => (
+            copy::FEEDBACK_DESCRIPTION,
+            copy::FEEDBACK_DESCRIPTION_PLACEHOLDER,
+            FEEDBACK_MAX_DESCRIPTION_BYTES,
+        ),
+    }
+    label: &'static str = 0;
+    placeholder: &'static str = 1;
+    limit: usize = 2;
 }
 
 impl FeedbackField {
     pub fn multiline(self) -> bool {
         self == Self::Description
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Email => copy::FEEDBACK_EMAIL,
-            Self::Summary => copy::FEEDBACK_SUMMARY,
-            Self::Description => copy::FEEDBACK_DESCRIPTION,
-        }
-    }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Email => copy::FEEDBACK_EMAIL_PLACEHOLDER,
-            Self::Summary => copy::FEEDBACK_SUMMARY_PLACEHOLDER,
-            Self::Description => copy::FEEDBACK_DESCRIPTION_PLACEHOLDER,
-        }
-    }
-
-    fn limit(self) -> usize {
-        match self {
-            Self::Email => FEEDBACK_MAX_EMAIL_BYTES,
-            Self::Summary => FEEDBACK_MAX_SUMMARY_BYTES,
-            Self::Description => FEEDBACK_MAX_DESCRIPTION_BYTES,
-        }
     }
 }
 

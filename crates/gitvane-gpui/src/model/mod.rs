@@ -1,3 +1,31 @@
+macro_rules! enum_metadata {
+    (
+        $(#[$attribute:meta])* $vis:vis enum $name:ident {
+            $($variant:ident $(($binding:ident: $field:ty))? => $values:expr),* $(,)?
+        }
+        $($method:ident: $result:ty = $index:tt;)*
+    ) => {
+        $(#[$attribute])*
+        $vis enum $name {
+            $($variant $(($field))?),*
+        }
+
+        impl $name {
+            fn metadata(self) -> ($($result,)*) {
+                match self {
+                    $(Self::$variant $(($binding))? => $values),*
+                }
+            }
+
+            $(pub fn $method(self) -> $result {
+                self.metadata().$index
+            })*
+        }
+    };
+}
+
+pub(crate) use enum_metadata;
+
 mod account_form;
 pub mod account_watch;
 mod agent_channels;

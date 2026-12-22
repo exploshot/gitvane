@@ -283,13 +283,22 @@ impl PrDensity {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum PullRequestStateFilter {
-    #[default]
-    Open,
-    Closed,
-    Merged,
-    All,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum PullRequestStateFilter {
+        Open => (copy::REPO_PR_STATE_OPEN, Some(PrQueryState::Open)),
+        Closed => (copy::REPO_PR_STATE_CLOSED, Some(PrQueryState::Closed)),
+        Merged => (copy::REPO_PR_STATE_MERGED, Some(PrQueryState::Merged)),
+        All => (copy::REPO_PR_STATE_ALL, None),
+    }
+    label: &'static str = 0;
+    query_state: Option<PrQueryState> = 1;
+}
+
+impl Default for PullRequestStateFilter {
+    fn default() -> Self {
+        Self::Open
+    }
 }
 
 pub const STATE_FILTER_COUNT: usize = 4;
@@ -305,28 +314,10 @@ impl PullRequestStateFilter {
         [Self::Open, Self::Closed, Self::Merged, Self::All];
     pub const PROVIDER_STATES: [Self; 3] = [Self::Open, Self::Closed, Self::Merged];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Open => copy::REPO_PR_STATE_OPEN,
-            Self::Closed => copy::REPO_PR_STATE_CLOSED,
-            Self::Merged => copy::REPO_PR_STATE_MERGED,
-            Self::All => copy::REPO_PR_STATE_ALL,
-        }
-    }
-
     pub fn empty_detail(self) -> String {
         match self {
             Self::All => copy::REPO_PR_EMPTY_ALL.to_owned(),
             _ => copy::repo_pr_empty(self.label()),
-        }
-    }
-
-    pub fn query_state(self) -> Option<PrQueryState> {
-        match self {
-            Self::Open => Some(PrQueryState::Open),
-            Self::Closed => Some(PrQueryState::Closed),
-            Self::Merged => Some(PrQueryState::Merged),
-            Self::All => None,
         }
     }
 }

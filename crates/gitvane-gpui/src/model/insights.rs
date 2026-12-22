@@ -43,13 +43,17 @@ const LARGEST_EXPANDED_LIMIT: usize = usize::MAX;
 const THOUSANDS_GROUP: usize = 3;
 const THOUSANDS_SEPARATOR: char = ',';
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InsightsPreset {
-    Week,
-    Month,
-    Quarter,
-    Year,
-    All,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum InsightsPreset {
+        Week => (copy::INSIGHTS_RANGE_7, PRESET_WEEK_DAYS),
+        Month => (copy::INSIGHTS_RANGE_30, PRESET_MONTH_DAYS),
+        Quarter => (copy::INSIGHTS_RANGE_90, PRESET_QUARTER_DAYS),
+        Year => (copy::INSIGHTS_RANGE_YEAR, PRESET_YEAR_DAYS),
+        All => (copy::INSIGHTS_RANGE_ALL, MAX_RANGE_DAYS),
+    }
+    label: &'static str = 0;
+    days: i64 = 1;
 }
 
 impl InsightsPreset {
@@ -59,26 +63,6 @@ impl InsightsPreset {
         match self {
             Self::All => INSIGHTS_PRESET_ALL_SLUG.to_owned(),
             _ => self.days().to_string(),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Week => copy::INSIGHTS_RANGE_7,
-            Self::Month => copy::INSIGHTS_RANGE_30,
-            Self::Quarter => copy::INSIGHTS_RANGE_90,
-            Self::Year => copy::INSIGHTS_RANGE_YEAR,
-            Self::All => copy::INSIGHTS_RANGE_ALL,
-        }
-    }
-
-    pub fn days(self) -> i64 {
-        match self {
-            Self::Week => PRESET_WEEK_DAYS,
-            Self::Month => PRESET_MONTH_DAYS,
-            Self::Quarter => PRESET_QUARTER_DAYS,
-            Self::Year => PRESET_YEAR_DAYS,
-            Self::All => MAX_RANGE_DAYS,
         }
     }
 

@@ -183,22 +183,7 @@ pub enum RepoCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum RecentProfileArg {
-    Release,
-    Development,
-    E2e,
-}
-
-impl From<RecentProfileArg> for RecentRepositoryProfile {
-    fn from(profile: RecentProfileArg) -> Self {
-        match profile {
-            RecentProfileArg::Release => Self::Release,
-            RecentProfileArg::Development => Self::Development,
-            RecentProfileArg::E2e => Self::E2e,
-        }
-    }
-}
+crate::value_enum! { pub enum RecentProfileArg => RecentRepositoryProfile { Release, Development, E2e, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RecentCommand {

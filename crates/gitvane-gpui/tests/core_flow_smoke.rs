@@ -17,6 +17,7 @@ use gitvane_gpui::element_ids::{
     pull_request_row_selector, review_fixed_row_id, shortcut_row_selector,
 };
 use gitvane_gpui::managed::ManagedBackend;
+use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     LocalPullRequestForm, OfflineMarks, PrDensity, PullRequestCardState, PullRequestFilter,
     RepositoryPullRequestsBody, RepositoryPullRequestsModel,
@@ -26,7 +27,7 @@ use gitvane_gpui::organisms::{
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::{
-    OpenShortcuts, Platform, ShortcutRegistry, capture_component_bindings,
+    OPEN_SHORTCUTS_ID, OpenShortcuts, Platform, ShortcutRegistry, capture_component_bindings,
 };
 use gitvane_gpui::views::AppShell;
 use gpui::{
@@ -159,9 +160,35 @@ fn assert_text_field_bindings_survive(
         );
     window.update(|_, cx| capture_component_bindings(cx));
     assert!(input_backspace_is_bound(window));
+    let settings =
+        workspace_runtime::operational_settings::update_app_settings(&store, |settings| {
+            settings.keyboard.bindings.insert(OPEN_SHORTCUTS_ID.to_owned(), "Mod+KeyR".to_owned());
+            Ok(())
+        })
+        .expect("saved keyboard binding");
+    let expected = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard)
+        .expect("registry")
+        .chord_label(OPEN_SHORTCUTS_ID);
+    let chord = |window: &mut VisualTestContext| {
+        window.update(|_, cx| cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID))
+    };
+    assert_ne!(chord(window), expected);
+    let errors = |window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            messages
+                .read(cx)
+                .entries()
+                .iter()
+                .filter(|entry| entry.severity == MessageSeverity::Error)
+                .map(|entry| (entry.summary.clone(), entry.detail.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = errors(window);
     trigger(&shell, window, &store);
     support::redraw(window);
-    assert!(window.update(|_, cx| messages.read(cx).entries().is_empty()));
+    assert_eq!(errors(window), before);
+    assert_eq!(chord(window), expected);
     assert!(input_backspace_is_bound(window));
 }
 

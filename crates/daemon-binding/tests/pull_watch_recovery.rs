@@ -49,7 +49,7 @@ fn advance_remote(remote: &Repository, content: &str) -> Result<Oid, Box<dyn std
 }
 
 struct Fixture {
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     remote: Repository,
     consumer_path: PathBuf,
 }
@@ -63,7 +63,7 @@ impl Fixture {
         remote.set_head("refs/heads/main")?;
         let consumer_path = root.path().join("consumer");
         Repository::clone(bare_path.to_str().ok_or("non-utf8 path")?, &consumer_path)?;
-        Ok(Self { _root: root, remote, consumer_path })
+        Ok(Self { root, remote, consumer_path })
     }
 
     fn add_linked_worktree(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -84,7 +84,10 @@ impl Fixture {
     }
 }
 
-fn build_binding(target_root: &Path) -> Result<DaemonReadBinding, Box<dyn std::error::Error>> {
+fn build_binding(
+    target_root: &Path,
+    data_dir: &Path,
+) -> Result<DaemonReadBinding, Box<dyn std::error::Error>> {
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(
         repository_identity_from_directory(target_root)?,
@@ -97,7 +100,7 @@ fn build_binding(target_root: &Path) -> Result<DaemonReadBinding, Box<dyn std::e
         scheduler,
         ReadServices::default(),
         Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock))?),
-        std::env::temp_dir(),
+        data_dir.to_path_buf(),
         vec![(ProtocolText::try_from("Fixture".to_owned())?, Arc::new(scope.admit(target_root)?))],
     )?;
     Ok(binding.with_transport_credentials(Arc::new(HostSshAgent::disabled())))
@@ -215,7 +218,8 @@ async fn exercise_pull_watch_recovery(
     let initial_target_head =
         Repository::open(target_root)?.head()?.target().ok_or("missing target head")?;
 
-    let binding = build_binding(target_root)?;
+    let binding =
+        build_binding(target_root, registered_root.parent().ok_or("missing fixture root")?)?;
     let (mut client, serving, binding_handle) = connect(binding, secret).await?;
     let grants = &client.repository_grants().repositories;
     assert_eq!(grants.len(), 1);
@@ -327,7 +331,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     let head =
         Repository::open(&fixture.consumer_path)?.head()?.target().ok_or("missing fixture head")?;
     let head_text = head.to_string();
-    let binding = build_binding(&fixture.consumer_path)?;
+    let binding = build_binding(&fixture.consumer_path, fixture.root.path())?;
     let (mut client, serving, binding_handle) = connect(binding, 33).await?;
     let grants = &client.repository_grants().repositories;
     assert_eq!(grants.len(), 1);

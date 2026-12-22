@@ -150,8 +150,8 @@ fn invoke(binary: &Path, arguments: &[&str], frame: &[u8]) -> Output {
 
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use providers_remote::{
-    AuthSecret, DaemonDeploymentConsent, RemoteClient, SshDaemonLauncher, SshLauncherConfig,
-    TransportLimits, verify_daemon_artifact_bundle,
+    AuthSecret, RemoteClient, SshDaemonLauncher, SshLauncherConfig, TransportLimits,
+    verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::{DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES};

@@ -157,7 +157,7 @@ async fn browser_socket_is_private_bounded_validated_and_removed() {
     use gitvane_core::model_providers::LoginBrowserHandoff;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     use tokio::io::AsyncWriteExt;
-    let profile = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("profile");
+    let profile = tempfile::tempdir().expect("profile");
     for (url, accepted) in [
         ("https://chatgpt.com/auth/login".to_owned(), true),
         ("https://evil.example/auth/login?secret=fixture".to_owned(), false),

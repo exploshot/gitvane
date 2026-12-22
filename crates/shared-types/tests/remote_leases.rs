@@ -67,9 +67,8 @@ fn handshake()
 #[test]
 fn previous_protocol_version_is_rejected_at_handshake() {
     use shared_types::remote_codec::*;
-    const PREVIOUS_VERSION: u16 = 57;
+    const PREVIOUS_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
     let (mut hello, mut welcome) = handshake();
-    assert_eq!(REMOTE_PROTOCOL_VERSION, PREVIOUS_VERSION + 1);
     hello.protocol_version = PREVIOUS_VERSION;
     assert!(decode_hello(&serde_json::to_vec(&hello).unwrap()).is_err());
     assert!(encode_hello(&hello).is_err());

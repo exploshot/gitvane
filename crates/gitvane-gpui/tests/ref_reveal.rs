@@ -387,13 +387,32 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
     let first_reveal_job = mounted.started_jobs();
-    click_support::click(mounted.cx, ref_row_selector(&id));
+    for selector in [ref_row_selector(&id), commit_row_selector(&local)] {
+        let position = support::bounds(mounted.cx, selector).expect("clicked row").center();
+        let press = gpui::MouseDownEvent {
+            position,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        };
+        let release = gpui::MouseUpEvent {
+            position,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+        };
+        for event in [gpui::PlatformInput::MouseDown(press), gpui::PlatformInput::MouseUp(release)]
+        {
+            mounted.cx.update(|window, cx| window.dispatch_event(event, cx));
+        }
+    }
     assert!(
         mounted.started_jobs() > first_reveal_job,
         "the ref click started no reveal\n{}",
         mounted.diagnostic()
     );
-    click_support::click(mounted.cx, commit_row_selector(&local));
+    assert_eq!(mounted.selected(), Some(local.clone()));
     mounted.wait_until(
         |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
         "the slow reveal never finished",

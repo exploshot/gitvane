@@ -19,7 +19,7 @@ impl Fixture {
 
     fn with_attributes(path: &str, base_attributes: bool, target_attributes: bool) -> Self {
         test_support::isolate_ambient_git_config();
-        let directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
         let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
         let mut builder = repository.treebuilder(None).unwrap();
@@ -191,10 +191,9 @@ fn checkout_branch_changes_lfs_pointer_and_submodule_commit() {
     fs::write(child_path.join("keep"), b"submodule data\n").unwrap();
     fixture.checkout().unwrap();
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"target\n");
-    assert_eq!(
-        fixture.repository.index().unwrap().get_path(Path::new("child"), 0).unwrap().id,
-        second
-    );
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    assert_eq!(index.get_path(Path::new("child"), 0).unwrap().id, second);
     assert_eq!(child.head().unwrap().target(), Some(first));
     assert_eq!(fs::read(child_path.join("keep")).unwrap(), b"submodule data\n");
 }
@@ -239,10 +238,7 @@ fn filtered_checkout_refuses_staged_changes_without_overwriting_them() {
     entry.id = staged;
     index.add(&entry).unwrap();
     index.write().unwrap();
-    assert!(matches!(
-        fixture.checkout(),
-        Err(shared_errors::Error::Git { operation: "checkout_refused", .. })
-    ));
+    assert!(matches!(fixture.checkout(), Err(shared_errors::Error::CheckoutFilterFailed { .. })));
     index.read(true).unwrap();
     assert_eq!(index.get_path(Path::new("file.txt"), 0).unwrap().id, staged);
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
@@ -409,6 +405,12 @@ while True:
     checkout_commit(fixture.path(), &base.to_string(), GitEnvironmentPolicy::ScrubInherited)
         .unwrap();
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"BASE\n");
+    fs::write(fixture.directory.path().join("file.txt"), b"EDIT\n").unwrap();
+    assert!(matches!(
+        fixture.checkout(),
+        Err(shared_errors::Error::Git { operation: "checkout_refused", .. })
+    ));
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"EDIT\n");
 }
 
 #[test]
@@ -458,7 +460,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
         super::stack_restack::apply_moves_every_linear_ref_and_refreshes_a_clean_checkout();
         return;
     }
-    let directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let directory = tempfile::tempdir().unwrap();
     let global = directory.path().join(".gitconfig");
     fs::write(&global, "[filter \"lfs\"]\n smudge = git-lfs smudge -- %f\n process = git-lfs filter-process\n clean = git-lfs clean -- %f\n required = true\n").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())

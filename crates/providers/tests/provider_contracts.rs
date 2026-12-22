@@ -1297,7 +1297,7 @@ async fn gitlab_fork_review_refuses_a_merge_request_head_that_moved() {
             vec![gitlab_renamed_inline_note()],
         )
         .await;
-    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    assert!(matches!(refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
     transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
     assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
@@ -1324,7 +1324,7 @@ async fn gitlab_failed_stage_deletes_its_created_draft_through_a_204_response() 
             vec![gitlab_renamed_inline_note()],
         )
         .await;
-    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    assert!(matches!(refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
     transport.assert_exhausted(5);
     let requests = transport.requests.lock().unwrap();
     let deletions: Vec<&Request> =
@@ -1356,7 +1356,7 @@ async fn failed_review_cleanup_ignores_a_second_clients_pending_note() {
             vec![gitlab_renamed_inline_note()],
         )
         .await;
-    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    assert!(matches!(refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
     transport.assert_exhausted(5);
     let requests = transport.requests.lock().unwrap();
     assert!(!requests.is_empty());

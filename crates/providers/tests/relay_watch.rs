@@ -297,11 +297,11 @@ async fn upgrade_error(status: &str, body: &str, chunked: bool) -> Error {
 async fn upgrade_error_body_is_bounded_even_without_content_length() {
     for chunked in [false, true] {
         assert_failure(
-            upgrade_error("401 Unauthorized", &"x".repeat(MAX_ERROR_BODY_BYTES + 1), chunked).await,
+            upgrade_error("403 Forbidden", &"x".repeat(MAX_ERROR_BODY_BYTES + 1), chunked).await,
             RelayWatchError::MessageTooLarge,
         );
         assert_failure(
-            upgrade_error("401 Unauthorized", &"x".repeat(MAX_ERROR_BODY_BYTES), chunked).await,
+            upgrade_error("403 Forbidden", &"x".repeat(MAX_ERROR_BODY_BYTES), chunked).await,
             RelayWatchError::Rejected,
         );
     }

@@ -13,6 +13,7 @@ use shared_types::{
 const FEATURE_BRANCH: &str = "feature";
 const UPSTREAM_BRANCH: &str = "integrated";
 const REMOTE_BRANCH_REF: &str = "refs/remotes/origin/integration";
+const RELEASE_TAG: &str = "v1.0.0-beta.1";
 const HEAD_CHECKED_REF: &str = "HEAD";
 const LAGGING_BRANCH: &str = "lagging";
 const LAGGING_WORKTREE_NAME: &str = "lagging-worktree";
@@ -935,6 +936,65 @@ fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_o
         if detail.contains("nested repository")));
     assert!(module.join(README_FILE).is_file());
     assert!(fixture.repo.find_worktree(SECOND_WORKTREE).is_ok());
+}
+
+#[test]
+fn remove_worktree_allows_submodule_with_release_tags_outside_every_branch() {
+    let (fixture, origin) = fixture_with_submodule("release-tag-submodule-removal");
+    git(&origin.path, &["checkout", "-b", "release"]);
+    git(&origin.path, &["commit", "--allow-empty", "-m", "release only"]);
+    git(&origin.path, &["tag", RELEASE_TAG]);
+    git(&origin.path, &["checkout", "main"]);
+    git(&origin.path, &["branch", "-D", "release"]);
+    let module = fixture.path.join(SUBMODULE_PATH);
+    git(&module, &["fetch", "--tags"]);
+
+    let first =
+        add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let tags = Repository::open(Path::new(&first).join(SUBMODULE_PATH))
+        .expect("submodule must open")
+        .tag_names(None)
+        .expect("tags must list")
+        .len();
+    assert_eq!(tags, 1, "the clone must carry the release tag");
+    git_engine::remove_worktree(repo_path(&fixture), &first, 0)
+        .expect("a fetched release tag the main module also holds must not block removal");
+    assert!(!Path::new(&first).exists());
+
+    let second = add_worktree_with_absorbed_submodule(&fixture, SECOND_WORKTREE, SECOND_BRANCH);
+    let module = Path::new(&second).join(SUBMODULE_PATH);
+    git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
+    git(&module, &["tag", "local-work"]);
+    git(&module, &["checkout", "--detach", "HEAD~1"]);
+    let error = git_engine::remove_worktree(repo_path(&fixture), &second, 0)
+        .expect_err("a local tag holding unpushed work must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("unpushed commits")));
+    assert!(module.join(README_FILE).is_file());
+}
+
+#[test]
+fn remove_worktree_refuses_commits_held_only_by_unproven_remote_tracking_refs() {
+    let mut refused = 0;
+    for (name, tracking) in [
+        ("unconfigured-remote-submodule", "refs/remotes/handmade/work"),
+        ("forged-tracking-submodule", "refs/remotes/origin/work"),
+    ] {
+        let (fixture, _origin) = fixture_with_submodule(name);
+        let path =
+            add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+        let module = Path::new(&path).join(SUBMODULE_PATH);
+        git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
+        git(&module, &["update-ref", tracking, "HEAD"]);
+        git(&module, &["checkout", "--detach", "HEAD~1"]);
+        let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+            .expect_err("a tracking ref the remote does not back is no proof");
+        assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+            if detail.contains("unpushed commits")));
+        assert!(module.join(README_FILE).is_file());
+        refused += 1;
+    }
+    assert_eq!(refused, 2);
 }
 
 #[test]

@@ -36,6 +36,7 @@ const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after 
 const SUBMODULE_BRANCH: &str = "submodule-topic";
 const UNPUSHED_BRANCH: &str = "unpushed-work";
 const SUBMODULE_PATH: &str = "vendor-sub";
+const UNCOMMITTED_REFUSAL: &str = "contains modified or untracked files";
 const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 const ALLOW_FILE_PROTOCOL: [&str; 2] = ["-c", "protocol.file.allow=always"];
 const EXCLUDE_FILE: &str = "info/exclude";
@@ -749,6 +750,7 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
         &fixture.path,
         &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s", "--json"],
     );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     let refused: Vec<_> = reply["result"]["skipped"]
         .as_array()
@@ -758,6 +760,7 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
         .collect();
     assert_eq!(refused.len(), 1, "{reply}");
     assert_eq!(refused[0]["code"], "refused", "{reply}");
+    assert!(refused[0]["reason"].as_str().unwrap().contains(UNCOMMITTED_REFUSAL), "{reply}");
     assert!(worktree.exists());
     assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population);

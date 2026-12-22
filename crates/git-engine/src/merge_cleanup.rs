@@ -2848,15 +2848,7 @@ fn replay_merge_cleanup_pointer(
 
 #[cfg(unix)]
 fn checkout_registered(repo: &Repository, checkout: &std::path::Path) -> std::io::Result<bool> {
-    let names = repo.worktrees().map_err(std::io::Error::other)?;
-    for name in names.iter() {
-        let name = name.map_err(std::io::Error::other)?;
-        let registration = repo.find_worktree(name).map_err(std::io::Error::other)?;
-        if registration.path() == checkout {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(find_registration(repo, checkout).map_err(std::io::Error::other)?.is_some())
 }
 
 #[cfg(unix)]
@@ -3451,19 +3443,54 @@ struct PruneRecovery {
 }
 
 fn registered_worktree(repo: &Repository, path: &str) -> Result<git2::Worktree, Error> {
+    find_registration(repo, std::path::Path::new(path))?.ok_or_else(|| {
+        Error::MergeCleanupValidation {
+            path: std::path::PathBuf::from(path),
+            check: REGISTRATION_MISSING,
+        }
+    })
+}
+
+fn find_registration(
+    repo: &Repository,
+    checkout: &std::path::Path,
+) -> Result<Option<git2::Worktree>, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
         let registration = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
-        if registration.path().to_str() != Some(path) {
-            continue;
+        if names_same_checkout(registration.path(), checkout)? {
+            return Ok(Some(registration));
         }
-        return Ok(registration);
     }
-    Err(Error::MergeCleanupValidation {
-        path: std::path::PathBuf::from(path),
-        check: REGISTRATION_MISSING,
+    Ok(None)
+}
+
+fn names_same_checkout(
+    registered: &std::path::Path,
+    checkout: &std::path::Path,
+) -> Result<bool, Error> {
+    if registered == checkout {
+        return Ok(true);
+    }
+    if registered.file_name() != checkout.file_name() {
+        return Ok(false);
+    }
+    let (Some(registered), Some(checkout)) = (registered.parent(), checkout.parent()) else {
+        return Ok(false);
+    };
+    Ok(match (resolved_directory(registered)?, resolved_directory(checkout)?) {
+        (Some(registered), Some(checkout)) => registered == checkout,
+        _ => false,
     })
+}
+
+fn resolved_directory(path: &std::path::Path) -> Result<Option<std::path::PathBuf>, Error> {
+    match path.canonicalize() {
+        Ok(resolved) => Ok(Some(resolved)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    }
 }
 
 fn preflight_admin_directory(admin: &std::path::Path, branch_name: &str) -> Result<(), Error> {

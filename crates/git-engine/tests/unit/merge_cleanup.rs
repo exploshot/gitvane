@@ -4039,3 +4039,112 @@ fn merge_cleanup_refuses_parent_traversal_in_journal_without_removing_paths() {
     assert!(fixture.staging.is_dir());
     assert!(!fixture.checkout.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_keeps_copies_when_registration_reaches_the_checkout_through_a_symlink() {
+    const IDENTITY_CHECK: &str = "checkout device and inode match the record";
+    let fixture = linked_replay_fixture();
+    assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
+    let parent = fixture.checkout.parent().expect("checkout parent");
+    let links = tempfile::tempdir().expect("link root");
+    let alias = links.path().join("alias");
+    std::os::unix::fs::symlink(parent, &alias).expect("parent alias");
+    let aliased = alias.join(fixture.checkout.file_name().expect("checkout name"));
+    let gitdir = fixture.repo.path().join("worktrees/feature/gitdir");
+    std::fs::write(&gitdir, format!("{}\n", aliased.join(".git").display())).expect("alias gitdir");
+    assert_ne!(
+        fixture.repo.find_worktree("feature").expect("registration").path(),
+        fixture.checkout.as_path()
+    );
+    std::fs::remove_dir_all(fixture.backup_staging.join("recovery")).expect("lost backup");
+    fixture
+        .repo
+        .find_reference("refs/heads/feature")
+        .expect("branch")
+        .delete()
+        .expect("delete branch");
+
+    let result = git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+    )
+    .expect("independent recovery outcomes");
+
+    assert_recovery_requires_attention(&result);
+    let outcome = &result.cleanup_recovery[0];
+    assert!(outcome.detail.as_deref().expect("cause").contains(IDENTITY_CHECK));
+    assert!(fixture.record.is_file());
+    assert!(fixture.pointer.is_file());
+    assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_offers_abandonment_when_only_ownership_discovery_requires_it() {
+    const QUARANTINE_CHECK: &str = "quarantine staged identity matches the checkout";
+    const IDENTITY_CHECK: &str = "checkout device and inode match the record";
+    let fixture = linked_replay_fixture();
+    assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
+    std::fs::remove_dir_all(fixture.backup_staging.join("recovery")).expect("lost backup");
+    let mut journal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+            .expect("valid journal JSON");
+    journal["quarantine"] = serde_json::json!({
+        "path": fixture.staging.join(TEST_PENDING_QUARANTINE_NAME),
+        "staged": [0, 0],
+        "quarantine": [0, 0],
+    });
+    std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("journal JSON"))
+        .expect("foreign quarantine identity");
+
+    let result = git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+    )
+    .expect("independent recovery outcomes");
+
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_recovery_requires_attention(&result);
+    let outcome = &result.cleanup_recovery[0];
+    let detail = outcome.detail.as_deref().expect("replay and discovery causes");
+    assert!(detail.contains(QUARANTINE_CHECK));
+    assert!(detail.contains(IDENTITY_CHECK));
+    assert_eq!(outcome.recovery_command.len(), 7);
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_of_a_registered_staged_checkout_with_a_recovery_copy_is_bounded() {
+    const REPLAY_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+    let fixture = detached_replay_fixture();
+    git2::Repository::open(&fixture.staged)
+        .expect("staged repository")
+        .set_head("refs/heads/feature")
+        .expect("registered branch");
+    assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
+    let root = fixture.staging.parent().expect("staging root").to_path_buf();
+    let recovery_copies = |root: &std::path::Path| {
+        std::fs::read_dir(root)
+            .expect("staging root entries")
+            .filter(|entry| entry.as_ref().expect("entry").path().join("recovery").is_dir())
+            .count()
+    };
+    git_engine::recovery_checkout_with(&fixture.staged, |_| Ok(())).expect("recovery copy");
+    assert_eq!(recovery_copies(&root), 1);
+    git_engine::recovery_checkout_with(&fixture.staged, |_| Ok(()))
+        .expect_err("a second recovery copy is refused");
+    assert_eq!(recovery_copies(&root), 1);
+
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path").to_owned();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(git_engine::prune_worktrees(&repo_path)));
+    let result = receiver
+        .recv_timeout(REPLAY_BOUND)
+        .expect("replay must finish within its bound")
+        .expect("replay");
+
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(!root.exists());
+}

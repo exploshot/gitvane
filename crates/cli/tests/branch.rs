@@ -374,6 +374,40 @@ fn branch_merged_reports_ancestry_and_exit_status() {
 }
 
 #[test]
+fn branch_delete_on_remote_refuses_an_unmerged_branch_and_reports_each_ref() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, "landed");
+    common::commit_on(&fixture.repo, "refs/heads/ahead", &[fixture.head], "ahead");
+    let bare_path = fixture.temp.path().join("delete-remote.git");
+    let bare = git2::Repository::init_bare(&bare_path).unwrap();
+    let mut remote = fixture.repo.remote("origin", bare_path.to_str().unwrap()).unwrap();
+    remote
+        .push(&["refs/heads/landed:refs/heads/landed", "refs/heads/ahead:refs/heads/ahead"], None)
+        .unwrap();
+    assert!(bare.find_reference("refs/heads/landed").is_ok());
+    assert!(bare.find_reference("refs/heads/ahead").is_ok());
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "delete", "--on-remote", "origin", "landed", "ahead"]);
+
+    assert_ne!(exit, 0, "{reply}");
+    let rows = reply["result"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["branchName"], "landed");
+    assert!(rows[0]["error"].is_null(), "{reply}");
+    assert_eq!(rows[1]["branchName"], "ahead");
+    assert!(rows[1]["error"]["message"].as_str().unwrap().contains("not merged"), "{reply}");
+    assert!(bare.find_reference("refs/heads/landed").is_err());
+    assert!(bare.find_reference("refs/heads/ahead").is_ok());
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "delete", "--on-remote", "origin", "--force", "ahead"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert!(bare.find_reference("refs/heads/ahead").is_err());
+}
+
+#[test]
 fn branch_delete_removes_a_merged_non_current_branch() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();

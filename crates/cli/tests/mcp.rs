@@ -1029,6 +1029,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.model.replace-key",
         "account.model.test",
         "account.model.automatic",
+        "account.model.limit",
         "account.model.login",
         "account.model.sign-out",
         "account.model.download-antigravity",

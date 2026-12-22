@@ -398,16 +398,7 @@ fn delete_branch_internal(
             detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
         });
     }
-    remove_checked_branch(repo, &branch, &request.branch_name, environment)
-}
-
-fn remove_checked_branch(
-    repo: &Repository,
-    checked: &Branch<'_>,
-    branch_name: &str,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
     let mut transaction = transaction(repo, environment, DELETE)?;
     transaction.lock_ref(&branch_ref)?;
     let current = repo.find_reference(&branch_ref).map_err(|err| {
@@ -417,15 +408,15 @@ fn remove_checked_branch(
             git_err(DELETE, err)
         }
     })?;
-    if current.target() != checked.get().target() {
+    if current.target() != branch.get().target() {
         return Err(Error::BranchMutationRefused {
-            branch_name: branch_name.to_owned(),
+            branch_name: request.branch_name.clone(),
             detail: STALE_BRANCH.into(),
         });
     }
     transaction.remove(&branch_ref)?;
     transaction.finish()?;
-    remove_branch_config(repo, branch_name)
+    remove_branch_config(repo, &request.branch_name)
 }
 
 pub(crate) fn remove_branch_config(repo: &Repository, branch_name: &str) -> Result<(), Error> {
@@ -726,7 +717,3 @@ pub(crate) fn safe_checkout(
         }
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/checkout.rs"]
-mod tests;

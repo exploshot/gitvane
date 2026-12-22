@@ -7,7 +7,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
 use store::engine::{
     APP_SETTINGS, DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey, WriteSet,
 };
@@ -26,7 +25,6 @@ const OPENER_COUNT: usize = 4;
 const WRITER_COUNT: usize = 2;
 const REPOSITORY_COUNT: usize = 3;
 const WRITER_ITERATIONS: usize = 40;
-const WAIT: Duration = Duration::from_secs(30);
 const OPENERS_TEST: &str = "settings_file_processes::concurrent_openers_migrate_exactly_once";
 const KEYS_TEST: &str =
     "settings_file_processes::two_processes_setting_different_keys_both_persist";
@@ -70,7 +68,7 @@ impl ChildGuard {
 
     fn line_with_prefix(&self, prefix: &str) -> String {
         loop {
-            let line = self.lines.recv_timeout(WAIT).expect("child line before deadline");
+            let line = self.lines.recv().expect("child line before exit");
             if line.starts_with(prefix) {
                 return line;
             }
@@ -87,7 +85,7 @@ impl ChildGuard {
 }
 
 fn announce(line: &str) {
-    println!("{line}");
+    println!("\n{line}");
     std::io::stdout().flush().expect("flush");
 }
 

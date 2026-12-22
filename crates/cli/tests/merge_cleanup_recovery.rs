@@ -353,12 +353,26 @@ fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() 
 
 #[test]
 fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_branch() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        git_in(submodule, &["switch", "-c", UNPUSHED_BRANCH]);
+        git_in(submodule, &["commit", "--allow-empty", "-m", "unpushed"]);
+        git_in(submodule, &["switch", "--detach", "HEAD~1"]);
+    });
+}
+
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_a_stash() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        std::fs::write(submodule.join(IGNORED_FILE), IGNORED_BYTES).unwrap();
+        git_in(submodule, &["stash", "push", "--include-untracked"]);
+        assert!(!submodule.join(IGNORED_FILE).exists());
+    });
+}
+
+fn assert_cleanup_keeps_submodule_work(leave_work: fn(&Path)) {
     let fixture = common::repository();
     let worktree = submodule_worktree(&fixture);
-    let submodule = worktree.join(SUBMODULE_PATH);
-    git_in(&submodule, &["switch", "-c", UNPUSHED_BRANCH]);
-    git_in(&submodule, &["commit", "--allow-empty", "-m", "unpushed"]);
-    git_in(&submodule, &["switch", "--detach", "HEAD~1"]);
+    leave_work(&worktree.join(SUBMODULE_PATH));
     let population = fixture.repo.worktrees().unwrap().len();
     let reply = hygiene_cleanup(&fixture);
     let refused: Vec<_> = reply["result"]["skipped"]

@@ -1089,6 +1089,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "device.trust",
         "device.untrust",
         "team-document.create",
+        "team-document.rebind",
         "team-document.sync",
         "team-document.sync-peer",
         "team-document.serve",

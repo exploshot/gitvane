@@ -1,10 +1,13 @@
 use std::cell::Cell;
 use std::future::Future;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity, KeyBinding, Window, actions};
 use shared_errors::{Error, Result};
+use store::{CacheInstance, StoreHandle, settle_cache_store};
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
@@ -72,23 +75,51 @@ impl QuitGate {
     }
 }
 
+#[derive(Clone)]
+pub struct CacheSettler {
+    data_dir: PathBuf,
+    cache: Arc<StoreHandle>,
+}
+
+impl CacheSettler {
+    pub fn new(data_dir: PathBuf, cache: Arc<StoreHandle>) -> Self {
+        Self { data_dir, cache }
+    }
+
+    pub async fn settle(self) {
+        let settled = bounded(QUIT_DRAIN_BUDGET, async move {
+            tokio::task::spawn_blocking(move || {
+                settle_cache_store(&self.data_dir, &CacheInstance::gui(), &self.cache)
+            })
+            .await
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?
+        });
+        if let Err(error) = settled.await {
+            tracing::warn!(%error, "the cache was not settled; the next start repairs it");
+        }
+    }
+}
+
 pub fn drain(
     remote: &RemoteRuntime,
     runtime: &DashboardRuntime,
+    cache: CacheSettler,
     budget: Duration,
 ) -> RuntimeFuture<()> {
     let shutdown = remote.shutdown();
     let deactivated = runtime.deactivate();
-    run_on(
-        runtime.handle(),
-        bounded(budget, async move {
+    run_on(runtime.handle(), async move {
+        let drained = bounded(budget, async move {
             let remote = shutdown.await;
             let dashboard = deactivated.await.map_err(|error| Error::Ipc {
                 detail: format!("{}: {error}", copy::QUIT_DEACTIVATE_FAILED),
             });
             remote.and(dashboard)
-        }),
-    )
+        })
+        .await;
+        cache.settle().await;
+        drained
+    })
 }
 
 pub fn quit_keystroke() -> &'static str {

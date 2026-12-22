@@ -11,7 +11,7 @@ use crate::git_environment::{
     GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
 };
 use crate::merge::command;
-use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_REFS_GLOB};
 #[cfg(unix)]
 use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
@@ -84,9 +84,6 @@ const GITDIR_FILE_PREFIX: &str = "gitdir: ";
 const GITDIR_FILE_INVALID: &str = "initialized submodule has an unreadable gitdir file";
 const CHECKOUT_REQUIRED: &str = "linked worktree has no checkout directory";
 const SUBMODULE_GIT_ENTRY: &str = ".git";
-const REV_PARSE_HEAD: [&str; 2] = ["rev-parse", "HEAD"];
-const UNPUSHED_WORK: [&str; 6] =
-    ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
 const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
 const SUBMODULE_STATUS_IGNORING_CTIME: [&str; 6] =
     [CONFIG, IGNORE_CTIME, "status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
@@ -128,7 +125,6 @@ const CHECKOUT_GITLINK: &str = ".git";
 const GITLINK_PREFIX: &str = "gitdir: ";
 #[cfg(unix)]
 const MAX_GITLINK_BYTES: u64 = 64 * 1024;
-#[cfg(unix)]
 const HEAD_REFERENCE: &str = "HEAD";
 #[cfg(unix)]
 const HEAD_DETACH_REFLOG_PREFIX: &str = "checkout: moving from ";
@@ -949,17 +945,17 @@ fn submodule_git_dir(
 
 fn submodule_output(
     git_dir: &Path,
-    work_tree: Option<&Path>,
+    work_tree: &Path,
     environment: GitEnvironmentPolicy,
     arguments: &[&str],
 ) -> Result<Vec<u8>, Error> {
     let mut command = std::process::Command::new(GIT_PROGRAM);
     select_repository_location_without_selection(&mut command, environment);
-    command.arg(GIT_DIR_FLAG).arg(git_dir);
-    if let Some(work_tree) = work_tree {
-        command.arg(WORK_TREE_FLAG).arg(work_tree);
-    }
     let output = command
+        .arg(GIT_DIR_FLAG)
+        .arg(git_dir)
+        .arg(WORK_TREE_FLAG)
+        .arg(work_tree)
         .args(crate::status::FSMONITOR_DISABLED_ARGS)
         .args(arguments)
         .stdin(std::process::Stdio::null())
@@ -972,6 +968,38 @@ fn submodule_output(
         });
     }
     Ok(output.stdout)
+}
+
+struct SubmoduleHistory {
+    head: Option<Oid>,
+    unpushed: bool,
+}
+
+fn submodule_history(git_dir: &Path) -> Result<SubmoduleHistory, Error> {
+    let history_error = |error| git_err(OPERATION, error);
+    let target = |repository: &Repository, name: &str| match repository.refname_to_id(name) {
+        Ok(oid) => Ok(Some(oid)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(history_error(error)),
+    };
+    let repository = Repository::open_bare(git_dir).map_err(history_error)?;
+    let head = target(&repository, HEAD_REFERENCE)?;
+    let mut walk = repository.revwalk().map_err(history_error)?;
+    if let Some(head) = head {
+        walk.push(head).map_err(history_error)?;
+    }
+    for reference in repository.references().map_err(history_error)? {
+        let reference = reference.map_err(history_error)?;
+        if reference.is_tag() || reference.is_remote() {
+            continue;
+        }
+        if let Some(tip) = target(&repository, reference.name().map_err(history_error)?)? {
+            walk.push(tip).map_err(history_error)?;
+        }
+    }
+    walk.hide_glob(REMOTE_REFS_GLOB).map_err(history_error)?;
+    let unpushed = walk.next().transpose().map_err(history_error)?.is_some();
+    Ok(SubmoduleHistory { head, unpushed })
 }
 
 fn check_submodule_work(
@@ -991,19 +1019,14 @@ fn check_submodule_work(
         let Some(git_dir) = submodule_git_dir(&work_tree, &original)? else {
             let admin = linked.path().join(MODULES_DIRECTORY).join(relative);
             let present = std::fs::exists(&admin).map_err(cleanup_git_error)?;
-            if present && !submodule_output(&admin, None, environment, &UNPUSHED_WORK)?.is_empty() {
+            if present && submodule_history(&admin)?.unpushed {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
             }
             continue;
         };
-        let work = Some(work_tree.as_path());
-        let status = submodule_output(&git_dir, work, environment, status_arguments)?;
-        let head = submodule_output(&git_dir, work, environment, &REV_PARSE_HEAD)?;
-        let unpushed = submodule_output(&git_dir, work, environment, &UNPUSHED_WORK)?;
-        if !status.is_empty()
-            || head.trim_ascii() != entry.id.to_string().as_bytes()
-            || !unpushed.is_empty()
-        {
+        let status = submodule_output(&git_dir, &work_tree, environment, status_arguments)?;
+        let history = submodule_history(&git_dir)?;
+        if !status.is_empty() || history.head != Some(entry.id) || history.unpushed {
             return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
         }
     }

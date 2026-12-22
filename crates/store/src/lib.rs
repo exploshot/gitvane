@@ -216,8 +216,8 @@ pub use sql::team_docs::{
     DocumentHolding, ForeignOwner, TeamLogHead, TeamLogRead, append_team_change_after,
     claim_team_document, create_team_document, list_all_trusted_devices, list_team_changes,
     list_trusted_devices, merge_team_snapshot, migrate_team_document, read_team_log,
-    remember_team_peer_address, team_document_holding, team_document_repository,
-    team_peer_addresses, trust_device, untrust_device,
+    rebind_team_documents, remember_team_peer_address, team_document_holding,
+    team_document_repository, team_peer_addresses, trust_device, untrust_device,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
@@ -258,7 +258,7 @@ pub use cache_engine::{
 };
 pub use cache_roles::{
     CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, open_cache_store,
-    open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
+    open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report, settle_cache_store,
 };
 pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
 pub use commit_graph::{

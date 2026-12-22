@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use crate::repository_scope::{RepositoryAdmission, repository_identity_from_directory};
 
 use serde::Serialize;
-use shared_errors::{Error, Result, TeamDocumentRejection};
-use store::{SqlStore, TeamLogHead};
+use shared_errors::{Error, Result, TeamDocumentRejection, is_repository_unavailable_code};
+use store::{DurableGrantee, SqlStore, TeamLogHead};
 use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, KeyVault, SignedChange, rejected};
 
 pub const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
@@ -162,6 +162,41 @@ pub fn create_graph_document(
         &encode_change(&change)?,
     )?;
     Ok(ChangeSummary::of(&change, false))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReboundDocuments {
+    pub documents: Vec<String>,
+}
+
+pub fn rebind_documents(
+    store: &SqlStore,
+    admission: &RepositoryAdmission,
+    document: &str,
+) -> Result<ReboundDocuments> {
+    let holder = document_trust_scope(store, document)?;
+    let repository = trust_scope(admission)?;
+    if holder == repository {
+        return Ok(ReboundDocuments { documents: Vec::new() });
+    }
+    if granted_repository_is_present(store, &holder)? {
+        return Err(rejected(TeamDocumentRejection::OwnedElsewhere));
+    }
+    Ok(ReboundDocuments { documents: store::rebind_team_documents(store, &holder, &repository)? })
+}
+
+fn granted_repository_is_present(store: &SqlStore, holder: &str) -> Result<bool> {
+    for grantee in [DurableGrantee::Gui, DurableGrantee::Cli] {
+        for grant in store::load_authorized_repositories(store, grantee)?.grants {
+            match trust_scope_at(&grant.canonical_path) {
+                Ok(scope) if scope == holder => return Ok(true),
+                Ok(_) => {}
+                Err(error) if is_repository_unavailable_code(error.code()) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn persist_change(store: &SqlStore, change: &SignedChange, head: TeamLogHead) -> Result<()> {

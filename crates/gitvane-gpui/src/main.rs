@@ -17,7 +17,7 @@ use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use gitvane_gpui::molecules::requested_decorations;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
-use gitvane_gpui::quit::{self, QuitGate};
+use gitvane_gpui::quit::{self, CacheSettler, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
@@ -155,6 +155,7 @@ fn main() {
             sweep_report(&error);
         }
     });
+    let settler = CacheSettler::new(data_dir.clone(), Arc::clone(&cache));
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
         .with_bus(bus)
@@ -197,18 +198,24 @@ fn main() {
         // see NGG-2056
         let fallback_remote = Arc::clone(&remote);
         let fallback_gate = Rc::clone(&gate);
+        let fallback_settler = settler.clone();
         let account_watch = managed_backend.clone();
         cx.on_app_quit(move |_| {
             let stop_watch = account_watch.gitvane_stop_watch();
-            let shutdown = (!fallback_gate.drained()).then(|| fallback_remote.shutdown());
+            let shutdown = (!fallback_gate.drained()).then(|| {
+                (fallback_remote.shutdown(), tokio::spawn(fallback_settler.clone().settle()))
+            });
             async move {
                 if let Err(error) = stop_watch.await {
                     tracing::warn!(%error);
                 }
-                if let Some(shutdown) = shutdown
-                    && let Err(error) = shutdown.await
-                {
-                    tracing::warn!(%error, "remote session shutdown did not complete");
+                if let Some((shutdown, settled)) = shutdown {
+                    if let Err(error) = shutdown.await {
+                        tracing::warn!(%error, "remote session shutdown did not complete");
+                    }
+                    if let Err(error) = settled.await {
+                        tracing::warn!(%error);
+                    }
                 }
             }
         })
@@ -324,7 +331,9 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
-            let drain = move || quit::drain(&quit_remote, &quit_runtime, quit::QUIT_DRAIN_BUDGET);
+            let drain = move || {
+                quit::drain(&quit_remote, &quit_runtime, settler.clone(), quit::QUIT_DRAIN_BUDGET)
+            };
             let installed = quit::install(
                 quit::quit_keystroke(),
                 drain,

@@ -1137,6 +1137,10 @@ impl ProviderReviewModel {
         self.rebuild_rows()
     }
 
+    pub fn head_oid(&self) -> Option<&str> {
+        self.request.as_ref().map(|request| request.head_oid.as_str())
+    }
+
     pub fn pending_files_cursor(&self) -> Option<String> {
         self.files_cursor.clone()
     }

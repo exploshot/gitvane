@@ -97,6 +97,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "device.trust",
     "device.untrust",
     "team-document.create",
+    "team-document.rebind",
     "team-document.sync",
     "team-document.sync-peer",
     "team-document.serve",

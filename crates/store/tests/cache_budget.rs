@@ -197,7 +197,7 @@ fn reopening_a_drained_cache_compacts_the_file() {
     let root = tempfile::tempdir().expect("directory");
     let instance = store::CacheInstance::daemon().expect("instance");
     let (database, first) = store::open_cache_store(root.path(), &instance).expect("open");
-    assert_eq!(first.compaction, store::CacheCompaction::NotAttempted);
+    assert_eq!(first.compaction, store::CacheCompaction::NotDue);
 
     begin_commit_index(&database, BULK_REPOSITORY, SNAPSHOT).expect("begin bulk");
     let mut indexed = 0_u64;
@@ -223,6 +223,7 @@ fn reopening_a_drained_cache_compacts_the_file() {
         drained_batches += 1;
     }
     assert!(drained_batches > 0, "the fixture must have left stale rows to reclaim");
+    store::settle_cache_store(root.path(), &instance, &database).expect("settle");
     drop(database);
 
     let path = cache_file_path(root.path());
@@ -233,10 +234,10 @@ fn reopening_a_drained_cache_compacts_the_file() {
     );
 
     let (database, second) = store::open_cache_store(root.path(), &instance).expect("reopen");
-    assert!(
-        matches!(second.compaction, store::CacheCompaction::Reclaimed { .. }),
-        "a drained cache must be compacted on open, saw {:?}",
-        second.compaction
+    assert_eq!(
+        second.compaction,
+        store::CacheCompaction::Reclaimed,
+        "a drained cache must be compacted on open"
     );
     let read = database.begin_read().expect("read");
     assert_eq!(

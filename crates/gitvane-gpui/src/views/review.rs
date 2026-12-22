@@ -1100,7 +1100,11 @@ impl ReviewView {
         job: Option<u64>,
         cx: &mut AsyncApp,
     ) -> shared_errors::Result<bool> {
-        let files = runtime.review_snapshot_files(key.clone()).await?;
+        let head = this.upgrade().and_then(|view| {
+            view.read_with(cx, |view, _| view.model.head_oid().map(str::to_owned))
+        });
+        let Some(head) = head else { return Ok(false) };
+        let files = runtime.review_snapshot_files(key.clone(), head).await?;
         let Some(view) = this.upgrade() else { return Ok(false) };
         let known: HashSet<String> =
             view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());

@@ -3,8 +3,10 @@ use redb::{Database, ReadTransaction, ReadableTable, ReadableTableMetadata};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
+use std::ops::RangeInclusive;
 
 use crate::schema::{
     COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_LAYOUT as LAYOUT, COMMIT_INDEX_META as META,
@@ -1092,6 +1094,22 @@ pub fn get_commit_index_status(
         .transpose()
 }
 
+fn stored_rows(
+    table: &redb::ReadOnlyTable<(&'static [u8], u64), &'static [u8]>,
+    repository_key: &[u8],
+    physical: RangeInclusive<u64>,
+) -> Result<u64, Error> {
+    let mut stored = 0;
+    for record in table
+        .range((repository_key, *physical.start())..=(repository_key, *physical.end()))
+        .map_err(failure)?
+    {
+        record.map_err(failure)?;
+        stored += 1;
+    }
+    Ok(stored)
+}
+
 pub fn commit_index_layout_is_complete(
     db: &Database,
     repo_id: &str,
@@ -1115,24 +1133,27 @@ pub fn commit_index_layout_is_complete(
     }
     let rows = read.open_table(ROWS).map_err(failure)?;
     let layouts = read.open_table(LAYOUT).map_err(failure)?;
-    for span in &mapping.spans {
-        for offset in 0..span.len {
-            let physical = physical_row(span.first, offset)?;
-            if rows.get((repository_key.as_slice(), physical)).map_err(failure)?.is_none() {
-                return Ok(false);
-            }
-            if layouts.get((repository_key.as_slice(), physical)).map_err(failure)?.is_none() {
-                return Ok(false);
-            }
+    for span in mapping.spans.iter().filter(|span| span.len > 0) {
+        let physical = span.first..=physical_row(span.first, span.len - 1)?;
+        if stored_rows(&rows, &repository_key, physical.clone())? != span.len
+            || stored_rows(&layouts, &repository_key, physical)? != span.len
+        {
+            return Ok(false);
         }
     }
-    for record in rows
-        .range((repository_key.as_slice(), 0)..=(repository_key.as_slice(), u64::MAX))
-        .map_err(failure)?
-    {
-        let (row_key, _) = record.map_err(failure)?;
-        if layouts.get(row_key.value()).map_err(failure)?.is_none() {
-            return Ok(false);
+    let every_row = (repository_key.as_slice(), 0)..=(repository_key.as_slice(), u64::MAX);
+    let mut laid_out = layouts.range(every_row.clone()).map_err(failure)?;
+    for record in rows.range(every_row).map_err(failure)? {
+        let row = record.map_err(failure)?.0.value().1;
+        loop {
+            let Some(layout) = laid_out.next().transpose().map_err(failure)? else {
+                return Ok(false);
+            };
+            match layout.0.value().1.cmp(&row) {
+                Ordering::Less => {}
+                Ordering::Equal => break,
+                Ordering::Greater => return Ok(false),
+            }
         }
     }
     let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;

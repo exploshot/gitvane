@@ -185,7 +185,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
-use workspace_runtime::pull_request_snapshot::SnapshotPriority;
+use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -1802,10 +1802,11 @@ impl RepositoryRuntime {
     pub fn review_snapshot_files(
         &self,
         key: PullRequestSnapshotKey,
+        head_oid: String,
     ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            providers?.environment.store().read_pull_request_snapshot_bodies(key).await
+            stored_files_at_head(providers?.environment.store(), key, head_oid).await
         })
     }
 

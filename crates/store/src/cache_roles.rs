@@ -12,7 +12,7 @@ use shared_errors::Result;
 
 use crate::StoreHandle;
 use crate::cache_compaction::{
-    CacheCompaction, compact_if_fragmented, report as report_compaction,
+    CacheCompaction, compact_if_due, mark_if_fragmented, report as report_compaction, seal,
 };
 use crate::db::CacheFileStatus;
 use crate::error::{store_err, store_failure};
@@ -156,27 +156,22 @@ fn open_cache_database(
 ) -> Result<(StoreHandle, CacheCompaction)> {
     let name = instance.file_name();
     if let Some(file) = try_create_cache_file(directory, &name)? {
-        return Ok((initialize_new_cache(file, instance)?, CacheCompaction::NotAttempted));
+        return Ok((initialize_new_cache(file, instance)?, CacheCompaction::NotDue));
     }
     let file = open_existing_cache_file(directory, &name)?;
     let identity = file_identity_from_file(&file)?;
-    let measured = duplicate_for_measurement(&file)?;
     let mut database = match crate::db::try_open_file(file)? {
         CacheFileStatus::Open(database) => database,
         CacheFileStatus::Active => {
             return Err(store_failure("open_cache", CACHE_OPERATION, "cache is open elsewhere"));
         }
         CacheFileStatus::Invalid | CacheFileStatus::Outdated => {
-            return Ok((
-                rebuild_cache(directory, instance, identity)?,
-                CacheCompaction::NotAttempted,
-            ));
+            return Ok((rebuild_cache(directory, instance, identity)?, CacheCompaction::NotDue));
         }
     };
     validate_identity(&database, instance)?;
     crate::db::ensure_cache_schema(&database)?;
-    let file_bytes = file_length(&measured)?;
-    let compaction = compact_if_fragmented(&mut database, file_bytes)?;
+    let compaction = compact_if_due(&mut database)?;
     Ok((database, compaction))
 }
 
@@ -227,10 +222,6 @@ fn remove_retired_state_file(_directory: &File) -> Result<()> {
     Err(store_failure("remove_retired_state", CACHE_OPERATION, "cache ownership requires unix"))
 }
 
-fn duplicate_for_measurement(file: &File) -> Result<File> {
-    file.try_clone().map_err(store_err("measure_cache", CACHE_PATH_SUBJECT))
-}
-
 fn file_length(file: &File) -> Result<u64> {
     let metadata = file.metadata().map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
     if !metadata.is_file() {
@@ -243,6 +234,18 @@ pub fn open_gui_cache_store(app_data_dir: &Path) -> Result<StoreHandle> {
     let (database, compaction) = open_gui_cache_store_report(app_data_dir)?;
     report_compaction(&compaction)?;
     Ok(database)
+}
+
+pub fn settle_cache_store(
+    app_data_dir: &Path,
+    instance: &CacheInstance,
+    database: &StoreHandle,
+) -> Result<()> {
+    seal(database)?;
+    let file_bytes = std::fs::metadata(app_data_dir.join(instance.file_name()))
+        .map_err(store_err("measure_cache", CACHE_PATH_SUBJECT))?
+        .len();
+    mark_if_fragmented(database, file_bytes)
 }
 
 pub fn open_gui_cache_store_report(app_data_dir: &Path) -> Result<(StoreHandle, CacheCompaction)> {
@@ -357,7 +360,7 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
         retained_active,
         retained_invalid,
         residues,
-        compaction: CacheCompaction::NotAttempted,
+        compaction: CacheCompaction::NotDue,
     })
 }
 

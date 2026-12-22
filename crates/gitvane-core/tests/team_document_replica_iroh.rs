@@ -30,6 +30,9 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::team_document_sync::document_repository;
+use workspace_runtime::team_identity::{
+    create_graph_document, list_changes, rebind_documents, trust_scope,
+};
 
 const DOCUMENT: &str = "multiplan-replica-e2e";
 const THREAD_DOCUMENT: &str = "pr-threads-replica-e2e";
@@ -520,6 +523,44 @@ fn a_programme_document_syncs_only_from_the_repository_that_holds_it() {
         Err(Error::TeamDocumentRef { reason: TeamDocumentRejection::OwnedElsewhere, .. })
     ));
     assert_eq!(store::team_document_repository(&store, DOCUMENT).unwrap(), Some(owner));
+}
+
+#[test]
+fn documents_follow_a_repository_that_was_cloned_again_but_not_one_that_still_exists() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let store = store::open_peer_sql_store(&base.join("data")).unwrap();
+    let vault = MemoryVault::default();
+    let scope = RepositoryScope::default();
+    let [first, second] = ["first", "second"].map(|name| {
+        let path = base.join(name);
+        git2::Repository::init(&path).unwrap();
+        let identity = repository_identity_from_directory(&path).unwrap();
+        store::record_authorized_repository(
+            &store,
+            store::DurableGrantee::Gui,
+            identity.as_str(),
+            path.to_str().unwrap(),
+        )
+        .unwrap();
+        scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+        (scope.admit(&path).unwrap(), path)
+    });
+    create_graph_document(&store, &vault, &first.0, DOCUMENT).unwrap();
+
+    assert!(matches!(
+        rebind_documents(&store, &second.0, DOCUMENT),
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere })
+    ));
+    std::fs::remove_dir_all(&first.1).unwrap();
+    let rebound = rebind_documents(&store, &second.0, DOCUMENT).unwrap();
+
+    assert_eq!(rebound.documents, [DOCUMENT]);
+    assert_eq!(
+        store::team_document_repository(&store, DOCUMENT).unwrap(),
+        Some(trust_scope(&second.0).unwrap())
+    );
+    assert_eq!(list_changes(&store, DOCUMENT).unwrap().len(), 1);
 }
 
 struct StoredReview {

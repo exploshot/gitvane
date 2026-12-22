@@ -16,9 +16,15 @@ use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_na
 
 const CREATE_ABOUT: &str = "Create a signed team document bound to this repository";
 const SYNC_ABOUT: &str = "Publish, push, fetch and merge a team document";
+const REBIND_ABOUT: &str = "Move every team document of the repository that held this one here, with \
+     its trusted devices, after that repository was cloned again or moved";
 const DOCUMENT_HELP: &str = "Document identifier";
 const CREATE_COMMAND: &str = "team-document.create";
 const CREATE_COMPLETE: &str = "Created team document";
+const REBIND_COMMAND: &str = "team-document.rebind";
+const REBIND_COMPLETE: &str = "Moved to this repository: ";
+const REBIND_UNCHANGED: &str = "This repository already holds ";
+const REBIND_SEPARATOR: &str = ", ";
 const SYNC_COMMAND: &str = "team-document.sync";
 const SYNC_COMPLETE: &str = "Synced team document";
 const SKIPPED_PREFIX: &str = "skipped team document refs: ";
@@ -40,6 +46,11 @@ const DEFAULT_REMOTE: &str = "origin";
 pub enum TeamDocumentCommand {
     #[command(about = CREATE_ABOUT)]
     Create {
+        #[arg(help = DOCUMENT_HELP, value_parser = crate::parse_text)]
+        document: String,
+    },
+    #[command(about = REBIND_ABOUT)]
+    Rebind {
         #[arg(help = DOCUMENT_HELP, value_parser = crate::parse_text)]
         document: String,
     },
@@ -87,6 +98,18 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             )?;
             let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);
             Ok(Output::new(CREATE_COMMAND, &created, text)?)
+        }
+        TeamDocumentCommand::Rebind { document } => {
+            let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+            let admission = target.local()?.admission()?;
+            let rebound =
+                workspace_runtime::team_identity::rebind_documents(&store, &admission, &document)?;
+            let text = if rebound.documents.is_empty() {
+                format!("{REBIND_UNCHANGED}{document}")
+            } else {
+                format!("{REBIND_COMPLETE}{}", rebound.documents.join(REBIND_SEPARATOR))
+            };
+            Ok(Output::new(REBIND_COMMAND, &rebound, text)?)
         }
         TeamDocumentCommand::Sync { document, on_remote, take_ownership } => {
             let request =

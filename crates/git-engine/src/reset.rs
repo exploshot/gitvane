@@ -13,7 +13,7 @@ use crate::{
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
     git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_REFS_GLOB},
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
@@ -33,7 +33,6 @@ const RESET_REFLOG: &str = "reset: moving to expected tip";
 const STALE_TIP: &str = "branch tip is no longer the expected commit";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
-const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 const GIT_PROGRAM: &str = "git";
 const GIT_RESET: &str = "reset";
 const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";

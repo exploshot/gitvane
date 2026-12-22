@@ -20,6 +20,7 @@ mod pull_request_snapshot_body_bytes_migration;
 mod pull_request_snapshot_manifest_migration;
 mod registry;
 mod repository_settings_migration;
+mod resilient;
 mod retention;
 mod snapshot;
 mod table;
@@ -34,11 +35,12 @@ use std::{
     time::Instant,
 };
 
-use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
+use redb::{ConcurrencyMode, Database, ReadableTableMetadata, StorageError, TransactionError};
 use shared_errors::Error;
 use tokio::sync::watch;
 
 pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
+pub(crate) use self::resilient::ResilientEngine;
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
@@ -161,6 +163,13 @@ impl Engine {
             .create_with_backend(backend)
             .map_err(store_err("open", ENGINE_SUBJECT))?;
         Self::start(database, limits, ENGINE_FORMAT, None)
+    }
+
+    pub(crate) fn is_damaged(&self) -> bool {
+        matches!(
+            self.database.try_begin_write(),
+            Err(TransactionError::Storage(StorageError::PreviousIo | StorageError::Corrupted(_)))
+        )
     }
 
     fn open_with(

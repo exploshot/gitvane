@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use redb::backends::InMemoryBackend;
 use serde::{Deserialize, Serialize};
@@ -6,13 +10,14 @@ use shared_errors::Error;
 
 use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, Keyspace, LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER,
-    LEDGER_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
+    LEDGER_MARKS, RecordKey, RecordVersion, ResilientEngine, Snapshot, WriteSet,
 };
 use crate::secure_fs::create_private_directory;
 
 const DATABASE_FILE: &str = "sequences.redb";
 const LEDGER_DIRECTORY: &str = "job-sequences";
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+
 pub const MAX_ADMITTED_QUERY_KEYS: i64 = 1_024;
 const MAX_ARCHIVED_QUERY_KEYS: usize = MAX_ADMITTED_QUERY_KEYS as usize;
 const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
@@ -28,7 +33,8 @@ pub struct LedgerHighWater {
 }
 
 pub struct JobSequenceLedger {
-    engine: Engine,
+    engine: ResilientEngine,
+    path: Option<PathBuf>,
     issued_only: bool,
 }
 
@@ -64,10 +70,8 @@ fn sequence_for_key(snapshot: &Snapshot, query_key: &str) -> Result<Option<u32>,
 
 impl JobSequenceLedger {
     pub fn new() -> Result<Self, Error> {
-        Ok(Self {
-            engine: Engine::open_on_backend(InMemoryBackend::new(), DEFAULT_COMMIT_LIMITS)?,
-            issued_only: false,
-        })
+        let engine = Engine::open_on_backend(InMemoryBackend::new(), DEFAULT_COMMIT_LIMITS)?;
+        Ok(Self { engine: ResilientEngine::new(Arc::new(engine)), path: None, issued_only: false })
     }
 
     pub fn open(app_data_dir: &Path) -> Result<Self, Error> {
@@ -76,14 +80,27 @@ impl JobSequenceLedger {
 
     fn open_in(directory: &Path) -> Result<Self, Error> {
         create_private_directory(directory)?;
+        let path = directory.join(DATABASE_FILE);
+        let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS)?;
         Ok(Self {
-            engine: Engine::open(&directory.join(DATABASE_FILE), DEFAULT_COMMIT_LIMITS)?,
+            engine: ResilientEngine::new(Arc::new(engine)),
+            path: Some(path),
             issued_only: true,
         })
     }
 
+    fn with_engine<T>(&self, work: impl FnOnce(&Engine) -> Result<T, Error>) -> Result<T, Error> {
+        self.engine.run(
+            || match &self.path {
+                Some(path) => Ok(Arc::new(Engine::open(path, DEFAULT_COMMIT_LIMITS)?)),
+                None => Err(Error::StoreClosed),
+            },
+            work,
+        )
+    }
+
     pub fn max_sequence(&self) -> Result<u32, Error> {
-        Ok(high_water(&self.engine.snapshot()?)?.1.sequence)
+        Ok(high_water(&self.with_engine(Engine::snapshot)?)?.1.sequence)
     }
 
     pub fn validate_issued(&self, sequence: u32) -> Result<(), Error> {
@@ -96,7 +113,7 @@ impl JobSequenceLedger {
     }
 
     pub fn last_sequence(&self, query_key: &str) -> Result<Option<u32>, Error> {
-        sequence_for_key(&self.engine.snapshot()?, query_key)
+        sequence_for_key(&self.with_engine(Engine::snapshot)?, query_key)
     }
 
     pub fn accept(&mut self, query_key: &str, sequence: u32) -> Result<bool, Error> {
@@ -106,57 +123,61 @@ impl JobSequenceLedger {
             });
         }
         let issued_only = self.issued_only;
-        self.engine.commit_optimistic(|snapshot| {
-            let (version, mut water) = high_water(snapshot)?;
-            if issued_only && (sequence == 0 || sequence > water.sequence) {
-                return Err(Error::Validation {
-                    reason: "job sequence was not issued by this ledger".to_owned(),
-                });
-            }
-            if sequence <= water.rejection_floor
-                || sequence_for_key(snapshot, query_key)?.is_some_and(|current| current >= sequence)
-            {
-                return Ok((WriteSet::new(), false));
-            }
-            let key = mark_key(query_key);
-            let mut set = WriteSet::new();
-            set.put(&LEDGER_MARKS, &key, &sequence)?;
-            set.delete(&LEDGER_ARCHIVED_MARKS, &key)?;
-            let mut active = ordered_marks(snapshot, &LEDGER_MARKS)?;
-            active.retain(|(_, existing)| existing != key.as_bytes());
-            active.insert((sequence, key.as_bytes().to_vec()));
-            if active.len() > MAX_ADMITTED_QUERY_KEYS as usize
-                && let Some(evicted) = active.pop_first()
-            {
-                let evicted_key = RecordKey::from_encoded(&evicted.1);
-                set.delete(&LEDGER_MARKS, &evicted_key)?;
-                set.put(&LEDGER_ARCHIVED_MARKS, &evicted_key, &evicted.0)?;
-                let mut archived = ordered_marks(snapshot, &LEDGER_ARCHIVED_MARKS)?;
-                archived.retain(|(_, existing)| existing != key.as_bytes());
-                archived.insert(evicted);
-                if archived.len() > MAX_ARCHIVED_QUERY_KEYS
-                    && let Some(expired) = archived.pop_first()
-                {
-                    set.delete(&LEDGER_ARCHIVED_MARKS, &RecordKey::from_encoded(&expired.1))?;
-                    water.rejection_floor = water.rejection_floor.max(expired.0);
+        self.with_engine(move |engine| {
+            engine.commit_optimistic(|snapshot| {
+                let (version, mut water) = high_water(snapshot)?;
+                if issued_only && (sequence == 0 || sequence > water.sequence) {
+                    return Err(Error::Validation {
+                        reason: "job sequence was not issued by this ledger".to_owned(),
+                    });
                 }
-            }
-            set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
-            Ok((set, true))
+                if sequence <= water.rejection_floor
+                    || sequence_for_key(snapshot, query_key)?
+                        .is_some_and(|current| current >= sequence)
+                {
+                    return Ok((WriteSet::new(), false));
+                }
+                let key = mark_key(query_key);
+                let mut set = WriteSet::new();
+                set.put(&LEDGER_MARKS, &key, &sequence)?;
+                set.delete(&LEDGER_ARCHIVED_MARKS, &key)?;
+                let mut active = ordered_marks(snapshot, &LEDGER_MARKS)?;
+                active.retain(|(_, existing)| existing != key.as_bytes());
+                active.insert((sequence, key.as_bytes().to_vec()));
+                if active.len() > MAX_ADMITTED_QUERY_KEYS as usize
+                    && let Some(evicted) = active.pop_first()
+                {
+                    let evicted_key = RecordKey::from_encoded(&evicted.1);
+                    set.delete(&LEDGER_MARKS, &evicted_key)?;
+                    set.put(&LEDGER_ARCHIVED_MARKS, &evicted_key, &evicted.0)?;
+                    let mut archived = ordered_marks(snapshot, &LEDGER_ARCHIVED_MARKS)?;
+                    archived.retain(|(_, existing)| existing != key.as_bytes());
+                    archived.insert(evicted);
+                    if archived.len() > MAX_ARCHIVED_QUERY_KEYS
+                        && let Some(expired) = archived.pop_first()
+                    {
+                        set.delete(&LEDGER_ARCHIVED_MARKS, &RecordKey::from_encoded(&expired.1))?;
+                        water.rejection_floor = water.rejection_floor.max(expired.0);
+                    }
+                }
+                set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
+                Ok((set, true))
+            })
         })
     }
 
     pub fn reserve_next(&mut self, floor: u32) -> Result<u32, Error> {
-        self.engine.commit_optimistic(|snapshot| {
-            let (version, mut water) = high_water(snapshot)?;
-            let issued =
-                water.sequence.max(floor).checked_add(1).ok_or_else(|| Error::Validation {
-                    reason: JOB_SEQUENCE_EXHAUSTED.to_owned(),
+        self.with_engine(|engine| {
+            engine.commit_optimistic(|snapshot| {
+                let (version, mut water) = high_water(snapshot)?;
+                let issued = water.sequence.max(floor).checked_add(1).ok_or_else(|| {
+                    Error::Validation { reason: JOB_SEQUENCE_EXHAUSTED.to_owned() }
                 })?;
-            water.sequence = issued;
-            let mut set = WriteSet::new();
-            set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
-            Ok((set, issued))
+                water.sequence = issued;
+                let mut set = WriteSet::new();
+                set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
+                Ok((set, issued))
+            })
         })
     }
 }

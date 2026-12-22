@@ -1444,7 +1444,7 @@ dependencies = [
  "companion-client",
  "shared-errors",
  "shared-types",
- "thiserror",
+ "thiserror 1.0.69",
  "tokio",
  "uniffi",
  "zeroize",

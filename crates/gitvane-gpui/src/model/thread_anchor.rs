@@ -104,11 +104,6 @@ pub fn draft_lines(start: i32, end: i32) -> Result<(u32, u32)> {
     Ok((from.min(to), from.max(to)))
 }
 
-pub fn draft_anchor(path: &str, side: DiffSide, start: i32, end: i32) -> Result<ThreadAnchor> {
-    let (first, line) = draft_lines(start, end)?;
-    Ok(ThreadAnchor { path: path.to_owned(), slot: ThreadSlot::Line { side, first, line } })
-}
-
 fn range_start(range: &str) -> Result<Option<u32>> {
     let Some(start) = range
         .split(HUNK_RANGE_SEPARATOR)

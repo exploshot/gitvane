@@ -100,11 +100,11 @@ fn registry_assumed(row: &DependencyInsight) -> bool {
     row.unsupported_reason == Some(DependencyUnsupportedReason::RegistryNotDeclared)
 }
 
-fn names_public_package(row: &DependencyInsight) -> bool {
+pub(crate) fn names_public_package(row: &DependencyInsight) -> bool {
     row.identity.source == PackageSource::Registry || registry_assumed(row)
 }
 
-fn version_known(row: &DependencyInsight) -> bool {
+pub(crate) fn version_known(row: &DependencyInsight) -> bool {
     row.resolution_state == ResolutionState::Resolved
         || registry_assumed(row) && row.resolved.is_some()
 }

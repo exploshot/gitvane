@@ -87,7 +87,7 @@ use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
-use providers::advisory::FirstRequestAnnouncer;
+use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -4226,7 +4226,10 @@ impl RepositoryRuntime {
                 &sync,
                 source.directory.clone(),
                 load_settings,
-                announcer,
+                || {
+                    Ok(ReqwestAdvisoryTransport::new()?
+                        .announcing_first_request(Arc::clone(&announcer)))
+                },
                 move |ecosystem, result| {
                     if publisher.send(CorpusRefreshEvent::Settled { ecosystem, result }).is_err() {
                         tracing::warn!("{CORPUS_EVENTS_CLOSED}");
@@ -4270,7 +4273,7 @@ impl RepositoryRuntime {
                 budget_bytes: settings.corpus_budget_bytes,
                 force: false,
             };
-            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+            let transport = ReqwestAdvisoryTransport::new()?;
             AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
         })
     }

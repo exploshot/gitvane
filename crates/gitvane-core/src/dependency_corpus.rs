@@ -6,8 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use providers::advisory::{
-    AdvisoryDownload, AdvisoryTransport, BundleRequest, FirstRequestAnnouncer,
-    OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
+    AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
 };
 use providers::transport::conditional::ValidatorCache;
 use serde::de::DeserializeOwned;
@@ -96,14 +95,16 @@ fn smallest_bundle_first(ecosystems: &[Ecosystem]) -> Vec<Ecosystem> {
     ordered
 }
 
-async fn refresh_due_ecosystems<P>(
+async fn refresh_due_ecosystems<T, A, P>(
     sync: &AdvisoryCorpusSync,
     directory: &Path,
     settings: shared_errors::Result<DependencyInsightSettings>,
-    announce: &FirstRequestAnnouncer,
+    connect: &T,
     publish: &mut P,
 ) -> Duration
 where
+    T: Fn() -> shared_errors::Result<A>,
+    A: AdvisoryTransport,
     P: FnMut(Option<Ecosystem>, shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
 {
     let settings = match settings {
@@ -117,8 +118,7 @@ where
     let mut wait = ADVISORY_IDLE_RECHECK_INTERVAL;
     for ecosystem in smallest_bundle_first(&settings.enabled_ecosystems) {
         let result = async {
-            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?
-                .announcing_first_request(Arc::clone(announce));
+            let transport = connect()?;
             let request = SyncAdvisoryCorpusRequest {
                 ecosystems: vec![ecosystem],
                 budget_bytes: settings.corpus_budget_bytes,
@@ -136,22 +136,24 @@ where
     wait
 }
 
-pub async fn run_corpus_refresh<L, LF, P>(
+pub async fn run_corpus_refresh<L, LF, T, A, P>(
     mut stop: tokio::sync::watch::Receiver<bool>,
     sync: &AdvisoryCorpusSync,
     directory: PathBuf,
     load_settings: L,
-    announce: FirstRequestAnnouncer,
+    connect: T,
     mut publish: P,
 ) where
     L: Fn() -> LF,
     LF: Future<Output = shared_errors::Result<DependencyInsightSettings>>,
+    T: Fn() -> shared_errors::Result<A>,
+    A: AdvisoryTransport,
     P: FnMut(Option<Ecosystem>, shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
 {
     while !*stop.borrow() {
         let refresh = async {
             let settings = load_settings().await;
-            refresh_due_ecosystems(sync, &directory, settings, &announce, &mut publish).await
+            refresh_due_ecosystems(sync, &directory, settings, &connect, &mut publish).await
         };
         let wait = tokio::select! {
             wait = refresh => wait,

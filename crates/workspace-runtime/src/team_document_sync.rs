@@ -3,7 +3,7 @@ use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use crate::space_link::register_documents;
 use crate::team_document_access::{
-    claim_document, require_claimable_document, require_held_document, require_unlinked,
+    claim_document, require_claimable_document, require_git_publishing, require_held_document,
 };
 use crate::transport::LazyPublication;
 use git_engine::Converged;
@@ -123,7 +123,7 @@ impl TeamDocumentReplica {
                 }
                 register_documents(&store, path, &trust_scope, Some(&name))?;
                 let snapshot = SignedUpdate::seal(&key, &name, &merged.document.snapshot()?)?;
-                if store::get_space_link(&store, &trust_scope)?.is_none() {
+                if store::git_publishing_refusal(&store, &trust_scope)?.is_none() {
                     git_engine::publish_team_document(
                         path,
                         &name,
@@ -340,7 +340,7 @@ pub(crate) fn synchronise(
     fold_local_store(&store, &replica)?;
     claim_document(&store, &request.document, trust_scope, request.take_ownership)?;
     register_documents(&store, path, trust_scope, Some(&request.document))?;
-    require_unlinked(&store, trust_scope)?;
+    require_git_publishing(&store, trust_scope)?;
     let sealed = SignedUpdate::seal(&key, &request.document, &replica.document.snapshot()?)?;
     git_engine::publish_team_document(path, &request.document, &peer, &sealed)?;
     git_engine::push_team_document(

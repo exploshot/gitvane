@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use shared_errors::{AgentBusRejection, AgentRunError, Error, FlowRejection, Result};
+use shared_errors::{
+    AgentBusRejection, AgentRunError, Error, FlowRejection, RelaySpaceError, Result,
+};
 use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
@@ -418,20 +420,51 @@ const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
 const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
 const SPACE_LOCK_OPERATION: &str = "space_lock";
 const SPACE_LOCK_PREFIX: &str = "-space-";
+const SPACE_LOCK_ATTEMPTS: usize = 100;
+const SPACE_LOCK_RETRY: Duration = Duration::from_millis(100);
+const FILE_LOCK_OPERATION: &str = "file_lock";
 const FILE_LOCK_SUFFIX: &str = ".lock";
 #[cfg(not(unix))]
 const FILE_LOCK_UNSUPPORTED: &str = "cross-process locking requires unix";
 
 #[cfg(unix)]
-fn acquire_file_guard(path: &Path, name: &str, operation: &'static str) -> Result<FileGuard> {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+fn open_lock_file(
+    path: &Path,
+    name: &str,
+    operation: &'static str,
+) -> Result<std::os::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags, open};
 
     let lock_path = sidecar_path(path, &format!("{name}{FILE_LOCK_SUFFIX}"));
     crate::secure_fs::create_private_file(&lock_path)?;
-    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(operation, STORE_SUBJECT))?;
+    open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(operation, STORE_SUBJECT))
+}
+
+#[cfg(unix)]
+fn acquire_file_guard(path: &Path, name: &str, operation: &'static str) -> Result<FileGuard> {
+    use rustix::fs::{FlockOperation, flock};
+
+    let lock = open_lock_file(path, name, operation)?;
     flock(&lock, FlockOperation::LockExclusive).map_err(sql_err(operation, STORE_SUBJECT))?;
     Ok(FileGuard { _lock: lock })
+}
+
+#[cfg(unix)]
+fn try_file_guard(path: &Path, name: &str, operation: &'static str) -> Result<Option<FileGuard>> {
+    use rustix::fs::{FlockOperation, flock};
+
+    let lock = open_lock_file(path, name, operation)?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(FileGuard { _lock: lock })),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(sql_err(operation, STORE_SUBJECT)(error)),
+    }
+}
+
+#[cfg(not(unix))]
+fn try_file_guard(_path: &Path, _name: &str, operation: &'static str) -> Result<Option<FileGuard>> {
+    Err(sql_failure(operation, STORE_SUBJECT, FILE_LOCK_UNSUPPORTED.to_owned()))
 }
 
 #[cfg(not(unix))]
@@ -642,19 +675,35 @@ impl SqlStore {
         provider_repository_id: RecordId,
     ) -> Result<FileGuard> {
         let name = format!("{PROVIDER_REPOSITORY_LOCK_PREFIX}{}", provider_repository_id.as_str());
-        self.lock_file(name, PROVIDER_REPOSITORY_LOCK_OPERATION).await
+        self.lock_file(move |path| {
+            acquire_file_guard(path, &name, PROVIDER_REPOSITORY_LOCK_OPERATION)
+        })
+        .await
     }
 
     pub async fn lock_space(&self, space: &SpaceKey) -> Result<FileGuard> {
         let name = format!("{SPACE_LOCK_PREFIX}{:032x}", u128::from_be_bytes(*space));
-        self.lock_file(name, SPACE_LOCK_OPERATION).await
+        for _ in 0..SPACE_LOCK_ATTEMPTS {
+            let name = name.clone();
+            let guard = self
+                .lock_file(move |path| try_file_guard(path, &name, SPACE_LOCK_OPERATION))
+                .await?;
+            if let Some(guard) = guard {
+                return Ok(guard);
+            }
+            tokio::time::sleep(SPACE_LOCK_RETRY).await;
+        }
+        Err(Error::RelaySpace { reason: RelaySpaceError::Busy })
     }
 
-    async fn lock_file(&self, name: String, operation: &'static str) -> Result<FileGuard> {
+    async fn lock_file<T: Send + 'static>(
+        &self,
+        lock: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || acquire_file_guard(&path, &name, operation))
+        tokio::task::spawn_blocking(move || lock(&path))
             .await
-            .map_err(|error| sql_failure(operation, STORE_SUBJECT, error.to_string()))?
+            .map_err(|error| sql_failure(FILE_LOCK_OPERATION, STORE_SUBJECT, error.to_string()))?
     }
 }
 

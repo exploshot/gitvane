@@ -26,6 +26,7 @@ pub fn link(
     path: &str,
     space: SpaceId,
     clones_confirmed: bool,
+    moves_from: Option<SpaceId>,
 ) -> Result<LinkOutcome> {
     if store::get_space(store, space.as_bytes())?.is_none() {
         return Err(Error::RelaySpace { reason: RelaySpaceError::NotStored });
@@ -40,14 +41,20 @@ pub fn link(
             Err(_) => outcome.unknown_root.push(clone),
         }
     }
-    if !outcome.same_root.is_empty() && !clones_confirmed {
+    let related = !outcome.same_root.is_empty() || !outcome.unknown_root.is_empty();
+    if related && !clones_confirmed {
         return Ok(outcome);
     }
     let link = StoredSpaceLink { root, space: *space.as_bytes() };
-    store::link_space_repository(store, &repository, &link)?;
+    let moves_from = moves_from.as_ref().map(SpaceId::as_bytes);
+    store::link_space_repository(store, &repository, &link, moves_from)?;
     outcome.documents = register_documents(store, path, &repository, None)?;
     outcome.linked = true;
     Ok(outcome)
+}
+
+pub fn allow_git_publishing(store: &SqlStore, path: &str) -> Result<()> {
+    store::allow_git_publishing(store, &trust_scope_at(path)?)
 }
 
 fn known_repositories(store: &SqlStore) -> Result<BTreeSet<String>> {

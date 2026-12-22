@@ -1,7 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use shared_errors::{Error, RelaySpaceError, Result};
+use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
 use shared_types::{QuotaClaim, SpaceRole, SpaceStatus};
 use store::{
     SqlStore, StoredSpace, StoredSpaceAdminWork, StoredSpaceChange, StoredSpaceEntry,
@@ -46,8 +46,17 @@ pub enum Removal {
 #[derive(Debug, Default)]
 pub struct AdminOutcome {
     pub access_refused: Option<Error>,
+    pub access_pending: Option<Error>,
     pub held: Vec<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notices {
+    pub changes: Vec<RecordChange>,
+    pub replace_recovery_code: bool,
+}
+
+type Cut = (StoredSpaceChange, Option<AccessCut>);
 
 pub struct PastedDevice {
     code: DeviceCode,
@@ -76,6 +85,27 @@ impl SpaceOffer {
 
     pub fn status(&self) -> SpaceStatus {
         self.keys.status()
+    }
+}
+
+#[must_use]
+pub struct Recovered {
+    replica: SpaceReplica,
+    key: RecoveryKey,
+}
+
+impl Recovered {
+    pub fn key(&self) -> &RecoveryKey {
+        &self.key
+    }
+
+    pub async fn replace_code(
+        mut self,
+        account: &mut dyn SpaceAccount,
+        log: &mut dyn SpaceLog,
+    ) -> Result<SpaceReplica> {
+        set_recovery(&mut self.replica, account, log, Some(&self.key)).await?;
+        Ok(self.replica)
     }
 }
 
@@ -137,6 +167,10 @@ pub async fn remove(
     commit(replica, account, log, change).await
 }
 
+pub async fn recovery_key(replica: &mut SpaceReplica) -> Result<RecoveryKey> {
+    replica.run(|open| RecoveryKey::generate(open.keys.head())).await
+}
+
 pub async fn set_recovery(
     replica: &mut SpaceReplica,
     account: &mut dyn SpaceAccount,
@@ -146,7 +180,16 @@ pub async fn set_recovery(
     let code = recovery
         .map(|key| DeviceCode::new(&SpaceIdentity::of_recovery(key)?, RECOVERY_LABEL)?.encode())
         .transpose()?;
-    let head = replica.run(|open| Ok(*open.keys.head().as_bytes())).await?;
+    let pin = recovery.map(RecoveryKey::record);
+    let (held, head) = replica
+        .run(move |open| {
+            let held = pin.is_none_or(|record| open.keys.holds(record));
+            Ok((held, *open.keys.head().as_bytes()))
+        })
+        .await?;
+    if !held {
+        return Err(refuse(RelaySpaceError::UnknownEpoch));
+    }
     let change = StoredSpaceChange::Recovery(code.map(|code| (code, head)));
     commit(replica, account, log, change).await
 }
@@ -178,13 +221,18 @@ pub async fn join(
 }
 
 pub async fn unlock(
-    recovery: &SpaceIdentity,
+    recovery: &RecoveryKey,
     log: &mut dyn SpaceLog,
     space: SpaceId,
 ) -> Result<SpaceOffer> {
     let records = logged_records(space, log).await?;
     let bytes: Vec<&[u8]> = records.iter().filter_map(|(_, row)| accepted_record(row)).collect();
-    let keys = SpaceKeys::followed(space, recovery, &bytes)?;
+    let keys = SpaceKeys::followed(
+        space,
+        &SpaceIdentity::of_recovery(recovery)?,
+        recovery.record(),
+        &bytes,
+    )?;
     Ok(SpaceOffer { keys, records })
 }
 
@@ -198,16 +246,18 @@ pub async fn confirm(
 
 pub async fn recover(
     store: Arc<SqlStore>,
-    recovery: Arc<SpaceIdentity>,
+    recovery: &RecoveryKey,
     identity: Arc<SpaceIdentity>,
     label: &str,
     offer: SpaceOffer,
     account: &mut dyn SpaceAccount,
     log: &mut dyn SpaceLog,
-) -> Result<SpaceReplica> {
+) -> Result<Recovered> {
+    let key = RecoveryKey::generate(offer.keys.head())?;
     if offer.keys.role_of(identity.device_id()).is_some() {
-        return confirm(store, identity, offer).await;
+        return Ok(Recovered { replica: confirm(store, identity, offer).await?, key });
     }
+    let recovery = Arc::new(SpaceIdentity::of_recovery(recovery)?);
     let change = StoredSpaceChange::Admit {
         device_code: DeviceCode::new(&identity, label)?.encode()?,
         seat: StoredSpaceSeat::Owner,
@@ -222,11 +272,17 @@ pub async fn recover(
             })
         })
         .await?;
-    SpaceReplica::open(store, identity, replica.space()).await
+    Ok(Recovered { replica: SpaceReplica::open(store, identity, replica.space()).await?, key })
 }
 
-pub async fn notices(replica: &mut SpaceReplica) -> Result<Vec<RecordChange>> {
-    replica.run(|open| Ok(open.keys.changes_since(RecordId::from_bytes(stored(open)?.seen)))).await
+pub async fn notices(replica: &mut SpaceReplica) -> Result<Notices> {
+    replica
+        .run(|open| {
+            let seen = RecordId::from_bytes(stored(open)?.seen);
+            let changes = open.keys.changes_since(seen);
+            Ok(Notices { changes, replace_recovery_code: open.keys.recovery_spent() })
+        })
+        .await
 }
 
 pub async fn mark_seen(replica: &mut SpaceReplica, record: RecordId) -> Result<()> {
@@ -249,20 +305,54 @@ pub async fn resume(
 ) -> Result<AdminOutcome> {
     let space = replica.space();
     let mut outcome = AdminOutcome::default();
-    let Some(cuts) = replica.run(|open| pending_cuts(open)).await? else {
-        return Ok(outcome);
-    };
-    for cut in &cuts {
-        if let Err(refused) = account.cut_access(space, cut).await {
-            outcome.access_refused = Some(refused);
+    let mut unanswered = Vec::new();
+    let started = replica.run(|open| pending_cuts(open)).await?;
+    if let Some(cuts) = &started {
+        unanswered = cut_access(account, space, cuts, &mut outcome).await;
+        append_pending(replica, log).await?;
+        if cuts.iter().any(|(_, access)| access.is_some()) {
+            outcome.held = send(replica, log, true).await?.held;
         }
     }
-    append_pending(replica, log).await?;
-    if !cuts.is_empty() {
-        outcome.held = send(replica, log, true).await?.held;
+    let earlier =
+        replica.run(|open| Ok(cuts_of(open, &stored(open)?.unanswered_cuts, true))).await?;
+    if started.is_none() && earlier.is_empty() {
+        return Ok(outcome);
     }
-    replica.run(|open| finish(open)).await?;
+    unanswered.extend(cut_access(account, space, &earlier, &mut outcome).await);
+    let tried: Vec<StoredSpaceChange> = earlier.into_iter().map(|(change, _)| change).collect();
+    replica.run(move |open| finish(open, &tried, &unanswered)).await?;
     Ok(outcome)
+}
+
+async fn cut_access(
+    account: &mut dyn SpaceAccount,
+    space: SpaceId,
+    cuts: &[Cut],
+    outcome: &mut AdminOutcome,
+) -> Vec<StoredSpaceChange> {
+    let mut unanswered = Vec::new();
+    for (change, access) in cuts {
+        let Some(access) = access else { continue };
+        match account.cut_access(space, access).await {
+            Ok(()) => {}
+            Err(refused) if is_definite(&refused) => outcome.access_refused = Some(refused),
+            Err(error) => {
+                outcome.access_pending = Some(error);
+                unanswered.push(change.clone());
+            }
+        }
+    }
+    unanswered
+}
+
+fn is_definite(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::RelaySpace {
+            reason: RelaySpaceError::Relay(RelayRefusal::Forbidden | RelayRefusal::NotFound)
+        }
+    )
 }
 
 async fn commit(
@@ -271,7 +361,9 @@ async fn commit(
     log: &mut dyn SpaceLog,
     change: StoredSpaceChange,
 ) -> Result<AdminOutcome> {
-    let earlier = resume(replica, account, log).await?;
+    let unfinished = replica.run(|open| Ok(stored(open)?.admin_work.is_some())).await?;
+    let earlier =
+        if unfinished { resume(replica, account, log).await? } else { AdminOutcome::default() };
     let work = StoredSpaceAdminWork { changes: vec![change], record: None };
     replica.run(move |open| replace_work(open, None, Some(work))).await?;
     let mut outcome = resume(replica, account, log).await?;
@@ -299,11 +391,14 @@ async fn adopt(
     let SpaceOffer { keys, mut records } = offer;
     let role =
         keys.role_of(identity.device_id()).ok_or_else(|| refuse(RelaySpaceError::NotAdmitted))?;
-    records.retain(|(_, row)| keys.holds(RecordId::from_bytes(row.hash)));
+    records.retain(|(_, row)| {
+        accepted_record(row).is_some_and(|record| keys.holds(RecordId::of(record)))
+    });
     let space = keys.space();
     let head = *keys.head().as_bytes();
     let genesis = *keys.genesis().as_bytes();
-    let stored = StoredSpace { genesis, head, seen: head, role, admin_work };
+    let stored =
+        StoredSpace { genesis, head, seen: head, role, admin_work, unanswered_cuts: Vec::new() };
     let target = Arc::clone(&store);
     run_blocking(OPERATION, move || {
         store::adopt_space(&target, space.as_bytes(), &stored, &records)
@@ -318,7 +413,11 @@ async fn logged_records(
 ) -> Result<Vec<(u64, StoredSpaceEntry)>> {
     let seen_at = timestamp()?;
     let mut records = Vec::new();
-    for (seq, hash) in list_log(space, log).await? {
+    let mut read = BTreeSet::new();
+    for (seq, hash) in list_log(space, log, 0).await? {
+        if !read.insert(hash) {
+            continue;
+        }
         let record = log.get(space, hash).await?;
         if let Ok(EntryHeader::Record { author }) = SpaceEntry::header(&record, space)
             && record.len() <= store::MAX_EPOCH_RECORD_BYTES
@@ -377,17 +476,35 @@ fn replace_work(
     if replaced { Ok(()) } else { Err(refuse(RelaySpaceError::Interrupted)) }
 }
 
-fn pending_cuts(open: &OpenSpace) -> Result<Option<Vec<AccessCut>>> {
+fn is_recorded(open: &OpenSpace, work: &StoredSpaceAdminWork) -> Result<bool> {
+    match &work.record {
+        Some(record) => open.recorded(RecordId::of(record)),
+        None => Ok(false),
+    }
+}
+
+fn pending_cuts(open: &OpenSpace) -> Result<Option<Vec<Cut>>> {
+    let Some(work) = stored(open)?.admin_work else {
+        return Ok(None);
+    };
+    let recorded = is_recorded(open, &work)?;
+    Ok(Some(cuts_of(open, &work.changes, recorded)))
+}
+
+fn cuts_of(open: &OpenSpace, changes: &[StoredSpaceChange], recorded: bool) -> Vec<Cut> {
+    let gone = |device: &DeviceId| !recorded || open.keys.role_of(*device).is_none();
     let cut = |change: &StoredSpaceChange| match change {
         StoredSpaceChange::RemoveDevice(device) => {
-            Some(AccessCut::Device(DeviceId::from_bytes(*device)))
+            Some(DeviceId::from_bytes(*device)).filter(gone).map(AccessCut::Device)
         }
         StoredSpaceChange::RemoveMember(member) => {
-            Some(AccessCut::Member(open.keys.devices_of(*member)))
+            let devices: HashSet<DeviceId> =
+                open.keys.devices_of(*member).into_iter().filter(gone).collect();
+            Some(devices).filter(|devices| !devices.is_empty()).map(AccessCut::Member)
         }
         StoredSpaceChange::Admit { .. } | StoredSpaceChange::Recovery(_) => None,
     };
-    Ok(stored(open)?.admin_work.map(|work| work.changes.iter().filter_map(cut).collect()))
+    changes.iter().map(|change| (change.clone(), cut(change))).collect()
 }
 
 fn next_record(open: &OpenSpace) -> Result<Option<Vec<u8>>> {
@@ -468,14 +585,37 @@ fn propose(open: &OpenSpace, changes: &[StoredSpaceChange]) -> Result<Vec<u8>> {
     open.keys.propose(&open.identity, &changes)
 }
 
-fn finish(open: &OpenSpace) -> Result<()> {
-    let Some(work) = stored(open)?.admin_work else {
-        return Ok(());
-    };
-    let removed: HashSet<DeviceId> = pending_cuts(open)?
+fn finish(
+    open: &OpenSpace,
+    tried: &[StoredSpaceChange],
+    unanswered: &[StoredSpaceChange],
+) -> Result<()> {
+    let work = stored(open)?.admin_work;
+    if let Some(work) = &work {
+        let recorded = is_recorded(open, work)?;
+        drop_trust(open, cuts_of(open, &work.changes, recorded))?;
+        if !recorded {
+            return Ok(());
+        }
+    }
+    store::update_space(&open.store, open.space.as_bytes(), |space| {
+        if space.admin_work == work {
+            space.admin_work = None;
+        }
+        space.unanswered_cuts.retain(|cut| !tried.contains(cut));
+        for cut in unanswered {
+            if !space.unanswered_cuts.contains(cut) {
+                space.unanswered_cuts.push(cut.clone());
+            }
+        }
+    })
+}
+
+fn drop_trust(open: &OpenSpace, cuts: Vec<Cut>) -> Result<()> {
+    let removed: HashSet<DeviceId> = cuts
         .into_iter()
-        .flatten()
-        .flat_map(|cut| match cut {
+        .filter_map(|(_, access)| access)
+        .flat_map(|access| match access {
             AccessCut::Device(device) => HashSet::from([device]),
             AccessCut::Member(devices) => devices,
         })
@@ -487,9 +627,5 @@ fn finish(open: &OpenSpace) -> Result<()> {
             }
         }
     }
-    let recorded = match &work.record {
-        Some(record) => open.recorded(RecordId::of(record))?,
-        None => false,
-    };
-    if recorded { replace_work(open, Some(&work), None) } else { Ok(()) }
+    Ok(())
 }

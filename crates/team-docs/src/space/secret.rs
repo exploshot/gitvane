@@ -8,6 +8,7 @@ use shared_errors::{RelaySpaceError, Result};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
+use super::record::RecordId;
 use super::wire::{malformed, refuse, unsupported};
 use crate::identity::{DeviceId, DeviceKey, KEY_BYTES, from_hex, push_hex};
 
@@ -18,7 +19,7 @@ const RECOVERY_CHECK_LABEL: &[u8] = b"gitvane.space-recovery.v1\0";
 const RECOVERY_PREFIX: &str = "gvr-";
 const RECOVERY_VERSION: u8 = 1;
 const CHECKSUM_BYTES: usize = 4;
-const RECOVERY_BYTES: usize = 1 + KEY_BYTES + CHECKSUM_BYTES;
+const RECOVERY_BYTES: usize = 1 + KEY_BYTES * 2 + CHECKSUM_BYTES;
 
 pub(crate) type Secret = Zeroizing<[u8; KEY_BYTES]>;
 pub(crate) type KemPrivate = <X25519HkdfSha256 as Kem>::PrivateKey;
@@ -67,8 +68,8 @@ impl SpaceIdentity {
     }
 
     pub fn of_recovery(key: &RecoveryKey) -> Result<Self> {
-        let seed = expand(key.0.as_slice(), &[RECOVERY_SIGN_LABEL])?;
-        let ikm = expand(key.0.as_slice(), &[RECOVERY_KEM_LABEL])?;
+        let seed = expand(key.secret.as_slice(), &[RECOVERY_SIGN_LABEL])?;
+        let ikm = expand(key.secret.as_slice(), &[RECOVERY_KEM_LABEL])?;
         Self::assemble(DeviceKey::from_seed(&seed), &ikm)
     }
 
@@ -95,11 +96,18 @@ impl SpaceIdentity {
     }
 }
 
-pub struct RecoveryKey(Secret);
+pub struct RecoveryKey {
+    secret: Secret,
+    record: RecordId,
+}
 
 impl RecoveryKey {
-    pub fn generate() -> Result<Self> {
-        random_secret().map(Self)
+    pub fn generate(record: RecordId) -> Result<Self> {
+        Ok(Self { secret: random_secret()?, record })
+    }
+
+    pub fn record(&self) -> RecordId {
+        self.record
     }
 
     pub fn to_code(&self) -> Zeroizing<String> {
@@ -107,8 +115,9 @@ impl RecoveryKey {
             Zeroizing::new(String::with_capacity(RECOVERY_PREFIX.len() + RECOVERY_BYTES * 2));
         code.push_str(RECOVERY_PREFIX);
         push_hex(&mut code, &[RECOVERY_VERSION]);
-        push_hex(&mut code, self.0.as_slice());
-        push_hex(&mut code, &checksum(RECOVERY_VERSION, self.0.as_slice()));
+        push_hex(&mut code, self.secret.as_slice());
+        push_hex(&mut code, self.record.as_bytes());
+        push_hex(&mut code, &checksum(RECOVERY_VERSION, &self.secret, &self.record));
         code
     }
 
@@ -122,19 +131,22 @@ impl RecoveryKey {
         if *version != RECOVERY_VERSION {
             return Err(unsupported());
         }
-        let (secret, check) = body.split_first_chunk::<KEY_BYTES>().ok_or_else(malformed)?;
-        if !bool::from(checksum(*version, secret).as_slice().ct_eq(check)) {
+        let (secret, body) = body.split_first_chunk::<KEY_BYTES>().ok_or_else(malformed)?;
+        let (record, check) = body.split_first_chunk::<KEY_BYTES>().ok_or_else(malformed)?;
+        let record = RecordId::from_bytes(*record);
+        if !bool::from(checksum(*version, secret, &record).as_slice().ct_eq(check)) {
             return Err(malformed());
         }
-        Ok(Self(Zeroizing::new(*secret)))
+        Ok(Self { secret: Zeroizing::new(*secret), record })
     }
 }
 
-fn checksum(version: u8, secret: &[u8]) -> Vec<u8> {
+fn checksum(version: u8, secret: &[u8; KEY_BYTES], record: &RecordId) -> Vec<u8> {
     let digest = Sha256::new()
         .chain_update(RECOVERY_CHECK_LABEL)
         .chain_update([version])
         .chain_update(secret)
+        .chain_update(record.as_bytes())
         .finalize();
     digest.iter().copied().take(CHECKSUM_BYTES).collect()
 }

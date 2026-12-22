@@ -7636,6 +7636,7 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "base64 0.22.1",
+ "blake3",
  "chrono",
  "dbus",
  "dbus-secret-service",

@@ -17,6 +17,7 @@ fn space() -> StoredSpace {
         seen: [1; 32],
         role: SpaceRole::Admin,
         admin_work: None,
+        unanswered_cuts: Vec::new(),
     }
 }
 
@@ -122,7 +123,7 @@ fn a_page_that_does_not_follow_the_log_is_refused() {
 }
 
 #[test]
-fn an_epoch_record_row_is_only_replaced_after_its_removal() {
+fn an_epoch_record_row_is_never_replaced() {
     let (_directory, store) = opened();
     let mut epoch = page(&[(4, 1)]);
     epoch.entries[0].1.kind = StoredSpaceEntryKind::Epoch { record: vec![6; 8] };
@@ -130,16 +131,17 @@ fn an_epoch_record_row_is_only_replaced_after_its_removal() {
     assert!(store::commit_space_page(&store, &SPACE, &page(&[(4, 2)])).is_err());
     let entries = store::list_space_entries(&store, &SPACE).expect("entries");
     assert_eq!(entries, epoch.entries);
-    assert!(store::remove_space_entry(&store, &SPACE, 4, &[1; 32]).expect("remove"));
-    store::commit_space_page(&store, &SPACE, &page(&[(4, 2)])).expect("replacement");
+    store::commit_space_page(&store, &SPACE, &page(&[(5, 2)])).expect("next");
     let mut later = page(&[(6, 3)]);
     later.entries[0].1.kind = StoredSpaceEntryKind::Epoch { record: vec![6; 8] };
     store::commit_space_page(&store, &SPACE, &later).expect("later epoch");
     assert!(store::rewind_space_cursor(&store, &SPACE, &[(1, [2; 32])]).is_err());
-    let moved = [(1, [2; 32]), (2, [3; 32])];
+    let moved = [(1, [2; 32]), (2, [3; 32]), (3, [1; 32])];
     store::rewind_space_cursor(&store, &SPACE, &moved).expect("moved");
     let entries = store::list_space_entries(&store, &SPACE).expect("entries");
-    assert_eq!(entries, vec![(1, entry(2)), (2, later.entries[0].1.clone())]);
+    let records = [&later, &epoch].map(|page| page.entries[0].1.clone());
+    let [later, epoch] = records;
+    assert_eq!(entries, vec![(1, entry(2)), (2, later), (3, epoch)]);
 }
 
 #[test]

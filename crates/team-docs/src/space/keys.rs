@@ -66,6 +66,10 @@ impl Epoch {
         self.members.iter().find(recovery).map(|member| member.device)
     }
 
+    fn is_recovery(&self, device: DeviceId) -> bool {
+        self.recovery() == Some(device)
+    }
+
     fn require_admin(&self, device: DeviceId) -> Result<&Member> {
         self.member(device)
             .filter(|member| member.role.is_admin())
@@ -261,12 +265,17 @@ impl SpaceKeys {
         Ok(Self { space, genesis: record.id, earlier, spent, head })
     }
 
-    pub fn followed(space: SpaceId, identity: &SpaceIdentity, log: &[&[u8]]) -> Result<Self> {
+    pub fn followed(
+        space: SpaceId,
+        identity: &SpaceIdentity,
+        pin: RecordId,
+        log: &[&[u8]],
+    ) -> Result<Self> {
         let known: Vec<Record<'_>> =
             log.iter().flat_map(|bytes| Record::parse(bytes, space)).collect();
         let mut head = known
             .iter()
-            .find(|record| record.require_genesis().is_ok())
+            .find(|record| record.id == pin)
             .ok_or_else(|| refuse(RelaySpaceError::UnknownEpoch))?;
         while let Some(child) = known.iter().find(|child| {
             child.envelope.link == *head.id.as_bytes()
@@ -365,17 +374,12 @@ impl SpaceKeys {
     }
 
     pub fn changes_since(&self, seen: RecordId) -> Vec<RecordChange> {
-        let chain = self.earlier.iter().chain([&self.head]);
-        chain
-            .clone()
-            .zip(chain.skip(1))
+        self.steps()
             .skip_while(|(before, _)| before.record != seen)
             .map(|(before, after)| RecordChange {
                 record: after.record,
                 signer: after.signer,
-                signed_by_recovery: before
-                    .member(after.signer)
-                    .is_some_and(|signer| signer.role == SpaceRole::Recovery),
+                signed_by_recovery: before.is_recovery(after.signer),
                 recovery_changed: before.recovery() != after.recovery(),
                 removed: before
                     .members
@@ -385,6 +389,17 @@ impl SpaceKeys {
                     .collect(),
             })
             .collect()
+    }
+
+    pub fn recovery_spent(&self) -> bool {
+        self.steps().fold(false, |spent, (before, after)| {
+            before.recovery() == after.recovery() && (spent || before.is_recovery(after.signer))
+        })
+    }
+
+    fn steps(&self) -> impl Iterator<Item = (&Epoch, &Epoch)> {
+        let chain = self.earlier.iter().chain([&self.head]);
+        chain.clone().zip(chain.skip(1))
     }
 
     pub fn devices_of(&self, member: MemberId) -> HashSet<DeviceId> {

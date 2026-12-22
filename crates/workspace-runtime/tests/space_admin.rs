@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use agents::{LeaseService, SystemLeaseClock};
@@ -6,10 +6,11 @@ use git_engine::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::commit_blobs;
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::{QuotaClaim, SpaceRole};
-use store::{SpaceRejection, StoredSpaceEntryState};
+use store::{SpaceRejection, SqlStore, StoredSpace, StoredSpaceEntryState};
 use team_docs::{
-    DeviceCode, DocumentIdentity, RecoveryKey, Seat, SpaceChange, SpaceEntry, SpaceId,
-    SpaceIdentity, TeamDocument, TeamDocumentKind, Threads, UpdateForm, Zeroizing,
+    AdmissionCode, DeviceCode, DeviceKey, DocumentIdentity, RecordId, RecoveryKey, Seat,
+    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, TeamDocument, TeamDocumentKind,
+    Threads, UpdateForm, Zeroizing,
 };
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::gitvane_account::RelayFuture;
@@ -19,19 +20,21 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::space_admin::{
-    AccessCut, Removal, SpaceAccount, admit, confirm, create, join, paste, recover, remove, resume,
-    set_recovery, unlock,
+    AccessCut, Removal, SpaceAccount, admit, confirm, create, join, paste, recover, recovery_key,
+    remove, resume, set_recovery, unlock,
 };
 use workspace_runtime::space_link::link;
+use workspace_runtime::space_replica::SpaceReplica;
 use workspace_runtime::space_sync::{publish, pull};
-use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
+use workspace_runtime::team_document_sync::{TeamDocumentReplica, TeamDocumentSyncRequest};
+use workspace_runtime::team_identity::{trust_scope, trust_scope_at};
 use workspace_runtime::transport::{
     TransportOperation, TransportRequest, execute_guarded_transport,
 };
 
 use crate::memory_key_vault::memory_vault;
 use crate::space_sync::{
-    MemoryLog, OWNER, READER, REMOVED, REPOSITORY, SPACE, Team, document, identity, space,
+    MemoryLog, OWNER, READER, REMOVED, REPOSITORY, SPACE, Team, cut, document, identity, space,
     write_thread,
 };
 
@@ -39,17 +42,19 @@ const ORIGIN: &str = "https://relay.example";
 const INVITE: &str = "invite";
 const SECOND: u8 = 4;
 const NEW: u8 = 5;
+const DATA: &str = "data";
 const TEAM_REFS: &str = "refs/gitvane/team/*";
 
 #[derive(Clone)]
 struct Account {
     log: MemoryLog,
     cuts: Arc<Mutex<Vec<(AccessCut, usize)>>>,
+    silent: Option<AccessCut>,
 }
 
 impl Account {
     fn new(log: &MemoryLog) -> Self {
-        Self { log: log.clone(), cuts: Arc::default() }
+        Self { log: log.clone(), cuts: Arc::default(), silent: None }
     }
 }
 
@@ -71,12 +76,11 @@ impl SpaceAccount for Account {
         Box::pin(async { Ok(space()) })
     }
 
-    fn cut_access<'a>(&'a mut self, _: SpaceId, cut: &'a AccessCut) -> RelayFuture<'a, ()> {
-        let answer = self.log.answer(|relay| {
-            let entries = relay.entries.len();
-            self.cuts.lock().expect("cuts").push((cut.clone(), entries));
-            Ok(())
-        });
+    fn cut_access<'a>(&'a mut self, _: SpaceId, access: &'a AccessCut) -> RelayFuture<'a, ()> {
+        let entries = self.log.hashes().len();
+        self.cuts.lock().expect("cuts").push((access.clone(), entries));
+        let silent = self.silent.as_ref() == Some(access);
+        let answer = self.log.answer(|_| if silent { Err(cut()) } else { Ok(()) });
         Box::pin(async move { answer })
     }
 }
@@ -92,9 +96,15 @@ impl CredentialSource for NoCredentials {
     }
 }
 
-async fn listed(log: &MemoryLog) -> Vec<(String, SpaceRole)> {
-    let offer = unlock(&identity(OWNER), &mut log.clone(), space()).await.expect("space");
-    let devices = offer.status().devices;
+fn blobs(log: &MemoryLog) -> Vec<Vec<u8>> {
+    log.with(|relay| relay.entries.iter().map(|(_, hash)| relay.blobs[hash].clone()).collect())
+}
+
+fn listed(log: &MemoryLog) -> Vec<(String, SpaceRole)> {
+    let blobs = blobs(log);
+    let blobs: Vec<&[u8]> = blobs.iter().map(Vec::as_slice).collect();
+    let keys = SpaceKeys::followed(space(), &identity(OWNER), RecordId::of(blobs[0]), &blobs);
+    let devices = keys.expect("space").status().devices;
     devices.into_iter().map(|device| (device.device_id, device.role)).collect()
 }
 
@@ -118,17 +128,15 @@ async fn removal_stopped_after(answers: usize, loses_answer: bool) -> bool {
     let outcome = remove(&mut replica, &mut account, &mut log, Removal::MemberOf(gone)).await;
     let stopped = team.log.with(|relay| relay.answers_left.take()).is_none();
     match outcome {
-        Ok(outcome) => assert_eq!(outcome.access_refused.is_some(), stopped),
-        Err(_) => {
+        Ok(outcome) if outcome.access_pending.is_none() => assert!(!stopped),
+        _ => {
             resume(&mut owner.connect().await, &mut account, &mut log).await.expect("resumed");
         }
     }
-    if let Some((_, entries)) = account.cuts.lock().expect("cuts").first() {
-        assert_eq!(*entries, before);
-    }
+    assert_eq!(account.cuts.lock().expect("cuts")[0].1, before);
     assert_eq!(team.log.hashes().len(), before + 2);
     assert_eq!(team.log.with(|relay| relay.claims.clone()), [QuotaClaim::OwnerReserve; 2]);
-    assert!(listed(&team.log).await.iter().all(|(device, _)| *device != gone.to_hex()));
+    assert!(listed(&team.log).iter().all(|(device, _)| *device != gone.to_hex()));
     assert!(store::list_trusted_devices(&owner.store, REPOSITORY).expect("trusted").is_empty());
     let stored = store::get_space(&owner.store, &SPACE).expect("get").expect("stored");
     assert_eq!(stored.space.admin_work, None);
@@ -206,74 +214,206 @@ async fn two_admins_that_change_the_list_at_once_keep_both_changes_and_a_removal
         refused.map(|_| ()),
         Err(Error::RelaySpace { reason: RelaySpaceError::AdmissionSpent })
     ));
-    let listed = listed(&team.log).await;
+    let listed = listed(&team.log);
     let lists = |seed| listed.contains(&(identity(seed).device_id().to_hex(), SpaceRole::Writer));
     assert_eq!([READER, NEW, REMOVED].map(lists), [true, true, false]);
 }
 
-#[tokio::test]
-async fn a_linked_repository_shares_its_existing_review_with_the_space_and_not_with_git() {
-    let root = tempfile::tempdir().expect("directory");
-    let remote = git2::Repository::init_bare(root.path().join("remote.git")).expect("remote");
-    commit_blobs(&remote, Some("refs/heads/main"), None, &[("src.txt", "one\n")], "fixture");
-    remote.set_head("refs/heads/main").expect("head");
-    let path = root.path().join("local");
-    let url = remote.path().to_str().expect("path");
-    let local = git2::Repository::clone(url, &path).expect("clone");
-    let path = path.canonicalize().expect("canonical");
-    let scope = Arc::new(RepositoryScope::default());
-    let granted = repository_identity_from_directory(&path).expect("identity");
-    scope.grant_repository_identity(granted, &path, GrantSource::UserDialog).expect("grant");
-    let admission = Arc::new(scope.admit(&path).expect("admission"));
-    let data = root.path().join("data");
-    let store = Arc::new(store::open_app_sql_store(&data).expect("store"));
-    let review = BranchReview::open(Arc::clone(&store), memory_vault(), &admission, "main");
-    let review = review.expect("review");
-    review.open_thread("src.txt", 1, "note").await.expect("thread");
+struct Linked {
+    root: tempfile::TempDir,
+    remote: git2::Repository,
+    local: git2::Repository,
+    path: PathBuf,
+    scope: Arc<RepositoryScope>,
+    store: Arc<SqlStore>,
+    log: MemoryLog,
+    replica: SpaceReplica,
+    documents: usize,
+}
 
-    let mut log = MemoryLog::default();
-    let mut account = Account::new(&log);
-    let owner = Arc::new(identity(OWNER));
-    let mut replica =
-        create(Arc::clone(&store), owner, "owner", &mut account, &mut log).await.expect("space");
-    let linked = link(&store, path.to_str().expect("path"), space(), false).expect("link");
-    assert!(linked.linked);
-    assert_eq!(linked.documents, 1);
-    assert_eq!(publish(&mut replica, &mut log).await.expect("publish").published, 1);
+impl Linked {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().expect("directory");
+        let remote = git2::Repository::init_bare(root.path().join("remote.git")).expect("remote");
+        commit_blobs(&remote, Some("refs/heads/main"), None, &[("src.txt", "one\n")], "fixture");
+        remote.set_head("refs/heads/main").expect("head");
+        let path = root.path().join("local");
+        let url = remote.path().to_str().expect("path");
+        let local = git2::Repository::clone(url, &path).expect("clone");
+        let path = path.canonicalize().expect("canonical");
+        let scope = Arc::new(RepositoryScope::default());
+        let granted = repository_identity_from_directory(&path).expect("identity");
+        scope.grant_repository_identity(granted, &path, GrantSource::UserDialog).expect("grant");
+        let admission = Arc::new(scope.admit(&path).expect("admission"));
+        let store = store::open_app_sql_store(&root.path().join(DATA)).expect("store");
+        let store = Arc::new(store);
+        let review = BranchReview::open(Arc::clone(&store), memory_vault(), &admission, "main");
+        let review = review.expect("review");
+        review.open_thread("src.txt", 1, "note").await.expect("thread");
+        let mut log = MemoryLog::default();
+        let mut account = Account::new(&log);
+        let owner = Arc::new(identity(OWNER));
+        let replica = create(Arc::clone(&store), owner, "owner", &mut account, &mut log);
+        let replica = replica.await.expect("space");
+        let linked =
+            link(&store, path.to_str().expect("path"), space(), false, None).expect("link");
+        assert!(linked.linked);
+        let documents = linked.documents;
+        Self { root, remote, local, path, scope, store, log, replica, documents }
+    }
 
-    let commit = local.refname_to_id("refs/heads/main").expect("commit").to_string();
-    let document = DocumentIdentity::new(&commit, TeamDocumentKind::Threads, "main");
-    let refused = sync(&scope, &path, &data, document.expect("document").name()).await;
-    assert!(matches!(refused, Err(Error::RelaySpace { reason: RelaySpaceError::LinkedToSpace })));
-    for repository in [&local, &remote] {
-        assert_eq!(repository.references_glob(TEAM_REFS).expect("refs").count(), 0);
+    fn document(&self) -> String {
+        let commit = self.local.refname_to_id("refs/heads/main").expect("commit").to_string();
+        let document = DocumentIdentity::new(&commit, TeamDocumentKind::Threads, "main");
+        document.expect("document").name()
+    }
+
+    fn gate(&self) -> Arc<LeaseMutationAdmission> {
+        let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
+        Arc::new(LeaseMutationAdmission::new(Arc::clone(&self.scope), leases))
+    }
+
+    async fn sync(&self) -> Result<()> {
+        let request = TeamDocumentSyncRequest {
+            remote_name: "origin".to_owned(),
+            document: self.document(),
+            take_ownership: false,
+        };
+        let request = TransportRequest {
+            path: self.path.clone(),
+            operation: TransportOperation::TeamDocumentSync { request },
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: self.root.path().join(DATA),
+        };
+        execute_guarded_transport(
+            Arc::clone(&self.scope),
+            &GitScheduler::new(Default::default()).expect("scheduler"),
+            Arc::new(NoCredentials),
+            memory_vault(),
+            self.gate(),
+            request,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    fn assert_not_in_git(&self) {
+        for repository in [&self.local, &self.remote] {
+            assert_eq!(repository.references_glob(TEAM_REFS).expect("refs").count(), 0);
+        }
     }
 }
 
-async fn sync(scope: &Arc<RepositoryScope>, path: &Path, data: &Path, name: String) -> Result<()> {
-    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
-    let request = TeamDocumentSyncRequest {
-        remote_name: "origin".to_owned(),
-        document: name,
+#[tokio::test]
+async fn a_linked_repository_shares_its_existing_review_with_the_space_and_not_with_git() {
+    let mut linked = Linked::new().await;
+    assert_eq!(linked.documents, 1);
+    let published = publish(&mut linked.replica, &mut linked.log).await.expect("publish");
+    assert_eq!(published.published, 1);
+    let refused = linked.sync().await;
+    assert!(matches!(refused, Err(Error::RelaySpace { reason: RelaySpaceError::LinkedToSpace })));
+    linked.assert_not_in_git();
+}
+
+#[tokio::test]
+async fn a_peer_gets_a_linked_document_and_git_does_not() {
+    let linked = Linked::new().await;
+    let admission = Arc::new(linked.scope.admit(&linked.path).expect("admission"));
+    let requester = identity(READER).device_id();
+    let repository = trust_scope(&admission).expect("trust scope");
+    store::trust_device(&linked.store, &repository, &requester.to_hex()).expect("trusted");
+    let vault = memory_vault();
+    vault.write(&[OWNER; 32]).expect("seed");
+    let key = DeviceKey::load_existing(vault.as_ref()).expect("vault").expect("key");
+    let replica = TeamDocumentReplica {
+        scope: Arc::clone(&linked.scope),
+        admission,
+        scheduler: GitScheduler::new(Default::default()).expect("scheduler"),
+        gate: linked.gate(),
+        data_dir: linked.root.path().join(DATA),
+        key: Arc::new(key),
         take_ownership: false,
     };
-    let request = TransportRequest {
-        path: path.to_path_buf(),
-        operation: TransportOperation::TeamDocumentSync { request },
-        job: None,
-        environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
-        data_dir: data.to_path_buf(),
+    let converged = replica.converge(linked.document(), requester, None).await.expect("converged");
+    assert!(!converged.snapshot.is_empty());
+    linked.assert_not_in_git();
+}
+
+#[tokio::test]
+async fn a_repository_moves_to_another_space_only_after_unlinking_and_naming_the_earlier_one() {
+    let linked = Linked::new().await;
+    let other = SpaceId::from_bytes([8; 16]);
+    let (keys, _) = SpaceKeys::create(other, &identity(OWNER), "owner").expect("space");
+    let head = *keys.head().as_bytes();
+    let role = SpaceRole::Admin;
+    let stored = StoredSpace {
+        genesis: head,
+        head,
+        seen: head,
+        role,
+        admin_work: None,
+        unanswered_cuts: Vec::new(),
     };
-    execute_guarded_transport(
-        Arc::clone(scope),
-        &GitScheduler::new(Default::default()).expect("scheduler"),
-        Arc::new(NoCredentials),
-        memory_vault(),
-        Arc::new(LeaseMutationAdmission::new(Arc::clone(scope), leases)),
-        request,
-    )
-    .await
-    .map(|_| ())
+    store::adopt_space(&linked.store, other.as_bytes(), &stored, &[]).expect("stored");
+    let path = linked.path.to_str().expect("path");
+    let relink = |moves_from| link(&linked.store, path, other, true, moves_from);
+    let assert_refused = |moves_from| {
+        assert!(matches!(
+            relink(moves_from),
+            Err(Error::RelaySpace { reason: RelaySpaceError::LinkedElsewhere { space: SPACE } })
+        ));
+        assert!(
+            store::list_space_documents(&linked.store, other.as_bytes()).expect("list").is_empty()
+        );
+    };
+    assert_refused(None);
+    assert_refused(Some(space()));
+    let repository = trust_scope_at(path).expect("trust scope");
+    assert!(store::unlink_space_repository(&linked.store, &repository).expect("unlinked"));
+    assert_refused(None);
+    assert!(relink(Some(space())).expect("moved").linked);
+}
+
+#[tokio::test]
+async fn a_removal_is_recorded_while_the_device_keeps_adding_entries() {
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    team.log.add(b"noise");
+    let before = team.log.hashes().len();
+    team.log.with(|relay| {
+        relay.flood = 200;
+        relay.answers_left = Some(0);
+    });
+    let mut log = team.log.clone();
+    let mut account = Account::new(&team.log);
+    let removal = Removal::Device(identity(REMOVED).device_id());
+    let outcome = remove(&mut owner.connect().await, &mut account, &mut log, removal).await;
+    assert!(outcome.expect("removed").access_pending.is_some());
+    let record = team.log.with(|relay| {
+        let added = relay.entries[before..].iter();
+        added.map(|(_, hash)| relay.blobs[hash].len()).position(|size| size > size_of::<u64>())
+    });
+    assert_eq!(record, Some(1));
+}
+
+#[tokio::test]
+async fn a_join_reads_a_record_that_was_added_many_times_once() {
+    let team = Team::new();
+    team.log.with(|relay| {
+        let (last, name) = relay.entries[1];
+        relay.entries.extend((last + 1..last + 21).map(|seq| (seq, name)));
+    });
+    let code = AdmissionCode::new(ORIGIN, space(), team.keys.head(), None).expect("code");
+    let mut log = team.log.clone();
+    let mut account = Account::new(&team.log);
+    let reader = Arc::new(identity(READER));
+    let offer = join(&reader, &mut account, &mut log, &code).await.expect("offer");
+    assert_eq!(team.log.with(|relay| relay.reads), 2);
+    let directory = tempfile::tempdir().expect("directory");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    confirm(Arc::clone(&store), reader, offer).await.expect("joined");
+    assert_eq!(store::list_space_entries(&store, &SPACE).expect("entries").len(), 2);
 }
 
 #[tokio::test]
@@ -287,7 +427,7 @@ async fn a_new_device_joins_by_code_and_a_recovery_code_brings_the_space_back() 
     let mut account = Account::new(&log);
     let owner = Arc::new(identity(OWNER));
     let mut replica = create(first, owner, "owner", &mut account, &mut log).await.expect("space");
-    let recovery = RecoveryKey::generate().expect("recovery key");
+    let recovery = recovery_key(&mut replica).await.expect("recovery key");
     set_recovery(&mut replica, &mut account, &mut log, Some(&recovery)).await.expect("recovery");
     let code = DeviceCode::new(&identity(NEW), "new").expect("code").encode().expect("text");
     let pasted = paste(&mut replica, &code).await.expect("pasted");
@@ -299,12 +439,67 @@ async fn a_new_device_joins_by_code_and_a_recovery_code_brings_the_space_back() 
     let mut replica = confirm(joined, new, offer).await.expect("joined");
     pull(&mut replica, &mut log).await.expect("pull");
 
-    let recovery = Arc::new(SpaceIdentity::of_recovery(&recovery).expect("identity"));
+    let code = recovery.to_code();
+    let recovery = RecoveryKey::from_code(&code).expect("code");
     let offer = unlock(&recovery, &mut log, space()).await.expect("unlocked");
     let device = Arc::new(identity(SECOND));
-    recover(recovered, recovery, device, "again", offer, &mut account, &mut log)
-        .await
-        .expect("recovered");
+    let replaced = recover(recovered, &recovery, device, "again", offer, &mut account, &mut log);
+    let replaced = replaced.await.expect("recovered");
+    replaced.replace_code(&mut account, &mut log).await.expect("replaced");
     let device = identity(SECOND).device_id().to_hex();
-    assert!(listed(&log).await.contains(&(device, SpaceRole::Admin)));
+    assert!(listed(&log).contains(&(device, SpaceRole::Admin)));
+    assert!(matches!(
+        unlock(&recovery, &mut log, space()).await.map(|_| ()),
+        Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted })
+    ));
+}
+
+#[tokio::test]
+async fn a_second_device_is_removed_while_the_first_cut_has_no_answer() {
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    let [first, second] = [REMOVED, READER].map(|seed| identity(seed).device_id());
+    let mut log = team.log.clone();
+    let mut account = Account::new(&team.log);
+    account.silent = Some(AccessCut::Device(first));
+    let mut replica = owner.connect().await;
+    for device in [first, second] {
+        let outcome = remove(&mut replica, &mut account, &mut log, Removal::Device(device)).await;
+        assert!(outcome.expect("removed").access_pending.is_some());
+    }
+    assert_eq!(listed(&team.log).len(), 1);
+    account.silent = None;
+    account.cuts.lock().expect("cuts").clear();
+    for left in [1, 0] {
+        let outcome = resume(&mut replica, &mut account, &mut log).await.expect("resumed");
+        assert!(outcome.access_pending.is_none());
+        let cuts = std::mem::take(&mut *account.cuts.lock().expect("cuts"));
+        assert_eq!(cuts.len(), left);
+        assert!(cuts.iter().all(|(access, _)| *access == AccessCut::Device(first)));
+    }
+}
+
+#[tokio::test]
+async fn a_recovery_code_does_not_follow_an_admin_removed_before_it_was_made() {
+    let mut team = Team::new();
+    let second = DeviceCode::new(&identity(SECOND), "device").expect("device code");
+    let pasted_at = team.keys.head();
+    team.change(&[SpaceChange::Admit { code: &second, seat: Seat::Owner, pasted_at }]);
+    let held = blobs(&team.log);
+    let held = held.iter().map(Vec::as_slice);
+    let earlier = team.keys.head();
+    let rogue = SpaceKeys::pinned(space(), earlier, &identity(SECOND), held).expect("earlier");
+    team.change(&[SpaceChange::RemoveDevice(identity(SECOND).device_id())]);
+    let recovery = RecoveryKey::generate(team.keys.head()).expect("recovery key");
+    let device = SpaceIdentity::of_recovery(&recovery).expect("identity");
+    let code = DeviceCode::new(&device, "recovery").expect("recovery code");
+    team.change(&[SpaceChange::Recovery(Some((&code, team.keys.head())))]);
+    let branch = [SpaceChange::Recovery(Some((&code, earlier)))];
+    let branch = rogue.propose(&identity(SECOND), &branch).expect("branch");
+    team.log.add(&branch);
+    let mut order = team.log.hashes();
+    order.rotate_right(1);
+    team.log.arrange(&order);
+    let offer = unlock(&recovery, &mut team.log.clone(), space()).await.expect("unlocked");
+    assert_eq!(offer.signer(), identity(OWNER).device_id());
 }

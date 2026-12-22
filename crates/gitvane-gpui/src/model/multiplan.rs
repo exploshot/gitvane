@@ -12,7 +12,7 @@ use shared_types::multiplan::{
     MultiplanSnapshot, MultiplanStanding, MultiplanStandingState, ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
-use workspace_runtime::multiplan::standings;
+use workspace_runtime::multiplan::{reached, standings};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use workspace_runtime::pull_request_offline::OfflineSelection;
 use workspace_runtime::space_presence::PlanPresence;
@@ -22,12 +22,13 @@ use gpui::Keystroke;
 
 use super::flow_canvas::flow_card_height;
 use super::flow_runs::MILLIS_PER_SECOND;
+use super::multiplan_edit::named_group;
 use super::multiplan_panel::{pr_questions, repository_notice};
 use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
 use super::times::{epoch_seconds, relative_short};
 use super::{
     CanvasPresence, MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene,
-    PillView, PresenceMark, invalid, stack_label,
+    PillView, PlanAction, PlanInput, PresenceMark, RepositoryPick, invalid, stack_label,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -115,8 +116,7 @@ impl WindowDraft {
 #[derive(Debug, Clone, Default)]
 struct StackPick {
     open: bool,
-    repositories: Vec<String>,
-    repository: Option<String>,
+    repository: RepositoryPick,
     stacks: Option<Vec<Stack>>,
 }
 
@@ -154,6 +154,7 @@ pub enum MultiplanAction {
     ClearFocus,
     QueueDecide(String),
     QueueView(String),
+    Plan(PlanAction),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,7 +450,7 @@ pub(super) fn find_pr<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> Result<&
     snapshot.prs.iter().find(|pr| pr.id == id).ok_or_else(|| missing_pr_for(id))
 }
 
-fn near_key(pr: &MultiplanPr, home: &MultiplanPr) -> String {
+pub(super) fn near_key(pr: &MultiplanPr, home: &MultiplanPr) -> String {
     let repository = repository_label(pr).name;
     let number =
         pr.key.strip_prefix(&repository).filter(|number| number.starts_with(PR_NUMBER_MARK));
@@ -471,6 +472,7 @@ fn node_facts(
     let labelled = standing.failure == Some(MultiplanFailure::CiRed)
         && standing.state == MultiplanStandingState::Failing;
     [
+        named_group(snapshot, pr).map(|(_, label)| label.to_owned()),
         (open > 0).then(|| copy::multiplan_open_questions(open)),
         ci_label(pr.ci).filter(|_| !labelled).map(str::to_owned),
         pr.estimated_minutes.map(copy::multiplan_estimate),
@@ -588,19 +590,15 @@ impl MultiplanGraphView {
 
     pub fn chain_of(&self, id: &str) -> Option<BTreeSet<usize>> {
         let start = self.index_of(id)?;
+        let edges = &self.scene.scene.edges;
         let reach = |forward: bool| {
-            let mut seen = BTreeSet::from([start]);
-            let mut frontier = vec![start];
-            while let Some(at) = frontier.pop() {
-                for edge in self.scene.scene.edges.iter().filter(|edge| edge.directed) {
+            reached(start, |at| {
+                edges.iter().filter(|edge| edge.directed).filter_map(move |edge| {
                     let (from, to) = (edge.from, edge.to);
                     let (here, there) = if forward { (from, to) } else { (to, from) };
-                    if here == at && seen.insert(there) {
-                        frontier.push(there);
-                    }
-                }
-            }
-            seen
+                    (here == at).then_some(there)
+                })
+            })
         };
         Some(&reach(true) | &reach(false))
     }
@@ -894,7 +892,8 @@ pub struct MultiplanTab {
     creating: Rc<Cell<bool>>,
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
-    nearby: Vec<MultiplanPr>,
+    pub(super) nearby: Vec<MultiplanPr>,
+    pub plan: PlanInput,
     pub(crate) nearby_loaded: bool,
     nearby_selected: BTreeSet<String>,
     nearby_query: String,
@@ -942,6 +941,7 @@ impl Default for MultiplanTab {
             approval: None,
             panel: MultiplanPanelInput::default(),
             nearby: Vec::new(),
+            plan: PlanInput::default(),
             nearby_loaded: false,
             nearby_selected: BTreeSet::new(),
             nearby_query: String::new(),
@@ -1458,29 +1458,30 @@ impl MultiplanTab {
         self.stack_pick.open
     }
 
-    pub fn open_stack_pick(&mut self, repositories: Vec<String>) {
-        self.stack_pick = StackPick { open: true, repositories, ..StackPick::default() };
+    pub fn open_stack_pick(&mut self, paths: Vec<String>) {
+        let repository = RepositoryPick { paths, chosen: None };
+        self.stack_pick = StackPick { open: true, repository, stacks: None };
     }
 
     pub fn close_stack_pick(&mut self) {
         self.stack_pick = StackPick::default();
     }
 
-    pub fn stack_repositories(&self) -> &[String] {
-        &self.stack_pick.repositories
+    pub fn stack_repository(&self) -> &RepositoryPick {
+        &self.stack_pick.repository
     }
 
     pub fn choose_stack_repository(&mut self, path: &str) -> Result<()> {
-        if !self.stack_pick.repositories.iter().any(|known| known == path) {
+        if !self.stack_pick.repository.paths.iter().any(|known| known == path) {
             return Err(invalid(copy::MULTIPLAN_STACKS_FAILED));
         }
-        self.stack_pick.repository = Some(path.to_owned());
+        self.stack_pick.repository.chosen = Some(path.to_owned());
         self.stack_pick.stacks = None;
         Ok(())
     }
 
     pub fn set_stack_choices(&mut self, path: &str, stacks: Vec<Stack>) {
-        if self.stack_pick.repository.as_deref() == Some(path) {
+        if self.stack_pick.repository.chosen.as_deref() == Some(path) {
             self.stack_pick.stacks = Some(stacks);
         }
     }
@@ -1493,6 +1494,7 @@ impl MultiplanTab {
         let path = self
             .stack_pick
             .repository
+            .chosen
             .clone()
             .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED))?;
         let stack = self
@@ -1799,6 +1801,7 @@ impl MultiplanTab {
         self.confirmed = false;
         self.open_pr_armed = false;
         self.nearby.clear();
+        self.plan = PlanInput::default();
         self.nearby_selected.clear();
         self.nearby_loaded = false;
         self.goal_editing = false;

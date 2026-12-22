@@ -61,6 +61,7 @@ mod message_list;
 mod modal_overlay;
 mod model_provider_form;
 mod multiplan;
+mod multiplan_edit;
 mod multiplan_panel;
 mod node_canvas;
 mod operations;

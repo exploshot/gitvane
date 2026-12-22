@@ -16,6 +16,10 @@ pub enum MultiplanRejection {
     BuildUnavailable,
     #[error("multiplan has queued or running builds")]
     BuildsActive,
+    #[error(
+        "{pr_key} is being built; wait for the build to end or stop it before you change the pull request or its order"
+    )]
+    PullRequestBuilding { pr_key: String },
     #[error("multiplan timestamp is unavailable")]
     TimestampUnavailable,
     #[error("multiplan was not found")]
@@ -78,4 +82,8 @@ pub enum MultiplanRejection {
     StepNotFound,
     #[error("multiplan step already exists")]
     DuplicateStep,
+    #[error("the value is empty, too long or not allowed for this programme")]
+    InvalidEdit,
+    #[error("the programme changed after this edit, so it cannot be undone")]
+    UndoUnavailable,
 }

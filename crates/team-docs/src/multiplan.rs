@@ -29,7 +29,7 @@ pub const MAX_PROGRAMME_PLANS: usize = 1024;
 pub const PROGRAMME_FACTS_INTERVAL_MS: i64 = 5 * 60 * 1000;
 pub const PROGRAMME_ROTATION_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / 2;
 pub const PROGRAMME_HISTORY_SHARE: usize = 3;
-const MAX_PLAN_MINUTES: i64 = 365 * 24 * 60;
+pub const MAX_PLAN_MINUTES: i64 = 365 * 24 * 60;
 
 trait Record: Serialize + DeserializeOwned {
     const CONTAINER: &'static str;

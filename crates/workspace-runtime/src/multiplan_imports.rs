@@ -47,7 +47,7 @@ pub(crate) fn stable_id(parts: &[&str]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-pub(crate) fn group_id(snapshot: &MultiplanSnapshot) -> String {
+pub fn group_id(snapshot: &MultiplanSnapshot) -> String {
     stable_id(&[&snapshot.multiplan.id, GROUP_LABEL])
 }
 
@@ -299,7 +299,10 @@ pub(crate) async fn refresh_provider_facts(
         }
     }
     for (pr_id, closed) in closed_states {
-        sync_closed_question(snapshot, &pr_id, closed)?;
+        let multiplan_id = snapshot.multiplan.id.clone();
+        if !store.is_multiplan_pr_building(multiplan_id, pr_id.clone()).await? {
+            sync_closed_question(snapshot, &pr_id, closed)?;
+        }
     }
     let prs = &snapshot.prs;
     snapshot

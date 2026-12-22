@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewCommand, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewSession,
-    PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
+    PreviewCommand, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewPrecondition,
+    PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
 };
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
@@ -58,6 +58,7 @@ pub struct PreviewPanelView {
 enum PreviewBody {
     Opening,
     Unavailable(PreviewUnavailable),
+    Preflight(Vec<PreviewPrecondition>),
     Open(Box<PreviewReviewState>),
 }
 
@@ -72,8 +73,25 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Capacity => copy::PREVIEW_UNAVAILABLE_CAPACITY,
         PreviewUnavailable::Session => copy::PREVIEW_UNAVAILABLE_SESSION,
         PreviewUnavailable::Workspace => copy::PREVIEW_UNAVAILABLE_WORKSPACE,
-        PreviewUnavailable::Guest => copy::PREVIEW_UNAVAILABLE_GUEST,
+        PreviewUnavailable::GuestRuntime => copy::PREVIEW_UNAVAILABLE_GUEST_RUNTIME,
+        PreviewUnavailable::GuestCommand => copy::PREVIEW_UNAVAILABLE_GUEST_COMMAND,
+        PreviewUnavailable::Precondition(reason) => precondition_line(reason),
         PreviewUnavailable::Storage => copy::PREVIEW_UNAVAILABLE_STORAGE,
+    }
+}
+
+pub fn precondition_line(reason: PreviewPrecondition) -> &'static str {
+    match reason {
+        PreviewPrecondition::Kvm => copy::PREVIEW_PREFLIGHT_KVM,
+        PreviewPrecondition::UserNamespaces => copy::PREVIEW_PREFLIGHT_USERNS,
+        PreviewPrecondition::AppArmor => copy::PREVIEW_PREFLIGHT_APPARMOR,
+        PreviewPrecondition::Entitlement => copy::PREVIEW_PREFLIGHT_ENTITLEMENT,
+        PreviewPrecondition::ScratchDisk => copy::PREVIEW_PREFLIGHT_SCRATCH,
+        PreviewPrecondition::GuestImage => copy::PREVIEW_PREFLIGHT_IMAGE,
+        PreviewPrecondition::GuestImageInvalid => copy::PREVIEW_PREFLIGHT_IMAGE_INVALID,
+        PreviewPrecondition::Sidecars => copy::PREVIEW_PREFLIGHT_SIDECARS,
+        PreviewPrecondition::Isolation => copy::PREVIEW_PREFLIGHT_ISOLATION,
+        PreviewPrecondition::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
     }
 }
 
@@ -253,6 +271,7 @@ impl PreviewModel {
         self.body = Some(match opened {
             PreviewReview::Opened(opened) => PreviewBody::Open(opened),
             PreviewReview::Unavailable(reason) => PreviewBody::Unavailable(reason),
+            PreviewReview::Preflight(reasons) => PreviewBody::Preflight(reasons),
         });
     }
 
@@ -269,7 +288,7 @@ impl PreviewModel {
     fn opened(&self) -> Option<&PreviewReviewState> {
         match self.body.as_ref()? {
             PreviewBody::Open(opened) => Some(opened),
-            PreviewBody::Opening | PreviewBody::Unavailable(_) => None,
+            PreviewBody::Opening | PreviewBody::Unavailable(_) | PreviewBody::Preflight(_) => None,
         }
     }
 
@@ -324,16 +343,26 @@ impl PreviewModel {
         self.sequence == sequence
     }
 
-    pub fn unavailable_message(&self) -> Option<&'static str> {
-        match self.body.as_ref()? {
+    pub fn unavailable_message(&self) -> Option<String> {
+        if let PreviewBody::Preflight(reasons) = self.body.as_ref()? {
+            return Some(
+                reasons
+                    .iter()
+                    .map(|reason| precondition_line(*reason))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        let line = match self.body.as_ref()? {
             PreviewBody::Unavailable(reason) => Some(unavailable_line(*reason)),
             PreviewBody::Open(opened) => match &opened.session {
                 PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
                 PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
                 PreviewSessionOutcome::Absent => None,
             },
-            PreviewBody::Opening => None,
-        }
+            PreviewBody::Opening | PreviewBody::Preflight(_) => None,
+        };
+        line.map(str::to_owned)
     }
 
     pub fn panel(&self, selected: Option<u64>) -> Option<PreviewPanelView> {

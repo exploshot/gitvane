@@ -15,32 +15,31 @@ pub fn preview_runtime_hovercard(
     on_install: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = theme::palette();
-    let unsupported = state == PreviewRuntimeState::UnavailableInBuild;
-    let title = if unsupported {
-        copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE
-    } else {
-        copy::REVIEW_PREVIEW_RUNTIME_MISSING
+    let title = match state.block() {
+        Some(line) => line,
+        None => copy::PREVIEW_OPEN,
     };
     let body = v_flex().child(
         div().text_color(rgb(palette.text_secondary)).child(copy::REVIEW_PREVIEW_CARD_PURPOSE),
     );
-    let action = (!unsupported).then(|| {
-        let installing = state == PreviewRuntimeState::Installing;
-        let label = if installing {
-            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING
-        } else {
-            copy::REVIEW_PREVIEW_INSTALL
-        };
-        (REVIEW_PREVIEW_INSTALL_ID, label, press_if(!installing, on_install))
-    });
-    let body = if unsupported {
-        body.child(div().child(copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE_DETAIL))
-    } else {
+    let action = matches!(state, PreviewRuntimeState::Missing | PreviewRuntimeState::Installing)
+        .then(|| {
+            let installing = state == PreviewRuntimeState::Installing;
+            let label = if installing {
+                copy::REVIEW_PREVIEW_RUNTIME_INSTALLING
+            } else {
+                copy::REVIEW_PREVIEW_INSTALL
+            };
+            (REVIEW_PREVIEW_INSTALL_ID, label, press_if(!installing, on_install))
+        });
+    let body = if matches!(state, PreviewRuntimeState::Missing | PreviewRuntimeState::Installing) {
         body.child(
             layout::row(layout::COMPACT)
                 .child(muted_text(copy::REVIEW_PREVIEW_CARD_MISSING_LABEL))
                 .child(div().child(copy::REVIEW_PREVIEW_CARD_MISSING)),
         )
+    } else {
+        body
     };
     hovercard_frame(
         REVIEW_PREVIEW_CARD_SELECTOR,

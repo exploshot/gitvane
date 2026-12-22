@@ -313,7 +313,7 @@ fn preview_footer_dispatches_install_and_disables_it_while_installing() {
     exercise(
         Box::new(|_, _| {
             molecules::preview_runtime_hovercard(
-                PreviewRuntimeState::UnavailableInBuild,
+                PreviewRuntimeState::Blocked(shared_types::preview::PreviewPrecondition::Sidecars),
                 |_, _, _| {},
             )
             .into_any_element()

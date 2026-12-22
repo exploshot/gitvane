@@ -113,6 +113,7 @@ pub struct ForegroundCompareOptions<'a> {
 
 pub struct InjectedPreviewGuest {
     pub launcher: Arc<dyn PreviewGuestLauncher>,
+    pub host: Arc<dyn workspace_runtime::preview_preflight::PreviewPreflightHost + Send + Sync>,
     pub layers: Arc<dyn PreviewGuestLayers>,
 }
 
@@ -324,7 +325,7 @@ pub async fn run_foreground_start(
             identity: identity.clone(),
         })
         .await?
-        && reason != PreviewUnavailable::Guest
+        && reason != PreviewUnavailable::GuestRuntime
     {
         let output = unavailable_for(START, reason)?;
         let code = output.exit_code();
@@ -332,7 +333,10 @@ pub async fn run_foreground_start(
         return Ok(code);
     }
     let Some(resource_dir) = resource_dir() else {
-        let output = unavailable_for(START, PreviewUnavailable::Guest)?;
+        let output = unavailable_for(
+            START,
+            PreviewUnavailable::Precondition(shared_types::preview::PreviewPrecondition::Sidecars),
+        )?;
         let code = output.exit_code();
         emit(output)?;
         return Ok(code);
@@ -1018,7 +1022,7 @@ async fn run_session_command(
         let deadline = tokio::time::Instant::now() + PREVIEW_STOP_TIMEOUT;
         loop {
             if tokio::time::Instant::now() >= deadline {
-                return unavailable_for(name, PreviewUnavailable::Guest);
+                return unavailable_for(name, PreviewUnavailable::GuestRuntime);
             }
             tokio::time::sleep(PREVIEW_STREAM_INTERVAL).await;
             let current = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
@@ -1055,10 +1059,12 @@ async fn run_session_command(
                         &PreviewSessionOutcome::Session(session),
                         format!("{endpoint}\n"),
                     ),
-                    None => unavailable_for(name, PreviewUnavailable::Guest),
+                    None => unavailable_for(name, PreviewUnavailable::GuestRuntime),
                 }
             }
-            PreviewSessionOutcome::Session(_) => unavailable_for(name, PreviewUnavailable::Guest),
+            PreviewSessionOutcome::Session(_) => {
+                unavailable_for(name, PreviewUnavailable::GuestRuntime)
+            }
             PreviewSessionOutcome::Absent => {
                 session_output(name, PreviewSessionOutcome::Absent, false)
             }
@@ -1113,10 +1119,8 @@ fn run_sources(
         None
     } else {
         let mut state = PreviewAdapterState::new(revision_root);
-        match state.source_paths(&changed_paths) {
-            Ok((paths, _)) if !paths.is_empty() => Some(paths),
-            Ok(_) | Err(_) => None,
-        }
+        let (paths, _) = state.source_paths(&changed_paths)?;
+        (!paths.is_empty()).then_some(paths)
     };
     let (status, source_paths, text) = match sources {
         Some(paths) => (PreviewManifestStatus::Ready, paths, READY_TEXT),
@@ -1532,7 +1536,8 @@ async fn prepare_comparison(
                     injected.launcher,
                     Arc::new(SystemPreviewClock),
                     injected.layers,
-                ),
+                )
+                .with_preflight_host(injected.host),
                 None => PreviewService::from_resources(
                     Arc::clone(&store),
                     &directory,

@@ -2899,14 +2899,46 @@ impl ReviewView {
     }
 
     fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
-        let probing = self.runtime.preview_guest_available();
+        let probing = self.runtime.preview_preflight();
         self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
             view.preview_card.dismiss();
             view.preview_runtime = match outcome {
-                Ok(state) => state,
+                Ok(reasons) => {
+                    let lines: Vec<String> = reasons
+                        .iter()
+                        .map(|reason| crate::model::precondition_line(*reason).to_owned())
+                        .collect();
+                    let target = view.model.target();
+                    let group = format!(
+                        "{}{}#{}",
+                        copy::PREVIEW_UNAVAILABLE_GROUP,
+                        target.full_path,
+                        target.number
+                    );
+                    view.messages.update(cx, |messages, cx| {
+                        messages.dismiss_group(&group, cx);
+                        if !lines.is_empty() {
+                            messages.push_keyed_lines_in(
+                                MessageKey::bare(group, MessageKind::PreviewUnavailable),
+                                MessageSeverity::Warning,
+                                None,
+                                copy::PREVIEW_OPEN_FAILED,
+                                &lines,
+                                cx,
+                            );
+                        }
+                    });
+                    match reasons.first() {
+                        None => PreviewRuntimeState::Available,
+                        Some(shared_types::preview::PreviewPrecondition::GuestImage) => {
+                            PreviewRuntimeState::Missing
+                        }
+                        Some(reason) => PreviewRuntimeState::Blocked(*reason),
+                    }
+                }
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
-                    PreviewRuntimeState::Missing
+                    PreviewRuntimeState::ProbeFailed
                 }
             };
             cx.notify();
@@ -3950,7 +3982,8 @@ impl Render for ReviewView {
                     self.preview_runtime,
                     PreviewRuntimeState::Missing
                         | PreviewRuntimeState::Installing
-                        | PreviewRuntimeState::UnavailableInBuild
+                        | PreviewRuntimeState::Blocked(_)
+                        | PreviewRuntimeState::ProbeFailed
                 )
                 .then_some(&on_preview_hover),
                 patch_block: self

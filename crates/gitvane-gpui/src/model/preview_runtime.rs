@@ -7,7 +7,8 @@ pub enum PreviewRuntimeState {
     Available,
     Missing,
     Installing,
-    UnavailableInBuild,
+    Blocked(shared_types::preview::PreviewPrecondition),
+    ProbeFailed,
 }
 
 impl PreviewRuntimeState {
@@ -17,7 +18,8 @@ impl PreviewRuntimeState {
             Self::Available => None,
             Self::Missing => Some(copy::REVIEW_PREVIEW_RUNTIME_MISSING),
             Self::Installing => Some(copy::REVIEW_PREVIEW_RUNTIME_INSTALLING),
-            Self::UnavailableInBuild => Some(copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE),
+            Self::Blocked(reason) => Some(super::pull_request_preview::precondition_line(reason)),
+            Self::ProbeFailed => Some(copy::REVIEW_PREVIEW_PROBE_FAILED),
         }
     }
 }

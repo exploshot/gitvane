@@ -1346,7 +1346,7 @@ fn terminal_output_escapes_flow_name_line_breaks() {
 }
 
 #[test]
-fn preview_sources_reads_the_shared_manifest_and_reports_missing_revision_as_unavailable() {
+fn preview_sources_preserves_missing_revision_and_invalid_path_errors() {
     let revision = tempfile::tempdir().unwrap();
     std::fs::create_dir(revision.path().join("src")).unwrap();
     std::fs::write(revision.path().join("src/Counter.jsx"), "component").unwrap();
@@ -1370,11 +1370,9 @@ fn preview_sources_reads_the_shared_manifest_and_reports_missing_revision_as_una
         "--changed-path",
         "src/Counter.jsx",
     ]);
-    assert!(missing.status.success());
+    assert!(!missing.status.success());
     let unavailable: serde_json::Value = serde_json::from_slice(&missing.stdout).unwrap();
-    common::assert_success(&unavailable, "preview.sources", "preview.sources");
-    assert_eq!(unavailable["result"]["status"], "unavailable");
-    assert_eq!(unavailable["result"]["sourcePaths"], serde_json::json!([]));
+    common::assert_failure(&unavailable, "repository_path_unavailable", "not_found");
 
     let foreign = common::gv([
         "--json",
@@ -1384,11 +1382,9 @@ fn preview_sources_reads_the_shared_manifest_and_reports_missing_revision_as_una
         "--changed-path",
         "../other-project/src/Counter.jsx",
     ]);
-    assert!(foreign.status.success());
+    assert!(!foreign.status.success());
     let rejected: serde_json::Value = serde_json::from_slice(&foreign.stdout).unwrap();
-    common::assert_success(&rejected, "preview.sources", "preview.sources");
-    assert_eq!(rejected["result"]["status"], "unavailable");
-    assert_eq!(rejected["result"]["sourcePaths"], serde_json::json!([]));
+    common::assert_failure(&rejected, "validation", "invalid_input");
 
     let remote = common::gv([
         "--json",

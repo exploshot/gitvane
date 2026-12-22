@@ -645,8 +645,25 @@ pub enum PreviewUnavailable {
     Capacity,
     Session,
     Workspace,
-    Guest,
+    GuestRuntime,
+    GuestCommand,
+    Precondition(PreviewPrecondition),
     Storage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewPrecondition {
+    Kvm,
+    UserNamespaces,
+    AppArmor,
+    Entitlement,
+    ScratchDisk,
+    GuestImage,
+    GuestImageInvalid,
+    Sidecars,
+    Isolation,
+    Hypervisor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -678,7 +678,14 @@ pub async fn remove_with_lock_probe(
 fn load_base(data_dir: &Path, architecture: GuestArchitecture) -> Result<GuestManifest> {
     let pin = pinned_artifact(architecture, "base")?;
     let cache = GuestLayerCache::new(data_dir)?;
-    current_base_view(&cache, architecture, &pin)?.0.ok_or_else(unavailable)
+    let (manifest, corrupt) = current_base_view(&cache, architecture, &pin)?;
+    match manifest {
+        Some(manifest) => Ok(manifest),
+        None if corrupt || cache.base_view_manifest(MAX_GUEST_MANIFEST_BYTES)?.is_some() => {
+            Err(refused(MicroVmRefusal::InvalidGuestDigest))
+        }
+        None => Err(unavailable()),
+    }
 }
 
 pub fn base_manifest(data_dir: &Path) -> Result<GuestManifest> {

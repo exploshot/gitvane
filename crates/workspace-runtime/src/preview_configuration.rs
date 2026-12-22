@@ -473,7 +473,9 @@ pub fn preview_configuration(
             PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::ProjectRoot)
         }
         Err(PreviewRejection::MissingImage) => {
-            PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)
+            PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Precondition(
+                shared_types::preview::PreviewPrecondition::GuestImage,
+            ))
         }
         Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
     }

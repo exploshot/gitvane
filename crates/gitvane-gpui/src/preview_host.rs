@@ -50,24 +50,20 @@ impl PreviewHost {
         Self { store, directory, service: Mutex::new(None) }
     }
 
-    pub fn service(&self, dashboard: &DashboardSession) -> Result<Option<Arc<PreviewService>>> {
+    pub fn service(&self, dashboard: &DashboardSession) -> Result<Arc<PreviewService>> {
         let mut slot = self
             .service
             .lock()
             .map_err(|_| Error::Ipc { detail: PREVIEW_LOCK_POISONED.to_owned() })?;
         if let Some(service) = slot.as_ref() {
-            return Ok(Some(Arc::clone(service)));
+            return Ok(Arc::clone(service));
         }
-        let resources = match discover_packaged_resource_directory() {
-            Ok(Some(resources)) => resources,
-            Ok(None) => return Ok(None),
-            Err(error) => return Err(error),
-        };
+        let resources = discover_packaged_resource_directory()?;
         let service = Arc::new(
             PreviewService::from_resources(
                 Arc::clone(&self.store),
                 &self.directory,
-                Some(resources.as_path()),
+                resources.as_deref(),
                 Arc::new(gitvane_core::guest_layers::preview_layers(
                     Arc::clone(&self.store),
                     dashboard.scheduler(),
@@ -78,7 +74,7 @@ impl PreviewHost {
             .with_scheduler(dashboard.scheduler()),
         );
         *slot = Some(Arc::clone(&service));
-        Ok(Some(service))
+        Ok(service)
     }
 
     pub async fn install_guest(&self) -> Result<()> {
@@ -92,8 +88,10 @@ pub async fn fetch_guest_layer(directory: &Path, name: &str) -> Result<()> {
     guest_layers::fetch(directory, name, &fetcher).await.map(|_| ())
 }
 
-pub async fn guest_available(service: Arc<PreviewService>) -> Result<bool> {
-    run_blocking(PREVIEW_PROBE_OPERATION, move || service.guest_available()).await
+pub async fn preflight(
+    service: Arc<PreviewService>,
+) -> Result<Vec<shared_types::preview::PreviewPrecondition>> {
+    run_blocking(PREVIEW_PROBE_OPERATION, move || service.preflight()).await
 }
 
 pub async fn open(

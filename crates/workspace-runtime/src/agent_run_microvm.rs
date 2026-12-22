@@ -819,8 +819,7 @@ impl MicroVmBundle {
         .with_user_layer(user_layer)
         .with_base_view_lease(base_view_lease);
         artifacts.verify(architecture, &manifest_digest)?;
-        let scratch_root = open_scratch_root(app_data_dir)?;
-        verify_scratch(app_data_dir, &scratch_root)?;
+        let scratch_root = verified_scratch_root(app_data_dir, verify_scratch)?;
         Ok(Self {
             architecture,
             manifest_digest,
@@ -1177,10 +1176,9 @@ fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
 
 #[cfg(target_os = "macos")]
 pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
-    let verified = open_scratch_root(app_data_dir)
-        .and_then(|root| verify_external_scratch(app_data_dir, &root));
+    let verified = check_scratch_root(app_data_dir);
     match verified {
-        Ok(()) => Ok(None),
+        Ok(_) => Ok(None),
         Err(Error::MicroVmRefused {
             reason:
                 reason @ (MicroVmRefusal::ScratchRootMissing | MicroVmRefusal::ScratchRootInvalid),
@@ -1188,6 +1186,33 @@ pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal
         }) => Ok(Some(reason)),
         Err(error) => Err(error),
     }
+}
+
+pub fn check_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
+    #[cfg(target_os = "macos")]
+    return verified_scratch_root(app_data_dir, verify_external_scratch);
+    #[cfg(not(target_os = "macos"))]
+    verified_scratch_root(app_data_dir, |_, _| Ok(()))
+}
+
+fn verified_scratch_root(
+    app_data_dir: &Path,
+    verify: impl FnOnce(&Path, &ScratchRoot) -> Result<()>,
+) -> Result<ScratchRoot> {
+    let root = open_scratch_root(app_data_dir)?;
+    verify(app_data_dir, &root)?;
+    Ok(root)
+}
+
+pub fn check_preview_sidecars(resource_dir: Option<&Path>) -> Result<()> {
+    let directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
+    #[cfg(target_os = "linux")]
+    LinuxSidecars::resolve(&directory.join(SIDECAR_DIRECTORY), host_architecture()?)?;
+    #[cfg(not(target_os = "linux"))]
+    if !directory.is_dir() {
+        return Err(artifact_error(MicroVmRefusal::MissingSidecar));
+    }
+    Ok(())
 }
 
 fn scratch_root_invalid(error: Error) -> Error {

@@ -1418,6 +1418,14 @@ impl CompareLauncher {
     }
 }
 
+impl workspace_runtime::preview_preflight::PreviewPreflightHost for CompareLauncher {
+    fn checks(
+        &self,
+    ) -> Vec<(shared_types::preview::PreviewPrecondition, shared_errors::Result<()>)> {
+        Vec::new()
+    }
+}
+
 impl workspace_runtime::preview::PreviewGuestLauncher for CompareLauncher {
     fn launch(
         &self,
@@ -1475,6 +1483,7 @@ fn preview_compare_output_failure_stops_the_launched_session() {
                 data_directory: Some(data.path()),
                 guest: Some(gitvane_cli::commands::preview::InjectedPreviewGuest {
                     launcher: launcher.clone(),
+                    host: launcher.clone(),
                     layers: std::sync::Arc::new(InstalledGuestLayers),
                 }),
             },
@@ -1512,6 +1521,7 @@ fn preview_compare_signal_failure_after_second_launch_refusal_stops_first_sessio
                 data_directory: Some(data.path()),
                 guest: Some(gitvane_cli::commands::preview::InjectedPreviewGuest {
                     launcher: launcher.clone(),
+                    host: launcher.clone(),
                     layers: std::sync::Arc::new(InstalledGuestLayers),
                 }),
             },

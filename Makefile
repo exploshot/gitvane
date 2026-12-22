@@ -200,13 +200,19 @@ build-cli:
 	$(GATE_PRECOMMAND) mkdir -p "dist/cli/$$target"; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d "dist/cli/$$target/.bundle.XXXXXX"); \
 	$(DAGGER_RUN) "$$@" export --path="$$temporary"; \
-	$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"; \
+	failed="dist/cli/$$target/.failed-bundle"; \
+	if ! $(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"; then \
+		$(GATE_PRECOMMAND) rm -rf "$$failed"; $(GATE_PRECOMMAND) mv "$$temporary" "$$failed"; temporary=; \
+		echo "build-cli: install failed, bundle kept; rerun: python3 tools/ci/install_cli.py $$failed dist/cli/$$target" >&2; exit 1; \
+	fi; \
+	$(GATE_PRECOMMAND) rm -rf "$$failed"; \
 	echo "CLI exported to dist/cli/$$target"
 
 .PHONY: install-cli
 install-cli: build-cli
 	@$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR" && \
-		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper"
+		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper" || \
+		{ echo "install-cli: failed, bundle kept; rerun: python3 tools/ci/install_cli.py dist/cli/$$CLI_TARGET $$CLI_INSTALL_DIR" >&2; exit 1; }
 
 lint:
 	$(DAGGER_RUN) fmt-check --source=.

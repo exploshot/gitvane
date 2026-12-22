@@ -193,11 +193,19 @@ pub struct PhoneRegistration {
     accepted: Option<PhoneList>,
     unsupported: Option<(PhoneList, Instant)>,
     removal_due: bool,
+    started: bool,
 }
 
 impl PhoneRegistration {
     pub fn new(store: Arc<store::SqlStore>, account: Arc<GitVaneAccountRelay>) -> Self {
-        Self { store, account, accepted: None, unsupported: None, removal_due: false }
+        Self {
+            store,
+            account,
+            accepted: None,
+            unsupported: None,
+            removal_due: false,
+            started: false,
+        }
     }
 
     pub fn phone_revoked(&mut self) {
@@ -207,14 +215,17 @@ impl PhoneRegistration {
     pub async fn refresh(&mut self) -> Result<()> {
         let signed_at = now_ms()?;
         let store = Arc::clone(&self.store);
-        let phones = run_blocking(COMPANION_OPERATION, move || {
-            if !uses_account_relay(&store)? {
-                return Ok(Vec::new());
-            }
+        let (used, mut phones) = run_blocking(COMPANION_OPERATION, move || {
             let paired = store::list_companion_devices(&store)?;
-            paired.iter().map(|phone| DeviceId::from_hex(&phone.id)).collect::<Result<Vec<_>>>()
+            let phones = paired.iter().map(|phone| DeviceId::from_hex(&phone.id));
+            Ok((uses_account_relay(&store)?, phones.collect::<Result<Vec<_>>>()?))
         })
         .await?;
+        if !used {
+            self.removal_due |= !self.started && !phones.is_empty();
+            phones.clear();
+        }
+        self.started = true;
         if phones.is_empty() && !self.removal_due {
             return Ok(());
         }

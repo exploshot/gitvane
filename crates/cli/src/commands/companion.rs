@@ -12,7 +12,7 @@ use providers::companion_iroh::CompanionService;
 use providers::team_document_iroh::{EndpointStatus, RelayMissing};
 use providers::transport::SpendCaller;
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{CompanionRejection, Error};
 use shared_types::companion::{
     CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome, PairingLink,
 };
@@ -48,8 +48,9 @@ const PAIR_CONFIRM: &str = "y";
 const PAIR_CONFIRMED: &str = "phone paired";
 const PAIR_DECLINED: &str = "phone rejected";
 const PAIR_ENDED: &str = "the pairing code expired or the phone left";
-const RELAY_KEEPS_PHONE: &str =
-    "the relay still lets the phone connect until GitVane or `gv companion serve` runs again: ";
+const RELAY_KEEPS_PHONE: &str = "the relay may still let the phone connect; a running GitVane removes it, otherwise run this command again or sign out and in again: ";
+const PHONE_NOT_PAIRED: &str =
+    "the phone is not paired with this computer; only its removal at the relay is tried again";
 const QUIET_MODULES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -129,7 +130,12 @@ pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Outpu
         }
         CompanionCommand::Revoke { device } => {
             let store = Arc::new(local_store()?);
-            revoke_companion(&store, &device)?;
+            match revoke_companion(&store, &device) {
+                Err(Error::Companion { reason: CompanionRejection::NotPaired }) => {
+                    eprintln!("{PHONE_NOT_PAIRED}");
+                }
+                revoked => revoked?,
+            }
             if let Err(error) = unregister_phone(store).await {
                 eprintln!("{RELAY_KEEPS_PHONE}{error}");
             }

@@ -231,6 +231,8 @@ pub async fn save_review_draft_impl(
     };
     let mut comments = Vec::with_capacity(draft.comments.len());
     for comment in draft.comments {
+        u32::try_from(comment.line_start).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?;
+        u32::try_from(comment.line_end).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
         comments.push(store::DraftCommentRecord {
             id: store::RecordId::parse(&comment.id)?,
             review_draft_id: store::RecordId::parse(&comment.review_draft_id)?,

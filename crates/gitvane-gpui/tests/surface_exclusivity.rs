@@ -2,8 +2,8 @@ use std::process::Command;
 
 use gitvane_gpui::element_ids::{
     BRANCH_REVIEW_PANEL_SELECTOR, COMMIT_CARD_ROOT_SELECTOR, DETAIL_EMPTY_SELECTOR,
-    DETAIL_HEADER_SELECTOR, DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR,
-    GRAPH_ROW_ACCENT_BAR_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR,
+    DETAIL_HEADER_SELECTOR, DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_LIST_SELECTOR,
+    GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR,
     MANAGEMENT_PANEL_SELECTOR, PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, RELEASE_PANEL_SELECTOR,
     REPO_PR_PANEL_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID, REPOSITORY_SIDEBAR_SELECTOR,
@@ -152,8 +152,8 @@ impl Mounted<'_> {
         assert!(diff || self.present(DIFF_EMPTY_SELECTOR));
     }
 
-    fn scroll_graph_to_the_end(&mut self) {
-        let list = self.bounds(GRAPH_LIST_SELECTOR).expect("graph list");
+    fn scroll_to_the_end(&mut self, selector: &str) {
+        let list = self.bounds(selector).expect("scrolled list");
         self.cx.simulate_event(ScrollEvent {
             position: list.center(),
             delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLL_PIXELS))),
@@ -286,7 +286,7 @@ fn history_restores_the_graph_after_any_subview() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
     assert!(mounted.bounds(&oldest).is_none());
-    mounted.scroll_graph_to_the_end();
+    mounted.scroll_to_the_end(GRAPH_LIST_SELECTOR);
     let scrolled = mounted.bounds(&oldest);
     assert!(scrolled.is_some());
     click_support::click(mounted.cx, oldest.clone());
@@ -504,6 +504,9 @@ fn a_ticket_card_closes_on_scroll_and_on_a_page_change() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
+    mounted.select_root_commit(&root);
+    mounted.settle("the diff list", |mounted| mounted.present(DIFF_LIST_SELECTOR));
+    mounted.wait_for_consistent_selection_once_idle();
     let view = mounted
         .shell
         .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned())
@@ -515,7 +518,7 @@ fn a_ticket_card_closes_on_scroll_and_on_a_page_change() {
         });
     };
     hover(&mut mounted);
-    mounted.scroll_graph_to_the_end();
+    mounted.scroll_to_the_end(DIFF_LIST_SELECTOR);
     assert!(view.read_with(&*mounted.cx, |view, _| view.ticket_card_key().is_none()));
     hover(&mut mounted);
     mounted.shell.update(mounted.cx, |shell, cx| shell.qa_open_page(ShellPage::Agents, cx));

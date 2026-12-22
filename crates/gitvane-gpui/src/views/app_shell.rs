@@ -1254,6 +1254,9 @@ impl AppShell {
         for view in self.open_repository_views() {
             view.update(cx, |view, cx| view.dismiss_ticket_card(cx));
         }
+        for review in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
+            review.update(cx, |review, _| review.release_escape_watch());
+        }
     }
 
     fn attach_reviews(&self, cx: &mut Context<Self>) {

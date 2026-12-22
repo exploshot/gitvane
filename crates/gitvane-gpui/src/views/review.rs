@@ -3045,6 +3045,10 @@ impl ReviewView {
         }
     }
 
+    pub(crate) fn release_escape_watch(&mut self) {
+        self.escape_watch = None;
+    }
+
     fn dismiss_ticket(&self, cx: &mut Context<Self>) {
         if let Some(repository) = self.repository.as_ref().and_then(WeakEntity::upgrade) {
             repository.update(cx, |view, cx| view.dismiss_ticket_card(cx));

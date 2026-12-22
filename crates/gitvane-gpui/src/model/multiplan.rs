@@ -1435,6 +1435,9 @@ impl MultiplanTab {
     }
 
     pub fn apply_target(&mut self, pr_key: String, branch: String) -> Result<()> {
+        if !self.provider_target_query().is_some_and(|(_, current)| current == pr_key) {
+            return Ok(());
+        }
         self.derived_target = Some((pr_key, branch));
         self.rebuild_approval()
     }

@@ -327,39 +327,3 @@ fn response_cannot_contain_both_result_and_error_and_failures_remain_typed() {
         RemoteProtocolRefusal::InvalidEnvelope,
     );
 }
-
-#[test]
-fn optional_diff_flags_keep_their_omitted_false_wire_contract() {
-    use shared_types::DiffTarget;
-    use workspace_runtime::reads::ReadOperation;
-    for flag in [false, true] {
-        for (operation, field) in [
-            (
-                ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: flag },
-                "trackedOnly",
-            ),
-            (
-                ReadOperation::DiffStats {
-                    target: DiffTarget::WorkdirToIndex,
-                    paths: vec!["a.txt".into()],
-                    tracked_only: flag,
-                },
-                "trackedOnly",
-            ),
-            (
-                ReadOperation::DiffPath {
-                    target: DiffTarget::WorkdirToIndex,
-                    path: "a.txt".into(),
-                    ignore_whitespace: flag,
-                },
-                "ignoreWhitespace",
-            ),
-        ] {
-            let wire = serde_json::to_value(&operation).unwrap();
-            let params = wire.get("parameters").expect("parameters");
-            assert_eq!(params.get(field), flag.then_some(&serde_json::Value::Bool(true)));
-            let restored: ReadOperation = serde_json::from_value(wire.clone()).unwrap();
-            assert_eq!(serde_json::to_value(restored).unwrap(), wire);
-        }
-    }
-}

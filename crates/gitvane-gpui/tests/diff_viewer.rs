@@ -546,6 +546,7 @@ fn file_view_retains_each_unavailable_reason() {
     else {
         panic!("refused file became text");
     };
+    let _: &gpui::SharedString = &reason;
     assert_eq!(reason, expected);
     let FileContent::Unavailable(reason) =
         FileContent::from_read(Ok(vec![255])).expect("unavailable pane")

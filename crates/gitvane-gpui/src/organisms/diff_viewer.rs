@@ -91,7 +91,7 @@ pub struct DependencyLens<'a> {
 
 pub enum FileContent {
     Text(String),
-    Unavailable(String),
+    Unavailable(SharedString),
 }
 
 impl FileContent {
@@ -102,11 +102,11 @@ impl FileContent {
         match outcome {
             Ok(bytes) => Ok(match String::from_utf8(bytes) {
                 Ok(text) => Self::Text(text),
-                Err(error) => Self::Unavailable(error.to_string()),
+                Err(error) => Self::Unavailable(error.to_string().into()),
             }),
             Err(
                 error @ (Error::FileInspectionRefused { .. } | Error::RevisionFileNotFound { .. }),
-            ) => Ok(Self::Unavailable(error.to_string())),
+            ) => Ok(Self::Unavailable(error.to_string().into())),
             Err(error) => Err(error),
         }
     }
@@ -762,7 +762,7 @@ fn file_body(file: FileText<'_>) -> AnyElement {
         FileContent::Text(content) => content,
         FileContent::Unavailable(reason) => {
             return empty_state(copy::FILE_VIEW_UNAVAILABLE, None, DIFF_EMPTY_SELECTOR)
-                .child(muted_text(reason.clone()))
+                .child(muted_text(reason))
                 .p_3()
                 .into_any_element();
         }

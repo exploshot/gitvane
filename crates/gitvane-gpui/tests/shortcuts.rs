@@ -440,14 +440,15 @@ fn every_registry_id_is_accepted_by_durable_validation() {
 #[test]
 fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
     use gitvane_gpui::{element_ids::DISCARD_CONFIRMATION, organisms::discard_confirmation};
-    use gpui::{Context, IntoElement, KeyUpEvent, Render, Window};
+    use gpui::prelude::*;
+    use gpui::{Context, FocusHandle, KeyUpEvent, Render, Window, div};
     use std::{cell::Cell, rc::Rc};
 
-    struct Dialog(Rc<Cell<usize>>);
+    struct Dialog(Rc<Cell<usize>>, FocusHandle);
     impl Render for Dialog {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let cancelled = Rc::clone(&self.0);
-            discard_confirmation(
+            div().track_focus(&self.1).child(discard_confirmation(
                 DISCARD_CONFIRMATION,
                 "Discard changes",
                 "tracked.txt",
@@ -455,7 +456,7 @@ fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
                 "Discard",
                 Box::new(|_, _, _| panic!("confirm must not receive initial focus")),
                 Box::new(move |_, _, _| cancelled.set(cancelled.get() + 1)),
-            )
+            ))
         }
     }
 
@@ -464,7 +465,7 @@ fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     crate::support::install_shortcuts(&mut cx);
-    let (_, window) = cx.add_window_view(move |_, _| Dialog(cancelled));
+    let (_, window) = cx.add_window_view(move |_, cx| Dialog(cancelled, cx.focus_handle()));
     crate::support::redraw(window);
     assert!(crate::support::bounds(window, DISCARD_CONFIRMATION.cancel_id.into()).is_some());
     window.simulate_keystrokes("space");
@@ -472,4 +473,13 @@ fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
     assert_eq!(observed.get(), 1);
     window.simulate_keystrokes("escape");
     assert_eq!(observed.get(), 2);
+    let panel = crate::support::bounds(window, DISCARD_CONFIRMATION.selector.into())
+        .expect("confirmation panel");
+    window.simulate_click(
+        panel.origin + gpui::point(gpui::px(1.0), gpui::px(1.0)),
+        gpui::Modifiers::none(),
+    );
+    crate::support::redraw(window);
+    window.simulate_keystrokes("escape");
+    assert_eq!(observed.get(), 3);
 }

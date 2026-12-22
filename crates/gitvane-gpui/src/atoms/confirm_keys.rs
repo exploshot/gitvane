@@ -52,8 +52,10 @@ impl RenderOnce for ConfirmKeys {
             })
             .read(cx)
             .clone();
-        let Self { confirm, cancel, panel, .. } = self;
+        let Self { id, confirm, cancel, panel } = self;
         div()
+            .id(id)
+            .focusable()
             .key_context(DIALOG_CONTEXT)
             .on_action(move |_: &CancelDialog, window, cx| cancel(window, cx))
             .when_some(confirm, |keys, confirm| {

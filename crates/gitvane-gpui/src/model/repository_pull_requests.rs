@@ -199,8 +199,7 @@ impl RowContext<'_> {
             .filter(|number| *number > 0)
             .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
         let signals = ViewerSignals::of(pull_request, *viewer, scope);
-        let requested = signals
-            .review_requested
+        let requested = (pull_request.state == PrQueryState::Open && signals.review_requested)
             .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
         let reference_urls =
             kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
@@ -832,8 +831,15 @@ impl RepositoryPullRequestsModel {
 
     fn recount_segments(&mut self) {
         let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
-        let counts = segment_counts(&loaded, &self.filter.parsed);
+        let mut counts = segment_counts(&loaded, &self.filter.parsed);
         if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
+            for ((state, count), held) in
+                PullRequestStateFilter::ORDERED.into_iter().zip(&mut counts).zip(&view.counts)
+            {
+                if state == self.filter.state && view.loading {
+                    count.clone_from(held);
+                }
+            }
             view.counts = counts;
         }
     }

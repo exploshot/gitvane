@@ -1190,3 +1190,135 @@ fn a_stack_layer_with_an_open_pull_request_resolves_it_and_opens_it_in_app() {
     assert_eq!(stacks.pull_request_number(0), Ok(FIRST_KEY));
     assert!(stacks.pull_request_number(1).is_err());
 }
+
+#[test]
+fn mergeability_is_only_shown_for_open_pull_requests() {
+    let rows = pull_request_support::listed_rows(vec![pull_request(NUMBER_FIRST, false)]);
+    assert_eq!(rows.len(), 1);
+    let mut detail = rows[0].detail.clone();
+    assert!(detail.mergeability.is_some());
+    detail.state = Some(PrQueryState::Closed);
+    detail.refresh_mergeability();
+    assert!(detail.mergeability.is_none());
+    detail.state = Some(PrQueryState::Merged);
+    detail.refresh_mergeability();
+    assert!(detail.mergeability.is_none());
+}
+
+#[test]
+fn review_request_pill_is_only_shown_for_open_pull_requests() {
+    use shared_types::provider::{ProviderAccount, ProviderDeployment, ProviderKind};
+
+    let mut listing = pull_request_support::linked_listing(vec![pull_request(NUMBER_FIRST, false)]);
+    listing.page.items[0].display.reviewers = Some(vec![PullRequestReviewerDisplay {
+        login: REREQUESTED_REVIEWER.to_owned(),
+        kind: Some(PullRequestReviewerDisplayKind::User),
+        avatar_url: None,
+        state: Some(PullRequestReviewerDisplayState::Requested),
+    }]);
+    let mut model = RepositoryPullRequestsModel::default();
+    model.set_viewers(&[ProviderAccount {
+        connection_id: listing.repository.connection_id.clone(),
+        kind: ProviderKind::GitHub,
+        deployment: ProviderDeployment::Cloud,
+        account_id: listing.page.provider_account_id.clone(),
+        login: REREQUESTED_REVIEWER.to_owned(),
+        api_origin: listing.repository.web_url.clone(),
+        web_origin: listing.repository.web_url.clone(),
+        server_version: None,
+    }]);
+    for state in [PrQueryState::Open, PrQueryState::Merged, PrQueryState::Closed] {
+        listing.page.items[0].state = state.clone();
+        load(&mut model, &RepositoryPullRequests::Linked(Box::new(listing.clone())));
+        let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+            panic!("linked body");
+        };
+        assert_eq!(view.rows.len(), listing.page.items.len());
+        let row = view.row(FIRST_KEY).expect("requested row");
+        assert!(row.viewer.review_requested);
+        assert!(!row.pills.is_empty());
+        assert_eq!(
+            row.pills.iter().any(|pill| pill.label == copy::PR_YOUR_REVIEW_REQUESTED),
+            state == PrQueryState::Open,
+        );
+    }
+}
+
+#[test]
+fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
+    use gitvane_gpui::atoms::StatusKind;
+    use gitvane_gpui::model::TooltipCard;
+    use shared_types::pull_request_ipc::PullRequestMergeability;
+
+    for (rollup, passed, failed, pending, status, shows_counts) in [
+        ("failure", 0, 0, 0, StatusKind::Failure, false),
+        ("failure", 5, 0, 0, StatusKind::Failure, false),
+        ("failure", 5, 1, 0, StatusKind::Failure, true),
+        ("success", 5, 0, 0, StatusKind::Success, true),
+    ] {
+        let mut item = pull_request(NUMBER_FIRST, false);
+        item.display.ci_rollup = Some(rollup.to_owned());
+        item.display.ci_success_count = Some(passed);
+        item.display.ci_failure_count = Some(failed);
+        item.display.ci_pending_count = Some(pending);
+        item.display.mergeability = Some(PullRequestMergeability::Mergeable);
+        let rows = pull_request_support::listed_rows(vec![item]);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(
+            row.detail.checks,
+            shows_counts.then(|| copy::repo_pr_checks(passed, failed, pending)),
+        );
+        let ci = row.detail.ci.as_ref().expect("provider CI verdict");
+        assert_eq!(ci.status, status);
+        assert_eq!(ci.pill.label, rollup);
+        assert!(!row.pills.is_empty());
+        assert!(row.pills.contains(&ci.pill));
+        assert_eq!(
+            ci.counts.map(|counts| (counts.passed, counts.failed, counts.pending)),
+            shows_counts.then_some((passed, failed, pending)),
+        );
+        let mut card = TooltipCard::titled(rollup);
+        if shows_counts {
+            card = card
+                .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
+                .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
+                .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string());
+        }
+        assert_eq!(ci.card, card);
+        let mut detail = row.detail.clone();
+        detail.refresh_mergeability();
+        assert_eq!(
+            detail.mergeability.expect("open mergeability").label,
+            if status == StatusKind::Failure {
+                copy::REPO_PR_NO_CONFLICTS
+            } else {
+                copy::REPO_PR_MERGEABLE
+            },
+        );
+    }
+}
+
+#[test]
+fn cached_state_tab_keeps_its_count_while_reloading() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert_eq!(view.rows.len(), EXPECTED_ROWS);
+    let counts = view.counts.clone();
+    assert_eq!(counts[0], Some(EXPECTED_ROWS.to_string()));
+    assert!(model.set_state_filter(PullRequestStateFilter::Merged));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert!(view.counts[2].is_none());
+    assert!(model.set_state_filter(PullRequestStateFilter::Open));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert!(view.loading);
+    assert_eq!(view.rows.len(), EXPECTED_ROWS);
+    assert_eq!(view.counts, counts);
+}

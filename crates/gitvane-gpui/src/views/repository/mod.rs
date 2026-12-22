@@ -408,6 +408,7 @@ pub struct RepositoryView {
     worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
+    ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     noticed: NoticedComposer,
     commit_prefix: Option<String>,
     working_scrolls: [ScrollHandle; SECTION_COUNT],
@@ -458,6 +459,7 @@ pub struct RepositoryView {
     operations: OperationsModel,
     management: ManagementModel,
     insights: InsightsModel,
+    insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     dependencies: Revised<[DependencyInsightsModel; 2]>,
     dependency_refresh_subscribed: bool,
     dependency_policy_focus: FocusRing,
@@ -621,6 +623,7 @@ impl RepositoryView {
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
+            ownership_subscription: None,
             noticed: NoticedComposer::QUIET,
             commit_prefix: None,
             working_scrolls: std::array::from_fn(|_| ScrollHandle::new()),
@@ -671,6 +674,7 @@ impl RepositoryView {
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
             insights: InsightsModel::default(),
+            insights_subscription: None,
             dependencies: Default::default(),
             dependency_refresh_subscribed: false,
             dependency_policy_focus: FocusRing::default(),
@@ -1374,6 +1378,7 @@ impl RepositoryView {
         self.stack.close();
         self.close_local_review();
         self.insights.close();
+        self.insights_subscription = None;
     }
 
     fn close_panels(&mut self) {
@@ -1550,6 +1555,8 @@ impl RepositoryView {
             messages.dismiss_group_except(&group, &[unavailable_line(reason)], cx)
         });
         self.selection_checks.cancel();
+        self.ownership_subscription = None;
+        self.ownership.reset();
         self.cancel_flights(cx);
         self.watch_refresh = None;
         self.forget_worktree_reads(cx);

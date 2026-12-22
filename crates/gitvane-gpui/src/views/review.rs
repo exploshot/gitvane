@@ -189,6 +189,7 @@ pub struct ReviewView {
     stack: ReviewStackNav,
     stack_open: bool,
     ownership: OwnershipGapsModel,
+    ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     saving_marks: bool,
     check_detail: CheckDetail,
     check_jump: CheckJump,
@@ -313,6 +314,7 @@ impl ReviewView {
             stack: ReviewStackNav::default(),
             stack_open: false,
             ownership: OwnershipGapsModel::default(),
+            ownership_subscription: None,
             saving_marks: false,
             check_detail: CheckDetail::default(),
             check_jump: CheckJump::AtTop,
@@ -481,6 +483,8 @@ impl ReviewView {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.ownership_subscription = None;
+        self.ownership.reset();
         let generation = self.model.begin();
         self.files_settled = false;
         self.load_drafts(cx);
@@ -1288,22 +1292,12 @@ impl ReviewView {
 
     fn load_ownership_gaps(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.ownership.begin();
-        self.read_ownership_gaps(generation, path, true, cx);
-    }
-
-    fn read_ownership_gaps(
-        &mut self,
-        generation: u64,
-        path: PathBuf,
-        tracked: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let loading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
-        let label = tracked.then_some(copy::JOB_LOADING_OWNERSHIP);
-        self.spawn_tracked(label, loading, cx, move |view, outcome, cx| {
+        let (subscription, loading) =
+            self.runtime.ownership_gaps(path.clone(), ownership_window_start());
+        self.ownership_subscription = Some(subscription);
+        self.spawn_tracked(copy::JOB_LOADING_OWNERSHIP, loading, cx, move |view, outcome, cx| {
             match view.ownership.apply(generation, outcome) {
-                OwnershipEffect::Stale | OwnershipEffect::Settled => {}
-                OwnershipEffect::Building => view.retry_ownership_gaps(generation, path, cx),
+                OwnershipEffect::Stale | OwnershipEffect::Settled | OwnershipEffect::Building => {}
                 OwnershipEffect::Unavailable(reason) => view.messages.update(cx, |messages, cx| {
                     messages.report_ownership_unavailable(&path, reason, cx);
                 }),
@@ -1338,20 +1332,6 @@ impl ReviewView {
             }
             Err(error) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
         }
-    }
-
-    fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(theme::OWNERSHIP_RETRY_INTERVAL).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.ownership.admits(generation) {
-                        view.read_ownership_gaps(generation, path, false, cx);
-                    }
-                });
-            }
-        })
-        .detach();
     }
 
     fn load_review_hotspots(&mut self, path: PathBuf, cx: &mut Context<Self>) {

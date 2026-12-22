@@ -164,10 +164,11 @@ fn punch_pick_carries_weekday_and_hour_over_the_range() {
 }
 
 #[test]
-fn polling_runs_while_building_or_incomplete_only() {
-    assert!(open_with(RepositoryActivity::Building).needs_poll());
-    assert!(open_with(ready(false, true)).needs_poll());
-    assert!(!open_with(ready(true, true)).needs_poll());
+fn index_wait_runs_while_building_or_incomplete_only() {
+    use gitvane_gpui::runtime::index_ready::activity_pending;
+    assert!(activity_pending(&RepositoryActivity::Building));
+    assert!(activity_pending(&ready(false, true)));
+    assert!(!activity_pending(&ready(true, true)));
 }
 
 #[test]
@@ -301,7 +302,6 @@ fn a_rejected_range_is_a_typed_failure_without_bars() {
     assert_eq!(bar_starts(&model), loaded);
     assert!(model.fail(rejected));
     assert_eq!(model.body(TODAY), InsightsBody::Unavailable);
-    assert!(!model.needs_poll());
 }
 
 #[test]

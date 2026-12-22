@@ -1,7 +1,5 @@
-use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use shared_types::repository_insights::{
@@ -25,7 +23,6 @@ pub const CALENDAR_DAYS: i64 = 366;
 pub const CALENDAR_CELLS: usize = CALENDAR_DAYS as usize;
 pub const SELECTION_LIMIT: u32 = 200;
 pub const LARGEST_INITIAL_LIMIT: usize = 10;
-pub const POLL_INTERVAL: Duration = Duration::from_millis(1000);
 const EPOCH_WEEKDAY_OFFSET: i64 = 3;
 pub const PUNCH_HOURS: usize = 24;
 const WEEKDAYS: usize = 7;
@@ -165,7 +162,6 @@ pub struct InsightsModel {
     pending: Option<LoadedWindow>,
     failed: bool,
     generation: u64,
-    job: Rc<Cell<Option<u64>>>,
     reported_unavailable: Option<&'static str>,
     updated_millis: Option<i64>,
 }
@@ -185,7 +181,6 @@ impl Default for InsightsModel {
             pending: None,
             failed: false,
             generation: 0,
-            job: Rc::default(),
             reported_unavailable: None,
             updated_millis: None,
         }
@@ -557,14 +552,6 @@ impl InsightsModel {
         true
     }
 
-    pub fn needs_poll(&self) -> bool {
-        matches!(
-            self.loaded.as_ref().map(|loaded| &loaded.activity),
-            Some(RepositoryActivity::Building)
-                | Some(RepositoryActivity::Ready { is_complete: false, .. })
-        )
-    }
-
     pub fn updated_label(&self) -> Option<String> {
         self.updated_millis.map(|millis| fetched_label(Some(millis)))
     }
@@ -580,22 +567,6 @@ impl InsightsModel {
 
     pub fn is_open(&self) -> bool {
         self.open
-    }
-
-    pub fn job(&self) -> Option<u64> {
-        self.job.get()
-    }
-
-    pub fn set_job(&self, job: u64) {
-        self.job.set(Some(job));
-    }
-
-    pub fn take_job(&self) -> Option<u64> {
-        self.job.take()
-    }
-
-    pub fn job_cell(&self) -> Rc<Cell<Option<u64>>> {
-        Rc::clone(&self.job)
     }
 
     pub fn changed_unavailable_line(&mut self) -> Option<&'static str> {

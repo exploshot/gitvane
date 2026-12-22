@@ -127,8 +127,9 @@ async fn relocating_a_comment_moves_its_lines_and_marks_it_fresh() {
 
     let relocated_head = seeded_oid(RELOCATED_HEAD_SEED);
     let moved = store
-        .relocate_draft_comment(
-            comment.id.clone(),
+        .relocate_draft_comment_if_current(
+            draft.clone(),
+            stale[0].clone(),
             RELOCATED_START,
             RELOCATED_END,
             relocated_head.clone(),

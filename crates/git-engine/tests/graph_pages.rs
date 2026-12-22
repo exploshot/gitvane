@@ -1431,22 +1431,19 @@ fn filtered_graph_keeps_side_branch_parent_and_hides_hidden_ancestor() {
         let tip = fixture.commit(TIP_TIME, &[visible, hidden_parent], "tip");
         fixture.tip("refs/heads/main", tip);
         fixture.tip("refs/heads/hidden", hidden_child);
-        let case = LogCase::new(tip, &[hidden_child], None, 1);
+        let case = LogCase::new(tip, &[hidden_child], None, 2);
         let store = GraphPageStore::new_portable(test_limits()).unwrap();
         let page = case_page(&store, &fixture, &case, true, None, 1).unwrap();
         assert_eq!(page.nodes.len(), 1);
         assert_eq!(page.nodes[0].parents, vec![visible.to_string(), hidden_parent.to_string()]);
-        let rendered = git_engine::render_graph_page_with_details(
-            fixture.path(),
-            None,
-            &page,
-            true,
-            &case.hidden,
-            &case.filter,
-            test_limits().parent_walk_options(GitEnvironmentPolicy::ScrubInherited),
-        )
-        .unwrap();
-        assert_eq!(rendered.resolved_parents, vec![vec![visible.to_string()]]);
+        let (shas, rendered) = page_log(&fixture, &case, true, true, 1, true);
+        assert_eq!(shas, vec![tip.to_string(), visible.to_string()]);
+        let expected = git_log_output(
+            &fixture,
+            &["--graph", "--oneline", "--no-decorate", "--topo-order"],
+            &case,
+        );
+        assert_eq!(rendered, expected);
     }
 }
 

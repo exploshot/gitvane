@@ -223,12 +223,4 @@ impl RepositoryIdentity {
     pub fn locator(&self) -> &RepositoryLocator {
         &self.locator
     }
-
-    pub fn is_same_repository(&self, other: &Self) -> bool {
-        self.scope == other.scope && self.remote_id == other.remote_id
-    }
-
-    pub fn renamed_to(&self, locator: RepositoryLocator) -> Self {
-        Self { scope: self.scope.clone(), remote_id: self.remote_id.clone(), locator }
-    }
 }

@@ -924,31 +924,6 @@ pub(crate) fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId
     })
 }
 
-pub(crate) fn relocate_draft_comment(
-    engine: &DurableEngine,
-    comment_id: &RecordId,
-    line_start: i32,
-    line_end: i32,
-    anchor_head_oid: &CommitOid,
-    relocated_at: i64,
-) -> Result<bool> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let relocated = draft_comment::stage_relocate(
-            snapshot,
-            &mut writes,
-            comment_id,
-            draft_comment::CommentPlacement {
-                line_start,
-                line_end,
-                anchor_head_oid,
-                updated_at: relocated_at,
-            },
-        )?;
-        Ok((writes, relocated))
-    })
-}
-
 pub(crate) fn relocate_draft_comment_if_current(
     engine: &DurableEngine,
     expected_draft: &ReviewDraftRecord,

@@ -317,10 +317,6 @@ impl CheckLog {
         copy::review_check_log_find_counter(self.position, self.hits.len(), self.hits_truncated)
     }
 
-    pub fn hit_count(&self) -> usize {
-        self.hits.len()
-    }
-
     pub fn position(&self) -> Option<usize> {
         self.position
     }

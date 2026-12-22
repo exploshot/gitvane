@@ -356,11 +356,21 @@ fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
     assert_eq!(scopes.len(), 8);
     for (index, left) in scopes.iter().enumerate() {
         let repository = identity(left);
-        let renamed = repository.renamed_to(RepositoryLocator::parse("renamed/project").unwrap());
-        assert!(repository.is_same_repository(&renamed));
+        let renamed = RepositoryIdentity::new(
+            repository.scope().clone(),
+            repository.remote_id().clone(),
+            RepositoryLocator::parse("renamed/project").unwrap(),
+        );
+        assert_eq!(repository.scope(), renamed.scope());
+        assert_eq!(repository.remote_id(), renamed.remote_id());
         for (other, right) in scopes.iter().enumerate() {
             assert_eq!(left.isolates(right), index != other);
-            assert_eq!(repository.is_same_repository(&identity(right)), index == other);
+            let other_repository = identity(right);
+            assert_eq!(
+                (repository.scope(), repository.remote_id())
+                    == (other_repository.scope(), other_repository.remote_id()),
+                index == other
+            );
         }
     }
 }

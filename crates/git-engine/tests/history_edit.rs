@@ -1,9 +1,8 @@
-use std::{fs, path::Path};
-
 use git2::{Oid, Repository, ResetType, Signature, Sort, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{CommitMoveDirection, ConsequenceBlocker, DestructiveOperation, HistoryEdit};
 use tempfile::TempDir;
+use test_support::{commit_path, signature};
 
 const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
@@ -100,25 +99,8 @@ fn checkout(repository: &Repository, reference: &str, target: Oid) {
 }
 
 fn commit(repository: &Repository, message: &str) -> Oid {
-    let path = format!("{message}.txt");
-    fs::write(repository.workdir().unwrap().join(&path), message).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(&path)).unwrap();
-    index.write().unwrap();
-    let tree_oid = index.write_tree().unwrap();
-    let tree = repository.find_tree(tree_oid).unwrap();
-    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL).unwrap();
-    repository
-        .commit(
-            Some(HEAD_REF),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .unwrap()
+    let author = signature(SIGNATURE_NAME, SIGNATURE_EMAIL);
+    commit_path(repository, &format!("{message}.txt"), message, message, &author)
 }
 
 fn merge(repository: &Repository, message: &str, first: Oid, second: Oid) -> Oid {

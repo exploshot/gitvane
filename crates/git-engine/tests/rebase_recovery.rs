@@ -8,7 +8,7 @@ use std::{
 
 use git2::{Oid, Repository};
 use shared_types::{RebaseAction, RebasePause, RebasePlan, RebaseRecoveryPhase};
-use test_support::{configure_identity, signature};
+use test_support::{commit_path, configure_identity, signature};
 
 const COMMITTER_NAME: &str = "Recovery test";
 const COMMITTER_EMAIL: &str = "recovery@example.test";
@@ -113,23 +113,8 @@ impl Drop for Fixture {
 }
 
 fn commit(repository: &Repository, contents: &[u8]) -> Oid {
-    fs::write(repository.workdir().unwrap().join(FILE), contents).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = signature("Recovery test", "recovery@example.test");
-    repository
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            "fixture",
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .unwrap()
+    let author = signature("Recovery test", "recovery@example.test");
+    commit_path(repository, FILE, contents, "fixture", &author)
 }
 
 fn edit_session(pause: &RebasePause, change: impl FnOnce(&mut serde_json::Value)) {

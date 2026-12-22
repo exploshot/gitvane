@@ -1,7 +1,4 @@
-use std::fs;
-use std::path::Path;
-
-use git2::{IndexAddOption, Repository, Signature};
+use git2::Repository;
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewInventorySource,
@@ -13,6 +10,7 @@ use shared_types::{
     ReviewFileLineCoverage, ReviewLineUnavailableReason, provider::ProviderKind,
 };
 use tempfile::TempDir;
+use test_support::{commit_worktree as commit, write_file as write};
 
 const BASE_CONTENT: &str = "before\n";
 const HEAD_CONTENT: &str = "after\n";
@@ -37,31 +35,6 @@ struct Fixture {
     directory: TempDir,
     base_oid: String,
     head_oid: String,
-}
-
-fn write(root: &Path, path: &str, content: &[u8]) {
-    let target = root.join(path);
-    fs::create_dir_all(target.parent().expect("fixture parent")).expect("create fixture parent");
-    fs::write(target, content).expect("write fixture file");
-}
-
-fn commit(repository: &Repository, message: &str) -> String {
-    let mut index = repository.index().expect("open fixture index");
-    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write fixture index");
-    let tree_oid = index.write_tree().expect("write fixture tree");
-    let tree = repository.find_tree(tree_oid).expect("find fixture tree");
-    let signature = Signature::now("Fixture", "fixture@example.com").expect("fixture signature");
-    let parent = repository
-        .head()
-        .ok()
-        .and_then(|head| head.target())
-        .map(|oid| repository.find_commit(oid).expect("find fixture parent"));
-    let parents = parent.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
-        .expect("commit fixture")
-        .to_string()
 }
 
 fn fixture() -> Fixture {

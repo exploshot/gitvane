@@ -1,4 +1,5 @@
 use super::*;
+use git_fixtures::git;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicUsize;
@@ -850,11 +851,6 @@ async fn history_index_worker_leaves_capacity_for_foreground_reads() {
             .expect("heavy read"),
         43,
     );
-}
-
-fn git(path: &Path, arguments: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(path).args(arguments).output().expect("git");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[tokio::test]

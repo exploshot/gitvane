@@ -3,12 +3,13 @@ use std::{
     process,
 };
 
-use git2::{BranchType, Repository, RepositoryState, Signature, WorktreeLockStatus};
+use git2::{BranchType, Repository, RepositoryState, WorktreeLockStatus};
 use shared_errors::{Error, NestedReason};
 use shared_types::{
     CheckoutRequest, ConsequenceBlocker, DestructiveOperation, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest,
 };
+use test_support::test_signature;
 
 const FEATURE_BRANCH: &str = "feature";
 const UPSTREAM_BRANCH: &str = "integrated";
@@ -63,10 +64,6 @@ fn scratch_path(name: &str) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-worktree-lock-{name}-{}", process::id()));
     path
-}
-
-fn test_signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
 }
 
 fn build_fixture(name: &str) -> Fixture {

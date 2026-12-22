@@ -493,14 +493,7 @@ impl AgentRunner for FakeMicroVmRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 #[tokio::test]

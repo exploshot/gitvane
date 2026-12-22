@@ -1,11 +1,11 @@
 use providers::transport::SpendCaller;
 use std::path::Path;
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use crate::git_fixture::git;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
@@ -25,7 +25,6 @@ fn redraw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 200;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const REMOTE_URLS: [&str; 6] = [
@@ -40,19 +39,6 @@ const ACCOUNT_HOST: &str = "github.com";
 const ACCOUNT_ORIGIN: &str = "https://github.com:443";
 const ACCOUNT_REMOTE_ID: &str = "added-account";
 const ACCOUNT_CREDENTIAL: &str = "keychain:github.com/added-account";
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 fn notice_reason(view: &Entity<RepositoryView>, cx: &VisualTestContext) -> Option<String> {
     view.read_with(cx, |view, _| match view.pull_requests_body() {

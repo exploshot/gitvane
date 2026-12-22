@@ -18,8 +18,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmSessionId};
 use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
-    RunKind, RunState,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
+    RunState,
 };
 use shared_types::microvm::{
     GuestArchitecture, GuestExit, SessionDescription, SessionEvent, TeardownReport,
@@ -202,14 +202,7 @@ impl AgentRunner for FakeMicroVmRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    test_support::recover_nothing!();
 }
 
 fn launch(micro_vm: bool) -> RunLaunchConfig {

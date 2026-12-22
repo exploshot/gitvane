@@ -1,7 +1,7 @@
 use crate::common;
 use agents::{
     AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RepositoryLeaseFence,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopProof, RunnerStopReport, SystemLeaseClock,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
 };
 use clap::Parser;
 use gitvane_cli::Cli;
@@ -203,14 +203,7 @@ impl AgentRunner for DoorbellRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    test_support::recover_nothing!();
 }
 
 struct InProcessMcpHost;

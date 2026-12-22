@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 use crate::common;
 
+use crate::common::signature;
 use common::{AUTHOR, EMAIL, gv_in, json_in};
 use std::fs;
 use std::path::Path;
@@ -80,10 +81,6 @@ struct RebaseFixture {
     topic1: git2::Oid,
     topic2: git2::Oid,
     upstream1: git2::Oid,
-}
-
-fn signature() -> git2::Signature<'static> {
-    git2::Signature::now(AUTHOR, EMAIL).unwrap()
 }
 
 fn commit_on_head(

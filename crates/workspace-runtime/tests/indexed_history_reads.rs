@@ -8,6 +8,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use git_fixtures::git;
 use shared_errors::{Error, HistoryIndexRetry, Result};
 use shared_types::HistoryIndexStatus;
 use shared_types::provider::ProviderKind;
@@ -81,11 +82,6 @@ async fn history_index_refuses_a_repository_that_no_longer_opens() {
         )
         .expect("typed ownership result");
     assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
-}
-
-fn git(path: &Path, arguments: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(path).args(arguments).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn revision_shas(path: &Path) -> BTreeSet<String> {

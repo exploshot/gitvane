@@ -1,5 +1,6 @@
 use crate::common;
 
+use crate::common::commit_path;
 use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
 use git2::build::CheckoutBuilder;
 use gitvane_cli::target::PathDisplay;
@@ -21,17 +22,7 @@ const SOURCE_CONTENT: &str = "incoming\n";
 const TARGET_CONTENT: &str = "current\n";
 
 fn commit_change(fixture: &common::Fixture, content: &str) -> git2::Oid {
-    std::fs::write(fixture.path.join(TRACKED), content).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(std::path::Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "conflicting change", &tree, &[&parent])
-        .unwrap()
+    commit_path(&fixture.repo, TRACKED, content, "conflicting change")
 }
 
 fn external_merge(named_source: bool) -> (common::Fixture, String) {

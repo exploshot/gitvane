@@ -2,7 +2,6 @@ use providers::transport::SpendCaller;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,6 +11,7 @@ use crate::click_support;
 use crate::shell_support;
 use crate::support;
 
+use crate::git_fixture::git;
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
@@ -1948,7 +1948,6 @@ fn the_tab_strip_hides_the_in_app_window_controls_under_server_decorations() {
     assert_eq!(present, [false; WINDOW_CONTROL_IDS.len()]);
 }
 
-const NULL_DEVICE: &str = "/dev/null";
 const THIRD_PATH: &str = "/work/gone-third";
 const SESSION_SURFACE: &str = "graph";
 const DRAG_STEP_PX: f32 = 12.0;
@@ -2328,19 +2327,6 @@ fn a_vue_written_session_restores_without_losing_review_or_unshown_tabs() {
     let kept_ids: Vec<&str> = kept.tabs.iter().map(|tab| tab.id.as_str()).collect();
     assert_eq!(kept_ids, ["tab-1", "tab-2", "tab-3", "tab-4"]);
     assert_eq!(kept.active_tab_id.as_deref(), Some("tab-1"));
-}
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .args(args)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn seed_repository(directory: &Path) {

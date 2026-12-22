@@ -15,8 +15,8 @@ use shared_errors::{
     AgentRunError, Error, FlowRejection, MicroVmSessionId, MultiplanRejection, Result,
 };
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
-    RunFailure, RunKind, RunState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunFailure,
+    RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRun,
@@ -340,14 +340,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 struct CommittingRunner {
@@ -500,14 +493,7 @@ impl AgentRunner for CommittingRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 fn commit_in_worktree(path: &Path, content: &str) {
@@ -657,14 +643,7 @@ impl AgentRunner for FlowAuthorRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 struct FailedPlanRunner {
@@ -723,14 +702,7 @@ impl AgentRunner for FailedPlanRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 struct SuspendedGuest {
@@ -810,14 +782,7 @@ impl AgentRunner for SuspendedAgentRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 struct PhaseLiveRunner {

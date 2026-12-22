@@ -1,12 +1,10 @@
-use std::fs;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use git_engine::{
     ReviewDiffFileEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     exact_tree_to_tree_review_evidence,
 };
-use git2::{IndexAddOption, Repository, Signature};
+use git2::Repository;
 use review_analysis::{analyze_pull_request, analyze_pull_request_with_rules_and_phase_durations};
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
@@ -15,6 +13,7 @@ use shared_types::{
     ReviewPriority, provider::ProviderKind,
 };
 use tempfile::TempDir;
+use test_support::{commit_worktree as commit, write_file};
 
 const PLAIN_FILE_COUNT: usize = 1_999;
 const PLAIN_FILE_LINES: usize = 50;
@@ -58,32 +57,6 @@ impl Fixture {
     fn repo_path(&self) -> &str {
         self.directory.path().to_str().expect("fixture path is UTF-8")
     }
-}
-
-fn write_file(root: &Path, path: &str, content: &str) {
-    let target = root.join(path);
-    fs::create_dir_all(target.parent().expect("fixture file has a parent"))
-        .expect("create fixture directory");
-    fs::write(target, content).expect("write fixture file");
-}
-
-fn commit(repository: &Repository, message: &str) -> String {
-    let mut index = repository.index().expect("open fixture index");
-    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write fixture index");
-    let tree_oid = index.write_tree().expect("write fixture tree");
-    let tree = repository.find_tree(tree_oid).expect("find fixture tree");
-    let signature = Signature::now("Fixture", "fixture@example.com").expect("fixture signature");
-    let parent = repository
-        .head()
-        .ok()
-        .and_then(|head| head.target())
-        .map(|oid| repository.find_commit(oid).expect("find fixture parent"));
-    let parents = parent.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
-        .expect("commit fixture")
-        .to_string()
 }
 
 fn review_scope(base_oid: String, head_oid: String) -> ReviewAnalysisScope {

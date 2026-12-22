@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use git_fixtures::git;
 use shared_errors::{Error, Result as EngineResult};
 use shared_types::{PullPolicy, PullRequest};
 use workspace_runtime::repository_watch::{MAX_SUBSCRIPTIONS, RepositoryWatchService};
@@ -42,11 +43,6 @@ fn deleted_watched_repository_emits_typed_unavailable_event() {
         }
     }
     service.shutdown().unwrap();
-}
-
-fn git(path: &Path, args: &[&str]) {
-    let result = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
 }
 
 #[test]

@@ -13,6 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::common::commit_file;
 use common::{
     bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
     test_signature,
@@ -562,16 +563,6 @@ impl Scenario {
 
 fn tip(repo: &Repository, branch_name: &str) -> Oid {
     repo.refname_to_id(&format!("{REF_PREFIX}{branch_name}")).unwrap()
-}
-
-fn commit_file(repo: &Repository, parent: Oid, path: &str, content: &str, message: &str) -> Oid {
-    let parent = repo.find_commit(parent).unwrap();
-    let blob = repo.blob(content.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
-    builder.insert(path, blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap()
 }
 
 fn branch_file_commit(

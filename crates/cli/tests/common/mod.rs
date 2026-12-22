@@ -69,26 +69,31 @@ pub fn repository() -> Fixture {
     index.add_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = signature();
     let head = repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
     drop(tree);
     Fixture { temp, path, repo, head }
 }
 
+pub fn signature() -> git2::Signature<'static> {
+    test_support::signature(AUTHOR, EMAIL)
+}
+
+pub fn commit_path(
+    repo: &git2::Repository,
+    relative: &str,
+    content: impl AsRef<[u8]>,
+    message: &str,
+) -> git2::Oid {
+    test_support::commit_path(repo, relative, content, message, &signature())
+}
+
+pub fn configure_identity(repo: &git2::Repository) {
+    test_support::configure_identity(repo, AUTHOR, EMAIL);
+}
+
 pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>) {
-    let full = fixture.path.join(relative);
-    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-    std::fs::write(&full, content).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(relative)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "add file", &tree, &[&parent])
-        .unwrap();
+    commit_path(&fixture.repo, relative, content, "add file");
 }
 
 pub fn commit_on(
@@ -97,7 +102,7 @@ pub fn commit_on(
     parents: &[git2::Oid],
     message: &str,
 ) -> git2::Oid {
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = signature();
     let parents: Vec<_> = parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
     let parent_refs: Vec<_> = parents.iter().collect();
     repo.commit(
@@ -126,7 +131,7 @@ pub fn matched(reply: &Value) -> Vec<String> {
 pub fn create_contained_branch(fixture: &Fixture, name: &str) {
     let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let signature = signature();
     let branch_tip = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "branch work", &tree, &[&parent])

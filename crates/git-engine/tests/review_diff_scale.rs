@@ -6,10 +6,11 @@ use git_engine::{
     ReviewDiffFileEvidence, ReviewDiffPatchEvidence, checked_review_file_diff,
     exact_tree_to_tree_review_evidence,
 };
-use git2::{IndexAddOption, Repository, Signature};
+use git2::Repository;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffHunk, DiffLineOrigin};
 use tempfile::TempDir;
+use test_support::{commit_worktree as commit, write_file};
 
 const SCALE_FILE_COUNT: usize = 2_000;
 const SCALE_FILE_LINES: usize = 50;
@@ -40,32 +41,6 @@ impl Fixture {
 
 type ProjectedLine = (DiffLineOrigin, Option<u32>, Option<u32>, String);
 type ProjectedHunk = (String, u32, u32, u32, u32, Vec<ProjectedLine>);
-
-fn write_file(root: &Path, path: &str, content: &str) {
-    let target = root.join(path);
-    fs::create_dir_all(target.parent().expect("fixture file has a parent"))
-        .expect("create fixture directory");
-    fs::write(target, content).expect("write fixture file");
-}
-
-fn commit(repository: &Repository, message: &str) -> String {
-    let mut index = repository.index().expect("open fixture index");
-    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write fixture index");
-    let tree_oid = index.write_tree().expect("write fixture tree");
-    let tree = repository.find_tree(tree_oid).expect("find fixture tree");
-    let signature = Signature::now("Fixture", "fixture@example.test").expect("fixture signature");
-    let parent = repository
-        .head()
-        .ok()
-        .and_then(|head| head.target())
-        .map(|oid| repository.find_commit(oid).expect("find fixture parent"));
-    let parents = parent.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
-        .expect("commit fixture")
-        .to_string()
-}
 
 fn scale_path(index: usize) -> String {
     format!("src/scale/file-{index:04}.rs")

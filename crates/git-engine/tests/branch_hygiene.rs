@@ -2,7 +2,7 @@ use crate::common;
 
 use std::collections::BTreeSet;
 
-use common::{scratch_repo_path, test_signature};
+use common::{ScratchRepo, commit_with_files, init_repo, scratch_repo_path, test_signature};
 use git_engine::{BranchHygieneLimits, branch_divergences, branch_tip_activity};
 use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
@@ -117,30 +117,6 @@ fn single_branch_classifier_has_no_explanatory_comment() {
     assert_eq!(comment_lines, [SINGLE_BRANCH_CLASSIFIER_TICKET_POINTER]);
 }
 
-struct ScratchRepo {
-    repo: Repository,
-    path: std::path::PathBuf,
-}
-
-impl Drop for ScratchRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-impl ScratchRepo {
-    fn path(&self) -> &str {
-        self.path.to_str().unwrap()
-    }
-}
-
-fn init_repo(name: &str) -> ScratchRepo {
-    let path = scratch_repo_path(name);
-    std::fs::create_dir_all(&path).unwrap();
-    let repo = Repository::init(&path).unwrap();
-    ScratchRepo { repo, path }
-}
-
 fn root_commit(repo: &Repository) -> Oid {
     let blob = repo.blob(BASE_CONTENT.as_bytes()).unwrap();
     let mut builder = repo.treebuilder(None).unwrap();
@@ -148,18 +124,6 @@ fn root_commit(repo: &Repository) -> Oid {
     let tree = repo.find_tree(builder.write().unwrap()).unwrap();
     let signature = test_signature();
     repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
-}
-
-fn commit_with_files(repo: &Repository, parent: Oid, message: &str, files: &[(&str, &str)]) -> Oid {
-    let parent_commit = repo.find_commit(parent).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
-    for (path, content) in files {
-        let blob = repo.blob(content.as_bytes()).unwrap();
-        builder.insert(*path, blob, FILE_MODE).unwrap();
-    }
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
 }
 
 fn commit_removing_file(repo: &Repository, parent: Oid, message: &str, path: &str) -> Oid {

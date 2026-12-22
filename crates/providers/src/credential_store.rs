@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use CredentialStoreUnavailableReason::{Slow, Unrecognised};
@@ -52,6 +52,7 @@ struct Gate {
 }
 
 static GATES: OnceLock<Mutex<HashMap<String, Gate>>> = OnceLock::new();
+static GATE_SETTLED: Condvar = Condvar::new();
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 pub type CredentialMutationGuard = Arc<dyn Send + Sync>;
@@ -196,6 +197,7 @@ pub fn retry_all() -> Result<()> {
             gate.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
         }
     }
+    GATE_SETTLED.notify_all();
     Ok(())
 }
 
@@ -362,6 +364,16 @@ where
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
     {
         let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
+        if kind != AccessKind::Mutation {
+            state = GATE_SETTLED
+                .wait_timeout_while(state, deadline, |gates| {
+                    gates.get(&account_key).is_some_and(|gate| {
+                        gate.pending && !gate.mutation_pending && Instant::now() < gate.deadline_at
+                    })
+                })
+                .map_err(|_| unavailable(Unrecognised))?
+                .0;
+        }
         let (workers, mutation_revision) = if let Some(gate) = state.get_mut(&account_key) {
             if gate.mutation_pending {
                 return Err(unavailable(Slow));
@@ -433,6 +445,7 @@ where
                     gate.pending = false;
                     gate.cached = cached;
                     drop(sender.send(result));
+                    GATE_SETTLED.notify_all();
                 }
             }
             Err(error) => drop(sender.send(Err(error))),
@@ -448,6 +461,7 @@ where
                 gate.retry_at = Instant::now();
             }
         }
+        GATE_SETTLED.notify_all();
         return Err(unavailable(Unrecognised));
     }
     let reason = match receiver.recv_timeout(deadline) {

@@ -163,6 +163,7 @@ pub(crate) struct HunkTokens {
 pub(crate) struct RustLineScope {
     external_modules: Vec<(String, Vec<String>)>,
     imports: Vec<(String, Vec<String>)>,
+    pub(crate) unreadable_import: bool,
     lex_state: RustLexState,
 }
 
@@ -998,6 +999,28 @@ fn clone_rust_scope_snapshot(scope: &[String], allocated_bytes: &mut usize) -> R
     Ok(scope.to_vec())
 }
 
+fn precise_capture(code: &str) -> bool {
+    code.strip_prefix("use").is_some_and(|rest| rest.trim_start().starts_with('<'))
+}
+
+fn record_rust_import(
+    line: &mut RustLineScope,
+    source: &str,
+    scope: &[String],
+    allocated_bytes: &mut usize,
+) -> Result<()> {
+    match rust_import_specifiers(source) {
+        Ok(specifiers) => {
+            for specifier in specifiers {
+                let scope = clone_rust_scope_snapshot(scope, allocated_bytes)?;
+                line.imports.push((specifier, scope));
+            }
+        }
+        Err(_) => line.unreadable_import = true,
+    }
+    Ok(())
+}
+
 pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
     let line_count = source.lines().count();
     let scope_bytes = line_count
@@ -1022,6 +1045,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
         scopes.push(RustLineScope {
             external_modules: Vec::new(),
             imports: Vec::new(),
+            unreadable_import: false,
             lex_state: state,
         });
         let line_index = scopes.len() - 1;
@@ -1036,10 +1060,12 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
             {
                 import.push('\n');
                 import.push_str(&code[..semicolon.start]);
-                for specifier in rust_import_specifiers(&import)? {
-                    let scope = clone_rust_scope_snapshot(&scope, &mut scope_snapshot_bytes)?;
-                    scopes[start_line].imports.push((specifier, scope));
-                }
+                record_rust_import(
+                    &mut scopes[start_line],
+                    &import,
+                    &scope,
+                    &mut scope_snapshot_bytes,
+                )?;
                 index = semicolon_index + 1;
             } else {
                 import.push('\n');
@@ -1117,7 +1143,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                     pending_module = None;
                     awaiting_name = true;
                 }
-                RustCodeToken::Word("use") => {
+                RustCodeToken::Word("use") if !precise_capture(&code[located.start..]) => {
                     if let Some(end) = code_tokens
                         .iter()
                         .skip(index + 1)
@@ -1126,11 +1152,12 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                         && let Some(source) = code.get(located.start..end)
                     {
                         let scope = rust_scope_snapshot(&modules, &mut scope_snapshot_bytes)?;
-                        for specifier in rust_import_specifiers(source)? {
-                            let scope =
-                                clone_rust_scope_snapshot(&scope, &mut scope_snapshot_bytes)?;
-                            scopes[line_index].imports.push((specifier, scope));
-                        }
+                        record_rust_import(
+                            &mut scopes[line_index],
+                            source,
+                            &scope,
+                            &mut scope_snapshot_bytes,
+                        )?;
                     } else {
                         let scope = rust_scope_snapshot(&modules, &mut scope_snapshot_bytes)?;
                         pending_import =

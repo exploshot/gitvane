@@ -799,7 +799,6 @@ impl MessageCentre {
             kind: MessageKind::WorktreeStatusFailed,
             code: Some(detail.clone()),
         };
-        self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
         self.push_keyed_in(
             key,
             MessageSeverity::Error,

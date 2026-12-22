@@ -122,6 +122,21 @@ fn a_dismissed_entry_stays_dismissed_until_the_failure_changes_or_the_worktree_r
     assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
 }
 
+#[gpui::test]
+fn two_alternating_failures_of_one_worktree_toast_once_each(cx: &mut TestAppContext) {
+    let failures = [git_failure(FIRST_DETAIL), git_failure(SECOND_DETAIL)];
+    let messages = cx.new(|_| MessageCentre::new());
+    for failure in failures.iter().cycle().take(POLLS) {
+        messages.update(cx, |messages, cx| {
+            messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, failure, cx)
+        });
+    }
+    let (entries, latest) =
+        messages.read_with(cx, |messages, _| (messages.entries().len(), messages.watermark()));
+    assert_eq!(entries, failures.len());
+    assert_eq!(latest, u64::try_from(failures.len()).expect("failure count"));
+}
+
 #[test]
 fn failed_reads_retry_with_a_bounded_backoff_on_one_chain_per_worktree() {
     let mut health = WorktreeHealth::default();

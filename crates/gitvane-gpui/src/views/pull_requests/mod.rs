@@ -762,6 +762,7 @@ impl PullRequestPanel {
     }
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.saved.release_list();
         self.selected = Some(key.to_owned());
         self.bar.reset();
         self.refresh_merge_options(false, cx);
@@ -1478,7 +1479,7 @@ impl Render for PullRequestPanel {
                     this.list_keys.reset();
                     return;
                 }
-                if this.saved.focused().is_some() {
+                if this.saved.claims_key(&event.keystroke.key) {
                     this.list_keys.reset();
                     this.saved_key(event, cx)
                 } else {

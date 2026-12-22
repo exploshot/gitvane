@@ -1,12 +1,15 @@
 use gitvane_core::repository_pull_requests::RepositoryPullRequests;
-use gitvane_gpui::atoms::ClickHandler;
+use gitvane_gpui::atoms::{ActionHandler, ClickHandler};
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
+use gitvane_gpui::element_ids::{
+    KEY_DOWN, REPO_PR_SEARCH_ID, SCROLLBAR_OVERLAY_SELECTOR, repo_pr_query_suggestion_id,
+};
 use gitvane_gpui::model::{
     AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
     RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
-    ReviewVerdict, qualifier_names,
+    ReviewVerdict, SavedField, SavedPullRequests, Suggestion, qualifier_names,
 };
+use gitvane_gpui::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use gitvane_gpui::organisms::{PullRequestRows, SavedHandler, pull_request_browser};
 use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
@@ -36,6 +39,9 @@ const DAY_START: i64 = 1_704_067_200;
 
 const MIN_SAVED_CASES: usize = 30;
 const EXPECTED_ROWS: usize = 2;
+const MANY_SUGGESTIONS: usize = 60;
+const SEARCH_TOP_PX: f32 = 80.0;
+const SEARCH_HEIGHT_PX: f32 = 32.0;
 const FIRST_KEY: u64 = 7;
 const REREQUESTED_REVIEWER: &str = "reviewer";
 const BLOCKING_REVIEWER: &str = "blocker";
@@ -145,6 +151,54 @@ fn the_pull_request_list_renders_inside_the_scrollbar_frame() {
     let overlay = support::bounds(window, SCROLLBAR_OVERLAY_SELECTOR.to_owned());
     let overlay = overlay.expect("the list should carry a scrollbar overlay");
     assert!(overlay.size.height > gpui::px(0.0));
+}
+
+struct QueryHost {
+    scroll: ScrollHandle,
+}
+
+impl Render for QueryHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let suggestions: Vec<Suggestion> = (0..MANY_SUGGESTIONS)
+            .map(|index| Suggestion {
+                label: index.to_string(),
+                description: Some("detail"),
+                count: None,
+                adornment: None,
+                applied: String::new(),
+                caret: 0,
+                completes_term: false,
+            })
+            .collect();
+        let on_action: ActionHandler<()> = Rc::new(|(), _: &mut App| {});
+        let field =
+            div().debug_selector(|| REPO_PR_SEARCH_ID.to_owned()).h(gpui::px(SEARCH_HEIGHT_PX));
+        div().size_full().flex().flex_col().child(div().h(gpui::px(SEARCH_TOP_PX))).child(
+            pr_query_box(
+                field,
+                QueryBoxProps {
+                    suggestions: &suggestions,
+                    suggestions_open: true,
+                    highlighted: None,
+                    scroll: &self.scroll,
+                    hint: None,
+                },
+                QueryBoxActions { pick: |_| (), dismiss: (), replace: |_, _, _| () },
+                &on_action,
+            ),
+        )
+    }
+}
+
+#[test]
+fn a_long_suggestion_list_opens_below_the_search_field() {
+    let mut cx = TestAppContext::single();
+    let (_host, window) = cx.add_window_view(|_, _| QueryHost { scroll: ScrollHandle::new() });
+    support::redraw(window);
+    let field = support::bounds(window, REPO_PR_SEARCH_ID.to_owned()).expect("search field");
+    let first = support::bounds(window, repo_pr_query_suggestion_id(0).to_string())
+        .expect("first suggestion");
+    assert!(first.origin.y >= field.origin.y + field.size.height);
 }
 
 mod github_merge {
@@ -336,6 +390,16 @@ fn rendered_chip_query(filter: PrQuery) -> String {
         last_sort_order: Some(0),
     }));
     model.view_chips().into_iter().find(|chip| chip.name == OWN_VIEW).expect("view chip").query
+}
+
+#[test]
+fn the_saved_view_list_leaves_other_shortcuts_to_the_pull_requests() {
+    let mut saved = SavedPullRequests::default();
+    saved.focus(Some(SavedField::List));
+    assert!(saved.claims_key(KEY_DOWN));
+    assert!(!saved.claims_key("z"));
+    saved.release_list();
+    assert_eq!(saved.focused(), None);
 }
 
 #[test]

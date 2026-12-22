@@ -993,6 +993,9 @@ impl RepositoryView {
             }
             _ => return false,
         }
+        if let Some(index) = self.repository_pull_requests.highlighted_suggestion() {
+            self.pr_suggestions_scroll.scroll_to_item(index);
+        }
         true
     }
 
@@ -1195,6 +1198,7 @@ impl RepositoryView {
                             suggestions: model.suggestions(),
                             suggestions_open: model.suggestions_open(),
                             highlighted: model.highlighted_suggestion(),
+                            scroll: &self.pr_suggestions_scroll,
                             hint: model.filter().parsed.hint(&model.filter().query),
                         },
                         QueryBoxActions {

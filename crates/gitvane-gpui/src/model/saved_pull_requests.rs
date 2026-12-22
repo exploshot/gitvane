@@ -21,6 +21,7 @@ use super::pr_qualifiers::{
 use super::{PrFacet, PrListSort, PullRequestStateFilter, StackKey};
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 
 pub const SAVED_NAME_MAX_CHARS: usize = 120;
 const OR_KEY: &str = "or";
@@ -773,6 +774,19 @@ impl SavedPullRequests {
 
     pub fn focus(&mut self, field: Option<SavedField>) {
         self.focus.set(field);
+    }
+
+    pub fn claims_key(&self, key: &str) -> bool {
+        match self.focused() {
+            Some(SavedField::List) => [KEY_DOWN, KEY_UP, KEY_ENTER, KEY_ESCAPE].contains(&key),
+            field => field.is_some(),
+        }
+    }
+
+    pub fn release_list(&mut self) {
+        if self.focused() == Some(SavedField::List) {
+            self.focus(None);
+        }
     }
 
     pub fn text(&self, field: SavedField) -> Option<&str> {

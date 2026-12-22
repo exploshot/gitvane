@@ -2291,6 +2291,7 @@ pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
+pub const REPO_PR_QUERY_SUGGESTION_ROWS_ID: &str = "repo-pr-query-suggestion-rows";
 pub const REPO_PR_REVIEWER_SUGGESTIONS_ID: &str = "repo-pr-reviewer-suggestions";
 const REPO_PR_REVIEWER_SUGGESTION_PREFIX: &str = "repo-pr-reviewer-suggestion-";
 pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";

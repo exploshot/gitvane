@@ -1005,7 +1005,7 @@ fn branch_delete_does_not_read_malformed_cleanup_records_for_available_worktrees
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
     assert_eq!(std::fs::read(&record).unwrap(), b"{");
     assert_eq!(
-        fixture.local.find_branch(TOPIC, BranchType::Local).unwrap_err().code(),
+        fixture.local.find_branch(TOPIC, BranchType::Local).err().unwrap().code(),
         git2::ErrorCode::NotFound
     );
 }

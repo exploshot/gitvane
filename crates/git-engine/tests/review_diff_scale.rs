@@ -70,7 +70,7 @@ fn fixture() -> Fixture {
     }
     let base_oid = commit(&repository, "base");
     for index in 0..SCALE_FILE_COUNT {
-        write_file(directory.path(), &scale_path(index), &scale_content(index, true));
+        write_file(directory.path(), &scale_path(index), scale_content(index, true));
     }
     let head_oid = commit(&repository, "head");
     Fixture { directory, base_oid, head_oid, base_line_count }
@@ -252,7 +252,7 @@ fn small_card_diff_does_not_traverse_unrelated_large_subtrees() {
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "before\n");
         let base_oid = commit(&repository, "card base");
         for index in 0..SCALE_FILE_COUNT {
-            write_file(fixture.directory.path(), &scale_path(index), &scale_content(index, false));
+            write_file(fixture.directory.path(), &scale_path(index), scale_content(index, false));
         }
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "after\n");
         let head_oid = commit(&repository, "card head");
@@ -300,7 +300,7 @@ fn measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees()
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "before\n");
         let base_oid = commit(&repository, "card base");
         for index in 0..SCALE_FILE_COUNT {
-            write_file(fixture.directory.path(), &scale_path(index), &scale_content(index, false));
+            write_file(fixture.directory.path(), &scale_path(index), scale_content(index, false));
         }
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "after\n");
         let head_oid = commit(&repository, "card head");

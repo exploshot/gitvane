@@ -110,7 +110,7 @@ async fn handle_wait_reacts_to_vm_exit() {
         Poll::Ready(())
     })
     .await;
-    assert_eq!(unsafe { libc::kill(vm as i32, libc::SIGKILL) }, 0);
+    assert_eq!(unsafe { libc::kill(vm, libc::SIGKILL) }, 0);
     let deadline = Instant::now() + Duration::from_secs(2);
     let exit = tokio::select! {
         result = wait => result.unwrap(),

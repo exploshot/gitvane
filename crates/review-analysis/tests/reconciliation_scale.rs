@@ -49,9 +49,9 @@ fn bulk_content(marker: &str) -> String {
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
-    write_file(directory.path(), BULK_PATH, &bulk_content("old"));
+    write_file(directory.path(), BULK_PATH, bulk_content("old"));
     let base_oid = commit(&repository, "base");
-    write_file(directory.path(), BULK_PATH, &bulk_content("new"));
+    write_file(directory.path(), BULK_PATH, bulk_content("new"));
     let head_oid = commit(&repository, "head");
     Fixture { directory, base_oid, head_oid }
 }
@@ -229,7 +229,7 @@ fn wide_fixture() -> Fixture {
     write_file(directory.path(), SEED_PATH, "seed\n");
     let base_oid = commit(&repository, "base");
     for index in 0..WIDE_FILE_COUNT {
-        write_file(directory.path(), &wide_path(index), &wide_content(index));
+        write_file(directory.path(), &wide_path(index), wide_content(index));
     }
     let head_oid = commit(&repository, "head");
     Fixture { directory, base_oid, head_oid }

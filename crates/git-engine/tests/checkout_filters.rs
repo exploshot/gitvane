@@ -826,7 +826,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
     if let Some(root) = std::env::var_os(CHILD) {
         test_support::isolate_ambient_git_config();
         unsafe {
-            git2::opts::set_search_path(git2::ConfigLevel::Global, &PathBuf::from(root)).unwrap();
+            git2::opts::set_search_path(git2::ConfigLevel::Global, PathBuf::from(root)).unwrap();
         }
         let fixture = Fixture::new("file.txt", false);
         assert_eq!(

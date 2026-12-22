@@ -30,8 +30,7 @@ pub(crate) fn from_hex(text: &str) -> Option<Zeroizing<Vec<u8>>> {
     }
     let digit = |symbol: u8| char::from(symbol).to_digit(16);
     let mut out = Zeroizing::new(Vec::with_capacity(text.len() / 2));
-    for pair in text.as_bytes().chunks_exact(2) {
-        let [high, low] = pair else { return None };
+    for [high, low] in text.as_bytes().as_chunks::<2>().0 {
         out.push(u8::try_from((digit(*high)? << 4) | digit(*low)?).ok()?);
     }
     Some(out)

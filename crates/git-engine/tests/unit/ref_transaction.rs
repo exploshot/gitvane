@@ -67,7 +67,7 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
     super::create_branch(&repo, "born", oid, GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(
         repo.reflog("refs/heads/born").unwrap().get(0).unwrap().message(),
-        Some(format!("branch: Created from {oid}").as_str())
+        Ok(Some(format!("branch: Created from {oid}").as_str()))
     );
     assert!(matches!(
         super::create_branch(&repo, "born", oid, GitEnvironmentPolicy::ScrubInherited),
@@ -88,7 +88,7 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
             let first = format!("refs/heads/{first}");
             let next = format!("refs/heads/{next}");
             repo.reference(&first, oid, false, "old lifetime").unwrap();
-            assert!(repo.reflog(&first).unwrap().len() > 0);
+            assert!(!repo.reflog(&first).unwrap().is_empty());
             if packed {
                 repo.refdb().unwrap().compress().unwrap();
                 assert!(!repo.path().join(&first).exists());

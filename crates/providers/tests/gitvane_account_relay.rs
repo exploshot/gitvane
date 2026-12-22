@@ -25,7 +25,9 @@ fn verify_message(body: &str, message: &[u8]) {
     let decode = |field: &str| {
         let hex = body[field].as_str().unwrap();
         hex.as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>()
     };
@@ -257,13 +259,13 @@ async fn endpoint_errors_are_typed_on_poll_and_binding() {
     let relay = client(&origin);
     let secret = OAuthSecret::new(DEVICE_TOKEN).unwrap();
     for binding in [false, true] {
-        for expected in 0..codes.len() {
+        for (expected, (_, code)) in codes.iter().enumerate() {
             let error = if binding {
                 relay.bind_endpoint_key(&secret, DEVICE_ID, &identity()).await.unwrap_err()
             } else {
                 relay.poll(&secret, &identity()).await.unwrap_err()
             };
-            assert_eq!(error.code(), format!("gitvane_{}", codes[expected].1));
+            assert_eq!(error.code(), format!("gitvane_{code}"));
             assert!(matches!(
                 (expected, error),
                 (0, Error::GitVaneInvalidEndpointKey)

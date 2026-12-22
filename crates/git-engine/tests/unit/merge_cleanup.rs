@@ -2745,7 +2745,7 @@ fn detached_stale_cleanup_allows_unrelated_removal_modes_and_reserves_claimed_br
                 repo_path,
                 &request,
                 0,
-                crate::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .expect("unrelated branch removal")
             .cleanup_recovery
@@ -2805,7 +2805,7 @@ fn remove_with_branch_reports_cleanup_completed_during_reservation_preflight() {
         repo_path,
         &request,
         0,
-        crate::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("remove independently bound branch after cleanup replay");
 
@@ -2855,7 +2855,7 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
                 force: true,
                 expected_tip_oid: Some(tip.to_string()),
             },
-            crate::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect_err("ordinary branch deletion keeps the unavailable-worktree guard");
         assert!(
@@ -2869,7 +2869,7 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
             repo_path,
             &request,
             0,
-            crate::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect("proven unrelated missing cleanup does not block removal");
 
@@ -2925,7 +2925,7 @@ fn remove_with_branch_ignores_unrelated_missing_worktree_reservations() {
         repo_path,
         &request,
         0,
-        crate::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("unrelated missing worktree does not block branch removal");
 
@@ -3122,7 +3122,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                     force: true,
                     expected_tip_oid: Some(commit.id().to_string()),
                 },
-                crate::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .expect_err("ordinary deletion requires verified reservations");
             assert!(
@@ -3151,7 +3151,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 repo_path,
                 &request,
                 0,
-                crate::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .expect_err("unidentified branch reservation refuses branch deletion");
             assert!(
@@ -3177,7 +3177,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 repo_path,
                 &request,
                 0,
-                crate::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             );
             assert!(result.is_ok(), "{evidence:?}: {result:?}");
             let result = result.expect("independently bound unrelated checkout is removable");
@@ -4733,7 +4733,7 @@ fn branch_delete_allows_unrelated_missing_detached_checkout_with_pending_cleanup
         .unwrap();
 
     assert_eq!(
-        repo.find_branch("unrelated", git2::BranchType::Local).unwrap_err().code(),
+        repo.find_branch("unrelated", git2::BranchType::Local).err().unwrap().code(),
         git2::ErrorCode::NotFound
     );
     assert_eq!(repo.refname_to_id("refs/heads/feature").unwrap(), tip);
@@ -4846,8 +4846,7 @@ fn merge_cleanup_replay_of_a_registered_staged_checkout_with_a_recovery_copy_is_
     };
     git_engine::recovery_checkout_with(&fixture.staged, |_| Ok(())).expect("recovery copy");
     assert_eq!(recovery_copies(&root), 1);
-    git_engine::recovery_checkout_with(&fixture.staged, |_| Ok(()))
-        .expect_err("a second recovery copy is refused");
+    assert!(git_engine::recovery_checkout_with(&fixture.staged, |_| Ok(())).is_err());
     assert_eq!(recovery_copies(&root), 1);
 
     let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path").to_owned();

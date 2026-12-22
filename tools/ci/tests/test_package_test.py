@@ -456,7 +456,7 @@ class PackageTestLaneTests(unittest.TestCase):
     def test_the_git_engine_lib_pins_resolve_to_the_lib_binary_and_run_once_serially(self):
         key = 'git-engine/git_engine'
         names = GIT_ENGINE_LIB_PINS
-        self.assertEqual(len(names), 3)
+        self.assertEqual(len(names), 4)
         self.pin({key: names})
         self.binaries['git-engine/lib'] = binary('git_engine', 'src/lib.rs', '/work/crates/git-engine')
         self.listed['git-engine/lib'] = list(names)

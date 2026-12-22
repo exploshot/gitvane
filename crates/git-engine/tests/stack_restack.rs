@@ -7403,7 +7403,12 @@ fn repeated_restacks_accumulate_restore_scopes_until_pruned_to_a_bounded_count()
         .collect();
     assert_eq!(stale.len(), RETENTION_ATTEMPTS - RETENTION_KEEP);
 
-    delete_restore_points(scenario.repo_path(), &stale).unwrap();
+    delete_restore_points(
+        scenario.repo_path(),
+        &stale,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let after = list_restore_point_operations(scenario.repo_path()).unwrap();
     assert_eq!(after.len(), RETENTION_KEEP, "pruning must leave exactly the retained window");
@@ -7476,7 +7481,12 @@ fn deleting_a_stack_removes_every_restore_ref_in_its_scope_and_spares_foreign_sc
 
     let deleted_stack_operation_ids: BTreeSet<String> =
         [operation.id.as_str().to_string()].into_iter().collect();
-    delete_restore_points(scenario.repo_path(), &deleted_stack_operation_ids).unwrap();
+    delete_restore_points(
+        scenario.repo_path(),
+        &deleted_stack_operation_ids,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let remaining_refs = restore_points(scenario.repo());
     for branch_name in LINEAR_BRANCHES {

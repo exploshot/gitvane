@@ -241,15 +241,13 @@ impl GitVaneAccountService {
         let mut session = self.watch_session.lock().await;
         if session.as_ref().is_some_and(|session| session.task.is_finished())
             && let Some(finished) = session.take()
-        {
-            if let Err(error) = finished
+            && let Err(error) = finished
                 .task
                 .await
                 .map_err(|error| Error::Validation { reason: error.to_string() })
                 .and_then(|outcome| outcome)
-            {
-                tracing::warn!(%error);
-            }
+        {
+            tracing::warn!(%error);
         }
         if let Some(session) = session.as_ref() {
             return Ok(WatchHints(session.events.subscribe(), true));

@@ -159,9 +159,9 @@ fn scale_fixture() -> Fixture {
         paths.push(path);
     }
     let base_oid = commit(&repository, "base");
-    write_file(directory.path(), DENSE_PATH, &dense_content(true));
+    write_file(directory.path(), DENSE_PATH, dense_content(true));
     for index in 0..PLAIN_FILE_COUNT {
-        write_file(directory.path(), &plain_path(index), &plain_content(index, true));
+        write_file(directory.path(), &plain_path(index), plain_content(index, true));
     }
     let head_oid = commit(&repository, "head");
     let inventory = review_inventory(review_scope(base_oid, head_oid), &paths);
@@ -208,7 +208,7 @@ fn bounded_diff_fixture() -> Fixture {
     }
     let base_oid = commit(&repository, "base");
     for (index, path) in paths.iter().enumerate() {
-        write_file(directory.path(), path, &plain_content(index, true));
+        write_file(directory.path(), path, plain_content(index, true));
     }
     let head_oid = commit(&repository, "head");
     let inventory = review_inventory(review_scope(base_oid, head_oid), &paths);

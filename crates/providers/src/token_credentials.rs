@@ -189,10 +189,7 @@ impl StoredProviderCredentialSource {
 
 impl CredentialSource for StoredProviderCredentialSource {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        if request.remote() != &self.remote
-            || request.remote().scheme() != RemoteScheme::Https
-            || request.intent() != RemoteIntent::Fetch
-        {
+        if request.remote() != &self.remote || request.remote().scheme() != RemoteScheme::Https {
             return self.fallback.credential(request);
         }
         if request.allowed().username && !request.allowed().user_pass_plaintext {

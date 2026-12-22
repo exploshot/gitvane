@@ -30,7 +30,7 @@ use shared_types::{MappedProviderRepository, RemoteEntry};
 use crate::forge_repositories::ForgeRepositorySource;
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, SessionDependencies,
-    SystemProviderTransportFactory, VerifiedConnection, headless_token, oauth_refresh_limiter,
+    SystemProviderTransportFactory, VerifiedConnection, oauth_refresh_limiter,
     restore_adapter_with_transport, scope_identity,
 };
 use crate::provider_commands::{
@@ -542,10 +542,9 @@ impl Session {
         })?;
         let sessions =
             session_dependencies_with_clock(Arc::clone(&store), oauth_credentials, clock)?;
-        let credential = match (profile.oauth.as_ref(), supplied) {
-            (_, Some(token)) => AdapterCredential::Supplied(token),
-            (Some(_), None) => AdapterCredential::Stored { credentials, sessions: &sessions },
-            (None, None) => AdapterCredential::Token(headless_token(&profile, credentials)?),
+        let credential = match supplied {
+            Some(token) => AdapterCredential::Supplied(token),
+            None => AdapterCredential::Stored { credentials, sessions: &sessions },
         };
         let restored = restore_adapter_with_transport(
             &profile,

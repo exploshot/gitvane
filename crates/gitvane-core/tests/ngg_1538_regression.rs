@@ -237,7 +237,7 @@ fn a_signed_in_account_submits_from_an_ssh_origin_without_a_credential_helper() 
     store::put_provider_profile(&database, &profile(true)).unwrap();
     let sessions =
         session_dependencies(Arc::clone(&database), Arc::new(saved_oauth(FUTURE))).unwrap();
-    HeadlessConnection::open_signed_in(&profile(true), None, SpendCaller::Cli, &sessions).unwrap();
+    HeadlessConnection::open(&profile(true), None, SpendCaller::Cli, &sessions).unwrap();
 
     let source = provider_first_source(
         Box::new(move || Ok(Arc::clone(&database))),

@@ -282,7 +282,8 @@ pub async fn sync_snapshots(
             .map(|status| status.manifest.key.number)
             .collect(),
     };
-    let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token, caller)?);
+    let connection: Arc<dyn SubmissionConnection> =
+        Arc::new(linked.connect(&target.store, token, caller)?);
     let mut report = SnapshotSyncReport::default();
     for number in numbers {
         let synced = sync_pull_request_impl(

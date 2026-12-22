@@ -140,14 +140,14 @@ where
 
 impl PreparedPullRequest {
     pub async fn prepare(
-        sql: &SqlStore,
+        sql: &Arc<SqlStore>,
         linked: LinkedAccount,
         token: Option<ApiToken>,
         canonical_git_dir: PathBuf,
         discovery: Option<RepositoryLinkDiscovery>,
         proposal: PullRequestProposal,
     ) -> Result<Self> {
-        let connection = linked.connect(token, SpendCaller::Cli)?;
+        let connection = linked.connect(sql, token, SpendCaller::Cli)?;
         let base_branch = match proposal.base_branch.or(proposal.stack_parent) {
             Some(base) => base,
             None => linked.default_branch(sql, &connection).await?,

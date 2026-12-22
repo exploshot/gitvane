@@ -27,7 +27,7 @@ use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
-    git_config_source, provider_first_credentials,
+    provider_first_credentials,
 };
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
@@ -782,7 +782,7 @@ pub async fn recover_submission(
         true => Some(submission_provider(session, path.clone(), warnings).await?),
         false => None,
     };
-    let source = git_config_source(&path);
+    let source = provider_first_credentials(&store, &path).for_repository(&path);
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;

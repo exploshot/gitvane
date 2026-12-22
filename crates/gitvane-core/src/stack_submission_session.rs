@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::identity::AccountScope;
-use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::token_credentials::StoredProviderCredentialSource;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
@@ -15,7 +14,6 @@ use shared_types::{
 use crate::cli_provider::{
     HeadlessConnection, LinkedAccount, LinkedAccountLookup, find_linked_account,
 };
-use crate::provider_accounts::session_dependencies;
 use crate::provider_commands::ProviderFuture;
 use crate::repository_provider_links;
 use crate::stack_commands::{STACK_SERVICES, list_recoverable_stack_operation_candidates_impl};
@@ -76,13 +74,7 @@ impl LinkedSubmissionProvider {
         token: Option<ApiToken>,
         warnings: CredentialWarningSink,
     ) -> Result<Arc<dyn SubmissionProvider>> {
-        let sessions = session_dependencies(Arc::clone(store), Arc::new(OsOAuthCredentialStore))?;
-        let connection = Arc::new(HeadlessConnection::open_signed_in(
-            &linked.profile,
-            token,
-            SpendCaller::Cli,
-            &sessions,
-        )?);
+        let connection = Arc::new(linked.connect(store, token, SpendCaller::Cli)?);
         let repository = linked.cached_repository(store).await?;
         let key = ProviderRepositoryKey {
             provider: linked.profile.account.kind,
@@ -136,10 +128,6 @@ pub fn git_config_source(repository: &Path) -> Arc<dyn git_engine::CredentialSou
         repository.to_path_buf(),
         false,
     ))
-}
-
-pub fn git_config_credentials(repository: &Path) -> Arc<dyn git_engine::RepositoryCredentials> {
-    Arc::new(SingleSourceCredentials(git_config_source(repository)))
 }
 
 pub type StoreOpener = Box<dyn Fn() -> Result<Arc<store::SqlStore>> + Send + Sync>;
@@ -207,6 +195,10 @@ impl git_engine::CredentialSource for ProviderFirstSource {
     }
 
     fn authenticated(&self) {
+        match self.selected.lock() {
+            Ok(mut selected) => *selected = None,
+            Err(poisoned) => *poisoned.into_inner() = None,
+        }
         self.helper.authenticated();
     }
 

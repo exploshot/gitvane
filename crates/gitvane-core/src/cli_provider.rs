@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use providers::contract::{
     auth::{ApiToken, OsApiCredentialStore},
@@ -6,6 +7,7 @@ use providers::contract::{
     identity,
     time::{Clock, SystemClock},
 };
+use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
@@ -21,6 +23,7 @@ use store::{
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
+use crate::provider_accounts::session_dependencies;
 use crate::provider_adapter::{
     self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission, SessionDependencies,
 };
@@ -315,10 +318,11 @@ impl LinkedAccount {
 
     pub fn connect(
         &self,
+        sql: &Arc<SqlStore>,
         token: Option<ApiToken>,
         caller: SpendCaller,
     ) -> Result<HeadlessConnection> {
-        HeadlessConnection::open(&self.profile, token, caller)
+        HeadlessConnection::connect(sql, &self.profile, token, caller)
     }
 
     pub async fn sync(
@@ -542,42 +546,26 @@ pub struct HeadlessConnection {
 }
 
 impl HeadlessConnection {
-    pub fn open(
+    pub fn connect(
+        sql: &Arc<SqlStore>,
         profile: &ProviderProfile,
         token: Option<ApiToken>,
         caller: SpendCaller,
     ) -> Result<Self> {
-        let credential = match token {
-            Some(supplied) => AdapterCredential::Supplied(supplied),
-            None => AdapterCredential::Token(provider_adapter::headless_token(
-                profile,
-                &OsApiCredentialStore,
-            )?),
-        };
-        Self::restore(profile, credential, caller)
+        let sessions = session_dependencies(Arc::clone(sql), Arc::new(OsOAuthCredentialStore))?;
+        Self::open(profile, token, caller, &sessions)
     }
 
-    pub fn open_signed_in(
+    pub fn open(
         profile: &ProviderProfile,
         token: Option<ApiToken>,
         caller: SpendCaller,
         sessions: &SessionDependencies,
     ) -> Result<Self> {
-        match token {
-            None if profile.oauth.is_some() => Self::restore(
-                profile,
-                AdapterCredential::Stored { credentials: &OsApiCredentialStore, sessions },
-                caller,
-            ),
-            token => Self::open(profile, token, caller),
-        }
-    }
-
-    fn restore(
-        profile: &ProviderProfile,
-        credential: AdapterCredential<'_>,
-        caller: SpendCaller,
-    ) -> Result<Self> {
+        let credential = match token {
+            Some(supplied) => AdapterCredential::Supplied(supplied),
+            None => AdapterCredential::Stored { credentials: &OsApiCredentialStore, sessions },
+        };
         let restored = provider_adapter::restore_adapter(profile, credential, caller)?;
         let can_review = provider_adapter::review_permitted(
             restored.adapter.scope().instance().kind(),

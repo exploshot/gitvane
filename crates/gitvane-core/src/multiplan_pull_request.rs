@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
 use shared_errors::Error;
@@ -26,7 +27,7 @@ pub struct MultiplanPullRequestRequest {
 }
 
 pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
-    sql: &SqlStore,
+    sql: &Arc<SqlStore>,
     request: MultiplanPullRequestRequest,
     token: impl FnOnce(&ProviderProfile) -> Result<Option<ApiToken>, Failure>,
 ) -> Result<(PathBuf, PreparedPullRequest), Failure> {

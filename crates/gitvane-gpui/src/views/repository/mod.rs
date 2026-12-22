@@ -4955,21 +4955,6 @@ impl RepositoryView {
         self.graph_selected.as_deref()
     }
 
-    pub fn reveal_diagnostic(&self) -> String {
-        format!(
-            "revealing={:?} selected={:?} generation={} retries={} origin={} rows={} reload_pending={} in_flight={} status={:?}",
-            self.revealing,
-            self.graph_selected,
-            self.reveal_generation,
-            self.reveal_retries,
-            self.graph.origin(),
-            self.graph.len(),
-            self.graph.reload_pending(),
-            self.graph.in_flight(),
-            self.graph.status(),
-        )
-    }
-
     fn column_gesture(
         &mut self,
         column: GraphColumn,

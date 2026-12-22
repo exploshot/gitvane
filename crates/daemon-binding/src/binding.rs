@@ -937,7 +937,6 @@ pub struct DaemonReadBinding {
     repositories: Arc<RepositoryRegistry>,
     workers: Option<Arc<WorkerHost>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
-    agent_runs: Option<Arc<RunServices>>,
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
     data_dir: workspace_runtime::app_data::DataDirectory,
@@ -1120,7 +1119,6 @@ impl DaemonReadBinding {
             repositories: Arc::new(RepositoryRegistry::empty()),
             workers: None,
             transport_credentials: None,
-            agent_runs: None,
             agent_run_host: None,
             preview_mapping_store: None,
             data_dir,
@@ -1141,11 +1139,6 @@ impl DaemonReadBinding {
         self
     }
 
-    pub fn with_agent_runs(mut self, services: Arc<RunServices>) -> Self {
-        self.agent_runs = Some(services);
-        self
-    }
-
     pub fn with_engine_commits(mut self, published: watch::Receiver<RecordVersion>) -> Self {
         self.engine_commits = Some(published);
         self
@@ -1154,10 +1147,6 @@ impl DaemonReadBinding {
     pub fn with_agent_run_host(mut self, host: Arc<AgentRunHost>) -> Self {
         self.agent_run_host = Some(host);
         self
-    }
-
-    pub fn with_preview_mapping_storage(self, store: Result<Arc<SqlStore>>) -> Self {
-        self.with_preview_mapping_opener(move || store.clone())
     }
 
     async fn settings_store(&self) -> Result<Arc<SqlStore>> {
@@ -3317,12 +3306,12 @@ impl ReadHandler for DaemonReadBinding {
                 let services = match &self.agent_run_host {
                     Some(host) => host.current()?.0,
                     None => {
-                        Arc::clone(self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
+                        return Err(Error::AgentRun {
                             reason: shared_errors::AgentRunError::IsolationUnavailable {
                                 required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
                                 micro_vm_refusal: None,
                             },
-                        })?)
+                        });
                     }
                 };
                 let result: AgentRunResult =

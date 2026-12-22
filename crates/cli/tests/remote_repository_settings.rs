@@ -68,7 +68,10 @@ pub(crate) async fn fixture() -> Fixture {
         vec![(ProtocolText::try_from(GRANT_LABEL.to_owned()).expect("label"), admission)],
     )
     .expect("binding")
-    .with_preview_mapping_storage(Ok(Arc::clone(&host_store)));
+    .with_preview_mapping_opener({
+        let host_store = Arc::clone(&host_store);
+        move || Ok(Arc::clone(&host_store))
+    });
     let server = Arc::new(
         RemoteServer::new(
             binding,

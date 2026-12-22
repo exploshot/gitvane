@@ -153,10 +153,6 @@ impl BranchContext {
     pub fn with_worktree(self, worktree: Option<BranchWorktree>) -> Self {
         Self { worktree, ..self }
     }
-
-    pub fn with_tip(self, tip: Option<TipCommit>) -> Self {
-        Self { tip, ..self }
-    }
 }
 
 impl ContextTarget {

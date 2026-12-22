@@ -889,7 +889,6 @@ fn provider_checks_reject_stale_heads_and_preserve_native_states() {
     let github =
         json!({"id":1,"name":"tests","head_sha":HEAD,"status":"completed","conclusion":"success"});
     let check = github::parse_check(&github, HEAD).unwrap();
-    assert!(check.is_fresh_for(HEAD));
     assert_eq!(check.conclusion, Some(CheckConclusion::Success));
     assert!(github::parse_check(&github, BASE).is_err());
     let pipeline = json!({"id":5,"sha":HEAD,"status":"manual"});

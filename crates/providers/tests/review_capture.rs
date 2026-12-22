@@ -235,7 +235,8 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     replies.push(response(github_pull(FILE_COUNT as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("the complete capture must succeed");
     };
@@ -287,7 +288,8 @@ async fn github_large_capture_stops_requests_at_the_page_exceeding_the_inventory
     replies.push(response(github_pull(expected_file_count as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("byte-limited inventory must preserve its capture fence")
     };
@@ -316,7 +318,8 @@ async fn github_captures_a_moved_head_through_the_compare_and_the_file_pages() {
         response(github_pull(1, MOVED_HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("a head that moved since the cache was synchronised must still capture");
     };
@@ -345,7 +348,8 @@ async fn gitlab_captures_a_moved_head_through_the_selected_version_diffs() {
         response(json!([moved_version])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("a head that moved since the cache was synchronised must still capture");
     };
@@ -368,7 +372,8 @@ async fn github_rejects_a_same_file_inventory_when_the_head_changes_before_the_f
         response(github_pull(1, MOVED_HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     assert!(matches!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
@@ -389,7 +394,8 @@ async fn github_rejects_a_same_head_retarget_before_returning_the_capture() {
         response(retargeted),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     assert!(matches!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
@@ -408,7 +414,8 @@ async fn github_rejects_duplicate_provider_paths() {
         response(github_pull(2, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     assert_eq!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::DuplicatePath {
@@ -431,7 +438,8 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
         response(json!([gitlab_version()])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("the bound GitLab diff base must capture");
     };
@@ -443,7 +451,12 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
         ScriptedTransport::new(vec![response(gitlab_merge("1", HEAD, MOVED_HEAD))]);
     let mismatch_adapter =
         GitlabAdapter::new(client(scope.clone(), mismatch_transport.clone())).unwrap();
-    assert!(mismatch_adapter.capture_review_inventory(&repository(&scope), 7).await.is_err());
+    assert!(
+        mismatch_adapter
+            .capture_review_inventory_with_local(&repository(&scope), 7, false)
+            .await
+            .is_err()
+    );
     mismatch_transport.assert_consumed();
 }
 
@@ -461,7 +474,8 @@ async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collec
         response(json!([gitlab_version()])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     assert!(matches!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
@@ -485,7 +499,8 @@ async fn gitlab_refuses_a_selected_version_marked_overflow() {
         response(json!([gitlab_version()])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("fenced truncation expected")
     };

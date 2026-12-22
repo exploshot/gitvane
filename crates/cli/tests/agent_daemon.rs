@@ -6,7 +6,7 @@ use agents::{
     RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
 };
 use clap::Parser;
-use daemon_binding::DaemonReadBinding;
+use daemon_binding::{AgentRunHost, DaemonReadBinding};
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_errors::{Error, MicroVmSessionId};
@@ -268,8 +268,14 @@ async fn fixture_with_options(
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap()
-    .with_preview_mapping_storage(mapping_storage);
-    let binding = if run_host { binding.with_agent_runs(Arc::clone(&services)) } else { binding };
+    .with_preview_mapping_opener(move || mapping_storage.clone());
+    let binding = if run_host {
+        let host = Arc::new(AgentRunHost::new());
+        host.ready(Arc::clone(&services), Arc::clone(&store)).unwrap();
+        binding.with_agent_run_host(host)
+    } else {
+        binding
+    };
     let server = Arc::new(
         RemoteServer::new(
             binding,

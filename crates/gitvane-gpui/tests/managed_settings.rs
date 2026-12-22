@@ -24,18 +24,14 @@ use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{CredentialStoreUnavailableReason, RemoteConnectError};
-use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
 };
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::settings_schema::SETTING_DESCRIPTORS;
-use shared_types::{
-    AgentSettingsStatus, RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing,
-};
+use shared_types::{RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
@@ -100,13 +96,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     )
     .with_engine(engine)
     .with_cache(cache)
-    .with_gitvane_account()
-    .with_agent_status_loader(Arc::new(|_, _| {
-        Box::pin(async { Ok(agent_status(Some(true), Some(false), true)) })
-    }))
-    .with_snapshot_usage_loader(Arc::new(|_, _| {
-        Box::pin(async { Ok(PullRequestSnapshotUsage { store_bytes: 0, sandbox_bytes: None }) })
-    }));
+    .with_gitvane_account();
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     cx.update(gpui_component::init);
@@ -385,17 +375,6 @@ fn push_runs_through_the_runtime_and_reports_the_outcome(cx: &mut TestAppContext
         git(&repositories.work, &["rev-parse", MAIN])
     );
     assert_eq!(summaries(&fixture, window_cx), vec![copy::push_done(MAIN, ORIGIN)]);
-}
-
-fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> AgentSettingsStatus {
-    AgentSettingsStatus {
-        codex_installed: codex,
-        claude_code_installed: claude,
-        effective_backend: guest.then_some(IsolationClass::MicroVm),
-        fallback_reason: None,
-        mcp_endpoint_enabled: false,
-        mcp_endpoint_address: None,
-    }
 }
 
 const LOCKED_DETAIL: &str = "keychain locked";

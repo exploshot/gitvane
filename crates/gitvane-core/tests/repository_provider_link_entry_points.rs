@@ -7,7 +7,7 @@ use gitvane_core::repository_provider_links::{
 #[cfg(unix)]
 use gitvane_core::repository_provider_links::{
     checked_admitted_repository_link_discovery, checked_relink_repository_link_discovery,
-    checked_repository_link_discovery, discover_admitted_repository_link,
+    discover_admitted_repository_link, repository_link_discovery,
 };
 use providers::transport::SpendCaller;
 use shared_errors::Error;
@@ -148,11 +148,10 @@ fn relink_recheck_refuses_replaced_worktree_with_the_original_git_directory() {
     std::fs::rename(displaced.join(".git"), checkout.join(".git"))
         .expect("original git directory moved into replacement");
 
-    let unchecked = checked_repository_link_discovery(
+    let unchecked = repository_link_discovery(
         &checkout,
         &git_engine::repository_identity(checkout.to_str().expect("checkout path"))
             .expect("replacement repository identity"),
-        &expected_git_dir,
     )
     .expect("unadmitted replacement remains discoverable");
     assert_eq!(unchecked.identities.len(), 1);

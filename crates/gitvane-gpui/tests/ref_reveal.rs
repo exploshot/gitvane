@@ -200,12 +200,8 @@ impl Mounted<'_> {
                 .map(|job| format!("  {} {:?}", job.label, job.stage))
                 .collect::<Vec<_>>()
         });
-        let view = self.shell.read_with(&*self.cx, |shell, cx| {
-            shell.repository_view().map(|view| view.read(cx).reveal_diagnostic())
-        });
         format!(
-            "view: {}\nmessages ({}):\n{}\njobs ({}):\n{}",
-            view.unwrap_or_else(|| "no repository view".to_owned()),
+            "messages ({}):\n{}\njobs ({}):\n{}",
             messages.len(),
             messages.join("\n"),
             jobs.len(),

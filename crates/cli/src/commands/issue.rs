@@ -901,7 +901,9 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
         }
         command => {
             let target = Target::open(global).await?;
-            let output = run_repository_tracker(command, &service, &target).await;
+            let output =
+                run_repository_tracker(command, &service, &target, global.ssh_host.as_deref())
+                    .await;
             Failure::settle(output, target.close().await)
         }
     }
@@ -911,8 +913,9 @@ async fn run_repository_tracker(
     command: TrackerCommand,
     service: &TrackerService,
     target: &Target,
+    ssh_host: Option<&str>,
 ) -> Result<Output, Failure> {
-    let repo_path = target.local()?.repository_path()?.to_owned();
+    let repo_path = target.tracker_repository(ssh_host)?;
     match command {
         TrackerCommand::Bind { connection_id, prefix } => {
             let binding = RepositoryTrackerBinding {
@@ -953,10 +956,17 @@ async fn change_binding(
     target: &Target,
     change: impl Future<Output = Result<(), Error>>,
 ) -> Result<(), Failure> {
-    let local = target.local()?;
-    let session =
-        DashboardSession::open_admitted(service.store(), local.scope(), local.mutation_gate())?;
-    Ok(session.with_repository_lease(local.path().to_path_buf(), || change).await?)
+    match target {
+        Target::Local(local) => {
+            let session = DashboardSession::open_admitted(
+                service.store(),
+                local.scope(),
+                local.mutation_gate(),
+            )?;
+            Ok(session.with_repository_lease(local.path().to_path_buf(), || change).await?)
+        }
+        Target::Remote(_) => Ok(change.await?),
+    }
 }
 
 async fn run_sourced_tracker(
@@ -1143,7 +1153,7 @@ async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Outp
     };
     let target = Target::open(global).await?;
     let output = async {
-        let repo_path = target.local()?.repository_path()?.to_owned();
+        let repo_path = target.tracker_repository(global.ssh_host.as_deref())?;
         let bindings = bindings(prefix_sources(&target).await?);
         let service = tracker_service()?;
         jira_action_output(command_name, action, |action| async {

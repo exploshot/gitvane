@@ -10,7 +10,7 @@ use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCrede
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
-use shared_types::parse_repository_endpoint;
+use shared_types::endpoint::REMOTE_SCHEME;
 use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
@@ -22,6 +22,7 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
 };
+use shared_types::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
 use std::io::{ErrorKind, IsTerminal};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,6 +72,9 @@ const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
+const SSH_HOST_REQUIRED: &str = "issue tracker commands on a remote repository require --ssh-host";
+const SSH_HOST_INVALID: &str = "--ssh-host takes only a host with an optional port";
+const HOST_ONLY_PATH: &str = "/";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
 const REMOTE_INVALIDATION_STATE: &str = "remote invalidation state is unavailable";
@@ -298,6 +302,17 @@ impl Target {
         match self {
             Self::Local(local) => local.repository_path(),
             Self::Remote(remote) => Ok(&remote.repository_path),
+        }
+    }
+
+    pub fn tracker_repository(&self, ssh_host: Option<&str>) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => Ok(local.repository_path()?.to_owned()),
+            Self::Remote(remote) => {
+                let ssh_host = ssh_host
+                    .ok_or_else(|| Error::Validation { reason: SSH_HOST_REQUIRED.to_owned() })?;
+                Ok(remote_tracker_repository(ssh_host, &remote.repository_path)?)
+            }
         }
     }
 
@@ -1005,6 +1020,19 @@ fn normalized_remote_pathspec(value: &str) -> String {
     match value.strip_prefix(CURRENT_DIRECTORY_PREFIX) {
         Some(rest) if !rest.is_empty() => rest.to_owned(),
         _ => value.to_owned(),
+    }
+}
+
+pub fn remote_tracker_repository(ssh_host: &str, path: &str) -> shared_errors::Result<String> {
+    match parse_repository_endpoint(&format!("{REMOTE_SCHEME}://{ssh_host}{HOST_ONLY_PATH}"))? {
+        RepositoryEndpoint::Remote { host, port, path: rest } if rest == HOST_ONLY_PATH => {
+            repository_endpoint_uri(&RepositoryEndpoint::Remote {
+                host,
+                port,
+                path: path.to_owned(),
+            })
+        }
+        _ => Err(Error::Validation { reason: SSH_HOST_INVALID.to_owned() }),
     }
 }
 

@@ -649,6 +649,26 @@ where
     providers_remote::list_remote_directory(config, request).await.map_err(SshProbeFailure::Probe)
 }
 
+pub async fn effective_ssh_user_impl<F>(
+    target: RemoteDeploymentTarget,
+    discover_ssh_binary: F,
+) -> Result<String, SshProbeFailure<RemoteConnectError>>
+where
+    F: FnOnce() -> shared_errors::Result<PathBuf>,
+{
+    let ssh_binary = discover_ssh_binary().map_err(SshProbeFailure::Setup)?;
+    let resolved = tokio::task::spawn_blocking(move || {
+        providers_remote::resolve_ssh_deployment_target(&ssh_binary, &target)
+    })
+    .await
+    .map_err(|_| SshProbeFailure::Probe(RemoteConnectError::SupervisorStopped))?
+    .map_err(SshProbeFailure::Probe)?;
+    resolved
+        .user()
+        .map(str::to_owned)
+        .ok_or(SshProbeFailure::Probe(RemoteConnectError::ConsentUnreadable))
+}
+
 pub async fn remote_host_specs_impl<F>(
     request: &RemoteHostSpecsRequest,
     discover_ssh_binary: F,

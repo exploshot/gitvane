@@ -11,6 +11,7 @@ use shared_types::remote_connect::{
     REMOTE_HOME_ALIAS, RemoteDirectoryEntry, RemoteDirectoryListing, RemoteDirectoryRequest,
     RemoteEntryKind, SSH_CONFIG_PORT, SshConfigHost, USER_BYTES, ssh_label, valid_ssh_host,
 };
+use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use shared_types::remote_protocol::ProtocolText;
 
@@ -196,6 +197,7 @@ pub struct SourceForm {
     texts: [String; FIELD_COUNT],
     hosts: Option<Vec<SshConfigHost>>,
     listing: Option<RemoteDirectoryListing>,
+    effective_user: Option<String>,
     listing_generation: u64,
     completion_parent: Option<String>,
     completing: Option<u64>,
@@ -289,6 +291,7 @@ impl SourceForm {
             texts: Default::default(),
             hosts: None,
             listing: None,
+            effective_user: None,
             listing_generation: 0,
             completion_parent: None,
             completing: None,
@@ -450,6 +453,7 @@ impl SourceForm {
 
     fn enter(&mut self, step: RemoteStep) {
         self.step = step;
+        self.effective_user = None;
         self.dismiss_completion();
     }
 
@@ -532,6 +536,24 @@ impl SourceForm {
         .map_err(|error| Error::RemoteConnection { message: error.to_string() })
     }
 
+    pub fn ssh_target(&self) -> Result<RemoteDeploymentTarget> {
+        let request = self.directory_request(REMOTE_HOME_ALIAS)?;
+        let port = request.port();
+        RemoteDeploymentTarget::new(request.host, request.user, port)
+            .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+    }
+
+    pub fn resolved_user(&mut self, target: &RemoteDeploymentTarget, user: String) {
+        let current = self.ssh_target();
+        if current.is_ok_and(|current| current == *target) {
+            self.effective_user = Some(user);
+        }
+    }
+
+    pub fn effective_user(&self) -> Option<&str> {
+        self.effective_user.as_deref()
+    }
+
     pub fn begin_listing(&mut self) -> u64 {
         self.listing_generation += 1;
         self.listing_generation
@@ -604,10 +626,11 @@ impl SourceForm {
         if self.invalid == Some(field) {
             self.invalid = None;
         }
-        if matches!(field, SourceField::Host | SourceField::User | SourceField::Port)
-            && self.completion_parent.is_some()
-        {
-            self.dismiss_completion();
+        if matches!(field, SourceField::Host | SourceField::User | SourceField::Port) {
+            self.effective_user = None;
+            if self.completion_parent.is_some() {
+                self.dismiss_completion();
+            }
         }
     }
 

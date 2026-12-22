@@ -3287,12 +3287,17 @@ async fn local_subtree_push_respects_destination_publication_lease() {
     commit_subtree_fixture(&repository, source.path(), "source\n");
     repository.config().unwrap().set_str("user.name", "Fixture").unwrap();
     repository.config().unwrap().set_str("user.email", "fixture@example.test").unwrap();
-    git_engine::add_subtree(
+    git_engine::add_subtree_with_remote(
         source.path().to_str().unwrap(),
-        SUBTREE_PREFIX,
-        destination.path().to_str().unwrap(),
-        "HEAD",
-        true,
+        &shared_types::SubtreeAddRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: destination.path().to_str().unwrap().to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
     enroll(&scope, destination.path());

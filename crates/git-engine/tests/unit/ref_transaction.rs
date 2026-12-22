@@ -200,14 +200,7 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
     .unwrap();
     std::fs::write(hook.with_file_name("reference-transaction.body"), "#!/bin/sh\nexit 1\n")
         .unwrap();
-    assert!(
-        crate::pre_push_hook::hook_installed(
-            &repo,
-            GitEnvironmentPolicy::ScrubInherited,
-            "reference-transaction"
-        )
-        .unwrap()
-    );
+    assert!(crate::pre_push_hook::hook_installed(&repo, "reference-transaction").unwrap());
     let error = crate::pre_push_hook::run_hook(
         &repo,
         GitEnvironmentPolicy::ScrubInherited,
@@ -221,12 +214,5 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
     std::fs::remove_file(&hook).unwrap();
     std::fs::write(&hook, "exit 1").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(
-        !crate::pre_push_hook::hook_installed(
-            &repo,
-            GitEnvironmentPolicy::ScrubInherited,
-            "reference-transaction"
-        )
-        .unwrap()
-    );
+    assert!(!crate::pre_push_hook::hook_installed(&repo, "reference-transaction").unwrap());
 }

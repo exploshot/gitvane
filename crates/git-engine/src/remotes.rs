@@ -755,6 +755,12 @@ impl<'a> RemoteSession<'a> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteUrlViews {
+    pub effective: Vec<RemoteEntry>,
+    pub configured: Vec<RemoteEntry>,
+}
+
 pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
     Ok(list_remote_url_views(repo_path)?.effective)
 }

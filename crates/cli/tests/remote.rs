@@ -732,7 +732,6 @@ fn remote_show_keeps_the_typed_error_for_an_unusable_url() {
 }
 
 #[test]
-
 fn remote_reopen_help_describes_reopening_a_recent_repository() {
     use clap::CommandFactory;
     let mut cli = gitvane_cli::Cli::command();

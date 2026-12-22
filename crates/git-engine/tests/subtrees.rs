@@ -2258,12 +2258,17 @@ fn local_subtree_push_refuses_upload_before_publishing() {
     let main = Fixture::new();
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
-    git_engine::add_subtree(
+    git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
     main.add_file_under("vendor/lib", "added.txt", "local change\n");

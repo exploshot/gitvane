@@ -36,7 +36,7 @@ pub enum SpaceChange<'a> {
     Admit { code: &'a DeviceCode, seat: Seat, pasted_at: RecordId },
     RemoveDevice(DeviceId),
     RemoveMember(MemberId),
-    Recovery(Option<&'a DeviceCode>),
+    Recovery(Option<(&'a DeviceCode, RecordId)>),
 }
 
 struct Epoch {
@@ -373,6 +373,11 @@ fn apply(
                     (same.member, role)
                 }
             };
+            let moved =
+                members.iter().any(|known| known.device == code.device() && known.member != member);
+            if moved && !matches!(seat, Seat::NewMember) {
+                return Err(refuse(RelaySpaceError::DuplicateDevice));
+            }
             add(members, spent, code, member, role)
         }
         SpaceChange::RemoveDevice(device) => {
@@ -383,13 +388,17 @@ fn apply(
             members.retain(|known| known.member != member);
             Ok(())
         }
-        SpaceChange::Recovery(code) => {
+        SpaceChange::Recovery(pasted) => {
             members.retain(|known| {
                 known.role != SpaceRole::Recovery
-                    || code.is_some_and(|code| known.admitted_as(code.device(), code.nonce()))
+                    || pasted
+                        .is_some_and(|(code, _)| known.admitted_as(code.device(), code.nonce()))
             });
-            match code {
-                Some(code) => add(members, spent, code, signer, SpaceRole::Recovery),
+            match pasted {
+                Some((code, pasted_at)) => {
+                    require_not_removed_since(history, pasted_at, code.device())?;
+                    add(members, spent, code, signer, SpaceRole::Recovery)
+                }
                 None => Ok(()),
             }
         }

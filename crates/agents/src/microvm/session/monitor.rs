@@ -269,26 +269,17 @@ pub(super) async fn monitor(
                             && let Some(decision_slot) = egress_decision_slots.pop()
                         {
                             let request_id = frame.sequence();
-                            match egress_initial_credit(frame.payload()) {
-                                Ok(credits) => {
-                                    let flow = Arc::new(EgressFlow::new(credits, Some(decision_slot)));
-                                    egress_flows.insert(request_id, Arc::clone(&flow));
-                                    let request_inner = Arc::clone(&inner);
-                                    requests.spawn(async move {
-                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
-                                    });
-                                    validation
-                                }
-                                Err(_) => {
-                                    let flow = Arc::new(EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS, Some(decision_slot)));
-                                    egress_flows.insert(request_id, Arc::clone(&flow));
-                                    let request_inner = Arc::clone(&inner);
-                                    requests.spawn(async move {
-                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
-                                    });
-                                    validation
-                                }
-                            }
+                            let flow = match egress_initial_credit(frame.payload()) {
+                                Ok(credits) => EgressFlow::new(credits, Some(decision_slot)),
+                                Err(_) => EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS, Some(decision_slot)),
+                            };
+                            let flow = Arc::new(flow);
+                            egress_flows.insert(request_id, Arc::clone(&flow));
+                            let request_inner = Arc::clone(&inner);
+                            requests.spawn(async move {
+                                (request_id, accept_egress(&request_inner, frame, &flow).await)
+                            });
+                            validation
                         } else if validation.is_ok() {
                             if let Err(error) = inner.emit_flow_limit() {
                                 if let Err(event_error) = inner.emit_socket_stalled() {

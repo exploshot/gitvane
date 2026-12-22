@@ -1198,51 +1198,44 @@ impl VzActor {
             }
             let _ = call_tx.send(Ok(()));
         });
-        match call_rx.recv_timeout(BOOT_TIMEOUT) {
-            Ok(result) => result?,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                return Err(self.boot_failure(MicroVmFailureCause::VzCallbackTimeout {
-                    operation: operation.diagnostic(),
-                    console_tail: self.console_events()?,
-                }));
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(self.boot_failure(MicroVmFailureCause::VzCallbackDisconnected {
-                    operation: operation.diagnostic(),
-                    console_tail: self.console_events()?,
-                }));
-            }
+        self.callback_result(call_rx.recv_timeout(BOOT_TIMEOUT), operation.diagnostic())??;
+        let (result, completed_at) = self.callback_result(
+            rx.recv_timeout(BOOT_TIMEOUT.saturating_sub(started.elapsed())),
+            operation.diagnostic(),
+        )?;
+        if matches!(operation, VmOperation::Start) {
+            self.boot_trace.record_at(BootTraceKind::VzStartCompleted { phase }, completed_at)?;
         }
-        match rx.recv_timeout(BOOT_TIMEOUT.saturating_sub(started.elapsed())) {
-            Ok((result, completed_at)) => {
-                if matches!(operation, VmOperation::Start) {
-                    self.boot_trace
-                        .record_at(BootTraceKind::VzStartCompleted { phase }, completed_at)?;
-                }
-                match result {
-                    Ok(()) => Ok(()),
-                    Err((domain, code, detail)) => {
-                        Err(self.boot_failure(MicroVmFailureCause::VzError {
-                            operation: operation.diagnostic(),
-                            domain,
-                            code,
-                            detail,
-                            console_tail: self.console_events()?,
-                        }))
+        match result {
+            Ok(()) => Ok(()),
+            Err((domain, code, detail)) => Err(self.boot_failure(MicroVmFailureCause::VzError {
+                operation: operation.diagnostic(),
+                domain,
+                code,
+                detail,
+                console_tail: self.console_events()?,
+            })),
+        }
+    }
+
+    fn callback_result<T>(
+        &self,
+        result: std::result::Result<T, mpsc::RecvTimeoutError>,
+        operation: VzOperation,
+    ) -> Result<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let console_tail = self.console_events()?;
+                let cause = match error {
+                    mpsc::RecvTimeoutError::Timeout => {
+                        MicroVmFailureCause::VzCallbackTimeout { operation, console_tail }
                     }
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                Err(self.boot_failure(MicroVmFailureCause::VzCallbackTimeout {
-                    operation: operation.diagnostic(),
-                    console_tail: self.console_events()?,
-                }))
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(self.boot_failure(MicroVmFailureCause::VzCallbackDisconnected {
-                    operation: operation.diagnostic(),
-                    console_tail: self.console_events()?,
-                }))
+                    mpsc::RecvTimeoutError::Disconnected => {
+                        MicroVmFailureCause::VzCallbackDisconnected { operation, console_tail }
+                    }
+                };
+                Err(self.boot_failure(cause))
             }
         }
     }
@@ -1457,41 +1450,23 @@ impl VzActor {
         call_rx
             .recv_timeout(BOOT_TIMEOUT)
             .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))??;
-        match rx.recv_timeout(BOOT_TIMEOUT) {
-            Ok((result, completed_at)) => {
-                let (domain, code) = match &result {
-                    Some((domain, code, _)) => (Some(*domain), Some(*code)),
-                    None => (None, None),
-                };
-                self.boot_trace.record_at(
-                    BootTraceKind::TemplateSaveCompleted { domain, code },
-                    completed_at,
-                )?;
-                match result {
-                    None => Ok(()),
-                    Some((domain, code, detail)) => {
-                        Err(self.boot_failure(MicroVmFailureCause::VzError {
-                            operation: VzOperation::Save,
-                            domain,
-                            code,
-                            detail,
-                            console_tail: self.console_events()?,
-                        }))
-                    }
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                Err(self.boot_failure(MicroVmFailureCause::VzCallbackTimeout {
-                    operation: VzOperation::Save,
-                    console_tail: self.console_events()?,
-                }))
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(self.boot_failure(MicroVmFailureCause::VzCallbackDisconnected {
-                    operation: VzOperation::Save,
-                    console_tail: self.console_events()?,
-                }))
-            }
+        let (result, completed_at) =
+            self.callback_result(rx.recv_timeout(BOOT_TIMEOUT), VzOperation::Save)?;
+        let (domain, code) = match &result {
+            Some((domain, code, _)) => (Some(*domain), Some(*code)),
+            None => (None, None),
+        };
+        self.boot_trace
+            .record_at(BootTraceKind::TemplateSaveCompleted { domain, code }, completed_at)?;
+        match result {
+            None => Ok(()),
+            Some((domain, code, detail)) => Err(self.boot_failure(MicroVmFailureCause::VzError {
+                operation: VzOperation::Save,
+                domain,
+                code,
+                detail,
+                console_tail: self.console_events()?,
+            })),
         }
     }
 

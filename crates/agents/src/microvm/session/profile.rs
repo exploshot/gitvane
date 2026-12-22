@@ -70,10 +70,7 @@ pub fn guest_subscription_command(
             &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY],
         ),
         _ => {
-            return Err(refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            ));
+            return Err(invalid_launch_environment());
         }
     };
     let reference = launch_descriptor(&command.input, &command.stdin)?;
@@ -84,17 +81,11 @@ pub fn guest_subscription_command(
         if !command.environment.iter().any(|(name, value)| {
             name == STAGED_CONFLICT_BUNDLE_PATH_ENV && value == &reference.path
         }) {
-            return Err(refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            ));
+            return Err(invalid_launch_environment());
         }
     }
     if command.environment.len() != expected.len() || actual != expected {
-        return Err(refused(
-            MicroVmStage::Preflight,
-            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-        ));
+        return Err(invalid_launch_environment());
     }
     let refresh_account = if cli == CODEX_CLI {
         let account = command
@@ -102,12 +93,8 @@ pub fn guest_subscription_command(
             .iter()
             .find(|(name, _)| name == GUEST_EGRESS_ACCOUNT_KEY)
             .map(|(_, value)| value)
-            .ok_or_else(|| {
-                refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-            })?;
-        Some(AccountId::try_from(account.to_owned()).map_err(|_| {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-        })?)
+            .ok_or_else(invalid_launch_environment)?;
+        Some(AccountId::try_from(account.to_owned()).map_err(|_| invalid_launch_environment())?)
     } else {
         None
     };
@@ -153,19 +140,16 @@ pub(super) fn append_guest_environment(
     environment: &[(std::ffi::OsString, std::ffi::OsString)],
 ) -> Result<()> {
     for (name, value) in environment {
-        let name = name.to_str().ok_or_else(|| {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-        })?;
-        let value = value.to_str().ok_or_else(|| {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-        })?;
+        let name = name.to_str().ok_or_else(invalid_launch_environment)?;
+        let value = value.to_str().ok_or_else(invalid_launch_environment)?;
         if command.environment.iter().any(|(key, _)| key == name) {
-            return Err(refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            ));
+            return Err(invalid_launch_environment());
         }
         command.environment.push((name.to_owned(), value.to_owned()));
     }
     Ok(())
+}
+
+fn invalid_launch_environment() -> Error {
+    refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
 }

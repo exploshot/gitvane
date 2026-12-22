@@ -393,32 +393,22 @@ impl MicroVmSession {
         }
         let profile_cli = guard.profile_cli.clone();
         let (event_tx, events) = mpsc::channel(EVENT_QUEUE_CAPACITY);
-        let socket_stalled_slot = event_tx
-            .clone()
-            .try_reserve_owned()
-            .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?;
+        let reserve_slot = || {
+            event_tx
+                .clone()
+                .try_reserve_owned()
+                .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))
+        };
+        let socket_stalled_slot = reserve_slot()?;
         let mut flow_limit_slots = Vec::with_capacity(FLOW_LIMIT_EVENT_RESERVATION);
         for _ in 0..FLOW_LIMIT_EVENT_RESERVATION {
-            flow_limit_slots.push(
-                event_tx
-                    .clone()
-                    .try_reserve_owned()
-                    .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?,
-            );
+            flow_limit_slots.push(reserve_slot()?);
         }
         let mut egress_decision_slots = Vec::with_capacity(MAX_PENDING_EGRESS_REQUESTS);
         for _ in 0..MAX_PENDING_EGRESS_REQUESTS {
-            egress_decision_slots.push(
-                event_tx
-                    .clone()
-                    .try_reserve_owned()
-                    .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?,
-            );
+            egress_decision_slots.push(reserve_slot()?);
         }
-        let exit_slot = event_tx
-            .clone()
-            .try_reserve_owned()
-            .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?;
+        let exit_slot = reserve_slot()?;
         let (share, scratch, backend) = guard.finish()?;
         let (status_tx, _) = watch::channel(RunnerLiveness::Alive);
         let (stopped_tx, _) = watch::channel(false);
@@ -547,10 +537,7 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Stream, id))?
     }
 
-    pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
-        let request = task_protocol::encode_request(task)?;
-        let runtime = task.limits().max_runtime;
-        let traffic = Arc::clone(&self.inner.traffic_lock).lock_owned().await;
+    fn revalidate_guest_traffic(&self) -> Result<()> {
         if self.inner.stopping.load(Ordering::Acquire)
             || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
         {
@@ -560,6 +547,14 @@ impl MicroVmSession {
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
             .revalidate()?;
+        Ok(())
+    }
+
+    pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
+        let request = task_protocol::encode_request(task)?;
+        let runtime = task.limits().max_runtime;
+        let traffic = Arc::clone(&self.inner.traffic_lock).lock_owned().await;
+        self.revalidate_guest_traffic()?;
         let backend = Arc::clone(&self.inner.backend);
         let flight_inner = Arc::clone(&self.inner);
         let id = self.inner.description.session_id.clone();
@@ -843,15 +838,7 @@ impl MicroVmSession {
         if run_id != self.inner.description.run_id || fence != self.inner.fence {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::StaleFence));
         }
-        if self.inner.stopping.load(Ordering::Acquire)
-            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
-        {
-            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
-        }
-        lock(&self.inner.share, &self.inner.description.session_id)?
-            .as_ref()
-            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
-            .revalidate()?;
+        self.revalidate_guest_traffic()?;
         let request = task_protocol::encode_inbox_doorbell(revision)?;
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
@@ -1084,15 +1071,7 @@ impl MicroVmSession {
             .traffic_lock
             .try_lock()
             .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
-        if self.inner.stopping.load(Ordering::Acquire)
-            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
-        {
-            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
-        }
-        lock(&self.inner.share, &self.inner.description.session_id)?
-            .as_ref()
-            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
-            .revalidate()?;
+        self.revalidate_guest_traffic()?;
         let frame = GuestFrame::new(
             GuestChannel::Control,
             self.inner.description.session_id.clone(),

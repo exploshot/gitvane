@@ -156,7 +156,6 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches.", "Creation", ""),
         SettingId::PruneStaleOnOpen => setting("Prune on open", "Prune stale worktrees on open.", "Maintenance", ""),
         SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
-        SettingId::OsSandboxAgents => setting("OS sandbox", "Run agents in an OS sandbox.", "Isolation", ""),
         SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
         SettingId::FetchPrune => setting("Prune on fetch", "Prune deleted remote branches.", "Fetch", "delete remote branches"),
         SettingId::FetchTags => setting("Fetch tags", "Fetch tags with every fetch.", "Fetch", ""),
@@ -360,8 +359,6 @@ pub const EFFECT_SIGNING: &str = "Commit signing";
 pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
 pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
 pub const EFFECT_BACKEND: &str = "Isolation in use";
-pub const EFFECT_NETWORK: &str = "Network";
-pub const EFFECT_NETWORK_OFF: &str = "Off";
 pub const EFFECT_ENGINE_SCOPE: &str =
     "Fetch and push apply to this repository and its current branch.";
 pub const EFFECT_ENGINE_NO_REPOSITORY: &str =

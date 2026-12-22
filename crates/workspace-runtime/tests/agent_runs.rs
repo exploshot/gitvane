@@ -775,8 +775,6 @@ struct AdmissionProbeRunner {
     expected_tools: Vec<GitVaneTool>,
 }
 
-struct OsSandboxOptInRunner;
-
 struct SetupFailureRunner {
     reason: AgentRunError,
     cleanup_fails: bool,
@@ -798,32 +796,6 @@ impl AgentRunner for SetupFailureRunner {
             } else {
                 Err(primary)
             }
-        })
-    }
-
-    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        Box::pin(async { Ok(RunnerLiveness::Unknown) })
-    }
-
-    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
-    }
-
-    git_fixtures::recover_nothing!();
-}
-
-impl AgentRunner for OsSandboxOptInRunner {
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::OsSandbox
-    }
-
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        Box::pin(async move {
-            assert_eq!(context.required_isolation, IsolationClass::OsSandbox);
-            assert!(context.guest_mcp.is_none());
-            Err(Error::AgentRun {
-                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
-            })
         })
     }
 
@@ -1246,29 +1218,14 @@ async fn live_fixture() -> Fixture {
 }
 
 #[tokio::test]
-async fn an_opted_in_repository_still_refuses_an_os_sandbox_run() {
+async fn an_os_sandbox_run_is_refused() {
     let fixture = live_fixture().await;
-    let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
-    let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
-        .expect("repository metadata");
-    workspace_runtime::repository_settings::execute(
-        fixture.store.as_ref(),
-        metadata.common(),
-        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
-            true,
-        ),
-    )
-    .expect("enable OS sandbox");
     let mut run_request = request(&fixture.path);
     run_request.required_isolation = IsolationClass::OsSandbox;
-    for refused in
-        [services.effective_isolation().map(|_| ()), services.submit(run_request).await.map(|_| ())]
-    {
-        assert!(matches!(
-            refused,
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
-        ));
-    }
+    assert!(matches!(
+        fixture.services.submit(run_request).await,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
 }
 
 #[tokio::test]
@@ -1285,9 +1242,9 @@ async fn run_again_keeps_the_chosen_antigravity_account() {
 }
 
 #[tokio::test]
-async fn a_refusing_microvm_runner_never_falls_back_to_the_os_sandbox() {
+async fn a_refusing_microvm_runner_never_falls_back_to_the_host() {
     let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
-    let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    let services = &fixture.services;
     services.attach_micro_vm_runner_for_test(Arc::new(SetupFailureRunner {
         reason: AgentRunError::EnvironmentOverlayUnavailable,
         cleanup_fails: false,
@@ -1297,7 +1254,7 @@ async fn a_refusing_microvm_runner_never_falls_back_to_the_os_sandbox() {
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingModel, .. })
     ));
     let preflight = services
-        .flow_isolation_preflight(&fixture.path, &workspace_runtime::flows::built_in_definition())
+        .flow_isolation_preflight(&workspace_runtime::flows::built_in_definition())
         .expect("preflight");
     assert_eq!(preflight.backend, None);
     assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingModel));

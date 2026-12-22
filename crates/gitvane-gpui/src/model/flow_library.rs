@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::IsolationClass;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord, FlowSimulation,
     FlowSummary,
@@ -33,12 +32,6 @@ enum IsolationGate {
     Checking,
     Checked(IsolationPreflight),
     Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IsolationFix {
-    EnableSandbox,
-    PrepareGuest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +100,7 @@ pub enum FlowAction {
     ViewVersionYaml(u32),
     CopyVersion(u32),
     OpenAgentRun(String),
-    FixIsolation(IsolationFix),
+    PrepareGuest,
     DecideRun(DecisionRequest),
     ChooseOutcome { node: String, outcome: &'static str },
     RunSimulation,
@@ -848,28 +841,17 @@ impl FlowLibraryModel {
         if preflight.ready() {
             return None;
         }
-        let reason = if preflight.backend == Some(IsolationClass::OsSandbox) {
-            copy::FLOW_ISOLATION_NEEDS_OPT_IN
-        } else {
-            copy::FLOW_ISOLATION_UNAVAILABLE
-        };
         Some(match preflight.refusal {
-            Some(refusal) => copy::labelled(reason, refusal),
-            None => reason.to_owned(),
+            Some(refusal) => copy::labelled(copy::FLOW_ISOLATION_UNAVAILABLE, refusal),
+            None => copy::FLOW_ISOLATION_UNAVAILABLE.to_owned(),
         })
     }
 
-    pub fn isolation_fix(&self) -> Option<IsolationFix> {
-        match self.isolation_gate()? {
-            IsolationGate::Checked(preflight) if !preflight.ready() => {
-                Some(if preflight.backend == Some(IsolationClass::OsSandbox) {
-                    IsolationFix::EnableSandbox
-                } else {
-                    IsolationFix::PrepareGuest
-                })
-            }
-            IsolationGate::Checked(_) | IsolationGate::Checking | IsolationGate::Failed => None,
-        }
+    pub fn needs_guest(&self) -> bool {
+        matches!(
+            self.isolation_gate(),
+            Some(IsolationGate::Checked(preflight)) if !preflight.ready()
+        )
     }
 
     pub fn preflight_request(&mut self) -> Option<(PathBuf, FlowDefinition)> {

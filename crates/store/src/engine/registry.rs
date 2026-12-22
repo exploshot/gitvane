@@ -90,7 +90,7 @@ pub const CODE_INDEX_USES: Keyspace<i64> =
     Keyspace::new("cache.code_index_uses", &[0x20, 0x06], 1, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
-    Keyspace::new("durable.repository_settings", &[0x30, 0x01], 2, DurabilityClass::Synced);
+    Keyspace::new("durable.repository_settings", &[0x30, 0x01], 3, DurabilityClass::Synced);
 
 pub const REPOSITORY_COMMAND_OPTIONS: Keyspace<RepositoryCommandOptions> =
     Keyspace::new("durable.repository_command_options", &[0x30, 0x02], 1, DurabilityClass::Synced);

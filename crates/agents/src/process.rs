@@ -29,6 +29,7 @@ use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -1125,8 +1126,6 @@ pub struct WorkerProcessProfile {
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
     working_directory: Option<Arc<File>>,
-    os_sandbox_worktree: Option<PathBuf>,
-    os_sandbox_denied_paths: Vec<PathBuf>,
 }
 impl WorkerProcessProfile {
     pub fn executable(&self) -> &Path {
@@ -1159,24 +1158,11 @@ impl WorkerProcessProfile {
         {
             return Err(invalid(InvalidRequestSite::WorkerProfileInvalid));
         }
-        Ok(Self {
-            executable,
-            arguments,
-            environment,
-            working_directory: None,
-            os_sandbox_worktree: None,
-            os_sandbox_denied_paths: Vec::new(),
-        })
+        Ok(Self { executable, arguments, environment, working_directory: None })
     }
 
     pub fn with_working_directory(mut self, directory: Arc<File>) -> Self {
         self.working_directory = Some(directory);
-        self
-    }
-
-    pub fn with_os_sandbox(mut self, worktree: PathBuf, denied_paths: Vec<PathBuf>) -> Self {
-        self.os_sandbox_worktree = Some(worktree);
-        self.os_sandbox_denied_paths = denied_paths;
         self
     }
 }
@@ -1803,43 +1789,15 @@ fn spawn(
     let child_reader =
         input_reader.try_clone().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
     let input_writer = File::from(writer);
-    let mut command = if let Some(worktree) = &profile.os_sandbox_worktree {
-        let path = std::fs::canonicalize(worktree)
-            .map_err(|_| WorkerError::Operation(crate::os_sandbox::unavailable()))?;
-        let path_metadata = std::fs::metadata(&path)
-            .map_err(|_| WorkerError::Operation(crate::os_sandbox::unavailable()))?;
-        let pinned_metadata = directory
-            .metadata()
-            .map_err(|_| WorkerError::Operation(crate::os_sandbox::unavailable()))?;
-        if path != *worktree
-            || !path_metadata.is_dir()
-            || path_metadata.dev() != pinned_metadata.dev()
-            || path_metadata.ino() != pinned_metadata.ino()
-        {
-            return Err(WorkerError::Operation(crate::os_sandbox::unavailable()));
-        }
-        crate::os_sandbox::command(
-            worktree,
-            &profile.executable,
-            &profile.arguments,
-            &profile.os_sandbox_denied_paths,
-        )
-        .map_err(WorkerError::Operation)?
-    } else {
-        let mut command = Command::new(&profile.executable);
-        command.args(&profile.arguments);
-        command
-    };
+    let mut command = Command::new(&profile.executable);
     command
+        .args(&profile.arguments)
         .env_clear()
         .envs(profile.environment.iter().map(|(name, value)| (name, value)))
         .process_group(0)
         .stdin(Stdio::from(child_reader))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(worktree) = &profile.os_sandbox_worktree {
-        command.env("HOME", worktree).env("TMPDIR", worktree);
-    }
     let pinned = Arc::clone(directory);
     let working_directory = profile.working_directory.as_ref().map(Arc::clone);
     unsafe {

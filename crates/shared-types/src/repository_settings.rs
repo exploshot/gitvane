@@ -1,7 +1,5 @@
 use crate::settings_id::SettingId;
-use crate::settings_schema::{
-    OS_SANDBOX_AGENTS_DEFAULT, STRUCTURAL_MERGE_DEFAULT, SettingDescriptor,
-};
+use crate::settings_schema::{STRUCTURAL_MERGE_DEFAULT, SettingDescriptor};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +25,6 @@ pub struct GitOverrides {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct RepositorySettings {
     pub structural_merge_enabled: Option<bool>,
-    pub os_sandbox_agents_enabled: Option<bool>,
     pub pull_requests: PullRequestOverrides,
     pub git: GitOverrides,
 }
@@ -37,14 +34,9 @@ impl RepositorySettings {
         self.structural_merge_enabled.or(Some(STRUCTURAL_MERGE_DEFAULT)) == Some(true)
     }
 
-    pub fn os_sandbox_agents(&self) -> bool {
-        self.os_sandbox_agents_enabled.or(Some(OS_SANDBOX_AGENTS_DEFAULT)) == Some(true)
-    }
-
     pub fn toggle(&self, id: SettingId) -> Option<bool> {
         let stored = match id {
             SettingId::StructuralMerge => self.structural_merge_enabled,
-            SettingId::OsSandboxAgents => self.os_sandbox_agents_enabled,
             SettingId::PullRequestsAutomaticSync => self.pull_requests.automatic_sync,
             SettingId::FetchPrune => self.git.fetch.prune,
             SettingId::FetchTags => self.git.fetch.tags,
@@ -58,9 +50,6 @@ impl RepositorySettings {
             RepositorySettingsOperation::Show => {}
             RepositorySettingsOperation::SetStructuralMergeEnabled(enabled) => {
                 self.structural_merge_enabled = Some(enabled);
-            }
-            RepositorySettingsOperation::SetOsSandboxAgentsEnabled(enabled) => {
-                self.os_sandbox_agents_enabled = Some(enabled);
             }
             RepositorySettingsOperation::SetPullRequestsAutomaticSync(enabled) => {
                 self.pull_requests.automatic_sync = Some(enabled);
@@ -80,7 +69,6 @@ impl RepositorySettings {
 pub enum RepositorySettingsOperation {
     Show,
     SetStructuralMergeEnabled(bool),
-    SetOsSandboxAgentsEnabled(bool),
     SetPullRequestsAutomaticSync(bool),
     SetFetchPrune(bool),
     SetFetchTags(bool),
@@ -90,7 +78,6 @@ impl RepositorySettingsOperation {
     pub fn set(id: SettingId, enabled: bool) -> Option<Self> {
         match id {
             SettingId::StructuralMerge => Some(Self::SetStructuralMergeEnabled(enabled)),
-            SettingId::OsSandboxAgents => Some(Self::SetOsSandboxAgentsEnabled(enabled)),
             SettingId::PullRequestsAutomaticSync => {
                 Some(Self::SetPullRequestsAutomaticSync(enabled))
             }

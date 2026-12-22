@@ -496,7 +496,6 @@ struct PreflightReport {
     version: Option<u32>,
     backend: Option<IsolationClass>,
     refusal: Option<MicroVmRefusal>,
-    sandbox_opt_in: bool,
 }
 
 async fn preflight(
@@ -509,17 +508,14 @@ async fn preflight(
     let result = async {
         let local = target.local()?;
         let runs = review_local::services(local, store, None)?;
-        let repository = PathBuf::from(target.repository_path()?);
-        let checked = run_blocking(FLOW_PREFLIGHT, move || {
-            runs.flow_isolation_preflight(&repository, &definition)
-        })
-        .await?;
+        let checked =
+            run_blocking(FLOW_PREFLIGHT, move || runs.flow_isolation_preflight(&definition))
+                .await?;
         let report = PreflightReport {
             ready: checked.ready(),
             version,
             backend: checked.backend,
             refusal: checked.refusal,
-            sandbox_opt_in: checked.sandbox_opt_in,
         };
         let mut text = if report.ready { PREFLIGHT_READY } else { PREFLIGHT_BLOCKED }.to_owned();
         match version {

@@ -1406,7 +1406,6 @@ pub const AUTHORIZE_GRANT_ID: &str = "repo-settings-authorize-grant";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
 pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
 pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
-pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
 pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
 const REPO_SETTINGS_TAB_PREFIX: &str = "repo-settings-tab-";

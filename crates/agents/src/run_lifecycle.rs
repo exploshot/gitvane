@@ -370,7 +370,7 @@ pub struct RunHandle {
 }
 
 enum RunHandleKind {
-    DirectProcess(Arc<OwnedProcess>, IsolationClass),
+    DirectProcess(Arc<OwnedProcess>),
     MicroVmSession(Box<dyn MicroVmBackendHandle>),
 }
 
@@ -410,14 +410,14 @@ pub trait MicroVmBackendHandle: Send + Sync {
 impl RunHandleKind {
     fn isolation(&self) -> IsolationClass {
         match self {
-            Self::DirectProcess(_, isolation) => *isolation,
+            Self::DirectProcess(_) => IsolationClass::DirectProcess,
             Self::MicroVmSession(_) => IsolationClass::MicroVm,
         }
     }
 
     fn cancel(&self) {
         match self {
-            Self::DirectProcess(process, _) => process.cancel(),
+            Self::DirectProcess(process) => process.cancel(),
             Self::MicroVmSession(backend) => backend.cancel(),
         }
     }
@@ -462,7 +462,7 @@ impl RunHandle {
             RunHandleKind::MicroVmSession(backend) => {
                 backend.open_host_mcp_channel(self.run_id, fence)
             }
-            RunHandleKind::DirectProcess(_, _) => Box::pin(async {
+            RunHandleKind::DirectProcess(_) => Box::pin(async {
                 Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
             }),
         }
@@ -477,7 +477,7 @@ impl RunHandle {
             RunHandleKind::MicroVmSession(backend) => {
                 backend.send_inbox_doorbell(self.run_id, fence, revision)
             }
-            RunHandleKind::DirectProcess(_, _) => Box::pin(async {
+            RunHandleKind::DirectProcess(_) => Box::pin(async {
                 Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
             }),
         }
@@ -515,7 +515,7 @@ impl RunHandle {
 
     pub fn take_output(&self) -> AgentRunFuture<RunnerOutputStream> {
         let source = match self.runner.as_ref() {
-            RunHandleKind::DirectProcess(_, _) => {
+            RunHandleKind::DirectProcess(_) => {
                 self.direct_output.lock().map_err(|_| runner_lost(self.run_id)).and_then(
                     |mut output| {
                         output.take().map(RunnerOutputSource::Direct).ok_or_else(|| {
@@ -544,7 +544,7 @@ impl RunHandle {
     pub fn take_micro_vm_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => backend.take_events(),
-            RunHandleKind::DirectProcess(_, _) => {
+            RunHandleKind::DirectProcess(_) => {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: IsolationClass::MicroVm.to_string(),
                     micro_vm_refusal: None,
@@ -556,7 +556,7 @@ impl RunHandle {
     pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => backend.console_tail(),
-            RunHandleKind::DirectProcess(_, _) => Ok(None),
+            RunHandleKind::DirectProcess(_) => Ok(None),
         }
     }
 
@@ -647,7 +647,7 @@ impl RunHandle {
                     })
                 })
             }
-            RunHandleKind::DirectProcess(_, _) => Box::pin(async move {
+            RunHandleKind::DirectProcess(_) => Box::pin(async move {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: IsolationClass::MicroVm.to_string(),
                     micro_vm_refusal: None,
@@ -676,7 +676,7 @@ impl RunHandle {
 
     fn stop_for_mismatch(&self) -> AgentRunFuture<RunnerStopReport> {
         match self.runner.as_ref() {
-            RunHandleKind::DirectProcess(_, _) => stop_direct_process(self),
+            RunHandleKind::DirectProcess(_) => stop_direct_process(self),
             RunHandleKind::MicroVmSession(_) => self.stop_micro_vm(),
         }
     }
@@ -706,10 +706,9 @@ fn observed_liveness(isolation: IsolationClass, status: RunnerLiveness) -> Runne
             RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Lost)),
         )
         | (IsolationClass::MicroVm, RunnerLiveness::Exited(RunnerExitEvidence::Process(_)))
-        | (
-            IsolationClass::DirectProcess | IsolationClass::OsSandbox,
-            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)),
-        ) => RunnerLiveness::Unknown,
+        | (IsolationClass::DirectProcess, RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_))) => {
+            RunnerLiveness::Unknown
+        }
         (_, status) => status,
     }
 }
@@ -971,21 +970,11 @@ pub trait AgentRunner: Send + Sync {
 pub struct DirectProcessRunner {
     leases: Arc<LeaseService>,
     store: Arc<SqlStore>,
-    isolation: IsolationClass,
 }
 
 impl DirectProcessRunner {
     pub fn new(leases: Arc<LeaseService>, store: Arc<SqlStore>) -> Self {
-        Self { leases, store, isolation: IsolationClass::DirectProcess }
-    }
-
-    pub fn os_sandbox(leases: Arc<LeaseService>, store: Arc<SqlStore>) -> Result<Self> {
-        if !crate::os_sandbox::available() {
-            return Err(crate::os_sandbox::unavailable());
-        }
-        let mut runner = Self::new(leases, store);
-        runner.isolation = IsolationClass::OsSandbox;
-        Ok(runner)
+        Self { leases, store }
     }
 }
 
@@ -1045,18 +1034,17 @@ async fn direct_process_stopped(
 
 impl AgentRunner for DirectProcessRunner {
     fn isolation(&self) -> IsolationClass {
-        self.isolation
+        IsolationClass::DirectProcess
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let leases = Arc::clone(&self.leases);
         let store = Arc::clone(&self.store);
-        let isolation = self.isolation;
         Box::pin(async move {
             let runtime =
                 tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
             context.input.validate()?;
-            if context.required_isolation != isolation {
+            if context.required_isolation != IsolationClass::DirectProcess {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
                     required: context.required_isolation.to_string(),
                     micro_vm_refusal: None,
@@ -1081,19 +1069,6 @@ impl AgentRunner for DirectProcessRunner {
             let RunLaunch::HostProcess(mut launch) = context.launch else {
                 return Err(Error::invalid_agent_run(InvalidRequestSite::LaunchContextMismatch));
             };
-            if isolation == IsolationClass::OsSandbox {
-                let worktree = context.worktree.canonical_path.clone();
-                tokio::task::spawn_blocking({
-                    let worktree = worktree.clone();
-                    move || crate::os_sandbox::probe(&worktree)
-                })
-                .await
-                .map_err(|_| crate::os_sandbox::unavailable())??;
-                let denied_paths = crate::os_sandbox::profile_lock_sidecars(store.database_path());
-                launch.profile = Arc::new(
-                    launch.profile.as_ref().clone().with_os_sandbox(worktree, denied_paths),
-                );
-            }
             let input = serde_json::to_string(&context.input).map_err(|_| {
                 run_error(AgentRunError::InvalidRequest {
                     site: InvalidRequestSite::WorkerInputSerialization,
@@ -1176,12 +1151,6 @@ impl AgentRunner for DirectProcessRunner {
                     run_id: run_id.to_hex(),
                     attempt: attempt.value(),
                 }),
-                WorkerError::Operation(
-                    error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
-                ) => error,
-                WorkerError::Spawn(_) if isolation == IsolationClass::OsSandbox => {
-                    crate::os_sandbox::unavailable()
-                }
                 _ => runner_lost(run_id),
             })?;
             let process = Arc::new(process);
@@ -1213,7 +1182,7 @@ impl AgentRunner for DirectProcessRunner {
             Ok(RunHandle {
                 run_id,
                 attempt,
-                runner: Arc::new(RunHandleKind::DirectProcess(process, isolation)),
+                runner: Arc::new(RunHandleKind::DirectProcess(process)),
                 status: receiver,
                 publication,
                 checkpoint: None,
@@ -1290,7 +1259,7 @@ impl AgentRunner for DirectProcessRunner {
 
 fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
     let process = match handle.runner.as_ref() {
-        RunHandleKind::DirectProcess(process, _) => Arc::clone(process),
+        RunHandleKind::DirectProcess(process) => Arc::clone(process),
         RunHandleKind::MicroVmSession(_) => {
             return Box::pin(async {
                 Err(run_error(AgentRunError::IsolationUnavailable {

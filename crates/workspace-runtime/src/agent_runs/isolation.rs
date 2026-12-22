@@ -8,16 +8,11 @@ use super::*;
 pub struct IsolationPreflight {
     pub backend: Option<IsolationClass>,
     pub refusal: Option<MicroVmRefusal>,
-    pub sandbox_opt_in: bool,
 }
 
 impl IsolationPreflight {
     pub fn ready(&self) -> bool {
-        match self.backend {
-            Some(IsolationClass::MicroVm) => true,
-            Some(IsolationClass::OsSandbox) => self.sandbox_opt_in,
-            Some(IsolationClass::DirectProcess) | None => false,
-        }
+        self.backend == Some(IsolationClass::MicroVm)
     }
 }
 
@@ -59,14 +54,8 @@ fn refused(error: Error) -> Result<Selection> {
 impl RunServices {
     pub fn flow_isolation_preflight(
         &self,
-        repository: &Path,
         definition: &FlowDefinition,
     ) -> Result<IsolationPreflight> {
-        let mut preflight = IsolationPreflight {
-            backend: Some(IsolationClass::MicroVm),
-            refusal: None,
-            sandbox_opt_in: false,
-        };
         for node in &definition.nodes {
             let Some(kind) = agent_kind(node.kind) else {
                 continue;
@@ -74,18 +63,12 @@ impl RunServices {
             let chosen = chosen_agent(node)?;
             let (selected, refusal) =
                 self.admit_isolation(kind, chosen.as_ref().map(|(_, input)| input))?;
-            let backend = selected.ok();
-            if backend == Some(IsolationClass::MicroVm) {
-                continue;
-            }
-            let sandbox_opt_in = backend == Some(IsolationClass::OsSandbox)
-                && self.os_sandbox_opted_in(repository)?;
-            preflight = IsolationPreflight { backend, refusal, sandbox_opt_in };
+            let preflight = IsolationPreflight { backend: selected.ok(), refusal };
             if !preflight.ready() {
-                break;
+                return Ok(preflight);
             }
         }
-        Ok(preflight)
+        Ok(IsolationPreflight { backend: Some(IsolationClass::MicroVm), refusal: None })
     }
 
     pub(crate) fn admit_chosen_agents(&self, definition: &FlowDefinition) -> Result<()> {
@@ -104,13 +87,6 @@ impl RunServices {
             }
         }
         Ok(())
-    }
-
-    fn os_sandbox_opted_in(&self, repository: &Path) -> Result<bool> {
-        let admission = self.scope.admit(repository)?;
-        self.scope.require_granted_common_directory(admission.common())?;
-        Ok(crate::repository_settings::read(self.store.as_ref(), admission.common())?
-            .os_sandbox_agents())
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
@@ -361,10 +337,7 @@ impl RunServices {
         cli: AgentCli,
     ) -> Result<agents::RunLaunch> {
         match isolation {
-            IsolationClass::OsSandbox => self
-                .current_launch()?
-                .resolve_configured_local_task()
-                .map(agents::RunLaunch::HostProcess),
+            IsolationClass::OsSandbox => Err(isolation_unavailable()),
             IsolationClass::MicroVm => {
                 self.current_launch()?.resolve_guest_run(cli).map(agents::RunLaunch::Guest)
             }

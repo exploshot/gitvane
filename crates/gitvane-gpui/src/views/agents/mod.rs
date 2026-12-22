@@ -34,9 +34,9 @@ use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
     AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionGate,
     DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
-    FlowListing, FlowTab, IsolationFix, ManagedPage, Rect, ReplayOutcome, RepositoryChoice,
-    RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre,
-    metrics_view, publish_notice, run_title, step_target,
+    FlowListing, FlowTab, ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft,
+    RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre, metrics_view,
+    publish_notice, run_title, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -979,7 +979,7 @@ impl AgentsView {
         let Some((path, definition)) = self.model.preflight_request() else {
             return;
         };
-        let work = self.backend.isolation(path.clone(), definition);
+        let work = self.backend.isolation(definition);
         let job = RunsJob::flow(
             copy::JOB_CHECKING_ISOLATION,
             copy::FLOW_ISOLATION_FAILED,
@@ -992,33 +992,6 @@ impl AgentsView {
             move |view, preflight, _| view.model.apply_preflight(&path, preflight),
             cx,
         );
-    }
-
-    fn fix_isolation(&mut self, fix: IsolationFix, cx: &mut Context<Self>) {
-        match fix {
-            IsolationFix::PrepareGuest => {
-                cx.emit(AgentSetupSettingsRequested(ManagedPage::GuestImage));
-            }
-            IsolationFix::EnableSandbox => {
-                let Some(path) = self.model.run().repository().map(Path::to_path_buf) else {
-                    return;
-                };
-                let work = self.backend.enable_os_sandbox(path);
-                self.runs_job(
-                    RunsJob::pending(
-                        copy::JOB_ENABLING_SANDBOX,
-                        copy::FLOW_SANDBOX_ENABLE_FAILED,
-                        copy::FLOWS_START_GROUP,
-                    ),
-                    work,
-                    |view, _, cx| {
-                        view.model.reset_preflight();
-                        view.sync_preflight(cx);
-                    },
-                    cx,
-                );
-            }
-        }
     }
 
     fn warn(&self, summary: String, cx: &mut Context<Self>) {
@@ -1306,7 +1279,9 @@ impl AgentsView {
                 ),
             },
             FlowAction::ShowRun(id) => self.model.show_run(&id),
-            FlowAction::FixIsolation(fix) => self.fix_isolation(fix, cx),
+            FlowAction::PrepareGuest => {
+                cx.emit(AgentSetupSettingsRequested(ManagedPage::GuestImage));
+            }
             FlowAction::ChooseOutcome { node, outcome } => self.model.choose_outcome(node, outcome),
             FlowAction::RunSimulation => self.edit(cx, FlowLibraryModel::run_simulation),
             FlowAction::SimulationStep(position) => self.model.show_simulation_step(position),

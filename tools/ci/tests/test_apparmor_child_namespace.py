@@ -54,8 +54,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         parent, child = blocks['gitvane'].split('  profile tools', 1)
         parent_exec = [m for m in re.findall(exec_rule, parent, re.MULTILINE)
                        if m[1] in ('ix', 'Cx')]
-        self.assertEqual(parent_exec, [
-            ('/usr/bin/bwrap', 'ix', ''), ('/**', 'Cx', ' -> tools')])
+        self.assertEqual(parent_exec, [('/**', 'Cx', ' -> tools')])
         for denied in (r'userns', r'capability', r'ptrace', r'change_profile',
                        r'dbus', r'\bpivot_root', r'\bmount\b'):
             self.assertNotRegex(child, rf'(?m)^\s*{denied}')

@@ -224,13 +224,8 @@ pub const FLOW_CREATED_NOT_OPENED: &str =
 pub const FLOW_ISOLATION_CHECKING: &str = "Checking agent isolation";
 pub const FLOW_ISOLATION_FAILED: &str = "Agent isolation could not be checked";
 pub const FLOW_ISOLATION_UNAVAILABLE: &str = "Agent isolation is unavailable";
-pub const FLOW_ISOLATION_NEEDS_OPT_IN: &str =
-    "The microVM is unavailable and OS sandbox fallback is off for this repository";
-pub const FLOW_ISOLATION_ENABLE_SANDBOX: &str = "Enable OS sandbox (weaker isolation)";
 pub const FLOW_ISOLATION_PREPARE_GUEST: &str = "Prepare microVM";
-pub const FLOW_SANDBOX_ENABLE_FAILED: &str = "OS sandbox fallback could not be enabled";
 pub const JOB_CHECKING_ISOLATION: &str = "Checking agent isolation";
-pub const JOB_ENABLING_SANDBOX: &str = "Enabling OS sandbox fallback";
 pub const FLOW_VERSIONS_EMPTY: &str = "No saved versions yet.";
 pub const FLOW_VERSION_YAML: &str = "View YAML";
 pub const FLOW_VERSION_COPY: &str = "Copy to draft";

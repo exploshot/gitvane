@@ -39,9 +39,7 @@ impl RunServices {
     }
 
     pub(super) fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
-        if record.run.required_isolation == IsolationClass::OsSandbox
-            || self.injected_credentials.holds(record.run.run_id)?
-        {
+        if self.injected_credentials.holds(record.run.run_id)? {
             return Ok(None);
         }
         if self.current_account_pool()?.is_none() {

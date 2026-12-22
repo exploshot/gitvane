@@ -308,3 +308,22 @@ fn an_offline_choice_in_a_version_four_file_is_kept() {
     let read = get_app_settings(&store).expect("read").expect("settings");
     assert!(!read.dependency_insights.network_mode.is_online());
 }
+
+#[test]
+fn a_repository_file_with_the_retired_sandbox_choice_reads_and_loses_it_on_write() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    let common = root.path().join("repository").join(".git");
+    make_repository(&common);
+    let path = common.join(REPOSITORY_SETTINGS_FILE);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("settings directory");
+    let old = "version = 4\nstructuralMergeEnabled = false\nosSandboxAgentsEnabled = true\n";
+    std::fs::write(&path, old).expect("old file");
+    let identity = common.to_str().expect("utf-8 path");
+    let read = get_repository_settings(&store, identity).expect("read");
+    assert_eq!(read.structural_merge_enabled, Some(false));
+    put_repository_settings(&store, identity, read).expect("write");
+    let rewritten = std::fs::read_to_string(&path).expect("reread");
+    assert!(rewritten.starts_with("version = 4\nstructuralMergeEnabled = false\n"), "{rewritten}");
+    assert!(!rewritten.contains("osSandboxAgentsEnabled"), "{rewritten}");
+}

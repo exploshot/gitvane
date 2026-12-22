@@ -25,7 +25,6 @@ pub use child_io::{
     CapturedOutput, ChildCapture, ChildCaptureError, ChildCaptureOptions, ChildIoWait,
     PROCESS_CONTROL_INTERVAL, capture_child,
 };
-pub mod os_sandbox;
 mod process;
 pub use host_process::{
     HostProcess, ProcessGroupGuard, start_bounded_host_process, start_bounded_host_process_stdout,

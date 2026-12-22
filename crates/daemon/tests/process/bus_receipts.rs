@@ -1,6 +1,4 @@
-#[path = "../../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use super::profile_writers::{
     READY_MARKER, Writers, collect_outputs, now_micros, p99, record, release_writers, spawn_child,

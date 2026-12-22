@@ -1,6 +1,4 @@
-#[path = "../../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use super::{
     APP_DATA_DIRECTORY_ENVIRONMENT, DEADLINE, Running, daemon_command, setup, wait_for_run_host,

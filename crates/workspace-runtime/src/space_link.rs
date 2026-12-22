@@ -53,6 +53,10 @@ pub fn link(
     Ok(outcome)
 }
 
+pub fn allow_git_publishing(store: &SqlStore, path: &str) -> Result<()> {
+    store::allow_git_publishing(store, &trust_scope_at(path)?)
+}
+
 fn known_repositories(store: &SqlStore) -> Result<BTreeSet<String>> {
     let mut paths = BTreeSet::new();
     for grantee in [DurableGrantee::Gui, DurableGrantee::Cli] {

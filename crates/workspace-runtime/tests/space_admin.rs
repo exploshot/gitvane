@@ -9,8 +9,8 @@ use shared_types::{QuotaClaim, SpaceRole};
 use store::{SpaceRejection, SqlStore, StoredSpace, StoredSpaceEntryState};
 use team_docs::{
     AdmissionCode, DeviceCode, DeviceKey, DocumentIdentity, RecordId, RecoveryKey, Seat,
-    SpaceChange, SpaceEntry, SpaceId, SpaceKeys, TeamDocument, TeamDocumentKind, Threads,
-    UpdateForm, Zeroizing,
+    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, TeamDocument, TeamDocumentKind,
+    Threads, UpdateForm, Zeroizing,
 };
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::gitvane_account::RelayFuture;
@@ -34,7 +34,7 @@ use workspace_runtime::transport::{
 
 use crate::memory_key_vault::memory_vault;
 use crate::space_sync::{
-    MemoryLog, OWNER, READER, REMOVED, REPOSITORY, SPACE, Team, document, identity, space,
+    MemoryLog, OWNER, READER, REMOVED, REPOSITORY, SPACE, Team, cut, document, identity, space,
     write_thread,
 };
 
@@ -49,11 +49,12 @@ const TEAM_REFS: &str = "refs/gitvane/team/*";
 struct Account {
     log: MemoryLog,
     cuts: Arc<Mutex<Vec<(AccessCut, usize)>>>,
+    silent: Option<AccessCut>,
 }
 
 impl Account {
     fn new(log: &MemoryLog) -> Self {
-        Self { log: log.clone(), cuts: Arc::default() }
+        Self { log: log.clone(), cuts: Arc::default(), silent: None }
     }
 }
 
@@ -75,10 +76,11 @@ impl SpaceAccount for Account {
         Box::pin(async { Ok(space()) })
     }
 
-    fn cut_access<'a>(&'a mut self, _: SpaceId, cut: &'a AccessCut) -> RelayFuture<'a, ()> {
+    fn cut_access<'a>(&'a mut self, _: SpaceId, access: &'a AccessCut) -> RelayFuture<'a, ()> {
         let entries = self.log.hashes().len();
-        self.cuts.lock().expect("cuts").push((cut.clone(), entries));
-        let answer = self.log.answer(|_| Ok(()));
+        self.cuts.lock().expect("cuts").push((access.clone(), entries));
+        let silent = self.silent.as_ref() == Some(access);
+        let answer = self.log.answer(|_| if silent { Err(cut()) } else { Ok(()) });
         Box::pin(async move { answer })
     }
 }
@@ -94,9 +96,12 @@ impl CredentialSource for NoCredentials {
     }
 }
 
+fn blobs(log: &MemoryLog) -> Vec<Vec<u8>> {
+    log.with(|relay| relay.entries.iter().map(|(_, hash)| relay.blobs[hash].clone()).collect())
+}
+
 fn listed(log: &MemoryLog) -> Vec<(String, SpaceRole)> {
-    let blobs: Vec<Vec<u8>> =
-        log.with(|relay| relay.entries.iter().map(|(_, hash)| relay.blobs[hash].clone()).collect());
+    let blobs = blobs(log);
     let blobs: Vec<&[u8]> = blobs.iter().map(Vec::as_slice).collect();
     let keys = SpaceKeys::followed(space(), &identity(OWNER), RecordId::of(blobs[0]), &blobs);
     let devices = keys.expect("space").status().devices;
@@ -342,7 +347,14 @@ async fn a_repository_moves_to_another_space_only_after_unlinking_and_naming_the
     let (keys, _) = SpaceKeys::create(other, &identity(OWNER), "owner").expect("space");
     let head = *keys.head().as_bytes();
     let role = SpaceRole::Admin;
-    let stored = StoredSpace { genesis: head, head, seen: head, role, admin_work: None };
+    let stored = StoredSpace {
+        genesis: head,
+        head,
+        seen: head,
+        role,
+        admin_work: None,
+        unanswered_cuts: Vec::new(),
+    };
     store::adopt_space(&linked.store, other.as_bytes(), &stored, &[]).expect("stored");
     let path = linked.path.to_str().expect("path");
     let relink = |moves_from| link(&linked.store, path, other, true, moves_from);
@@ -440,4 +452,54 @@ async fn a_new_device_joins_by_code_and_a_recovery_code_brings_the_space_back() 
         unlock(&recovery, &mut log, space()).await.map(|_| ()),
         Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted })
     ));
+}
+
+#[tokio::test]
+async fn a_second_device_is_removed_while_the_first_cut_has_no_answer() {
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    let [first, second] = [REMOVED, READER].map(|seed| identity(seed).device_id());
+    let mut log = team.log.clone();
+    let mut account = Account::new(&team.log);
+    account.silent = Some(AccessCut::Device(first));
+    let mut replica = owner.connect().await;
+    for device in [first, second] {
+        let outcome = remove(&mut replica, &mut account, &mut log, Removal::Device(device)).await;
+        assert!(outcome.expect("removed").access_pending.is_some());
+    }
+    assert_eq!(listed(&team.log).len(), 1);
+    account.silent = None;
+    account.cuts.lock().expect("cuts").clear();
+    for left in [1, 0] {
+        let outcome = resume(&mut replica, &mut account, &mut log).await.expect("resumed");
+        assert!(outcome.access_pending.is_none());
+        let cuts = std::mem::take(&mut *account.cuts.lock().expect("cuts"));
+        assert_eq!(cuts.len(), left);
+        assert!(cuts.iter().all(|(access, _)| *access == AccessCut::Device(first)));
+    }
+}
+
+#[tokio::test]
+async fn a_recovery_code_does_not_follow_an_admin_removed_before_it_was_made() {
+    let mut team = Team::new();
+    let second = DeviceCode::new(&identity(SECOND), "device").expect("device code");
+    let pasted_at = team.keys.head();
+    team.change(&[SpaceChange::Admit { code: &second, seat: Seat::Owner, pasted_at }]);
+    let held = blobs(&team.log);
+    let held = held.iter().map(Vec::as_slice);
+    let earlier = team.keys.head();
+    let rogue = SpaceKeys::pinned(space(), earlier, &identity(SECOND), held).expect("earlier");
+    team.change(&[SpaceChange::RemoveDevice(identity(SECOND).device_id())]);
+    let recovery = RecoveryKey::generate(team.keys.head()).expect("recovery key");
+    let device = SpaceIdentity::of_recovery(&recovery).expect("identity");
+    let code = DeviceCode::new(&device, "recovery").expect("recovery code");
+    team.change(&[SpaceChange::Recovery(Some((&code, team.keys.head())))]);
+    let branch = [SpaceChange::Recovery(Some((&code, earlier)))];
+    let branch = rogue.propose(&identity(SECOND), &branch).expect("branch");
+    team.log.add(&branch);
+    let mut order = team.log.hashes();
+    order.rotate_right(1);
+    team.log.arrange(&order);
+    let offer = unlock(&recovery, &mut team.log.clone(), space()).await.expect("unlocked");
+    assert_eq!(offer.signer(), identity(OWNER).device_id());
 }

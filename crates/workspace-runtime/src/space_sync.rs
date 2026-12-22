@@ -65,44 +65,67 @@ pub(crate) async fn drain(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) ->
     let space = replica.space();
     let store = replica.store()?;
     let _puller = store.lock_space(space.as_bytes()).await?;
-    let mut rewound = false;
-    let (mut after, tail) = loop {
-        let (cursor, held) = replica.run(|open| open.position()).await?;
-        let mut tail = list_log(space, log, cursor.saturating_sub(1)).await?;
-        if cursor > 0 {
-            if held.is_none_or(|hash| tail.first() != Some(&(cursor, hash))) {
-                if rewound {
-                    return Err(malformed());
-                }
-                rewound = true;
-                restore(replica, log).await?;
-                continue;
-            }
-            tail.remove(0);
+    if !advance(replica, log).await? {
+        restore(replica, log).await?;
+        if !advance(replica, log).await? {
+            return Err(malformed());
         }
-        break (cursor, tail);
-    };
-    for part in tail.chunks(BATCH_ENTRIES) {
-        let listed = part.to_vec();
-        let known = replica.run(move |open| open.known(&listed)).await?;
+    }
+    Ok(())
+}
+
+async fn advance(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<bool> {
+    let space = replica.space();
+    let (cursor, held) = replica.run(|open| open.position()).await?;
+    let mut tail = list_log(space, log, cursor.saturating_sub(1)).await?;
+    if cursor > 0 {
+        if held.is_none_or(|hash| tail.first() != Some(&(cursor, hash))) {
+            return Ok(false);
+        }
+        tail.remove(0);
+    }
+    read(replica, log, cursor, &tail).await?;
+    if !retry_due(replica, log).await? {
+        return Ok(false);
+    }
+    if !replica.run(|open| open.waits_for_missing()).await? {
+        return Ok(true);
+    }
+    let listed = list_log(space, log, 0).await?;
+    let absent = replica.run(move |open| open.absent(listed)).await?;
+    read(replica, log, 0, &absent).await?;
+    retry_due(replica, log).await
+}
+
+async fn read(
+    replica: &mut SpaceReplica,
+    log: &mut dyn SpaceLog,
+    mut after: u64,
+    listed: &[(u64, SpaceHash)],
+) -> Result<()> {
+    for part in listed.chunks(BATCH_ENTRIES) {
+        let entries = part.to_vec();
+        let known = replica.run(move |open| open.known(&entries)).await?;
         after = take(replica, log, after, part, &known).await?;
     }
+    Ok(())
+}
+
+async fn retry_due(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<bool> {
+    let space = replica.space();
     loop {
         let due = replica.run(|open| open.due()).await?;
         if due.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         for group in due {
-            let mut listed = Vec::new();
-            for (seq, hash) in group {
-                let first = log.entries_after(space, seq.saturating_sub(1)).await?;
-                if first.first() == Some(&(seq, hash)) {
-                    listed.push((seq, hash));
-                } else {
-                    replica.run(move |open| open.forget(seq, &hash)).await?;
+            for entry in &group {
+                let page = log.entries_after(space, entry.0.saturating_sub(1)).await?;
+                if page.first() != Some(entry) {
+                    return Ok(false);
                 }
             }
-            take(replica, log, 0, &listed, &BTreeSet::new()).await?;
+            take(replica, log, 0, &group, &BTreeSet::new()).await?;
         }
     }
 }

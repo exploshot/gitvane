@@ -169,6 +169,7 @@ pub(crate) struct OpenSpace {
     pub(crate) space: SpaceId,
     pub(crate) keys: SpaceKeys,
     generation: u64,
+    relisted: bool,
     moved: Moved,
     outcome: PullOutcome,
 }
@@ -188,7 +189,8 @@ impl OpenSpace {
         let moved = Moved { connected: true, ..Moved::default() };
         let generation = stored.generation;
         let outcome = PullOutcome::default();
-        let mut open = Self { store, identity, space, keys, generation, moved, outcome };
+        let relisted = false;
+        let mut open = Self { store, identity, space, keys, generation, relisted, moved, outcome };
         open.follow_stored_records(&rows)?;
         Ok(open)
     }
@@ -235,11 +237,28 @@ impl OpenSpace {
 
     pub(crate) fn rewind(&mut self, listed: &[(u64, SpaceHash)]) -> Result<()> {
         self.outcome.rewound = true;
+        self.moved.connected = true;
         store::rewind_space_cursor(&self.store, self.space.as_bytes(), listed)
     }
 
-    pub(crate) fn forget(&self, seq: u64, hash: &SpaceHash) -> Result<()> {
-        store::remove_space_entry(&self.store, self.space.as_bytes(), seq, hash).map(|_| ())
+    pub(crate) fn waits_for_missing(&mut self) -> Result<bool> {
+        if !self.relisted {
+            self.relisted = self.rows()?.iter().any(|(_, row)| {
+                matches!(
+                    row.state,
+                    StoredSpaceEntryState::Pending(
+                        SpacePendingReason::UnknownEpoch | SpacePendingReason::Gap
+                    )
+                )
+            });
+            return Ok(self.relisted);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn absent(&self, listed: Vec<(u64, SpaceHash)>) -> Result<Vec<(u64, SpaceHash)>> {
+        let held: BTreeSet<u64> = self.rows()?.into_iter().map(|(seq, _)| seq).collect();
+        Ok(listed.into_iter().filter(|(seq, _)| !held.contains(seq)).collect())
     }
 
     fn is_admin(&self) -> bool {

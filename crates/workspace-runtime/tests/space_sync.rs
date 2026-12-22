@@ -40,6 +40,7 @@ pub(crate) struct Relay {
     pub(crate) blobs: BTreeMap<SpaceHash, Vec<u8>>,
     pub(crate) reads: usize,
     pub(crate) flood: usize,
+    skip: Option<SpaceHash>,
     pub(crate) claims: Vec<QuotaClaim>,
     stop: Option<Stop>,
     pub(crate) full: bool,
@@ -92,7 +93,7 @@ impl MemoryLog {
         self.with(|relay| relay.entries.iter().map(|(_, hash)| *hash).collect())
     }
 
-    fn arrange(&self, hashes: &[SpaceHash]) {
+    pub(crate) fn arrange(&self, hashes: &[SpaceHash]) {
         self.with(|relay| relay.entries = (1..).zip(hashes.iter().copied()).collect());
     }
 }
@@ -104,7 +105,14 @@ impl SpaceLog for MemoryLog {
                 relay.stop = None;
                 return Err(cut());
             }
-            Ok(relay.entries.iter().copied().filter(|(seq, _)| *seq > after).take(3).collect())
+            let listed = relay.entries.iter().copied().filter(|(seq, _)| *seq > after);
+            let page: Vec<_> =
+                listed.filter(|(_, hash)| Some(*hash) != relay.skip).take(3).collect();
+            let skipped = relay.entries.iter().find(|(_, hash)| Some(*hash) == relay.skip);
+            if page.last() > skipped {
+                relay.skip = None;
+            }
+            Ok(page)
         });
         Box::pin(async move { page })
     }
@@ -225,6 +233,7 @@ impl Team {
             seen: *self.keys.head().as_bytes(),
             role: self.keys.role_of(identity(seed).device_id()).expect("listed"),
             admin_work: None,
+            unanswered_cuts: Vec::new(),
         };
         store::adopt_space(&store, &SPACE, &stored, &rows).expect("space");
         let device = Device { _directory: directory, store, seed, log: self.log.clone() };
@@ -424,7 +433,7 @@ async fn an_entry_of_a_removed_device_that_one_client_had_merged_reaches_the_oth
     team.change(&[SpaceChange::RemoveDevice(gone)]);
     owner.pull().await;
     let changes = notices(&mut owner.connect().await).await.expect("notices");
-    let [change] = &changes[..] else { panic!("one change expected") };
+    let [change] = &changes.changes[..] else { panic!("one change expected") };
     assert_eq!(change.removed[0].device_id, gone.to_hex());
     assert_eq!(
         owner.state(early),
@@ -519,4 +528,20 @@ async fn a_document_that_changes_its_repository_during_a_publish_is_not_sent() {
     };
     team.log.with(|relay| relay.on_put = Some(Box::new(claim)));
     assert_eq!(owner.publish().await, 1);
+}
+
+#[tokio::test]
+async fn a_record_that_the_list_left_out_once_is_read_later() {
+    let mut team = Team::new();
+    let reader = team.device(READER);
+    team.change(&[SpaceChange::RemoveDevice(identity(REMOVED).device_id())]);
+    let record = team.log.hashes()[2];
+    let owner = team.device(OWNER);
+    owner.write("one");
+    owner.publish().await;
+    team.log.with(|relay| relay.skip = Some(record));
+    reader.pull().await;
+    assert_eq!(team.log.with(|relay| relay.skip), None);
+    assert_eq!(reader.state(record), Some(StoredSpaceEntryState::Merged));
+    assert_eq!(reader.threads(), ["one"]);
 }

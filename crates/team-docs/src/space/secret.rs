@@ -98,16 +98,16 @@ impl SpaceIdentity {
 
 pub struct RecoveryKey {
     secret: Secret,
-    genesis: RecordId,
+    record: RecordId,
 }
 
 impl RecoveryKey {
-    pub fn generate(genesis: RecordId) -> Result<Self> {
-        Ok(Self { secret: random_secret()?, genesis })
+    pub fn generate(record: RecordId) -> Result<Self> {
+        Ok(Self { secret: random_secret()?, record })
     }
 
-    pub fn genesis(&self) -> RecordId {
-        self.genesis
+    pub fn record(&self) -> RecordId {
+        self.record
     }
 
     pub fn to_code(&self) -> Zeroizing<String> {
@@ -116,8 +116,8 @@ impl RecoveryKey {
         code.push_str(RECOVERY_PREFIX);
         push_hex(&mut code, &[RECOVERY_VERSION]);
         push_hex(&mut code, self.secret.as_slice());
-        push_hex(&mut code, self.genesis.as_bytes());
-        push_hex(&mut code, &checksum(RECOVERY_VERSION, &self.secret, &self.genesis));
+        push_hex(&mut code, self.record.as_bytes());
+        push_hex(&mut code, &checksum(RECOVERY_VERSION, &self.secret, &self.record));
         code
     }
 
@@ -132,21 +132,21 @@ impl RecoveryKey {
             return Err(unsupported());
         }
         let (secret, body) = body.split_first_chunk::<KEY_BYTES>().ok_or_else(malformed)?;
-        let (genesis, check) = body.split_first_chunk::<KEY_BYTES>().ok_or_else(malformed)?;
-        let genesis = RecordId::from_bytes(*genesis);
-        if !bool::from(checksum(*version, secret, &genesis).as_slice().ct_eq(check)) {
+        let (record, check) = body.split_first_chunk::<KEY_BYTES>().ok_or_else(malformed)?;
+        let record = RecordId::from_bytes(*record);
+        if !bool::from(checksum(*version, secret, &record).as_slice().ct_eq(check)) {
             return Err(malformed());
         }
-        Ok(Self { secret: Zeroizing::new(*secret), genesis })
+        Ok(Self { secret: Zeroizing::new(*secret), record })
     }
 }
 
-fn checksum(version: u8, secret: &[u8; KEY_BYTES], genesis: &RecordId) -> Vec<u8> {
+fn checksum(version: u8, secret: &[u8; KEY_BYTES], record: &RecordId) -> Vec<u8> {
     let digest = Sha256::new()
         .chain_update(RECOVERY_CHECK_LABEL)
         .chain_update([version])
         .chain_update(secret)
-        .chain_update(genesis.as_bytes())
+        .chain_update(record.as_bytes())
         .finalize();
     digest.iter().copied().take(CHECKSUM_BYTES).collect()
 }

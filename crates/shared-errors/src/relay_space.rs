@@ -102,6 +102,8 @@ pub enum RelaySpaceError {
     NotStored,
     #[error("reviews of a repository linked to a space are not published to git")]
     LinkedToSpace,
+    #[error("reviews that were shared with a space need consent before git publishing")]
+    UnlinkedFromSpace,
     #[error("repository is or was linked to another space")]
     LinkedElsewhere { space: [u8; 16] },
     #[error("another process is reading this space")]

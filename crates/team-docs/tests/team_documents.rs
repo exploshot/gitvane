@@ -406,3 +406,21 @@ fn an_operation_id_taken_by_other_content_does_not_block_the_copy() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn a_thread_flipped_hundreds_of_times_keeps_its_last_state() -> Result<()> {
+    let kind = TeamDocumentKind::Threads;
+    let old = ReviewThreadDocument::new(FIRST_PEER)?;
+    old.open_thread("t1", &anchor())?;
+    let mut later = Vec::new();
+    let mut resolved = false;
+    for flip in 0..1_100 {
+        resolved = !resolved;
+        old.set_resolved("t1", resolved)?;
+        let copied = carry(kind, old.snapshot()?, &later, &[])?.expect("copied");
+        let replica = ReviewThreadDocument::from_snapshot(SECOND_PEER, &copied)?;
+        assert_eq!(is_resolved(&replica)?, resolved, "flip {flip}");
+        later = vec![copied];
+    }
+    Ok(())
+}

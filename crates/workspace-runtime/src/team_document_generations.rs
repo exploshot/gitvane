@@ -125,6 +125,13 @@ impl Generations {
         };
         self.advance(store, name, &step, None, &[])
     }
+
+    pub(crate) fn forget_copy(&self, store: &SqlStore, name: &str) -> Result<()> {
+        match self.predecessor(name) {
+            Some((earlier, _)) => store::forget_generation_copy(store, earlier),
+            None => Ok(()),
+        }
+    }
 }
 
 struct ReviewDocument {
@@ -187,8 +194,7 @@ fn stored_bytes(store: &SqlStore, name: &str) -> Result<usize> {
     Ok(store::list_team_changes(store, name)?.iter().map(Vec::len).sum())
 }
 
-fn has_outgrown(store: &SqlStore, name: &str) -> Result<bool> {
-    let size = stored_bytes(store, name)?;
+fn has_outgrown(store: &SqlStore, name: &str, size: usize) -> Result<bool> {
     Ok(size >= REVIEW_ROTATION_BYTES
         && has_outgrown_review(size, NamedReplica::stored(store, name)?.document()))
 }
@@ -404,7 +410,8 @@ impl<'a> Settlement<'a> {
             let step = self.step(None, BTreeSet::new(), Some(&expected))?;
             return self.generations.advance(self.store, name, &step, None, &[]);
         }
-        if stored_bytes(self.store, name)? < NEAR_ROTATION_BYTES {
+        let size = stored_bytes(self.store, name)?;
+        if size < NEAR_ROTATION_BYTES {
             return Ok(());
         }
         let Some(review) = review_document(self.store, self.path, &self.generations, name)? else {
@@ -416,7 +423,10 @@ impl<'a> Settlement<'a> {
             Ok(!arrived.is_empty())
         })?;
         let mut counted = None;
-        if opened.is_none() && self.trusted.contains(&self.own) && has_outgrown(self.store, name)? {
+        if opened.is_none()
+            && self.trusted.contains(&self.own)
+            && has_outgrown(self.store, name, size)?
+        {
             opened = review.follower(now_ms()?, |_| Ok(true))?;
             counted = Some(&expected);
         }
@@ -585,7 +595,7 @@ impl OpenSpace {
             if opened.is_none()
                 && self.is_admin()
                 && holds(&current.name)?
-                && has_outgrown(store, &current.name)?
+                && has_outgrown(store, &current.name, stored_bytes(store, &current.name)?)?
             {
                 opened = current.follower(now_ms, |_| Ok(true))?;
             }

@@ -147,6 +147,23 @@ pub fn advance_generation(
     })
 }
 
+pub fn forget_generation_copy(store: &SqlStore, earlier: &str) -> Result<()> {
+    identifier(earlier)?;
+    let key = RecordKey::new().text(earlier);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let Some(held) = snapshot.get(&TEAM_DOCUMENT_GENERATIONS, &key)? else {
+            return Ok((writes, ()));
+        };
+        if held.value.copied.is_none() {
+            return Ok((writes, ()));
+        }
+        let generation = StoredGeneration { copied: None, ..held.value };
+        writes.put_if(&TEAM_DOCUMENT_GENERATIONS, &key, held.version, &generation)?;
+        Ok((writes, ()))
+    })
+}
+
 pub fn withdraw_generation(
     store: &SqlStore,
     earlier: &str,

@@ -465,3 +465,38 @@ async fn a_generation_outlives_the_admin_who_started_it() {
         assert_eq!(device.threads_of(&next), ["early", "late"]);
     }
 }
+
+#[test]
+fn forgetting_the_generation_copy_forces_the_next_sync_to_copy_again() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = store::open_peer_sql_store(directory.path()).expect("store");
+    let review = document('a');
+    let base = review.name();
+    let next = DocumentIdentity::review_generation(review.root(), &base, 1, None).expect("next");
+    open(&store, &review, &next);
+    assert!(generation(&store, &base).expect("generation").copied.is_some());
+
+    let step = GenerationStep {
+        repository: REPOSITORY,
+        opened: None,
+        moved: Default::default(),
+        expected: None,
+        now_ms: 0,
+    };
+    let mut carried = 0;
+    store::advance_generation(&store, &base, &step, |generation, earlier, later| {
+        carried += 1;
+        copy(generation, earlier, later)
+    })
+    .expect("advanced");
+    assert_eq!(carried, 0);
+
+    store::forget_generation_copy(&store, &base).expect("forgotten");
+    assert!(generation(&store, &base).expect("generation").copied.is_none());
+    store::advance_generation(&store, &base, &step, |generation, earlier, later| {
+        carried += 1;
+        copy(generation, earlier, later)
+    })
+    .expect("advanced again");
+    assert_eq!(carried, 1);
+}

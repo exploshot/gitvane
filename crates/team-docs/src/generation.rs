@@ -14,7 +14,7 @@ const REVIEW_HISTORY_SHARE: usize = 2;
 const SNAPSHOT_KEY_COPIES: usize = 2;
 const RECORD_OVERHEAD_BYTES: usize = 16;
 
-const COPY_LAMPORTS: u32 = 512;
+const COPY_LAMPORTS: u32 = 4096;
 const COPY_CHUNK_RECORDS: usize = COPY_LAMPORTS as usize;
 const FENCE_LAMPORTS: u32 = 1 + 2 * COPY_LAMPORTS;
 const REPLACED_VERSION: u32 = 0;
@@ -179,10 +179,7 @@ fn carry_changes<S: Schema>(
                     let change = (action, container, key.clone());
                     changes.entry(lamport).or_default().push(change);
                 }
-                None if action == COPIED => {
-                    return Err(rejected(TeamDocumentRejection::ReusedOperationId));
-                }
-                None => {}
+                None => return Err(rejected(TeamDocumentRejection::GenerationLamportsExhausted)),
             }
         }
     }

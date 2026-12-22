@@ -121,4 +121,6 @@ pub enum TeamDocumentRejection {
          reload the review and repeat the change"
     )]
     GenerationRetired,
+    #[error("team document generation ran out of reserved ids for one key's decisions")]
+    GenerationLamportsExhausted,
 }

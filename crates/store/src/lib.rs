@@ -227,8 +227,8 @@ pub use sql::team_docs::{
     team_document_repository, team_peer_addresses, trust_device, untrust_device,
 };
 pub use sql::team_document_generations::{
-    GenerationStep, StoredGeneration, advance_generation, team_document_generations,
-    withdraw_generation,
+    GenerationStep, StoredGeneration, advance_generation, forget_generation_copy,
+    team_document_generations, withdraw_generation,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,

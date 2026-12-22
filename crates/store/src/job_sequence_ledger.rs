@@ -22,9 +22,6 @@ const JOB_SEQUENCE_IN_MEMORY_UNREOPENABLE: &str =
     "in-memory job sequence ledger cannot be reopened";
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
 
-pub fn job_sequence_ledger_path(app_data_dir: &Path) -> PathBuf {
-    app_data_dir.join(LEDGER_DIRECTORY).join(DATABASE_FILE)
-}
 pub const MAX_ADMITTED_QUERY_KEYS: i64 = 1_024;
 const MAX_ARCHIVED_QUERY_KEYS: usize = MAX_ADMITTED_QUERY_KEYS as usize;
 const MAX_JOB_QUERY_KEY_BYTES: usize = 256;

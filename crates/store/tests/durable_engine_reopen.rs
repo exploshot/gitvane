@@ -2,11 +2,10 @@ use std::path::Path;
 use std::process::Command;
 
 use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity};
-use store::{
-    JobSequenceLedger, SqlStore, durable_engine_path, job_sequence_ledger_path, open_peer_sql_store,
-};
+use store::{JobSequenceLedger, SqlStore, durable_engine_path, open_peer_sql_store};
 
 const CHILD_ROOT: &str = "NGG3915_CHILD_ROOT";
+const LEDGER_FILE: &str = "job-sequences/sequences.redb";
 const TEST_NAME: &str = "durable_engine_reopen::engine_reopens_after_a_disk_full_write_failure";
 const FSIZE_SLACK_BYTES: u64 = 4096;
 const HEALED_FSIZE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
@@ -31,7 +30,9 @@ fn ignore_fsize_signal() {
 }
 
 fn set_fsize_limit(bytes: u64) {
-    let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) }, 0, "getrlimit");
+    limit.rlim_cur = bytes;
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0, "setrlimit");
 }
 
@@ -84,7 +85,7 @@ fn child_main(root: &Path) {
         let sequence = ledger.reserve_next(0).expect("warmup reserve_next");
         ledger.accept(&format!("job-key-warmup-{warmup}"), sequence).expect("warmup accept");
     }
-    let ledger_file_size = std::fs::metadata(job_sequence_ledger_path(root))
+    let ledger_file_size = std::fs::metadata(root.join(LEDGER_FILE))
         .expect("ledger file metadata before the limit")
         .len();
     set_fsize_limit(ledger_file_size + FSIZE_SLACK_BYTES);

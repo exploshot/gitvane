@@ -1,4 +1,4 @@
-use gitvane_gpui::model::{FlowField, FlowLibraryModel};
+use gitvane_gpui::model::{FlowAction, FlowField, FlowLibraryModel};
 use shared_types::flow::{FlowNodeType, FlowRecord, FlowSummary, FlowVersion};
 use workspace_runtime::flows;
 
@@ -76,4 +76,21 @@ fn copying_a_version_replaces_the_draft_and_can_be_undone() {
     assert_eq!(step_count(&model), saved);
     model.undo().expect("undo");
     assert_eq!(step_count(&model), saved + 1);
+}
+
+#[test]
+fn typed_yaml_holds_every_action_that_would_replace_it() {
+    let mut model = model();
+    model.toggle_yaml().expect("yaml");
+    let replacing = [
+        FlowAction::Undo,
+        FlowAction::ToggleYaml,
+        FlowAction::ViewVersionYaml(1),
+        FlowAction::Open("another-flow".to_owned()),
+    ];
+    assert!(!replacing.iter().any(|action| model.holds_yaml(action)));
+    model.set_text(FlowField::Yaml, "typed".to_owned());
+    assert!(replacing.iter().all(|action| model.holds_yaml(action)));
+    assert!(!model.holds_yaml(&FlowAction::ApplyYaml));
+    assert_eq!(model.text(FlowField::Yaml), "typed");
 }

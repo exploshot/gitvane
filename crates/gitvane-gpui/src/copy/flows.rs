@@ -201,6 +201,7 @@ pub const FLOW_REDO: &str = "Redo";
 pub const FLOW_YAML_SHOW: &str = "Edit YAML";
 pub const FLOW_YAML_HIDE: &str = "Show canvas";
 pub const FLOW_YAML_APPLY: &str = "Apply YAML";
+pub const FLOW_YAML_UNAPPLIED: &str = "Apply the YAML or press Discard first";
 pub const FLOW_VERSIONS_EMPTY: &str = "No saved versions yet.";
 pub const FLOW_VERSION_YAML: &str = "View YAML";
 pub const FLOW_VERSION_COPY: &str = "Copy to draft";

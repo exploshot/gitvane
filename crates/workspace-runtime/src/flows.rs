@@ -246,7 +246,14 @@ pub fn ensure_yaml_within_limit(yaml: &str) -> Result<()> {
 
 pub fn parse_draft_yaml(yaml: &str) -> Result<FlowDefinition> {
     ensure_yaml_within_limit(yaml)?;
-    let definition = serde_saphyr::from_str(yaml).map_err(|_| rejected(FlowRejection::Yaml))?;
+    let definition = serde_saphyr::from_str(yaml).map_err(|error| {
+        rejected(match error.location() {
+            Some(at) if at.line() > 0 => {
+                FlowRejection::YamlSyntax { line: at.line(), column: at.column() }
+            }
+            Some(_) | None => FlowRejection::Yaml,
+        })
+    })?;
     validate_draft(&definition)?;
     Ok(definition)
 }

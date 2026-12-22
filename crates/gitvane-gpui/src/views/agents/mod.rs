@@ -963,6 +963,11 @@ impl AgentsView {
         if !matches!(action, FlowAction::Focus(_) | FlowAction::Edit(..)) {
             self.edit(cx, FlowLibraryModel::blur_step_text);
         }
+        if self.model.holds_yaml(&action) {
+            self.warn(copy::FLOW_YAML_UNAPPLIED.to_owned(), cx);
+            cx.notify();
+            return;
+        }
         if action.needs_saved_draft()
             && let Some(name) = self.model.unsaved_name()
         {

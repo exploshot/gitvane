@@ -40,7 +40,7 @@ impl AgentsView {
 
     pub(super) fn open_flow_execution(&mut self, execution: FlowExecution, cx: &mut Context<Self>) {
         self.flow_action(FlowAction::Open(execution.flow_id.clone()), cx);
-        if self.model.unsaved_name().is_none() {
+        if self.model.unsaved_name().is_none() && !self.model.yaml_unapplied() {
             self.runs.set_mode(AgentsMode::Flows);
             self.model.show_started(execution);
         }

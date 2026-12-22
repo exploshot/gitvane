@@ -2728,7 +2728,15 @@ fn yaml_rejects_unknown_settings() {
     let yaml = export_yaml(&built_in_definition()).expect("export");
     let altered = yaml.replace("max_attempts: 2", "max_attempts: 2\n    command: injected");
     assert_ne!(altered, yaml);
-    assert_flow_rejection(import_yaml(&altered), FlowRejection::Yaml);
+    let refused = import_yaml(&altered);
+    assert!(
+        matches!(
+            refused,
+            Err(Error::Flow { reason: FlowRejection::YamlSyntax { line, column } })
+                if line > 1 && column > 0
+        ),
+        "expected a located rejection, got {refused:?}"
+    );
 }
 
 #[test]

@@ -32,6 +32,8 @@ pub enum FlowRejection {
     UnboundedCycle,
     #[error("flow YAML is invalid or exceeds the size limit")]
     Yaml,
+    #[error("flow YAML is invalid at line {line}, column {column}")]
+    YamlSyntax { line: u64, column: u64 },
     #[error("flow id randomness is unavailable")]
     IdUnavailable,
     #[error("flow file could not be read")]

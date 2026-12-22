@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, KeyDownEvent, ScrollHandle, div, px};
+use gpui::{AnyElement, Div, KeyDownEvent, MouseButton, ScrollHandle, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, button,
@@ -53,7 +53,7 @@ fn designer_key(key: &str, secondary: bool, shift: bool) -> Option<FlowAction> {
     }
 }
 
-fn designer_tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+fn history_tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     let history = |id: &'static str, glyph, label, enabled, action| {
         icon_button(
             id,
@@ -63,7 +63,6 @@ fn designer_tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction
             press_if(enabled, action_click(on_action, action)),
         )
     };
-    let mode = if model.yaml().is_some() { copy::FLOW_YAML_HIDE } else { copy::FLOW_YAML_SHOW };
     h_flex()
         .flex_none()
         .gap(px(theme::SPACE_8_PX))
@@ -80,12 +79,6 @@ fn designer_tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction
             copy::FLOW_REDO,
             model.can_redo(),
             FlowAction::Redo,
-        ))
-        .child(button(
-            ButtonKind::Secondary,
-            FLOW_YAML_TOGGLE_ID,
-            mode,
-            press(action_click(on_action, FlowAction::ToggleYaml)),
         ))
 }
 
@@ -117,14 +110,27 @@ fn designer_body(
     designer: &FlowDesigner<'_>,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let editing_yaml = model.yaml().is_some();
-    let lead = if editing_yaml { div() } else { flow_palette(on_action) };
-    let toolbar = h_flex()
-        .flex_none()
-        .justify_between()
-        .gap(px(theme::SPACE_8_PX))
-        .child(lead.flex_1().min_w_0())
-        .child(designer_tools(model, on_action));
+    let editing_yaml = model.editing_yaml();
+    let canvas_tools = (!editing_yaml).then(|| {
+        let focus = designer.focus.clone();
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(theme::SPACE_8_PX))
+            .child(flow_palette(on_action).flex_1().min_w_0())
+            .child(history_tools(model, on_action))
+            .on_mouse_up(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+    });
+    let mode = if editing_yaml { copy::FLOW_YAML_HIDE } else { copy::FLOW_YAML_SHOW };
+    let toolbar =
+        h_flex().flex_none().justify_end().gap(px(theme::SPACE_8_PX)).children(canvas_tools).child(
+            button(
+                ButtonKind::Secondary,
+                FLOW_YAML_TOGGLE_ID,
+                mode,
+                press(action_click(on_action, FlowAction::ToggleYaml)),
+            ),
+        );
     let body = v_flex().flex_1().min_h_0().gap_3().child(toolbar);
     if editing_yaml {
         return body.child(yaml_editor(model, on_action));

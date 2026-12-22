@@ -86,6 +86,28 @@ pub enum FlowAction {
 }
 
 impl FlowAction {
+    pub fn replaces_yaml(&self) -> bool {
+        matches!(
+            self,
+            Self::Undo
+                | Self::Redo
+                | Self::AddNode(_)
+                | Self::PasteStep
+                | Self::DuplicateStep
+                | Self::DeleteSelected
+                | Self::CycleProvider
+                | Self::Adjust { .. }
+                | Self::Disconnect { .. }
+                | Self::CopyVersion(_)
+                | Self::ToggleYaml
+                | Self::ViewVersionYaml(_)
+                | Self::Open(_)
+                | Self::Create
+                | Self::SubmitImport
+                | Self::Duplicate(_)
+        )
+    }
+
     pub fn needs_saved_draft(&self) -> bool {
         matches!(
             self,
@@ -126,7 +148,8 @@ pub struct FlowLibraryModel {
     undo: Vec<FlowDefinition>,
     redo: Vec<FlowDefinition>,
     clipboard: Option<FlowNode>,
-    yaml: Option<String>,
+    yaml: String,
+    yaml_base: Option<String>,
 }
 
 impl FlowLibraryModel {
@@ -161,7 +184,7 @@ impl FlowLibraryModel {
     fn clear_history(&mut self) {
         self.undo.clear();
         self.redo.clear();
-        self.yaml = None;
+        self.close_yaml();
     }
 
     pub fn visible(&self) -> Vec<&FlowSummary> {
@@ -363,7 +386,7 @@ impl FlowLibraryModel {
         let saved = self.record().is_some_and(|record| record.draft == definition);
         self.draft = (!saved).then_some(definition);
         self.validated = false;
-        self.yaml = None;
+        self.close_yaml();
     }
 
     pub fn can_undo(&self) -> bool {
@@ -375,24 +398,24 @@ impl FlowLibraryModel {
     }
 
     pub fn undo(&mut self) -> Result<()> {
-        let current = self.working_copy()?;
-        let Some(previous) = self.undo.pop() else {
-            return Ok(());
-        };
-        self.redo.push(current);
-        self.travel_to(previous)
+        self.travel(false)
     }
 
     pub fn redo(&mut self) -> Result<()> {
-        let current = self.working_copy()?;
-        let Some(next) = self.redo.pop() else {
-            return Ok(());
-        };
-        self.undo.push(current);
-        self.travel_to(next)
+        self.travel(true)
     }
 
-    fn travel_to(&mut self, definition: FlowDefinition) -> Result<()> {
+    fn travel(&mut self, forward: bool) -> Result<()> {
+        let current = self.working_copy()?;
+        let (from, to) = if forward {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        let Some(definition) = from.pop() else {
+            return Ok(());
+        };
+        to.push(current);
         self.replace_draft(definition);
         self.reconcile_step()?;
         self.apply_prepared()
@@ -432,12 +455,20 @@ impl FlowLibraryModel {
         Ok(())
     }
 
-    pub fn yaml(&self) -> Option<&str> {
-        self.yaml.as_deref()
+    pub fn editing_yaml(&self) -> bool {
+        self.yaml_base.is_some()
+    }
+
+    pub fn yaml_unapplied(&self) -> bool {
+        self.yaml_base.as_ref().is_some_and(|base| *base != self.yaml)
+    }
+
+    pub fn holds_yaml(&self, action: &FlowAction) -> bool {
+        action.replaces_yaml() && self.yaml_unapplied()
     }
 
     pub fn toggle_yaml(&mut self) -> Result<()> {
-        if self.yaml.is_some() {
+        if self.editing_yaml() {
             self.close_yaml();
             return Ok(());
         }
@@ -453,21 +484,22 @@ impl FlowLibraryModel {
     }
 
     fn open_yaml(&mut self, text: String) {
-        self.yaml = Some(text);
+        self.yaml_base = Some(text.clone());
+        self.yaml = text;
         self.step = None;
         self.sync_node_text();
     }
 
     fn close_yaml(&mut self) {
-        self.yaml = None;
+        self.yaml.clear();
+        self.yaml_base = None;
         if self.focus == Some(FlowField::Yaml) {
             self.focus = None;
         }
     }
 
     pub fn apply_yaml(&mut self) -> Result<()> {
-        let text = self.yaml().ok_or(Error::Flow { reason: FlowRejection::Yaml })?;
-        let parsed = flows::parse_draft_yaml(text)?;
+        let parsed = flows::parse_draft_yaml(&self.yaml)?;
         self.edit(|definition| {
             if definition.id != parsed.id {
                 return Err(Error::Flow { reason: FlowRejection::Identity });
@@ -747,10 +779,7 @@ impl FlowLibraryModel {
             FlowField::Run(field) => self.run.text(field),
             FlowField::NodeLabel => &self.node_label,
             FlowField::NodeRole => &self.node_role,
-            FlowField::Yaml => match &self.yaml {
-                Some(text) => text,
-                None => "",
-            },
+            FlowField::Yaml => &self.yaml,
         }
     }
 
@@ -763,8 +792,8 @@ impl FlowLibraryModel {
             FlowField::NodeLabel => self.node_label = text,
             FlowField::NodeRole => self.node_role = text,
             FlowField::Yaml => {
-                if self.yaml.is_some() {
-                    self.yaml = Some(text);
+                if self.editing_yaml() {
+                    self.yaml = text;
                 }
             }
         }

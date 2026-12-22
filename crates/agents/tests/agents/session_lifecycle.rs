@@ -2,7 +2,6 @@ use super::*;
 
 #[tokio::test]
 async fn cli_exit_requires_clean_eof_after_cleanup() {
-    let mut checked = 0;
     for cleanup_failed in [false, true] {
         let fixture = Fixture::new(None);
         let (session, mut events) =
@@ -33,9 +32,7 @@ async fn cli_exit_requires_clean_eof_after_cleanup() {
             assert!(matches!(terminal, GuestExit::Code { code: 0 }));
         }
         session.stop(STOP_GRACE).await.expect("stop");
-        checked += 1;
     }
-    assert!(checked > 0);
 }
 
 #[tokio::test]
@@ -125,7 +122,6 @@ async fn cli_connection_retries_and_persistent_refusal_is_bounded() {
         session.stop(STOP_GRACE).await.expect("stop");
         checked += 1;
     }
-    assert!(checked > 0);
     assert_eq!(checked, cases.len());
 }
 

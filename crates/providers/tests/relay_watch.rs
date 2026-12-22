@@ -226,9 +226,10 @@ async fn ping_is_answered_and_session_continues() {
 #[tokio::test]
 async fn http_unauthorized_and_redirect_are_not_followed() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    for (status, expected) in
-        [("401 Unauthorized", RelayWatchError::Rejected), ("302 Found", RelayWatchError::Rejected)]
-    {
+    for (status, expected) in [
+        ("401 Unauthorized", RelayWatchError::Unauthorized),
+        ("302 Found", RelayWatchError::Rejected),
+    ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin =
             RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();

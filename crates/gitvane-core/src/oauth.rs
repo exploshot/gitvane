@@ -65,7 +65,9 @@ pub async fn deliver_oauth_callback_with_session(
 }
 
 use providers::oauth::attempt::MESSAGE_BROWSER as BROWSER_UNAVAILABLE;
-pub const SESSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const SESSION_REPLY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+pub const SESSION_TIMEOUT: std::time::Duration =
+    providers::oauth::attempt::READY_TIMEOUT.saturating_add(SESSION_REPLY_BUDGET);
 pub const SESSION_SOCKET_NAME: &str = "oauth-session-v2.sock";
 pub const SESSION_REQUEST_LIMIT: u64 = 4096;
 pub const SESSION_REPLY_LIMIT: u64 = 8192;

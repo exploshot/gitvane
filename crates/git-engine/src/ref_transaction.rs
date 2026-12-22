@@ -199,7 +199,9 @@ pub(crate) fn discard_local_check_reference(
     };
     match discard(true) {
         Ok(()) => Ok(()),
-        Err(error) => Err(crate::worktrees::with_rollback(error, discard(false))),
+        Err(error) => {
+            discard(false).map_err(|cleanup| crate::worktrees::with_rollback(error, Err(cleanup)))
+        }
     }
 }
 

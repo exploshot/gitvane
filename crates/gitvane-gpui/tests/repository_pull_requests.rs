@@ -285,7 +285,6 @@ fn non_positive_provider_numbers_are_rejected() {
         assert!(model.body().is_none());
         checked += 1;
     }
-    assert!(checked > 0);
     assert_eq!(checked, REJECTED_NUMBERS.len());
 }
 
@@ -322,7 +321,6 @@ fn sync_outcomes_cover_every_summary_variant() {
         assert_eq!((outcome.notice, outcome.reload), (*notice, *reload));
         checked += 1;
     }
-    assert!(checked > 0);
     assert_eq!(checked, cases.len());
 }
 

@@ -2978,14 +2978,10 @@ async fn repository_transport_uses_exact_session_grant_and_real_fetch() {
     let mut wrong_incarnation = transport_request(&first, 2);
     wrong_incarnation.incarnation =
         RemoteIncarnationId::try_from("wrong-incarnation".to_owned()).unwrap();
-    let mut refused = 0;
     for call in [transport_request(&second, 1), wrong_incarnation] {
         assert!(binding.execute(call, Cancellation::default()).await.is_err());
         assert!(local.find_commit(tip).is_err());
-        refused += 1;
     }
-    assert!(refused > 0);
-    assert_eq!(refused, 2);
     let result =
         binding.execute(transport_request(&first, 3), Cancellation::default()).await.unwrap();
     assert!(matches!(

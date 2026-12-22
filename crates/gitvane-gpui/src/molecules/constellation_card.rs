@@ -10,14 +10,14 @@ use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
 
 use crate::atoms::{
-    IconName, RangeAction, TooltipExt, hover_wash, icon, range_background, ranged,
-    scrolling_diff_line,
+    IconButtonKind, IconName, RangeAction, TooltipExt, hover_wash, icon, icon_button, press,
+    range_background, ranged, scrolling_diff_line,
 };
 use crate::copy;
 use crate::element_ids::{
     CONSTELLATION_CODE_PREFIX, CONSTELLATION_RESIZE_PREFIXES, constellation_card_id,
-    constellation_line_id, constellation_location_id, constellation_reviewed_id,
-    constellation_title_id,
+    constellation_line_id, constellation_location_id, constellation_open_id,
+    constellation_reviewed_id, constellation_title_id,
 };
 use crate::model::{
     CARD_GUTTERS, CardEdge, CardHunk, CardNote, CardThread, DetailLevel, FoldView, LineAnchor,
@@ -52,6 +52,7 @@ pub struct CardActions {
     pub toggle_reviewed: Rc<dyn Fn(&mut App)>,
     pub toggle_reviewed_fold: Rc<dyn Fn(&mut App)>,
     pub reveal_notes: Rc<dyn Fn(&mut App)>,
+    pub open_file: Rc<dyn Fn(&mut App)>,
     pub range: Option<RangeAction>,
     pub thread: ThreadAction,
 }
@@ -272,6 +273,18 @@ fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
     )
 }
 
+fn open_control(props: &ConstellationCard<'_>) -> Stateful<Div> {
+    let open = Rc::clone(&props.actions.open_file);
+    icon_button(
+        constellation_open_id(props.index),
+        IconName::Maximize2,
+        copy::CONSTELLATION_OPEN_DIFF,
+        IconButtonKind::Compact,
+        press(move |_, _, cx| open(cx)),
+    )
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 fn notes_mark(props: &ConstellationCard<'_>) -> Option<Div> {
     let notes = props.review.notes.len() + props.review.threads.len();
     let reveal = Rc::clone(&props.actions.reveal_notes);
@@ -311,7 +324,8 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .gap(px(theme::SPACE_4_PX))
         .children(reviewed(props).then(|| icon(IconName::Check, palette.success)))
         .child(title.flex_1())
-        .children(reviewed_control(props));
+        .children(reviewed_control(props))
+        .children((!far).then(|| open_control(props)));
     if far {
         return v_flex().justify_center().flex_1().child(heading);
     }

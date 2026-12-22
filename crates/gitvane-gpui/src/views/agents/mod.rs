@@ -1112,6 +1112,7 @@ impl AgentsView {
             | CanvasAction::Range(_)
             | CanvasAction::Resize { .. }
             | CanvasAction::ResetSize(_)
+            | CanvasAction::OpenFile(_)
             | CanvasAction::FitWidth => {}
         }
         self.report_edit(edit, cx);

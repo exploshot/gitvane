@@ -55,6 +55,7 @@ pub enum CanvasAction {
     Range(RangeGesture),
     Resize { unit: usize, edge: CardEdge, at: Point2 },
     ResetSize(usize),
+    OpenFile(usize),
     Delete,
 }
 
@@ -354,6 +355,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                         ),
                         reveal_notes: card_action(on_action, CanvasAction::RevealNotes(unit)),
                         reset_size: card_action(on_action, CanvasAction::ResetSize(unit)),
+                        open_file: card_action(on_action, CanvasAction::OpenFile(unit)),
                         resize: resize_action(on_action, props.bounds, unit),
                         range,
                         thread: thread_action(on_action),

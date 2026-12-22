@@ -2778,6 +2778,10 @@ impl RepositoryView {
     ) {
         let refused = match intent {
             ContextIntent::Less => self.shown_diff_mut().less_context(file, gap),
+            ContextIntent::Fold | ContextIntent::FoldAll => {
+                self.shown_diff_mut().fold(file, gap, intent);
+                Ok(())
+            }
             ContextIntent::Expand(direction) => self
                 .shown_diff_mut()
                 .begin_context(file, gap, direction)

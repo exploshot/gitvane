@@ -158,6 +158,7 @@ pub struct ReviewView {
     confirming_pending_delete: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
+    pending_jump: Option<(String, u32)>,
     tree_scroll: ScrollHandle,
     side_list: ListState,
     close_focus: FocusHandle,
@@ -284,6 +285,7 @@ impl ReviewView {
             confirming_pending_delete: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
+            pending_jump: None,
             tree_scroll: ScrollHandle::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))
                 .measure_all(),
@@ -1808,6 +1810,7 @@ impl ReviewView {
                 self.constellation.begin_resize(unit, edge, at)
             }
             CanvasAction::ResetSize(unit) => self.constellation.reset_card_size(unit),
+            CanvasAction::OpenFile(unit) => self.open_unit_file(unit, cx),
             CanvasAction::Delete => {}
         }
         cx.notify();
@@ -1982,6 +1985,7 @@ impl ReviewView {
             return;
         }
         self.discard_draft_composer(cx);
+        self.pending_jump = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
@@ -2102,6 +2106,7 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
             match view.model.apply_local_diff(generation, outcome) {
                 Ok(DiffEffect::Applied) => {
+                    view.apply_pending_jump();
                     let loads = view
                         .model
                         .diff()
@@ -2260,6 +2265,47 @@ impl ReviewView {
             }
         }
         cx.notify();
+    }
+
+    fn open_in_files(&mut self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+        let Some(index) = self.model.file_index(path) else {
+            let error = Error::Validation { reason: copy::review_thread_file_missing(path) };
+            return self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        };
+        self.set_mode(ReviewMode::Files, cx);
+        self.select(index, cx);
+        self.pending_jump = line.map(|line| (path.to_owned(), line));
+        self.apply_pending_jump();
+        cx.notify();
+    }
+
+    fn apply_pending_jump(&mut self) {
+        let Some((path, line)) = self.pending_jump.as_ref() else {
+            return;
+        };
+        if let Some(row) = self.model.diff_mut().reveal_new_line(path, *line) {
+            let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+            jump_to_row(&self.scroll, &heights, row);
+            self.pending_jump = None;
+        }
+    }
+
+    fn open_unit_file(&mut self, unit: usize, cx: &mut Context<Self>) {
+        let target = self
+            .constellation
+            .constellation()
+            .and_then(|constellation| constellation.nodes().get(unit))
+            .map(|node| (node.path.clone(), node.lines.map(|(first, _)| first)));
+        if let Some((path, line)) = target {
+            self.open_in_files(&path, line, cx);
+        }
+    }
+
+    fn scope_tree(&mut self, scope: Option<HashSet<String>>, cx: &mut Context<Self>) {
+        if let Err(error) = self.model.set_scope(scope) {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        }
+        self.tree_scroll.set_offset(point(px(0.0), px(0.0)));
     }
 
     fn apply_suggestion(&mut self, at: CommentRef, cx: &mut Context<Self>) {
@@ -3238,6 +3284,22 @@ impl ReviewView {
                     analysis.select_group(index);
                 }
             }
+            ReviewAction::ToggleGroupFile(path) => {
+                if let Some(analysis) = self.analysis.as_mut() {
+                    analysis.toggle_file(path);
+                }
+            }
+            ReviewAction::OpenSection { path, line } => self.open_in_files(&path, line, cx),
+            ReviewAction::ScopeTreeToGroup => {
+                let paths = self
+                    .analysis
+                    .iter()
+                    .flat_map(|analysis| analysis.selected_paths())
+                    .map(str::to_owned)
+                    .collect();
+                self.scope_tree(Some(paths), cx);
+            }
+            ReviewAction::ClearTreeScope => self.scope_tree(None, cx),
             ReviewAction::OpenStackLayer(index) => {
                 self.stack_open = false;
                 if let Some(target) = self.stack.sibling(index, self.model.target()) {
@@ -3313,13 +3375,22 @@ impl Render for ReviewView {
             Rc::new(move |_: &mut Window, cx: &mut App| {
                 entity.update(cx, |view, cx| {
                     view.discard_draft_composer(cx);
+                    view.pending_jump = None;
                     view.model.deselect();
                     cx.notify();
                 })
             })
         };
         let hunk_action = self.revert_action(cx);
-        let no_context: GapAction = Rc::new(|_, _, _, _| {});
+        let on_fold: GapAction = {
+            let entity = entity.clone();
+            Rc::new(move |file, hunk, intent, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.model.diff_mut().fold(file, hunk, intent);
+                    cx.notify();
+                })
+            })
+        };
         let no_less: FocusAction = Rc::new(|_| {});
         let on_hunk_step: HunkStepAction = {
             let entity = entity.clone();
@@ -3445,7 +3516,7 @@ impl Render for ReviewView {
                     blame: &self.blame,
                     picture_of: &picture_of,
                 }),
-                on_context: &no_context,
+                on_context: &on_fold,
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,
                 on_wrap: &on_wrap,
@@ -3766,6 +3837,7 @@ impl Render for ReviewView {
                 step_selected,
                 step_count,
                 tree_scroll: &self.tree_scroll,
+                tree_scoped: self.model.scoped(),
                 marks_available: self.model.marks_available(),
                 notice: self.model.file_notice(self.linked.is_some()),
                 preview_block: self

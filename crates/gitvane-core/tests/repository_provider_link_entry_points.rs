@@ -103,7 +103,7 @@ fn relink_discovery_uses_checked_directory_when_checkout_swaps_before_git_open()
         .with_checked_directory(|checked_directory| {
             std::fs::rename(&checkout, &displaced).expect("admitted checkout displaced");
             std::fs::rename(&foreign, &checkout).expect("foreign checkout installed");
-            git_engine::list_remotes_pinned(checked_directory)
+            git_engine::list_remote_url_views_pinned(checked_directory).map(|views| views.effective)
         })
         .expect("pinned remotes discovered");
     assert_eq!(remotes.len(), 1);

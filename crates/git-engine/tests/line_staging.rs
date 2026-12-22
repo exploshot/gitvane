@@ -65,9 +65,9 @@ impl Fixture {
 
     fn hunk(&self, staged: bool) -> DiffHunk {
         let files = if staged {
-            git_engine::diff_index_to_head(self.path()).unwrap()
+            git_engine::get_diff(self.path(), &shared_types::DiffTarget::IndexToHead).unwrap()
         } else {
-            git_engine::diff_workdir_to_index(self.path()).unwrap()
+            git_engine::get_diff(self.path(), &shared_types::DiffTarget::WorkdirToIndex).unwrap()
         };
         assert!(!files.is_empty(), "diff population");
         let file = files.iter().find(|file| file.new_path.as_deref() == Some(FILE)).unwrap();

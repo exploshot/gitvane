@@ -856,24 +856,6 @@ pub(super) fn delete_restore_scope(
     Ok(())
 }
 
-// see NGG-417: enumerates the operation ids that currently hold a restore
-// point, for retention pruning and for `delete_stack_impl` cleanup.
-pub(super) fn restore_point_operation_ids(
-    repository: &Repository,
-) -> Result<BTreeSet<String>, Error> {
-    let mut ids = BTreeSet::new();
-    for (ref_name, _) in refs_under(repository, STACK_RESTACK_RESTORE_REF_PREFIX)? {
-        let remainder = ref_name
-            .strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX)
-            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
-        let (operation_id, _) = remainder
-            .split_once('/')
-            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
-        ids.insert(operation_id.to_string());
-    }
-    Ok(ids)
-}
-
 pub(super) struct RestackRepository {
     repository: Repository,
     environment: crate::GitEnvironmentPolicy,

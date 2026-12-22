@@ -221,25 +221,6 @@ pub fn pull_branch_with_checkpoint(
     )
 }
 
-pub fn pull_branch_aborting_conflicts(
-    repo_path: &str,
-    request: &PullRequest,
-    source: &dyn CredentialSource,
-    cancelled: &dyn Fn() -> bool,
-    environment: crate::GitEnvironmentPolicy,
-    policy: crate::StructuralPolicy,
-) -> Result<PullOutcome, Error> {
-    pull_branch_aborting_conflicts_with_checkpoint(
-        repo_path,
-        request,
-        source,
-        cancelled,
-        &|_| Ok(()),
-        environment,
-        policy,
-    )
-}
-
 pub fn pull_branch_aborting_conflicts_with_checkpoint(
     repo_path: &str,
     request: &PullRequest,

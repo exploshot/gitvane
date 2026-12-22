@@ -2541,18 +2541,3 @@ pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error>
     open_repository_directory(&common, OPERATION)?;
     Ok(common)
 }
-
-pub fn worktree_metadata_directory(repo_path: &str) -> Result<PathBuf, Error> {
-    const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
-    let metadata = repository_metadata(repo_path)?;
-    let directory = metadata.gitdir();
-    let common = metadata.common();
-    let linked = directory != common;
-    if linked && directory.parent() != Some(common.join(WORKTREE_ADMIN_DIRECTORY).as_path()) {
-        return Err(Error::Validation {
-            reason: "worktree metadata directory is outside the common worktrees directory"
-                .to_owned(),
-        });
-    }
-    Ok(directory.to_path_buf())
-}

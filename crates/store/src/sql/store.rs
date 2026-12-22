@@ -654,6 +654,14 @@ pub fn list_pull_requests(
     pull_request::list_for_provider_repository(snapshot, provider_repository_id)
 }
 
+pub fn list_pull_requests_updated_since(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+    since: i64,
+) -> Result<Vec<PullRequestRecord>> {
+    pull_request::updated_since_for_provider_repository(snapshot, provider_repository_id, since)
+}
+
 pub fn list_pull_request_identities(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,

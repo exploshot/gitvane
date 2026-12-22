@@ -41,13 +41,15 @@ pub async fn settle_linked_deliveries(
             waiting.push((repository, known));
         }
     }
-    if waiting.is_empty() {
+    let known = waiting.iter().flat_map(|(_, known)| known);
+    let Some(oldest) = oldest_open(known, recent) else {
         return Ok(());
-    }
+    };
     let Some(remote) = store.find_provider_repository(provider_repository_id.clone()).await? else {
         return Ok(());
     };
-    let mut requests = store.list_pull_requests(provider_repository_id).await?;
+    let mut requests =
+        store.list_pull_requests_updated_since(provider_repository_id, oldest).await?;
     requests.sort_by_key(|record| record.number);
     let requests = Arc::new(requests);
     for (repository, known) in waiting {
@@ -110,8 +112,7 @@ async fn settle_checkout(
     requests: Arc<Vec<PullRequestRecord>>,
 ) -> Result<()> {
     let settled = run_blocking(OPERATION, move || {
-        let open = known.iter().filter(|delivery| is_open(delivery, since));
-        let Some(oldest) = open.map(delivered_at).min() else {
+        let Some(oldest) = oldest_open(&known, since) else {
             return Ok(Vec::new());
         };
         let path = checkout_path(&path)?;
@@ -131,6 +132,13 @@ async fn settle_checkout(
 
 fn delivered_at(delivery: &StoredAgentRunDelivery) -> i64 {
     delivery.delivered_at_ms / MILLIS_PER_SECOND
+}
+
+fn oldest_open<'a>(
+    known: impl IntoIterator<Item = &'a StoredAgentRunDelivery>,
+    since: i64,
+) -> Option<i64> {
+    known.into_iter().filter(|delivery| is_open(delivery, since)).map(delivered_at).min()
 }
 
 fn is_open(delivery: &StoredAgentRunDelivery, since: i64) -> bool {

@@ -894,6 +894,11 @@ impl RepositoryView {
                     self.load_listings(cx);
                     self.refresh_code_index(cx);
                 }
+                if head_moved && self.code_search.scope() == FindScope::Files {
+                    self.stop_file_search(cx);
+                    self.code_search.clear();
+                    self.run_file_search(true, cx);
+                }
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if let Some((generation, revision)) = self.branch_contains.refresh() {
                     self.scan_branch_contains(generation, revision, cx);

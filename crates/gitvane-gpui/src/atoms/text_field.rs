@@ -384,12 +384,13 @@ impl RenderOnce for TextInput {
         shared.last_caret.set(surface.caret(cx));
         if let Some(row) = self.reveal_row
             && shared.revealed.replace(Some(row)) != Some(row)
-            && let Surface::Code(state) = &surface
         {
-            let state = state.clone();
-            window.on_next_frame(move |window, cx| {
-                state.update(cx, |state, cx| {
-                    state.set_cursor_position(Position::new(row, 0), window, cx)
+            on_surface!(&surface, state => {
+                let state = state.clone();
+                window.on_next_frame(move |window, cx| {
+                    state.update(cx, |state, cx| {
+                        state.set_cursor_position(Position::new(row, 0), window, cx)
+                    });
                 });
             });
         }

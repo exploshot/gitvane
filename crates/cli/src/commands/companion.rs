@@ -47,6 +47,7 @@ const PAIR_CONFIRM: &str = "y";
 const PAIR_CONFIRMED: &str = "phone paired";
 const PAIR_DECLINED: &str = "phone rejected";
 const PAIR_ENDED: &str = "the pairing code expired or the phone left";
+const ACTIONS_NOT_SHOWN: &str = "phone actions were not shown here";
 const QUIET_MODULES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -208,7 +209,7 @@ async fn read_answer() -> Result<String, Error> {
         let mut line = String::new();
         let read = io::stdin().read_line(&mut line).map(|_| line);
         if answered.send(read).is_err() {
-            tracing::debug!("the pairing prompt ended before it was answered");
+            eprintln!("{PAIR_ENDED}");
         }
     });
     let failed = |detail: String| Error::Ipc { detail };
@@ -245,7 +246,7 @@ async fn print_actions(mut actions: broadcast::Receiver<CompanionActionRecord>) 
         match actions.recv().await {
             Ok(action) => eprint!("{}", action_line(&action)),
             Err(broadcast::error::RecvError::Lagged(missed)) => {
-                tracing::warn!(missed, "companion actions were not printed");
+                eprintln!("{missed} {ACTIONS_NOT_SHOWN}");
             }
             Err(broadcast::error::RecvError::Closed) => return,
         }

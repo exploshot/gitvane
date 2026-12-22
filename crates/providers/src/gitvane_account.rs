@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use team_docs::{DeviceKey, encode_hex};
+use uuid::Uuid;
+
 use reqwest::{
     Method, Request, StatusCode, Url,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
@@ -22,12 +25,12 @@ const KEYCHAIN_SERVICE: &str = "com.gitvane.account.device-token.v1";
 const CREDENTIAL_SEPARATOR: char = '\n';
 const CREDENTIAL_SEPARATOR_BYTE: u8 = b'\n';
 const ERASED_BYTE: u8 = 0;
-const MAX_DEVICE_ID_BYTES: usize = 64;
-const DEVICE_ID_DASH: char = '-';
-const API_VERSION_SEGMENT: &str = "v1";
-const DEVICES_SEGMENT: &str = "devices";
-const ENROLL_SEGMENT: &str = "enroll";
-const TOKEN_SEGMENT: &str = "token";
+const DEVICES_PATH: &str = "v1/devices";
+const ENROLL_PATH: &str = "v1/devices/enroll";
+const TOKEN_PATH: &str = "v1/devices/enroll/token";
+const ENDPOINT_KEY_PATH: &str = "v1/devices/endpoint-key";
+const ENROLL_DOMAIN: &[u8] = b"gitvane.relay.endpoint.enroll.v1";
+const BIND_DOMAIN: &[u8] = b"gitvane.relay.endpoint.bind.v1";
 const VERIFICATION_ORIGIN_CODE: &str = "verification_uri_origin";
 const BEARER_PREFIX: &str = "Bearer ";
 const INVALID_ORIGIN: &str = "GitVane account relay url is invalid";
@@ -64,15 +67,6 @@ impl RelayOrigin {
 
     pub fn keychain_account(&self) -> &str {
         &self.account
-    }
-
-    fn endpoint(&self, segments: &[&str]) -> Result<Url> {
-        let mut url = self.url.clone();
-        url.path_segments_mut()
-            .map_err(|_| Error::Validation { reason: INVALID_ORIGIN.to_owned() })?
-            .pop_if_empty()
-            .extend(segments);
-        Ok(url)
     }
 
     fn contains(&self, candidate: &Url) -> bool {
@@ -117,6 +111,30 @@ struct EnrollRequest<'a> {
 #[derive(Serialize)]
 struct PollRequest<'a> {
     device_code: &'a str,
+    #[serde(flatten)]
+    endpoint: EndpointProof,
+}
+
+#[derive(Serialize)]
+struct EndpointProof {
+    endpoint_key: String,
+    endpoint_proof: String,
+}
+
+impl EndpointProof {
+    fn new(key: &DeviceKey, origin: &RelayOrigin, domain: &[u8], context: &[u8]) -> Self {
+        let public = key.device_id();
+        let origin = origin.url.origin().ascii_serialization();
+        let message = [
+            domain,
+            &(origin.len() as u64).to_be_bytes(),
+            origin.as_bytes(),
+            context,
+            public.as_bytes(),
+        ]
+        .concat();
+        Self { endpoint_key: public.to_hex(), endpoint_proof: encode_hex(&key.sign(&message)) }
+    }
 }
 
 #[derive(Deserialize)]
@@ -145,7 +163,16 @@ impl Reply {
     }
 
     fn rejected(&self) -> Error {
-        Error::GitVaneRelayRejected { status_code: self.status.as_u16(), code: self.code() }
+        match (self.status, self.code().as_str()) {
+            (StatusCode::BAD_REQUEST, "invalid_endpoint_key") => Error::GitVaneInvalidEndpointKey,
+            (StatusCode::BAD_REQUEST, "invalid_endpoint_proof") => {
+                Error::GitVaneInvalidEndpointProof
+            }
+            (StatusCode::CONFLICT, "endpoint_key_in_use") => Error::GitVaneEndpointKeyInUse,
+            _ => {
+                Error::GitVaneRelayRejected { status_code: self.status.as_u16(), code: self.code() }
+            }
+        }
     }
 
     fn decode<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
@@ -157,17 +184,13 @@ fn malformed() -> Error {
     Error::Validation { reason: MALFORMED_REPLY.to_owned() }
 }
 
-fn checked_device_id(id: String) -> Result<String> {
-    let acceptable = !id.is_empty()
-        && id.len() <= MAX_DEVICE_ID_BYTES
-        && id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == DEVICE_ID_DASH);
-    if acceptable {
-        Ok(id)
-    } else {
-        Err(Error::Validation { reason: INVALID_DEVICE_ID.to_owned() })
+fn checked_device_id(id: &str) -> Result<Uuid> {
+    let invalid = || Error::Validation { reason: INVALID_DEVICE_ID.to_owned() };
+    let uuid = Uuid::parse_str(id).map_err(|_| invalid())?;
+    if id != uuid.hyphenated().to_string() {
+        return Err(invalid());
     }
+    Ok(uuid)
 }
 
 pub struct RelayClient {
@@ -183,11 +206,12 @@ impl RelayClient {
     async fn send(
         &self,
         method: Method,
-        segments: &[&str],
+        path: &str,
         bearer: Option<&OAuthSecret>,
         body: Option<Vec<u8>>,
     ) -> Result<Reply> {
-        let mut request = Request::new(method, self.origin.endpoint(segments)?);
+        let url = self.origin.url.join(path).map_err(|_| malformed())?;
+        let mut request = Request::new(method, url);
         let headers = request.headers_mut();
         insert_json_client_headers(headers);
         if let Some(token) = bearer {
@@ -210,14 +234,7 @@ impl RelayClient {
     pub async fn enroll(&self, device_name: &str, platform: &str) -> Result<RelayEnrollment> {
         let body = serde_json::to_vec(&EnrollRequest { device_name, platform })
             .map_err(|_| malformed())?;
-        let reply = self
-            .send(
-                Method::POST,
-                &[API_VERSION_SEGMENT, DEVICES_SEGMENT, ENROLL_SEGMENT],
-                None,
-                Some(body),
-            )
-            .await?;
+        let reply = self.send(Method::POST, ENROLL_PATH, None, Some(body)).await?;
         if reply.status != StatusCode::CREATED {
             return Err(reply.rejected());
         }
@@ -247,22 +264,24 @@ impl RelayClient {
         })
     }
 
-    pub async fn poll(&self, device_code: &OAuthSecret) -> Result<RelayPoll> {
-        let body = serde_json::to_vec(&PollRequest { device_code: device_code.expose() })
-            .map_err(|_| malformed())?;
-        let reply = self
-            .send(
-                Method::POST,
-                &[API_VERSION_SEGMENT, DEVICES_SEGMENT, ENROLL_SEGMENT, TOKEN_SEGMENT],
-                None,
-                Some(body),
-            )
-            .await?;
+    pub async fn poll(&self, device_code: &OAuthSecret, key: &DeviceKey) -> Result<RelayPoll> {
+        let body = serde_json::to_vec(&PollRequest {
+            device_code: device_code.expose(),
+            endpoint: EndpointProof::new(
+                key,
+                &self.origin,
+                ENROLL_DOMAIN,
+                device_code.expose().as_bytes(),
+            ),
+        })
+        .map_err(|_| malformed())?;
+        let reply = self.send(Method::POST, TOKEN_PATH, None, Some(body)).await?;
         match reply.status {
             StatusCode::OK => {
                 let wire: TokenResponse = reply.decode()?;
+                checked_device_id(&wire.device_id)?;
                 Ok(RelayPoll::Approved {
-                    device_id: checked_device_id(wire.device_id)?,
+                    device_id: wire.device_id,
                     token: OAuthSecret::new(&wire.device_token)?,
                 })
             }
@@ -278,10 +297,29 @@ impl RelayClient {
         }
     }
 
+    pub async fn bind_endpoint_key(
+        &self,
+        token: &OAuthSecret,
+        device_id: &str,
+        key: &DeviceKey,
+    ) -> Result<()> {
+        let device = checked_device_id(device_id)?;
+        let body = serde_json::to_vec(&EndpointProof::new(
+            key,
+            &self.origin,
+            BIND_DOMAIN,
+            device.as_bytes(),
+        ))
+        .map_err(|_| malformed())?;
+        let reply = self.send(Method::PUT, ENDPOINT_KEY_PATH, Some(token), Some(body)).await?;
+        match reply.status {
+            StatusCode::NO_CONTENT => Ok(()),
+            _ => Err(reply.rejected()),
+        }
+    }
+
     pub async fn list_devices(&self, token: &OAuthSecret) -> Result<Vec<RelayDevice>> {
-        let reply = self
-            .send(Method::GET, &[API_VERSION_SEGMENT, DEVICES_SEGMENT], Some(token), None)
-            .await?;
+        let reply = self.send(Method::GET, DEVICES_PATH, Some(token), None).await?;
         if reply.status != StatusCode::OK {
             return Err(reply.rejected());
         }
@@ -289,14 +327,9 @@ impl RelayClient {
     }
 
     pub async fn revoke(&self, token: &OAuthSecret, device_id: &str) -> Result<()> {
-        let device_id = checked_device_id(device_id.to_owned())?;
+        checked_device_id(device_id)?;
         let reply = self
-            .send(
-                Method::DELETE,
-                &[API_VERSION_SEGMENT, DEVICES_SEGMENT, &device_id],
-                Some(token),
-                None,
-            )
+            .send(Method::DELETE, &format!("{DEVICES_PATH}/{device_id}"), Some(token), None)
             .await?;
         if reply.status != StatusCode::NO_CONTENT {
             return Err(reply.rejected());
@@ -319,10 +352,8 @@ pub enum StoredAccount {
 fn parse_credential(bytes: Vec<u8>) -> Option<DeviceCredential> {
     let text = String::from_utf8(bytes).ok()?;
     let (device_id, token) = text.split_once(CREDENTIAL_SEPARATOR)?;
-    Some(DeviceCredential {
-        device_id: checked_device_id(device_id.to_owned()).ok()?,
-        token: OAuthSecret::new(token).ok()?,
-    })
+    checked_device_id(device_id).ok()?;
+    Some(DeviceCredential { device_id: device_id.to_owned(), token: OAuthSecret::new(token).ok()? })
 }
 
 pub struct OsGitVaneAccountStore {

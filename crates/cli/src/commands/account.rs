@@ -8,7 +8,7 @@ use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
 };
 use shared_types::gitvane_account::{
-    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEnrollment,
+    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollment,
 };
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
@@ -63,6 +63,7 @@ const GITVANE_STATE_UNCONFIGURED: &str = "not configured";
 const GITVANE_STATE_DISCONNECTED: &str = "disconnected";
 const GITVANE_STATE_PENDING: &str = "waiting for approval";
 const GITVANE_STATE_CONNECTED: &str = "connected";
+const GITVANE_ENDPOINT_PENDING: &str = "endpoint registration pending; check status to retry";
 const GITVANE_STATE_REVOKED: &str = "revoked";
 const GITVANE_STATE_DENIED: &str = "denied";
 const GITVANE_STATE_EXPIRED: &str = "expired";
@@ -250,6 +251,9 @@ fn gitvane_status_text(status: &GitVaneAccountStatus) -> String {
     let mut text = gitvane_state_label(status.state).to_owned();
     if let Some(device_id) = &status.device_id {
         text.push_str(&format!("  device {device_id}"));
+    }
+    if let Some(GitVaneEndpointStatus::Unbound { code }) = &status.endpoint {
+        text.push_str(&format!("  {GITVANE_ENDPOINT_PENDING} ({code})"));
     }
     if let Some(enrollment) = &status.enrollment {
         text.push_str(&format!(

@@ -1,6 +1,8 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, div};
-use shared_types::gitvane_account::{GitVaneAccountStatus, GitVaneConnectionState};
+use shared_types::gitvane_account::{
+    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus,
+};
 
 use crate::atoms::{
     ActionHandler, action_click, muted_text, press, press_if, section_title, text_action,
@@ -41,10 +43,16 @@ pub fn gitvane_account_row(
         )),
         _ => None,
     };
-    let details = [
+    let mut details = vec![
         section_title(copy::ACCOUNT_GITVANE_TITLE).into_any_element(),
         muted_text(copy::gitvane_state_line(status.state)).into_any_element(),
     ];
+    if let Some(GitVaneEndpointStatus::Unbound { code }) = &status.endpoint {
+        details.push(
+            muted_text(format!("{} ({code})", copy::ACCOUNT_GITVANE_ENDPOINT_PENDING))
+                .into_any_element(),
+        );
+    }
     let row = settings_row_frame(
         ACCOUNT_GITVANE_ROW_SELECTOR.to_owned(),
         details,

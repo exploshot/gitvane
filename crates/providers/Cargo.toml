@@ -13,6 +13,7 @@ name = "providers"
 path = "src/lib.rs"
 
 [dependencies]
+uuid = { workspace = true }
 agents = { workspace = true }
 node-semver = { workspace = true }
 semver = { workspace = true }
@@ -53,6 +54,7 @@ security-framework = { workspace = true }
 dbus = { workspace = true }
 
 [dev-dependencies]
+ed25519-dalek = { workspace = true }
 git2 = { workspace = true }
 openssl = { workspace = true }
 syn = { workspace = true }

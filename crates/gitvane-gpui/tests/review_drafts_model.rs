@@ -171,3 +171,25 @@ fn saved_locations_stay_aligned_after_deleting_a_comment() {
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].line, 5);
 }
+
+#[test]
+fn a_failed_save_keeps_the_composer_that_was_locked_while_saving() {
+    use gitvane_gpui::model::{CommentTarget, ComposerSurface};
+    let mut drafts = ready();
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+    );
+    drafts.composer_mut().unwrap().set_body("keep me".into());
+    drafts.begin_save(None, "head".into()).unwrap();
+    assert!(drafts.composer().unwrap().saving());
+    assert!(drafts.begin_save(None, "head".into()).is_err());
+    drafts.close_composer();
+    assert_eq!(drafts.diff_composer().unwrap().body(), "keep me");
+    let failed = shared_errors::Error::Validation { reason: "save failed".into() };
+    assert!(drafts.finish_save(Err(failed)).is_err());
+    let composer = drafts.diff_composer().expect("composer survives a failed save");
+    assert_eq!(composer.body(), "keep me");
+    assert!(!composer.saving());
+    assert_eq!(drafts.phase(), DraftPhase::Ready);
+}

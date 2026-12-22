@@ -305,7 +305,7 @@ pub const COMPANION_ACTIONS: Keyspace<CompanionActionRecord> =
     Keyspace::new("durable.companion_actions", &[0x3E, 0x0B], 1, DurabilityClass::Synced);
 
 pub const TEAM_DOCUMENT_GENERATIONS: Keyspace<StoredGeneration> =
-    Keyspace::new("durable.team_document_generations", &[0x3E, 0x0C], 1, DurabilityClass::Synced);
+    Keyspace::new("durable.team_document_generations", &[0x3E, 0x0D], 1, DurabilityClass::Synced);
 
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
     Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);

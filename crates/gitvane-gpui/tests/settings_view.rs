@@ -3,11 +3,16 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{KEY_ESCAPE, SETTING_CONTROL_TEXT, setting_control_id};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
-use gitvane_gpui::model::{RepositoryTarget, SettingsDestination, SettingsModel, SettingsState};
+use gitvane_gpui::model::{
+    EffectInputs, ManagedPage, ManagedState, RepositoryTarget, SettingsDestination, SettingsModel,
+    SettingsState, live_effect,
+};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{SettingsApplied, SettingsView};
 use gpui::prelude::*;
 use gpui::{TestAppContext, VisualTestContext};
+use shared_types::AgentSettingsStatus;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_id::SettingId;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
@@ -23,6 +28,7 @@ const DENSITY_KEY: &str = "appearance.density";
 const DESCRIPTOR_FLOOR: usize = 30;
 const INVALID_LINE: u32 = 3;
 const INVALID_REASON: &str = "expected a table";
+const SHORTCUT_COUNT: usize = 7;
 
 fn effective() -> EffectiveSettings {
     EffectiveSettings {

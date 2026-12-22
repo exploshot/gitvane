@@ -5110,6 +5110,8 @@ fn add_live_account(
             concurrency_cap: 1,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
+            automatic_use: false,
+            run_limit: None,
         }),
     )
     .expect("stored account");
@@ -5596,7 +5598,7 @@ fn live_codex_command(account: &AccountId, model: &str, prompt: &str) -> GuestCo
         ],
     )
     .expect("launch request");
-    CodexDriver::new(model, None).guest_launch(&request).expect("codex launch")
+    CodexDriver::new(model).guest_launch(&request).expect("codex launch")
 }
 
 struct LiveCodexRun {

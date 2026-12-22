@@ -42,6 +42,7 @@ const SCROLL_TO_END_PIXELS: f32 = -1_000_000.0;
 const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
 const MAIN_BRANCH: &str = "main";
 const TRACKED_FILE: &str = "tracked.txt";
+const ADDED_FILE: &str = "added.txt";
 const CONFLICT_BRANCH: &str = "conflicting";
 const REFRESH_BRANCH: &str = "watch-refresh";
 const SELECTED_REVISION: &str = "HEAD~5";

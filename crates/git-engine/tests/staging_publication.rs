@@ -40,5 +40,23 @@ fn editor_change_after_preparation_preserves_newer_bytes() -> std::io::Result<()
     })?;
     assert!(temporary_path.is_some_and(|path| !path.exists()));
     assert_eq!(std::fs::read(prefixed)?, ORIGINAL);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let created = directory.path().join("created.txt");
+        let permissions = std::fs::Permissions::from_mode(0o640);
+        atomic_write::publish_new_with(&created, ORIGINAL, permissions)?;
+        assert_eq!(std::fs::read(&created)?, ORIGINAL);
+        assert_eq!(std::fs::metadata(&created)?.permissions().mode() & 0o777, 0o640);
+        let collision = atomic_write::publish_new_with(
+            &created,
+            SELECTED,
+            std::fs::Permissions::from_mode(0o640),
+        );
+        assert_eq!(collision.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&created)?, ORIGINAL);
+    }
     Ok(())
 }

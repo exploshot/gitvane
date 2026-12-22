@@ -23,7 +23,8 @@ class GuestImageAppArmorTests(unittest.TestCase):
                 (sidecars / name).touch()
             source = profile.PROFILE.read_text()
             rendered = profile.render_profile(source, binary, sidecars)
-            self.assertEqual(rendered.count(str(binary.resolve())), 1)
+            self.assertEqual(rendered.count(str(binary.resolve())), 2)
+            self.assertIn(f'  {binary.resolve()} ix,\n  /** Cx -> tools,', rendered)
             for name in ('cloud-hypervisor', 'virtiofsd'):
                 self.assertEqual(rendered.count(str((sidecars / name).resolve())), 3)
             self.assertNotIn(profile.PARENT_ATTACHMENT, rendered)

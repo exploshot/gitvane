@@ -15,6 +15,7 @@ LIVE_TESTS = (
     'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
     'session::live_guest_large_stdout_survives_delayed_reader_in_order',
     'session::live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked',
+    'session::live_guest_codex_layer_runs_with_tmpfs_profile_and_refused_egress',
     'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
     'session::live_guest_egress_dns_rebinding_refusal_reaches_run_stream',
     'session::live_guest_agent_reads_file_written_by_setup_overlay',
@@ -25,12 +26,14 @@ LIVE_TESTS = (
     'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
     'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
     'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
+    'session::live_guest_codex_exec_replies_through_the_subscription_account',
 )
 
 ARTIFACTS = (
     ('NGG_MICROVM_BENCH_MANIFEST', 'NGG_MICROVM_BENCH_MANIFEST_SHA256'),
     ('NGG_MICROVM_BENCH_KERNEL', 'NGG_MICROVM_BENCH_KERNEL_SHA256'),
     ('NGG_MICROVM_BENCH_ROOTFS', 'NGG_MICROVM_BENCH_ROOTFS_SHA256'),
+    ('NGG_MICROVM_BENCH_CODEX_LAYER', 'NGG_MICROVM_BENCH_CODEX_LAYER_SHA256'),
 )
 READ_ONLY_FILE_MODE = 0o444
 WRITABLE_MODE_BITS = 0o222
@@ -146,7 +149,7 @@ def validate_environment(environment):
         raise ValueError('NGG_MICROVM_BENCH_RUN must contain only letters, digits, and hyphens')
     paths = [verify_artifact(environment, name, sha) for name, sha in ARTIFACTS]
     if len({path.parent for path in paths}) != 1:
-        raise ValueError('manifest, kernel, and rootfs must share one non-writable staging directory')
+        raise ValueError('manifest, kernel, rootfs and Codex layer must share one non-writable staging directory')
     if sys.platform.startswith('linux'):
         sidecar = absolute_path(environment, 'NGG_MICROVM_BENCH_SIDECAR_DIR')
         if sidecar.is_symlink() or not sidecar.is_dir():

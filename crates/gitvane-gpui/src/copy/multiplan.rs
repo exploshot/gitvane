@@ -44,11 +44,15 @@ pub const MULTIPLAN_GUIDE: [(&str, &str); 4] = [
     ("Set a build window", "Builds run inside it, outside working hours."),
 ];
 
-pub const MULTIPLAN_STATUS_NOT_STARTED: &str = "Not started";
 pub const MULTIPLAN_STATUS_WAITS_YOU: &str = "Needs your answer";
 pub const MULTIPLAN_STATUS_NEEDS_FIX: &str = "Needs fix";
 pub const MULTIPLAN_STATUS_READY_MERGE: &str = "Ready to merge";
-pub const MULTIPLAN_STATUS_IN_PROGRESS: &str = "In progress";
+pub const MULTIPLAN_STATUS_BUILDING: &str = "Building";
+pub const MULTIPLAN_STATUS_BLOCKED: &str = "Blocked";
+pub const MULTIPLAN_STATUS_NEEDS_APPROVAL: &str = "Needs approval";
+pub const MULTIPLAN_FAILURE_CONFLICTS: &str = "Conflicts";
+pub const MULTIPLAN_FAILURE_CHANGES_REQUESTED: &str = "Changes requested";
+pub const MULTIPLAN_FAILURE_CHECKS: &str = "Checks failed";
 pub const MULTIPLAN_STATUS_MERGED: &str = "Merged";
 pub const MULTIPLAN_STATUS_CLOSED: &str = "Closed";
 
@@ -56,7 +60,6 @@ pub const MULTIPLAN_CI_GREEN: &str = "CI green";
 pub const MULTIPLAN_CI_RED: &str = "CI red";
 pub const MULTIPLAN_CI_RUNNING: &str = "CI running";
 pub const MULTIPLAN_CI_FLAKY: &str = "CI flaky";
-pub const MULTIPLAN_CI_UNKNOWN: &str = "CI unknown";
 
 pub const JOB_MARKING_MULTIPLAN_READ: &str = "Marking multiplan PR read";
 pub const MULTIPLAN_READ_FAILED: &str = "Could not mark the PR read";
@@ -77,8 +80,40 @@ pub fn multiplan_totals(prs: usize, repositories: usize, approved: usize) -> Str
 }
 
 pub fn multiplan_open_questions(count: usize) -> String {
-    format!("{count} open questions")
+    plural(count, "open question", "open questions")
 }
+
+pub fn multiplan_estimate(minutes: i64) -> String {
+    format!("{minutes} min")
+}
+
+pub fn multiplan_card_key(key: &str, rank: Option<usize>, changed: bool) -> String {
+    let rank = rank.map(|rank| format!("next {rank}"));
+    let changed = changed.then(|| MULTIPLAN_CARD_CHANGED.to_owned());
+    [Some(key.to_owned()), rank, changed]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(MULTIPLAN_META_SEPARATOR)
+}
+
+pub fn multiplan_waits_on(keys: &[&str], hidden: usize) -> String {
+    let named = format!("{MULTIPLAN_FOCUS_WAITS_ON} {}", keys.join(", "));
+    if hidden > 0 { format!("{named} {}", multiplan_more(hidden)) } else { named }
+}
+
+pub fn multiplan_more(hidden: usize) -> String {
+    format!("+{hidden}")
+}
+
+const MULTIPLAN_CARD_CHANGED: &str = "changed";
+pub const MULTIPLAN_FOCUS_TITLE: &str = "In focus";
+pub const MULTIPLAN_FOCUS_WAITS_ON: &str = "Waits on";
+pub const MULTIPLAN_FOCUS_OPEN: &str = "Open review";
+pub const MULTIPLAN_FOCUS_DETAILS: &str = "Show plan";
+pub const MULTIPLAN_FOCUS_CLEAR: &str = "Clear focus";
+pub const MULTIPLAN_FOCUS_HINT: &str = "Arrow keys follow dependencies. Enter opens, Esc clears.";
+pub const MULTIPLAN_FAILED_DETAIL: &str = "The message centre has the details.";
 
 pub const MULTIPLAN_WANTS_MERGE: &str = "Wants to merge";
 
@@ -326,7 +361,9 @@ pub fn multiplan_cycle(edges: &str) -> String {
 pub const MULTIPLAN_LENS_ALL: &str = "All";
 pub const MULTIPLAN_LENS_NEEDS_ME: &str = "Needs me";
 pub const MULTIPLAN_LENS_BLOCKED: &str = "Blocked";
-pub const MULTIPLAN_LENS_FAILING_CI: &str = "Failing CI";
+pub const MULTIPLAN_LENS_FAILING: &str = "Failing";
+pub const MULTIPLAN_LENS_NEXT: &str = "Next";
+pub const MULTIPLAN_LENS_RUNNING: &str = "Running";
 pub const MULTIPLAN_LENS_CRITICAL_PATH: &str = "Critical path";
 pub const MULTIPLAN_QUEUE_TITLE: &str = "Work queue";
 pub const MULTIPLAN_QUEUE_SEARCH_PLACEHOLDER: &str = "Search the work queue";

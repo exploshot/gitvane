@@ -570,6 +570,14 @@ impl PanZoom {
         }
     }
 
+    pub fn frame(&mut self, target: Rect) {
+        if !self.viewport.shows_all(target) {
+            self.adjusted = true;
+            self.viewport.fit_scaled(target, self.fit_max);
+            self.clamp();
+        }
+    }
+
     fn clamp(&mut self) {
         if let Some(content) = self.content {
             self.viewport.clamp(content);

@@ -11,7 +11,7 @@ use serde::Serialize;
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanAgentQuestionsRequest, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanAskRequest,
-    MultiplanBuildWindow, MultiplanPatchOp, MultiplanQuestionTransitionRequest,
+    MultiplanBuildWindow, MultiplanPatchOp, MultiplanQuestionTransitionRequest, MultiplanStanding,
     MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
 };
 use workspace_runtime::build_window;
@@ -361,8 +361,26 @@ fn scope_id(
 struct ShownProgramme {
     #[serde(flatten)]
     analysis: MultiplanAnalysis,
+    standings: Vec<MultiplanStanding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reported: Option<SharedProgramme>,
+}
+
+fn standing_lines(analysis: &MultiplanAnalysis, standings: &[MultiplanStanding]) -> String {
+    let key =
+        |id: &str| analysis.snapshot.prs.iter().find(|pr| pr.id == id).map(|pr| sanitize(&pr.key));
+    standings
+        .iter()
+        .filter_map(|standing| {
+            let waits_on: Vec<String> = standing.waits_on.iter().filter_map(|id| key(id)).collect();
+            Some(format!(
+                "{}\t{:?}\t{}\n",
+                key(&standing.pr_id)?,
+                standing.state,
+                waits_on.join(", ")
+            ))
+        })
+        .collect()
 }
 
 fn reports(shared: &SharedProgramme) -> String {
@@ -523,13 +541,15 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     .await?
                 }
             };
+            let standings = multiplan::standings(&analysis, reported.as_ref())?;
             let text = format!(
-                "{}\t{}\n{}",
+                "{}\t{}\n{}{}",
                 analysis.snapshot.multiplan.id,
                 sanitize(&analysis.snapshot.multiplan.title),
+                standing_lines(&analysis, &standings),
                 reported.iter().map(reports).collect::<String>()
             );
-            let shown = ShownProgramme { analysis, reported };
+            let shown = ShownProgramme { analysis, standings, reported };
             Ok(Output::new(MULTIPLAN_SHOW, &shown, text)?.with_warning(warning))
         }
         MultiplanCommand::Next { multiplan_id, limit, current } => {

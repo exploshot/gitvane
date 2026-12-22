@@ -712,7 +712,7 @@ impl RepositoryView {
             pull_requests_scroll: ScrollHandle::new(),
             saved_views: Vec::new(),
             settings: RepositorySettingsModel::default(),
-            integrations: integrations::IntegrationsState::new(),
+            integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
@@ -6270,6 +6270,7 @@ impl Render for RepositoryView {
         let entity = cx.entity();
         let (_, on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);
+        let account_modal = self.account_modal(window, cx);
         let view =
             div()
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -6318,6 +6319,7 @@ impl Render for RepositoryView {
                 .children(self.submodule_modal(cx))
                 .children(self.revision_browser_modal(cx))
                 .children(self.context_panel(window, cx))
+                .children(account_modal)
                 .children(issue_card);
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());

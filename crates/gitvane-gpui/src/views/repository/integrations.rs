@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity};
+use gpui::{AnyElement, App, Context, Div, Entity, Window};
 use shared_errors::Error;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
@@ -14,7 +14,8 @@ use crate::model::{
     AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
     RepositorySettingsTab,
 };
-use crate::organisms::{account_connect, tracker_connect, tracker_group};
+use crate::molecules::DialogFocus;
+use crate::organisms::{account_connect, account_dialog, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
 use crate::views::PullRequestPanel;
 use gpui_base::v_flex;
@@ -37,15 +38,17 @@ impl FollowUps for SetupFollowUps {
 
 pub(super) struct IntegrationsState {
     form: AccountForm,
+    focus: DialogFocus,
     backend: Option<ManagedBackend>,
     pub(super) remaining: Option<TrackerConnection>,
     detection_generation: u64,
 }
 
 impl IntegrationsState {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(cx: &mut App) -> Self {
         Self {
             form: AccountForm::default(),
+            focus: DialogFocus::new(cx),
             backend: None,
             remaining: None,
             detection_generation: 0,
@@ -161,6 +164,32 @@ impl RepositoryView {
         editing.map(|connection_id| (backend, connection_id))
     }
 
+    fn integration_handler(cx: &mut Context<Self>) -> ActionHandler<AccountAction> {
+        let entity = cx.entity();
+        Rc::new(move |action, cx: &mut App| {
+            entity.update(cx, |view, cx| view.integration_action(action, cx))
+        })
+    }
+
+    pub(super) fn account_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let open = self.integrations.form.is_open();
+        self.integrations.focus.follow(open, window, cx);
+        open.then(|| {
+            let on_action = Self::integration_handler(cx);
+            account_dialog(
+                &self.integrations.form,
+                None,
+                true,
+                &self.integrations.focus.trap,
+                &on_action,
+            )
+        })
+    }
+
     pub(super) fn integrations_sections(
         &self,
         first_index: usize,
@@ -168,38 +197,28 @@ impl RepositoryView {
     ) -> Option<Div> {
         self.integrations.backend.as_ref()?;
         (self.settings.tab() == Some(RepositorySettingsTab::Integrations)).then(|| {
-            let entity = cx.entity();
-            let on_action: ActionHandler<AccountAction> = Rc::new(move |action, cx: &mut App| {
-                entity.update(cx, |view, cx| view.integration_action(action, cx))
-            });
-            let form = &self.integrations.form;
+            let on_action = Self::integration_handler(cx);
             let trackers = tracker_group(
                 &self.settings.tracker_rows(),
                 first_index,
                 &self.settings_handler(cx),
             );
+            let remaining = self.leftover_credentials_pending();
+            let openers = &self.integrations.focus.openers;
             v_flex()
-                .child(tracker_connect(
-                    form,
-                    trackers,
-                    true,
-                    self.leftover_credentials_pending(),
-                    &on_action,
-                ))
-                .child(account_connect(form, form.visible(false), None, [], &on_action))
+                .child(tracker_connect(trackers, remaining, (openers, cx), &on_action))
+                .child(account_connect([], (openers, cx), &on_action))
         })
     }
 
     fn integration_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {
         let form = &mut self.integrations.form;
         match action {
-            AccountAction::Toggle => form.toggle(form.visible(false)),
             AccountAction::SetMenu(menu) => form.set_menu(menu),
             AccountAction::PickKind(kind) => form.select_kind(kind),
             AccountAction::PickDeployment(deployment) => form.pick_deployment(deployment),
             AccountAction::PickTokenKind(kind) => form.pick_token_kind(kind),
-            AccountAction::CancelEdit => form.close(),
-            AccountAction::ConnectTracker => form.connect_tracker(),
+            AccountAction::Close => form.close(),
             AccountAction::BindPrefixes => self.bind_prefixes(cx),
             AccountAction::ClearPrefixes => self.clear_prefixes(cx),
             AccountAction::Edit(field, text) => form.set_text(field, text),

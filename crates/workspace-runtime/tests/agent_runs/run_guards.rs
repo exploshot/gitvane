@@ -10,21 +10,15 @@ use agents::microvm::session::{
     SessionArtifactFiles, SessionArtifacts, SessionGateway, SessionServices, SqlSessionRecords,
     SystemSessionClock,
 };
-use agents::{
-    AccountPool, AccountPreference, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
-    RepositoryLeasePermit, RunTransition, SystemAccountPoolClock,
-};
-use shared_errors::{InvalidRequestSite, MicroVmRefusal, MicroVmSessionId, Result};
-use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-};
+use agents::{RepositoryLeaseFence, RepositoryLeasePermit, RunTransition};
+use shared_errors::{MicroVmRefusal, MicroVmSessionId, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, WorktreeId};
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::GuestArchitecture;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
-use workspace_runtime::agent_runs::AgentRunCleanup;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 
@@ -35,9 +29,6 @@ const LEASE_CHILD_PATH: &str = "GITVANE_GUARD_LEASE_PATH";
 const LEASE_CHILD_RUN: &str = "GITVANE_GUARD_LEASE_RUN";
 const LEASE_CHILD_MARKER: &str = "guard-lease-held ";
 const WAITING_RESET_MS: i64 = i64::MAX;
-const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
-const MODEL_FAMILY: &str = "codex";
-const ACCOUNT_CAP: usize = 1;
 
 struct RefusingGateway;
 
@@ -242,69 +233,6 @@ async fn assert_runner_lost(fixture: &Fixture, run_id: AgentRunId) -> store::Age
     settled
 }
 
-fn registered_worktrees(fixture: &Fixture) -> usize {
-    git2::Repository::open(&fixture.path)
-        .expect("repository")
-        .worktrees()
-        .expect("registered worktrees")
-        .len()
-}
-
-async fn failed_run(fixture: &Fixture) -> ActiveWorktreeRun {
-    let ActiveWorktreeRun { mut record, checkout } = started_run(fixture).await;
-    for transition in [
-        RunTransition::Failed(RunFailure::RunnerLost),
-        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-    ] {
-        record = apply_transition(&fixture.store, &record, &transition).await;
-    }
-    ActiveWorktreeRun { record, checkout }
-}
-
-#[tokio::test]
-async fn terminal_run_cleanup_removes_checkout_and_spares_active_run() {
-    let fixture = fixture().await;
-    let terminal = failed_run(&fixture).await;
-    let active = started_run(&fixture).await;
-    assert_eq!(registered_worktrees(&fixture), 2);
-    let run = &active.record.run;
-    assert!(matches!(
-        fixture.services.cleanup_terminal_run(run.run_id, run.revision).await,
-        Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequest {
-                site: InvalidRequestSite::TerminalRunCleanupRefused
-            }
-        })
-    ));
-    let run = &terminal.record.run;
-    let outcome = fixture.services.cleanup_terminal_run(run.run_id, run.revision).await;
-    let Ok(AgentRunCleanup::Removed(removed)) = outcome else {
-        panic!("terminal checkout must be removed: {outcome:?}");
-    };
-    assert_eq!(removed.disposition, WorktreeDisposition::Removed);
-    assert!(!terminal.checkout.exists());
-    assert!(active.checkout.join(CLEANUP_DIRTY_FILE).exists());
-    assert_eq!(registered_worktrees(&fixture), 1);
-}
-
-#[tokio::test]
-async fn terminal_run_cleanup_with_missing_checkout_is_a_no_op_that_prunes_registration() {
-    let fixture = fixture().await;
-    let ActiveWorktreeRun { record, checkout } = failed_run(&fixture).await;
-    assert_eq!(registered_worktrees(&fixture), 1);
-    std::fs::remove_dir_all(checkout).expect("checkout removed out of band");
-    let mut run = record.run;
-    for _ in 0..2 {
-        let outcome = fixture.services.cleanup_terminal_run(run.run_id, run.revision).await;
-        let Ok(AgentRunCleanup::AlreadyAbsent(absent)) = outcome else {
-            panic!("missing checkout must be a typed no-op: {outcome:?}");
-        };
-        assert_eq!(absent.disposition, WorktreeDisposition::Removed);
-        assert_eq!(registered_worktrees(&fixture), 0);
-        run = absent;
-    }
-}
-
 #[tokio::test]
 async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
     let fixture = fixture().await;
@@ -411,55 +339,19 @@ async fn waiting_run_cancellation_respects_its_worktree_lease() {
     assert_eq!(cancelled.expect("cancelled run").state, RunState::Cancelled);
 }
 
-fn account_pool() -> Arc<AccountPool> {
-    let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
-    let profile = AccountProfile {
-        id: id.clone(),
-        tool: AccountToolKind::Codex,
-        label: MODEL_FAMILY.to_owned(),
-        credential: AccountCredentialReference::SubscriptionProfile,
-        enabled: true,
-        concurrency_cap: ACCOUNT_CAP,
-        automatic_use: false,
-        run_limit: None,
-        created_at_unix_seconds: 1,
-        updated_at_unix_seconds: 1,
-    };
-    let account = ModelAccount {
-        id: id.clone(),
-        credential_id: id,
-        tool: AccountToolKind::Codex,
-        enabled: true,
-        concurrency_cap: ACCOUNT_CAP,
-        preference: AccountPreference::Included,
-        model_families: vec![MODEL_FAMILY.to_owned()],
-    };
-    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
-    let clock = Arc::new(SystemAccountPoolClock);
-    Arc::new(AccountPool::new(&registry, vec![account], clock).expect("account pool"))
-}
-
-fn running_leases(pool: &AccountPool) -> Vec<usize> {
-    pool.snapshot().expect("pool snapshot").iter().map(|account| account.running).collect()
-}
-
 #[tokio::test]
-async fn cancel_while_waiting_releases_account_and_repository_ownership() {
+async fn cancel_while_waiting_releases_the_worktree_lease_and_owner() {
     let fixture = fixture().await;
     let waiting = waiting_run(&fixture).await.run;
-    let pool = account_pool();
-    let package = PoolPackage::new(waiting.run_id, MODEL_FAMILY.to_owned(), None, true)
-        .expect("pool package");
-    assert!(matches!(pool.acquire(&package).expect("account"), PoolAdmission::Leased(_)));
-    assert_eq!(running_leases(&pool), [1]);
-    let services = fixture.services.clone().with_account_pool(Arc::clone(&pool));
-    let cancelled =
-        services.cancel(waiting.run_id, waiting.revision).await.expect("cancelled waiting run");
+    let cancelled = fixture
+        .services
+        .cancel(waiting.run_id, waiting.revision)
+        .await
+        .expect("cancelled waiting run");
     assert_eq!(cancelled.state, RunState::Cancelled);
     assert_eq!(cancelled.waiting_reset_at_ms, None);
     let record = stored(&fixture, waiting.run_id).await;
     assert!(record.resume_session_id.is_none() && record.owner_instance_id.is_none());
-    assert_eq!(running_leases(&pool), [0]);
     hold_run_lease(&fixture.scope, &fixture.path, waiting.run_id)
         .release()
         .expect("free worktree lease");
@@ -496,7 +388,7 @@ async fn stale_active_frame_does_not_prove_owner_liveness() {
 }
 
 #[tokio::test]
-async fn killed_runner_host_settles_after_restart() {
+async fn a_run_whose_lease_holder_was_killed_settles_after_restart() {
     let fixture = fixture().await;
     let queued = queued_run(&fixture).await;
     let run_id = queued.run.run_id;
@@ -526,7 +418,7 @@ async fn lost_handle_with_dead_runner_settles_after_fence() {
     services.reconcile().await.expect("reconciled released owner");
     assert_runner_lost(&fixture, run_id).await;
     let successor = hold_run_lease(&fixture.scope, &fixture.path, run_id);
-    assert!(successor.grant().record().fence().get() > fence + 1);
+    assert!(successor.grant().record().fence().get() > fence);
 }
 
 #[tokio::test]

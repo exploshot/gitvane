@@ -217,7 +217,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'c2368fe916b33f2cf0689a7c28913fc18e4883be3de664afc031452e6e20ce6e',
     'gitvane-cli': '6775af5ac042cf70e09263a8ea388fdcdc3b10e6b54549959abea96b142481da',
     'gitvane-gpui': '73f4db34988f0d6206ebcd8286c746613200e27dc6be014c9056cb29e1a4fdbb',
-    'workspace-runtime': 'ccb4a49f19094bf5c1abc650e98a78f6b323e0a20f59ae5fcad77cafea066efe',
+    'workspace-runtime': '0c69473f1adc89ca04441079a4c8561b8873a54b617beff66d503956a87216ad',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -232,7 +232,7 @@ MACOS_NAME_DIGESTS = {
     'agents': '9efbdb17857ef2f73423d2762e7f68af7ad44b7f1b96dc4b56749afcfdd2621f',
     'shared-types': '00e6e78471bdc5a3daa2f5ef03cc3d9452f2bc2a268cee73bc31f38f0afa3d40',
     'gitvane-cli': 'cfaaff4c093ae51a655d37b79a8c25bf040eefb03487b66dfa14e9ea117d3e33',
-    'workspace-runtime': 'dc78b6b58d55dad157aa8d195d8253491a2dea9eafba74b4733a46eaefb979c1',
+    'workspace-runtime': '8447fe9228c272eea669c4645c1ecec97ce763c9956a1538634ee4b9e66f7de6',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 414),

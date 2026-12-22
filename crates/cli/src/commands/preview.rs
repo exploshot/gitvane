@@ -1104,14 +1104,14 @@ async fn run_session_command(
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let directory = crate::data_dir::app_data_dir()?;
-    if !store::durable_engine_path(&directory).exists() {
-        if let Err(output) = location_or_unavailable(
+    if !store::durable_engine_path(&directory).exists()
+        && let Err(output) = location_or_unavailable(
             repository_location(global),
             name,
             PreviewUnavailable::Repository,
-        )? {
-            return Ok(output);
-        }
+        )?
+    {
+        return Ok(output);
     }
     let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let record = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
@@ -1916,6 +1916,7 @@ async fn run_stop_pair(
         let outcome = match run_session_command(STOP, id, global).await {
             Ok(output) => {
                 unavailable |= output.exit_code() != crate::reply::EXIT_SUCCESS;
+                causes.extend(output.warning().map(str::to_owned));
                 serde_json::from_value(output.result)
                     .map_err(|_| Error::Ipc { detail: SESSION_ID_MISSING.to_owned() })?
             }

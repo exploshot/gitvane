@@ -215,8 +215,13 @@ impl GitConfigCredentialSource {
 pub struct GitConfigCredentials;
 
 impl RepositoryCredentials for GitConfigCredentials {
-    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource> {
-        Arc::new(GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false))
+    fn for_repository(
+        &self,
+        repository: &Path,
+        cancelled: Arc<AtomicBool>,
+    ) -> Arc<dyn CredentialSource> {
+        let source = GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false);
+        Arc::new(GitConfigCredentialSource { cancelled, ..source })
     }
 }
 

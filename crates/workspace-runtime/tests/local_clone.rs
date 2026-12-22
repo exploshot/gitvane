@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ const WAIT_DEADLINE: Duration = Duration::from_secs(10);
 struct NoStoredCredentials;
 
 impl RepositoryCredentials for NoStoredCredentials {
-    fn for_repository(&self, _: &Path) -> Arc<dyn CredentialSource> {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
         Arc::new(MissingCredentialSource)
     }
 }

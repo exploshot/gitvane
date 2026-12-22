@@ -646,7 +646,7 @@ fn invalid_ca_locations_are_explicit_errors() {
 struct SharedCredentials(Arc<Credentials>);
 
 impl RepositoryCredentials for SharedCredentials {
-    fn for_repository(&self, _: &Path) -> Arc<dyn CredentialSource> {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
         self.0.clone()
     }
 }

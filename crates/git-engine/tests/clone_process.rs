@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use git_engine::{CloneProcess, CredentialSource, MissingCredentialSource, RepositoryCredentials};
@@ -44,7 +45,7 @@ const EXPECTED_ENVIRONMENT_LINES: usize = 8;
 struct NoStoredCredentials;
 
 impl RepositoryCredentials for NoStoredCredentials {
-    fn for_repository(&self, _: &Path) -> Arc<dyn CredentialSource> {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
         Arc::new(MissingCredentialSource)
     }
 }

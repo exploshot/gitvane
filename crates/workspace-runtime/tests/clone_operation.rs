@@ -2,6 +2,7 @@
 
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -29,7 +30,7 @@ const DESTINATION_CONFLICT_REFUSAL: &str = "remote clone destination is already 
 struct NoStoredCredentials;
 
 impl RepositoryCredentials for NoStoredCredentials {
-    fn for_repository(&self, _: &Path) -> Arc<dyn CredentialSource> {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
         Arc::new(MissingCredentialSource)
     }
 }

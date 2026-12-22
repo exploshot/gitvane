@@ -290,7 +290,7 @@ impl CloneProcess {
         path: &Path,
         on_progress: &mut impl FnMut(CloneProgressUpdate),
     ) -> Result<Repository> {
-        let source = self.credentials.for_repository(path);
+        let source = self.credentials.for_repository(path, Arc::clone(&self.cancel.0));
         let cancelled = || self.cancel.is_cancelled();
         let context = SshContext {
             cancelled: Some(&cancelled),

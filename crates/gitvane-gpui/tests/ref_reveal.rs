@@ -388,31 +388,26 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
     let first_reveal_job = mounted.started_jobs();
-    let reference = support::bounds(mounted.cx, ref_row_selector(&id)).expect("ref row");
-    let row = support::bounds(mounted.cx, commit_row_selector(&local)).expect("local row");
-    mounted.cx.update(|window, cx| {
-        for position in [reference.center(), row.center()] {
-            window.dispatch_event(
-                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                    position,
-                    modifiers: gpui::Modifiers::none(),
-                    button: gpui::MouseButton::Left,
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                cx,
-            );
-            window.dispatch_event(
-                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                    position,
-                    modifiers: gpui::Modifiers::none(),
-                    button: gpui::MouseButton::Left,
-                    click_count: 1,
-                }),
-                cx,
-            );
+    for selector in [ref_row_selector(&id), commit_row_selector(&local)] {
+        let position = support::bounds(mounted.cx, selector).expect("clicked row").center();
+        let press = gpui::MouseDownEvent {
+            position,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        };
+        let release = gpui::MouseUpEvent {
+            position,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+        };
+        for event in [gpui::PlatformInput::MouseDown(press), gpui::PlatformInput::MouseUp(release)]
+        {
+            mounted.cx.update(|window, cx| window.dispatch_event(event, cx));
         }
-    });
+    }
     assert_eq!(mounted.selected(), Some(local.clone()));
     mounted.wait_until(
         |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),

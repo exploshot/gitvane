@@ -158,23 +158,27 @@ pub(crate) fn materialize(
         }
     }
     let result = (|| {
-        let mut command = command(repo, environment)?;
         let previous = match &previous {
             Some(tree) => tree.id(),
             None => Oid::hash_object_ext(ObjectType::Tree, &[], repo.object_format())
                 .map_err(|error| git_err(OPERATION, error))?,
         };
-        command.args(["read-tree", "-m", "-u"]).arg(previous.to_string());
-        let output = capture_capped_output(
-            command.arg(tree.id().to_string()),
-            OPERATION,
-            None,
-            DIAGNOSTIC_BYTES,
-        )?;
-        if !output.status.success() {
-            return Err(Error::CheckoutFilterFailed {
-                detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-            });
+        let (previous, target) = (previous.to_string(), tree.id().to_string());
+        for args in [
+            ["update-index", "-q", "--refresh"].as_slice(),
+            &["read-tree", "-m", "-u", &previous, &target],
+        ] {
+            let output = capture_capped_output(
+                command(repo, environment)?.args(args),
+                OPERATION,
+                None,
+                DIAGNOSTIC_BYTES,
+            )?;
+            if !output.status.success() {
+                return Err(Error::CheckoutFilterFailed {
+                    detail: String::from_utf8_lossy(&output.stderr).into_owned(),
+                });
+            }
         }
         Ok(())
     })();

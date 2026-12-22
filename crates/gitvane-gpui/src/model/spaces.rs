@@ -1,14 +1,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gitvane_core::space_service::RepositoryLink;
-use gpui::SharedString;
+use gitvane_core::space_service::{RepositoryLink, SpaceDeletion};
 use shared_errors::Error;
-use shared_types::SpaceRole;
 use shared_types::gitvane_account::GitVaneConnectionState;
+use shared_types::{SpaceDevice, SpaceRole};
 use team_docs::{DeviceId, RecordId, Seat, SpaceId, Zeroizing};
 use workspace_runtime::space_admin::{PastedDevice, Removal};
-use workspace_runtime::space_link::LinkOutcome;
 
 use crate::copy;
 use crate::model::ManagedPage;
@@ -23,51 +21,38 @@ pub enum SpaceState {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpaceMember {
-    pub device: DeviceId,
-    pub member: String,
-    pub role: SpaceRole,
-    pub label: SharedString,
-}
-
 #[derive(Debug)]
 pub struct SpaceRow {
     pub space: SpaceId,
     pub admin: bool,
-    pub owner: Option<bool>,
     pub linked_repositories: usize,
-    pub pending_change: bool,
-    pub devices: Vec<SpaceMember>,
+    pub devices: Vec<(DeviceId, SpaceDevice)>,
 }
 
 impl SpaceRow {
-    pub fn member_of(&self, device: Option<DeviceId>) -> Option<&str> {
-        self.devices
-            .iter()
-            .find(|entry| Some(entry.device) == device)
-            .map(|entry| entry.member.as_str())
+    pub fn member_of(&self, own: Option<DeviceId>) -> Option<&str> {
+        let entry = self.devices.iter().find(|(device, _)| Some(*device) == own);
+        entry.map(|(_, entry)| entry.member_id.as_str())
     }
 
-    pub fn has_recovery_code(&self) -> bool {
-        self.devices.iter().any(|entry| entry.role == SpaceRole::Recovery)
-    }
-
-    fn seats(&self, own: Option<DeviceId>) -> Vec<(Seat, SharedString)> {
+    pub fn seats(&self, own: Option<DeviceId>) -> Vec<(Seat, String)> {
         let own_member = self.member_of(own);
-        let mut named: Vec<&str> = own_member.into_iter().collect();
-        let mut seats = vec![
-            (Seat::NewMember, copy::SPACE_SEAT_NEW_MEMBER.into()),
-            (Seat::Owner, copy::SPACE_SEAT_OWN_DEVICE.into()),
-        ];
-        for entry in self.devices.iter().filter(|entry| entry.role != SpaceRole::Recovery) {
-            if !named.contains(&entry.member.as_str()) {
-                named.push(&entry.member);
-                let line = copy::space_seat_same_member(&entry.label, entry.device);
-                seats.push((Seat::SameMemberAs(entry.device), line.into()));
-            }
-        }
-        seats
+        let others = self
+            .devices
+            .iter()
+            .filter(|(_, entry)| {
+                entry.role != SpaceRole::Recovery && Some(entry.member_id.as_str()) != own_member
+            })
+            .map(|(device, entry)| {
+                (Seat::SameMemberAs(*device), copy::space_seat_same_member(&entry.label, *device))
+            });
+        [
+            (Seat::NewMember, copy::SPACE_SEAT_NEW_MEMBER.to_owned()),
+            (Seat::Owner, copy::SPACE_SEAT_OWN_DEVICE.to_owned()),
+        ]
+        .into_iter()
+        .chain(others)
+        .collect()
     }
 }
 
@@ -86,24 +71,24 @@ pub enum SpaceStep {
     JoinName,
     JoinCode { own_code: SpaceSecret },
     JoinConfirm { inviter: DeviceId, replaces_stored: bool },
-    AddDevice { space: SpaceId },
-    Admit { space: SpaceId, device: Arc<PastedDevice>, seats: Vec<(Seat, SharedString)> },
+    AddDevice { space: SpaceId, seats: Vec<(Seat, String)> },
+    Admit { space: SpaceId, device: Arc<PastedDevice>, seats: Vec<(Seat, String)> },
     Admitted { code: SpaceSecret },
-    RecoveryCode { space: SpaceId, code: Option<SpaceSecret>, forced: bool },
+    RecoveryCode { space: SpaceId, code: SpaceSecret, forced: bool },
     RecoverCode { space: SpaceId },
-    RecoverName { space: SpaceId },
-    Remove { space: SpaceId, removal: Removal, label: SharedString, own: bool },
-    Delete { space: SpaceId, owner: Option<bool> },
+    RecoverName,
+    Remove { space: SpaceId, removal: Removal, label: String, own: bool },
+    Delete { space: SpaceId, deletion: SpaceDeletion },
     Link { path: String, spaces: Vec<SpaceId>, moves_from: Option<SpaceId>, clones: Vec<String> },
-    Unlink { path: String },
-    AllowGit { path: String },
+    Unlink { path: String, allow_git: bool },
 }
 
 #[derive(Clone)]
 pub enum SpaceAction {
     Open(SpaceStep),
-    OpenSettings(ManagedPage),
     NewRecoveryCode(SpaceId),
+    Delete(SpaceId),
+    OpenSettings(ManagedPage),
     Reload,
     Sync(SpaceId),
     MarkSeen(SpaceId, RecordId),
@@ -116,40 +101,16 @@ pub enum SpaceAction {
 }
 
 pub struct SpaceDialog {
-    step: SpaceStep,
-    text: SpaceSecret,
-    choice: Option<usize>,
-    confirmed: bool,
-    busy: bool,
+    pub step: SpaceStep,
+    pub text: SpaceSecret,
+    pub choice: Option<usize>,
+    pub confirmed: bool,
+    pub busy: bool,
 }
 
 impl SpaceDialog {
     pub fn new(step: SpaceStep) -> Self {
         Self { step, text: SpaceSecret::default(), choice: None, confirmed: false, busy: false }
-    }
-
-    pub fn step(&self) -> &SpaceStep {
-        &self.step
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub fn choice(&self) -> Option<usize> {
-        self.choice
-    }
-
-    pub fn confirmed(&self) -> bool {
-        self.confirmed
-    }
-
-    pub fn busy(&self) -> bool {
-        self.busy
-    }
-
-    pub fn set_busy(&mut self, busy: bool) {
-        self.busy = busy;
     }
 
     pub fn locked(&self) -> bool {
@@ -158,82 +119,28 @@ impl SpaceDialog {
 
     pub fn shown_code(&self) -> Option<&SpaceSecret> {
         match &self.step {
-            SpaceStep::JoinCode { own_code } => Some(own_code),
-            SpaceStep::Admitted { code } => Some(code),
-            SpaceStep::RecoveryCode { code, .. } => code.as_ref(),
+            SpaceStep::JoinCode { own_code: code }
+            | SpaceStep::Admitted { code }
+            | SpaceStep::RecoveryCode { code, .. } => Some(code),
             _ => None,
         }
     }
 
-    pub fn ends_on_failure(&self) -> bool {
-        matches!(
-            self.step,
-            SpaceStep::JoinConfirm { .. }
-                | SpaceStep::RecoverName { .. }
-                | SpaceStep::RecoveryCode { code: None, .. }
-                | SpaceStep::RecoveryCode { forced: true, .. }
-        )
-    }
-
     pub fn can_submit(&self) -> bool {
-        let answered = match &self.step {
-            SpaceStep::Create
-            | SpaceStep::JoinName
-            | SpaceStep::JoinCode { .. }
-            | SpaceStep::AddDevice { .. }
-            | SpaceStep::RecoverCode { .. }
-            | SpaceStep::RecoverName { .. } => !self.text.trim().is_empty(),
-            SpaceStep::JoinConfirm { .. } => self.confirmed,
-            SpaceStep::Admit { .. } => self.confirmed && self.choice.is_some(),
-            SpaceStep::RecoveryCode { code, .. } => self.confirmed && code.is_some(),
+        let lines = copy::space_step(&self.step);
+        let typed = match &self.step {
             SpaceStep::Delete { space, .. } => self.text.trim() == copy::space_short_id(*space),
-            SpaceStep::Link { moves_from, clones, .. } => {
-                let asked = moves_from.is_some() || !clones.is_empty();
-                self.choice.is_some() && (self.confirmed || !asked)
-            }
-            SpaceStep::Admitted { .. }
-            | SpaceStep::Remove { .. }
-            | SpaceStep::Unlink { .. }
-            | SpaceStep::AllowGit { .. } => true,
+            _ => lines.field.is_none() || !self.text.trim().is_empty(),
         };
-        answered && !self.busy
-    }
-
-    pub fn edit(&mut self, text: SpaceSecret) {
-        if !self.busy {
-            self.text = text;
-        }
-    }
-
-    pub fn toggle_confirmed(&mut self) {
-        if !self.busy {
-            self.confirmed = !self.confirmed;
-        }
+        let chosen = self.choice.is_some()
+            || !matches!(self.step, SpaceStep::Admit { .. } | SpaceStep::Link { .. });
+        typed && chosen && (self.confirmed || lines.confirm.is_none()) && !self.busy
     }
 
     pub fn choose(&mut self, index: usize) {
-        if self.busy {
-            return;
-        }
         self.choice = Some(index);
         if let SpaceStep::Link { moves_from, clones, .. } = &mut self.step {
-            *moves_from = None;
-            clones.clear();
-            self.confirmed = false;
-        }
-    }
-
-    pub fn ask_about_move(&mut self, from: SpaceId) {
-        if let SpaceStep::Link { moves_from, .. } = &mut self.step {
-            *moves_from = Some(from);
-            self.confirmed = false;
-        }
-    }
-
-    pub fn ask_about_clones(&mut self, outcome: LinkOutcome) {
-        if let SpaceStep::Link { clones, .. } = &mut self.step {
-            let unknown = outcome.unknown_root.iter().map(|path| copy::space_unknown_clone(path));
-            *clones = outcome.same_root.into_iter().chain(unknown).collect();
+            (*moves_from, *clones) = (None, Vec::new());
             self.confirmed = false;
         }
     }
@@ -244,8 +151,8 @@ pub struct SpacesModel {
     pub overview: Option<SpaceOverview>,
     pub dialog: Option<SpaceDialog>,
     pub loading: bool,
-    states: HashMap<SpaceId, SpaceState>,
-    links: HashMap<String, RepositoryLink>,
+    pub states: HashMap<SpaceId, SpaceState>,
+    pub links: HashMap<String, RepositoryLink>,
 }
 
 impl SpacesModel {
@@ -257,29 +164,11 @@ impl SpacesModel {
         self.overview.as_ref().map_or(&[], |overview| overview.spaces.as_slice())
     }
 
-    pub fn seats(&self, space: SpaceId) -> Vec<(Seat, SharedString)> {
-        let own = self.device();
-        let row = self.spaces().iter().find(|row| row.space == space);
-        row.map_or_else(Vec::new, |row| row.seats(own))
-    }
-
-    pub fn state(&self, row: &SpaceRow) -> SpaceState {
-        match self.states.get(&row.space) {
-            Some(SpaceState::Synced) if row.pending_change => SpaceState::Waiting,
-            Some(state) => *state,
-            None => SpaceState::Waiting,
+    pub fn device_name(&self, device: DeviceId) -> String {
+        let mut known = self.spaces().iter().flat_map(|row| &row.devices);
+        match known.find(|(id, _)| *id == device) {
+            Some((_, entry)) => copy::space_device(&entry.label, device),
+            None => device.fingerprint(),
         }
-    }
-
-    pub fn set_state(&mut self, space: SpaceId, state: SpaceState) {
-        self.states.insert(space, state);
-    }
-
-    pub fn link(&self, path: &str) -> Option<RepositoryLink> {
-        self.links.get(path).copied()
-    }
-
-    pub fn set_link(&mut self, path: String, link: RepositoryLink) {
-        self.links.insert(path, link);
     }
 }

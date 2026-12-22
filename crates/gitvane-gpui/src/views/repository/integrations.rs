@@ -191,7 +191,8 @@ impl RepositoryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let open = self.integrations.form.is_open();
+        let open = self.integrations.form.is_open()
+            && !SpacesView::is_open(self.integrations.spaces.as_ref(), cx);
         self.integrations.focus.follow(open, window, cx);
         open.then(|| {
             let on_action = Self::integration_handler(cx);

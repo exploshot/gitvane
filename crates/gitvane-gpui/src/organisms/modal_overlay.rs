@@ -1,15 +1,20 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, IntoElement, KeyDownEvent, SharedString, Window, deferred,
-    div, px, rgb,
+    AnyElement, App, Div, FocusHandle, IntoElement, KeyDownEvent, SharedString, Stateful, Window,
+    deferred, div, px, rgb,
 };
 use gpui_base::v_flex;
+use std::rc::Rc;
 
 use super::confirmation_card;
-use crate::atoms::{ClickHandler, text_input};
+use crate::atoms::{
+    ActionHandler, ClickHandler, ScrollRegion, dialog_actions, dialog_panel, section_title,
+    text_input,
+};
+use crate::element_ids::FORM_DIALOG_BODY_ID;
 use crate::model::{ConsequenceView, ManagementConfirmation};
-use crate::molecules::{FocusTrap, backdrop, empty_state};
+use crate::molecules::{FocusTrap, backdrop, dismissable_overlay, empty_state};
 use crate::theme;
 
 pub fn modal_frame(content: Div) -> Div {
@@ -65,6 +70,48 @@ pub fn modal_shell(
             .bg(theme::MODAL_SCRIM.rgba())
             .trap_focus(shell.focus)
             .on_escape(on_escape),
+    )
+    .with_priority(theme::MODAL_SHELL_PRIORITY)
+    .into_any_element()
+}
+
+pub struct FormDialog {
+    pub selector: &'static str,
+    pub title: &'static str,
+    pub body: Div,
+    pub cancel: Stateful<Div>,
+    pub submit: Stateful<Div>,
+}
+
+pub fn form_dialog<A: Clone + 'static>(
+    dialog: FormDialog,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<A>,
+    close: A,
+) -> AnyElement {
+    let selector = dialog.selector;
+    let panel = dialog_panel(theme::palette().border)
+        .debug_selector(move || selector.to_owned())
+        .w(px(theme::FORM_DIALOG_WIDTH_PX))
+        .max_h_full()
+        .overflow_hidden()
+        .child(section_title(dialog.title))
+        .child(
+            dialog
+                .body
+                .gap_3()
+                .min_h_0()
+                .max_h(px(theme::FORM_DIALOG_BODY_MAX_HEIGHT_PX))
+                .scroll_y_fit(FORM_DIALOG_BODY_ID),
+        )
+        .child(dialog_actions(dialog.cancel, dialog.submit));
+    let (dismiss, dismissed) = (Rc::clone(on_action), close.clone());
+    let escape = Rc::clone(on_action);
+    deferred(
+        dismissable_overlay(panel, move |_, _, cx| dismiss(dismissed.clone(), cx))
+            .bg(theme::MODAL_SCRIM.rgba())
+            .trap_focus(focus)
+            .on_escape(move |_, _, cx| escape(close.clone(), cx)),
     )
     .with_priority(theme::MODAL_SHELL_PRIORITY)
     .into_any_element()

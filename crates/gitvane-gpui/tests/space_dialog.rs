@@ -15,7 +15,6 @@ use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin
 use providers::transport::ReqwestTransport;
 use team_docs::Zeroizing;
 use tokio::runtime::Runtime;
-use workspace_runtime::live_spaces::LiveSpaces;
 use workspace_runtime::team_identity::local_device;
 
 use crate::click_support::click;
@@ -43,8 +42,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
     let vault = memory_vault();
     let client = RelayClient::new(transport, origin);
     let relay = Arc::new(GitVaneAccountRelay::with_key_vault(client, accounts, Arc::clone(&vault)));
-    let live = LiveSpaces::new(Arc::clone(&store), vault);
-    let backend = SpaceBackend::new(tokio.handle().clone(), relay, store, live);
+    let backend = SpaceBackend::new(tokio.handle().clone(), relay, store, vault);
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     cx.update(gpui_component::init);
@@ -100,12 +98,12 @@ fn closing_the_dialog_drops_the_shown_and_the_typed_code() {
         mounted.dialog(|dialog| dialog.shown_code().is_some()) == Some(true)
     });
     mounted.act(SpaceAction::Edit(Zeroizing::new(TYPED_CODE.to_owned())));
-    assert_eq!(mounted.dialog(|dialog| dialog.text() == TYPED_CODE), Some(true));
+    assert_eq!(mounted.dialog(|dialog| dialog.text.as_str() == TYPED_CODE), Some(true));
     mounted.click(SPACE_DIALOG_CANCEL_ID);
     assert!(!mounted.present(SPACE_DIALOG_SELECTOR));
     assert!(mounted.dialog(|_| ()).is_none());
     mounted.act(SpaceAction::Open(SpaceStep::JoinName));
-    let empty = |dialog: &SpaceDialog| dialog.text().is_empty() && dialog.shown_code().is_none();
+    let empty = |dialog: &SpaceDialog| dialog.text.is_empty() && dialog.shown_code().is_none();
     assert_eq!(mounted.dialog(empty), Some(true));
     assert!(mounted.messages.read_with(mounted.cx, |messages, _| messages.entries().is_empty()));
 }

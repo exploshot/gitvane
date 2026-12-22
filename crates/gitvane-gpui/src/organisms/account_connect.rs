@@ -1,17 +1,17 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, deferred, div, px};
+use gpui::{AnyElement, Div, FocusHandle, div};
 use gpui_base::v_flex;
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
-use std::rc::Rc;
 
+use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, ScrollRegion, action_click, button, dialog_actions,
-    dialog_panel, edit_action, muted_text, press, press_if, section_title, text_action, text_input,
+    ActionHandler, ButtonKind, FocusWire, action_click, button, edit_action, muted_text, press,
+    press_if, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_BODY_ID, ACCOUNT_CANCEL_ID, ACCOUNT_CLEAR_PREFIXES_ID,
+    ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_ID, ACCOUNT_CLEAR_PREFIXES_ID,
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
     ACCOUNT_OPEN_ID, ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
     ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
@@ -24,8 +24,8 @@ use crate::model::{
     sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    DeviceCodeActions, DeviceCodeIds, FocusTrap, SelectState, cycle_row, device_code_panel,
-    dismissable_overlay, empty_state, labeled_input, select_row, settings_group,
+    DeviceCodeActions, DeviceCodeIds, SelectState, cycle_row, device_code_panel, empty_state,
+    labeled_input, select_row, settings_group,
 };
 use crate::theme;
 
@@ -255,44 +255,32 @@ pub fn account_dialog(
     let sign_in = sign_in
         .filter(|_| !tracker)
         .map(|(status, choices)| sign_in_panel(form, status, choices, on_action));
-    let panel = dialog_panel(theme::palette().border)
-        .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
-        .w(px(theme::ACCOUNT_DIALOG_WIDTH_PX))
-        .max_h_full()
-        .overflow_hidden()
-        .child(section_title(title))
-        .child(
-            v_flex()
-                .gap_3()
-                .min_h_0()
-                .max_h(px(theme::ACCOUNT_DIALOG_BODY_MAX_HEIGHT_PX))
-                .scroll_y_fit(ACCOUNT_BODY_ID)
-                .children(sign_in)
-                .child(connection_form(form, prefix_actions, on_action)),
-        )
-        .child(dialog_actions(
-            button(
+    form_dialog(
+        FormDialog {
+            selector: ACCOUNT_CONNECT_SELECTOR,
+            title,
+            body: v_flex().children(sign_in).child(connection_form(
+                form,
+                prefix_actions,
+                on_action,
+            )),
+            cancel: button(
                 ButtonKind::Secondary,
                 ACCOUNT_CANCEL_ID,
                 copy::CANCEL,
                 press(action_click(on_action, AccountAction::Close)),
             ),
-            button(
+            submit: button(
                 ButtonKind::Primary,
                 ACCOUNT_SUBMIT_ID,
                 submit_label,
                 press(action_click(on_action, AccountAction::Submit)),
             ),
-        ));
-    let (dismiss, escape) = (Rc::clone(on_action), Rc::clone(on_action));
-    deferred(
-        dismissable_overlay(panel, move |_, _, cx| dismiss(AccountAction::Close, cx))
-            .bg(theme::MODAL_SCRIM.rgba())
-            .trap_focus(focus)
-            .on_escape(move |_, _, cx| escape(AccountAction::Close, cx)),
+        },
+        focus,
+        on_action,
+        AccountAction::Close,
     )
-    .with_priority(theme::MODAL_SHELL_PRIORITY)
-    .into_any_element()
 }
 
 fn open_button(

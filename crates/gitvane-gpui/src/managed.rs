@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
     disconnect_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
@@ -28,8 +29,7 @@ use shared_types::{
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
-use workspace_runtime::gitvane_account::GitVaneAccountService;
-use workspace_runtime::live_spaces::LiveSpaces;
+use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportResult;
@@ -237,7 +237,6 @@ impl ManagedBackend {
         Self {
             handle,
             trackers: Arc::new(TrackerService::new(Arc::clone(&store))),
-            live_spaces: Arc::new(LiveSpaces::new(Arc::clone(&store), Arc::new(local_key_vault()))),
             store,
             provider,
             data_dir,
@@ -300,32 +299,34 @@ impl ManagedBackend {
     }
 
     pub fn with_gitvane_account(mut self) -> Self {
-        self.gitvane_account = SpaceBackend::from_environment(
-            self.handle.clone(),
-            Arc::clone(&self.store),
-            BUILD_ACCOUNT_RELAY_URL,
-        )
-        .map_err(|error| error.to_string());
+        self.gitvane_account = GitVaneAccountRelay::from_environment(BUILD_ACCOUNT_RELAY_URL)
+            .map(|relay| {
+                SpaceBackend::new(
+                    self.handle.clone(),
+                    Arc::new(relay),
+                    Arc::clone(&self.store),
+                    Arc::new(local_key_vault()),
+                )
+            })
+            .map_err(|error| error.to_string());
         self
     }
 
     fn gitvane_service(&self) -> Result<Arc<GitVaneAccountService>> {
-        self.space_backend().map(|spaces| spaces.account())
+        self.space_backend().map(|spaces| spaces.account)
     }
 
     pub fn space_backend(&self) -> Result<SpaceBackend> {
         self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
     }
 
-    pub fn gitvane_watch(
-        &self,
-    ) -> RuntimeFuture<(RepositoryRuntime, workspace_runtime::gitvane_account::WatchHints)> {
+    pub fn gitvane_watch(&self) -> RuntimeFuture<(RepositoryRuntime, WatchHints)> {
         let spaces = self.space_backend();
         let engine = self.engine.clone();
         run_on(&self.handle, async move {
             let runtime = engine_runtime(engine)?;
             let spaces = spaces?;
-            let hints = runtime.start_watch(spaces.account(), spaces.live()).await?;
+            let hints = runtime.start_watch(spaces.account, spaces.live).await?;
             Ok((runtime, hints))
         })
     }

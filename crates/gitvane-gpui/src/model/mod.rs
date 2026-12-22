@@ -576,8 +576,8 @@ pub use source_dialog::{
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use spaces::{
-    SpaceAction, SpaceDialog, SpaceMember, SpaceOverview, SpaceRow, SpaceSecret, SpaceState,
-    SpaceStep, SpacesModel,
+    SpaceAction, SpaceDialog, SpaceOverview, SpaceRow, SpaceSecret, SpaceState, SpaceStep,
+    SpacesModel,
 };
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,

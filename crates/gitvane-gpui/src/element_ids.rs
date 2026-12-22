@@ -1228,7 +1228,7 @@ pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
 pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
 pub const ACCOUNT_CANCEL_ID: &str = "account-cancel";
-pub const ACCOUNT_BODY_ID: &str = "account-body";
+pub const FORM_DIALOG_BODY_ID: &str = "form-dialog-body";
 pub const ACCOUNT_BIND_PREFIXES_ID: &str = "account-bind-prefixes";
 pub const ACCOUNT_CLEAR_PREFIXES_ID: &str = "account-clear-prefixes";
 pub const ACCOUNT_REMOVE_REMAINING_ID: &str = "account-remove-remaining";
@@ -2898,38 +2898,12 @@ pub const ISSUE_RICH_CONTENT_SELECTOR: &str = "issue-rich-content";
 pub const ISSUE_CARD_SECTIONS_SELECTOR: &str = "issue-card-sections";
 
 pub const SPACE_DIALOG_SELECTOR: &str = "space-dialog";
-pub const SPACE_DIALOG_BODY_ID: &str = "space-dialog-body";
 pub const SPACE_DIALOG_CANCEL_ID: &str = "space-dialog-cancel";
 pub const SPACE_DIALOG_SUBMIT_ID: &str = "space-dialog-submit";
 pub const SPACE_DIALOG_CONFIRM_ID: &str = "space-dialog-confirm";
 pub const SPACE_DIALOG_COPY_ID: &str = "space-dialog-copy";
 pub const SPACE_FINGERPRINT_SELECTOR: &str = "space-fingerprint";
-pub const SPACE_LABEL_INPUT_ID: &str = "space-label-input";
-pub const SPACE_DEVICE_CODE_INPUT_ID: &str = "space-device-code-input";
-pub const SPACE_ADMISSION_INPUT_ID: &str = "space-admission-input";
-pub const SPACE_RECOVERY_INPUT_ID: &str = "space-recovery-input";
-pub const SPACE_RECOVER_LABEL_INPUT_ID: &str = "space-recover-label-input";
-pub const SPACE_DELETE_INPUT_ID: &str = "space-delete-input";
-pub const SPACE_ACCOUNTS_ID: &str = "space-accounts";
-pub const SPACE_CREATE_ID: &str = "space-create";
-pub const SPACE_JOIN_ID: &str = "space-join";
-pub const SPACE_RELOAD_ID: &str = "space-reload";
-pub const SPACE_LINK_ID: &str = "space-link";
-pub const SPACE_UNLINK_ID: &str = "space-unlink";
-pub const SPACE_ALLOW_GIT_ID: &str = "space-allow-git";
-const SPACE_CHOICE_PREFIX: &str = "space-choice-";
-const SPACE_ADD_DEVICE_PREFIX: &str = "space-add-device-";
-const SPACE_RECOVERY_PREFIX: &str = "space-recovery-";
-const SPACE_DELETE_PREFIX: &str = "space-delete-";
-const SPACE_OPEN_RECOVERY_PREFIX: &str = "space-open-recovery-";
-const SPACE_REMOVE_DEVICE_PREFIX: &str = "space-remove-device-";
-const SPACE_REMOVE_MEMBER_PREFIX: &str = "space-remove-member-";
-const SPACE_DEVICE_PREFIX: &str = "space-device-";
-prefixed_id!(space_choice_id, SPACE_CHOICE_PREFIX, usize);
-prefixed_id!(space_add_device_id, SPACE_ADD_DEVICE_PREFIX, &str);
-prefixed_id!(space_recovery_id, SPACE_RECOVERY_PREFIX, &str);
-prefixed_id!(space_delete_id, SPACE_DELETE_PREFIX, &str);
-prefixed_id!(space_open_recovery_id, SPACE_OPEN_RECOVERY_PREFIX, &str);
-prefixed_id!(space_remove_device_id, SPACE_REMOVE_DEVICE_PREFIX, &str);
-prefixed_id!(space_remove_member_id, SPACE_REMOVE_MEMBER_PREFIX, &str);
-prefixed_id!(space_device_id, SPACE_DEVICE_PREFIX, &str);
+
+pub fn space_control_id(control: &str, target: &str) -> SharedString {
+    SharedString::from(format!("space-{control}-{target}"))
+}

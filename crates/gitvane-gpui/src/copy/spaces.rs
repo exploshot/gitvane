@@ -1,11 +1,10 @@
-use gitvane_core::space_service::GIT_PUBLISHING_CONSEQUENCE;
-use shared_errors::Error;
+use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, SpaceDeletion};
 use shared_types::SpaceRole;
 use team_docs::{DeviceId, RecordChange, SpaceId};
-use workspace_runtime::live_spaces::SpaceReport;
-use workspace_runtime::space_admin::Removal;
+use workspace_runtime::space_admin::{AccessCut, AdminOutcome, Removal};
+use workspace_runtime::space_replica::PullOutcome;
 
-use super::DETAIL_SEPARATOR;
+use super::{CANCEL, DETAIL_SEPARATOR};
 use crate::model::{SpaceState, SpaceStep};
 
 pub const SPACE_PAGE_DESCRIPTION: &str = "Share reviews with your team, end-to-end encrypted. \
@@ -27,13 +26,10 @@ pub const SPACE_ADD_DEVICE: &str = "Add member or device";
 pub const SPACE_NEW_RECOVERY: &str = "New recovery code";
 pub const SPACE_REMOVE_DEVICE: &str = "Remove device";
 pub const SPACE_REMOVE_MEMBER: &str = "Remove member";
-pub const SPACE_DELETE: &str = "Delete space";
-pub const SPACE_LEAVE: &str = "Leave space";
 pub const SPACE_DELETE_OR_LEAVE: &str = "Delete or leave space";
 pub const SPACE_USE_RECOVERY: &str = "Use recovery code";
 pub const SPACE_RETRY: &str = "Try again";
 pub const SPACE_MARK_SEEN: &str = "Mark as seen";
-pub const SPACE_BADGE_THIS_DEVICE: &str = "This device";
 pub const SPACE_BADGE_YOURS: &str = "Yours";
 pub const SPACE_LINK_GROUP: &str = "Team space";
 pub const SPACE_LINK: &str = "Link to a space";
@@ -47,77 +43,13 @@ pub const SPACE_UNLINKED: &str =
 pub const SPACE_LINKED_LINE: &str =
     "All branch reviews and local pull request reviews are shared with every member.";
 
-pub const SPACE_LABEL_FIELD: &str = "Name of this device";
-pub const SPACE_LABEL_PLACEHOLDER: &str = "Work laptop";
-pub const SPACE_DEVICE_CODE_FIELD: &str = "Device code of the new device";
-pub const SPACE_ADMISSION_FIELD: &str = "Admission code from the inviting member";
-pub const SPACE_RECOVERY_FIELD: &str = "Recovery code";
-pub const SPACE_CODE_PLACEHOLDER: &str = "Paste the code";
-pub const SPACE_OWN_CODE: &str = "Device code of this device";
-pub const SPACE_ADMISSION_CODE: &str = "Admission code, shown only once";
-pub const SPACE_RECOVERY_CODE: &str = "Recovery code, shown only once";
 pub const SPACE_COPY_CODE: &str = "Copy code";
 pub const SPACE_YOUR_FINGERPRINT: &str = "Your fingerprint. The other side compares it.";
-pub const SPACE_INVITER_FINGERPRINT: &str = "Fingerprint of the inviting device";
-pub const SPACE_NEW_FINGERPRINT: &str = "Fingerprint of the new device";
 pub const SPACE_WORKING: &str = "Working";
-pub const SPACE_NEXT: &str = "Continue";
-pub const SPACE_DONE: &str = "Done";
-pub const SPACE_NO_RECOVERY: &str = "Continue without a code";
-pub const SPACE_ADMIT: &str = "Create admission code";
-
-pub const SPACE_CONFIRM_COMPARED: &str =
-    "I compared the fingerprint over another channel and it is the same";
-pub const SPACE_CONFIRM_SAVED: &str = "I saved the recovery code in a safe place";
-pub const SPACE_CONFIRM_LINK: &str = "I read this and want to share the reviews";
-
-const SPACE_CREATE_TEXT: &str =
-    "The members of the space see this name. You get a recovery code in the next step.";
-const SPACE_JOIN_NAME_TEXT: &str = "The members of the space see this name.";
-const SPACE_JOIN_CODE_TEXT: &str = "Send the device code to a member who is an admin. The member \
-    compares your fingerprint and sends you an admission code.";
-const SPACE_JOIN_CONFIRM_TEXT: &str = "Compare the fingerprint with the inviting member over \
-    another channel, for example a call. Nothing is stored until you confirm.";
-const SPACE_JOIN_REPLACE_TEXT: &str = "This device already has this space. Joining again replaces \
-    the device list it trusts now. Continue only if a member told you over another channel that \
-    the space needs it.";
-const SPACE_ADD_DEVICE_TEXT: &str = "The new device shows its device code under Settings, Team \
-    space, Join space.";
-const SPACE_ADMIT_TEXT: &str = "Compare the fingerprint with the new device over another channel. \
-    Every new device can read the whole history of the space, also deleted comments.";
-const SPACE_ADMITTED_TEXT: &str = "Send this code to the new device. It works once. The new device \
-    shows a fingerprint before it joins: tell its owner to compare it with yours.";
-const SPACE_RECOVERY_TEXT: &str = "Without this code the space is lost when all your devices are \
-    lost. The code does not replace your GitVane account: without the account the relay refuses \
-    the space. The new code replaces any earlier code, and your admin devices report each use.";
-const SPACE_RECOVERY_FORCED_TEXT: &str = "This device joined the space. The code you used must be \
-    replaced now. ";
-const SPACE_RECOVER_TEXT: &str =
-    "The code opens the space on this device. You get a new recovery code afterwards.";
-const SPACE_RECOVER_NAME_TEXT: &str = "The recovery code opens this space. This device joins as \
-    an admin and the members see that the code was used.";
-const SPACE_REMOVE_MEMBER_TEXT: &str = "Every device of this member is removed and their account \
-    loses access at the relay. What was already shared stays readable for them.";
-const SPACE_REMOVE_OWN_TEXT: &str = "This device of yours is removed and cannot read anything new. \
-    If it is still signed in, disconnect it from your GitVane account too. What was already \
-    shared stays readable for it.";
-const SPACE_REMOVE_FOREIGN_TEXT: &str = "Only this device is removed. While its owner stays a \
-    member, it keeps its relay access and can still fetch encrypted data, but not read anything \
-    new. What was already shared stays readable for it.";
-const SPACE_DELETE_TEXT: &str = "The space is deleted at the relay for every member. This device \
-    forgets its copy and its repository links. Reviews stay on this device.";
-const SPACE_LEAVE_TEXT: &str = "This device forgets its copy of the space and its repository \
-    links. Reviews stay on this device. If your account is still a member, an admin has to remove \
-    it first.";
-const SPACE_DELETE_UNKNOWN_TEXT: &str = "If your account owns the space, it is deleted at the \
-    relay for every member. This device forgets its copy and its repository links. Reviews stay \
-    on this device.";
-const SPACE_LINK_TEXT: &str = "All branch reviews and local pull request reviews of this \
-    repository, also the existing ones, will be shared with every member of the space.";
-const SPACE_UNLINK_TEXT: &str = "New reviews are no longer shared. Members keep what they already \
-    have. Reviews that were shared stay out of Git until you allow it.";
 pub const SPACE_CLONES_TEXT: &str = "Reviews of clones with the same history have the same names. \
     Continue only if none of these must stay out of the space:";
+pub const SPACE_SEAT_NEW_MEMBER: &str = "New member";
+pub const SPACE_SEAT_OWN_DEVICE: &str = "My own device. It may admit and remove devices.";
 
 pub const JOB_SPACE_LOADING: &str = "Loading team spaces";
 pub const JOB_SPACE_LINK_LOADING: &str = "Reading the space link";
@@ -126,20 +58,189 @@ pub const JOB_SPACE_SYNC: &str = "Syncing the team space";
 pub const JOB_SPACE_SYNCED: &str = "Synced reviews with the team space";
 pub const SPACE_LOAD_FAILED: &str = "A team space could not be read";
 pub const SPACE_WORK_FAILED: &str = "The team space could not be updated";
-pub const SPACE_RECOVERY_PENDING: &str = "The recovery code must be replaced";
-pub const SPACE_RECOVERY_PENDING_DETAIL: &str =
+pub const SPACE_NOTHING_CHOSEN: &str = "Choose one of the options first";
+pub const SPACE_SYNC_FAILED: &str = "the sync failed";
+pub const SPACE_ATTENTION: &str = "not everything is finished";
+pub const SPACE_LIST_CHANGED: &str = "the device list changed";
+pub const SPACE_DEVICE_REMOVED: &str = "this device was removed";
+pub const SPACE_ACCOUNT_REFUSED: &str = "your GitVane account has no access";
+pub const SPACE_RECOVERY_PENDING: &str = "the recovery code must be replaced";
+pub const SPACE_RECOVERY_USED: &str =
     "It was used to open the space. Create a new code now; the used one may still work.";
-const SPACE_CUT_NOT_CONFIRMED: &str = "The relay has not confirmed yet that the access is cut";
-const SPACE_CUT_REFUSED: &str = "The relay did not cut the access. A device that is signed in can only be disconnected by its owner";
-const SPACE_REWOUND: &str = "The relay lost entries; they were sent again";
-const SPACE_CHANGED_BY_RECOVERY: &str = "the recovery code";
-const SPACE_RECOVERY_CHANGED: &str = "the recovery code was changed";
+pub const SPACE_DEVICE_REMOVED_STEP: &str = "It gets nothing new. Ask an admin to add it again \
+    with a new device code, or leave the space in Settings. Your reviews stay on this device.";
+pub const SPACE_ACCOUNT_REFUSED_STEP: &str =
+    "Ask an admin to add you again, or sign in with the account that is a member.";
 
-const SPACE_SHORT_ID_CHARS: usize = 8;
-const SPACE_FINGERPRINT_GROUP: usize = 4;
+const NEXT: &str = "Continue";
+const DONE: &str = "Done";
+const LABEL_FIELD: (&str, &str) = ("Name of this device", "Work laptop");
+const CODE_PLACEHOLDER: &str = "Paste the code";
+const COMPARED: &str = "I compared the fingerprint over another channel and it is the same";
+const REPLACES_STORED: &str = "This device already has this space. Joining again replaces the \
+    device list it trusts now. Continue only if a member told you over another channel that the \
+    space needs it. ";
+const CODE_WAS_USED: &str =
+    "This device joined the space. The code you used must be replaced now. ";
+const DEVICE_FORGETS: &str = "This device forgets its copy and its repository links. Reviews stay \
+    on this device.";
+const NO_NEW_CODE: &str = "Continue without a new code";
+const REMOVES_MEMBER: &str = "Every device of this member is removed and their account loses \
+    access at the relay.";
+const REMOVES_OWN_DEVICE: &str = "This device of yours is removed and cannot read anything new. \
+    If it is still signed in, disconnect it from your GitVane account too.";
+const REMOVES_FOREIGN_DEVICE: &str = "Only this device is removed. While its owner stays a \
+    member, it keeps its relay access and can still fetch encrypted data, but not read anything \
+    new.";
+const DELETES_EVERYWHERE: &str =
+    "Your account owns the space: it is deleted at the relay for every member.";
+const LEAVES: &str = "Your account does not own the space: it leaves, and none of your devices \
+    can sync the space any more. The other members keep it.";
+const DELETES_COPY: &str = "Your account has no such space at the relay: only the copy on this \
+    device is deleted.";
+const SHORT_ID_CHARS: usize = 8;
+const FINGERPRINT_GROUP: usize = 4;
+
+pub struct SpaceStepText {
+    pub title: &'static str,
+    pub text: String,
+    pub cancel: &'static str,
+    pub submit: &'static str,
+    pub shown: &'static str,
+    pub field: Option<(String, &'static str)>,
+    pub confirm: Option<&'static str>,
+}
+
+fn step(title: &'static str, submit: &'static str) -> SpaceStepText {
+    SpaceStepText {
+        title,
+        text: String::new(),
+        cancel: CANCEL,
+        submit,
+        shown: "",
+        field: None,
+        confirm: None,
+    }
+}
+
+impl SpaceStepText {
+    fn text(self, text: impl Into<String>) -> Self {
+        Self { text: text.into(), ..self }
+    }
+
+    fn field(self, (label, placeholder): (&str, &'static str)) -> Self {
+        Self { field: Some((label.to_owned(), placeholder)), ..self }
+    }
+
+    fn shown(self, shown: &'static str) -> Self {
+        Self { shown, ..self }
+    }
+
+    fn confirm(self, line: &'static str) -> Self {
+        Self { confirm: Some(line), ..self }
+    }
+}
+
+pub fn space_step(of: &SpaceStep) -> SpaceStepText {
+    match of {
+        SpaceStep::Create => step(SPACE_CREATE, SPACE_CREATE)
+            .text("The members see this name. You get a recovery code in the next step.")
+            .field(LABEL_FIELD),
+        SpaceStep::JoinName => step(SPACE_JOIN, NEXT)
+            .text("The members of the space see this name.")
+            .field(LABEL_FIELD),
+        SpaceStep::JoinCode { .. } => step(SPACE_JOIN, NEXT)
+            .text(
+                "Send the device code to a member who is an admin. The member compares your \
+                fingerprint and sends you an admission code.",
+            )
+            .shown("Device code of this device")
+            .field(("Admission code from the inviting member", CODE_PLACEHOLDER)),
+        SpaceStep::JoinConfirm { replaces_stored, .. } => step(SPACE_JOIN, SPACE_JOIN)
+            .text(format!(
+                "{}Compare the fingerprint with the inviting member over another channel, for \
+                example a call. Nothing is stored until you confirm.",
+                if *replaces_stored { REPLACES_STORED } else { "" }
+            ))
+            .shown("Fingerprint of the inviting device")
+            .confirm(COMPARED),
+        SpaceStep::AddDevice { .. } => step(SPACE_ADD_DEVICE, NEXT)
+            .text("The new device shows its code under Settings, Team space, Join space.")
+            .field(("Device code of the new device", CODE_PLACEHOLDER)),
+        SpaceStep::Admit { .. } => step(SPACE_ADD_DEVICE, "Create admission code")
+            .text(
+                "Compare the fingerprint with the new device over another channel. Every new \
+                device can read the whole history of the space, also deleted comments.",
+            )
+            .shown("Fingerprint of the new device")
+            .confirm(COMPARED),
+        SpaceStep::Admitted { .. } => step(SPACE_ADD_DEVICE, DONE)
+            .text(
+                "Send this code to the new device. It works once. The new device shows a \
+                fingerprint before it joins: tell its owner to compare it with yours.",
+            )
+            .shown("Admission code, shown only once"),
+        SpaceStep::RecoveryCode { forced, .. } => {
+            SpaceStepText { cancel: NO_NEW_CODE, ..step(SPACE_NEW_RECOVERY, DONE) }
+                .text(format!(
+                    "{}Without this code the space is lost when all your devices are lost. The \
+                    code does not replace your GitVane account: without the account the relay \
+                    refuses the space. The new code replaces any earlier code, and your admin \
+                    devices report each use.",
+                    if *forced { CODE_WAS_USED } else { "" }
+                ))
+                .shown("Recovery code, shown only once")
+                .confirm("I saved the recovery code in a safe place")
+        }
+        SpaceStep::RecoverCode { .. } => step(SPACE_USE_RECOVERY, NEXT)
+            .text("The code opens the space on this device. You get a new code afterwards.")
+            .field(("Recovery code", CODE_PLACEHOLDER)),
+        SpaceStep::RecoverName => step(SPACE_USE_RECOVERY, NEXT)
+            .text("This device joins as an admin and the members see that the code was used.")
+            .field(LABEL_FIELD),
+        SpaceStep::Remove { removal, label, own, .. } => {
+            let (title, consequence) = match (removal, own) {
+                (Removal::MemberOf(_), _) => (SPACE_REMOVE_MEMBER, REMOVES_MEMBER),
+                (Removal::Device(_), true) => (SPACE_REMOVE_DEVICE, REMOVES_OWN_DEVICE),
+                (Removal::Device(_), false) => (SPACE_REMOVE_DEVICE, REMOVES_FOREIGN_DEVICE),
+            };
+            step(title, title).text(format!(
+                "\"{label}\": {consequence} What was already shared stays readable there."
+            ))
+        }
+        SpaceStep::Delete { space, deletion } => {
+            let (title, consequence) = match deletion {
+                SpaceDeletion::Everywhere => ("Delete space", DELETES_EVERYWHERE),
+                SpaceDeletion::Membership => ("Leave space", LEAVES),
+                SpaceDeletion::LocalCopy => ("Delete the local copy", DELETES_COPY),
+            };
+            step(title, title)
+                .text(format!("{consequence} {DEVICE_FORGETS}"))
+                .field((format!("Type {} to confirm", space_short_id(*space)).as_str(), ""))
+        }
+        SpaceStep::Link { moves_from, clones, .. } => {
+            let link = step(SPACE_LINK, SPACE_LINK).text(
+                "All branch reviews and local pull request reviews of this repository, also the \
+                existing ones, will be shared with every member of the space.",
+            );
+            if moves_from.is_some() || !clones.is_empty() {
+                link.confirm("I read this and want to share the reviews")
+            } else {
+                link
+            }
+        }
+        SpaceStep::Unlink { allow_git: true, .. } => {
+            step(SPACE_ALLOW_GIT, SPACE_ALLOW_GIT).text(GIT_PUBLISHING_CONSEQUENCE)
+        }
+        SpaceStep::Unlink { .. } => step(SPACE_UNLINK, SPACE_UNLINK).text(
+            "New reviews are no longer shared. Members keep what they already have. Reviews that \
+            were shared stay out of Git until you allow it.",
+        ),
+    }
+}
 
 pub fn space_short_id(space: SpaceId) -> String {
-    space.to_hex().chars().take(SPACE_SHORT_ID_CHARS).collect()
+    space.to_hex().chars().take(SHORT_ID_CHARS).collect()
 }
 
 pub fn space_name(space: SpaceId) -> String {
@@ -149,8 +250,16 @@ pub fn space_name(space: SpaceId) -> String {
 pub fn space_fingerprint(device: DeviceId) -> String {
     let fingerprint: Vec<char> = device.fingerprint().chars().collect();
     let groups: Vec<String> =
-        fingerprint.chunks(SPACE_FINGERPRINT_GROUP).map(|group| group.iter().collect()).collect();
+        fingerprint.chunks(FINGERPRINT_GROUP).map(|group| group.iter().collect()).collect();
     groups.join(" ")
+}
+
+pub fn space_device(label: &str, device: DeviceId) -> String {
+    format!("\"{label}\" ({})", device.fingerprint())
+}
+
+pub fn space_seat_same_member(label: &str, device: DeviceId) -> String {
+    format!("Another device of the member with {}", space_device(label, device))
 }
 
 pub const fn space_state_label(state: SpaceState) -> &'static str {
@@ -170,37 +279,16 @@ pub const fn space_role_label(role: SpaceRole) -> &'static str {
     }
 }
 
-pub const fn space_delete_label(owner: Option<bool>) -> &'static str {
-    match owner {
-        Some(true) => SPACE_DELETE,
-        Some(false) => SPACE_LEAVE,
-        None => SPACE_DELETE_OR_LEAVE,
-    }
-}
-
 pub fn space_summary(devices: usize, repositories: usize, recovery_code: bool) -> String {
     let recovery = if recovery_code { "recovery code set" } else { "no recovery code" };
-    [
-        format!("Devices: {devices}"),
-        format!("linked repositories: {repositories}"),
-        recovery.to_owned(),
-    ]
-    .join(DETAIL_SEPARATOR)
-}
-
-pub const SPACE_SEAT_NEW_MEMBER: &str = "New member";
-pub const SPACE_SEAT_OWN_DEVICE: &str = "My own device. It may admit and remove devices.";
-
-pub fn space_seat_same_member(label: &str, device: DeviceId) -> String {
-    format!("Another device of the member with \"{label}\" ({})", device.fingerprint())
+    format!(
+        "Devices: {devices}{DETAIL_SEPARATOR}linked repositories: \
+        {repositories}{DETAIL_SEPARATOR}{recovery}"
+    )
 }
 
 pub fn space_unknown_clone(path: &str) -> String {
     format!("{path} (could not be checked)")
-}
-
-pub fn space_delete_field(space: SpaceId) -> String {
-    format!("Type {} to confirm", space_short_id(space))
 }
 
 pub fn space_moves_from(space: SpaceId) -> String {
@@ -211,114 +299,48 @@ pub fn space_moves_from(space: SpaceId) -> String {
     )
 }
 
-pub const fn space_step_title(step: &SpaceStep) -> &'static str {
-    match step {
-        SpaceStep::Create => SPACE_CREATE,
-        SpaceStep::JoinName | SpaceStep::JoinCode { .. } | SpaceStep::JoinConfirm { .. } => {
-            SPACE_JOIN
-        }
-        SpaceStep::AddDevice { .. } | SpaceStep::Admit { .. } | SpaceStep::Admitted { .. } => {
-            SPACE_ADD_DEVICE
-        }
-        SpaceStep::RecoveryCode { .. } => SPACE_NEW_RECOVERY,
-        SpaceStep::RecoverCode { .. } | SpaceStep::RecoverName { .. } => SPACE_USE_RECOVERY,
-        SpaceStep::Remove { removal, .. } => match removal {
-            Removal::Device(_) => SPACE_REMOVE_DEVICE,
-            Removal::MemberOf(_) => SPACE_REMOVE_MEMBER,
-        },
-        SpaceStep::Delete { owner, .. } => space_delete_label(*owner),
-        SpaceStep::Link { .. } => SPACE_LINK,
-        SpaceStep::Unlink { .. } => SPACE_UNLINK,
-        SpaceStep::AllowGit { .. } => SPACE_ALLOW_GIT,
-    }
-}
-
-pub fn space_step_text(step: &SpaceStep) -> String {
-    let text = match step {
-        SpaceStep::Create => SPACE_CREATE_TEXT,
-        SpaceStep::JoinName => SPACE_JOIN_NAME_TEXT,
-        SpaceStep::JoinCode { .. } => SPACE_JOIN_CODE_TEXT,
-        SpaceStep::JoinConfirm { replaces_stored: true, .. } => {
-            return format!("{SPACE_JOIN_REPLACE_TEXT} {SPACE_JOIN_CONFIRM_TEXT}");
-        }
-        SpaceStep::JoinConfirm { .. } => SPACE_JOIN_CONFIRM_TEXT,
-        SpaceStep::AddDevice { .. } => SPACE_ADD_DEVICE_TEXT,
-        SpaceStep::Admit { .. } => SPACE_ADMIT_TEXT,
-        SpaceStep::Admitted { .. } => SPACE_ADMITTED_TEXT,
-        SpaceStep::RecoveryCode { forced: true, .. } => {
-            return format!("{SPACE_RECOVERY_FORCED_TEXT}{SPACE_RECOVERY_TEXT}");
-        }
-        SpaceStep::RecoveryCode { .. } => SPACE_RECOVERY_TEXT,
-        SpaceStep::RecoverCode { .. } => SPACE_RECOVER_TEXT,
-        SpaceStep::RecoverName { .. } => SPACE_RECOVER_NAME_TEXT,
-        SpaceStep::Remove { removal, label, own, .. } => {
-            let text = match (removal, own) {
-                (Removal::MemberOf(_), _) => SPACE_REMOVE_MEMBER_TEXT,
-                (_, true) => SPACE_REMOVE_OWN_TEXT,
-                (_, false) => SPACE_REMOVE_FOREIGN_TEXT,
-            };
-            return format!("\"{label}\": {text}");
-        }
-        SpaceStep::Delete { owner: Some(true), .. } => SPACE_DELETE_TEXT,
-        SpaceStep::Delete { owner: Some(false), .. } => SPACE_LEAVE_TEXT,
-        SpaceStep::Delete { owner: None, .. } => SPACE_DELETE_UNKNOWN_TEXT,
-        SpaceStep::Link { .. } => SPACE_LINK_TEXT,
-        SpaceStep::Unlink { .. } => SPACE_UNLINK_TEXT,
-        SpaceStep::AllowGit { .. } => GIT_PUBLISHING_CONSEQUENCE,
-    };
-    text.to_owned()
-}
-
-pub fn space_sync_failed(space: SpaceId) -> String {
-    format!("{} could not be synced", space_name(space))
-}
-
-pub fn space_device_removed(space: SpaceId) -> String {
-    format!("This device was removed from {}", space_name(space))
-}
-
-pub const SPACE_DEVICE_REMOVED_STEP: &str = "It gets nothing new. Ask an admin to add it again \
-    with a new device code, or leave the space in Settings. Your reviews stay on this device.";
-
-pub fn space_account_refused(space: SpaceId) -> String {
-    format!("Your GitVane account has no access to {}", space_name(space))
-}
-
-pub const SPACE_ACCOUNT_REFUSED_STEP: &str =
-    "Ask an admin to add you again, or sign in with the account that is a member.";
-
-pub fn space_stopped(space: SpaceId) -> String {
-    format!("{} is no longer synced on this device", space_name(space))
-}
-
-pub fn space_attention(space: SpaceId) -> String {
-    format!("{} needs attention", space_name(space))
-}
-
-pub fn space_list_changed(space: SpaceId) -> String {
-    format!("The device list of {} changed", space_name(space))
+pub fn space_line(space: SpaceId, line: &str) -> String {
+    format!("{}: {line}", space_name(space))
 }
 
 pub fn space_removal_open(label: &str) -> String {
-    format!("\"{label}\" was removed, but its relay access is not cut")
+    format!("\"{label}\" was removed, but {SPACE_ATTENTION}")
 }
 
-pub fn space_cut_lines(refused: Option<&Error>, pending: Option<&Error>) -> Vec<String> {
-    let refused = refused.map(|error| format!("{SPACE_CUT_REFUSED}: {error}"));
-    let pending = pending.map(|error| format!("{SPACE_CUT_NOT_CONFIRMED}: {error}"));
-    refused.into_iter().chain(pending).collect()
+pub fn space_outcome_lines(
+    outcome: &AdminOutcome,
+    name: impl Fn(DeviceId) -> String,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(error) = &outcome.access_refused {
+        lines.push(format!(
+            "The relay did not cut the access. A device that is signed in can only be \
+            disconnected by its owner: {error}"
+        ));
+    }
+    if let Some(error) = &outcome.access_pending {
+        lines.push(format!("The relay has not confirmed yet that the access is cut: {error}"));
+    }
+    for cut in &outcome.dropped_cuts {
+        let devices: Vec<String> = match cut {
+            AccessCut::Device(device) => vec![name(*device)],
+            AccessCut::Member(devices) => devices.iter().copied().map(&name).collect(),
+        };
+        lines.push(format!(
+            "The relay never confirmed that the access of {} is cut, and it is not tried again",
+            devices.join(", ")
+        ));
+    }
+    if !outcome.held.is_empty() {
+        lines.push(format!("Reviews that could not be sent yet: {}", outcome.held.len()));
+    }
+    lines
 }
 
-pub fn space_held_line(held: &[String]) -> Option<String> {
-    (!held.is_empty()).then(|| format!("Reviews that could not be sent yet: {}", held.len()))
-}
-
-pub fn space_report_lines(report: &SpaceReport) -> Vec<String> {
-    let pulled = &report.outcome.pulled;
-    let mut lines = space_cut_lines(report.access_refused.as_ref(), report.access_pending.as_ref());
-    lines.extend(space_held_line(&report.outcome.held));
+pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {
+    let mut lines = Vec::new();
     if pulled.rewound {
-        lines.push(SPACE_REWOUND.to_owned());
+        lines.push("The relay lost entries; they were sent again".to_owned());
     }
     let overdue = pulled.overdue_records + pulled.overdue_gaps;
     if overdue > 0 {
@@ -334,17 +356,12 @@ pub fn space_report_lines(report: &SpaceReport) -> Vec<String> {
 }
 
 pub fn space_change_line(change: &RecordChange) -> String {
-    let signer = if change.signed_by_recovery {
-        SPACE_CHANGED_BY_RECOVERY.to_owned()
-    } else {
-        change.signer.fingerprint()
+    let signer = match change.signed_by_recovery {
+        true => "the recovery code".to_owned(),
+        false => change.signer.fingerprint(),
     };
-    let mut line = format!("Changed by {signer}");
-    if change.recovery_changed {
-        line.push_str(&format!(", {SPACE_RECOVERY_CHANGED}"));
-    }
-    for device in &change.removed {
-        line.push_str(&format!(", removed \"{}\"", device.label));
-    }
-    line
+    let recovery = if change.recovery_changed { ", the recovery code was changed" } else { "" };
+    let removed: String =
+        change.removed.iter().map(|device| format!(", removed \"{}\"", device.label)).collect();
+    format!("Changed by {signer}{recovery}{removed}")
 }

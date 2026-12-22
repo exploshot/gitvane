@@ -1,9 +1,9 @@
 use crate::molecules::content_layout as layout;
 use gitvane_core::space_service::RepositoryLink;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString};
-use shared_types::SpaceRole;
+use gpui::{AnyElement, Div};
 use shared_types::gitvane_account::GitVaneConnectionState;
+use shared_types::{SpaceDevice, SpaceRole};
 use team_docs::DeviceId;
 use workspace_runtime::space_admin::Removal;
 
@@ -12,28 +12,22 @@ use crate::atoms::{
     text_action,
 };
 use crate::copy;
-use crate::element_ids::{
-    SPACE_ACCOUNTS_ID, SPACE_ALLOW_GIT_ID, SPACE_CREATE_ID, SPACE_JOIN_ID, SPACE_LINK_ID,
-    SPACE_RELOAD_ID, SPACE_UNLINK_ID, space_add_device_id, space_delete_id, space_device_id,
-    space_open_recovery_id, space_recovery_id, space_remove_device_id, space_remove_member_id,
-};
-use crate::model::{
-    ManagedPage, SpaceAction, SpaceMember, SpaceRow, SpaceState, SpaceStep, SpacesModel,
-};
+use crate::element_ids::space_control_id;
+use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
 use crate::molecules::{muted_row, settings_group, settings_groups, settings_row_frame};
 use crate::theme;
 
 type Handler = ActionHandler<SpaceAction>;
 
-fn action(
-    id: impl Into<SharedString>,
+fn control(
     label: &'static str,
+    target: &str,
     enabled: bool,
     on_action: &Handler,
     action: SpaceAction,
 ) -> AnyElement {
-    text_action(id.into(), label, press_if(enabled, action_click(on_action, action)))
-        .into_any_element()
+    let press = press_if(enabled, action_click(on_action, action));
+    text_action(space_control_id(label, target), label, press).into_any_element()
 }
 
 fn row(
@@ -42,54 +36,41 @@ fn row(
     line: Div,
     controls: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
-    settings_row_frame(
-        selector.to_owned(),
-        [title, line].map(IntoElement::into_any_element),
-        controls,
-    )
-    .into_any_element()
-}
-
-fn state_tone(state: SpaceState) -> BadgeTone {
-    match state {
-        SpaceState::Waiting => BadgeTone::Neutral,
-        SpaceState::Synced => BadgeTone::Success,
-        SpaceState::Busy => BadgeTone::Warning,
-        SpaceState::Failed => BadgeTone::Danger,
-    }
+    let details = [title, line].map(IntoElement::into_any_element);
+    settings_row_frame(selector.to_owned(), details, controls).into_any_element()
 }
 
 fn device_row(
     space: &SpaceRow,
-    entry: &SpaceMember,
+    (device, entry): &(DeviceId, SpaceDevice),
     first_of_member: bool,
     own: Option<DeviceId>,
     on_action: &Handler,
 ) -> AnyElement {
-    let this_device = own == Some(entry.device);
-    let yours = space.member_of(own) == Some(entry.member.as_str());
-    let hex = entry.device.to_hex();
+    let this_device = own == Some(*device);
+    let yours = space.member_of(own) == Some(entry.member_id.as_str());
     let removable =
         own.is_some() && space.admin && !this_device && entry.role != SpaceRole::Recovery;
-    let remove = |id: SharedString, label: &'static str, removal: Removal| {
-        let step = SpaceStep::Remove {
-            space: space.space,
-            removal,
-            label: entry.label.clone(),
-            own: yours,
-        };
-        action(id, label, true, on_action, SpaceAction::Open(step))
-    };
-    let device = removable.then(|| {
-        let id = space_remove_device_id(&hex);
-        remove(id, copy::SPACE_REMOVE_DEVICE, Removal::Device(entry.device))
-    });
-    let member = (removable && !yours && first_of_member).then(|| {
-        let id = space_remove_member_id(&hex);
-        remove(id, copy::SPACE_REMOVE_MEMBER, Removal::MemberOf(entry.device))
-    });
+    let removals = [
+        (removable, copy::SPACE_REMOVE_DEVICE, Removal::Device(*device)),
+        (
+            removable && !yours && first_of_member,
+            copy::SPACE_REMOVE_MEMBER,
+            Removal::MemberOf(*device),
+        ),
+    ];
+    let controls =
+        removals.into_iter().filter(|(offered, ..)| *offered).map(|(_, label, removal)| {
+            let step = SpaceStep::Remove {
+                space: space.space,
+                removal,
+                label: entry.label.clone(),
+                own: yours,
+            };
+            control(label, &entry.device_id, true, on_action, SpaceAction::Open(step))
+        });
     let ownership = match (this_device, yours) {
-        (true, _) => Some(copy::SPACE_BADGE_THIS_DEVICE),
+        (true, _) => Some(copy::SPACE_GROUP_DEVICE),
         (false, true) => Some(copy::SPACE_BADGE_YOURS),
         (false, false) => None,
     };
@@ -97,54 +78,51 @@ fn device_row(
         .child(section_title(entry.label.clone()))
         .child(badge(copy::space_role_label(entry.role), BadgeTone::Neutral))
         .children(ownership.map(|line| badge(line, BadgeTone::Accent)));
-    let line = mono_text(copy::space_fingerprint(entry.device), theme::palette().text_muted);
-    row(&space_device_id(&hex), title, line, device.into_iter().chain(member))
+    let line = mono_text(copy::space_fingerprint(*device), theme::palette().text_muted);
+    row(&entry.device_id, title, line, controls)
 }
 
 fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> AnyElement {
-    let id = space.space.to_hex();
-    let state = model.state(space);
-    let own = model.device();
-    let ready = own.is_some();
-    let admin = ready && space.admin;
-    let mut members: Vec<&SpaceMember> = space.devices.iter().collect();
-    members.sort_by(|left, right| left.member.cmp(&right.member));
-    let rows = members.iter().enumerate().map(|(index, entry)| {
-        let first = index == 0 || members[index - 1].member != entry.member;
+    let (state, tone) = match model.states.get(&space.space) {
+        None | Some(SpaceState::Waiting) => (SpaceState::Waiting, BadgeTone::Neutral),
+        Some(SpaceState::Synced) => (SpaceState::Synced, BadgeTone::Success),
+        Some(SpaceState::Busy) => (SpaceState::Busy, BadgeTone::Warning),
+        Some(SpaceState::Failed) => (SpaceState::Failed, BadgeTone::Danger),
+    };
+    let (id, own) = (space.space.to_hex(), model.device());
+    let mut entries: Vec<_> = space.devices.iter().collect();
+    entries.sort_by(|(_, left), (_, right)| left.member_id.cmp(&right.member_id));
+    let rows = entries.iter().enumerate().map(|(index, entry)| {
+        let first = index == 0 || entries[index - 1].1.member_id != entry.1.member_id;
         device_row(space, entry, first, own, on_action)
     });
-    let actions = layout::inline(layout::LOOSE)
-        .py_3()
-        .child(action(
-            space_add_device_id(&id),
-            copy::SPACE_ADD_DEVICE,
-            admin,
-            on_action,
-            SpaceAction::Open(SpaceStep::AddDevice { space: space.space }),
-        ))
-        .child(action(
-            space_recovery_id(&id),
+    let admin = own.is_some() && space.admin;
+    let add =
+        SpaceAction::Open(SpaceStep::AddDevice { space: space.space, seats: space.seats(own) });
+    let actions = layout::inline(layout::LOOSE).py_3().children([
+        control(copy::SPACE_ADD_DEVICE, &id, admin, on_action, add),
+        control(
             copy::SPACE_NEW_RECOVERY,
+            &id,
             admin,
             on_action,
             SpaceAction::NewRecoveryCode(space.space),
-        ))
-        .child(action(
-            space_delete_id(&id),
-            copy::space_delete_label(space.owner),
-            ready,
+        ),
+        control(
+            copy::SPACE_DELETE_OR_LEAVE,
+            &id,
+            own.is_some(),
             on_action,
-            SpaceAction::Open(SpaceStep::Delete { space: space.space, owner: space.owner }),
-        ));
-    let summary = copy::space_summary(
-        space.devices.iter().filter(|entry| entry.role != SpaceRole::Recovery).count(),
-        space.linked_repositories,
-        space.has_recovery_code(),
-    );
+            SpaceAction::Delete(space.space),
+        ),
+    ]);
+    let codes = space.devices.iter().filter(|(_, entry)| entry.role == SpaceRole::Recovery).count();
+    let summary =
+        copy::space_summary(space.devices.len() - codes, space.linked_repositories, codes > 0);
     settings_group(
         copy::space_name(space.space),
         Some(summary.into()),
-        Some(badge(copy::space_state_label(state), state_tone(state)).into_any_element()),
+        Some(badge(copy::space_state_label(state), tone).into_any_element()),
         rows.chain([actions.into_any_element()]),
     )
     .into_any_element()
@@ -155,18 +133,12 @@ fn device_group(
     own: Option<DeviceId>,
     on_action: &Handler,
 ) -> AnyElement {
-    let accounts = action(
-        SPACE_ACCOUNTS_ID,
-        copy::SPACE_OPEN_ACCOUNTS,
-        true,
-        on_action,
-        SpaceAction::OpenSettings(ManagedPage::GitAccounts),
-    );
-    let account_row = row(
+    let open = SpaceAction::OpenSettings(ManagedPage::GitAccounts);
+    let account = row(
         copy::SPACE_ACCOUNT_TITLE,
         section_title(copy::SPACE_ACCOUNT_TITLE),
         muted_text(copy::gitvane_state_line(account)),
-        [accounts],
+        [control(copy::SPACE_OPEN_ACCOUNTS, copy::SPACE_ACCOUNT_TITLE, true, on_action, open)],
     );
     let fingerprint = own.map(|own| {
         row(
@@ -176,46 +148,39 @@ fn device_group(
             [],
         )
     });
-    settings_group(
-        copy::SPACE_GROUP_DEVICE,
-        None,
-        None,
-        [account_row].into_iter().chain(fingerprint),
-    )
-    .into_any_element()
+    let rows = [account].into_iter().chain(fingerprint);
+    settings_group(copy::SPACE_GROUP_DEVICE, None, None, rows).into_any_element()
 }
 
 pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
+    let page = copy::SPACE_GROUP_SPACES;
     let Some(overview) = &model.overview else {
-        let reload = (!model.loading).then(|| {
-            action(SPACE_RELOAD_ID, copy::SPACE_RETRY, true, on_action, SpaceAction::Reload)
-        });
-        return muted_row(copy::JOB_SPACE_LOADING).children(reload);
+        let retry = !model.loading;
+        return muted_row(copy::JOB_SPACE_LOADING).child(control(
+            copy::SPACE_RETRY,
+            page,
+            retry,
+            on_action,
+            SpaceAction::Reload,
+        ));
     };
     let ready = overview.device.is_some();
-    let open = |id: &'static str, label: &'static str, step: SpaceStep| {
-        action(id, label, ready, on_action, SpaceAction::Open(step))
+    let open = |label: &'static str, target: &str, step: SpaceStep| {
+        control(label, target, ready, on_action, SpaceAction::Open(step))
     };
     let controls = layout::inline(layout::LOOSE)
-        .child(open(SPACE_CREATE_ID, copy::SPACE_CREATE, SpaceStep::Create))
-        .child(open(SPACE_JOIN_ID, copy::SPACE_JOIN, SpaceStep::JoinName));
+        .child(open(copy::SPACE_CREATE, page, SpaceStep::Create))
+        .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName));
     let empty = overview.spaces.is_empty().then(|| muted_row(copy::SPACE_NONE).into_any_element());
-    let heading =
-        settings_group(copy::SPACE_GROUP_SPACES, None, Some(controls.into_any_element()), empty);
+    let heading = settings_group(page, None, Some(controls.into_any_element()), empty);
     let elsewhere = (!overview.elsewhere.is_empty()).then(|| {
         let rows = overview.elsewhere.iter().map(|space| {
-            let id = space_open_recovery_id(&space.to_hex());
+            let (id, step) = (space.to_hex(), SpaceStep::RecoverCode { space: *space });
             row(
                 &id,
                 section_title(copy::space_name(*space)),
                 muted_text(copy::SPACE_ELSEWHERE_LINE),
-                [action(
-                    id.clone(),
-                    copy::SPACE_USE_RECOVERY,
-                    ready,
-                    on_action,
-                    SpaceAction::Open(SpaceStep::RecoverCode { space: *space }),
-                )],
+                [open(copy::SPACE_USE_RECOVERY, &id, step)],
             )
         });
         settings_group(copy::SPACE_GROUP_ELSEWHERE, None, None, rows).into_any_element()
@@ -229,45 +194,30 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
 }
 
 pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) -> Option<Div> {
-    let link = model.link(path)?;
     let spaces: Vec<_> = model.spaces().iter().map(|space| space.space).collect();
     let linkable = !spaces.is_empty();
-    let start = action(
-        SPACE_LINK_ID,
-        copy::SPACE_LINK,
-        linkable,
-        on_action,
-        SpaceAction::Open(SpaceStep::Link {
-            path: path.to_owned(),
-            spaces,
-            moves_from: None,
-            clones: Vec::new(),
-        }),
-    );
-    let step = |id: &'static str, label: &'static str, step: SpaceStep| {
-        action(id, label, true, on_action, SpaceAction::Open(step))
+    let step = |label: &'static str, enabled: bool, step: SpaceStep| {
+        control(label, path, enabled, on_action, SpaceAction::Open(step))
     };
-    let path = path.to_owned();
-    let (title, line, controls): (SharedString, _, _) = match link {
+    let unlink = |allow_git| SpaceStep::Unlink { path: path.to_owned(), allow_git };
+    let link = SpaceStep::Link { path: path.to_owned(), spaces, moves_from: None, clones: vec![] };
+    let link = step(copy::SPACE_LINK, linkable, link);
+    let (title, line, controls) = match model.links.get(path)? {
         RepositoryLink::Linked(space) => (
-            copy::space_name(space).into(),
+            copy::space_name(*space),
             copy::SPACE_LINKED_LINE,
-            vec![step(SPACE_UNLINK_ID, copy::SPACE_UNLINK, SpaceStep::Unlink { path })],
+            vec![step(copy::SPACE_UNLINK, true, unlink(false))],
         ),
         RepositoryLink::Unlinked => (
-            copy::SPACE_LINK_GROUP.into(),
+            copy::SPACE_LINK_GROUP.to_owned(),
             copy::SPACE_UNLINKED,
-            vec![
-                start,
-                step(SPACE_ALLOW_GIT_ID, copy::SPACE_ALLOW_GIT, SpaceStep::AllowGit { path }),
-            ],
+            vec![link, step(copy::SPACE_ALLOW_GIT, true, unlink(true))],
         ),
-        RepositoryLink::NotLinked if linkable => {
-            (copy::SPACE_LINK_GROUP.into(), copy::SPACE_NOT_LINKED, vec![start])
-        }
-        RepositoryLink::NotLinked => {
-            (copy::SPACE_LINK_GROUP.into(), copy::SPACE_LINK_NEEDS_SPACE, vec![start])
-        }
+        RepositoryLink::NotLinked => (
+            copy::SPACE_LINK_GROUP.to_owned(),
+            if linkable { copy::SPACE_NOT_LINKED } else { copy::SPACE_LINK_NEEDS_SPACE },
+            vec![link],
+        ),
     };
     let row = row(copy::SPACE_LINK_GROUP, section_title(title), muted_text(line), controls);
     Some(settings_group(copy::SPACE_LINK_GROUP, None, None, [row]))

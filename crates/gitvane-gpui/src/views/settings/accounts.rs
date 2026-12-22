@@ -28,6 +28,7 @@ use crate::organisms::{
     tracker_empty_line,
 };
 use crate::runtime::RuntimeFuture;
+use crate::views::SpacesView;
 use crate::views::open_external;
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -121,8 +122,9 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let open =
-            self.accounts.form.is_open() && self.managed_page() == Some(ManagedPage::GitAccounts);
+        let open = self.accounts.form.is_open()
+            && self.managed_page() == Some(ManagedPage::GitAccounts)
+            && !SpacesView::is_open(self.spaces.as_ref(), cx);
         self.account_focus.follow(open, window, cx);
         open.then(|| {
             let status = self.accounts.sign_in.as_ref().map(|progress| &progress.status);

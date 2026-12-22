@@ -23,6 +23,7 @@ use workspace_runtime::agent_run_credential::InjectedCredentials;
 const SESSION_NONCE_BYTES: usize = 32;
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
+const REFRESH_REPLY_STATUS: u16 = 200;
 const EGRESS_GATEWAY_REPLY_GRACE: Duration = Duration::from_secs(1);
 
 struct SessionCapability {
@@ -496,12 +497,21 @@ impl ProviderSessionGateway {
                 &request.body,
             )
             .await?;
-            Some((directory, pending))
+            if let Some(body) = pending.refreshed_elsewhere() {
+                return Ok(GatewayEgressOutcome {
+                    decisions: Vec::new(),
+                    response: Ok(GatewayEgressResponse {
+                        status: REFRESH_REPLY_STATUS,
+                        body: GatewayEgressBody::Complete(body.to_vec()),
+                    }),
+                });
+            }
+            Some(pending)
         } else {
             None
         };
         let outbound_body = match &pending_refresh {
-            Some((_, pending)) => pending.outbound_body().to_vec(),
+            Some(pending) => pending.outbound_body().to_vec(),
             None => request.body,
         };
         let exchange = egress
@@ -540,48 +550,41 @@ impl ProviderSessionGateway {
             response
         };
         let response = match (pending_refresh, response) {
-            (Some((directory, pending)), Ok(response)) => {
-                let root = self.profile_root.as_ref().ok_or_else(denied)?;
-                match response.body {
-                    EgressBody::WebSocket { .. } => {
-                        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-                    }
-                    EgressBody::Complete(body) => {
-                        providers::subscription_auth::settle_guest_codex_refresh(
-                            root,
-                            &directory,
+            (Some(pending), Ok(response)) => match response.body {
+                EgressBody::WebSocket { .. } => {
+                    Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+                }
+                EgressBody::Complete(body) => {
+                    providers::subscription_auth::settle_guest_codex_refresh(
+                        pending,
+                        response.status,
+                        &body,
+                    )
+                    .map(|body| providers::egress::EgressResponse {
+                        status: response.status,
+                        body: EgressBody::Complete(body),
+                    })
+                }
+                EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => {
+                    tokio::time::timeout_at(
+                        deadline,
+                        providers::subscription_auth::settle_guest_codex_refresh_stream(
                             pending,
                             response.status,
-                            &body,
-                        )
-                        .map(|body| providers::egress::EgressResponse {
-                            status: response.status,
-                            body: EgressBody::Complete(body),
-                        })
-                    }
-                    EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => {
-                        tokio::time::timeout_at(
-                            deadline,
-                            providers::subscription_auth::settle_guest_codex_refresh_stream(
-                                root,
-                                &directory,
-                                pending,
-                                response.status,
-                                receiver,
-                            ),
-                        )
-                        .await
-                        .map_err(|_| Error::AgentRun {
-                            reason: AgentRunError::SubscriptionRefreshFailed,
-                        })
-                        .and_then(|result| result)
-                        .map(|body| providers::egress::EgressResponse {
-                            status: response.status,
-                            body: EgressBody::Complete(body),
-                        })
-                    }
+                            receiver,
+                        ),
+                    )
+                    .await
+                    .map_err(|_| Error::AgentRun {
+                        reason: AgentRunError::SubscriptionRefreshFailed,
+                    })
+                    .and_then(|result| result)
+                    .map(|body| providers::egress::EgressResponse {
+                        status: response.status,
+                        body: EgressBody::Complete(body),
+                    })
                 }
-            }
+            },
             (Some(_), Err(_)) => {
                 Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
             }

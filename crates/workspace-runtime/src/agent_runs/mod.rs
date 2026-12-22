@@ -907,6 +907,7 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             reason: shared_errors::REVISION_INVALID_REASON.to_owned(),
         }),
         Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
+        Error::SubscriptionRefreshBusy => RunTransition::Failed(RunFailure::ModelUnavailable),
         Error::ConflictAgentRefused {
             reason:
                 ConflictAgentRefusal::StagedBundleMismatch {

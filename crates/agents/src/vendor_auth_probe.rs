@@ -17,6 +17,8 @@ use std::marker::PhantomData;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+use tokio::time::{Instant, sleep};
 
 const ROOT_DIRECTORY: &str = "/";
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
@@ -47,6 +49,7 @@ const TEMPORARY_NAME_HEX_DIGITS: usize = TEMPORARY_NAME_BYTES * 2;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 const PRIVATE_STAGING_MODE: u32 = 0o700;
 const PRIVATE_FILE_LINKS: u64 = 1;
+const CREDENTIAL_LOCK_RETRY: Duration = Duration::from_millis(50);
 const LOCK_FLAGS: OFlags = OFlags::RDWR
     .union(OFlags::CREATE)
     .union(OFlags::NOFOLLOW)
@@ -661,7 +664,7 @@ impl<'a> Staging<'a> {
     }
 }
 
-fn lock_managed(directory: &File) -> Result<File> {
+fn open_managed_lock(directory: &File) -> Result<File> {
     let mode = Mode::RUSR.union(Mode::WUSR);
     let lock = File::from(
         openat(directory, MANAGED_CREDENTIAL_LOCK_FILE, LOCK_FLAGS, mode)
@@ -675,7 +678,11 @@ fn lock_managed(directory: &File) -> Result<File> {
     {
         return Err(unavailable());
     }
-    flock(&lock, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    Ok(lock)
+}
+
+fn confirm_managed_lock(directory: &File, lock: File) -> Result<File> {
+    let metadata = lock.metadata().map_err(|_| unavailable())?;
     let path = File::from(
         openat(directory, MANAGED_CREDENTIAL_LOCK_FILE, CREDENTIAL_FLAGS, Mode::empty())
             .map_err(|_| unavailable())?,
@@ -687,26 +694,64 @@ fn lock_managed(directory: &File) -> Result<File> {
     Ok(lock)
 }
 
-pub fn replace_selected_cli_credential_if_unchanged(
-    tool: AccountToolKind,
+#[cfg(feature = "test-support")]
+fn lock_managed(directory: &File) -> Result<File> {
+    let lock = open_managed_lock(directory)?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    confirm_managed_lock(directory, lock)
+}
+
+pub struct CodexCredentialLock {
+    directory: File,
+    profile: PathBuf,
+    _lock: File,
+}
+
+pub async fn lock_codex_credential(
     profile_root: &Path,
     profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_hooks(
-        tool,
-        profile_root,
-        profile,
-        expected,
-        bytes,
-        CredentialPublicationHooks {
-            before_publish: || {},
-            before_exchange: || {},
-            after_publish: || {},
-            before_removal: || {},
-        },
-    )
+    wait: Duration,
+) -> Result<CodexCredentialLock> {
+    if profile.parent() != Some(profile_root) {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    let lock = open_managed_lock(&directory)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => break,
+            Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < deadline => {
+                sleep(CREDENTIAL_LOCK_RETRY).await;
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => return Err(Error::SubscriptionRefreshBusy),
+            Err(_) => return Err(unavailable()),
+        }
+    }
+    let _lock = confirm_managed_lock(&directory, lock)?;
+    Ok(CodexCredentialLock { directory, profile: profile.to_path_buf(), _lock })
+}
+
+impl CodexCredentialLock {
+    pub fn publish_if_unchanged(
+        &self,
+        expected: &[u8],
+        bytes: &[u8],
+    ) -> Result<CredentialPublication> {
+        publish_codex_credential(
+            &self.directory,
+            &self.profile,
+            expected,
+            bytes,
+            |_| Ok(()),
+            CredentialPublicationHooks {
+                before_publish: || {},
+                before_exchange: || {},
+                after_publish: || {},
+                before_removal: || {},
+            },
+        )
+    }
 }
 
 pub struct CredentialPublicationHooks<BeforePublish, BeforeExchange, AfterPublish, BeforeRemoval> {
@@ -726,7 +771,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
     before_publish: impl FnOnce(),
     after_publish: impl FnOnce(),
 ) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_hooks(
+    replace_selected_cli_credential_with_hooks_for_test(
         tool,
         profile_root,
         profile,
@@ -750,26 +795,26 @@ pub fn replace_selected_cli_credential_with_hooks_for_test(
     bytes: &[u8],
     hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
 ) -> Result<CredentialPublication> {
-    replace_selected_cli_credential_with_hooks(tool, profile_root, profile, expected, bytes, hooks)
-}
-
-fn replace_selected_cli_credential_with_hooks(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-    expected: &[u8],
-    bytes: &[u8],
-    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
-) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
         return Err(unavailable());
     }
-    validate_credential(bytes)?;
     let directory = open_directory(profile)?;
-    let credential = credential_name(tool);
+    publish_codex_credential(&directory, profile, expected, bytes, lock_managed, hooks)
+}
+
+fn publish_codex_credential<Lock>(
+    directory: &File,
+    profile: &Path,
+    expected: &[u8],
+    bytes: &[u8],
+    lock: impl FnOnce(&File) -> Result<Lock>,
+    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl Fn()>,
+) -> Result<CredentialPublication> {
+    validate_credential(bytes)?;
+    let credential = credential_name(AccountToolKind::Codex);
     let (source, source_bytes) =
-        read_credential_snapshot(&directory, credential)?.ok_or_else(unavailable)?;
-    let previous = read_managed_snapshot(&directory)?;
+        read_credential_snapshot(directory, credential)?.ok_or_else(unavailable)?;
+    let previous = read_managed_snapshot(directory)?;
     let current = match &previous {
         Some(managed) if managed.credential.matches_source(source, &source_bytes) => {
             managed.credential.refreshed_bytes.as_slice()
@@ -789,10 +834,10 @@ fn replace_selected_cli_credential_with_hooks(
         return Err(unavailable());
     }
     (hooks.before_publish)();
-    let _lock = lock_managed(&directory)?;
-    reconcile_leftovers(&directory, profile, &PROFILE_LEFTOVERS, &hooks.before_removal)?;
+    let _lock = lock(directory)?;
+    reconcile_leftovers(directory, profile, &PROFILE_LEFTOVERS, &hooks.before_removal)?;
     let pinned_previous =
-        match (&previous, read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE)?) {
+        match (&previous, read_managed_bytes_snapshot(directory, MANAGED_CREDENTIAL_FILE)?) {
             (None, None) => None,
             (Some(previous), Some(current))
                 if previous.pinned.matches(current.identity, &current.bytes) =>
@@ -802,7 +847,7 @@ fn replace_selected_cli_credential_with_hooks(
             _ => return Ok(CredentialPublication::ConcurrentWritesPreserved),
         };
     let mut staging = Staging::create(
-        &directory,
+        directory,
         profile.to_path_buf(),
         STAGING_DIRECTORY_PREFIX,
         &hooks.before_removal,
@@ -837,11 +882,11 @@ fn replace_selected_cli_credential_with_hooks(
         }
     }
     directory.sync_all().map_err(|_| unavailable())?;
-    let latest = read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE)?;
+    let latest = read_managed_bytes_snapshot(directory, MANAGED_CREDENTIAL_FILE)?;
     if !latest.is_some_and(|latest| staged.matches(latest.identity, &latest.bytes)) {
         return Ok(CredentialPublication::ConcurrentWritesPreserved);
     }
-    if read_credential_snapshot(&directory, credential)?
+    if read_credential_snapshot(directory, credential)?
         .is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
     {
         Ok(CredentialPublication::Published)

@@ -405,10 +405,7 @@ async fn selected_codex_guest_refresh_settles_rotated_token_on_host() {
         timed.decisions[0].verdict,
         GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed)
     ));
-    assert!(matches!(
-        timed.response,
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-    ));
+    assert!(matches!(timed.response, Err(Error::SubscriptionRefreshBusy)));
     drop(pending);
 }
 

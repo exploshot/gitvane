@@ -8,10 +8,10 @@ use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use shared_errors::{AgentRunError, Error};
 use shared_types::account_registry::AccountToolKind;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const EXPIRED_ACCESS: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
 const FRESH_ACCESS: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
@@ -19,7 +19,9 @@ const EXPIRED_ACCESS_WITHOUT_ACCOUNT: &str = "e30.eyJleHAiOjk0NjY4NDgwMH0.c2ln";
 const OLD_REFRESH: &str = "fixture-old-refresh";
 const NEW_REFRESH: &str = "fixture-new-refresh";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
+const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const PRIVATE_FILE_MODE: u32 = 0o600;
+const LOCK_HOLD: Duration = Duration::from_millis(300);
 
 struct RefreshTransport {
     response: HttpResponse,
@@ -129,6 +131,46 @@ async fn expired_codex_profile_refreshes_managed_copy_before_guest_staging() {
     assert_eq!(request["refresh_reason"], "proactive_expiry");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_codex_refresh_held_by_another_process_is_awaited_and_not_repeated() {
+    let (_root, profile_root, directory, original) = fixture();
+    let holder = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(PRIVATE_FILE_MODE)
+        .open(directory.join(MANAGED_CREDENTIAL_LOCK_FILE))
+        .expect("lock file");
+    holder.lock().expect("lock held by the other process");
+    let (network, mock) = transport(
+        StatusCode::OK,
+        json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
+    );
+    let path = directory.join("auth.json");
+    let staging = tokio::spawn(async move {
+        prepare_guest_subscription_credential(
+            AccountToolKind::Codex,
+            &profile_root,
+            &directory,
+            &network,
+        )
+        .await
+    });
+    tokio::time::sleep(LOCK_HOLD).await;
+    let finished_while_held = staging.is_finished();
+    let mut rotated: Value = serde_json::from_slice(&original).expect("credential");
+    rotated["tokens"]["access_token"] = Value::String(FRESH_ACCESS.to_owned());
+    rotated["tokens"]["refresh_token"] = Value::String("rotated-elsewhere".to_owned());
+    std::fs::write(path, serde_json::to_vec(&rotated).expect("rotated JSON"))
+        .expect("credential rotated by the other process");
+    drop(holder);
+    let outcome = staging.await.expect("staging task");
+    assert_eq!(mock.requests.lock().expect("requests").len(), 0);
+    assert!(!finished_while_held);
+    let guest: Value =
+        serde_json::from_slice(&outcome.expect("guest credential")).expect("guest JSON");
+    assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
+}
+
 #[tokio::test]
 async fn near_expiry_codex_profile_refreshes_before_staging() {
     let (_root, profile_root, directory, original) = fixture();
@@ -201,14 +243,8 @@ async fn guest_codex_renewal_rotates_the_managed_refresh_token() {
         "refresh_token": NEW_REFRESH,
     }))
     .expect("renewal response");
-    let guest_response = settle_guest_codex_refresh(
-        &profile_root,
-        &directory,
-        pending,
-        StatusCode::OK.as_u16(),
-        &response,
-    )
-    .expect("settled renewal");
+    let guest_response = settle_guest_codex_refresh(pending, StatusCode::OK.as_u16(), &response)
+        .expect("settled renewal");
     let guest_response: Value = serde_json::from_slice(&guest_response).expect("guest response");
     assert_eq!(guest_response["refresh_token"], guest_handle);
     let managed = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)

@@ -233,7 +233,11 @@ static int ssh_exec_subtransport_stream_write(
 	while (len > 0) {
 #ifndef GIT_WIN32
 		if ((ret = git_process_write_some(transport->process, buffer, len)) < 0) {
+			git_error *write_error;
+
+			git_error_save(&write_error);
 			ssh_exec_finish(transport, true);
+			git_error_restore(write_error);
 			return (int)ret;
 		}
 

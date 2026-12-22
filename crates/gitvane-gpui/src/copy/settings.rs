@@ -275,6 +275,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
         (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
         (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
         (ManagedPage::GuestImage, _) => Some("Image status"),
+        (ManagedPage::Companion, _) => Some("Paired phones"),
         (ManagedPage::About, _) => Some("This installation"),
         (ManagedPage::GitAccounts, _) | (ManagedPage::UserLayers, _) => None,
     }
@@ -290,6 +291,9 @@ pub fn page_description(page: ManagedPage) -> &'static str {
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
         ManagedPage::EngineRemotes => {
             "Inspect remotes, fetch and push, and review deployment approvals."
+        }
+        ManagedPage::Companion => {
+            "Pair a phone to follow repositories, agent runs and approvals. A paired phone can only read until you allow more here."
         }
         ManagedPage::About => {
             "Inspect the local cache database and the application identity reported by this installation."

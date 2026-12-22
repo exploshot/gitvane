@@ -349,6 +349,15 @@ impl ManagementConfirmation {
         }
     }
 
+    pub fn revoke_companion(name: String) -> Self {
+        Self {
+            title: copy::COMPANION_REVOKE_TITLE,
+            warning: copy::COMPANION_REVOKE_WARNING,
+            confirm: copy::COMPANION_REVOKE_CONFIRM,
+            subject: name,
+        }
+    }
+
     pub fn remove_tracker(label: String) -> Self {
         Self {
             title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,

@@ -8,11 +8,13 @@ use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 pub use team_docs::{DeviceId, PresenceExchange};
 use team_docs::{DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
+
+use crate::companion_iroh::{COMPANION_ALPN, CompanionGate, CompanionService};
 
 const ALPN: &[u8] = b"gitvane/team-document/2";
 const PRESENCE_ALPN: &[u8] = b"gitvane/team-presence/1";
@@ -23,7 +25,7 @@ const CLOSE_DONE: u32 = 0;
 const CLOSE_REFUSED: u32 = 1;
 const CLOSE_REASON_DONE: &[u8] = b"done";
 const CLOSE_REASON_REFUSED: &[u8] = b"untrusted peer";
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONCURRENT_EXCHANGES: usize = 8;
 const STATUS_MERGED: u8 = 0;
@@ -31,6 +33,8 @@ const STATUS_DECLINED: u8 = 1;
 const MAX_RESPONSE_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_BYTES;
 const MAX_PENDING_HANDSHAKES: usize = 64;
 const EXCHANGE_FAILURE_QUEUE: usize = 32;
+const ROUTE_ATTEMPTS: usize = 20;
+const ROUTE_POLL: Duration = Duration::from_millis(100);
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
 const MAX_PRESENCE_REQUEST_BYTES: usize =
     1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_PRESENCE_PAYLOAD_BYTES;
@@ -73,6 +77,7 @@ pub struct TeamDocumentEndpoint {
     relay: Option<RelayUrl>,
     failures: mpsc::Sender<Error>,
     failed: Mutex<mpsc::Receiver<Error>>,
+    companion: Arc<OnceLock<CompanionGate>>,
 }
 
 impl TeamDocumentEndpoint {
@@ -95,7 +100,45 @@ impl TeamDocumentEndpoint {
             .await
             .map_err(|_| transport(LOCAL_HOST, TransportCause::Other))?;
         let (failures, failed) = mpsc::channel(EXCHANGE_FAILURE_QUEUE);
-        Ok(Self { endpoint, relay, failures, failed: Mutex::new(failed) })
+        Ok(Self {
+            endpoint,
+            relay,
+            failures,
+            failed: Mutex::new(failed),
+            companion: Arc::default(),
+        })
+    }
+
+    pub fn accept_companions(&self, service: Arc<dyn CompanionService>) {
+        self.companion.get_or_init(|| CompanionGate::new(service));
+        self.endpoint.set_alpns(vec![
+            ALPN.to_vec(),
+            PRESENCE_ALPN.to_vec(),
+            COMPANION_ALPN.to_vec(),
+        ]);
+    }
+
+    pub async fn serve_companions(&self, service: Arc<dyn CompanionService>) -> Result<()> {
+        self.companion.get_or_init(|| CompanionGate::new(service));
+        self.endpoint.set_alpns(vec![COMPANION_ALPN.to_vec()]);
+        self.accept_loop(|incoming, _, handshake| async move {
+            let connected = tokio::time::timeout(HANDSHAKE_TIMEOUT, connect(incoming)).await;
+            drop(handshake);
+            connected.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))?.map(Some)
+        })
+        .await
+    }
+
+    pub async fn companion_routes(&self) -> (Option<String>, Vec<SocketAddr>) {
+        let mut addresses = Vec::new();
+        for _ in 0..ROUTE_ATTEMPTS {
+            addresses = self.endpoint.addr().ip_addrs().copied().collect();
+            if !addresses.is_empty() {
+                break;
+            }
+            tokio::time::sleep(ROUTE_POLL).await;
+        }
+        (self.relay.as_ref().map(ToString::to_string), addresses)
     }
 
     pub fn id(&self) -> String {
@@ -235,7 +278,7 @@ impl TeamDocumentEndpoint {
     async fn accept_loop<H, F>(&self, handler: H) -> Result<()>
     where
         H: Fn(Incoming, Arc<Semaphore>, OwnedSemaphorePermit) -> F,
-        F: Future<Output = Result<()>> + Send + 'static,
+        F: Future<Output = Result<Option<Connection>>> + Send + 'static,
     {
         let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_EXCHANGES));
         let handshakes = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
@@ -247,11 +290,19 @@ impl TeamDocumentEndpoint {
             };
             let exchange = handler(incoming, Arc::clone(&permits), handshake);
             let failures = failures.clone();
+            let companion = Arc::clone(&self.companion);
             tokio::spawn(async move {
-                if let Err(error) = exchange.await {
-                    tracing::warn!(%error, "team document peer exchange failed");
-                    if failures.try_send(error).is_err() {
-                        tracing::warn!("team document exchange failure queue is full");
+                match exchange.await {
+                    Ok(None) => {}
+                    Ok(Some(connection)) => match companion.get() {
+                        Some(gate) => gate.serve(connection).await,
+                        None => refuse(&connection),
+                    },
+                    Err(error) => {
+                        tracing::warn!(%error, "team document peer exchange failed");
+                        if failures.try_send(error).is_err() {
+                            tracing::warn!("team document exchange failure queue is full");
+                        }
                     }
                 }
             });
@@ -273,24 +324,34 @@ impl TeamDocumentEndpoint {
     }
 }
 
+fn refuse(connection: &Connection) {
+    connection.close(VarInt::from_u32(CLOSE_REFUSED), CLOSE_REASON_REFUSED);
+}
+
+async fn connect(incoming: Incoming) -> Result<Connection> {
+    incoming
+        .accept()
+        .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?
+        .await
+        .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))
+}
+
 async fn admit<R: TeamDocumentReplica, P: PresenceExchange>(
     incoming: Incoming,
     replica: &R,
     presence: &P,
 ) -> Result<Connection> {
-    let connection: Connection = incoming
-        .accept()
-        .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?
-        .await
-        .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?;
-    let trusted = if connection.alpn() == PRESENCE_ALPN {
+    let connection = connect(incoming).await?;
+    let trusted = if connection.alpn() == COMPANION_ALPN {
+        Ok(())
+    } else if connection.alpn() == PRESENCE_ALPN {
         require_trusted(std::future::ready(presence.trusted_devices()), &connection.remote_id())
             .await
     } else {
         require_trusted(replica.trusted_devices(), &connection.remote_id()).await
     };
     if let Err(error) = trusted {
-        connection.close(VarInt::from_u32(CLOSE_REFUSED), CLOSE_REASON_REFUSED);
+        refuse(&connection);
         return Err(error);
     }
     Ok(connection)
@@ -302,11 +363,14 @@ async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
     presence: &P,
     permits: &Semaphore,
     handshake: OwnedSemaphorePermit,
-) -> Result<()> {
+) -> Result<Option<Connection>> {
     let admitted =
         tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica, presence)).await;
     drop(handshake);
     let connection = admitted.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
+    if connection.alpn() == COMPANION_ALPN {
+        return Ok(Some(connection));
+    }
     let host = connection.remote_id().to_string();
     let presence_exchange = connection.alpn() == PRESENCE_ALPN;
     tokio::time::timeout(EXCHANGE_TIMEOUT, async {
@@ -316,7 +380,7 @@ async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
         let (mut send, mut recv) = connection.accept_bi().await.map_err(|_| protocol())?;
         if presence_exchange {
             presence_stream(&connection, &mut send, &mut recv, presence, &host).await?;
-            return Ok::<_, Error>(());
+            return Ok::<_, Error>(None);
         }
         let request = recv.read_to_end(MAX_REQUEST_BYTES).await.map_err(|_| protocol())?;
         let (document, remote_bytes) = decode_request(&request)?;
@@ -343,7 +407,7 @@ async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
         send.write_all(&reply).await.map_err(|_| protocol())?;
         send.finish().map_err(|_| protocol())?;
         connection.closed().await;
-        Ok::<_, Error>(())
+        Ok::<_, Error>(None)
     })
     .await
     .map_err(|_| transport(&host, TransportCause::TimedOut))?

@@ -967,6 +967,14 @@ pub async fn reconcile_running(store: &store::SqlStore) -> Result<()> {
     Ok(())
 }
 
+pub async fn list_live_executions(store: &store::SqlStore) -> Result<Vec<FlowExecution>> {
+    let mut executions = Vec::new();
+    for summary in crate::flow_library::list(store).await?.into_iter().filter(|s| !s.archived) {
+        executions.extend(list_flow_executions(store, summary.id).await?);
+    }
+    Ok(executions)
+}
+
 pub async fn list_flow_executions(
     store: &store::SqlStore,
     flow_id: String,

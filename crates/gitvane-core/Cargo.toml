@@ -13,6 +13,7 @@ git-engine = { workspace = true }
 getrandom = { workspace = true }
 libc = { workspace = true }
 open = { workspace = true }
+qrcodegen = { workspace = true }
 review-analysis = { workspace = true }
 semver = { workspace = true }
 providers = { workspace = true }

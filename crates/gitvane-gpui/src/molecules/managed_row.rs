@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, badge, button, icon_button,
-    muted_text, press_if, provider_icon, section_title, text_action,
+    muted_text, press_if, provider_icon, qr_code, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selector};
@@ -137,11 +137,13 @@ pub fn managed_row(
         None => muted_text(detail).into_any_element(),
     };
     let text = [title.into_any_element(), detail];
-    let details = [layout::inline(layout::LOOSE)
+    let summary = layout::inline(layout::LOOSE)
         .min_w_0()
         .children(row.provider.map(provider_icon))
         .child(layout::column(layout::COMPACT).min_w_0().children(text))
-        .into_any_element()];
+        .into_any_element();
+    let code = row.code.clone().map(|code| qr_code(code).into_any_element());
+    let details = std::iter::once(summary).chain(code);
     let menu =
         row.menu.then(|| menu_control(row, on_command, busy, open_menu == Some(row.id.as_str())));
     settings_row_frame(selector, details, flat.chain(menu))

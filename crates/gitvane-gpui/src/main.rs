@@ -5,8 +5,9 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    CACHE_ENGINE_UNAVAILABLE, DESCRIPTOR_LIMIT_RAISE_FAILED, ISSUE_CACHE_RECONCILE_FAILED,
-    LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+    CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
+    ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
+    WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -186,6 +187,10 @@ fn main() {
         PullRequestRuntime::new(handle.clone(), environment)
             .with_repositories(repository_runtime.clone()),
     );
+    let managed_backend = match pull_requests.companion() {
+        Ok(companion) => managed_backend.with_companion(companion),
+        Err(error) => fail(STAGE_PROVIDERS, error),
+    };
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     let lifecycle = runtime.clone();
@@ -257,6 +262,15 @@ fn main() {
                         Some(detail),
                         cx,
                     );
+                }
+            })
+            .detach();
+            let companion = managed_backend.resume_companion();
+            let companion_messages = messages.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                if let Err(error) = companion.await {
+                    let detail = Some(error.to_string());
+                    deliver_from_task(&companion_messages, COMPANION_RESUME_FAILED, detail, cx);
                 }
             })
             .detach();

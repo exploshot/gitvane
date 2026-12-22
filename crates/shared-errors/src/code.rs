@@ -1,8 +1,8 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
-    Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
-    RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
-    TeamDocumentRejection, TransportCause,
+    CompanionRejection, Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind,
+    RebaseCause, RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal,
+    SettingsEditRejection, TeamDocumentRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -406,6 +406,15 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::BuildsActive } => "multiplan_builds_active", Conflict,
     Error::Multiplan { reason: MultiplanRejection::BuildUnavailable } => "multiplan_build_unavailable", Unavailable,
     Error::Multiplan { reason: MultiplanRejection::TimestampUnavailable } => "multiplan_timestamp_unavailable", Unavailable,
+    Error::Companion { reason: CompanionRejection::NotPaired } => "companion_not_paired", Refused,
+    Error::Companion { reason: CompanionRejection::PairingRefused } => "companion_pairing_refused", Refused,
+    Error::Companion { reason: CompanionRejection::DeviceLimit } => "companion_device_limit", Refused,
+    Error::Companion { reason: CompanionRejection::CapabilityMissing } => "companion_capability_missing", Refused,
+    Error::Companion { reason: CompanionRejection::MalformedRequest } => "companion_malformed_request", InvalidInput,
+    Error::Companion { reason: CompanionRejection::RepositoryUnknown } => "companion_repository_unknown", NotFound,
+    Error::Companion { reason: CompanionRejection::ApprovalSettled } => "companion_approval_settled", Conflict,
+    Error::Companion { reason: CompanionRejection::NoAddress } => "companion_no_address", Unavailable,
+    Error::Companion { reason: CompanionRejection::CodeUnavailable } => "companion_code_unavailable", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,

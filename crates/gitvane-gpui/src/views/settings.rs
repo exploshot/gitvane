@@ -45,9 +45,9 @@ use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_rows, appearance_draft, category_group,
-    live_effect, page_group, snapshot_usage_rows,
+    ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession, SettingsDestination,
+    SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage, agent_status_rows,
+    appearance_draft, category_group, live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState, appearance_preview,
@@ -551,7 +551,18 @@ impl SettingsView {
             return;
         }
         if let ManagedCommand::BeginRevokeConsent { key, destination } = &command {
-            self.engine.begin_revoke(key.clone(), destination.clone());
+            self.engine.begin_revoke(
+                ManagementConfirmation::revoke_consent(destination.clone()),
+                ManagedCommand::RevokeConsent(key.clone()),
+            );
+            cx.notify();
+            return;
+        }
+        if let ManagedCommand::BeginRevokeCompanion { device, name } = &command {
+            self.engine.begin_revoke(
+                ManagementConfirmation::revoke_companion(name.clone()),
+                ManagedCommand::RevokeCompanion(device.clone()),
+            );
             cx.notify();
             return;
         }
@@ -588,6 +599,9 @@ impl SettingsView {
                     if command.changes_provider_accounts() {
                         cx.emit(ProviderAccountsChanged);
                     }
+                    if command == ManagedCommand::PairCompanion {
+                        view.await_companion_pairing(cx);
+                    }
                     if command.builds_layer() {
                         view.layers.form.clear();
                     }
@@ -607,6 +621,34 @@ impl SettingsView {
                         cx,
                     )
                 }
+            });
+        })
+        .detach();
+    }
+
+    fn await_companion_pairing(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let settled = backend.companion_pairing_settled().await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match settled {
+                Ok(()) if view.managed_page() == Some(ManagedPage::Companion) => {
+                    view.load_managed(ManagedPage::Companion, cx)
+                }
+                Ok(()) => {}
+                Err(error) => report_to(
+                    &view.messages,
+                    copy::MANAGED_LOAD_GROUP,
+                    MessageKind::SettingsFailed,
+                    Some(copy::page_label(ManagedPage::Companion).to_owned()),
+                    copy::MANAGED_LOAD_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
             });
         })
         .detach();
@@ -1459,7 +1501,7 @@ impl SettingsView {
         let section = match page {
             ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
-            ManagedPage::EngineRemotes => Some(self.engine_section(cx)),
+            ManagedPage::EngineRemotes | ManagedPage::Companion => Some(self.revoke_section(cx)),
             _ => None,
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {

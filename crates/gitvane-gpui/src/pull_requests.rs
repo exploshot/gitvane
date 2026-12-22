@@ -82,6 +82,7 @@ use crate::copy;
 use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
 };
+use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{
     PresenceTick, RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on,
 };
@@ -249,6 +250,10 @@ impl PullRequestRuntime {
             repositories: None,
             team_documents,
         }
+    }
+
+    pub fn companion(&self) -> Result<CompanionRuntime> {
+        Ok(CompanionRuntime::new(self.repositories()?, Arc::clone(&self.team_documents)))
     }
 
     pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {

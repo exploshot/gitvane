@@ -215,6 +215,7 @@ use crate::remote::RemoteRuntime;
 use workspace_runtime::pull_request_offline::{OfflineRelease, OfflineReport};
 
 mod branch_review;
+pub mod companion;
 pub mod jira_media;
 mod local_review;
 mod pull_request_checkout;

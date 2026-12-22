@@ -1,0 +1,45 @@
+use std::collections::BTreeSet;
+
+use shared_types::companion::CompanionCapability;
+
+pub const COMPANION_UNAVAILABLE: &str = "The phone companion is unavailable";
+pub const COMPANION_PAIR_TITLE: &str = "Pair a phone";
+pub const COMPANION_PAIR_HINT: &str =
+    "Shows a code for the GitVane phone app. The phone and this computer must share a network.";
+pub const COMPANION_PAIR: &str = "Show pairing code";
+pub const COMPANION_SCAN_TITLE: &str = "Scan this code with the phone";
+pub const COMPANION_SCAN_HINT: &str = "The code works once and expires after two minutes.";
+pub const COMPANION_PAIR_AGAIN: &str = "New code";
+pub const COMPANION_PAIRED: &str = "Paired";
+pub const COMPANION_READS: &str = "Can read repositories, agent runs and approvals";
+pub const COMPANION_REVOKE_TITLE: &str = "Revoke access for";
+pub const COMPANION_REVOKE_WARNING: &str =
+    "The phone is disconnected at once and has to be paired again.";
+pub const COMPANION_REVOKE_CONFIRM: &str = "Revoke access";
+pub const COMPANION_PAIRING_FAILED: &str = "The pairing code could not be created";
+pub const COMPANION_RESUME_FAILED: &str = "Paired phones cannot connect";
+pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
+const COMPANION_RIGHT_SEPARATOR: &str = "; ";
+
+fn companion_right(capability: CompanionCapability) -> &'static str {
+    match capability {
+        CompanionCapability::DecideApprovals => "can approve or reject waiting flows",
+        CompanionCapability::CancelRuns => "can cancel agent runs",
+    }
+}
+
+pub fn companion_rights(capabilities: &BTreeSet<CompanionCapability>) -> String {
+    std::iter::once(COMPANION_READS)
+        .chain(capabilities.iter().copied().map(companion_right))
+        .collect::<Vec<_>>()
+        .join(COMPANION_RIGHT_SEPARATOR)
+}
+
+pub fn companion_action(capability: CompanionCapability, allowed: bool) -> &'static str {
+    match (capability, allowed) {
+        (CompanionCapability::DecideApprovals, false) => "Allow approvals",
+        (CompanionCapability::DecideApprovals, true) => "Stop approvals",
+        (CompanionCapability::CancelRuns, false) => "Allow cancelling runs",
+        (CompanionCapability::CancelRuns, true) => "Stop cancelling runs",
+    }
+}

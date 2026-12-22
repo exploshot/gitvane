@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::companion::{allow_companion, revoke_companion};
 use gitvane_core::gitvane_account::account_service;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
@@ -41,10 +42,11 @@ use crate::instrumentation::StartupClock;
 use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
-    consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows,
-    model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
+    companion_rows, consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
+    layer_rows, model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
+use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
@@ -94,6 +96,10 @@ fn account(id: String) -> Result<AccountId> {
 
 fn engine_runtime(engine: Option<RepositoryRuntime>) -> Result<RepositoryRuntime> {
     engine.ok_or(Error::RepositoryNotInSession { path: None })
+}
+
+fn companion_runtime(companion: Option<CompanionRuntime>) -> Result<CompanionRuntime> {
+    companion.ok_or_else(|| Error::Validation { reason: copy::COMPANION_UNAVAILABLE.to_owned() })
 }
 
 fn engine_remote(runtime: &RepositoryRuntime) -> Result<Arc<RemoteRuntime>> {
@@ -171,6 +177,7 @@ pub struct ManagedBackend {
     trackers: Arc<TrackerService>,
     data_dir: PathBuf,
     engine: Option<RepositoryRuntime>,
+    companion: Option<CompanionRuntime>,
     cache: Option<Arc<StoreHandle>>,
     agent_status_loader: AgentStatusLoader,
     snapshot_usage_loader: SnapshotUsageLoader,
@@ -239,6 +246,7 @@ impl ManagedBackend {
             provider,
             data_dir,
             engine: None,
+            companion: None,
             cache: None,
             sign_in: None,
             gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
@@ -259,6 +267,21 @@ impl ManagedBackend {
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {
         self.engine = Some(engine);
         self
+    }
+
+    pub fn with_companion(mut self, companion: CompanionRuntime) -> Self {
+        self.companion = Some(companion);
+        self
+    }
+
+    pub fn resume_companion(&self) -> RuntimeFuture<()> {
+        let companion = companion_runtime(self.companion.clone());
+        run_on(&self.handle, async move { companion?.resume().await })
+    }
+
+    pub fn companion_pairing_settled(&self) -> RuntimeFuture<()> {
+        let companion = companion_runtime(self.companion.clone());
+        run_on(&self.handle, async move { companion?.pairing_settled().await })
     }
 
     pub fn with_cache(mut self, cache: Arc<StoreHandle>) -> Self {
@@ -624,6 +647,7 @@ impl ManagedBackend {
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();
         let engine = self.engine.clone();
+        let companion = self.companion.clone();
         let cache = self.cache.clone();
         let logins = Arc::clone(&self.logins);
         let repository = repository.map(Path::to_path_buf);
@@ -645,6 +669,10 @@ impl ManagedBackend {
                     .and_then(|layers| guest_layer_rows(&layers)),
                 ManagedPage::UserLayers => {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
+                }
+                ManagedPage::Companion => {
+                    let (pairing, devices) = companion_runtime(companion)?.readout().await?;
+                    companion_rows(pairing.as_ref(), &devices)
                 }
                 ManagedPage::EngineRemotes => {
                     let runtime = engine_runtime(engine)?;
@@ -698,6 +726,7 @@ impl ManagedBackend {
         let trackers = Arc::clone(&self.trackers);
         let data_dir = self.data_dir.clone();
         let engine = self.engine.clone();
+        let companion = self.companion.clone();
         let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             let root = model_providers::model_provider_profile_root(&data_dir);
@@ -750,6 +779,7 @@ impl ManagedBackend {
                 | ManagedCommand::BeginRemoveTracker(_)
                 | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }
+                | ManagedCommand::BeginRevokeCompanion { .. }
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)
@@ -784,6 +814,17 @@ impl ManagedBackend {
                 ManagedCommand::RevokeConsent(key) => {
                     let remote = engine_remote(&engine_runtime(engine)?)?;
                     remote.revoke_consent(key).await.map(|()| None)
+                }
+                ManagedCommand::PairCompanion => {
+                    companion_runtime(companion)?.pair().await.map(|()| None)
+                }
+                ManagedCommand::AllowCompanion { device, capability, allowed } => {
+                    blocking(move || allow_companion(&store, &device, capability, allowed))
+                        .await
+                        .map(|_| None)
+                }
+                ManagedCommand::RevokeCompanion(device) => {
+                    blocking(move || revoke_companion(&store, &device)).await.map(|()| None)
                 }
                 ManagedCommand::Fetch(remote) => {
                     transport(engine, repository, CommandKind::Fetch, move |options| {

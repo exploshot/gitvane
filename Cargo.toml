@@ -97,6 +97,7 @@ dispatch2 = "=0.3.1"
 objc2-virtualization = { version = "=0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "VZBootLoader", "VZLinuxBootLoader", "VZGenericMachineIdentifier", "VZGenericPlatformConfiguration", "VZPlatformConfiguration", "VZVirtualMachine", "VZVirtualMachineDelegate", "VZVirtualMachineConfiguration", "VZStorageDeviceConfiguration", "VZStorageDeviceAttachment", "VZDiskImageStorageDeviceAttachment", "VZVirtioBlockDeviceConfiguration", "VZDirectorySharingDevice", "VZDirectorySharingDeviceConfiguration", "VZDirectoryShare", "VZSharedDirectory", "VZSingleDirectoryShare", "VZVirtioFileSystemDevice", "VZVirtioFileSystemDeviceConfiguration", "VZSocketDeviceConfiguration", "VZVirtioSocketDeviceConfiguration", "VZSocketDevice", "VZVirtioSocketDevice", "VZVirtioSocketConnection", "VZSerialPortConfiguration", "VZSerialPortAttachment", "VZFileHandleSerialPortAttachment", "VZVirtioConsoleDeviceSerialPortConfiguration", "VZNetworkDeviceConfiguration", "VZEntropyDeviceConfiguration", "VZVirtioEntropyDeviceConfiguration", "VZError"] }
 sha1 = "0.10"
 getrandom = "0.3"
+qrcodegen = "=1.8.0"
 hpke = { version = "0.15.3", default-features = false, features = ["alloc", "x25519", "chacha"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 chacha20 = { version = "0.10", default-features = false, features = ["rng", "zeroize"] }

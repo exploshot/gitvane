@@ -6,6 +6,7 @@ pub mod agent_runs;
 pub mod agent_tooling;
 pub mod branch_review_roots;
 mod bus;
+pub mod companion;
 pub mod conditional_validators;
 mod db_models;
 mod dropped_entity_change;

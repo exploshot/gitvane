@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gitvane_core::model_providers::{
@@ -9,6 +10,7 @@ use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountCredentialReference, AccountToolKind, LoginEmail};
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::companion::CompanionCapability;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
@@ -35,16 +37,18 @@ pub enum ManagedPage {
     GuestImage,
     UserLayers,
     EngineRemotes,
+    Companion,
     About,
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::GitAccounts,
         Self::ModelProviders,
         Self::GuestImage,
         Self::UserLayers,
         Self::EngineRemotes,
+        Self::Companion,
         Self::About,
     ];
 
@@ -129,6 +133,17 @@ pub enum ManagedCommand {
         destination: String,
     },
     RevokeConsent(String),
+    PairCompanion,
+    AllowCompanion {
+        device: String,
+        capability: CompanionCapability,
+        allowed: bool,
+    },
+    BeginRevokeCompanion {
+        device: String,
+        name: String,
+    },
+    RevokeCompanion(String),
     Fetch(String),
     Push(String),
 }
@@ -147,6 +162,7 @@ impl ManagedCommand {
             Self::RefreshStorage => copy::JOB_REFRESHING_STORAGE,
             Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER,
             Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS,
+            Self::PairCompanion => copy::JOB_PAIRING_COMPANION,
             _ => copy::JOB_CHANGING_MANAGED,
         }
     }
@@ -171,6 +187,7 @@ impl ManagedCommand {
             Self::Fetch(_) => CommandKind::Fetch.failure(error),
             Self::Push(_) => CommandKind::Push.failure(error),
             Self::BuildLayer { .. } => copy::LAYER_BUILD_FAILED,
+            Self::PairCompanion => copy::COMPANION_PAIRING_FAILED,
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }
@@ -273,6 +290,7 @@ pub struct ManagedRow {
     pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
+    pub code: Option<Arc<Vec<Vec<bool>>>>,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -304,6 +322,7 @@ pub(super) fn row(
         failure: None,
         badge: None,
         hint: None,
+        code: None,
     }
 }
 

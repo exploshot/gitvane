@@ -27,6 +27,8 @@ pub use insight_unavailability::InsightUnavailability;
 pub use local_review::LocalReviewRefusal;
 pub use multiplan::MultiplanRejection;
 pub use settings_edit::SettingsEditRejection;
+mod companion;
+pub use companion::CompanionRejection;
 mod team_document;
 pub use team_document::TeamDocumentRejection;
 pub mod account_registry;
@@ -466,6 +468,8 @@ pub enum Error {
     Flow { reason: FlowRejection },
     #[error("multiplan refused: {reason}")]
     Multiplan { reason: MultiplanRejection },
+    #[error("companion request refused: {reason}")]
+    Companion { reason: CompanionRejection },
     #[error("team document refused: {reason}")]
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]

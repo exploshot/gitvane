@@ -206,6 +206,10 @@ pub use sql::agent_history::{
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
 pub use sql::branch_review_roots::branch_review_root;
+pub use sql::companion::{
+    companion_device, list_companion_devices, pair_companion_device, revoke_companion_device,
+    set_companion_capability,
+};
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,

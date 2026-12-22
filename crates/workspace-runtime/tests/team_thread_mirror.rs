@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -43,7 +47,7 @@ async fn machine(
         .expect("account");
     let repository = RecordId::generate().expect("repository id");
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: repository.clone(),
             provider_account_id: account,
             remote_repository_id: "remote-repo-1".to_owned(),

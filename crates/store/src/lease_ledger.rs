@@ -18,11 +18,6 @@ const LEDGER_SUBJECT: &str = "lease_ledger";
 
 static OPEN_LEDGERS: Mutex<BTreeMap<PathBuf, Weak<LeaseLedgerStore>>> = Mutex::new(BTreeMap::new());
 
-#[cfg(feature = "test-support")]
-thread_local! {
-    pub static FAIL_NEXT_LEASE_LEDGER_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 pub type LedgerId = [u8; LEDGER_ID_BYTES];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,10 +111,6 @@ impl LeaseLedgerStore {
     }
 
     pub fn write(&self, expected: RecordVersion, ledger: &LeaseLedger) -> Result<RecordVersion> {
-        #[cfg(feature = "test-support")]
-        if FAIL_NEXT_LEASE_LEDGER_WRITE.replace(false) {
-            return Err(shared_errors::Error::StoreClosed);
-        }
         let mut set = WriteSet::new();
         set.put_if(&LEASE_LEDGER, &RecordKey::new(), expected, ledger)?;
         self.engine.submit(set)?.wait()

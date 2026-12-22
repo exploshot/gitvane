@@ -1,3 +1,7 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use crate::sql_flows::{definition, execution};
 use crate::sql_support::{provider_account, scratch};
 use shared_errors::{Error, ErrorClass, MultiplanRejection};
@@ -229,12 +233,12 @@ fn provider_repository_record() -> ProviderRepositoryRecord {
 }
 
 fn insert_local_repository(store: &SqlStore, git_directory: &str) {
-    run(store.upsert_repository(local_repository_record(git_directory))).expect("repository row");
+    run(store.seed_repository(local_repository_record(git_directory))).expect("repository row");
 }
 
 fn insert_provider_repository(store: &SqlStore) {
     run(store.upsert_provider_account(provider_account())).expect("provider account");
-    run(store.upsert_provider_repository(provider_repository_record()))
+    run(store.seed_provider_repository(provider_repository_record()))
         .expect("provider repository row");
 }
 

@@ -1,4 +1,7 @@
 #![cfg(unix)]
+#[path = "support/raw_records.rs"]
+mod raw_records;
+use raw_records::write_blob;
 
 use serde_json::json;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
@@ -96,14 +99,7 @@ fn tracker_bindings_isolate_repository_account_and_host() {
 }
 
 fn insert_raw_connection(store: &SqlStore, id: &str, payload: &[u8]) {
-    put_raw_durable_blob_for_test(
-        store,
-        &TRACKER_CONNECTIONS,
-        &RecordKey::new().text(id),
-        id,
-        payload,
-    )
-    .unwrap();
+    write_blob(store, &TRACKER_CONNECTIONS, &RecordKey::new().text(id), id, payload).unwrap();
 }
 
 #[test]

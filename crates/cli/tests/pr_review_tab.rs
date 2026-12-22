@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use crate::common;
 
 use std::sync::Arc;
@@ -82,7 +86,7 @@ async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant
         store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("SQL store"),
     );
     let registered = cache_provider_repository(&sql).await;
-    sql.upsert_provider_repository(store::ProviderRepositoryRecord {
+    sql.seed_provider_repository(store::ProviderRepositoryRecord {
         id: store::RecordId::generate().expect("second repository ID"),
         provider_account_id: registered.account.id,
         remote_repository_id: MISMATCH_REMOTE_ID.to_owned(),

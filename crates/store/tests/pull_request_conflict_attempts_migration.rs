@@ -1,8 +1,9 @@
+#[path = "support/engine_format.rs"]
+mod engine_format;
+
 use crate::sql_support::{open_store, scratch, seed_chain, seeded_oid};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use store::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, MigrationBackup, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS,
-};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS};
 use store::{DURABLE_ENGINE_FILE_NAME, SqlStore};
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
@@ -36,10 +37,7 @@ async fn current_store_path() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 fn legacy_engine(path: &std::path::Path, format: u32, records: &[RawRecord]) {
-    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, &[], MigrationBackup::Retain)
-        .expect("create legacy engine")
-        .close()
-        .expect("close");
+    engine_format::set_format(path, format);
     let database = Database::create(path).expect("raw open");
     let transaction = database.begin_write().expect("raw write");
     {

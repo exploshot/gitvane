@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -135,7 +139,7 @@ async fn seeded_store(
         provider_repository_id: repository.id.as_str().to_owned(),
         number: NUMBER,
     };
-    sql.upsert_provider_repository(repository).await.unwrap();
+    sql.seed_provider_repository(repository).await.unwrap();
     (sql, key)
 }
 

@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use shared_errors::Error;
 use shared_types::CommitNode;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
@@ -247,7 +251,7 @@ async fn seed_repository(store: &SqlStore) -> RecordId {
         .expect("account");
     let repository = RecordId::generate().expect("repository id");
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: repository.clone(),
             provider_account_id: account,
             remote_repository_id: "99001".to_owned(),

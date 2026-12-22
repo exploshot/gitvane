@@ -1,5 +1,5 @@
 use providers::credential_store::{
-    CREDENTIAL_STORE_DEADLINE, read_with, read_with_deadline, retry_all,
+    CREDENTIAL_STORE_DEADLINE, Keychain, read_fresh_with, retry_all,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 const SERVICE: &str = "credential-store-test";
 const STALE_ACCOUNT: &str = "stale-account";
 const WAIT_MARGIN: Duration = Duration::from_millis(500);
-const TEST_DEADLINE: Duration = Duration::from_millis(50);
 const STALE_SETTLE: Duration = Duration::from_millis(200);
 
 static RETRY_TESTS: Mutex<()> = Mutex::new(());
@@ -18,7 +17,26 @@ fn read_timed(
     account: &str,
     call: impl FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
 ) -> shared_errors::Result<Option<Vec<u8>>> {
-    read_with_deadline(SERVICE, account, TEST_DEADLINE, call)
+    read_fresh_with(SERVICE, account, Arc::new(ReadOnce(Mutex::new(Some(call)))))
+}
+
+struct ReadOnce<F>(Mutex<Option<F>>);
+
+impl<F> Keychain for ReadOnce<F>
+where
+    F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send,
+{
+    fn read(&self, _: &str, _: &str) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
+        self.0.lock().unwrap().take().expect("one keychain read")()
+    }
+
+    fn write(&self, _: &str, _: &str, _: &[u8]) -> std::result::Result<(), keyring::Error> {
+        panic!("read-only keychain")
+    }
+
+    fn delete(&self, _: &str, _: &str) -> std::result::Result<(), keyring::Error> {
+        panic!("read-only keychain")
+    }
 }
 
 fn slow(result: shared_errors::Result<Option<Vec<u8>>>) {
@@ -40,7 +58,7 @@ fn stale_generation_cannot_clear_or_cache_over_the_new_gate() {
     let (release_new, held_new) = mpsc::channel::<()>();
     let (started_new, started) = mpsc::channel::<()>();
     let reader = std::thread::spawn(move || {
-        read_with(SERVICE, STALE_ACCOUNT, move || {
+        read_timed(STALE_ACCOUNT, move || {
             started_new.send(()).expect("signal fresh read");
             held_new.recv().expect("release new read");
             Ok(Some(vec![2]))
@@ -77,8 +95,7 @@ fn assert_platform_reason(
         [keyring::Error::PlatformFailure, keyring::Error::NoStorageAccess].into_iter().enumerate()
     {
         let error = wrap(failure());
-        let reason =
-            reason_of(read_with(SERVICE, &format!("{account}-{index}"), move || Err(error)));
+        let reason = reason_of(read_timed(&format!("{account}-{index}"), move || Err(error)));
         assert_eq!(reason, expected, "{account}, wrapper {index}");
     }
 }
@@ -102,7 +119,7 @@ fn error_messages_cannot_impersonate_platform_errors() {
             CredentialStoreUnavailableReason::Unrecognised,
         );
     }
-    let reason = reason_of(read_with(SERVICE, "invalid-with-platform-text", || {
+    let reason = reason_of(read_timed("invalid-with-platform-text", || {
         Err(keyring::Error::Invalid("locked".into(), "cancelled".into()))
     }));
     assert_eq!(reason, CredentialStoreUnavailableReason::Unrecognised);
@@ -178,7 +195,7 @@ fn macos_status_codes_have_typed_outcomes() {
 }
 
 const SLOW_KEYCHAIN_ACCOUNT: &str = "slow-keychain-account";
-const SLOW_READ_LATENCY: Duration = TEST_DEADLINE.saturating_add(WAIT_MARGIN);
+const SLOW_READ_LATENCY: Duration = CREDENTIAL_STORE_DEADLINE.saturating_add(WAIT_MARGIN);
 
 #[test]
 fn keyring_call_slower_than_the_deadline_is_slow_not_a_prompt() {

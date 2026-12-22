@@ -1,4 +1,7 @@
 #![cfg(unix)]
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
 
 use agents::{
     AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RunContext, RunHandle,
@@ -863,7 +866,7 @@ async fn prepare_multiplan_package(
 ) -> (FlowPackage, String) {
     let repository = Repository::open(repository_path).expect("multiplan repository");
     store
-        .upsert_repository(store::RepositoryRecord {
+        .seed_repository(store::RepositoryRecord {
             id: store::RecordId::parse(MULTIPLAN_REPOSITORY_ID).expect("repository ID"),
             canonical_git_dir: store::LocalDirectoryPath::parse(
                 repository

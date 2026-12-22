@@ -452,7 +452,6 @@ async fn hygiene_reports_pending_journals_and_snapshots_once_when_every_candidat
         checkout.to_str().expect("path"),
         "feature",
         "refs/heads/feature",
-        |_, _| Ok(()),
     )
     .expect("pending journal");
     for prefix in ["gitvane-merge-cleanup-journal-", "gitvane-merge-cleanup-intent-"] {

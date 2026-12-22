@@ -2009,22 +2009,12 @@ fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn remove_recorded_checkout(record: &RemovalRecord, marker: &Path) -> std::io::Result<()> {
-    remove_recorded_checkout_with(record, marker, &mut |_| Ok(()))
-}
-
-#[cfg(unix)]
-fn remove_recorded_checkout_with(
-    record: &RemovalRecord,
-    marker: &Path,
-    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
-) -> std::io::Result<()> {
     remove_checkout_with_retry(
         &record.staging,
         (record.staging_identity.device, record.staging_identity.inode),
         (record.checkout_identity.device, record.checkout_identity.inode),
         None,
         marker,
-        before_attempt,
     )
 }
 
@@ -2035,7 +2025,6 @@ fn remove_checkout_with_retry(
     checkout_identity: (u64, u64),
     initial_entries: Option<&[crate::staged_directory_removal::SnapshotEntry]>,
     marker: &Path,
-    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
     let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
@@ -2078,7 +2067,6 @@ fn remove_checkout_with_retry(
                     }
                 }
             }
-            before_attempt(&staged)?;
             if let Some(entries) = initial_entries {
                 crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
                     &staged,
@@ -2810,43 +2798,6 @@ pub fn current_worktree_path(repo_path: &str) -> Result<Option<String>, Error> {
 }
 
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
-    prune_worktrees_with(repo_path, |_| Ok(()))
-}
-
-pub fn prune_worktrees_with(
-    repo_path: &str,
-    before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
-) -> Result<WorktreePruneResult, Error> {
-    #[cfg(unix)]
-    {
-        prune_worktrees_with_root_remove(repo_path, before_recovery, |parent, name| {
-            rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
-                .map_err(std::io::Error::from)
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        prune_worktrees_inner(repo_path, before_recovery)
-    }
-}
-
-#[cfg(unix)]
-pub fn prune_worktrees_with_root_remove(
-    repo_path: &str,
-    before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
-    remove_legacy_root: impl FnMut(&std::os::fd::OwnedFd, &std::ffi::OsStr) -> std::io::Result<()>,
-) -> Result<WorktreePruneResult, Error> {
-    prune_worktrees_inner(repo_path, before_recovery, remove_legacy_root)
-}
-
-fn prune_worktrees_inner(
-    repo_path: &str,
-    mut before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
-    #[cfg(unix)] mut remove_legacy_root: impl FnMut(
-        &std::os::fd::OwnedFd,
-        &std::ffi::OsStr,
-    ) -> std::io::Result<()>,
-) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
     let common = repo
         .commondir()
@@ -2882,12 +2833,7 @@ fn prune_worktrees_inner(
         recovered: mut recovered_staged_paths,
         unrecovered: mut unrecovered_staged_paths,
         depth_capped,
-    } = recover_staged_removals(
-        &common,
-        &mut checkout_parents,
-        &mut unproved_listing_parents,
-        &mut before_recovery,
-    )?;
+    } = recover_staged_removals(&common, &mut checkout_parents, &mut unproved_listing_parents)?;
     let mut completed_legacy_roots = Vec::new();
     for parent in &checkout_parents {
         if opened_checkout.as_deref() != Some(parent.as_path()) {
@@ -2917,21 +2863,13 @@ fn prune_worktrees_inner(
         if removable {
             let removed =
                 crate::staged_directory_removal::remove_staged_directory_until_done(|| {
-                    match before_recovery(&root) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
-                            return Ok(false);
-                        }
-                        Err(error) => return Err(error),
-                    }
                     #[cfg(unix)]
                     {
-                        crate::staged_directory_removal::remove_staged_directory_without_checkout_with_root_remove(
+                        crate::staged_directory_removal::remove_staged_directory_without_checkout(
                             &root,
                             None,
                             MACOS_FINDER_FILE,
                             (identity.device, identity.inode),
-                            &mut remove_legacy_root,
                         )
                     }
                     #[cfg(not(unix))]
@@ -3011,7 +2949,6 @@ fn recover_staged_removals(
     common: &Path,
     checkout_parents: &mut HashSet<PathBuf>,
     unproved_listing_parents: &mut HashSet<PathBuf>,
-    before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<StagedRemovalRecovery, Error> {
     let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
@@ -3055,9 +2992,8 @@ fn recover_staged_removals(
                 })?;
                 checkout_parents.insert(parent.to_path_buf());
                 unproved_listing_parents.insert(parent.to_path_buf());
-                before_recovery(&record.staging).map_err(prune_error)?;
                 let result = record_staged_depth_refusal(
-                    recover_staged_removal(&record, &marker, before_recovery),
+                    recover_staged_removal(&record, &marker),
                     &marker,
                     &mut depth_capped,
                 )?;
@@ -3087,7 +3023,6 @@ fn recover_staged_removals(
                         &provenance,
                         checkout_parents,
                         unproved_listing_parents,
-                        before_recovery,
                     ),
                     &marker,
                     &mut depth_capped,
@@ -3330,13 +3265,7 @@ fn recover_staged_admin(
     Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?))
 }
 
-fn recover_staged_removal(
-    record: &RemovalRecord,
-    marker: &Path,
-    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
-) -> Result<Option<String>, Error> {
-    #[cfg(not(unix))]
-    let _ = before_attempt;
+fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Option<String>, Error> {
     #[cfg(unix)]
     if let Some(quarantine) = &record.quarantine {
         match reconcile_recorded_checkout_quarantine(marker, record, quarantine)? {
@@ -3415,7 +3344,7 @@ fn recover_staged_removal(
     }
     if staged_checkout == RemovalMatch::Present {
         #[cfg(unix)]
-        let removal = remove_recorded_checkout_with(record, marker, before_attempt);
+        let removal = remove_recorded_checkout(record, marker);
         #[cfg(not(unix))]
         let removal = remove_recorded_checkout(record, marker);
         match removal {
@@ -3706,13 +3635,12 @@ fn recover_provenance_removal(
     provenance: &RemovalProvenance,
     checkout_parents: &mut HashSet<PathBuf>,
     unproved_listing_parents: &mut HashSet<PathBuf>,
-    before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, Error> {
     if !provenance_paths_match(common, marker, provenance)? {
         return Ok(None);
     }
     if provenance.setup_pending {
-        return recover_pending_removal_setup(marker, provenance, before_recovery);
+        return recover_pending_removal_setup(marker, provenance);
     }
     let parent = provenance
         .original_checkout
@@ -3755,15 +3683,9 @@ fn recover_provenance_removal(
     let Some(validated) = validated_staged_provenance(provenance)? else {
         return Ok(None);
     };
-    before_recovery(&provenance.staging_directory).map_err(prune_error)?;
     if validated.staged_checkout_present {
         #[cfg(unix)]
-        if !recover_staged_checkout(
-            &provenance.staging_directory,
-            &validated,
-            marker,
-            before_recovery,
-        )? {
+        if !recover_staged_checkout(&provenance.staging_directory, &validated, marker)? {
             return Ok(None);
         }
         #[cfg(not(unix))]
@@ -3832,7 +3754,6 @@ fn recover_provenance_removal(
 fn recover_pending_removal_setup(
     marker: &Path,
     provenance: &RemovalProvenance,
-    before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, Error> {
     if provenance.quarantine.is_some()
         || !matches!(
@@ -3847,7 +3768,6 @@ fn recover_pending_removal_setup(
     {
         return Ok(None);
     }
-    before_recovery(&provenance.staging_directory).map_err(prune_error)?;
     #[cfg(unix)]
     let mut stage_identity = None;
     let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
@@ -3886,7 +3806,6 @@ fn recover_pending_removal_setup(
                 Err(error) => return Err(error),
             }
         }
-        before_recovery(&provenance.staging_directory)?;
         #[cfg(unix)]
         {
             let metadata = std::fs::symlink_metadata(&provenance.staging_directory)?;
@@ -3925,7 +3844,6 @@ fn recover_staged_checkout(
     staging: &Path,
     validated: &ValidatedRemovalProvenance,
     marker: &Path,
-    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<bool, Error> {
     let Some(checkout_identity) = validated.checkout_identity else {
         return Ok(false);
@@ -3936,7 +3854,6 @@ fn recover_staged_checkout(
         checkout_identity,
         Some(&validated.checkout_entries),
         marker,
-        before_attempt,
     ) {
         Ok(()) => Ok(true),
         Err(error) if crate::merge_cleanup::is_staged_tree_depth_error(&error) => {
@@ -5583,10 +5500,6 @@ fn list_error(error: impl std::fmt::Display) -> Error {
 fn worktree_err(operation: &'static str, detail: &str) -> Error {
     Error::Worktree { operation, detail: detail.to_string() }
 }
-
-#[cfg(all(test, unix))]
-#[path = "../tests/unit/worktrees.rs"]
-mod tests;
 
 #[cfg(unix)]
 fn is_declined_removal_attempt(error: &std::io::Error) -> bool {

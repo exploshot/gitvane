@@ -1,4 +1,4 @@
-use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
@@ -8,6 +8,7 @@ use workspace_runtime::mutations::MutationOperation;
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const OPENED_ROWS: usize = 1;
 const TRACKED_FILE: &str = "tracked.txt";
+const MAX_PERSISTED_OPENED_AT_MS: i64 = 8_640_000_000_000_000;
 
 async fn settled(session: &DashboardSession) -> DashboardSnapshot {
     let mut receiver = session.service().subscribe();
@@ -128,12 +129,26 @@ async fn failed_recents_write_revokes_the_grant_it_created() {
     .expect("session");
     assert!(gui_grant_paths(&store).is_empty());
 
-    store.refuse_recent_repository_writes_for_test(true);
+    store
+        .replace_recent_repositories(
+            RecentRepositoryProfile::Development,
+            vec![RecentRepositoryEntry {
+                path: root.path().to_str().expect("UTF-8 boundary path").to_owned(),
+                opened_at: MAX_PERSISTED_OPENED_AT_MS,
+                availability: None,
+                remote: None,
+            }],
+        )
+        .await
+        .expect("persist timestamp boundary");
     let refused = session.open_repository(repository.clone()).await;
     assert!(refused.is_err(), "{refused:?}");
     assert!(gui_grant_paths(&store).is_empty());
 
-    store.refuse_recent_repository_writes_for_test(false);
+    store
+        .replace_recent_repositories(RecentRepositoryProfile::Development, Vec::new())
+        .await
+        .expect("clear timestamp boundary");
     let canonical = session.open_repository(repository).await.expect("open after rollback");
     assert_eq!(gui_grant_paths(&store), vec![canonical.to_str().expect("utf8").to_owned()]);
 }
@@ -154,7 +169,18 @@ async fn failed_recents_write_keeps_a_grant_that_already_existed() {
     let granted = vec![canonical.to_str().expect("utf8").to_owned()];
     assert_eq!(gui_grant_paths(&store), granted);
 
-    store.refuse_recent_repository_writes_for_test(true);
+    store
+        .replace_recent_repositories(
+            RecentRepositoryProfile::Development,
+            vec![RecentRepositoryEntry {
+                path: root.path().to_str().expect("UTF-8 boundary path").to_owned(),
+                opened_at: MAX_PERSISTED_OPENED_AT_MS,
+                availability: None,
+                remote: None,
+            }],
+        )
+        .await
+        .expect("persist timestamp boundary");
     assert!(session.open_repository(repository).await.is_err());
     assert_eq!(gui_grant_paths(&store), granted);
 }

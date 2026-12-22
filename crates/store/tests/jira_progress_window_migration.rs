@@ -1,5 +1,8 @@
+#[path = "support/engine_format.rs"]
+mod engine_format;
+
 use redb::{Database, ReadableDatabase, TableDefinition};
-use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, MigrationBackup};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 use store::jira_triage::IssueWindow;
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
@@ -18,16 +21,7 @@ fn record(payload: &[u8]) -> Vec<u8> {
 fn legacy_jira_progress_reads_back_with_the_default_window() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("engine.redb");
-    Engine::open_at(
-        &path,
-        DEFAULT_COMMIT_LIMITS,
-        PREVIOUS_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Skip,
-    )
-    .expect("create previous engine")
-    .close()
-    .expect("close");
+    engine_format::set_format(&path, PREVIOUS_ENGINE_FORMAT);
     let key = [JIRA_PROGRESS_PREFIX.as_slice(), KEY_SUFFIX.as_slice()].concat();
     {
         let database = Database::create(&path).expect("raw open");

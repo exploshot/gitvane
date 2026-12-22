@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use gitvane_cli::GlobalArgs;
 use gitvane_cli::commands::{Command, insights::InsightsCommand};
 use gitvane_cli::reply::EXIT_INVALID_INPUT;
@@ -224,7 +228,7 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
         display_name: "repository".to_owned(),
         full_path: FULL_PATH.to_owned(),
     };
-    sql.upsert_provider_repository(cached.clone()).await.expect("repository stored");
+    sql.seed_provider_repository(cached.clone()).await.expect("repository stored");
     let profile = ProviderProfile {
         account: ProviderAccount {
             connection_id: CONNECTION_ID.to_owned(),

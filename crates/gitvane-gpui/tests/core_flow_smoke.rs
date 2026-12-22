@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -307,7 +311,7 @@ async fn seed_repository_with_cached_pull_requests(
         .await
         .expect("account written");
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: seeded_id(REPOSITORY_ID_SEED),
             provider_account_id: seeded_id(ACCOUNT_ID_SEED),
             remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),

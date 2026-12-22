@@ -1,9 +1,11 @@
+#[path = "support/raw_records.rs"]
+mod raw_records;
+use raw_records::write_blob;
+
 use shared_errors::Error;
 use store::engine::{APP_SETTINGS, RecordKey};
 use store::{DURABLE_RECORD_ENCODING_VERSION, SavedWindowBounds, WindowMode, WindowRect};
-use store::{
-    get_window_bounds, open_app_sql_store, put_raw_durable_blob_for_test, put_window_bounds,
-};
+use store::{get_window_bounds, open_app_sql_store, put_window_bounds};
 
 const WINDOW_BOUNDS_KEY: &str = "window_bounds";
 
@@ -28,7 +30,7 @@ fn window_bounds_round_trip_and_zero_size_malformed_or_older_records_fail_by_ope
             put_window_bounds(&store, &saved).unwrap();
             assert_eq!(get_window_bounds(&store).unwrap(), Some(saved));
         }
-        put_raw_durable_blob_for_test(
+        write_blob(
             &store,
             &APP_SETTINGS,
             &RecordKey::new().text(WINDOW_BOUNDS_KEY),

@@ -1,3 +1,10 @@
+#[path = "../../store/tests/support/preview_seed.rs"]
+mod preview_seed;
+
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use crate::common;
 
 use serde_json::{Value, json};
@@ -115,7 +122,11 @@ fn recorded_vm_with_id(
             },
         )
         .expect("authorization");
-    let session = store.begin_preview_session(identity.clone()).expect("session");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("session")
+        .expect("current pull request");
     store
         .set_preview_session_repository_path(
             identity.clone(),
@@ -435,7 +446,7 @@ fn linked_pull_request_with_after_seed<T>(
         })
         .await
         .expect("account");
-        sql.upsert_provider_repository(provider.clone()).await.expect("provider");
+        sql.seed_provider_repository(provider.clone()).await.expect("provider");
         sql.persist_repository_provider_link(
             store::RepositoryRecord {
                 id: local_id,
@@ -504,7 +515,11 @@ fn record_foreign_running_session(
     identity: &PreviewIdentity,
     data: &Path,
 ) -> std::path::PathBuf {
-    let foreign = sql.begin_preview_session(identity.clone()).expect("foreign session");
+    preview_seed::current_pull_request(sql, identity);
+    let foreign = sql
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("foreign session")
+        .expect("current pull request");
     let owner = agents::current_process_identity_json().expect("foreign owner");
     assert!(
         sql.claim_preview_session_owner(identity.clone(), foreign.generation, None, owner)

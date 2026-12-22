@@ -1,12 +1,16 @@
+#[path = "support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{
+    BusSeed, StoredAgentRun, StoredBusDeliveryRow, StoredBusMailboxRow, StoredBusMessage,
+    StoredBusPrincipal, StoredBusThread,
+};
+
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE, BusClock, BusFixture, GuiBusStore,
-    StoredAgentRun, StoredBusAck, StoredBusClaim, StoredBusDeliveryRow, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRecipient, StoredBusSend, StoredBusThread,
-    open_app_sql_store,
+    BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE, BusClock, GuiBusStore, StoredBusAck,
+    StoredBusClaim, StoredBusRecipient, StoredBusSend, SystemBusClock, open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -19,8 +23,7 @@ const MESSAGE_ID: &str = "message";
 const OWNER_A: &str = "owner-a";
 const OWNER_B: &str = "owner-b";
 const BASE_TIME: i64 = 1_700_000_000_000;
-const LEASE_MILLIS: u64 = 10;
-const AFTER_LEASE: i64 = BASE_TIME + LEASE_MILLIS as i64;
+const LEASE_MILLIS: u64 = 60_000;
 const SWEEP_LIMIT: u32 = 10;
 const EXPECTED_ONE: i64 = 1;
 const EXPECTED_PRINCIPALS: i64 = 3;
@@ -96,7 +99,7 @@ fn gui_release_cannot_release_agent_delivery_and_run_release_requires_current_se
             HELD_STATE,
         ))
         .expect("held session delivery");
-    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let bus = worker(&directory);
     let runtime = runtime();
     let human = runtime.block_on(bus.register_gui_human()).expect("GUI human");
     let page = runtime
@@ -182,7 +185,7 @@ fn binding_run_principal_requires_live_fence_and_owner() {
     let directory = scratch();
     let connection = open(&directory);
     connection.put_run(&run(true, None)).expect("seed running run");
-    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let bus = worker(&directory);
     let rejected = runtime().block_on(bus.bind_run_principal(MCP_RUN_ID.to_owned(), STALE_FENCE));
     assert!(matches!(rejected, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
     assert_eq!(table_count(&connection, "bus_principals"), 0);
@@ -195,31 +198,13 @@ fn binding_run_principal_requires_live_fence_and_owner() {
     assert_eq!(table_count(&connection, "bus_mailboxes"), EXPECTED_ONE);
 }
 
-struct TestClock(AtomicI64);
-
-impl TestClock {
-    fn new(now_ms: i64) -> Self {
-        Self(AtomicI64::new(now_ms))
-    }
-
-    fn set(&self, now_ms: i64) {
-        self.0.store(now_ms, Ordering::SeqCst);
-    }
-}
-
-impl BusClock for TestClock {
-    fn now_ms(&self) -> shared_errors::Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
 fn scratch() -> TempDir {
     TempDir::new().expect("temporary directory")
 }
 
-fn worker(directory: &TempDir, clock: &Arc<TestClock>) -> GuiBusStore {
+fn worker(directory: &TempDir) -> GuiBusStore {
     Arc::new(open_app_sql_store(directory.path()).expect("GUI SQL store"))
-        .bus_with_test_clock(clock.clone())
+        .bus()
         .expect("GUI bus store")
 }
 
@@ -227,8 +212,8 @@ fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().build().expect("runtime")
 }
 
-fn open(directory: &TempDir) -> BusFixture {
-    BusFixture::open(directory.path()).expect("bus fixture")
+fn open(directory: &TempDir) -> BusSeed {
+    BusSeed::open(directory.path()).expect("bus fixture")
 }
 
 fn principal(id: &str) -> StoredBusPrincipal {
@@ -355,7 +340,7 @@ fn stored_delivery(
     }
 }
 
-fn seed(fixture: &BusFixture) {
+fn seed(fixture: &BusSeed) {
     let recipient = StoredBusPrincipal {
         owner_instance: Some(OWNER_A.to_owned()),
         owner_fence: OWNER_FENCE as i64,
@@ -370,7 +355,7 @@ fn seed(fixture: &BusFixture) {
 }
 
 fn amend_deliveries(
-    fixture: &BusFixture,
+    fixture: &BusSeed,
     select: impl Fn(&StoredBusDeliveryRow) -> bool,
     apply: impl Fn(&mut StoredBusDeliveryRow),
 ) -> usize {
@@ -389,7 +374,16 @@ fn amend_deliveries(
     count
 }
 
-fn table_count(fixture: &BusFixture, table: &str) -> i64 {
+fn expire_leased_deliveries(connection: &BusSeed) {
+    let changed = amend_deliveries(
+        connection,
+        |row| row.state == LEASED_STATE,
+        |row| row.leased_until_ms = Some(BASE_TIME),
+    );
+    assert_eq!(changed, EXPECTED_ONE as usize);
+}
+
+fn table_count(fixture: &BusSeed, table: &str) -> i64 {
     let population = match table {
         "bus_principals" => fixture.principals().expect("principal population").len(),
         "bus_mailboxes" => fixture.mailboxes().expect("mailbox population").len(),
@@ -401,7 +395,7 @@ fn table_count(fixture: &BusFixture, table: &str) -> i64 {
     population as i64
 }
 
-fn state_count(fixture: &BusFixture, state: &str) -> i64 {
+fn state_count(fixture: &BusSeed, state: &str) -> i64 {
     fixture
         .deliveries()
         .expect("delivery population")
@@ -410,7 +404,7 @@ fn state_count(fixture: &BusFixture, state: &str) -> i64 {
         .count() as i64
 }
 
-fn delivery_state_count(fixture: &BusFixture, id: &str, state: &str) -> i64 {
+fn delivery_state_count(fixture: &BusSeed, id: &str, state: &str) -> i64 {
     fixture
         .deliveries()
         .expect("delivery population")
@@ -419,7 +413,7 @@ fn delivery_state_count(fixture: &BusFixture, id: &str, state: &str) -> i64 {
         .count() as i64
 }
 
-fn insert_retention_receipts(fixture: &BusFixture) {
+fn insert_retention_receipts(fixture: &BusSeed) {
     insert_retention_batch(
         fixture,
         RETENTION_MESSAGE_PREFIX,
@@ -436,7 +430,7 @@ fn insert_retention_receipts(fixture: &BusFixture) {
     );
 }
 
-fn insert_retention_batch(fixture: &BusFixture, prefix: &str, count: i64, sent_at_ms: i64) {
+fn insert_retention_batch(fixture: &BusSeed, prefix: &str, count: i64, sent_at_ms: i64) {
     assert!(count > 0);
     let messages = (1..=count)
         .map(|value| {
@@ -514,8 +508,7 @@ fn ack(delivery_id: String, generation: u64, fence: u64) -> StoredBusAck {
 fn outbox_is_atomic_and_idempotent() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     let first = runtime
         .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
@@ -536,8 +529,7 @@ fn outbox_is_atomic_and_idempotent() {
 fn duplicate_key_conflicts_on_provenance_and_recipient_set_or_state() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     let first = send(vec![RECIPIENT_ID], MESSAGE_ID);
     runtime.block_on(worker.insert_bus_outbox(first)).expect("first send");
@@ -566,8 +558,7 @@ fn duplicate_key_conflicts_on_provenance_and_recipient_set_or_state() {
 fn delivery_insert_failure_rolls_back_message_and_deliveries() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     let result = runtime.block_on(
         worker.insert_bus_outbox(send(vec![RECIPIENT_ID, MISSING_RECIPIENT_ID], MESSAGE_ID)),
@@ -584,10 +575,9 @@ fn delivery_insert_failure_rolls_back_message_and_deliveries() {
 fn unread_delivery_survives_reopen() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
     let runtime = runtime();
     {
-        let worker = worker(&directory, &clock);
+        let worker = worker(&directory);
         runtime
             .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
             .expect("insert outbox");
@@ -596,7 +586,7 @@ fn unread_delivery_survives_reopen() {
     let connection = open(&directory);
     assert_eq!(table_count(&connection, "bus_deliveries"), EXPECTED_ONE);
     drop(connection);
-    let reopened = self::worker(&directory, &clock);
+    let reopened = self::worker(&directory);
     let row = runtime.block_on(reopened.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)));
     assert!(row.expect("claim unread delivery").is_some());
     runtime.block_on(reopened.close()).expect("close SQL worker");
@@ -629,9 +619,8 @@ fn acknowledged_gui_delivery(
 fn retention_rejects_missing_ack_timestamp_after_reopen_without_deleting_receipt() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
     let runtime = runtime();
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let (_, delivery_id) = acknowledged_gui_delivery(&worker, &runtime);
     runtime.block_on(worker.close()).expect("close SQL worker");
     drop(worker);
@@ -647,7 +636,7 @@ fn retention_rejects_missing_ack_timestamp_after_reopen_without_deleting_receipt
     insert_retention_receipts(&connection);
     drop(connection);
 
-    let reopened = self::worker(&directory, &clock);
+    let reopened = self::worker(&directory);
     let first = runtime
         .block_on(reopened.sweep_bus_retention(RETENTION_CUTOFF_MS))
         .expect("sweep bounded retention batch");
@@ -666,8 +655,7 @@ fn retention_rejects_missing_ack_timestamp_after_reopen_without_deleting_receipt
 fn concurrent_claimers_never_double_claim() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     let outcome = runtime
         .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
@@ -692,8 +680,7 @@ fn concurrent_claimers_never_double_claim() {
 fn stale_fence_ack_is_refused() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
     let delivery = runtime
@@ -713,8 +700,7 @@ fn stale_fence_ack_is_refused() {
 fn expired_and_backward_clock_acks_are_refused() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
     let delivery = runtime
@@ -722,16 +708,19 @@ fn expired_and_backward_clock_acks_are_refused() {
         .expect("claim delivery")
         .expect("claimed delivery");
     let receipt = ack(delivery.delivery_id, delivery.claim_generation, OWNER_FENCE);
-    clock.set(BASE_TIME - 1);
+    let connection = open(&directory);
+    let future = SystemBusClock.now_ms().expect("wall clock") + LEASE_MILLIS as i64;
+    connection.set_clock_last_seen(future).expect("persist future clock");
     let backward = runtime.block_on(worker.ack_bus_delivery(receipt.clone()));
     assert!(matches!(
         backward,
         Err(Error::AgentBus { reason: AgentBusRejection::ClockRegression })
     ));
-    clock.set(AFTER_LEASE);
+    connection.set_clock_last_seen(0).expect("restore clock baseline");
+    expire_leased_deliveries(&connection);
     let expired = runtime.block_on(worker.ack_bus_delivery(receipt.clone()));
     assert!(matches!(expired, Err(Error::AgentBus { reason: AgentBusRejection::ClaimExpired })));
-    clock.set(BASE_TIME);
+    connection.set_clock_last_seen(future).expect("persist rollback clock");
     let rollback = runtime.block_on(worker.ack_bus_delivery(receipt));
     assert!(matches!(
         rollback,
@@ -744,8 +733,7 @@ fn expired_and_backward_clock_acks_are_refused() {
 fn owner_rotation_refuses_ack_and_release_before_lease_expiry() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
     let delivery = runtime
@@ -804,15 +792,14 @@ fn competing_gui_open_is_refused_until_owner_closes() {
 fn expired_lease_is_reclaimed_with_new_generation() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
     let first = runtime
         .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
         .expect("first claim")
         .expect("claimed row");
-    clock.set(AFTER_LEASE);
+    expire_leased_deliveries(&open(&directory));
     let second = runtime
         .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
         .expect("reclaim")
@@ -826,23 +813,19 @@ fn expired_lease_is_reclaimed_with_new_generation() {
 fn attempt_cap_transitions_delivery_to_dead() {
     let directory = scratch();
     seed(&open(&directory));
-    let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = worker(&directory);
     let runtime = runtime();
     runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
     for attempt in 0..BUS_DELIVERY_MAX_ATTEMPTS {
-        clock
-            .set(BASE_TIME + i64::from(attempt) * i64::try_from(LEASE_MILLIS).expect("lease fits"));
+        if attempt > 0 {
+            expire_leased_deliveries(&open(&directory));
+        }
         runtime
             .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
             .expect("claim delivery")
             .expect("claimed delivery");
     }
-    clock.set(
-        BASE_TIME
-            + i64::from(BUS_DELIVERY_MAX_ATTEMPTS)
-                * i64::try_from(LEASE_MILLIS).expect("lease fits"),
-    );
+    expire_leased_deliveries(&open(&directory));
     runtime.block_on(worker.expire_bus_leases(SWEEP_LIMIT)).expect("expire capped lease");
     runtime.block_on(worker.close()).expect("close SQL worker");
     let connection = open(&directory);

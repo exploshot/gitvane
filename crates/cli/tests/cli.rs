@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use crate::common;
 
 use common::{assert_failure, gv, json_in};
@@ -63,13 +67,36 @@ fn seed_preview_session_named(
         pull_request_id: pull_request_id.to_owned(),
         revision: PREVIEW_TEST_REVISION.to_owned(),
     };
-    store
-        .seed_preview_session(
-            identity.clone(),
-            phase,
-            worktree.map(|path| path.to_str().expect("worktree path").to_owned()),
-        )
-        .expect("seed preview session");
+    {
+        use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PREVIEW_SESSIONS, RecordKey, WriteSet};
+        let active = matches!(phase, PreviewPhase::Running | PreviewPhase::Ready);
+        let stored = serde_json::from_value(json!({
+            "identity": identity,
+            "generation": PREVIEW_TEST_GENERATION,
+            "phase": phase,
+            "connection": if active { "connected" } else { "disconnected" },
+            "cleanup_error": false,
+            "logs": [],
+            "dropped_log_bytes": 0,
+            "stop_requested": false,
+            "workspace": worktree.map(|path| {
+                let path = path.to_str().expect("worktree path");
+                json!({"common_path": path, "name": path, "path": path})
+            }),
+        }))
+        .expect("stored session");
+        let key = RecordKey::new()
+            .text(&identity.repository_identity)
+            .text(&identity.provider_repository_id)
+            .text(&identity.pull_request_id)
+            .text(&identity.revision);
+        let engine =
+            Engine::open(store.database_path(), DEFAULT_COMMIT_LIMITS).expect("fixture engine");
+        let mut writes = WriteSet::new();
+        writes.put(&PREVIEW_SESSIONS, &key, &stored).expect("fixture session");
+        engine.submit(writes).expect("submit fixture").wait().expect("commit fixture");
+        engine.close().expect("close fixture engine");
+    }
     (store, identity)
 }
 
@@ -426,7 +453,7 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
         full_path: "fixture/repository".to_owned(),
     };
     sql.upsert_provider_account(account).await.expect("account");
-    sql.upsert_provider_repository(provider.clone()).await.expect("provider");
+    sql.seed_provider_repository(provider.clone()).await.expect("provider");
     sql.persist_repository_provider_link(local, provider, 1).await.expect("link");
     sql.upsert_pull_request(store::PullRequestRecord {
         id: pull_id.clone(),

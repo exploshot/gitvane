@@ -1,8 +1,11 @@
+#[path = "support/engine_format.rs"]
+mod engine_format;
+
 use crate::multiplan::fixture;
 use crate::sql_support::scratch;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use shared_errors::Error;
-use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, MULTIPLANS, MigrationBackup};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, MULTIPLANS};
 use store::{DURABLE_ENGINE_FILE_NAME, open_app_sql_store, save_multiplan_at_revision};
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
@@ -33,16 +36,7 @@ fn current_record() -> (Vec<u8>, Vec<u8>) {
 }
 
 fn legacy_engine(path: &std::path::Path, key: &[u8], stored: &[u8]) {
-    Engine::open_at(
-        path,
-        DEFAULT_COMMIT_LIMITS,
-        LEGACY_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Retain,
-    )
-    .expect("create legacy engine")
-    .close()
-    .expect("close");
+    engine_format::set_format(path, LEGACY_ENGINE_FORMAT);
     let database = Database::create(path).expect("raw open");
     let transaction = database.begin_write().expect("raw write");
     {

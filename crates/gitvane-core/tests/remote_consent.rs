@@ -25,57 +25,7 @@ const PORT: u16 = 2222;
 const FIRST_BODY: &str = "first daemon build";
 const SECOND_BODY: &str = "second daemon build";
 const PREVIEW_EXPIRATION: std::time::Duration = std::time::Duration::from_secs(300);
-const KERNEL_BYTES: &[u8] = b"fixture kernel";
-const ROOTFS_BYTES: &[u8] = b"fixture rootfs";
-const SIDECAR_BYTES: &[u8] = b"#!/bin/sh\nexit 0\n";
-const LINUX_RESOURCE_COUNT: usize = 6;
-const MACOS_RESOURCE_COUNT: usize = 3;
 const CLIENT_VERSION: &str = "fixture";
-
-fn digest(bytes: &[u8]) -> String {
-    openssl::sha::sha256(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn verified_resources(root: &Path) -> PathBuf {
-    let resources = root.join("verified-resources");
-    let guest = resources.join("guest-image");
-    let sidecars = resources.join("sidecars");
-    fs::create_dir_all(&guest).unwrap();
-    fs::create_dir_all(&sidecars).unwrap();
-    let arch = format!("{}-linux", host_target().arch());
-    fs::write(guest.join("kernel"), KERNEL_BYTES).unwrap();
-    fs::write(guest.join("rootfs.squashfs"), ROOTFS_BYTES).unwrap();
-    let manifest = serde_json::json!({
-        "arch": arch.clone(),
-        "kernelSha256": digest(KERNEL_BYTES),
-        "kernelBytes": KERNEL_BYTES.len(),
-        "rootfsSha256": digest(ROOTFS_BYTES),
-        "rootfsUncompressedBytes": ROOTFS_BYTES.len(),
-        "rootfsShippedBytes": ROOTFS_BYTES.len(),
-        "format": "squashfs",
-        "layers": [
-            {"name":"codex","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/codex","device":"/dev/vdc","format":"squashfs"},
-            {"name":"claude-code","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/claude-code","device":"/dev/vdd","format":"squashfs"},
-            {"name":"rust-toolchain","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":"squashfs"}
-        ],
-    });
-    fs::write(guest.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
-    for name in ["cloud-hypervisor", "virtiofsd"] {
-        fs::write(sidecars.join(name), SIDECAR_BYTES).unwrap();
-    }
-    let sidecar_manifest = serde_json::json!({
-        "schemaVersion": 1,
-        "arch": arch,
-        "binaries": [
-            {"name":"cloud-hypervisor","version":"1.0.0","byteLength":SIDECAR_BYTES.len(),"sha256":digest(SIDECAR_BYTES)},
-            {"name":"virtiofsd","version":"1.0.0","byteLength":SIDECAR_BYTES.len(),"sha256":digest(SIDECAR_BYTES)}
-        ]
-    });
-    fs::write(sidecars.join("manifest.json"), serde_json::to_vec(&sidecar_manifest).unwrap())
-        .unwrap();
-    providers_remote::register_resource_bundle_test_pin(&resources).unwrap();
-    resources
-}
 
 fn host_target() -> DaemonArtifactTarget {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -235,35 +185,6 @@ async fn tampered_resource_bundle_reports_failure_and_grants_daemon_only_deploym
     let grant = service.grant(preview.clone()).unwrap();
     assert!(grant.authorizes(&preview));
     assert!(service.evaluate(&preview).is_ok());
-}
-
-#[tokio::test]
-async fn resource_staging_requires_a_fresh_resource_preview_and_grant() {
-    let fixture = Fixture::new();
-    let resources = verified_resources(fixture._root.path());
-    let service = fixture.service_with_resources(
-        DurableGrantee::Gui,
-        &fixture.first_artifact,
-        Some(resources),
-    );
-    let daemon_preview = fixture.preview(&service).await;
-    service.grant(daemon_preview.clone()).unwrap();
-    let resource_preview = service
-        .preview_resources(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone())
-        .await
-        .unwrap();
-    assert_eq!(resource_preview.resource_bundle_status(), ResourceBundleStatus::Available);
-    assert_eq!(
-        resource_preview.resources().len(),
-        if cfg!(target_os = "linux") { LINUX_RESOURCE_COUNT } else { MACOS_RESOURCE_COUNT }
-    );
-    assert!(matches!(
-        service.evaluate(&resource_preview),
-        Err(RemoteConnectError::ConsentArtifactUnapproved)
-    ));
-    service.grant(resource_preview.clone()).unwrap();
-    assert!(service.evaluate(&resource_preview).is_ok());
-    assert!(service.evaluate(&daemon_preview).is_ok());
 }
 
 #[tokio::test]

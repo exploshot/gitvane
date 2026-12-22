@@ -1,3 +1,7 @@
+#[path = "support/raw_records.rs"]
+mod raw_records;
+use raw_records::{read_blob, write_blob};
+
 use crate::sql_support::put_repository_settings;
 use shared_errors::Error;
 use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
@@ -7,8 +11,8 @@ use store::engine::{
 };
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME, SqlStore,
-    durable_engine_path, get_app_settings, get_raw_durable_blob_for_test, get_repository_settings,
-    open_app_sql_store, put_app_settings, put_raw_durable_blob_for_test,
+    durable_engine_path, get_app_settings, get_repository_settings, open_app_sql_store,
+    put_app_settings,
 };
 
 const REPOSITORY_SETTINGS_FILE: &str = "gitvane/settings.toml";
@@ -35,7 +39,7 @@ fn restoring_settings() -> AppSettings {
 fn seed_legacy_app_settings(store: &SqlStore, settings: &AppSettings) {
     let mut payload = vec![DURABLE_RECORD_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(settings).expect("encode settings"));
-    put_raw_durable_blob_for_test(
+    write_blob(
         store,
         &APP_SETTINGS,
         &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
@@ -46,13 +50,9 @@ fn seed_legacy_app_settings(store: &SqlStore, settings: &AppSettings) {
 }
 
 fn legacy_record_present(store: &SqlStore) -> bool {
-    get_raw_durable_blob_for_test(
-        store,
-        &APP_SETTINGS,
-        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
-    )
-    .expect("read legacy record")
-    .is_some()
+    read_blob(store, &APP_SETTINGS, &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY))
+        .expect("read legacy record")
+        .is_some()
 }
 
 fn seed_repository_records(

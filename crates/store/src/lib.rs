@@ -62,11 +62,6 @@ mod db;
 mod durable;
 mod durable_blob;
 pub use durable_blob::DurableBlob;
-#[cfg(feature = "test-fixtures")]
-pub use durable_blob::{
-    count_raw_durable_blobs_for_test, get_raw_durable_blob_for_test,
-    list_raw_durable_blobs_for_test, put_raw_durable_blob_for_test, put_raw_durable_blobs_for_test,
-};
 mod durable_engine;
 pub mod engine;
 mod error;
@@ -75,14 +70,8 @@ pub use graph_insights::{
     CachedCommitHeat, GraphDateBins, get_commit_heat, graph_date_map, graph_date_selection,
     put_commit_heat,
 };
-#[cfg(test)]
-#[path = "../tests/unit/bounded_record_codec.rs"]
-mod bounded_record_codec_tests;
 mod dependency_inventory_cache;
 mod dependency_policy;
-#[cfg(test)]
-#[path = "../tests/unit/error.rs"]
-mod error_tests;
 mod gitlab_review_lock;
 mod history_size_cache;
 pub mod issue_cache;
@@ -179,9 +168,6 @@ pub use tracker_preview_version::{
     TrackerCredentialUpdate, TrackerPreviewVersion, begin_tracker_credential_update,
     begin_tracker_removal_update, renew_jira_credentials, tracker_preview_version,
 };
-#[cfg(test)]
-#[path = "../tests/unit/secure_fs.rs"]
-mod secure_fs_tests;
 mod sql;
 pub use conflict_agent_drafts::{
     StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
@@ -210,8 +196,6 @@ pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
-#[cfg(feature = "test-fixtures")]
-pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::team_docs::{
     DocumentHolding, ForeignOwner, TeamLogHead, TeamLogRead, append_team_change_after,
     claim_team_document, create_team_document, list_all_trusted_devices, list_team_changes,
@@ -416,12 +400,6 @@ pub use sql::{
     StoredBusRefusalKind, StoredBusRefusalReceipt, StoredBusRetentionOutcome,
     StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
     StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
-};
-#[cfg(feature = "test-support")]
-pub use sql::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding,
-    StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
 };
 pub use sql::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,

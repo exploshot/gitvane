@@ -93,7 +93,7 @@ fn branch_worktree_add_waits_for_checkout_reservation() {
     let path = directory.path().to_str().expect("fixture path").to_owned();
     let (sender, receiver) = std::sync::mpsc::channel();
     let operation = std::thread::spawn(move || {
-        let result = super::add_worktree(
+        let result = git_engine::add_worktree(
             &path,
             "reserved",
             "reserved",

@@ -1,3 +1,7 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use shared_errors::Error;
 use store::{AnchorState, OutboxState, RecordId};
 
@@ -20,7 +24,7 @@ async fn review_pull_request_insert_returns_the_id_stored_by_concurrent_sync() {
     let store = open_store(directory.path());
     let head = seeded_oid(FIRST_HEAD_SEED);
     store.upsert_provider_account(provider_account()).await.expect("account written");
-    store.upsert_provider_repository(provider_repository()).await.expect("repository written");
+    store.seed_provider_repository(provider_repository()).await.expect("repository written");
     let synced = pull_request(&head);
     let missing = store
         .find_pull_request_by_provider_repository_and_number(

@@ -1,3 +1,7 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 // see NGG-226
 
 use shared_errors::Error;
@@ -491,7 +495,7 @@ async fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
     second_provider_repo.display_name = SECONDARY_REPO_FULL_PATH.to_string();
     second_provider_repo.full_path = SECONDARY_REPO_FULL_PATH.to_string();
     store
-        .upsert_provider_repository(second_provider_repo.clone())
+        .seed_provider_repository(second_provider_repo.clone())
         .await
         .expect("second provider repo written");
 
@@ -552,7 +556,7 @@ async fn two_accounts_same_identifiers_isolation_and_foreign_refusal() {
     let directory = scratch();
     let store = open_store(directory.path());
     let head = seeded_oid(FIRST_HEAD_SEED);
-    store.upsert_repository(repository()).await.expect("repo written");
+    store.seed_repository(repository()).await.expect("repo written");
 
     let acc1 = provider_account();
     store.upsert_provider_account(acc1.clone()).await.expect("acc1 written");
@@ -560,7 +564,7 @@ async fn two_accounts_same_identifiers_isolation_and_foreign_refusal() {
     repo1.id = seeded_id("11");
     repo1.provider_account_id = acc1.id.clone();
     repo1.remote_repository_id = "shared-slug".to_string();
-    store.upsert_provider_repository(repo1.clone()).await.expect("repo1 written");
+    store.seed_provider_repository(repo1.clone()).await.expect("repo1 written");
 
     let mut acc2 = provider_account();
     acc2.id = seeded_id("22");
@@ -570,7 +574,7 @@ async fn two_accounts_same_identifiers_isolation_and_foreign_refusal() {
     repo2.id = seeded_id("33");
     repo2.provider_account_id = acc2.id.clone();
     repo2.remote_repository_id = "shared-slug".to_string();
-    store.upsert_provider_repository(repo2.clone()).await.expect("repo2 written");
+    store.seed_provider_repository(repo2.clone()).await.expect("repo2 written");
 
     let scope1 = PullRequestSyncScope {
         provider_account_id: acc1.id.clone(),

@@ -1,4 +1,11 @@
 #![cfg(unix)]
+#[path = "../../store/tests/support/raw_records.rs"]
+mod raw_records;
+use raw_records::write_blob;
+
+#[path = "../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread};
 
 #[path = "agent_runs/flow_local_tasks.rs"]
 mod flow_local_tasks;
@@ -71,10 +78,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{
-    AccountRegistryMutation, BusFixture, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread,
-    open_app_sql_store,
-};
+use store::{AccountRegistryMutation, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_bus::BusService;
@@ -1892,7 +1896,7 @@ async fn store_guest_mcp_configuration_with_definition(
     let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&configuration).expect("configuration payload"));
     let key = repository_configuration_key(repository_identity.as_str());
-    store::put_raw_durable_blob_for_test(
+    write_blob(
         &fixture.store,
         &store::engine::REPOSITORY_CONFIGURATION,
         &store::engine::RecordKey::new().text(repository_identity.as_str()).text(&key),
@@ -2125,7 +2129,7 @@ async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_dura
     let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
     let fence = stored.lease_fence.expect("run fence");
     let binding = bus.bind_run(running.run_id, fence).await.expect("run principal");
-    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    let seed = BusSeed::open(fixture._scratch.path()).expect("bus fixture");
     seed.put_principal(&StoredBusPrincipal::human(INBOX_TEST_SENDER, INBOX_TEST_CREATED_AT_MS))
         .expect("human principal");
     seed.put_thread(&StoredBusThread::note(INBOX_TEST_THREAD, INBOX_TEST_CREATED_AT_MS))
@@ -2276,7 +2280,7 @@ async fn idle_claude_run() -> IdleWake {
     bus.bind_run(running.run_id, stored.lease_fence.expect("run fence"))
         .await
         .expect("run principal");
-    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    let seed = BusSeed::open(fixture._scratch.path()).expect("bus fixture");
     seed.put_principal(&StoredBusPrincipal::human(INBOX_TEST_SENDER, INBOX_TEST_CREATED_AT_MS))
         .expect("human principal");
     seed.put_thread(&StoredBusThread::note(INBOX_TEST_THREAD, INBOX_TEST_CREATED_AT_MS))
@@ -2485,7 +2489,7 @@ async fn author_retry_mcp_launch_resolves_own_branch_with_prunable_unrelated_wor
     let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&branch_configuration).expect("configuration payload"));
     let key = format!("{}{SCOPE_KEY_SEPARATOR}{}", identity.as_str(), branch_scope.scope_key());
-    store::put_raw_durable_blob_for_test(
+    write_blob(
         &fixture.store,
         &store::engine::REPOSITORY_CONFIGURATION,
         &store::engine::RecordKey::new().text(identity.as_str()).text(&key),
@@ -3396,7 +3400,7 @@ async fn mailbox_mode_write_refuses_grant_revoked_after_admission() {
     let run_id = request.run_id;
     fixture.services.admit_queued_for_test(request).await.expect("queued run");
     let principal = BusPrincipalId(run_id.to_hex());
-    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    let seed = BusSeed::open(fixture._scratch.path()).expect("bus fixture");
     seed.put_principal(&StoredBusPrincipal::agent_run(
         &principal.0,
         None,
@@ -4395,11 +4399,27 @@ async fn seed_unread_outputs(fixture: &Fixture, runs: &[AgentRun]) {
             .reserve_agent_run_pending_output(run.run_id, MAX_RETAINED_RUN_OUTPUTS)
             .await
             .expect("reserve output");
-        fixture
-            .store
-            .promote_agent_run_pending_output_for_test(run.run_id)
-            .await
-            .expect("mark output unread");
+        let engine = store::engine::Engine::open(
+            fixture.store.database_path(),
+            store::engine::DEFAULT_COMMIT_LIMITS,
+        )
+        .expect("durable engine");
+        let key = store::engine::RecordKey::new().text(&run.run_id.to_hex());
+        let record = engine
+            .snapshot()
+            .expect("snapshot")
+            .get(&store::engine::AGENT_RUN_UNREAD_OUTPUT, &key)
+            .expect("pending output")
+            .expect("reserved output");
+        let mut output = record.value;
+        assert_eq!(output.state, "pending");
+        output.state = "unread".to_owned();
+        let mut writes = store::engine::WriteSet::new();
+        writes
+            .put_if(&store::engine::AGENT_RUN_UNREAD_OUTPUT, &key, record.version, &output)
+            .expect("stage unread output");
+        engine.submit(writes).expect("submit unread output").wait().expect("mark output unread");
+        engine.close().expect("close durable engine");
     }
 }
 

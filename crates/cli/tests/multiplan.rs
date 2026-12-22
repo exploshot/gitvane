@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use crate::common;
 
 use shared_types::multiplan::{
@@ -27,7 +31,7 @@ async fn multiplan_approve_cli_persists_a_per_pr_receipt() {
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(repository).await.expect("repository");
+    store.seed_repository(repository).await.expect("repository");
     let mut snapshot = MultiplanSnapshot {
         multiplan: Multiplan {
             id: "multiplan-1".to_owned(),
@@ -139,7 +143,7 @@ async fn multiplan_list_repo_resolves_registered_repository_from_root_subdirecto
         let identity = git_engine::repository_identity(fixture.path.to_str().expect("repo path"))
             .expect("repository identity");
         store
-            .upsert_repository(RepositoryRecord {
+            .seed_repository(RepositoryRecord {
                 id: id.clone(),
                 canonical_git_dir: LocalDirectoryPath::parse(
                     identity.to_str().expect("identity path"),
@@ -320,7 +324,7 @@ async fn register_plan_repositories(data_dir: &std::path::Path, checkouts: &std:
             git2::Repository::init(checkouts.join(repository.directory)).expect("Git repository");
         let git_directory = checkout.path().canonicalize().expect("canonical Git directory");
         store
-            .upsert_repository(RepositoryRecord {
+            .seed_repository(RepositoryRecord {
                 id: RecordId::parse(repository.id).expect("repository ID"),
                 canonical_git_dir: LocalDirectoryPath::parse(
                     git_directory.to_str().expect("Git directory path"),

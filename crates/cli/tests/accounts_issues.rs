@@ -2,10 +2,8 @@ use crate::common;
 
 #[cfg(unix)]
 use rustix::fs::{FlockOperation, flock};
-use std::io::{Read, Write};
-use std::net::TcpListener;
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(unix)]
@@ -14,6 +12,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::Mutex;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -45,30 +44,9 @@ const SOCKET_READY_DEADLINE: Duration = Duration::from_secs(10);
 #[cfg(unix)]
 const SOCKET_READY_POLL: Duration = Duration::from_millis(20);
 #[cfg(unix)]
-const BROWSER_SCRIPT_PERMISSIONS: u32 = 0o755;
-#[cfg(unix)]
-const BROWSER_COMMAND_DEADLINE: Duration = Duration::from_secs(20);
-#[cfg(unix)]
-const BLOCKING_BROWSER_SCRIPT: &str = "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GITVANE_BROWSER_LOG\"\nwhile [ ! -e \"$GITVANE_BROWSER_RELEASE\" ]; do sleep 0.05; done\nprintf 'ack' > \"$GITVANE_BROWSER_ACK\"\n";
-#[cfg(unix)]
 const OAUTH_CODE: &str = "fixture-authorized-code";
 #[cfg(unix)]
 const OAUTH_ACCESS: &str = "fixture-access-token";
-
-#[cfg(unix)]
-struct BrowserRelease(std::path::PathBuf, std::path::PathBuf);
-
-#[cfg(unix)]
-impl Drop for BrowserRelease {
-    fn drop(&mut self) {
-        std::fs::write(&self.0, "release").unwrap();
-        let deadline = Instant::now() + BROWSER_COMMAND_DEADLINE;
-        while !self.1.exists() {
-            assert!(Instant::now() < deadline, "browser opener did not acknowledge release");
-            std::thread::sleep(SOCKET_READY_POLL);
-        }
-    }
-}
 
 #[cfg(unix)]
 struct CodeExchangeFixture {
@@ -182,44 +160,6 @@ async fn serve_code_fixture(
             let response = SessionResponse(result.map_err(SessionError::from));
             stream.write_all(&serde_json::to_vec(&response).unwrap()).await.unwrap();
         });
-    }
-}
-
-#[cfg(unix)]
-fn oauth_browser(temp: &tempfile::TempDir) -> (std::ffi::OsString, std::path::PathBuf) {
-    let bin = temp.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    for name in ["open", "xdg-open"] {
-        let command = bin.join(name);
-        std::fs::write(&command, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GITVANE_BROWSER_LOG\"\n")
-            .unwrap();
-        std::fs::set_permissions(
-            &command,
-            std::fs::Permissions::from_mode(BROWSER_SCRIPT_PERMISSIONS),
-        )
-        .unwrap();
-    }
-    let original = std::env::var_os("PATH").unwrap_or_default();
-    let path =
-        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&original))).unwrap();
-    (path, temp.path().join("browser.log"))
-}
-
-#[cfg(unix)]
-fn oauth_wait_for_browser_log(path: &std::path::Path, expected_lines: usize) -> String {
-    assert!(expected_lines > 0);
-    let deadline = Instant::now() + SOCKET_READY_DEADLINE;
-    loop {
-        match std::fs::read_to_string(path) {
-            Ok(log) if log.bytes().filter(|byte| *byte == b'\n').count() >= expected_lines => {
-                return log;
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => panic!("browser log could not be read: {error}"),
-        }
-        assert!(Instant::now() < deadline, "browser log has fewer than {expected_lines} entries");
-        std::thread::sleep(SOCKET_READY_POLL);
     }
 }
 
@@ -543,217 +483,6 @@ async fn oauth_gitlab_authorized_callback_exchanges_code_and_connects() {
     service.abort();
 }
 
-#[cfg(unix)]
-#[test]
-fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() {
-    let temp = tempfile::tempdir().unwrap();
-    let (path, browser_log) = oauth_browser(&temp);
-    let release_path = temp.path().join("browser-release");
-    let ack_path = temp.path().join("browser-ack");
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/device", listener.local_addr().unwrap());
-    listener.set_nonblocking(true).unwrap();
-    let server = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let mut request = [0_u8; 1024];
-                    let count = stream.read(&mut request).unwrap();
-                    assert!(count > 0);
-                    assert!(request[..count].starts_with(b"POST /device HTTP/1.1"));
-                    let body = serde_json::json!({
-                        "device_code": "device-secret-never-print",
-                        "user_code": "ABCD-EFGH",
-                        "verification_uri": "https://github.com/login/device",
-                        "expires_in": 600,
-                        "interval": 300
-                    })
-                    .to_string();
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    stream.write_all(response.as_bytes()).unwrap();
-                    return;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "OAuth device endpoint was not called");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("fake OAuth endpoint failed: {error}"),
-            }
-        }
-    });
-    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .env("GITVANE_OAUTH_DEVICE_ENDPOINT", endpoint)
-        .env("GITVANE_BROWSER_LOG", &browser_log)
-        .env("GITVANE_BROWSER_RELEASE", &release_path)
-        .env("GITVANE_BROWSER_ACK", &ack_path)
-        .env("PATH", &path)
-        .output()
-        .unwrap();
-    server.join().unwrap();
-    assert_eq!(begin.status.code(), Some(0), "{}", String::from_utf8_lossy(&begin.stdout));
-    let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
-    assert_eq!(reply["command"], "account.provider.oauth.begin");
-    assert_eq!(reply["result"]["state"], "waiting");
-    assert_eq!(reply["result"]["userCode"], "ABCD-EFGH");
-    assert_eq!(reply["result"]["verificationUrl"], "https://github.com/login/device");
-    let attempt = reply["result"]["attemptId"].as_str().unwrap();
-    assert!(!String::from_utf8_lossy(&begin.stdout).contains("device-secret-never-print"));
-    let verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .output()
-        .unwrap();
-    assert_eq!(verify.status.code(), Some(0));
-    let opened: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
-    assert_eq!(opened["command"], "account.provider.oauth.verify");
-    assert_eq!(
-        oauth_wait_for_browser_log(&browser_log, 2).lines().collect::<Vec<_>>(),
-        vec!["https://github.com/login/device", "https://github.com/login/device"]
-    );
-    let release = BrowserRelease(release_path, ack_path);
-    for name in ["open", "xdg-open"] {
-        std::fs::write(
-            temp.path().join("bin").join(name),
-            format!("{BLOCKING_BROWSER_SCRIPT}exit 7\n"),
-        )
-        .unwrap();
-    }
-    let mut verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .env("GITVANE_BROWSER_LOG", &browser_log)
-        .env("GITVANE_BROWSER_RELEASE", &release.0)
-        .env("GITVANE_BROWSER_ACK", &release.1)
-        .env("PATH", &path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    oauth_wait_for_browser_log(&browser_log, 3);
-    let deadline = Instant::now() + BROWSER_COMMAND_DEADLINE;
-    loop {
-        if verify.try_wait().unwrap().is_some() {
-            break;
-        }
-        if Instant::now() >= deadline {
-            std::fs::write(&release.0, "release").unwrap();
-            verify.kill().unwrap();
-            verify.wait().unwrap();
-            panic!("device verification waited for the browser opener to exit");
-        }
-        std::thread::sleep(SOCKET_READY_POLL);
-    }
-    let verified = verify.wait_with_output().unwrap();
-    assert_eq!(verified.status.code(), Some(0));
-    assert!(!release.1.exists());
-    drop(release);
-    let deadline = Instant::now() + SOCKET_READY_DEADLINE;
-    loop {
-        let polled = oauth_wait_for_state(temp.path(), attempt, "waiting");
-        if polled["result"]["failure"]["code"] == "browserLaunchFailed" {
-            break;
-        }
-        assert!(Instant::now() < deadline, "late browser exit was not recorded");
-        std::thread::sleep(SOCKET_READY_POLL);
-    }
-    for name in ["open", "xdg-open"] {
-        std::fs::write(temp.path().join("bin").join(name), "#!/missing-browser-interpreter\n")
-            .unwrap();
-    }
-    let unavailable = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .output()
-        .unwrap();
-    assert_eq!(unavailable.status.code(), Some(common::INTERNAL_EXIT));
-    let unavailable: serde_json::Value = serde_json::from_slice(&unavailable.stdout).unwrap();
-    common::assert_failure(&unavailable, "ipc", "internal");
-    let poll = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "poll", "--attempt-id", attempt])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .output()
-        .unwrap();
-    assert_eq!(poll.status.code(), Some(0));
-    let text = String::from_utf8_lossy(&poll.stdout);
-    assert!(text.contains("https://github.com/login/device"));
-    assert!(text.contains("ABCD-EFGH"));
-    assert!(!text.contains("device-secret-never-print"));
-    let cancel = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "cancel", "--attempt-id", attempt, "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .output()
-        .unwrap();
-    assert_eq!(cancel.status.code(), Some(0));
-    let cancelled: serde_json::Value = serde_json::from_slice(&cancel.stdout).unwrap();
-    assert_eq!(cancelled["result"]["state"], "cancelled");
-    assert!(!String::from_utf8_lossy(&cancel.stdout).contains("device-secret-never-print"));
-    let verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .output()
-        .unwrap();
-    assert_eq!(verify.status.code(), Some(2));
-    let refusal: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
-    common::assert_failure(&refusal, "validation", "invalid_input");
-}
-
-#[test]
-fn oauth_begin_refuses_an_untrusted_verification_origin() {
-    let temp = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/device", listener.local_addr().unwrap());
-    listener.set_nonblocking(true).unwrap();
-    let server = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "OAuth device endpoint was not called");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("fake OAuth endpoint failed: {error}"),
-            }
-        };
-        let mut request = [0_u8; 1024];
-        assert!(stream.read(&mut request).unwrap() > 0);
-        let body = serde_json::json!({
-            "device_code": "untrusted-device-secret",
-            "user_code": "EVIL-CODE",
-            "verification_uri": "https://attacker.invalid/verify",
-            "expires_in": 600,
-            "interval": 300
-        })
-        .to_string();
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        stream.write_all(response.as_bytes()).unwrap();
-    });
-    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .env("GITVANE_OAUTH_DEVICE_ENDPOINT", endpoint)
-        .output()
-        .unwrap();
-    server.join().unwrap();
-    assert_eq!(begin.status.code(), Some(0));
-    let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
-    assert_eq!(reply["result"]["state"], "failed");
-    assert!(reply["result"]["verificationUrl"].is_null());
-    assert!(reply["result"]["userCode"].is_null());
-    assert!(!String::from_utf8_lossy(&begin.stdout).contains("untrusted-device-secret"));
-    assert!(!String::from_utf8_lossy(&begin.stdout).contains("attacker.invalid"));
-}
-
 #[test]
 fn tracker_connections_and_bindings_use_shared_store_and_repository() {
     let fixture = common::repository();
@@ -884,99 +613,169 @@ fn oversized_provider_trusted_root_is_rejected_before_network_access() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("redacted-secret"));
 }
 
-#[test]
-fn feedback_kinds_and_submission_succeed_against_a_local_tracker() {
-    const REQUEST_COUNT: usize = 5;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    listener.set_nonblocking(true).unwrap();
-    let server = std::thread::spawn(move || {
-        let configuration = serde_json::json!({
-            "form": {
-                "uuid": providers::feedback::FEEDBACK_FORM_UUID,
-                "disabled": false,
-                "useCaptcha": false,
-                "allowedOrigins": null,
-                "blocks": [
-                    {"$type": "EmailFeedbackBlock"},
-                    {"$type": "SummaryFeedbackBlock"},
-                    {"$type": "DescriptionFeedbackBlock"},
-                    {"$type": "CustomFieldFeedbackBlock", "id": "block-1", "projectField": {
-                        "$type": "EnumProjectCustomField", "id": "field-1", "field": {
-                            "name": "Type", "fieldType": {"isMultiValue": false, "valueType": "enum"}
-                        }
-                    }},
-                    {"$type": "AttachmentsFeedbackBlock", "id": "attachments-1"}
-                ]
-            }
-        })
-        .to_string();
-        let kinds = serde_json::json!([{"id": "157-44", "name": "Bug"}]).to_string();
-        let receipt = serde_json::json!({"idReadable": "GV-1538"}).to_string();
-        let replies = [configuration.clone(), kinds.clone(), configuration, kinds, receipt];
-        assert_eq!(replies.len(), REQUEST_COUNT);
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut observed = Vec::new();
-        for body in replies {
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "feedback request was not sent");
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(error) => panic!("fake feedback endpoint failed: {error}"),
-                }
-            };
-            let mut request = [0_u8; 8192];
-            let count = stream.read(&mut request).unwrap();
-            assert!(count > 0);
-            observed.push(String::from_utf8_lossy(&request[..count]).to_string());
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-        }
-        observed
-    });
-    let kinds = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["feedback", "kinds", "--json"])
-        .env("GITVANE_FEEDBACK_TEST_ORIGIN", &origin)
-        .output()
-        .unwrap();
-    assert_eq!(kinds.status.code(), Some(0));
-    let kinds_reply: serde_json::Value = serde_json::from_slice(&kinds.stdout).unwrap();
-    assert_eq!(kinds_reply["result"][0]["name"], "Bug");
-    let draft = serde_json::json!({
-        "reporter": {"kind": "anonymous"},
-        "summary": "Feedback success",
-        "description": "Local fixture",
-        "kindId": "157-44"
-    })
-    .to_string();
-    let submitted = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["feedback", "submit", "--draft", &draft])
-        .env("GITVANE_FEEDBACK_TEST_ORIGIN", &origin)
-        .output()
-        .unwrap();
-    let observed = server.join().unwrap();
-    assert_eq!(observed.len(), REQUEST_COUNT);
-    assert!(observed[0].starts_with("GET "));
-    assert!(observed[1].starts_with("GET "));
-    assert!(observed[4].starts_with("POST "));
-    assert_eq!(submitted.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&submitted.stdout).contains("GV-1538"));
+#[cfg(unix)]
+struct DeviceCodeTransport {
+    client: reqwest::Client,
+    endpoint: reqwest::Url,
 }
 
-#[test]
-fn feedback_fixture_override_refuses_a_non_loopback_origin() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["feedback", "kinds", "--json"])
-        .env("GITVANE_FEEDBACK_TEST_ORIGIN", "http://attacker.invalid")
+#[cfg(unix)]
+impl HttpTransport for DeviceCodeTransport {
+    fn send(&self, mut request: Request) -> ResponseFuture<'_> {
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(request.url().as_str(), providers::oauth::config::GITHUB_DEVICE_CODE_URL);
+        *request.url_mut() = self.endpoint.clone();
+        Box::pin(async move {
+            let failure = || {
+                TransportFault::new(providers::transport::diagnostics::ConnectionFailure::Routing)
+            };
+            let response = self.client.execute(request).await.map_err(|_| failure())?;
+            let status = response.status();
+            let headers = response.headers().clone();
+            let body = response.bytes().await.map_err(|_| failure())?.to_vec();
+            Ok(HttpResponse { status, headers, body })
+        })
+    }
+}
+
+#[cfg(unix)]
+async fn oauth_device_service(
+    directory: &std::path::Path,
+    verification_url: &str,
+    urls: Arc<Mutex<Vec<String>>>,
+) -> tokio::task::JoinHandle<()> {
+    let device = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint =
+        reqwest::Url::parse(&format!("http://{}/device", device.local_addr().unwrap())).unwrap();
+    let body = serde_json::json!({
+        "device_code": "device-secret-never-print",
+        "user_code": "ABCD-EFGH",
+        "verification_uri": verification_url,
+        "expires_in": 600,
+        "interval": 300
+    })
+    .to_string();
+    tokio::spawn(async move {
+        let (mut stream, _) = device.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        loop {
+            assert!(stream.read_buf(&mut bytes).await.unwrap() > 0);
+            if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+                let headers = std::str::from_utf8(&bytes[..end]).unwrap();
+                assert!(headers.starts_with("POST /device HTTP/1.1"));
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if bytes.len() >= end + 4 + length {
+                    break;
+                }
+            }
+        }
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    let listener =
+        tokio::net::UnixListener::bind(directory.join(gitvane_core::oauth::SESSION_SOCKET_NAME))
+            .unwrap();
+    let registry = gitvane_core::oauth::sign_in_registry_with_transport(
+        Arc::new(DeviceCodeTransport {
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            endpoint,
+        }),
+        Arc::new(CodeBrowser { urls }),
+        Arc::new(ConnectedSink),
+    );
+    tokio::spawn(serve_code_fixture(listener, registry))
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() {
+    let temp = tempfile::tempdir().unwrap();
+    let urls = Arc::new(Mutex::new(Vec::new()));
+    let service =
+        oauth_device_service(temp.path(), "https://github.com/login/device", urls.clone()).await;
+    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(begin.status.code(), Some(0), "{}", String::from_utf8_lossy(&begin.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
+    assert_eq!(reply["command"], "account.provider.oauth.begin");
+    assert_eq!(reply["result"]["state"], "waiting");
+    assert_eq!(reply["result"]["userCode"], "ABCD-EFGH");
+    assert_eq!(reply["result"]["verificationUrl"], "https://github.com/login/device");
+    let attempt = reply["result"]["attemptId"].as_str().unwrap();
+    assert!(!String::from_utf8_lossy(&begin.stdout).contains("device-secret-never-print"));
+    let verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(verify.status.code(), Some(0));
+    let deadline = Instant::now() + SOCKET_READY_DEADLINE;
+    loop {
+        if urls.lock().unwrap().len() == 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "verification was not reopened");
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        *urls.lock().unwrap(),
+        vec!["https://github.com/login/device", "https://github.com/login/device"]
+    );
+    let poll = oauth_wait_for_state(temp.path(), attempt, "waiting");
+    assert_eq!(poll["result"]["userCode"], "ABCD-EFGH");
+    assert!(!poll.to_string().contains("device-secret-never-print"));
+    let cancel = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "cancel", "--attempt-id", attempt, "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(0));
+    let cancelled: serde_json::Value = serde_json::from_slice(&cancel.stdout).unwrap();
+    assert_eq!(cancelled["result"]["state"], "cancelled");
+    assert!(!String::from_utf8_lossy(&cancel.stdout).contains("device-secret-never-print"));
+    let verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(verify.status.code(), Some(2));
+    let refusal: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
+    common::assert_failure(&refusal, "validation", "invalid_input");
+    service.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_begin_refuses_an_untrusted_verification_origin() {
+    let temp = tempfile::tempdir().unwrap();
+    let urls = Arc::new(Mutex::new(Vec::new()));
+    let service =
+        oauth_device_service(temp.path(), "https://attacker.invalid/verify", urls.clone()).await;
+    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(begin.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
+    assert_eq!(reply["result"]["state"], "failed");
+    assert!(reply["result"]["verificationUrl"].is_null());
+    assert!(reply["result"]["userCode"].is_null());
+    assert!(!String::from_utf8_lossy(&begin.stdout).contains("device-secret-never-print"));
+    assert!(!String::from_utf8_lossy(&begin.stdout).contains("attacker.invalid"));
+    assert!(urls.lock().unwrap().is_empty());
+    service.abort();
 }

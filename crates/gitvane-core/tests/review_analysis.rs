@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -238,7 +242,7 @@ async fn linked_repository_fixture()
         display_name: FULL_PATH.to_owned(),
         full_path: FULL_PATH.to_owned(),
     };
-    store.upsert_provider_repository(repository.clone()).await.expect("repository stored");
+    store.seed_provider_repository(repository.clone()).await.expect("repository stored");
     let checkout = directory.path().join("checkout");
     git2::Repository::init(&checkout).expect("local repository");
     let git_dir = git_engine::repository_identity(checkout.to_str().expect("checkout path"))
@@ -253,7 +257,7 @@ async fn linked_repository_fixture()
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    store.seed_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
     (directory, store, repository_id, git_dir)
 }

@@ -1,3 +1,6 @@
+#[path = "support/engine_format.rs"]
+mod engine_format;
+
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::Serialize;
 use shared_types::provider::ProviderReviewComment;
@@ -7,7 +10,7 @@ use shared_types::pull_request_snapshot::{
 };
 use store::DURABLE_ENGINE_FILE_NAME;
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, MigrationBackup, PULL_REQUEST_SNAPSHOT_BODY_BYTES,
+    DEFAULT_COMMIT_LIMITS, Engine, PULL_REQUEST_SNAPSHOT_BODY_BYTES,
     PULL_REQUEST_SNAPSHOT_COMMENTS, PULL_REQUEST_SNAPSHOT_MANIFESTS,
 };
 
@@ -128,10 +131,7 @@ async fn current_manifest_records() -> Vec<RawRecord> {
 }
 
 fn legacy_engine(path: &std::path::Path, format: u32, records: &[RawRecord]) {
-    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, &[], MigrationBackup::Retain)
-        .expect("create legacy engine")
-        .close()
-        .expect("close");
+    engine_format::set_format(path, format);
     let database = Database::create(path).expect("raw open");
     let transaction = database.begin_write().expect("raw write");
     {

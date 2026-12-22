@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -321,7 +325,7 @@ async fn link_provider(data_dir: &Path, repository: &Path) -> String {
         display_name: "widgets".to_owned(),
         full_path: "owner/widgets".to_owned(),
     };
-    store.upsert_provider_repository(provider.clone()).await.unwrap();
+    store.seed_provider_repository(provider.clone()).await.unwrap();
     let local = RepositoryRecord {
         id: RecordId::generate().unwrap(),
         canonical_git_dir: LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),

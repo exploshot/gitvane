@@ -135,8 +135,6 @@ mod local_check_worktree;
 mod local_pull_request;
 #[path = "../local_pull_request_merge.rs"]
 mod local_pull_request_merge;
-#[path = "../managed_review.rs"]
-mod managed_review;
 #[path = "../unit/merge_cleanup.rs"]
 mod merge_cleanup_unit;
 #[path = "../merge_recovery.rs"]
@@ -301,3 +299,6 @@ mod worktree_lock_and_removal;
 mod worktree_wip_diff;
 #[path = "../worktrees.rs"]
 mod worktrees;
+
+#[path = "../worktree_reservation.rs"]
+mod worktree_reservation;

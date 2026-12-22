@@ -23,15 +23,6 @@ const DBUS_SERVICE_MISSING: [&str; 5] = [
 const DBUS_SECRET_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 const DBUS_ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
-#[cfg(feature = "test-support")]
-const TEST_STORE_MODE: &str = "GITVANE_TEST_CREDENTIAL_STORE";
-#[cfg(feature = "test-support")]
-const TEST_STORE_UNAVAILABLE: &str = "unavailable";
-#[cfg(feature = "test-support")]
-const TEST_STORE_AVAILABLE: &str = "available";
-#[cfg(feature = "test-support")]
-const TEST_STORE_CREDENTIAL: &[u8] = b"test@example.com\ntest-token";
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AccessKind {
     Read,
@@ -79,16 +70,6 @@ impl Keychain for SystemKeychain {
         service: &str,
         account: &str,
     ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
-        #[cfg(feature = "test-support")]
-        match std::env::var(TEST_STORE_MODE) {
-            Ok(mode) if mode == TEST_STORE_UNAVAILABLE => return Err(keyring::Error::NoEntry),
-            Ok(mode) if mode == TEST_STORE_AVAILABLE => {
-                return Ok(Some(TEST_STORE_CREDENTIAL.to_vec()));
-            }
-            Ok(_) => return Err(keyring::Error::NoEntry),
-            Err(std::env::VarError::NotPresent) => {}
-            Err(_) => return Err(keyring::Error::NoEntry),
-        }
         let entry = keyring::Entry::new(service, account)?;
         match entry.get_secret() {
             Ok(bytes) => Ok(Some(bytes)),
@@ -228,25 +209,6 @@ fn read_kind(
     access(&service, &account, kind, CREDENTIAL_STORE_DEADLINE, move || {
         keychain.read(&service_for_call, &account_for_call)
     })
-}
-
-pub fn read_with<F>(service: &str, account: &str, call: F) -> Result<Option<Vec<u8>>>
-where
-    F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
-{
-    read_with_deadline(service, account, CREDENTIAL_STORE_DEADLINE, call)
-}
-
-pub fn read_with_deadline<F>(
-    service: &str,
-    account: &str,
-    deadline: Duration,
-    call: F,
-) -> Result<Option<Vec<u8>>>
-where
-    F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
-{
-    access(service, account, AccessKind::Read, deadline, call)
 }
 
 pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<()> {

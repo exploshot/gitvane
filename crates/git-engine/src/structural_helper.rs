@@ -41,7 +41,6 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(8);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const HELPER_NAME: &str = "gitvane-structural-helper";
 const HELPER_CURRENT_DIRECTORY: &str = "/";
-const DEPENDENCY_DIRECTORY: &str = "deps";
 const HELPER_MISSING: &str = "missing";
 const HELPER_NOT_EXECUTABLE: &str = "not executable";
 const HELPER_EXECUTABLE_UNKNOWN: &str = "running executable is unavailable";
@@ -98,23 +97,6 @@ pub fn resolve_structurally(blobs: &StructuralBlobs<'_>) -> Result<StructuralRes
         return Ok(declined(StructuralAttemptDecline::Unsupported));
     }
     let program = helper_path()?;
-    resolve_with_program(blobs, &program, HELPER_TIMEOUT)
-}
-
-#[doc(hidden)]
-pub fn resolve_structurally_with_program_for_tests(
-    blobs: &StructuralBlobs<'_>,
-    program: &Path,
-    timeout: Duration,
-) -> Result<StructuralResolution> {
-    resolve_with_program(blobs, program, timeout)
-}
-
-fn resolve_with_program(
-    blobs: &StructuralBlobs<'_>,
-    program: &Path,
-    timeout: Duration,
-) -> Result<StructuralResolution> {
     if !valid_path(blobs.path) {
         return Ok(declined(StructuralAttemptDecline::Unsupported));
     }
@@ -128,7 +110,7 @@ fn resolve_with_program(
         Some(request) => request,
         None => return Ok(declined(StructuralAttemptDecline::HelperFailed)),
     };
-    let mut command = Command::new(program);
+    let mut command = Command::new(&program);
     let mut child = match command
         .env_clear()
         .current_dir(Path::new(HELPER_CURRENT_DIRECTORY))
@@ -186,7 +168,7 @@ fn resolve_with_program(
                 cleanup_helper(&mut child, writer, reader)?;
                 return Err(Error::Git { operation: HELPER_POLL, detail: error.to_string() });
             }
-            Ok(None) if started.elapsed() >= timeout => {
+            Ok(None) if started.elapsed() >= HELPER_TIMEOUT => {
                 cleanup_helper(&mut child, writer, reader)?;
                 return Ok(declined(StructuralAttemptDecline::Timeout));
             }
@@ -290,17 +272,7 @@ pub fn resolve_helper_path_for_executable(executable: &Path) -> Result<PathBuf> 
         path: executable.to_path_buf(),
         reason: HELPER_EXECUTABLE_UNKNOWN,
     })?;
-    let directory = if cfg!(debug_assertions)
-        && parent.file_name().is_some_and(|name| name == DEPENDENCY_DIRECTORY)
-    {
-        parent.parent().ok_or_else(|| Error::StructuralHelperUnavailable {
-            path: executable.to_path_buf(),
-            reason: HELPER_EXECUTABLE_UNKNOWN,
-        })?
-    } else {
-        parent
-    };
-    let path = directory.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
+    let path = parent.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
     let metadata = std::fs::symlink_metadata(&path).map_err(|_| {
         Error::StructuralHelperUnavailable { path: path.clone(), reason: HELPER_MISSING }
     })?;

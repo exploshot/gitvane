@@ -1,3 +1,7 @@
+#[path = "support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 // see NGG-338
 
 use shared_types::{PrQuery, PrQueryState};
@@ -65,12 +69,12 @@ fn pull_request_for(id_seed: &str, number: i32, repository_id: &RecordId) -> Pul
 async fn seed_two_accounts_with_one_pull_request_each(store: &SqlStore) -> (RecordId, RecordId) {
     store.upsert_provider_account(provider_account()).await.expect("first account written");
     store
-        .upsert_provider_repository(provider_repository())
+        .seed_provider_repository(provider_repository())
         .await
         .expect("first provider repository written");
     store.upsert_provider_account(second_account()).await.expect("second account written");
     store
-        .upsert_provider_repository(second_provider_repository())
+        .seed_provider_repository(second_provider_repository())
         .await
         .expect("second provider repository written");
 

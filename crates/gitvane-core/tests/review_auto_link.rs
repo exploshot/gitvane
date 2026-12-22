@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use gitvane_core::repository_provider_links::{
     ProviderEndpoint, REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK,
     REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
@@ -140,7 +144,7 @@ async fn fixture_with_path(
         .expect("account stored");
     let provider_id = RecordId::generate().expect("provider repository id");
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: provider_id.clone(),
             provider_account_id: account_id,
             remote_repository_id: REMOTE_ID.to_string(),
@@ -170,7 +174,7 @@ async fn known_clone(
         .expect("repository identity");
     let id = RecordId::generate().expect("local repository id");
     store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             id: id.clone(),
             canonical_git_dir: LocalDirectoryPath::parse(canonical.to_str().expect("git dir"))
                 .expect("local directory"),
@@ -428,7 +432,7 @@ async fn linked_clone_metadata_error_preserves_the_stored_link() {
         .expect("repository lookup")
         .expect("repository exists");
     store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             canonical_git_dir: LocalDirectoryPath::parse(
                 blocker.join(".git").to_str().expect("blocked git directory path"),
             )

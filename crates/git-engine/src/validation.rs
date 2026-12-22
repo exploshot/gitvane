@@ -537,10 +537,6 @@ pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Er
     Ok(oid)
 }
 
-#[cfg(test)]
-#[path = "../tests/unit/validation.rs"]
-mod tests;
-
 pub(crate) fn nearest_existing_ancestor(path: &Path) -> Result<PathBuf, Error> {
     let mut candidate = path.to_path_buf();
     loop {

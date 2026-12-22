@@ -628,7 +628,3 @@ fn process_failure(
         (None, None) => fault(format!("history metadata process reported no exit: {stderr}")),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/history_topology.rs"]
-mod tests;

@@ -1188,10 +1188,6 @@ pub(super) fn missing_line() -> Error {
     Error::Validation { reason: LINE_MISSING.to_string() }
 }
 
-#[cfg(test)]
-#[path = "../../tests/unit/stack_restack_replay.rs"]
-mod tests;
-
 fn blocked_without_cause() -> Error {
     Error::Validation { reason: BLOCKED_WITHOUT_CAUSE.to_string() }
 }

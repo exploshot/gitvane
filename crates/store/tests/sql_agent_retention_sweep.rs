@@ -1,10 +1,11 @@
+#[path = "support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolBinding};
+
 use crate::sql_support::scratch;
 use shared_types::agent_history::PoolHistoryRetentionSettings;
 use shared_types::agent_runtime::AgentRunId;
-use store::{
-    AGENT_RETENTION_BATCH_MAX, BusFixture, MAX_HISTORY_AGE_MS, SqlStore, StoredAgentRun,
-    StoredModelPoolBinding, open_app_sql_store,
-};
+use store::{AGENT_RETENTION_BATCH_MAX, MAX_HISTORY_AGE_MS, SqlStore, open_app_sql_store};
 
 const TERMINAL_RUN_SEEDS: [u8; 3] = [81, 82, 83];
 const BINDINGS_PER_RUN: i64 = 1_000;
@@ -63,7 +64,7 @@ fn binding(run_id: &str, generation: i64, released_at_ms: Option<i64>) -> Stored
     }
 }
 
-fn seed_released_bindings(fixture: &BusFixture) {
+fn seed_released_bindings(fixture: &BusSeed) {
     let runs = TERMINAL_RUN_SEEDS.len() as i64;
     for (index, seed) in TERMINAL_RUN_SEEDS.iter().enumerate() {
         let run = AgentRunId::from_bytes([*seed; 16]).to_hex();
@@ -79,21 +80,21 @@ fn seed_released_bindings(fixture: &BusFixture) {
     }
 }
 
-fn bindings_of(fixture: &BusFixture) -> Vec<StoredModelPoolBinding> {
+fn bindings_of(fixture: &BusSeed) -> Vec<StoredModelPoolBinding> {
     fixture.model_pool_bindings().expect("binding population")
 }
 
-fn binding_count(fixture: &BusFixture) -> i64 {
+fn binding_count(fixture: &BusSeed) -> i64 {
     bindings_of(fixture).len() as i64
 }
 
-fn run_count(fixture: &BusFixture) -> i64 {
+fn run_count(fixture: &BusSeed) -> i64 {
     fixture.runs().expect("run population").len() as i64
 }
 
-fn seeded_store(directory: &std::path::Path) -> (SqlStore, BusFixture) {
+fn seeded_store(directory: &std::path::Path) -> (SqlStore, BusSeed) {
     let store = open_app_sql_store(directory).expect("store");
-    let fixture = BusFixture::open(directory).expect("durable fixture");
+    let fixture = BusSeed::open(directory).expect("durable fixture");
     seed_released_bindings(&fixture);
     assert_eq!(binding_count(&fixture), SEEDED_BINDINGS);
     assert_eq!(run_count(&fixture), TERMINAL_RUN_SEEDS.len() as i64);

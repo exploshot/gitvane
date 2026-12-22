@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{TooltipExt, meta_text, status_dot};
 use crate::element_ids::review_timeline_row_id;
@@ -45,8 +45,14 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
 }
 
 pub fn timeline_rows(rows: &[TimelineRow]) -> Div {
+    timeline_rows_with(rows, |_, row| row.into_any_element())
+}
+
+pub fn timeline_rows_with(rows: &[TimelineRow], wrap: impl Fn(usize, Div) -> AnyElement) -> Div {
     let last = rows.len().saturating_sub(1);
     v_flex().children(
-        rows.iter().enumerate().map(|(index, row)| timeline_row(index, row, index == last)),
+        rows.iter()
+            .enumerate()
+            .map(|(index, row)| wrap(index, timeline_row(index, row, index == last))),
     )
 }

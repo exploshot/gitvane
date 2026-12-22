@@ -2802,6 +2802,10 @@ pub fn agent_run_console_tab_id(tab: ConsoleTab) -> SharedString {
     SharedString::from(format!("{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug()))
 }
 
+pub fn flow_run_step_id(node_id: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_RUN_STEP_PREFIX}{node_id}"))
+}
+
 pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedString {
     let slug = match decision {
         FlowDecision::Approve => "approve",
@@ -2812,6 +2816,8 @@ pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedStr
     SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
 }
 pub const AGENT_MODE_MAP_ID: &str = "agent-mode-map";
+pub const FLOW_RUN_STEP_PREFIX: &str = "flow-run-step-";
+pub const FLOW_RUN_ISOLATION_ID: &str = "flow-run-isolation";
 pub const AGENT_MODE_METRICS_ID: &str = "agent-mode-metrics";
 pub const AGENT_MAP_SELECTOR: &str = "agent-map";
 pub const AGENT_MAP_EMPTY_SELECTOR: &str = "agent-map-empty";

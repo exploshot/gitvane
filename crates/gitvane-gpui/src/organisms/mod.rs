@@ -160,6 +160,7 @@ pub use flow_inspector::{flow_limits_inspector, flow_step_inspector, flow_versio
 pub use flow_palette::flow_palette;
 pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;
+pub(crate) use flow_side_panel::flow_decision_button;
 pub use flow_side_panel::flow_side_panel;
 pub use flow_workspace::flow_workspace;
 pub use forge_repositories::{ForgeHandler, ForgeRowMode, forge_repositories};

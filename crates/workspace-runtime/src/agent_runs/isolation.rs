@@ -1,6 +1,71 @@
+use shared_types::flow::{FlowDefinition, FlowNodeType};
+
 use super::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IsolationPreflight {
+    pub backend: Option<IsolationClass>,
+    pub refusal: Option<MicroVmRefusal>,
+    pub sandbox_opt_in: bool,
+}
+
+impl IsolationPreflight {
+    pub fn ready(&self) -> bool {
+        match self.backend {
+            Some(IsolationClass::MicroVm) => true,
+            Some(IsolationClass::OsSandbox) => self.sandbox_opt_in,
+            Some(IsolationClass::DirectProcess) | None => false,
+        }
+    }
+}
+
+fn agent_kind(node: FlowNodeType) -> Option<RunKind> {
+    match node {
+        FlowNodeType::AgentsPlan => Some(RunKind::LocalTask),
+        FlowNodeType::AgentsRun => Some(RunKind::Author),
+        FlowNodeType::AgentsReview => Some(RunKind::Reviewer),
+        FlowNodeType::PackageReceived
+        | FlowNodeType::ControlRetry
+        | FlowNodeType::ControlAttention
+        | FlowNodeType::DeliveryHarvest
+        | FlowNodeType::DeliveryIntegrate
+        | FlowNodeType::DeliveryCleanup => None,
+    }
+}
+
 impl RunServices {
+    pub fn flow_isolation_preflight(
+        &self,
+        repository: &Path,
+        definition: &FlowDefinition,
+    ) -> Result<IsolationPreflight> {
+        let mut preflight = IsolationPreflight {
+            backend: Some(IsolationClass::MicroVm),
+            refusal: None,
+            sandbox_opt_in: false,
+        };
+        for kind in definition.nodes.iter().filter_map(|node| agent_kind(node.kind)) {
+            let (backend, refusal) = self.isolation_status_for(kind, None)?;
+            if backend == Some(IsolationClass::MicroVm) {
+                continue;
+            }
+            let sandbox_opt_in = backend == Some(IsolationClass::OsSandbox)
+                && self.os_sandbox_opted_in(repository)?;
+            preflight = IsolationPreflight { backend, refusal, sandbox_opt_in };
+            if !preflight.ready() {
+                break;
+            }
+        }
+        Ok(preflight)
+    }
+
+    fn os_sandbox_opted_in(&self, repository: &Path) -> Result<bool> {
+        let admission = self.scope.admit(repository)?;
+        self.scope.require_granted_common_directory(admission.common())?;
+        Ok(crate::repository_settings::read(self.store.as_ref(), admission.common())?
+            .os_sandbox_agents())
+    }
+
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
         self.select_backend(isolation).map(|(runner, _)| runner)
     }

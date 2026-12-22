@@ -1,22 +1,22 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, badge, button, muted_text, press,
-    section_title, text_action,
+    pressable, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     FLOW_PANEL_SELECTOR, FLOW_PANEL_TOGGLE_ID, FLOW_RUNS_DETAILS_SELECTOR, FLOW_RUNS_REFRESH_ID,
-    flow_action_id, flow_decision_id,
+    flow_action_id, flow_decision_id, flow_run_step_id,
 };
 use crate::model::{
-    FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, allowed_flow_decisions,
+    FlowAction, FlowDecision, FlowDetailRow, FlowLibraryModel, FlowTab, allowed_flow_decisions,
     execution_detail_rows, execution_output_lines, execution_run_links, execution_state_label,
     execution_step_rows, execution_tone, flow_detail_rows,
 };
-use crate::molecules::{inspector_field_row, timeline_rows};
+use crate::molecules::{inspector_field_row, timeline_rows_with};
 use crate::organisms::{
     flow_limits_inspector, flow_step_inspector, flow_versions_inspector, side_panel,
 };
@@ -43,19 +43,49 @@ fn run_links(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -
     layout::column(layout::COMPACT).children(rows)
 }
 
-fn run_body(
+pub(crate) fn flow_decision_button(
+    target: &str,
+    execution_id: &str,
+    decision: FlowDecision,
+    on_action: &ActionHandler<FlowAction>,
+) -> Stateful<Div> {
+    let action = FlowAction::DecideRun { execution: execution_id.to_owned(), decision };
+    button(
+        if decision.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
+        flow_decision_id(target, decision),
+        decision.label(),
+        press(action_click(on_action, action)),
+    )
+}
+
+fn run_steps(
     execution: &FlowExecution,
+    selected: Option<&str>,
     now_seconds: i64,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let decisions = allowed_flow_decisions(execution.state).into_iter().map(|decision| {
-        button(
-            if decision.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
-            flow_decision_id(&execution.id, decision),
-            decision.label(),
-            press(action_click(on_action, FlowAction::Decide(decision))),
-        )
-    });
+    timeline_rows_with(&execution_step_rows(execution, now_seconds), |index, row| {
+        let Some(node) = execution.nodes.get(index) else {
+            return row.into_any_element();
+        };
+        let select = action_click(on_action, FlowAction::SelectStep(node.node_id.clone()));
+        pressable(row, flow_run_step_id(&node.node_id), press(select))
+            .when(selected == Some(node.node_id.as_str()), |row| {
+                row.bg(rgb(theme::palette().surface_raised))
+            })
+            .into_any_element()
+    })
+}
+
+fn run_body(
+    execution: &FlowExecution,
+    selected: Option<&str>,
+    now_seconds: i64,
+    on_action: &ActionHandler<FlowAction>,
+) -> Div {
+    let decisions = allowed_flow_decisions(execution.state)
+        .into_iter()
+        .map(|decision| flow_decision_button(&execution.id, &execution.id, decision, on_action));
     v_flex()
         .debug_selector(|| FLOW_RUNS_DETAILS_SELECTOR.to_owned())
         .gap_3()
@@ -74,7 +104,7 @@ fn run_body(
         )
         .child(field_rows(execution_detail_rows(execution, now_seconds)))
         .child(section_title(copy::FLOW_STEPS_TITLE))
-        .child(timeline_rows(&execution_step_rows(execution, now_seconds)))
+        .child(run_steps(execution, selected, now_seconds, on_action))
         .child(run_links(execution, on_action))
         .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
         .children(execution_output_lines(execution, now_seconds).into_iter().map(muted_text))
@@ -94,7 +124,7 @@ fn subject(
         FlowTab::Runs => model.runs().selected().map(|execution| {
             (
                 copy::FLOW_PANEL_RUN_TITLE,
-                run_body(execution, now_seconds, on_action).into_any_element(),
+                run_body(execution, model.canvas_step(), now_seconds, on_action).into_any_element(),
             )
         }),
         FlowTab::Designer => {

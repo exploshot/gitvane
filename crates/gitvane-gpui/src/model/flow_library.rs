@@ -1,9 +1,11 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, FlowRejection, Result};
+use shared_types::IsolationClass;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord, FlowSummary,
 };
+use workspace_runtime::agent_runs::IsolationPreflight;
 use workspace_runtime::{flow_edit, flows};
 
 use super::flow_edits::{self, FlowStepper};
@@ -14,6 +16,26 @@ use super::node_canvas::Point2;
 use crate::copy;
 
 const FLOW_HISTORY_LIMIT: usize = 100;
+
+pub struct CanvasView<'a> {
+    pub key: &'a str,
+    pub definition: &'a FlowDefinition,
+    pub execution: Option<&'a FlowExecution>,
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IsolationGate {
+    Checking,
+    Checked(IsolationPreflight),
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsolationFix {
+    EnableSandbox,
+    PrepareGuest,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlowField {
@@ -80,7 +102,8 @@ pub enum FlowAction {
     ViewVersionYaml(u32),
     CopyVersion(u32),
     OpenAgentRun(String),
-    Decide(FlowDecision),
+    FixIsolation(IsolationFix),
+    DecideRun { execution: String, decision: FlowDecision },
     ConfirmDecision,
     DismissDecision,
 }
@@ -150,14 +173,20 @@ pub struct FlowLibraryModel {
     clipboard: Option<FlowNode>,
     yaml: String,
     yaml_base: Option<String>,
+    isolation: Option<(PathBuf, IsolationGate)>,
 }
 
 impl FlowLibraryModel {
     pub fn apply(&mut self, listing: FlowListing) -> Option<String> {
         if let Some(id) = listing.opened {
-            self.reset_selection(Some(id));
+            let focus = self.focus;
             self.close_new();
             self.close_import();
+            if self.holds_edits() {
+                self.focus = focus;
+            } else {
+                self.reset_selection(Some(id));
+            }
         }
         self.loaded = true;
         self.summaries = listing.summaries;
@@ -177,8 +206,42 @@ impl FlowLibraryModel {
         self.more_open = false;
         self.draft = None;
         self.validated = false;
+        self.isolation = None;
         self.clear_history();
         self.sync_node_text();
+    }
+
+    pub fn holds_edits(&self) -> bool {
+        self.dirty()
+            || self.yaml_unapplied()
+            || matches!(self.focus, Some(FlowField::NodeLabel | FlowField::NodeRole))
+    }
+
+    pub fn canvas(&self) -> Option<CanvasView<'_>> {
+        match self.runs.tab() {
+            FlowTab::Runs => self.runs.selected().map(|execution| CanvasView {
+                key: &execution.id,
+                definition: &execution.definition,
+                execution: Some(execution),
+                read_only: true,
+            }),
+            FlowTab::Designer => Some(CanvasView {
+                key: &self.record()?.summary.id,
+                definition: self.working()?,
+                execution: self
+                    .runs
+                    .selected()
+                    .filter(|execution| RunFilter::Running.admits(execution.state)),
+                read_only: false,
+            }),
+        }
+    }
+
+    pub fn canvas_step(&self) -> Option<&str> {
+        match self.runs.tab() {
+            FlowTab::Runs => self.runs.step(),
+            FlowTab::Designer => self.step(),
+        }
     }
 
     fn clear_history(&mut self) {
@@ -266,12 +329,12 @@ impl FlowLibraryModel {
     }
 
     pub fn step_slot(&self) -> Option<usize> {
-        let id = self.step.as_deref()?;
-        self.working()?.nodes.iter().position(|node| node.id == id)
+        let id = self.canvas_step()?;
+        self.canvas()?.definition.nodes.iter().position(|node| node.id == id)
     }
 
     pub fn node_id(&self, slot: usize) -> Option<String> {
-        self.working()?.nodes.get(slot).map(|node| node.id.clone())
+        self.canvas()?.definition.nodes.get(slot).map(|node| node.id.clone())
     }
 
     pub fn step(&self) -> Option<&str> {
@@ -279,6 +342,10 @@ impl FlowLibraryModel {
     }
 
     pub fn select_step(&mut self, id: String) {
+        if self.runs.tab() == FlowTab::Runs {
+            self.runs.select_step(id);
+            return;
+        }
         self.step = if self.step.as_deref() == Some(id.as_str()) { None } else { Some(id) };
         self.sync_node_text();
     }
@@ -655,6 +722,7 @@ impl FlowLibraryModel {
         match self.prepared.take() {
             Some(draft) => {
                 self.run.apply_draft(draft);
+                self.isolation = None;
                 self.focus(Some(FlowField::Run(RunField::Title)))
             }
             None => Ok(()),
@@ -679,6 +747,7 @@ impl FlowLibraryModel {
             return Ok(());
         }
         self.run.open();
+        self.isolation = None;
         self.focus(Some(FlowField::Run(RunField::Title)))
     }
 
@@ -691,11 +760,82 @@ impl FlowLibraryModel {
         self.run.toggle_plan();
     }
 
-    pub fn start_blocker(&self) -> Option<&'static str> {
+    pub fn start_blocker(&self) -> Option<String> {
         if self.dirty() {
-            return Some(copy::FLOW_RUN_NEEDS_SAVED_DRAFT);
+            return Some(copy::FLOW_RUN_NEEDS_SAVED_DRAFT.to_owned());
         }
-        self.run.start_blocker(self.record().is_some_and(|record| !record.versions.is_empty()))
+        self.run
+            .start_blocker(self.record().is_some_and(|record| !record.versions.is_empty()))
+            .map(str::to_owned)
+            .or_else(|| self.isolation_blocker())
+    }
+
+    fn isolation_gate(&self) -> Option<IsolationGate> {
+        let (path, gate) = self.isolation.as_ref()?;
+        (self.run.repository() == Some(path.as_path())).then_some(*gate)
+    }
+
+    fn isolation_blocker(&self) -> Option<String> {
+        let preflight = match self.isolation_gate() {
+            Some(IsolationGate::Checked(preflight)) => preflight,
+            Some(IsolationGate::Failed) => return Some(copy::FLOW_ISOLATION_FAILED.to_owned()),
+            Some(IsolationGate::Checking) | None => {
+                return Some(copy::FLOW_ISOLATION_CHECKING.to_owned());
+            }
+        };
+        if preflight.ready() {
+            return None;
+        }
+        let reason = if preflight.backend == Some(IsolationClass::OsSandbox) {
+            copy::FLOW_ISOLATION_NEEDS_OPT_IN
+        } else {
+            copy::FLOW_ISOLATION_UNAVAILABLE
+        };
+        Some(match preflight.refusal {
+            Some(refusal) => copy::labelled(reason, refusal),
+            None => reason.to_owned(),
+        })
+    }
+
+    pub fn isolation_fix(&self) -> Option<IsolationFix> {
+        match self.isolation_gate()? {
+            IsolationGate::Checked(preflight) if !preflight.ready() => {
+                Some(if preflight.backend == Some(IsolationClass::OsSandbox) {
+                    IsolationFix::EnableSandbox
+                } else {
+                    IsolationFix::PrepareGuest
+                })
+            }
+            IsolationGate::Checked(_) | IsolationGate::Checking | IsolationGate::Failed => None,
+        }
+    }
+
+    pub fn preflight_request(&mut self) -> Option<(PathBuf, FlowDefinition)> {
+        if !self.run.is_open() || self.isolation_gate().is_some() {
+            return None;
+        }
+        let path = self.run.repository()?.to_path_buf();
+        let definition = self.record()?.versions.last()?.definition.clone();
+        self.isolation = Some((path.clone(), IsolationGate::Checking));
+        Some((path, definition))
+    }
+
+    pub fn apply_preflight(&mut self, path: &Path, preflight: IsolationPreflight) {
+        if let Some((checked, gate)) = &mut self.isolation
+            && checked == path
+        {
+            *gate = IsolationGate::Checked(preflight);
+        }
+    }
+
+    pub fn fail_preflight(&mut self) {
+        if let Some((_, gate)) = &mut self.isolation {
+            *gate = IsolationGate::Failed;
+        }
+    }
+
+    pub fn reset_preflight(&mut self) {
+        self.isolation = None;
     }
 
     pub fn can_start(&self) -> bool {

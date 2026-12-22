@@ -308,7 +308,8 @@ pub use flow_canvas::{
 };
 pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name, flow_version_label,
+    CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, IsolationFix,
+    flow_state_name, flow_version_label,
 };
 pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{

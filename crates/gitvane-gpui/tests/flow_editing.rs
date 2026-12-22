@@ -1,5 +1,14 @@
-use gitvane_gpui::model::{FlowAction, FlowField, FlowLibraryModel};
-use shared_types::flow::{FlowNodeType, FlowRecord, FlowSummary, FlowVersion};
+use std::path::PathBuf;
+
+use gitvane_gpui::model::{
+    FlowAction, FlowField, FlowLibraryModel, FlowListing, RepositoryChoice, RunField,
+};
+use shared_types::IsolationClass;
+use shared_types::flow::{
+    FlowExecution, FlowExecutionState, FlowNodeType, FlowPackage, FlowRecord, FlowSummary,
+    FlowVersion,
+};
+use workspace_runtime::agent_runs::IsolationPreflight;
 use workspace_runtime::flows;
 
 const GRID: i32 = 16;
@@ -93,4 +102,71 @@ fn typed_yaml_holds_every_action_that_would_replace_it() {
     assert!(replacing.iter().all(|action| model.holds_yaml(action)));
     assert!(!model.holds_yaml(&FlowAction::ApplyYaml));
     assert_eq!(model.text(FlowField::Yaml), "typed");
+}
+
+#[test]
+fn a_flow_created_in_flight_keeps_the_yaml_typed_before_it_lands() {
+    let mut model = model();
+    model.toggle_yaml().expect("yaml");
+    model.set_text(FlowField::Yaml, "typed".to_owned());
+    let opened = Some("another-flow".to_owned());
+    let selected = model.apply(FlowListing { opened, summaries: Vec::new() });
+    assert_ne!(selected.as_deref(), Some("another-flow"));
+    assert_eq!(model.text(FlowField::Yaml), "typed");
+}
+
+#[test]
+fn a_run_cannot_start_until_isolation_is_ready() {
+    let mut model = model();
+    let path = PathBuf::from("/repository");
+    let choice = RepositoryChoice { path: path.clone(), label: "repository".to_owned() };
+    model.set_repositories(vec![choice], None);
+    model.open_run().expect("open");
+    model.set_text(FlowField::Run(RunField::Title), "title".to_owned());
+    model.set_text(FlowField::Run(RunField::TargetBranch), "main".to_owned());
+    assert!(!model.can_start());
+    assert!(model.preflight_request().is_some());
+    let backend = Some(IsolationClass::OsSandbox);
+    let refused = IsolationPreflight { backend, refusal: None, sandbox_opt_in: false };
+    model.apply_preflight(&path, refused);
+    assert!(!model.can_start());
+    model.apply_preflight(&path, IsolationPreflight { sandbox_opt_in: true, ..refused });
+    assert!(model.can_start());
+}
+
+#[test]
+fn the_run_canvas_shows_the_pinned_definition_read_only() {
+    let mut model = model();
+    let pinned = flows::built_in_definition();
+    let node = pinned.nodes.first().expect("node").id.clone();
+    model.add_node(FlowNodeType::ControlAttention, (0.0, 0.0)).expect("edit");
+    model.show_started(FlowExecution {
+        id: "run".to_owned(),
+        flow_id: pinned.id.clone(),
+        version: 1,
+        definition: pinned.clone(),
+        package: FlowPackage {
+            repository_path: "/repository".to_owned(),
+            title: "title".to_owned(),
+            brief: String::new(),
+            target_branch: "main".to_owned(),
+            plan: None,
+            multiplan_approval: None,
+        },
+        multiplan_build_local_pr_id: None,
+        plan: Vec::new(),
+        state: FlowExecutionState::Running,
+        current_node_id: node.clone(),
+        revision: 1,
+        nodes: Vec::new(),
+        events: Vec::new(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    });
+    model.select_step(node.clone());
+    let canvas = model.canvas().expect("canvas");
+    assert!(canvas.read_only);
+    assert_eq!(canvas.definition, &pinned);
+    assert_eq!(model.canvas_step(), Some(node.as_str()));
+    assert_eq!(model.step_slot(), Some(0));
 }

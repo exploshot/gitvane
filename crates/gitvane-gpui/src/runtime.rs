@@ -98,7 +98,7 @@ use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
-use shared_types::flow::{FlowExecution, FlowPackage};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
 use shared_types::forge_repository::{ForgeRepositoryPage, ForgeRepositoryQuery};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
@@ -155,7 +155,7 @@ use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
-use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
@@ -234,6 +234,7 @@ const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const FLOW_ISOLATION_OPERATION: &str = "flow_isolation_preflight";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
@@ -1151,6 +1152,21 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let runner = live_runner(&cell, &session)?;
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
+        })
+    }
+
+    pub fn flow_isolation(
+        &self,
+        path: PathBuf,
+        definition: FlowDefinition,
+    ) -> RuntimeFuture<IsolationPreflight> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            run_blocking(FLOW_ISOLATION_OPERATION, move || {
+                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&path, &definition)
+            })
+            .await
         })
     }
 

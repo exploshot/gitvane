@@ -116,6 +116,7 @@ pub use egress::*;
 use inbox::*;
 #[cfg(feature = "test-support")]
 pub use inbox::{inbox_relay_attach_window_for_test, inbox_relay_bind_window_for_test};
+pub use isolation::IsolationPreflight;
 pub use output::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

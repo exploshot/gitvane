@@ -323,6 +323,7 @@ pub struct FlowRunsModel {
     filter: RunFilter,
     executions: Vec<FlowExecution>,
     selected: Option<String>,
+    step: Option<String>,
     loaded: bool,
     pending_decision: Option<(String, FlowDecision)>,
 }
@@ -406,6 +407,15 @@ impl FlowRunsModel {
         if self.executions.iter().any(|execution| execution.id == id) {
             self.selected = Some(id.to_owned());
         }
+    }
+
+    pub fn step(&self) -> Option<&str> {
+        let step = self.step.as_deref()?;
+        self.selected()?.definition.nodes.iter().any(|node| node.id == step).then_some(step)
+    }
+
+    pub fn select_step(&mut self, id: String) {
+        self.step = if self.step() == Some(id.as_str()) { None } else { Some(id) };
     }
 
     pub fn apply_execution(&mut self, execution: FlowExecution) {

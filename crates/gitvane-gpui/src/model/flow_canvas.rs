@@ -223,6 +223,7 @@ pub struct FlowCanvasSession {
     definition: Option<FlowDefinition>,
     scene: Scene,
     gesture: Gesture,
+    read_only: bool,
 }
 
 impl Default for FlowCanvasSession {
@@ -232,6 +233,7 @@ impl Default for FlowCanvasSession {
             definition: None,
             scene: Scene::default(),
             gesture: Gesture::Pan,
+            read_only: false,
         }
     }
 }
@@ -245,7 +247,14 @@ impl FlowCanvasSession {
         &self.scene
     }
 
-    pub fn settle(&mut self, flow_id: &str, size: Point2, definition: &FlowDefinition) {
+    pub fn settle(
+        &mut self,
+        key: &str,
+        size: Point2,
+        definition: &FlowDefinition,
+        read_only: bool,
+    ) {
+        self.read_only = read_only;
         let shown = match &self.gesture {
             Gesture::Move { slot, origin, shift } => {
                 let mut moved = definition.clone();
@@ -264,7 +273,7 @@ impl FlowCanvasSession {
             self.scene = flow_scene(&shown);
             self.definition = Some(shown.into_owned());
         }
-        self.pan_zoom.settle(flow_id, size, self.scene.bounds);
+        self.pan_zoom.settle(key, size, self.scene.bounds);
     }
 
     pub fn pan_zoom(&mut self) -> &mut PanZoom {
@@ -272,7 +281,7 @@ impl FlowCanvasSession {
     }
 
     fn grab(&self, point: Point2) -> Gesture {
-        let Some(definition) = &self.definition else {
+        let Some(definition) = self.definition.as_ref().filter(|_| !self.read_only) else {
             return Gesture::Pan;
         };
         let ports = flow_ports(definition, &self.scene, self.pan_zoom.viewport());

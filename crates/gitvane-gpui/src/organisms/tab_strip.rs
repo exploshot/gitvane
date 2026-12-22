@@ -33,6 +33,7 @@ pub struct RepositoryTab {
     pub label: SharedString,
     pub status: TabStatus,
     pub offset_px: f32,
+    pub agents: usize,
 }
 
 pub type TabPressHandler = Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>;
@@ -132,7 +133,11 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
                     },
                     label: repository.label.clone(),
                     current: entry.selected,
-                    repository: Some(TabRepository { index, status: repository.status.clone() }),
+                    repository: Some(TabRepository {
+                        index,
+                        status: repository.status.clone(),
+                        agents: repository.agents,
+                    }),
                     offset_px: repository.offset_px,
                     width_px,
                 },

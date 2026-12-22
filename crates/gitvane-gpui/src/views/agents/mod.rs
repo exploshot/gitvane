@@ -33,8 +33,8 @@ use crate::model::{
     AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionGate,
     DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
     FlowListing, FlowTab, IsolationFix, ManagedPage, Rect, ReplayOutcome, RepositoryChoice,
-    RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre,
-    metrics_view, publish_notice, step_target,
+    RunControl, RunDraft, RunGroup, RunRow, Selection, SourceState, SplitSide, TaskBase,
+    canvas_centre, metrics_view, publish_notice, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -81,6 +81,7 @@ pub struct AgentsView {
     shown: bool,
     poll_in_flight: bool,
     rerun_pending: bool,
+    flow_started: bool,
     reload: ReloadState,
     epoch: u64,
     messages: Entity<MessageCentre>,
@@ -131,6 +132,7 @@ impl AgentsView {
             shown: false,
             poll_in_flight: false,
             rerun_pending: false,
+            flow_started: false,
             reload: ReloadState::default(),
             epoch: 0,
             messages,
@@ -152,6 +154,11 @@ impl AgentsView {
 
     pub fn active_run_ids(&self) -> HashSet<AgentRunId> {
         self.runs.active_ids()
+    }
+
+    pub fn running_agents(&self) -> Option<(PathBuf, usize)> {
+        let running = self.runs.group_count(RunGroup::Active);
+        self.repository.clone().filter(|_| running > 0).map(|path| (path, running))
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
@@ -181,6 +188,7 @@ impl AgentsView {
             self.epoch += 1;
             self.poll_in_flight = false;
             self.rerun_pending = false;
+            self.flow_started = false;
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_repository(self.repository.as_deref());
@@ -337,6 +345,9 @@ impl AgentsView {
                 view.runs.apply_leases(leases);
                 view.runs.apply_stats(stats);
                 view.publish_attention(cx);
+                if view.runs.ownership_open() {
+                    view.reload_map(cx);
+                }
                 if let Some(run_id) = view.selected_run_id() {
                     view.load_detail(run_id, false, cx);
                 }
@@ -499,9 +510,8 @@ impl AgentsView {
             self.reload_runs(cx);
             return;
         }
-        if (!self.shown && self.runs.active_count() == 0)
-            || (self.shown && !self.runs.mode().needs_runs())
-        {
+        let idle = !self.flow_started && self.runs.active_count() == 0;
+        if idle && (!self.shown || !self.runs.mode().needs_runs()) {
             return;
         }
         self.poll_in_flight = true;
@@ -517,6 +527,9 @@ impl AgentsView {
                     ReplayOutcome::Reload => view.reload_runs(cx),
                     ReplayOutcome::Refresh(ids) => {
                         let selected = view.selected_run_id().filter(|run_id| ids.contains(run_id));
+                        if !ids.is_empty() && view.runs.ownership_open() {
+                            view.load_map(None, cx);
+                        }
                         view.refresh_metrics(ids, cx);
                         if let Some(run_id) = selected {
                             view.load_detail(run_id, false, cx);
@@ -612,6 +625,12 @@ impl AgentsView {
                 self.channel_tab_opened(cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::ToggleOwnership => {
+                self.runs.toggle_ownership();
+                if self.runs.ownership_open() {
+                    self.reload_map(cx);
+                }
+            }
             AgentRunAction::SetDetailTab(tab) => {
                 self.runs.set_detail_tab(tab);
                 self.channel_tab_opened(cx);
@@ -945,6 +964,7 @@ impl AgentsView {
             |view, execution, cx| {
                 view.model.close_run();
                 let flow_id = execution.flow_id.clone();
+                view.flow_started = true;
                 view.model.show_started(execution);
                 view.load_runs(flow_id, cx);
             },
@@ -1392,6 +1412,7 @@ impl Render for AgentsView {
                             &on_run_action,
                             &run_search,
                             width,
+                            self.map.worktrees(),
                         ))
                         .child(split_gutter(Some(rail_handle)))
                         .child(agent_run_inspector(
@@ -1412,7 +1433,7 @@ impl Render for AgentsView {
                     ))
                     .children(self.environment_confirmation(cx))
             }
-            AgentsMode::Map => pane(row().child(self.map_surface(cx))),
+            AgentsMode::Map => pane(row().child(self.map_surface(now, &log_filter, cx))),
             AgentsMode::Metrics => pane(row().child(agent_metrics(&metrics_view(&self.runs)))),
             AgentsMode::Flows => {
                 let panel = flow_side_panel(&self.model, now, &on_action);

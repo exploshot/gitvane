@@ -182,9 +182,9 @@ pub use agent_channels::{
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
 };
-pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
+pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget, MapWorktree, Worktrees};
 pub use agent_metrics::{
-    KindRow, MetricsReady, MetricsView, Share, ShareRow, TILE_LABELS, metrics_view,
+    KindRow, MetricsReady, MetricsView, RunInspection, Share, ShareRow, TILE_LABELS, metrics_view,
     throughput_window_start_ms,
 };
 pub use agent_runs::{

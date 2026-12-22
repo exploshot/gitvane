@@ -120,6 +120,7 @@ pub const TAB_MENU_ID: &str = "tab-menu";
 const TAB_MENU_REPOSITORY_PREFIX: &str = "tab-menu-repository-";
 const TAB_MENU_SELECTED_PREFIX: &str = "tab-menu-selected-";
 const TAB_LOCAL_PREFIX: &str = "tab-local-";
+const TAB_AGENTS_PREFIX: &str = "tab-agents-";
 const TAB_REMOTE_HOST_PREFIX: &str = "tab-remote-host-";
 const TAB_REMOTE_HEALTH_PREFIX: &str = "tab-remote-health-";
 const TAB_UNAVAILABLE_PREFIX: &str = "tab-unavailable-";
@@ -285,6 +286,10 @@ pub fn tab_menu_selected_selector(index: usize) -> String {
 prefixed_id!(view_menu_item_id, VIEW_MENU_ITEM_PREFIX, &str);
 
 prefixed_id!(tab_menu_repository_id, TAB_MENU_REPOSITORY_PREFIX, usize);
+
+pub fn tab_agents_selector(index: usize) -> String {
+    format!("{TAB_AGENTS_PREFIX}{index}")
+}
 
 pub fn tab_local_selector(index: usize) -> String {
     format!("{TAB_LOCAL_PREFIX}{index}")
@@ -2845,6 +2850,12 @@ pub const AGENT_MAP_EMPTY_SELECTOR: &str = "agent-map-empty";
 pub const AGENT_MAP_NEW_TASK_ID: &str = "agent-map-new-task";
 pub const AGENT_MAP_OPEN_FLOWS_ID: &str = "agent-map-open-flows";
 pub const AGENT_MAP_NODE_PREFIX: &str = "agent-map-node-";
+pub const AGENT_MAP_CONSOLE_ID: &str = "agent-map-console";
+pub const AGENT_MAP_OPEN_RUN_ID: &str = "agent-map-open-run";
+pub const AGENT_OWNERSHIP_PREFIX: &str = "agent-ownership-";
+pub const AGENT_OWNERSHIP_ROW_PREFIX: &str = "agent-ownership-row-";
+pub const AGENT_OWNERSHIP_LIST_ID: &str = "agent-ownership-list";
+pub const AGENT_METRICS_RUN_SELECTOR: &str = "agent-metrics-run";
 pub const AGENT_METRICS_SELECTOR: &str = "agent-metrics";
 pub const AGENT_METRICS_RUNS_SELECTOR: &str = "agent-metrics-runs";
 pub const AGENT_METRICS_SUCCESS_SELECTOR: &str = "agent-metrics-success";

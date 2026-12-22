@@ -356,11 +356,10 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
             Some(shared_errors::Error::ViewStateRecovery { detail, .. }) => detail,
             other => panic!("{field}: expected typed recovery, got {other:?}"),
         };
-        let expected_detail =
-            match field.split_once('.') {
-                Some((parent @ ("graph_reveal" | "open_summary"), _)) => parent,
-                _ => field,
-            };
+        let expected_detail = match field.split_once('.') {
+            Some((parent @ ("graph_reveal" | "open_summary"), _)) => parent,
+            _ => field,
+        };
         assert!(detail.contains(expected_detail), "{field}: {detail}");
         let restored = read.state.unwrap();
         assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width, "{field}");

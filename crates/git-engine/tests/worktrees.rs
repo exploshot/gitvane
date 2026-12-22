@@ -1,3 +1,5 @@
+use crate::common::ScratchRepo as Fixture;
+
 use std::{
     path::{Path, PathBuf},
     process,
@@ -110,11 +112,6 @@ const UNRESOLVABLE_ANCESTOR_FRAGMENT: &str = "ancestor cannot be canonicalized";
 const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
 const MINIMUM_LINKED_WORKTREE_POPULATION: usize = 1;
 
-struct Fixture {
-    path: PathBuf,
-    repo: Repository,
-}
-
 struct BareFixture {
     root: PathBuf,
     bare_path: PathBuf,
@@ -125,12 +122,6 @@ struct BareFixture {
 impl Drop for BareFixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
     }
 }
 

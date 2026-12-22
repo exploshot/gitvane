@@ -412,9 +412,7 @@ const BRANCH_TOPIC: &str = "topic";
 const FIXTURE_COMMIT_COUNT: usize = 2;
 
 fn commit_empty(repository: &Path, message: &str) -> String {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(repository)
+    let status = test_support::git_command(repository)
         .args(FIXTURE_IDENTITY)
         .args(["commit", "--allow-empty", "-m", message])
         .status()
@@ -424,7 +422,7 @@ fn commit_empty(repository: &Path, message: &str) -> String {
 }
 
 fn git_stdout(repository: &Path, args: &[&str]) -> String {
-    let output = Command::new("git").arg("-C").arg(repository).args(args).output().unwrap();
+    let output = test_support::git_output(repository, args);
     assert!(output.status.success());
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
@@ -468,9 +466,7 @@ const DIRTY_FILE: &str = "dirty.txt";
 
 fn add_worktree(repository: &Path, parent: &Path, name: &str) -> PathBuf {
     let path = parent.join(name);
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(repository)
+    let status = test_support::git_command(repository)
         .args(["worktree", "add", "-b", name])
         .arg(&path)
         .status()

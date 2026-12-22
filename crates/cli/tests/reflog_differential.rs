@@ -1,7 +1,8 @@
 use crate::common;
+use crate::common::configure_committer as configure_identity;
 use test_support::git_output as git;
 
-use common::{AUTHOR, EMAIL, TRACKED, gv_in, repository};
+use common::{TRACKED, gv_in, repository};
 use std::fs;
 use std::path::Path;
 
@@ -12,12 +13,6 @@ const ROOT_MESSAGE: &str = "root amended";
 const RESET_REVISION: &str = "HEAD~1";
 const RESET_SUBJECT: &str = "reset: moving to HEAD~1";
 const REVERT_SUBJECT: &str = "revert: Revert \"second\"";
-
-fn configure_identity(fixture: &common::Fixture) {
-    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
-    let mut config = fixture.repo.config().unwrap();
-    config.set_bool("commit.gpgsign", false).unwrap();
-}
 
 fn add_second(fixture: &common::Fixture) {
     fs::write(fixture.path.join(TRACKED), SECOND_CONTENT).unwrap();
@@ -58,7 +53,7 @@ fn reset_reflog_preserves_the_typed_revision() {
     let stock = repository();
     let gv = repository();
     for fixture in [&stock, &gv] {
-        configure_identity(fixture);
+        configure_identity(&fixture.repo);
         add_second(fixture);
     }
     let branch = gv.repo.head().unwrap().shorthand().unwrap().to_owned();
@@ -75,7 +70,7 @@ fn assert_amend_reflog_matches_git(root: bool) {
     let stock = repository();
     let gv = repository();
     for fixture in [&stock, &gv] {
-        configure_identity(fixture);
+        configure_identity(&fixture.repo);
         if !root {
             add_second(fixture);
         }
@@ -100,7 +95,7 @@ fn revert_reflog_matches_git() {
     let stock = repository();
     let gv = repository();
     for fixture in [&stock, &gv] {
-        configure_identity(fixture);
+        configure_identity(&fixture.repo);
         add_second(fixture);
     }
     let stock_output = git(&stock.path, &["revert", "--no-edit", "HEAD"]);

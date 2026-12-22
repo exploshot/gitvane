@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::process::Command;
 
 use git_fixtures::git;
 use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
@@ -12,9 +11,7 @@ const EXPECTED_FILES: usize = 3;
 fn commit(path: &Path, file: &str, content: &str) {
     std::fs::write(path.join(file), content).expect("fixture file written");
     git(path, &["add", file]);
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let output = git_fixtures::git_command(path)
         .args(["commit", "-m", file])
         .env("GIT_AUTHOR_DATE", COMMIT_TIME)
         .env("GIT_COMMITTER_DATE", COMMIT_TIME)

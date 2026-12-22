@@ -2,7 +2,7 @@ use crate::common;
 
 use common::{AUTHOR, EMAIL, TRACKED, assert_success, gv_in, json_in};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 const OTHER: &str = "nested/other.txt";
 const DIRECTORY: &str = "nested";
@@ -11,7 +11,7 @@ const RENAME_BASE: &str = "line1\nline2\nline3\nextra line\n";
 const RENAME_EDITED: &str = "line1\nline2\nline3\nextra line\nfeature line\n";
 
 fn stock_diff(repository: &Path, args: &[&str]) -> Output {
-    Command::new("git").arg("-C").arg(repository).arg("diff").args(args).output().unwrap()
+    test_support::git_command(repository).arg("diff").args(args).output().unwrap()
 }
 
 #[test]

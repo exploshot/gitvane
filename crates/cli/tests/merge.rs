@@ -86,9 +86,7 @@ fn linked_merge_fixture() -> (common::Fixture, std::path::PathBuf) {
 fn linked_merge_fixture_at(name: &str) -> (common::Fixture, std::path::PathBuf) {
     let fixture = common::repository();
     let linked = fixture.temp.path().join(name);
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = test_support::git_command(&fixture.path)
         .args(["worktree", "add", "-b", THEIRS])
         .arg(&linked)
         .output()
@@ -341,9 +339,7 @@ fn compare_merge_message_with_stock_git(cleanup: Option<&str>) {
     }
     let (exit, continued) = json_in(&gv_fixture.path, ["merge", "continue"]);
     assert_eq!(exit, 0, "{continued}");
-    let stock = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
+    let stock = test_support::git_command(&git_fixture.path)
         .args(["merge", "--continue"])
         .env("GIT_EDITOR", ":")
         .output()

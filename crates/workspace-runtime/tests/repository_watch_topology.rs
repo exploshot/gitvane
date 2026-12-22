@@ -15,7 +15,7 @@ const WATCH_DEADLINE: Duration = Duration::from_secs(10);
 
 fn fixture() -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    let output = Command::new("git").arg("-C").arg(directory.path()).arg("init").output().unwrap();
+    let output = git_fixtures::git_command(directory.path()).arg("init").output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     std::fs::create_dir_all(directory.path().join("existing/nested")).unwrap();
     std::fs::write(directory.path().join("existing/nested/file.txt"), "initial").unwrap();
@@ -162,9 +162,7 @@ fn remote_index_lock_rename_preserves_subscription_and_later_edits_arrive() {
 }
 
 fn create_linked_worktree(path: &Path, destination: &Path) {
-    let commit = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let commit = git_fixtures::git_command(path)
         .args([
             "-c",
             "user.name=Test",
@@ -178,9 +176,7 @@ fn create_linked_worktree(path: &Path, destination: &Path) {
         .output()
         .unwrap();
     assert!(commit.status.success(), "{}", String::from_utf8_lossy(&commit.stderr));
-    let worktree = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let worktree = git_fixtures::git_command(path)
         .args(["worktree", "add", "--detach"])
         .arg(destination)
         .output()

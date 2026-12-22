@@ -5,11 +5,7 @@ use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{DiffContextRequest, DiffFileStats, DiffFileStatus, DiffLineOrigin, DiffTarget};
 
-fn stage(repo: &Repository) {
-    let mut index = repo.index().unwrap();
-    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
-    index.write().unwrap();
-}
+use test_support::stage_all as stage;
 
 fn root_fixture() -> (tempfile::TempDir, Repository, Oid) {
     let directory = tempfile::tempdir().unwrap();

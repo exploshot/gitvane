@@ -1,5 +1,6 @@
 use crate::common;
-use test_support::commit_staged_to;
+use crate::common::commit_path;
+use crate::common::configure_noninteractive as configure_identity;
 
 use common::{TRACKED, gv_in, json_in, repository};
 use std::fs;
@@ -24,24 +25,7 @@ fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
 }
 
 fn commit_second(fixture: &common::Fixture) -> git2::Oid {
-    commit_tracked(fixture, SECOND_CONTENT, SECOND_MESSAGE, fixture.head)
-}
-
-fn commit_tracked(
-    fixture: &common::Fixture,
-    content: &str,
-    message: &str,
-    parent_oid: git2::Oid,
-) -> git2::Oid {
-    test_support::write_and_stage(&fixture.repo, TRACKED, content);
-    commit_staged_to(&fixture.repo, Some("HEAD"), &[parent_oid], message, &common::signature())
-}
-
-fn configure_identity(repo: &git2::Repository) {
-    test_support::configure_identity(repo, common::AUTHOR, common::EMAIL);
-    let mut config = repo.config().unwrap();
-    config.set_bool("commit.gpgsign", false).unwrap();
-    config.set_str("core.editor", "true").unwrap();
+    commit_path(&fixture.repo, TRACKED, SECOND_CONTENT, SECOND_MESSAGE)
 }
 
 fn current_branch(fixture: &common::Fixture) -> String {
@@ -135,7 +119,7 @@ fn revert_abort_on_conflict_reports_conflict_and_restores_repository() {
     let fixture = repository();
     configure_identity(&fixture.repo);
     let second = commit_second(&fixture);
-    let third = commit_tracked(&fixture, THIRD_CONTENT, THIRD_MESSAGE, second);
+    let third = commit_path(&fixture.repo, TRACKED, THIRD_CONTENT, THIRD_MESSAGE);
 
     let (exit, reply) =
         json_in(&fixture.path, ["revert", "--abort-on-conflict", &second.to_string()]);
@@ -266,8 +250,8 @@ fn conflicted_revert_matches_git_and_can_abort_or_continue() {
     let stock = repository();
     for candidate in [&fixture, &stock] {
         configure_identity(&candidate.repo);
-        let second = commit_second(candidate);
-        commit_tracked(candidate, THIRD_CONTENT, THIRD_MESSAGE, second);
+        commit_second(candidate);
+        commit_path(&candidate.repo, TRACKED, THIRD_CONTENT, THIRD_MESSAGE);
     }
     let second = fixture.repo.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap();
     let third = fixture.repo.head().unwrap().target().unwrap();

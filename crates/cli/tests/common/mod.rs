@@ -115,6 +115,16 @@ pub fn configure_identity(repo: &git2::Repository) {
     test_support::configure_identity(repo, AUTHOR, EMAIL);
 }
 
+pub fn configure_committer(repo: &git2::Repository) {
+    configure_identity(repo);
+    repo.config().unwrap().set_bool("commit.gpgsign", false).unwrap();
+}
+
+pub fn configure_noninteractive(repo: &git2::Repository) {
+    configure_committer(repo);
+    repo.config().unwrap().set_str("core.editor", "true").unwrap();
+}
+
 pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>) {
     commit_path(&fixture.repo, relative, content, "add file");
 }

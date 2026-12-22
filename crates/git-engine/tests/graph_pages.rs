@@ -613,9 +613,7 @@ impl LogCase {
 }
 
 fn git_log_output(fixture: &Fixture, flags: &[&str], case: &LogCase) -> String {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(fixture.path())
+    let output = test_support::git_command(fixture.path())
         .arg("log")
         .args(flags)
         .args(case.selection())

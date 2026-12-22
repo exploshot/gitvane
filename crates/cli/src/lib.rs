@@ -1,3 +1,24 @@
+macro_rules! value_enum {
+    ($vis:vis enum $name:ident => $target:path {
+        $($(#[$attribute:meta])* $variant:ident),* $(,)?
+    }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+        $vis enum $name {
+            $($(#[$attribute])* $variant),*
+        }
+
+        impl From<$name> for $target {
+            fn from(value: $name) -> Self {
+                match value {
+                    $($name::$variant => Self::$variant),*
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use value_enum;
+
 pub mod commands;
 pub mod data_dir;
 pub mod legacy_state;

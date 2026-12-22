@@ -47,15 +47,19 @@ pub struct DraftEdit {
 const SECONDARY_FIELD: usize = 1;
 const TERTIARY_FIELD: usize = 2;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ManagementTab {
-    Worktrees,
-    Stashes,
-    Submodules,
-    Subtrees,
-    BranchHealth,
-    Remotes,
-    TeamDocuments,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ManagementTab {
+        Worktrees => (copy::MANAGE_WORKTREES, element_ids::SLUG_WORKTREES),
+        Stashes => (copy::MANAGE_STASHES, element_ids::SLUG_STASHES),
+        Submodules => (copy::MANAGE_SUBMODULES, element_ids::SLUG_SUBMODULES),
+        Subtrees => (copy::MANAGE_SUBTREES, element_ids::SLUG_SUBTREES),
+        BranchHealth => (copy::MANAGE_BRANCH_HEALTH, element_ids::SLUG_BRANCH_HEALTH),
+        Remotes => (copy::MANAGE_REMOTES, element_ids::SLUG_REMOTES),
+        TeamDocuments => (copy::MANAGE_TEAM_DOCUMENTS, element_ids::SLUG_TEAM_DOCUMENTS),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 impl ManagementTab {
@@ -68,30 +72,6 @@ impl ManagementTab {
         Self::Remotes,
         Self::TeamDocuments,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Worktrees => copy::MANAGE_WORKTREES,
-            Self::Stashes => copy::MANAGE_STASHES,
-            Self::Submodules => copy::MANAGE_SUBMODULES,
-            Self::Subtrees => copy::MANAGE_SUBTREES,
-            Self::BranchHealth => copy::MANAGE_BRANCH_HEALTH,
-            Self::Remotes => copy::MANAGE_REMOTES,
-            Self::TeamDocuments => copy::MANAGE_TEAM_DOCUMENTS,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Worktrees => element_ids::SLUG_WORKTREES,
-            Self::Stashes => element_ids::SLUG_STASHES,
-            Self::Submodules => element_ids::SLUG_SUBMODULES,
-            Self::Subtrees => element_ids::SLUG_SUBTREES,
-            Self::BranchHealth => element_ids::SLUG_BRANCH_HEALTH,
-            Self::Remotes => element_ids::SLUG_REMOTES,
-            Self::TeamDocuments => element_ids::SLUG_TEAM_DOCUMENTS,
-        }
-    }
 
     pub fn input(self) -> Option<ManagementInput> {
         let (fields, option, submit_label, submit) = match self {

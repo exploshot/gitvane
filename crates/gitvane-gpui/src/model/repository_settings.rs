@@ -33,52 +33,42 @@ const JIRA_ISSUE_PATH: &str = "/browse/";
 const MIN_COMMIT_PREFIX: usize = 7;
 const MAX_COMMIT_OID: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepositorySettingsTab {
-    General,
-    Integrations,
-    Rules,
-    Access,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RepositorySettingsTab {
+        General => (
+            copy::REPO_SETTINGS_TAB_GENERAL,
+            copy::REPO_SETTINGS_DESCRIPTION_GENERAL,
+            copy::REPO_SETTINGS_GROUP_OVERVIEW,
+            element_ids::REPO_SETTINGS_SLUG_GENERAL,
+        ),
+        Integrations => (
+            copy::REPO_SETTINGS_TAB_INTEGRATIONS,
+            copy::REPO_SETTINGS_DESCRIPTION_INTEGRATIONS,
+            copy::REPO_SETTINGS_GROUP_REMOTES,
+            element_ids::REPO_SETTINGS_SLUG_INTEGRATIONS,
+        ),
+        Rules => (
+            copy::REPO_SETTINGS_TAB_RULES,
+            copy::REPO_SETTINGS_DESCRIPTION_RULES,
+            copy::REPO_SETTINGS_TAB_RULES,
+            element_ids::REPO_SETTINGS_SLUG_RULES,
+        ),
+        Access => (
+            copy::REPO_SETTINGS_TAB_ACCESS,
+            copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
+            copy::REPO_SETTINGS_GROUP_GRANTS,
+            element_ids::REPO_SETTINGS_SLUG_ACCESS,
+        ),
+    }
+    label: &'static str = 0;
+    description: &'static str = 1;
+    group_title: &'static str = 2;
+    slug: &'static str = 3;
 }
 
 impl RepositorySettingsTab {
     pub const ALL: [Self; 4] = [Self::General, Self::Integrations, Self::Rules, Self::Access];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::General => copy::REPO_SETTINGS_TAB_GENERAL,
-            Self::Integrations => copy::REPO_SETTINGS_TAB_INTEGRATIONS,
-            Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
-            Self::Access => copy::REPO_SETTINGS_TAB_ACCESS,
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::General => copy::REPO_SETTINGS_DESCRIPTION_GENERAL,
-            Self::Integrations => copy::REPO_SETTINGS_DESCRIPTION_INTEGRATIONS,
-            Self::Rules => copy::REPO_SETTINGS_DESCRIPTION_RULES,
-            Self::Access => copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
-        }
-    }
-
-    pub fn group_title(self) -> &'static str {
-        match self {
-            Self::General => copy::REPO_SETTINGS_GROUP_OVERVIEW,
-            Self::Integrations => copy::REPO_SETTINGS_GROUP_REMOTES,
-            Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
-            Self::Access => copy::REPO_SETTINGS_GROUP_GRANTS,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::General => element_ids::REPO_SETTINGS_SLUG_GENERAL,
-            Self::Integrations => element_ids::REPO_SETTINGS_SLUG_INTEGRATIONS,
-            Self::Rules => element_ids::REPO_SETTINGS_SLUG_RULES,
-            Self::Access => element_ids::REPO_SETTINGS_SLUG_ACCESS,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

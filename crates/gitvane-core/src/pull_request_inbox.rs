@@ -178,10 +178,11 @@ impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
         Box::pin(async move {
             match self.0.fetch_page(bucket, cursor).await? {
                 CapabilityOutcome::Available(page) => {
+                    let row_failure = page.row_error().map(classify_error_to_sync_failure);
                     let (items, next, _) = page.into_parts();
                     let observations =
                         items.into_iter().map(observation).collect::<Result<_, _>>()?;
-                    Ok(InboxFetch::Page(InboxPage { observations, next }))
+                    Ok(InboxFetch::Page(InboxPage { observations, next, row_failure }))
                 }
                 CapabilityOutcome::Unavailable { capability, detail } => {
                     Ok(InboxFetch::Unavailable {

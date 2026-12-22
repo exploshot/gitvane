@@ -17,7 +17,6 @@ use providers::contract::{
     time::{Clock, SystemClock, Timestamp},
 };
 use providers::forgejo::ForgejoAdapter;
-use providers::forgejo_reviews::PENDING_REVIEW_HEAD_MISMATCH;
 use providers::github::{GithubAdapter, GithubCheckRunPage};
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::{
@@ -79,6 +78,9 @@ const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submis
 const GITHUB_PENDING_REVIEW_UNIDENTIFIED: &str = "GitHub pending review has no node id";
 const GITHUB_PENDING_REVIEW_UNPINNED: &str = "GitHub pending review has no commit";
 const GITHUB_REVIEW_SUMMARY_UNIDENTIFIED: &str = "GitHub review has no node id";
+const PENDING_REVIEW_HEAD_MISMATCH: &str =
+    "The pending review was started on another head. Delete it and start a new review.";
+const FORGEJO_REVIEW_TEXT_FIXED: &str = "Forgejo cannot change the text of a submitted review.";
 const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
@@ -1793,17 +1795,10 @@ async fn write_forgejo_comment(
         ProviderCommentWrite::Edit(request)
             if request.kind == ProviderCommentKind::ReviewSummary =>
         {
-            forgejo
-                .edit_pending_review(repository, number, &request.comment_id, &request.body)
-                .await?
+            return Err(invalid(FORGEJO_REVIEW_TEXT_FIXED));
         }
         ProviderCommentWrite::Edit(request) => {
             forgejo.edit_comment(repository, &request.comment_id, &request.body).await?
-        }
-        ProviderCommentWrite::Delete(request)
-            if request.kind == ProviderCommentKind::ReviewSummary =>
-        {
-            forgejo.delete_pending_review(repository, number, &request.comment_id).await?
         }
         ProviderCommentWrite::Delete(request) => {
             let review_id = review_id.ok_or_else(|| invalid(COMMENT_NOT_IN_PULL_REQUEST))?;
@@ -1811,32 +1806,12 @@ async fn write_forgejo_comment(
                 .delete_review_comment(repository, number, &review_id, &request.comment_id)
                 .await?
         }
-        ProviderCommentWrite::StartPending(request) => {
-            forgejo
-                .start_pending_review(
-                    repository,
-                    number,
-                    &request.expected_head,
-                    request.body.as_deref(),
-                )
-                .await?
-        }
-        ProviderCommentWrite::SubmitPending(request) => {
-            forgejo
-                .submit_pending_review(
-                    repository,
-                    number,
-                    &request.expected_head,
-                    &request.review_id,
-                    review_verdict(request.action),
-                    request.body.as_deref(),
-                )
-                .await?
-        }
         ProviderCommentWrite::DismissReview(request) => {
             forgejo.dismiss_review(repository, number, &request.review_id, &request.message).await?
         }
-        ProviderCommentWrite::Resolve(_)
+        ProviderCommentWrite::StartPending(_)
+        | ProviderCommentWrite::SubmitPending(_)
+        | ProviderCommentWrite::Resolve(_)
         | ProviderCommentWrite::React(_)
         | ProviderCommentWrite::Minimize(_) => {
             return Err(unsupported(identity::ProviderKind::Forgejo));
@@ -2494,34 +2469,43 @@ impl<'a> AdapterPageSource<'a> {
         Ok(())
     }
 
-    // see NGG-4244: a review moves the pull request's update time.
+    // see NGG-4244: a review moves the update time, so an unread decision
+    // keeps an earlier one and is read again.
     async fn fill_review_decisions(
         &self,
         adapter: &ForgejoAdapter,
         items: &mut [PullRequestSyncItem],
     ) -> Result<(), Error> {
         let mut outdated = Vec::new();
+        let mut recorded = HashMap::new();
         for item in items.iter_mut() {
             let cached = self.cached_pull_request(item.number).await?;
             let current = cached.as_ref().is_some_and(|record| {
                 record.provider_updated_at == Some(item.updated_at.epoch_seconds())
                     && record.head_oid.as_str() == item.head_oid
             });
+            let recorded_at = cached.as_ref().and_then(|record| record.provider_updated_at);
             item.review_decision = cached
                 .and_then(|record| record.review_decision)
                 .map(pull_request_sync::provider_review_decision);
             if item.state == PullRequestSyncState::Open && (self.full_refresh || !current) {
                 outdated.push(u64::from(item.number));
+                let earlier = recorded_at.filter(|at| *at < item.updated_at.epoch_seconds());
+                recorded.insert(u64::from(item.number), earlier.or(item.facts.created_at));
             }
         }
         for (number, decision) in adapter.review_decisions(&self.identity, outdated).await? {
+            let Some(item) = items.iter_mut().find(|item| u64::from(item.number) == number) else {
+                continue;
+            };
             match decision {
-                Ok(decision) => {
-                    for item in items.iter_mut().filter(|item| u64::from(item.number) == number) {
-                        item.review_decision = decision;
+                Ok(decision) => item.review_decision = decision,
+                Err(error) => {
+                    if let Some(at) = recorded.remove(&number).flatten() {
+                        item.updated_at = Timestamp::from_epoch_seconds(at)?;
                     }
+                    self.defer_page_error(error)?;
                 }
-                Err(error) => self.defer_page_error(error)?,
             }
         }
         Ok(())

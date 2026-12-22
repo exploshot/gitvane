@@ -22,16 +22,11 @@ use crate::github_review_comment::{
 use crate::provider_issues::comment_rows;
 use crate::wire;
 
-pub const PENDING_REVIEW_HEAD_MISMATCH: &str =
-    "The pending review was started on another head. Delete it and start a new review.";
 const MINIMUM_RANGE_MAJOR: u64 = 16;
 const RANGE_COMMENT_UNSUPPORTED: &str = "Before version 16, Forgejo review comments cover one line. Shorten the selected range to one line.";
 const FILE_COMMENT_UNSUPPORTED: &str =
     "Forgejo review comments need a line. Select a line in the file.";
-const PENDING_TEXT_REQUIRED: &str = "Forgejo starts a pending review only with a text.";
-const SUBMITTED_TEXT_FIXED: &str = "Forgejo cannot change the text of a submitted review.";
-const PENDING_EVENT: &str = "PENDING";
-const COMMENT_EVENT: &str = "COMMENT";
+const PENDING_REVIEW_ELSEWHERE: &str = "You have an unsent review on the Forgejo page, and Forgejo would publish it with this one. Submit or delete it there, then try again.";
 const REVIEW_REQUESTS: usize = 4;
 const MAX_COMMENTED_REVIEWS: usize = 500;
 const COMMENTED_REVIEWS_SUBJECT: &str = "commented reviews";
@@ -64,14 +59,14 @@ impl ForgejoAdapter {
         Ok(rows)
     }
 
-    async fn own_pending_review(&self, pull: &[String]) -> Result<Option<ReviewSummary>> {
+    // see NGG-4244: a new review publishes the pending one of the same author.
+    async fn require_no_pending_review(&self, pull: &[String]) -> Result<()> {
         for row in self.review_rows(pull).await? {
-            let review = parse_review(&row)?;
-            if review.verdict == ReviewVerdict::Pending && self.is_viewer(&row)? {
-                return Ok(Some(review));
+            if parse_review(&row)?.verdict == ReviewVerdict::Pending && self.is_viewer(&row)? {
+                return Err(wire::invalid(PENDING_REVIEW_ELSEWHERE));
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     pub async fn conversation(
@@ -88,13 +83,11 @@ impl ForgejoAdapter {
             self.review_rows(&pull),
             comment_rows(self.client(), &comment_segments)
         )?;
-        let mut pending_review = None;
         let mut reviews = Vec::new();
         let mut commented = Vec::new();
         for row in &review_rows {
             let mut review = parse_review(row)?;
-            let pending = review.verdict == ReviewVerdict::Pending;
-            if pending && !self.is_viewer(row)? {
+            if review.verdict == ReviewVerdict::Pending {
                 continue;
             }
             if wire::count(row, "comments_count")? > 0 {
@@ -102,11 +95,7 @@ impl ForgejoAdapter {
                 commented.push((review.verdict, extended(&pull, &segments)));
             }
             review.node_id = Some(review.id.clone());
-            if pending {
-                pending_review = Some(review).filter(|review| review.commit_oid.is_some());
-            } else {
-                reviews.push(review);
-            }
+            reviews.push(review);
         }
         if commented.len() > MAX_COMMENTED_REVIEWS {
             return Err(truncated(COMMENTED_REVIEWS_SUBJECT, MAX_COMMENTED_REVIEWS));
@@ -121,7 +110,7 @@ impl ForgejoAdapter {
         Ok(GithubConversation {
             threads: self.review_threads(&comments)?,
             reviews,
-            pending_review,
+            pending_review: None,
             issue_comments: issue_rows.iter().map(parse_issue_comment).collect::<Result<_>>()?,
         })
     }
@@ -152,7 +141,7 @@ impl ForgejoAdapter {
             .await)
     }
 
-    async fn decision_at(
+    pub(crate) async fn decision_at(
         &self,
         base: &[String],
         number: u64,
@@ -177,7 +166,7 @@ impl ForgejoAdapter {
         })
     }
 
-    async fn require_ranges(&self, places: &[&CommentPlace]) -> Result<()> {
+    async fn require_ranges(&self, places: &[CommentPlace]) -> Result<()> {
         if places.iter().all(|place| place.extra_lines.is_none()) {
             return Ok(());
         }
@@ -197,6 +186,17 @@ impl ForgejoAdapter {
         expected_head: &str,
         draft: ReviewDraft,
     ) -> Result<WriteOutcome<ReviewSummary>> {
+        let (path, payload) = self.checked_review(repository, number, expected_head, draft).await?;
+        map_write(self.client().post(&borrow_path(&path), payload).await?, parse_review)
+    }
+
+    async fn checked_review(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        draft: ReviewDraft,
+    ) -> Result<(Vec<String>, Value)> {
         let draft = draft.validated()?;
         let event = review_event(draft.verdict)?;
         let places = draft
@@ -206,7 +206,7 @@ impl ForgejoAdapter {
                 CommentPlace::new(comment.side, comment.start_line, comment.line, &comment.path)
             })
             .collect::<Result<Vec<_>>>()?;
-        self.require_ranges(&places.iter().collect::<Vec<_>>()).await?;
+        self.require_ranges(&places).await?;
         let comments = places
             .iter()
             .zip(&draft.comments)
@@ -219,87 +219,8 @@ impl ForgejoAdapter {
         let payload = json!({
             "body": draft.body, "event": event, "commit_id": current.head_oid, "comments": comments,
         });
-        let path = extended(&pull, &[REVIEWS_SEGMENT]);
-        map_write(self.client().post(&borrow_path(&path), payload).await?, parse_review)
-    }
-
-    pub async fn start_pending_review(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        expected_head: &str,
-        body: Option<&str>,
-    ) -> Result<WriteOutcome<MutatedNode>> {
-        let body = body
-            .filter(|body| !body.trim().is_empty())
-            .ok_or_else(|| wire::invalid(PENDING_TEXT_REQUIRED))?;
-        let (pull, current) = pre_send(self.pull_at(repository, number, expected_head).await)?;
-        self.save_pending_review(&pull, &current.head_oid, body).await
-    }
-
-    pub async fn edit_pending_review(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        review_id: &str,
-        body: &str,
-    ) -> Result<WriteOutcome<MutatedNode>> {
-        let base = pre_send(self.rest().repository_path(repository).await)?;
-        let pull = extended(&base, &[PULLS_SEGMENT, &pre_send(positive_number(number))?]);
-        let path = extended(&pull, &[REVIEWS_SEGMENT, &pre_send(checked_review_id(review_id))?]);
-        let row = pre_send(self.client().get(&borrow_path(&path)).await)?;
-        let review = pre_send(parse_review(&row))?;
-        if review.verdict != ReviewVerdict::Pending {
-            return pre_send(Err(wire::invalid(SUBMITTED_TEXT_FIXED)));
-        }
-        let commit = pre_send(review.commit_oid.ok_or_else(|| wire::rejected("commit_id")))?;
-        self.save_pending_review(&pull, &commit, body).await
-    }
-
-    async fn save_pending_review(
-        &self,
-        pull: &[String],
-        commit_oid: &str,
-        body: &str,
-    ) -> Result<WriteOutcome<MutatedNode>> {
-        let body = pre_send(comment_body(body, "body"))?;
-        let payload = json!({ "body": body, "event": PENDING_EVENT, "commit_id": commit_oid });
-        let path = extended(pull, &[REVIEWS_SEGMENT]);
-        map_write(self.client().post(&borrow_path(&path), payload).await?, |value| {
-            reviewed_node(value, ReviewVerdict::Pending)
-        })
-    }
-
-    pub async fn submit_pending_review(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        expected_head: &str,
-        review_id: &str,
-        verdict: ReviewVerdict,
-        body: Option<&str>,
-    ) -> Result<WriteOutcome<MutatedNode>> {
-        let event = pre_send(review_event(verdict))?;
-        let review_id = pre_send(checked_review_id(review_id))?;
-        let (pull, _) = pre_send(self.pull_at(repository, number, expected_head).await)?;
-        let path = extended(&pull, &[REVIEWS_SEGMENT, &review_id]);
-        let payload = json!({ "event": event, "body": body });
-        map_write(self.client().post(&borrow_path(&path), payload).await?, |value| {
-            reviewed_node(value, verdict)
-        })
-    }
-
-    pub async fn delete_pending_review(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        review_id: &str,
-    ) -> Result<WriteOutcome<MutatedNode>> {
-        let id = pre_send(checked_review_id(review_id))?;
-        let number = pre_send(positive_number(number))?;
-        let base = pre_send(self.rest().repository_path(repository).await)?;
-        let path = extended(&base, &[PULLS_SEGMENT, &number, REVIEWS_SEGMENT, &id]);
-        map_write(self.client().delete(&borrow_path(&path)).await?, |_| Ok(MutatedNode { id }))
+        self.require_no_pending_review(&pull).await?;
+        Ok((extended(&pull, &[REVIEWS_SEGMENT]), payload))
     }
 
     pub async fn dismiss_review(
@@ -327,24 +248,14 @@ impl ForgejoAdapter {
         expected_head: &str,
         draft: ReviewThreadDraft<'_>,
     ) -> Result<WriteOutcome<MutatedNode>> {
-        let place = pre_send(CommentPlace::for_anchor(draft.anchor, draft.path))?;
-        let comment =
-            pre_send(comment_body(draft.body, "body").and_then(|body| place.payload(&body)))?;
-        pre_send(self.require_ranges(&[&place]).await)?;
-        let (pull, current) = pre_send(self.pull_at(repository, number, expected_head).await)?;
-        let pending = pre_send(self.own_pending_review(&pull).await)?;
-        let (path, payload) = match pending {
-            Some(pending) if pending.commit_oid.as_ref() != Some(&current.head_oid) => {
-                return pre_send(Err(wire::invalid(PENDING_REVIEW_HEAD_MISMATCH)));
-            }
-            Some(pending) => {
-                (extended(&pull, &[REVIEWS_SEGMENT, &pending.id, COMMENTS_SEGMENT]), comment)
-            }
-            None => (
-                extended(&pull, &[REVIEWS_SEGMENT]),
-                json!({ "event": COMMENT_EVENT, "commit_id": current.head_oid, "comments": [comment] }),
-            ),
+        let review = ReviewDraft {
+            body: String::new(),
+            verdict: ReviewVerdict::Commented,
+            commit_oid: None,
+            comments: vec![pre_send(thread_comment(&draft))?],
         };
+        let (path, payload) =
+            pre_send(self.checked_review(repository, number, expected_head, review).await)?;
         map_write(self.client().post(&borrow_path(&path), payload).await?, created_node)
     }
 
@@ -465,7 +376,7 @@ fn review_event(verdict: ReviewVerdict) -> Result<&'static str> {
     match verdict {
         ReviewVerdict::Approved => Ok("APPROVED"),
         ReviewVerdict::ChangesRequested => Ok("REQUEST_CHANGES"),
-        ReviewVerdict::Commented => Ok(COMMENT_EVENT),
+        ReviewVerdict::Commented => Ok("COMMENT"),
         ReviewVerdict::Pending | ReviewVerdict::Dismissed => Err(wire::rejected("review verdict")),
     }
 }
@@ -485,6 +396,25 @@ fn reviewed_node(value: &Value, wanted: ReviewVerdict) -> Result<MutatedNode> {
 
 fn created_node(value: &Value) -> Result<MutatedNode> {
     Ok(MutatedNode { id: wire::count(value, "id")?.to_string() })
+}
+
+fn thread_comment(draft: &ReviewThreadDraft<'_>) -> Result<DraftComment> {
+    let ProviderThreadAnchor::Line { side, line, start_line, start_side } = draft.anchor else {
+        return Err(wire::invalid(FILE_COMMENT_UNSUPPORTED));
+    };
+    if start_side.is_some_and(|start| start != *side) {
+        return Err(wire::rejected(RANGE_FIELD));
+    }
+    Ok(DraftComment {
+        path: draft.path.to_owned(),
+        side: match side {
+            shared_types::DiffSide::Old => DiffSide::Original,
+            shared_types::DiffSide::New => DiffSide::Modified,
+        },
+        start_line: *start_line,
+        line: *line,
+        body: comment_body(draft.body, "body")?,
+    })
 }
 
 struct CommentPlace {
@@ -511,20 +441,6 @@ impl CommentPlace {
         }
         let path = wire::repository_relative_path(path, "comment path")?;
         Ok(Self { side, first_line, extra_lines, path })
-    }
-
-    fn for_anchor(anchor: &ProviderThreadAnchor, path: &str) -> Result<Self> {
-        let ProviderThreadAnchor::Line { side, line, start_line, start_side } = anchor else {
-            return Err(wire::invalid(FILE_COMMENT_UNSUPPORTED));
-        };
-        if start_side.is_some_and(|start| start != *side) {
-            return Err(wire::rejected(RANGE_FIELD));
-        }
-        let side = match side {
-            shared_types::DiffSide::Old => DiffSide::Original,
-            shared_types::DiffSide::New => DiffSide::Modified,
-        };
-        Self::new(side, *start_line, *line, path)
     }
 
     fn payload(&self, body: &str) -> Result<Value> {

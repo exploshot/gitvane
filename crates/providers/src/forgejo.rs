@@ -17,6 +17,7 @@ use crate::contract::{
     dto::*,
     identity::*,
 };
+use crate::forgejo_inbox::InboxRows;
 use crate::github::{
     GithubAdapter, MAX_PULL_REQUEST_LABELS, MAX_REQUESTED_REVIEWERS, borrow_path, map_page,
     map_write, parse_changed_file, parse_forge_repository, positive_number, pre_send, status_check,
@@ -52,6 +53,7 @@ const PATCH_FIELD: &str = "patch";
 pub struct ForgejoAdapter {
     rest: GithubAdapter,
     diff: Mutex<Option<(Vec<String>, Arc<PullDiff>)>>,
+    pub(crate) inbox_rows: Mutex<InboxRows>,
 }
 
 impl ForgejoAdapter {
@@ -65,7 +67,11 @@ impl ForgejoAdapter {
         {
             return Err(wire::invalid(INVALID_FORGEJO_ORIGINS));
         }
-        Ok(Self { rest: GithubAdapter::with_client(client), diff: Mutex::new(None) })
+        Ok(Self {
+            rest: GithubAdapter::with_client(client),
+            diff: Mutex::new(None),
+            inbox_rows: Mutex::new(InboxRows::new()),
+        })
     }
 
     pub fn rest(&self) -> &GithubAdapter {
@@ -100,8 +106,6 @@ impl ForgejoAdapter {
             Capability::ReviewCommentDelete,
             Capability::ReviewThreadCreate,
             Capability::IssueCommentCreate,
-            Capability::ReviewPendingCreate,
-            Capability::ReviewPendingSubmit,
             Capability::ReviewDismiss,
         ])
     }

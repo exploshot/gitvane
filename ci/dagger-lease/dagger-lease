@@ -28,6 +28,18 @@ Environment (nothing secret on the command line):
                             No credentials in the URL. Unset: ALL_PROXY / all_proxy is honoured only when it is
                             socks5://; HTTP_PROXY and friends are never read. Unset and no ALL_PROXY: direct.
 
+Lease loss (CL-844): the wrapper announces "fenced": true. A broker that supports it answers with "fencing": true and the TTL of such
+a lease (the client takes the TTL from the reply, never from a constant); only then is the lease fenced. When that broker answers a
+heartbeat with 404 (the lease is gone, and the broker keeps its leases across its own restarts), or no heartbeat succeeded for the TTL
+minus a margin of min(10, TTL/10) s (a persistent 401, 5xx or network error is "no successful heartbeat", not a lost lease), the
+command's whole process group is terminated (SIGTERM, KILL_GRACE s, SIGKILL) and the wrapper exits 76, so the broker may hand the slot
+to another job a short grace later. A broker that does not answer "fencing": true (older, or rolled back) gets the old behaviour: no
+kill on a 404, no early release on a signal. On SIGINT/SIGTERM/SIGHUP the signal goes to the group and, after SIGNAL_KILL_GRACE s, SIGKILL
+(also when the group leader has exited already); a fenced lease is released at once with X-Release-Reason: signal (the broker holds the
+slot for the grace). The final release only happens once the process group is empty (leftovers of a command that exited are killed too,
+as the next job on this slot must not share it with them); if it cannot be emptied the release says so and the broker holds the slot.
+A small watchdog process (own session, holds a pipe to the wrapper) kills the group when the wrapper dies without releasing (SIGKILL).
+
 Engine identity (NGG-4131): the wrapped command gets the leased engine's stable name and id in its environment:
   DAGGER_ENGINE_NAME        e.g. macbook, engine-broker, dagger-engine (absent without a lease)
   DAGGER_ENGINE_ID          the broker's stable engine id (equals the name unless the broker configures another)
@@ -36,8 +48,9 @@ Engine identity (NGG-4131): the wrapped command gets the leased engine's stable 
                             environment or .env.dagger value. Only a local Docker socket with no
                             DOCKER_HOST or a local unix DOCKER_HOST implies 1.
   DAGGER_ENGINE_MEMORY_BYTES  per-lease memory budget from the /lease reply memory_bytes (the engine's own cap
-                            divided by its slots); absent when the broker does not report it. gate.py passes it
-                            to the CI module as --engine-memory-bytes. An operator value survives without it.
+                            divided by its slots); absent when the broker does not report it (an inherited value
+                            is then removed, so a stale one never sizes a gate). gate.py passes it to the CI
+                            module as --engine-memory-bytes. Without a lease an inherited value is kept.
   DAGGER_ENGINE_PLATFORM    e.g. linux/arm64 (when the broker reports it)
   DAGGER_CACHE_SLOT         integer slot index of this lease on its engine, 0 <= slot < slots (lowest
                             free at grant time, unique per engine among the broker's live leases, reused
@@ -95,6 +108,14 @@ import urllib.parse
 
 RUNNER_VAR = "_EXPERIMENTAL_DAGGER_RUNNER_HOST"
 EX_TEMPFAIL = 75
+EX_FENCED = 76  # CL-844: the lease was lost while the command ran; the command was terminated
+KILL_GRACE = 5.0  # seconds between SIGTERM and SIGKILL of the command's process group when the lease is lost
+SIGNAL_KILL_GRACE = 10.0  # seconds between a SIGINT/SIGTERM/SIGHUP forwarded to the group and the SIGKILL of what is left
+GROUP_SETTLE = 5.0  # seconds after the SIGKILL in which the group must be gone before the release says it is not
+HEARTBEAT_MAX = 30.0  # heartbeat interval: min(this, ttl / 3)
+HEARTBEAT_FLOOR = 1.0
+SCRIPT = os.path.abspath(__file__)
+SIGNAL_RELEASE_TIMEOUT = 3.0  # the release a signal triggers must finish well before a runner escalates to SIGKILL
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.~+/=-]{32,512}")
 ENGINE_NAME_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
 ENGINE_NAME_REJECTED = "the broker returned an engine name outside [A-Za-z0-9._-]"
@@ -129,8 +150,35 @@ def normalize_platform(v):
     return v
 
 
+def apply_timing(env):
+    """DAGGER_LEASE_TIMING="hb=1.5,kill=0.25,sig=0.5,settle=1" scales the client timers: for the tests only (they run the real
+    proportions at a twentieth of the time). Anything unparsable is ignored; every value is clamped to 0.05..600 s."""
+    global HEARTBEAT_MAX, HEARTBEAT_FLOOR, KILL_GRACE, SIGNAL_KILL_GRACE, GROUP_SETTLE
+    for part in (env.get("DAGGER_LEASE_TIMING") or "").split(","):
+        k, _, v = part.partition("=")
+        try:
+            x = min(600.0, max(0.05, float(v)))
+        except ValueError:
+            continue
+        if k == "hb":
+            HEARTBEAT_MAX, HEARTBEAT_FLOOR = x, min(HEARTBEAT_FLOOR, x)
+        elif k == "kill":
+            KILL_GRACE = x
+        elif k == "sig":
+            SIGNAL_KILL_GRACE = x
+        elif k == "settle":
+            GROUP_SETTLE = x
+
+
 def log(msg):
-    print(f"dagger-lease: {msg}", file=sys.stderr, flush=True)
+    """stderr may be closed, full or gone (a reader that left, a closed descriptor): a log line must never stop what the caller does next,
+    least of all the kill of a command whose lease is lost (CL-844 F1)."""
+    if sys.stderr is None:  # started with stderr closed: print(file=None) would write the line to stdout
+        return
+    try:
+        print(f"dagger-lease: {msg}", file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
 
 
 def parse_proxy(value):
@@ -402,7 +450,14 @@ def cache_state_dir():
 
 
 class Lease:
-    def __init__(self, broker, d):
+    """A lease and its keep-alive. CL-844 fencing (only when the broker said "fencing": true in its reply): the lease is lost when the
+    broker answers a heartbeat 404 (it keeps its leases across restarts, so that is final) or when no heartbeat has succeeded for ttl
+    minus a margin, measured with the monotonic clock from the START of the last successful heartbeat request (the broker extends the
+    lease from the moment it processes that request, which is later), so this client always gives up before the broker does. 401, 5xx and
+    network errors only fail to refresh that time. A lost lease calls `on_fence(reason)` once (see arm()): the command is terminated, the
+    wrapper exits EX_FENCED. Without the capability (an older broker) none of this happens: the old behaviour."""
+
+    def __init__(self, broker, d, meta=None, sent=None):
         self.done = False
         self.broker, self.id, self.engine = broker, d["lease_id"], d["engine"]
         self.engine_id = ident(d.get("engine_id")) or ident(d["engine"])
@@ -412,13 +467,61 @@ class Lease:
         self.lease_memory_bytes = memory if type(memory) is int and 0 < memory < 1 << 50 else None
         s = d.get("slot")
         self.slot = s if isinstance(s, int) and not isinstance(s, bool) and 0 <= s < 1024 else None
-        self.url, self.ttl = d["engine_url"], d.get("ttl", 120)
+        self.url = d["engine_url"]
+        ttl = d.get("ttl", 120)
+        self.ttl = ttl if isinstance(ttl, (int, float)) and not isinstance(ttl, bool) and ttl > 0 else 120
+        self.fenced = d.get("fencing") is True  # we asked for it; only a broker that says so keeps its word
+        self.meta = meta or {}
         self.stop = threading.Event()
         self.relay = None
+        self.lock = threading.RLock()  # N5: release_on_signal runs in a signal handler, possibly while this thread holds the lock
+        self.tripped = None  # reason the lease was lost
+        self.on_fence = None
+        self.guard = None  # F2: callable, False = the watchdog that backs the fencing is gone
+        self.sig_sent = False
+        self.limit = max(1.0, self.ttl - min(10.0, self.ttl / 10))  # give up before the broker's own expiry
+        # H1: the broker's clock for this lease starts when it grants, which is before the reply reaches us (its state save and the
+        # network come in between). The client clock therefore starts when the request was SENT (`sent`, monotonic). A request that
+        # was queued for long was granted late in its wait, so the start is never taken from more than half a limit ago; the first
+        # heartbeat (made at once, see _beat) then sets it exactly.
+        now = time.monotonic()
+        self.born = self.last_ok = now if sent is None else max(sent, now - self.limit / 2)
         self.state_file = None
         LIVE.append(self)  # N-C6: only after every attribute release() needs exists
         self.thread = threading.Thread(target=self._beat, daemon=True)
         self.thread.start()
+        self.watchdog = threading.Thread(target=self._watch, daemon=True)
+        self.watchdog.start()
+
+    def arm(self, cb):
+        """Install the callback that terminates the command; called at once if the lease was lost already."""
+        with self.lock:
+            self.on_fence = cb
+            reason = self.tripped
+        if reason:
+            cb(reason)
+
+    def trip(self, reason):
+        with self.lock:
+            if self.tripped or self.stop.is_set() or not self.fenced:
+                return
+            self.tripped = reason
+            cb = self.on_fence
+        self.stop.set()
+        if cb:
+            cb(reason)
+
+    def _watch(self):
+        while not self.stop.wait(0.5):
+            if not self.fenced:
+                return
+            if time.monotonic() - self.last_ok >= self.limit:
+                self.trip(f"no successful heartbeat for {int(self.limit)} s (broker or network unreachable)")
+                return
+            g = self.guard
+            if g is not None and not g():
+                self.trip("the watchdog process is gone (a killed wrapper would leave the command running)")
+                return
 
     def slots(self):
         slots = self.engine_slots
@@ -428,25 +531,50 @@ class Lease:
 
     def _beat(self):
         warned = False
-        while not self.stop.wait(max(1.0, min(30.0, self.ttl / 3))):
-            st, _, _ = self.broker.call("POST", f"/lease/{self.id}/heartbeat")
-            if st == 404:
-                log("lease expired at the broker; continuing without a slot guarantee")
+        first = True  # H1: the first heartbeat goes out at once and replaces the estimate of the lease start by a measured one
+        while first or not self.stop.wait(max(HEARTBEAT_FLOOR, min(HEARTBEAT_MAX, self.ttl / 3))):
+            first = False
+            t0 = time.monotonic()
+            st, obj, _ = self.broker.call("POST", f"/lease/{self.id}/heartbeat")
+            if self.stop.is_set():
                 return
-            if st != 200 and not warned:  # N-C7: say so once instead of failing silently
+            if st == 200:
+                self.last_ok = t0
+                warned = False
+            elif st == 404:
+                if self.fenced and obj.get("fencing") is True:
+                    self.trip("lease expired at the broker")
+                else:  # an older or rolled-back broker frees a slot at once and knows nothing of fencing: the job runs on
+                    self.fenced = False
+                    log("lease unknown to the broker (no fencing support); continuing without a slot guarantee")
+                return
+            elif not warned:  # N-C7: say so once instead of failing silently. 401/5xx/network: the deadline in _watch covers it
                 warned = True
                 log(f"heartbeat failed (HTTP {st}); retrying")
-            elif st == 200:
-                warned = False
 
-    def release(self):
+    def release_on_signal(self):
+        """The wrapper got SIGINT/SIGTERM/SIGHUP: release now, marked as signal-caused, before the command has ended. The broker keeps
+        the slot held for a short grace; the normal release() after the command exited frees it at once. Once only. Only a broker
+        that announced fencing knows the reason (an older one would free the slot at once): without it nothing is sent."""
+        with self.lock:
+            if self.done or self.sig_sent or not self.fenced:
+                return
+            self.sig_sent = True
+        self.stop.set()  # no more heartbeats: the broker no longer knows the lease
+        self.broker.call("DELETE", f"/lease/{self.id}", timeout=SIGNAL_RELEASE_TIMEOUT, headers={"X-Release-Reason": "signal"})
+
+    def release(self, hold=False):
+        """hold: the command's process group is not empty (or could not be emptied): the broker keeps the slot for the grace."""
         self.stop.set()
         if self.relay:
             self.relay.close()
         if not self.done:
             self.done = True
             state = self.cache_state()
-            self.broker.call("DELETE", f"/lease/{self.id}", headers={CACHE_STATE_HEADER: state} if state else None)
+            hdrs = {CACHE_STATE_HEADER: state} if state else {}
+            if hold and self.fenced:
+                hdrs["X-Release-Reason"] = "signal"
+            self.broker.call("DELETE", f"/lease/{self.id}", headers=hdrs or None)
         if self.state_file:
             try:
                 os.unlink(self.state_file)
@@ -474,10 +602,174 @@ class Lease:
         self.broker.call("POST", f"/lease/{self.id}/engine-ok")
 
 
-def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15, platform=None, profile=None):
-    """Returns (Lease, None) or (None, reason). A 429 or 503 is retried after Retry-After until the wait is spent."""
+class Group:
+    """The command's process group (it leads its own session). Signals go to the whole group whether or not the leader still runs."""
+
+    def __init__(self, pgid):
+        self.pgid = pgid
+        self.gone = False
+        self.lock = threading.Lock()
+        self.escalating = False
+
+    def alive(self):
+        if self.gone:
+            return False
+        try:
+            os.killpg(self.pgid, 0)
+        except ProcessLookupError:
+            self.gone = True  # never signal this number again: it may be reused
+            return False
+        except OSError:
+            pass  # EPERM: a member we may not signal still exists
+        return True
+
+    def send(self, sig):
+        if not self.gone:
+            try:
+                os.killpg(self.pgid, sig)
+            except ProcessLookupError:
+                self.gone = True
+            except OSError:
+                pass
+
+    def escalate(self, sig, grace):
+        """`sig` to the group now, SIGKILL after `grace` s if anything is left. The first call starts it; later signals are only sent."""
+        with self.lock:
+            first, self.escalating = not self.escalating, True
+        self.send(sig)
+        if not first:
+            return
+
+        def run():
+            end = time.monotonic() + grace
+            while time.monotonic() < end:
+                if not self.alive():
+                    return
+                time.sleep(0.05)
+            self.send(signal.SIGKILL)
+        threading.Thread(target=run, daemon=True).start()
+
+    def settle(self):
+        """Make the group empty before the lease is released. True = it is empty. Leftovers of a command that exited get SIGTERM, then SIGKILL."""
+        if not self.alive():
+            return True
+        if not self.escalating:
+            log("the command left processes behind; terminating them before the slot is released")
+            self.escalate(signal.SIGTERM, KILL_GRACE)
+        end = time.monotonic() + max(KILL_GRACE, SIGNAL_KILL_GRACE) + GROUP_SETTLE
+        while self.alive() and time.monotonic() < end:
+            time.sleep(0.05)
+        return not self.alive()
+
+
+def watchdog(rfd, wfd):
+    """The wrapper's dead man switch (runs in its own session). It first writes one byte "R" to `wfd`: the wrapper starts nothing before it
+    has seen it (F2). Then it reads `rfd`, the pipe whose write end only the wrapper holds: "G<pgid>;" = the command's process group (sent
+    right after the command was started), byte "0" = the wrapper released the slot and the group is empty: do nothing. End of file without
+    "0" = the wrapper died (SIGKILL, OOM): SIGKILL the command's group, so that the slot the broker will hand out again is not used by two
+    jobs. Residual risk: the wrapper dying between "group empty" and the disarm lets a reused process group id be killed, up to the time the
+    release takes (the DELETE has a timeout of 10 s)."""
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, signal.SIG_IGN)
+    pgid = None
+    try:
+        os.write(wfd, b"R")
+        os.close(wfd)
+        buf = b""
+        while True:
+            b = os.read(rfd, 64)
+            if not b:
+                break
+            buf += b
+            while buf:
+                if buf[:1] == b"0":
+                    return 0
+                if buf[:1] == b"G" and b";" in buf:
+                    msg, _, buf = buf.partition(b";")
+                    try:
+                        pgid = int(msg[1:])
+                    except ValueError:
+                        pass
+                else:
+                    break
+    except OSError:
+        pass
+    if pgid and pgid > 1:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
+    return 0
+
+
+WATCHDOG_READY_TIMEOUT = 10.0
+
+
+def start_watchdog():
+    """(Popen, write end of the pipe) once the watchdog has said it is running, else None. The write end is not inherited by the command
+    (close-on-exec) nor by the watchdog. No pgid yet: see arm_watchdog()."""
+    r, w = os.pipe()
+    rr, rw = os.pipe()
+    wd = None
+    try:
+        wd = subprocess.Popen([sys.executable, "-I", SCRIPT, "--watchdog", str(r), str(rw)], pass_fds=(r, rw), start_new_session=True,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+    except (OSError, ValueError, TypeError):
+        pass
+    finally:
+        os.close(r)
+        os.close(rw)
+    ready = False
+    if wd is not None:
+        try:
+            if select.select([rr], [], [], WATCHDOG_READY_TIMEOUT)[0]:
+                ready = os.read(rr, 1) == b"R"  # EOF (the process ended) is b""
+        except OSError:
+            pass
+    os.close(rr)
+    if not ready:
+        os.close(w)
+        if wd is not None:
+            wd.kill()
+            wd.wait()
+        return None
+    return wd, w
+
+
+def arm_watchdog(w, pgid):
+    """Tell the watchdog which group to kill if this process dies. False if the watchdog is not there to hear it."""
+    try:
+        os.write(w[1], f"G{pgid};".encode())
+        return w[0].poll() is None
+    except OSError:
+        return False
+
+
+def stop_watchdog(w, disarm):
+    """disarm: send "0" first (the group is empty); otherwise the closing of the pipe makes the watchdog kill the group."""
+    wd, fd = w
+    try:
+        if disarm:
+            os.write(fd, b"0")
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+    try:
+        wd.wait(3)
+    except subprocess.TimeoutExpired:
+        wd.kill()
+        wd.wait()
+
+
+def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15, platform=None, profile=None, fenced=True):
+    """Returns (Lease, None) or (None, reason). A 429 or 503 is retried after its Retry-After (5 s without one) until the wait is spent
+    (NGG-4260); a Retry-After longer than what is left of the wait ends it at once. A 503 with a Retry-After comes from a broker in
+    its quiet period after a start, or one that could not save the lease state (F7): up to 600 s are honoured, a 429 gets at most 30.
+    fenced: False when the watchdog that backs the fencing is not running: then the broker is not told this client fences (F2)."""
     deadline = time.monotonic() + wait
-    body = {"repo": repo, "job_id": job_id, "runner": runner}
+    body = {"repo": repo, "job_id": job_id, "runner": runner, "fenced": bool(fenced)}  # CL-844: this client terminates its command when the lease is lost
     if trust:
         body["trust"] = trust
     if platform:
@@ -486,28 +778,30 @@ def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15,
         body["exclude"] = sorted(exclude)
     extra = {PROFILE_HEADER: profile} if profile else None
     while True:
+        sent = time.monotonic()  # H1: before the request leaves; the lease clock starts here
         remaining = deadline - time.monotonic()
         body["wait"] = math.ceil(remaining)
         st, obj, hdr = broker.call("POST", "/lease", body, timeout=remaining + deadline_pad, headers=extra)
-        if st not in RETRYABLE_STATUSES:
+        if st not in RETRYABLE_STATUSES or (st == 503 and obj.get("final") is True):  # H3: the broker says a retry cannot help
             break
         try:
-            retry = min(max(int(hdr.get("Retry-After", "5") or 5), 1), 30)
+            retry = int(hdr.get("Retry-After", "5") or 5)
         except ValueError:  # N-C7: a non-integer Retry-After is not a reason to fail
             retry = 5
-        threading.Event().wait(min(retry, max(deadline - time.monotonic(), 0)))
-        if deadline - time.monotonic() <= 0:
+        retry = min(max(retry, 1), 600 if st == 503 and hdr.get("Retry-After") else 30)
+        if deadline - time.monotonic() - retry <= 0:  # the pause outlasts the wait: nothing to gain by sleeping through it
             break
+        threading.Event().wait(retry)
     if st == 200 and obj.get("lease_id") and obj.get("engine_url"):
-        return Lease(broker, obj), None
+        return Lease(broker, obj, {"repo": repo, "job_id": job_id, "runner": runner}, sent=sent), None
     if st == 409:  # the broker's last-engine guard: nothing but the excluded engine could serve this platform
         return None, "no other engine of this pool and platform exists"
     return None, f"HTTP {st}" + (f" ({obj['error']})" if obj.get("error") else "")
 
 
-def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=None, profile=None):
+def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=None, profile=None, fenced=True):
     """Lease an engine that this host can reach. Returns (Lease|None, engine_url|None, note)."""
-    lease, why = acquire(broker, repo, job_id, runner, wait, trust, (), platform=platform, profile=profile)
+    lease, why = acquire(broker, repo, job_id, runner, wait, trust, (), platform=platform, profile=profile, fenced=fenced)
     if not lease:
         return None, None, why
     if not ENGINE_NAME_PATTERN.fullmatch(lease.engine or ""):
@@ -520,7 +814,7 @@ def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=
     log(f"engine {first} is not reachable from this host; checking another engine before reporting it")
     # C1: hold the first lease (a report needs it) and prove this host's network works by reaching a second
     # engine. No report without that proof: a runner with a broken network must not cool a healthy engine.
-    lease2, why = acquire(broker, repo, job_id, runner, min(wait, CORROBORATE_WAIT), trust, {first}, platform=platform, profile=profile)
+    lease2, why = acquire(broker, repo, job_id, runner, min(wait, CORROBORATE_WAIT), trust, {first}, platform=platform, profile=profile, fenced=fenced)
     if not lease2:
         lease.release()
         return None, None, f"engine {first} unreachable, no second engine to compare ({why}); not reported"
@@ -542,6 +836,9 @@ def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=
 
 
 def main(argv, env=os.environ):
+    if argv[:1] == ["--watchdog"] and len(argv) == 3:
+        return watchdog(int(argv[1]), int(argv[2]))
+    apply_timing(env)
     args, cmd, i = {}, [], 0
     while i < len(argv):
         a = argv[i]
@@ -611,27 +908,42 @@ def main(argv, env=os.environ):
     child_env.pop("DAGGER_LEASE_PROFILE", None)
     child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
     for v in IDENT_VARS:
-        if v != SLOT_VAR:
+        if v != SLOT_VAR:  # an inherited slot survives unless the lease supplies one (next-git-gui)
             child_env.pop(v, None)
-    proc = None
+    proc = group = wd = None
     relay = None
+
+    fenced = []  # reasons the lease was lost while the command ran
 
     def forward(signum, _frame):
         if proc is None:  # still leasing: stop, the finally below releases
             raise SystemExit(128 + signum)
-        if proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signum)  # N-C4: the child leads its own group; grandchildren get it too
-            except OSError:
-                pass
+        # the group gets the signal whether or not its leader still runs, and SIGKILL after SIGNAL_KILL_GRACE if anything ignores it (B3, B4)
+        (group or Group(proc.pid)).escalate(signum, SIGNAL_KILL_GRACE)
+        # CL-844: release now, marked as signal-caused, instead of after the command has ended: a runner that cancels a job
+        # escalates to SIGKILL within seconds and the wrapper would never get to its release. The broker holds the slot for a
+        # short grace; the normal release below frees it at once when the group is really empty.
+        for l in list(LIVE):
+            l.release_on_signal()
+
+    def terminate_group(reason):
+        """The lease is lost: SIGTERM the command's whole process group, SIGKILL it after KILL_GRACE if anything is left."""
+        fenced.append(reason)
+        (group or Group(proc.pid)).escalate(signal.SIGTERM, KILL_GRACE)  # first: nothing that follows may keep the signal from being sent
+        log(f"{reason}; terminating the command (its slot is no longer guaranteed)")
 
     old = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
         engine_url, note = None, ""
         if broker_url and token and repo:
+            # F2: the fencing promise (the command dies with the wrapper) rests on the watchdog: it must be running before the broker is
+            # told this client fences, and before the command starts. Without it the lease is asked for as an unfenced one (long tombstone).
+            wd = start_watchdog()
+            if wd is None:
+                log("cannot start the watchdog; this run is not fenced towards the broker")
             try:
                 lease, engine_url, note = pick_engine(Broker(broker_url, token, proxy=proxy), repo, job_id, runner,
-                                                      wait, trust, proxy, platform, profile)
+                                                      wait, trust, proxy, platform, profile, fenced=wd is not None)
             except ValueError:  # bad DAGGER_BROKER_URL; the text of an exception is never logged (C2)
                 lease, note = None, "DAGGER_BROKER_URL must be http(s)://host[:port]"
         else:
@@ -639,6 +951,9 @@ def main(argv, env=os.environ):
         if lease:
             if note:
                 log(note)
+            if lease.fenced and (wd is None or wd[0].poll() is not None):  # it died while we waited for the slot
+                log("the watchdog is gone; not running the command without it")
+                return EX_TEMPFAIL
         else:
             log(f"no leased engine ({note})")
             if platform and not (fallback and trust == "trusted" and fallback_platform == platform):
@@ -698,23 +1013,63 @@ def main(argv, env=os.environ):
         except OSError as e:
             log(f"cannot run {cmd[0]}: {e.strerror}")
             return 127
+        group = Group(proc.pid)
+        if lease:
+            # B2: if this process is killed without a chance to release, the watchdog kills the command, so the slot is not used twice
+            if wd is not None:
+                armed = arm_watchdog(wd, proc.pid)
+                if not armed and lease.fenced:
+                    log("the watchdog is gone; not running the command without it")
+                    group.escalate(signal.SIGKILL, 0)
+                    proc.wait()
+                    return EX_TEMPFAIL
+                lease.guard = lambda w=wd: w[0].poll() is None  # F2: a watchdog that dies during the run ends the fenced command
+            lease.arm(terminate_group)
         while True:
             try:
                 rc = proc.wait()
                 break
             except KeyboardInterrupt:
                 pass
+        if fenced:
+            log("lease lost while the command ran; exiting non-zero")
+            return EX_FENCED
         return 128 - rc if rc < 0 else rc
     finally:
         for s in old:  # N-C6: a follow-up signal must not kill us before the DELETE
             signal.signal(s, signal.SIG_IGN)
+        empty = group.settle() if group else True  # B4: the slot is released when nothing of the command runs any more
+        if not empty:
+            log("the command's process group could not be emptied; the broker keeps the slot held")
         for l in list(LIVE):
-            l.release()
+            l.release(hold=not empty)
+        if wd:
+            stop_watchdog(wd, disarm=empty)
         if relay:  # also the fallback engine's relay, which has no lease
             relay.close()
         for s, h in old.items():
             signal.signal(s, h)
 
 
+def fill_std_fds():
+    """Started with descriptor 0, 1 or 2 closed: put /dev/null there (CL-844 G1). Otherwise a pipe or socket of this process gets that
+    number, and a child whose own streams are set up overwrites it (the watchdog then never answers). Close-on-exec, so the command
+    still sees the descriptor as the caller left it: closed."""
+    while True:
+        fd = os.open(os.devnull, os.O_RDWR)
+        if fd > 2:
+            os.close(fd)
+            return
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    fill_std_fds()
+    rc = main(sys.argv[1:])
+    for f in (sys.stdout, sys.stderr):
+        if f is None:  # that descriptor was closed at the start: nothing to flush (G1)
+            continue
+        try:
+            f.flush()
+        except (OSError, ValueError):  # a closed stderr must not turn the exit status into 120 (F1)
+            os._exit(rc if isinstance(rc, int) else 1)
+    sys.exit(rc)

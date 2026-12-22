@@ -45,9 +45,9 @@ use agents::{
     AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
     ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestRunLaunch, GuestStdinMode,
     GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence,
-    RunContext, RunStartFence, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, start_owned_contained_worker,
+    RunContext, RunStartFence, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
@@ -4634,16 +4634,11 @@ async fn live_microvm_subscription_reaches_ready() {
             sidecar.clone(),
             runtime,
         )?;
-        let architecture = if cfg!(target_arch = "aarch64") {
-            GuestArchitecture::Aarch64
-        } else {
-            GuestArchitecture::X86_64
-        };
         let run_id = AgentRunId::generate()?;
         let description = SessionDescription::new(
             run_id,
             IsolationClass::MicroVm,
-            architecture,
+            live_architecture(),
             manifest_digest.clone(),
         )?;
         let limits =
@@ -4792,11 +4787,14 @@ fn live_artifact_contains_bytes(path: &Path, needle: &[u8]) -> bool {
     }
 }
 
+#[derive(Clone, Default)]
 struct DelayedNativeBackend {
     armed: Arc<AtomicBool>,
     delayed: Arc<AtomicBool>,
     console: Arc<Mutex<Option<Vec<u8>>>>,
     launch_started: Arc<Mutex<Option<Instant>>>,
+    needles: Vec<Vec<u8>>,
+    scratch_traces: Arc<Mutex<Option<usize>>>,
 }
 
 impl SessionBackend for DelayedNativeBackend {
@@ -4824,9 +4822,8 @@ impl SessionBackend for DelayedNativeBackend {
         Ok(BackendHandle::from_timed_driver(
             Box::new(DelayedNativeDriver {
                 native,
-                armed: Arc::clone(&self.armed),
-                delayed: Arc::clone(&self.delayed),
-                console: Arc::clone(&self.console),
+                scratch: scratch.scratch_path(),
+                backend: self.clone(),
             }),
             timing,
         ))
@@ -4839,9 +4836,8 @@ impl SessionBackend for DelayedNativeBackend {
 
 struct DelayedNativeDriver {
     native: BackendHandle,
-    armed: Arc<AtomicBool>,
-    delayed: Arc<AtomicBool>,
-    console: Arc<Mutex<Option<Vec<u8>>>>,
+    scratch: PathBuf,
+    backend: DelayedNativeBackend,
 }
 
 impl BackendDriver for DelayedNativeDriver {
@@ -4851,7 +4847,14 @@ impl BackendDriver for DelayedNativeDriver {
 
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
         let stopped = self.native.stop(grace);
-        *self.console.lock().expect("console capture") = self.native.console_tail()?;
+        *self.backend.console.lock().expect("console capture") = self.native.console_tail()?;
+        let needles = &self.backend.needles;
+        *self.backend.scratch_traces.lock().expect("scratch scan") = Some(
+            needles
+                .iter()
+                .filter(|needle| live_artifact_contains_bytes(&self.scratch, needle))
+                .count(),
+        );
         stopped
     }
 
@@ -4865,12 +4868,13 @@ impl BackendDriver for DelayedNativeDriver {
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
         let stream = self.native.connect_vsock(port)?;
-        if port == agents::microvm::backend::RELAY_PORT && self.armed.swap(false, Ordering::AcqRel)
+        if port == agents::microvm::backend::RELAY_PORT
+            && self.backend.armed.swap(false, Ordering::AcqRel)
         {
             Ok(Box::new(DelayedNativeStream {
                 inner: stream,
                 first_read: true,
-                delayed: Arc::clone(&self.delayed),
+                delayed: Arc::clone(&self.backend.delayed),
             }))
         } else {
             Ok(stream)
@@ -5009,26 +5013,13 @@ async fn start_live_session(
 ) -> LiveSession {
     let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = fixture;
     let artifacts = live_session_artifacts(&root.path().join("runtime")).with_layers(layers);
-    let architecture = if cfg!(target_arch = "aarch64") {
-        GuestArchitecture::Aarch64
-    } else {
-        GuestArchitecture::X86_64
-    };
     let description = SessionDescription::new(
         run_id,
         IsolationClass::MicroVm,
-        architecture,
+        live_architecture(),
         live_required("NGG_MICROVM_BENCH_MANIFEST_SHA256"),
     )
     .expect("live description");
-    let limits = ResourceLimits::new(
-        VCPUS,
-        memory_bytes,
-        LIVE_SCRATCH_BYTES,
-        agents::microvm::task_protocol::MAX_OUTPUT_BYTES as u64,
-        runtime,
-    )
-    .expect("live limits");
     let worktree_path = worktree.canonical_path.clone();
     let spec = SessionSpec::new(
         description,
@@ -5036,33 +5027,47 @@ async fn start_live_session(
         worktree,
         root.path().join("checkout"),
         artifacts,
-        SessionCapacity::new(scratch_root, limits),
+        SessionCapacity::new(scratch_root, live_limits(memory_bytes, runtime)),
         REVISION,
     )
     .expect("live spec");
     let spec = configure(spec);
-    let armed = Arc::new(AtomicBool::new(false));
-    let delayed = Arc::new(AtomicBool::new(false));
-    let console = Arc::new(Mutex::new(None));
-    let launch_started = Arc::new(Mutex::new(None::<Instant>));
-    let services = SessionServices::new(
-        Arc::new(DelayedNativeBackend {
-            armed: Arc::clone(&armed),
-            delayed: Arc::clone(&delayed),
-            console: Arc::clone(&console),
-            launch_started: Arc::clone(&launch_started),
-        }),
-        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
-        gateway_service,
-        Arc::new(agents::microvm::session::NativeGuestTransport::new()),
-        Arc::new(agents::microvm::session::SystemSessionClock),
-    );
+    let backend = DelayedNativeBackend::default();
+    let services = live_services(&backend, &sql, gateway_service);
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
     eprintln!("GITVANE_START_KIND={:?}", session.vm_start_timing().expect("start kind").kind);
     let launch_to_ready =
-        launch_started.lock().expect("launch timer").expect("native launch").elapsed();
+        backend.launch_started.lock().expect("launch timer").expect("native launch").elapsed();
     eprintln!("GITVANE_LAUNCH_TO_READY_NS={}", launch_to_ready.as_nanos());
-    (root, session, events, armed, delayed, console, worktree_path, sql)
+    (root, session, events, backend.armed, backend.delayed, backend.console, worktree_path, sql)
+}
+
+fn live_architecture() -> GuestArchitecture {
+    if cfg!(target_arch = "aarch64") {
+        GuestArchitecture::Aarch64
+    } else {
+        GuestArchitecture::X86_64
+    }
+}
+
+fn live_limits(memory_bytes: u64, runtime: Duration) -> ResourceLimits {
+    let output_bytes = agents::microvm::task_protocol::MAX_OUTPUT_BYTES as u64;
+    ResourceLimits::new(VCPUS, memory_bytes, LIVE_SCRATCH_BYTES, output_bytes, runtime)
+        .expect("live limits")
+}
+
+fn live_services(
+    backend: &DelayedNativeBackend,
+    sql: &Arc<store::SqlStore>,
+    gateway: Arc<dyn SessionGateway>,
+) -> SessionServices {
+    SessionServices::new(
+        Arc::new(backend.clone()),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(sql))),
+        gateway,
+        Arc::new(agents::microvm::session::NativeGuestTransport::new()),
+        Arc::new(agents::microvm::session::SystemSessionClock),
+    )
 }
 
 fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
@@ -5144,6 +5149,15 @@ async fn inspect_live_codex_profile(session: &MicroVmSession) -> serde_json::Val
     observed
 }
 
+fn assert_no_credential_trace(needles: &[Vec<u8>], sources: &[&[u8]]) {
+    assert!(!needles.is_empty() && !sources.is_empty());
+    for needle in needles {
+        for bytes in sources {
+            assert!(!bytes.windows(needle.len()).any(|part| part == needle));
+        }
+    }
+}
+
 async fn stop_live_session_without_credential_trace(
     session: MicroVmSession,
     events: tokio::task::JoinHandle<Vec<SessionEvent>>,
@@ -5182,12 +5196,7 @@ async fn stop_live_session_without_credential_trace(
         .expect("event deadline")
         .expect("session events");
     assert!(!events.is_empty());
-    let event_lines = format!("{events:?}").into_bytes();
-    for needle in needles {
-        for bytes in [&console_bytes, &event_lines] {
-            assert!(!bytes.windows(needle.len()).any(|part| part == needle));
-        }
-    }
+    assert_no_credential_trace(needles, &[&console_bytes, format!("{events:?}").as_bytes()]);
     events
 }
 
@@ -5585,8 +5594,119 @@ fn live_codex_command(account: &AccountId, model: &str, prompt: &str) -> GuestCo
         ],
     )
     .expect("launch request");
-    let command = CodexDriver::new(model, None).guest_launch(&request).expect("codex launch");
-    guest_subscription_command(&command, LIVE_CODEX).expect("guest codex command")
+    CodexDriver::new(model, None).guest_launch(&request).expect("codex launch")
+}
+
+struct LiveCodexRun {
+    stdout: String,
+    stderr: String,
+    exit_code: i32,
+    egress: Vec<RunnerControlFrame>,
+    elapsed: Duration,
+}
+
+async fn run_live_codex(
+    gateway: Arc<dyn SessionGateway>,
+    sql: &Arc<store::SqlStore>,
+    account: &AccountId,
+    profile: &SelectedCliProfile,
+    needles: &[Vec<u8>],
+    command: GuestCommandSpec,
+) -> LiveCodexRun {
+    let fixture = Fixture::new_on_live_scratch();
+    let run_id = AgentRunId::generate().expect("run id");
+    let root = fixture._root.path();
+    sql.insert_agent_run(live_agent_run_record(run_id, LIVE_ACCEPTANCE_RUN_GROUP, root))
+        .await
+        .expect("agent run");
+    let (_leases, worktree_handle) = contained_service(&fixture);
+    let backend = DelayedNativeBackend { needles: needles.to_vec(), ..Default::default() };
+    let profile = profile.clone();
+    let runner = MicroVmRunner::new(
+        live_architecture(),
+        live_required("NGG_MICROVM_BENCH_MANIFEST_SHA256"),
+        live_session_artifacts(&root.join("runtime")).with_layers(vec![live_codex_layer()]),
+        fixture.scratch_root,
+        live_limits(LIVE_CODEX_MEMORY_BYTES, LIVE_CODEX_RUNTIME),
+        REVISION,
+        live_services(&backend, sql, gateway),
+    )
+    .expect("live runner")
+    .with_selected_cli_profile(Arc::new(move |_run_id, _account| {
+        let profile = profile.clone();
+        Box::pin(async move { Ok(profile) })
+    }));
+    let context = RunContext {
+        run_id,
+        attempt: RunAttempt::new(1),
+        account_lease: Some(AccountLease { run_id, account_id: account.clone(), generation: 1 }),
+        egress_account_id: Some(account.clone()),
+        worktree: fixture.worktree,
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
+        repository_path: root.join("checkout").to_str().expect("checkout").to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: command.input.clone(),
+        timing: contained_timing(),
+        launch: GuestRunLaunch {
+            profile: contained_guest_launch(),
+            environment: Vec::new(),
+            limits: WorkerProcessLimits {
+                max_runtime: LIVE_CODEX_RUNTIME,
+                termination_grace: STOP_GRACE,
+                drain_deadline: LIVE_CODEX_RUNTIME,
+                output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+            },
+        },
+        lane_launch: Some(LaneLaunch::Subscription(command)),
+        guest_mcp: None,
+        environment: None,
+        restored_environment_key: None,
+    };
+    let handle = runner.start(context).await.expect("live run");
+    let started = Instant::now();
+    let mut output = handle.take_output().await.expect("run output");
+    let (mut stdout, mut stderr, mut egress) = (Vec::new(), Vec::new(), Vec::new());
+    let exit_code = tokio::time::timeout(LIVE_CODEX_RUNTIME, async {
+        loop {
+            match output.recv().await.expect("run output read").expect("run output frame") {
+                RunnerOutputFrame::Stdout(bytes) => stdout.extend_from_slice(bytes.as_slice()),
+                RunnerOutputFrame::Stderr(bytes) => stderr.extend_from_slice(bytes.as_slice()),
+                RunnerOutputFrame::Control(frame) => egress.push(frame),
+                RunnerOutputFrame::Terminal(RunnerLiveness::Exited(
+                    RunnerExitEvidence::MicroVm(GuestExit::Code { code }),
+                )) => break code,
+                RunnerOutputFrame::Terminal(terminal) => panic!("live run ended: {terminal:?}"),
+            }
+        }
+    })
+    .await
+    .expect("live run deadline");
+    let elapsed = started.elapsed();
+    let report = runner.stop(&handle).await.expect("live run teardown");
+    assert!(report.confirmed(), "{report:?}");
+    let record = sql
+        .get_microvm_record_for_run(run_id)
+        .await
+        .expect("run record")
+        .expect("recorded run session");
+    assert!(record.oauth_revoked_at_ms.is_some());
+    assert!(!Path::new(&record.scratch_path).exists());
+    assert_eq!(*backend.scratch_traces.lock().expect("scratch scan"), Some(0));
+    let console = backend.console.lock().expect("guest console").take().expect("console bytes");
+    assert!(!console.is_empty());
+    let frames = format!("{egress:?}");
+    assert_no_credential_trace(needles, &[&console, &stdout, &stderr, frames.as_bytes()]);
+    LiveCodexRun {
+        stdout: String::from_utf8(stdout).expect("codex output text"),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        exit_code,
+        egress,
+        elapsed,
+    }
 }
 
 async fn start_live_codex_session(
@@ -5624,6 +5744,19 @@ async fn live_guest_codex_layer_runs_with_tmpfs_profile_and_refused_egress() {
         ),
     );
     let (secret, profile) = generated_codex_profile();
+    let needles = profile_credential_values(&secret);
+    let mut command = live_codex_command(&account, CONTAINED_MODEL, "version probe");
+    command.arguments = ["--version", "-"].map(str::to_owned).to_vec();
+    let gateway = Arc::clone(&fixture.gateway_service);
+    let version = run_live_codex(gateway, &sql, &account, &profile, &needles, command).await;
+    assert_eq!(version.exit_code, 0, "{}", version.stderr);
+    assert_eq!(version.stdout.split_whitespace().last(), Some(agents::CODEX_CLI_VERSION));
+    assert!(
+        !version
+            .egress
+            .iter()
+            .any(|frame| matches!(frame, RunnerControlFrame::EgressAllowed { .. }))
+    );
     let (_root, session, events, _armed, _delayed, console, _worktree, sql) =
         start_live_codex_session(fixture, run_id, sql, account.clone(), profile).await;
     let events = collect_live_events(events);
@@ -5637,18 +5770,6 @@ async fn live_guest_codex_layer_runs_with_tmpfs_profile_and_refused_egress() {
         .await
         .expect("guest egress probe");
     assert_eq!(refused.exit_code, 1);
-    let command = GuestCommandSpec {
-        arguments: vec!["--version".to_owned()],
-        stdin: Vec::new(),
-        ..live_codex_command(&account, CONTAINED_MODEL, "version probe")
-    };
-    let version = session.run_guest_cli_for_test(&command).await.expect("codex version");
-    assert_eq!(version.exit_code, 0, "{}", String::from_utf8_lossy(&version.stderr));
-    assert_eq!(
-        String::from_utf8(version.stdout).expect("version text").split_whitespace().last(),
-        Some(agents::CODEX_CLI_VERSION)
-    );
-    let needles = profile_credential_values(&secret);
     let events =
         stop_live_session_without_credential_trace(session, events, &console, &sql, &needles).await;
     assert!(!events.iter().any(|event| matches!(event, SessionEvent::EgressAllowed { .. })));
@@ -5698,46 +5819,38 @@ async fn live_guest_codex_exec_replies_through_the_subscription_account() {
     let effective = agents::read_selected_cli_credential(tool, &profile_root, &directory)
         .expect("effective credential");
     let effective: serde_json::Value = serde_json::from_slice(&effective).expect("credential JSON");
-    let needles = ["access_token", "refresh_token"].map(|name| {
-        let value = effective["tokens"][name].as_str().expect("credential token");
-        assert!(!value.is_empty());
-        value.as_bytes().to_vec()
-    });
+    for name in ["access_token", "refresh_token"] {
+        assert!(effective["tokens"][name].as_str().is_some_and(|token| !token.is_empty()));
+    }
+    let mut needles = profile_credential_values(effective["tokens"].to_string().as_bytes());
+    let api_key = effective["OPENAI_API_KEY"].as_str().filter(|key| !key.is_empty());
+    needles.extend(api_key.map(|key| key.as_bytes().to_vec()));
     fixture.gateway_service = Arc::new(
         gitvane_core::agent_run_egress::ProviderSessionGateway::configured(Arc::clone(&sql))
             .with_profile_root(profile_root),
     );
-    let (_root, session, events, _armed, _delayed, console, _worktree, sql) =
-        start_live_codex_session(fixture, run_id, sql, account.clone(), profile).await;
-    let events = collect_live_events(events);
-    inspect_live_codex_profile(&session).await;
     let prompt = format!("Reply with exactly {REPLY} and nothing else. Do not run any command.");
-    let started = Instant::now();
-    let result = session
-        .run_guest_cli_for_test(&live_codex_command(&account, &model, &prompt))
-        .await
-        .expect("codex exec");
-    eprintln!("GITVANE_CODEX_EXEC_MS={}", started.elapsed().as_millis());
-    for needle in &needles {
-        for bytes in [&result.stdout, &result.stderr] {
-            assert!(!bytes.windows(needle.len()).any(|part| part == needle));
-        }
-    }
-    let output = String::from_utf8(result.stdout).expect("codex event stream");
-    let errors = String::from_utf8_lossy(&result.stderr);
-    assert_eq!(result.exit_code, 0, "{output}\n{errors}");
-    assert_eq!(agents::final_agent_reply(&output).expect("final agent reply").trim(), REPLY);
-    let events =
-        stop_live_session_without_credential_trace(session, events, &console, &sql, &needles).await;
-    let allowed = events
+    let command = live_codex_command(&account, &model, &prompt);
+    let gateway = Arc::clone(&fixture.gateway_service);
+    let run = run_live_codex(gateway, &sql, &account, &profile, &needles, command).await;
+    eprintln!("GITVANE_CODEX_EXEC_MS={}", run.elapsed.as_millis());
+    assert_eq!(run.exit_code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(agents::final_agent_reply(&run.stdout).expect("final agent reply").trim(), REPLY);
+    let allowed = run
+        .egress
         .iter()
-        .filter_map(|event| match event {
-            SessionEvent::EgressAllowed { host, .. } => Some(host.as_str()),
+        .filter_map(|frame| match frame {
+            RunnerControlFrame::EgressAllowed { host, .. } => Some(host.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert!(allowed.contains(&MODEL_HOSTS[0]), "{allowed:?}");
     assert!(allowed.iter().all(|host| MODEL_HOSTS.contains(host)), "{allowed:?}");
+    let (_root, session, events, _armed, _delayed, console, _worktree, sql) =
+        start_live_codex_session(fixture, run_id, sql, account, profile).await;
+    let events = collect_live_events(events);
+    inspect_live_codex_profile(&session).await;
+    stop_live_session_without_credential_trace(session, events, &console, &sql, &needles).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -5765,18 +5878,13 @@ print(json.dumps(results, sort_keys=True), flush=True)
 "#;
 
     let fixture = Fixture::new_on_live_scratch();
-    let architecture = if cfg!(target_arch = "aarch64") {
-        GuestArchitecture::Aarch64
-    } else {
-        GuestArchitecture::X86_64
-    };
     let artifacts = live_session_artifacts(&fixture._root.path().join("native-egress-runtime"));
     let run_id = AgentRunId::from_bytes(RUN_BYTES);
     let description = SessionDescription::new(
         run_id,
         IsolationClass::MicroVm,
-        architecture,
-        std::env::var("NGG_MICROVM_BENCH_MANIFEST_SHA256").expect("manifest digest"),
+        live_architecture(),
+        live_required("NGG_MICROVM_BENCH_MANIFEST_SHA256"),
     )
     .expect("description");
     let sql = live_store(fixture._root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP)
@@ -5878,18 +5986,18 @@ print(json.dumps(results, sort_keys=True), flush=True)
             break;
         }
         if let RunnerOutputFrame::Control(
-            decision @ (agents::RunnerControlFrame::EgressAllowed { .. }
-            | agents::RunnerControlFrame::EgressDenied { .. }),
+            decision @ (RunnerControlFrame::EgressAllowed { .. }
+            | RunnerControlFrame::EgressDenied { .. }),
         ) = event
         {
             decisions.push(decision);
         }
     }
     assert_eq!(decisions.len(), EXPECTED_DECISIONS);
-    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == MODEL_HOST)));
-    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == PACKAGE_HOST)));
-    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressDenied { host, reason: EgressDenyReason::HostNotAllowed, .. } if host.as_str() == LIVE_UNLISTED_HOST)));
-    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressDenied { host, reason: EgressDenyReason::AddressForbidden, .. } if host.as_str() == LAN_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == MODEL_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == PACKAGE_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, RunnerControlFrame::EgressDenied { host, reason: EgressDenyReason::HostNotAllowed, .. } if host.as_str() == LIVE_UNLISTED_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, RunnerControlFrame::EgressDenied { host, reason: EgressDenyReason::AddressForbidden, .. } if host.as_str() == LAN_HOST)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -5909,16 +6017,11 @@ for label, url in targets:
 print(json.dumps(results, sort_keys=True), flush=True)
 "#;
     let fixture = Fixture::new_on_live_scratch();
-    let architecture = if cfg!(target_arch = "aarch64") {
-        GuestArchitecture::Aarch64
-    } else {
-        GuestArchitecture::X86_64
-    };
     let description = SessionDescription::new(
         AgentRunId::from_bytes(RUN_BYTES),
         IsolationClass::MicroVm,
-        architecture,
-        std::env::var("NGG_MICROVM_BENCH_MANIFEST_SHA256").expect("manifest digest"),
+        live_architecture(),
+        live_required("NGG_MICROVM_BENCH_MANIFEST_SHA256"),
     )
     .expect("description");
     let spec = SessionSpec::new(
@@ -6018,8 +6121,8 @@ print(json.dumps(results, sort_keys=True), flush=True)
             break;
         }
         if let RunnerOutputFrame::Control(
-            decision @ (agents::RunnerControlFrame::EgressAllowed { .. }
-            | agents::RunnerControlFrame::EgressDenied { .. }),
+            decision @ (RunnerControlFrame::EgressAllowed { .. }
+            | RunnerControlFrame::EgressDenied { .. }),
         ) = event
         {
             decisions.push(decision);
@@ -6027,10 +6130,10 @@ print(json.dumps(results, sort_keys=True), flush=True)
     }
     assert_eq!(decisions.len(), EXPECTED_DECISIONS);
     assert!(decisions.iter().any(|event| matches!(event,
-        agents::RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == STABLE_HOST
+        RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == STABLE_HOST
     )));
     assert!(decisions.iter().any(|event| matches!(event,
-        agents::RunnerControlFrame::EgressDenied {
+        RunnerControlFrame::EgressDenied {
             host,
             reason: EgressDenyReason::AddressForbidden,
             ..
@@ -6401,6 +6504,7 @@ fn profile_credential_values(profile: &[u8]) -> Vec<Vec<u8>> {
         .as_object()
         .expect("profile object")
         .values()
+        .filter(|value| !value.is_null())
         .map(|value| value.as_str().expect("credential value").as_bytes().to_vec())
         .collect();
     assert!(!values.is_empty());

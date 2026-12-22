@@ -82,7 +82,7 @@ python3 tools/benchmarks/microvm/run_live_tests.py
 | `NGG_MICROVM_BENCH_CODEX_LAYER_SHA256` | Lowercase SHA-256 of the staged Codex layer. |
 | `NGG_MICROVM_CODEX_AUTH_FILE` | Absolute path to the `auth.json` of a dedicated Codex login. |
 | `NGG_MICROVM_CODEX_MODEL` | Model identifier for the `codex exec` run. |
-| `NGG_MICROVM_BENCH_SIDECAR_DIR` | Linux only: absolute sidecar bundle directory. |
+| `NGG_MICROVM_BENCH_SIDECAR_DIR` | Linux only: absolute, root-owned sidecar bundle directory. |
 | `NGG_MICROVM_BENCH_SIDECAR_SHA256` | Linux only: lowercase sidecar manifest digest. |
 | `NGG_MICROVM_BENCH_KEEP_DIR` | Optional absolute directory for cycle fixtures and guest console tails, including on failure. |
 

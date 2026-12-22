@@ -1588,11 +1588,7 @@ impl LinuxDriver {
                 [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs],
                 &mut residue,
             );
-            let _ = std::fs::remove_dir(self.directory.join(SNAPSHOT_SHARE));
-            let _ = std::fs::remove_dir_all(self.directory.join(RESTORE_DIRECTORY));
-            if std::fs::remove_dir(&self.directory).is_err() {
-                residue.push(socket_residue(&self.directory));
-            }
+            remove_runtime_directory(&self.directory, &mut residue);
         }
         let reader_error =
             if state.vm.is_none() { self.console_after_cleanup().err() } else { None };
@@ -2209,10 +2205,18 @@ pub fn recover_session(session: &MicroVmSessionId, identity: &str) -> Result<Vec
         [&proof.api_socket, &proof.vsock_socket, &proof.virtiofs_socket],
         &mut residue,
     );
-    if residue.is_empty() && std::fs::remove_dir(path).is_err() {
-        residue.push(socket_residue(path));
+    if residue.is_empty() {
+        remove_runtime_directory(path, &mut residue);
     }
     Ok(residue)
+}
+
+fn remove_runtime_directory(directory: &Path, residue: &mut Vec<TeardownResidue>) {
+    let _ = std::fs::remove_dir(directory.join(SNAPSHOT_SHARE));
+    let _ = std::fs::remove_dir_all(directory.join(RESTORE_DIRECTORY));
+    if std::fs::remove_dir(directory).is_err() {
+        residue.push(socket_residue(directory));
+    }
 }
 
 fn map_exit(status: ExitStatus) -> GuestExit {

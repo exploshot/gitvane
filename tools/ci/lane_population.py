@@ -141,7 +141,7 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 425),
     'shared-errors': ('shared_errors_integration', 15),
     'shared-types': ('shared_types_integration', 214),
-    'workspace-runtime': ('workspace_runtime_integration', 600),
+    'workspace-runtime': ('workspace_runtime_integration', 602),
     'gitvane-cli': ('gitvane_cli_integration', 586),
     'gitvane-gpui': ('gitvane_gpui_integration', 363),
 }
@@ -149,7 +149,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 216,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 217, 'git-engine': 993, 'shared-types': 215, 'workspace-runtime': 602, 'gitvane-cli': 584, 'providers': 424}
+MACOS_CONSOLIDATED_TESTS = {'agents': 217, 'git-engine': 993, 'shared-types': 215, 'workspace-runtime': 604, 'gitvane-cli': 584, 'providers': 424}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 7),
     ('gitvane-core', 'remote_consent', 7),
@@ -216,7 +216,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'c2368fe916b33f2cf0689a7c28913fc18e4883be3de664afc031452e6e20ce6e',
     'gitvane-cli': '58e1c679ca08801be5820978597d8729a3caf12005fcb7df0707836f2480a9e9',
     'gitvane-gpui': '989604a088494e4e8a7f87626ee5df648c8bc13313575df2710f7df0b79380ca',
-    'workspace-runtime': '43d16e2b4d541a0598bf7638987cfe05474a3cf4dee9ba96544e3fcb9838fe98',
+    'workspace-runtime': '47a88517fad97992ad05294a0875aa5ba8cf6e0846a235ea15f0a17d613b827c',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -231,7 +231,7 @@ MACOS_NAME_DIGESTS = {
     'agents': '9efbdb17857ef2f73423d2762e7f68af7ad44b7f1b96dc4b56749afcfdd2621f',
     'shared-types': '00e6e78471bdc5a3daa2f5ef03cc3d9452f2bc2a268cee73bc31f38f0afa3d40',
     'gitvane-cli': 'bb45a75d325f68caa5d0d7a290b6b50eb4b44e280ae31fda69daa99426115190',
-    'workspace-runtime': '506c42383727c1e3f4c8eb5845eb8f10c708ddd5cd173e1784f9f1f5c6da313b',
+    'workspace-runtime': '87b4c5c42c100909bfa476da69bfc9c6f2fa72a6f5301a4199d2d87827100551',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 411),

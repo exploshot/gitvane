@@ -122,6 +122,9 @@ impl LiveRecovery {
         for name in RECOVERY_SOCKET_NAMES {
             drop(UnixListener::bind(directory.join(name)).expect("recovery socket"));
         }
+        let restored = directory.join("restore");
+        std::fs::create_dir(&restored).expect("restored snapshot directory");
+        std::fs::write(restored.join("memory-ranges"), b"guest memory").expect("guest memory");
         let executable = root.path().join("recovery-host");
         std::fs::copy(OTHER_EXECUTABLE, &executable).expect("host executable");
         let hosts: Vec<_> = (0..RECOVERY_PROCESS_COUNT)

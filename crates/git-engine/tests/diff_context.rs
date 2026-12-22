@@ -204,7 +204,7 @@ fn context_never_follows_workdir_symlinks_or_replaced_parent_directories() {
     std::fs::create_dir(fixture.directory.join("nested")).unwrap();
     let nested = Path::new("nested").join(FILE);
     std::fs::write(fixture.directory.join(&nested), text(false)).unwrap();
-    test_support::stage(&fixture.repo, &nested.to_str().unwrap());
+    test_support::stage(&fixture.repo, nested.to_str().unwrap());
     std::fs::write(fixture.directory.join(&nested), text(true)).unwrap();
     let nested_context = fixture.context(&DiffTarget::WorkdirToIndex);
     std::fs::remove_dir_all(fixture.directory.join("nested")).unwrap();

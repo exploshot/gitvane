@@ -77,34 +77,20 @@ impl CommandKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolbarAction {
-    Refresh,
-    Commit,
-    Branch,
-    Settings,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ToolbarAction {
+        Refresh => (element_ids::SLUG_REFRESH, copy::REPOSITORY_REFRESH),
+        Commit => (element_ids::SLUG_COMMIT, copy::TOOLBAR_COMMIT),
+        Branch => (element_ids::SLUG_BRANCHES, copy::MANAGE_BRANCHES),
+        Settings => (element_ids::SLUG_SETTINGS, copy::REPOSITORY_SETTINGS),
+    }
+    slug: &'static str = 0;
+    label: &'static str = 1;
 }
 
 impl ToolbarAction {
     pub const ALL: [Self; 4] = [Self::Refresh, Self::Commit, Self::Branch, Self::Settings];
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Refresh => element_ids::SLUG_REFRESH,
-            Self::Commit => element_ids::SLUG_COMMIT,
-            Self::Branch => element_ids::SLUG_BRANCHES,
-            Self::Settings => element_ids::SLUG_SETTINGS,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Refresh => copy::REPOSITORY_REFRESH,
-            Self::Commit => copy::TOOLBAR_COMMIT,
-            Self::Branch => copy::MANAGE_BRANCHES,
-            Self::Settings => copy::REPOSITORY_SETTINGS,
-        }
-    }
 
     pub fn shortcut_id(self) -> Option<&'static str> {
         match self {

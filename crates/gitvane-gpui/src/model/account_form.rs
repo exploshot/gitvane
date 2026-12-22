@@ -137,17 +137,21 @@ pub enum AccountAction {
     CopyGitVaneCode,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccountField {
-    ApiOrigin,
-    WebOrigin,
-    Token,
-    Proxy,
-    TrustedRoot,
-    BaseUrl,
-    Email,
-    Label,
-    Prefixes,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum AccountField {
+        ApiOrigin => (copy::ACCOUNT_API_ORIGIN, copy::ACCOUNT_API_ORIGIN_PLACEHOLDER),
+        WebOrigin => (copy::ACCOUNT_WEB_ORIGIN, copy::ACCOUNT_WEB_ORIGIN_PLACEHOLDER),
+        Token => (copy::ACCOUNT_TOKEN, copy::ACCOUNT_TOKEN_PLACEHOLDER),
+        Proxy => (copy::ACCOUNT_PROXY, copy::ACCOUNT_PROXY_PLACEHOLDER),
+        TrustedRoot => (copy::ACCOUNT_TRUSTED_ROOT, copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER),
+        BaseUrl => (copy::ACCOUNT_BASE_URL, copy::ACCOUNT_BASE_URL_PLACEHOLDER),
+        Email => (copy::ACCOUNT_EMAIL, copy::ACCOUNT_EMAIL_PLACEHOLDER),
+        Label => (copy::ACCOUNT_LABEL, copy::ACCOUNT_LABEL_PLACEHOLDER),
+        Prefixes => (copy::ACCOUNT_PREFIXES, copy::ACCOUNT_PREFIXES_PLACEHOLDER),
+    }
+    label: &'static str = 0;
+    placeholder: &'static str = 1;
 }
 
 impl AccountField {
@@ -164,34 +168,6 @@ impl AccountField {
 
     pub fn keeps_stored_when_empty(self) -> bool {
         matches!(self, Self::Token | Self::Email)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::ApiOrigin => copy::ACCOUNT_API_ORIGIN,
-            Self::WebOrigin => copy::ACCOUNT_WEB_ORIGIN,
-            Self::Token => copy::ACCOUNT_TOKEN,
-            Self::Proxy => copy::ACCOUNT_PROXY,
-            Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT,
-            Self::BaseUrl => copy::ACCOUNT_BASE_URL,
-            Self::Email => copy::ACCOUNT_EMAIL,
-            Self::Label => copy::ACCOUNT_LABEL,
-            Self::Prefixes => copy::ACCOUNT_PREFIXES,
-        }
-    }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::ApiOrigin => copy::ACCOUNT_API_ORIGIN_PLACEHOLDER,
-            Self::WebOrigin => copy::ACCOUNT_WEB_ORIGIN_PLACEHOLDER,
-            Self::Token => copy::ACCOUNT_TOKEN_PLACEHOLDER,
-            Self::Proxy => copy::ACCOUNT_PROXY_PLACEHOLDER,
-            Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER,
-            Self::BaseUrl => copy::ACCOUNT_BASE_URL_PLACEHOLDER,
-            Self::Email => copy::ACCOUNT_EMAIL_PLACEHOLDER,
-            Self::Label => copy::ACCOUNT_LABEL_PLACEHOLDER,
-            Self::Prefixes => copy::ACCOUNT_PREFIXES_PLACEHOLDER,
-        }
     }
 
     pub fn multiline(self) -> bool {

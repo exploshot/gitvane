@@ -4,7 +4,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use gitvane_core::remote_stacks::{self, RemoteStack, RemoteStackReadout};
 use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt};
@@ -110,41 +110,9 @@ const BIND_PROVIDER_COMMAND: &str = "stack.bind-provider";
 mod plan;
 mod recovery;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ForeignToolArg {
-    GhStack,
-    Graphite,
-    GitButler,
-}
+crate::value_enum! { pub enum ForeignToolArg => shared_types::ForeignStackTool { GhStack, Graphite, GitButler, } }
 
-impl From<ForeignToolArg> for shared_types::ForeignStackTool {
-    fn from(value: ForeignToolArg) -> Self {
-        match value {
-            ForeignToolArg::GhStack => Self::GhStack,
-            ForeignToolArg::Graphite => Self::Graphite,
-            ForeignToolArg::GitButler => Self::GitButler,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum MergeHintArg {
-    Unknown,
-    MergeCommit,
-    Rebase,
-    Squash,
-}
-
-impl From<MergeHintArg> for shared_types::StackMergeProviderHint {
-    fn from(value: MergeHintArg) -> Self {
-        match value {
-            MergeHintArg::Unknown => Self::Unknown,
-            MergeHintArg::MergeCommit => Self::MergeCommit,
-            MergeHintArg::Rebase => Self::Rebase,
-            MergeHintArg::Squash => Self::Squash,
-        }
-    }
-}
+crate::value_enum! { pub enum MergeHintArg => shared_types::StackMergeProviderHint { Unknown, MergeCommit, Rebase, Squash, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DroppedCommand {

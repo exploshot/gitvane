@@ -67,7 +67,7 @@ const REMOTE_FLOW_COMMAND: &str = "flow command is unavailable for remote reposi
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct FlowFileArgs {
     #[arg(help = FLOW_YAML_PATH_HELP)]
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -85,7 +85,7 @@ pub struct FlowExecutionArgs {
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct FlowRevisionArgs {
     #[arg(help = "Flow execution identifier")]
-    id: String,
+    pub(crate) id: String,
     #[arg(long, help = "Expected execution revision")]
     revision: u64,
 }
@@ -93,9 +93,9 @@ pub struct FlowRevisionArgs {
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct FlowStartArgs {
     #[arg(help = "Flow identifier")]
-    id: String,
+    pub(crate) id: String,
     #[arg(long, help = "Saved flow version")]
-    version: u32,
+    pub(crate) version: u32,
     #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "Execution package JSON")]
     package: String,
 }

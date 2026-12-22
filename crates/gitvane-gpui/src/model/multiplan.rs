@@ -1217,16 +1217,6 @@ impl MultiplanTab {
         self.graph_focus = Some(id);
     }
 
-    fn land_graph_focus(&mut self, next: Option<String>) {
-        let Some(next) = next else {
-            return;
-        };
-        if let Some(rect) = self.shown().and_then(|view| view.graph.rect_of(&next)) {
-            self.canvas.reveal(rect);
-        }
-        self.graph_focus = Some(next);
-    }
-
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
         let Some(view) = self.shown() else {
             return;

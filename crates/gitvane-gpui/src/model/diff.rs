@@ -577,12 +577,11 @@ fn uasset_key(blob: &DiffBlob) -> Option<&String> {
 fn apply_blob_preview<T, P, K>(
     gate: (&LoadGate, u64),
     store: &mut HashMap<K, P>,
-    key: &K,
+    (key, name): (&K, &str),
     outcome: Result<T>,
     convert: impl FnOnce(T) -> (P, Option<Error>),
     unavailable: P,
     is_unavailable: impl FnOnce(&P) -> bool,
-    identify: impl FnOnce(&K) -> String,
 ) -> DiffEffect
 where
     K: Clone + Eq + std::hash::Hash,
@@ -597,7 +596,7 @@ where
             store.insert(key.clone(), preview);
             match unreadable {
                 Some(error) => DiffEffect::Failed(error.to_string()),
-                None if failed => DiffEffect::Failed(identify(key)),
+                None if failed => DiffEffect::Failed(name.to_owned()),
                 None => DiffEffect::Applied,
             }
         }
@@ -1277,12 +1276,11 @@ impl DiffModel {
         apply_blob_preview(
             (&self.gate, generation),
             &mut self.images,
-            picture,
+            (picture, &picture.oid),
             outcome,
             |read| read,
             ImagePreview::Notice(ImageNotice::Unavailable),
             |preview| matches!(preview, ImagePreview::Notice(ImageNotice::Unavailable)),
-            |picture| picture.oid.clone(),
         )
     }
 
@@ -1300,12 +1298,11 @@ impl DiffModel {
         apply_blob_preview(
             (&self.gate, generation),
             &mut self.uassets,
-            &oid.to_owned(),
+            (&oid.to_owned(), oid),
             outcome,
             |read| uasset_preview(read, renderer),
             UassetPreview::Notice(UassetSummaryRead::Unavailable),
             |preview| matches!(preview, UassetPreview::Notice(UassetSummaryRead::Unavailable)),
-            |key: &String| key.clone(),
         )
     }
 

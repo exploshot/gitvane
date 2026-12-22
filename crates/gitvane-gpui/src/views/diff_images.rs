@@ -18,8 +18,7 @@ pub(super) struct BlobLoadCopy {
 }
 
 pub(super) fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
-    jobs: &Entity<BackgroundJobs>,
-    messages: &Entity<MessageCentre>,
+    (jobs, messages): (&Entity<BackgroundJobs>, &Entity<MessageCentre>),
     copy: BlobLoadCopy,
     loads: Vec<(K, RuntimeFuture<T>)>,
     identify: impl Fn(&K) -> String + Copy + 'static,
@@ -64,8 +63,7 @@ pub(super) fn load_diff_images<V: 'static>(
     cx: &mut Context<V>,
 ) {
     load_diff_blob(
-        jobs,
-        messages,
+        (jobs, messages),
         BlobLoadCopy {
             label: copy::JOB_LOADING_IMAGE,
             message_group: IMAGE_MESSAGE_GROUP,
@@ -90,8 +88,7 @@ pub(super) fn load_diff_uassets<V: 'static>(
     cx: &mut Context<V>,
 ) {
     load_diff_blob(
-        jobs,
-        messages,
+        (jobs, messages),
         BlobLoadCopy {
             label: copy::JOB_LOADING_UASSET,
             message_group: UASSET_MESSAGE_GROUP,

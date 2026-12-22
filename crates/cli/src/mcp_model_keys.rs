@@ -86,8 +86,8 @@ pub(crate) async fn admit_model_accounts(
             command: AgentCommand::Run { command: RunCommand::Resume { run_id, .. } },
         } => admit_run_resume(run_id).await?,
         Command::Flow {
-            command: FlowCommand::Run { command: FlowRunCommand::Resume { id, .. } },
-        } => admit_flow_resume(id).await?,
+            command: FlowCommand::Run { command: FlowRunCommand::Resume(resumed) },
+        } => admit_flow_resume(&resumed.id).await?,
         Command::Agent {
             command: AgentCommand::Run { command: RunCommand::Start { request, .. } },
         } => {
@@ -105,10 +105,10 @@ pub(crate) async fn admit_model_accounts(
         } => admit_account(&AccountId::try_from(account.clone()).map_err(invalid_account)?)?,
         Command::Flow {
             command:
-                FlowCommand::Create { path }
-                | FlowCommand::SaveDraft { path }
-                | FlowCommand::Import { path },
-        } => admit_definition(&flows::parse_draft_yaml(&flow_library::read_flow_file(path)?)?)?,
+                FlowCommand::Create(file) | FlowCommand::SaveDraft(file) | FlowCommand::Import(file),
+        } => {
+            admit_definition(&flows::parse_draft_yaml(&flow_library::read_flow_file(&file.path)?)?)?
+        }
         Command::Flow {
             command:
                 FlowCommand::Edit {
@@ -118,9 +118,8 @@ pub(crate) async fn admit_model_accounts(
         } => admit_provider(provider)?,
         Command::Flow {
             command:
-                FlowCommand::Start { id, version, .. }
-                | FlowCommand::Run { command: FlowRunCommand::Start { id, version, .. } },
-        } => admit_definition(saved_definition(id, *version).await?.as_ref())?,
+                FlowCommand::Start(start) | FlowCommand::Run { command: FlowRunCommand::Start(start) },
+        } => admit_definition(saved_definition(&start.id, start.version).await?.as_ref())?,
         _ => {}
     }
     Ok(())

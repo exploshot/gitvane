@@ -219,13 +219,12 @@ fn error_messages_cannot_impersonate_platform_errors() {
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 #[test]
 fn secret_service_errors_have_typed_outcomes() {
-    use CredentialStoreUnavailableReason::{Denied, Locked, ServiceMissing, Unrecognised};
+    use CredentialStoreUnavailableReason::{Denied, Locked, Unrecognised};
     use dbus_secret_service::Error as Failure;
 
     for (name, failure, expected) in [
         ("typed-locked", (|| Failure::Locked) as fn() -> Failure, Locked),
         ("typed-prompt-dismissed", || Failure::Prompt, Denied),
-        ("typed-unavailable", || Failure::Unavailable, ServiceMissing),
         ("typed-no-result", || Failure::NoResult, Unrecognised),
         ("typed-parse", || Failure::Parse, Unrecognised),
         ("typed-path", || Failure::Path("locked cancelled -128".into()), Unrecognised),
@@ -237,16 +236,26 @@ fn secret_service_errors_have_typed_outcomes() {
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 #[test]
 fn dbus_service_failures_use_names_instead_of_localized_messages() {
-    for name in ["ServiceUnknown", "NameHasNoOwner", "NoServer", "FileNotFound", "NotSupported"] {
+    use CredentialStoreUnavailableReason::{Denied, Locked, ServiceMissing};
+
+    for (name, expected) in [
+        ("DBus.Error.ServiceUnknown", ServiceMissing),
+        ("DBus.Error.NameHasNoOwner", ServiceMissing),
+        ("DBus.Error.NoServer", ServiceMissing),
+        ("DBus.Error.FileNotFound", ServiceMissing),
+        ("DBus.Error.NotSupported", ServiceMissing),
+        ("DBus.Error.AccessDenied", Denied),
+        ("Secret.Error.IsLocked", Locked),
+    ] {
         assert_platform_reason(
             &format!("dbus-{name}"),
             || {
                 Box::new(dbus_secret_service::Error::Dbus(dbus::Error::new_custom(
-                    format!("org.freedesktop.DBus.Error.{name}"),
+                    format!("org.freedesktop.{name}"),
                     "Dienst nicht verfügbar",
                 )))
             },
-            CredentialStoreUnavailableReason::ServiceMissing,
+            expected,
         );
     }
     assert_platform_reason(

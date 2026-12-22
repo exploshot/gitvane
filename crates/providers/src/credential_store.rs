@@ -11,6 +11,18 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 pub const INITIAL_CREDENTIAL_MUTATION_REVISION: u64 = 0;
 const MUTATION_REVISION_ADVANCES: u64 = 2;
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_SERVICE_MISSING: [&str; 5] = [
+    "org.freedesktop.DBus.Error.ServiceUnknown",
+    "org.freedesktop.DBus.Error.NameHasNoOwner",
+    "org.freedesktop.DBus.Error.NoServer",
+    "org.freedesktop.DBus.Error.FileNotFound",
+    "org.freedesktop.DBus.Error.NotSupported",
+];
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_SECRET_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 #[cfg(feature = "test-support")]
 const TEST_STORE_MODE: &str = "GITVANE_TEST_CREDENTIAL_STORE";
 #[cfg(feature = "test-support")]
@@ -162,15 +174,10 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
         Some(cause) => match cause.downcast_ref::<dbus_secret_service::Error>() {
             Some(dbus_secret_service::Error::Locked) => Locked,
             Some(dbus_secret_service::Error::Prompt) => Denied,
-            Some(dbus_secret_service::Error::Unavailable) => ServiceMissing,
             Some(dbus_secret_service::Error::Dbus(error)) => match error.name() {
-                Some(
-                    "org.freedesktop.DBus.Error.ServiceUnknown"
-                    | "org.freedesktop.DBus.Error.NameHasNoOwner"
-                    | "org.freedesktop.DBus.Error.NoServer"
-                    | "org.freedesktop.DBus.Error.FileNotFound"
-                    | "org.freedesktop.DBus.Error.NotSupported",
-                ) => ServiceMissing,
+                Some(name) if DBUS_SERVICE_MISSING.contains(&name) => ServiceMissing,
+                Some(DBUS_SECRET_LOCKED) => Locked,
+                Some(DBUS_ACCESS_DENIED) => Denied,
                 _ => Unrecognised,
             },
             _ => Unrecognised,

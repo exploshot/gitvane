@@ -5511,3 +5511,7 @@ fn is_declined_removal_attempt(error: &std::io::Error) -> bool {
                 | std::io::ErrorKind::NotFound
         )
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/worktrees.rs"]
+mod tests;

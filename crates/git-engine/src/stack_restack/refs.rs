@@ -897,3 +897,7 @@ fn create_ref(repository: &RestackRepository, name: String, oid: Oid) -> Result<
         REFLOG_MESSAGE,
     )
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/stack_restack_checkout.rs"]
+mod tests;

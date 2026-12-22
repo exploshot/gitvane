@@ -268,3 +268,7 @@ pub(super) fn reserve(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/managed_review_storage.rs"]
+mod tests;

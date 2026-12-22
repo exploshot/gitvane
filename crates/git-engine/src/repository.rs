@@ -2502,3 +2502,7 @@ pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error>
     open_repository_directory(&common, OPERATION)?;
     Ok(common)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/repository.rs"]
+mod tests;

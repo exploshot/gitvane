@@ -812,3 +812,7 @@ impl Drop for RepositoryMutationPermit {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/private/lease_id.rs"]
+mod lease_id_tests;

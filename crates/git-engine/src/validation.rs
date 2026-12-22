@@ -558,3 +558,7 @@ fn canonical_repository_workdir(repo: &Repository) -> Result<PathBuf, Error> {
         reason: format!("repository root cannot be canonicalized: {err}"),
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/validation.rs"]
+mod tests;

@@ -90,10 +90,9 @@ fn process_rejects_truncated_nonzero_and_excessive_diagnostic_streams() {
 #[test]
 fn cancellation_kills_and_reaps_process_before_returning() {
     let (directory, executable) = program(
-        r#"printf '%s\n' "$$" > "$3/worker.pid"; cat >/dev/null; while :; do sleep 1; done"#,
+        r#"mkfifo "$3/gate"; printf '%s\n' "$$" > "$3/worker.pid.pending"; mv "$3/worker.pid.pending" "$3/worker.pid"; read release < "$3/gate""#,
     );
     let marker = directory.path().join("worker.pid");
-    let deadline = Instant::now() + Duration::from_secs(5);
     let result = stream(
         &executable,
         directory.path(),
@@ -101,9 +100,6 @@ fn cancellation_kills_and_reaps_process_before_returning() {
         &[],
         std::iter::empty(),
         &mut || {
-            if Instant::now() >= deadline {
-                return Err(invalid("fixture child failed to start"));
-            }
             if marker.exists() { Err(invalid("revoked fixture admission")) } else { Ok(()) }
         },
         |_| Ok(()),
@@ -111,9 +107,12 @@ fn cancellation_kills_and_reaps_process_before_returning() {
     assert!(
         matches!(result, Err(Error::Validation { reason }) if reason == "revoked fixture admission")
     );
-    let worker = std::fs::read_to_string(marker).unwrap();
-    let alive =
-        Command::new("kill").args(["-0", worker.trim()]).stderr(Stdio::null()).status().unwrap();
+    let worker: u32 = std::fs::read_to_string(marker).unwrap().trim().parse().unwrap();
+    let alive = Command::new("kill")
+        .args(["-0", &worker.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
     assert!(!alive.success(), "cancelled metadata child must be reaped");
 }
 

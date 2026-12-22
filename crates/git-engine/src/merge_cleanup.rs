@@ -4137,3 +4137,7 @@ fn abandon_merge_cleanup_record(
         recovery_command: Vec::new(),
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/merge_cleanup.rs"]
+mod tests;

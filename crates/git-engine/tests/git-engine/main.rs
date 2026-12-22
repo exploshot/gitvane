@@ -1,3 +1,5 @@
+use git_engine as validation;
+
 #[path = "../admitted_reopen_structure.rs"]
 mod admitted_reopen_structure;
 #[path = "../agent_snapshot.rs"]
@@ -26,8 +28,6 @@ mod branches_batch;
 mod bundle;
 #[path = "../cancel_reads.rs"]
 mod cancel_reads;
-#[path = "../canonical_oid_validation.rs"]
-mod canonical_oid_validation;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]
@@ -96,9 +96,6 @@ mod diff_tree_to_workdir;
 mod file_inspection;
 #[path = "../first_parent_history.rs"]
 mod first_parent_history;
-#[allow(dead_code)]
-#[path = "../../src/git_directory_case.rs"]
-mod git_directory_case;
 #[path = "../git_subprocess_binding.rs"]
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]
@@ -135,8 +132,6 @@ mod local_check_worktree;
 mod local_pull_request;
 #[path = "../local_pull_request_merge.rs"]
 mod local_pull_request_merge;
-#[path = "../unit/merge_cleanup.rs"]
-mod merge_cleanup_unit;
 #[path = "../merge_recovery.rs"]
 mod merge_recovery;
 #[path = "../merge_structural.rs"]
@@ -145,9 +140,6 @@ mod merge_structural;
 mod overlap;
 #[path = "../patch_apply.rs"]
 mod patch_apply;
-#[allow(dead_code)]
-#[path = "../../src/path_identity.rs"]
-mod path_identity;
 #[path = "../persisted_history_layout.rs"]
 mod persisted_history_layout;
 #[path = "../pinned_directory_resolution.rs"]
@@ -280,9 +272,6 @@ mod tags;
 mod team_document_transport;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
-#[allow(dead_code)]
-#[path = "../../src/validation.rs"]
-mod validation;
 #[path = "../watch_paths_recovery_roots.rs"]
 mod watch_paths_recovery_roots;
 #[path = "../watch_snapshot.rs"]
@@ -299,6 +288,3 @@ mod worktree_lock_and_removal;
 mod worktree_wip_diff;
 #[path = "../worktrees.rs"]
 mod worktrees;
-
-#[path = "../worktree_reservation.rs"]
-mod worktree_reservation;

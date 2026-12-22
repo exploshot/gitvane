@@ -61,7 +61,3 @@ syn = { workspace = true }
 [[test]]
 name = "git_engine_integration"
 path = "tests/git-engine/main.rs"
-
-[[test]]
-name = "git_engine_private_integration"
-path = "tests/private/main.rs"

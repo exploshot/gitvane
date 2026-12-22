@@ -68,3 +68,7 @@ impl<'repo> LockedStash<'repo> {
         self.transaction.finish()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/stash_identity.rs"]
+mod tests;

@@ -3167,3 +3167,11 @@ fn checkout_collision_error(operation: &'static str, detail: impl Into<String>) 
         cause: RebaseCause::CheckoutCollision,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/rebase_session_lock.rs"]
+mod session_lock_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/rebase_publication.rs"]
+mod publication_tests;

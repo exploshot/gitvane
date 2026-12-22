@@ -1,3 +1,4 @@
+use crate as git_engine;
 #[cfg(unix)]
 use git_engine::staged_directory_removal::remove_snapshot_directory;
 use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};

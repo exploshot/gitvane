@@ -386,3 +386,7 @@ pub(crate) fn update(
     }?;
     transaction.finish()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/ref_transaction.rs"]
+mod tests;

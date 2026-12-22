@@ -578,3 +578,7 @@ pub(crate) fn image_blob_read(bytes: &[u8]) -> ImageBlobRead {
         size: size as u64,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/image_blob.rs"]
+mod image_blob_tests;

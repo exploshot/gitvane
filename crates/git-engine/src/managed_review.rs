@@ -1616,3 +1616,11 @@ fn matching_fallback_refs(
     }
     Ok(refs)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/managed_review_mutations.rs"]
+mod mutation_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/managed_review_recovery.rs"]
+mod recovery_tests;

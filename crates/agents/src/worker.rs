@@ -382,3 +382,7 @@ impl Drop for JobGuard {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/private/worker.rs"]
+mod tests;

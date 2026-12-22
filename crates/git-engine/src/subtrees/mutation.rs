@@ -1408,3 +1408,7 @@ fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>,
     })?;
     Ok(paths.into_iter().collect())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/subtree_fetch.rs"]
+mod fetch_tests;

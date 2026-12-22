@@ -11,9 +11,10 @@ use shared_types::companion::{
     CompanionApproval as CoreApproval, CompanionCapability as CoreCapability,
     CompanionDeviceInfo as CoreDeviceInfo, CompanionOutcome as CoreOutcome,
     CompanionRepository as CoreRepository, CompanionReview as CoreReview,
-    CompanionReviewComment as CoreReviewComment, CompanionReviewDecision as CoreReviewDecision,
-    CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
-    CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
+    CompanionReviewComment as CoreReviewComment,
+    CompanionReviewDecision as CoreReviewDecisionInput, CompanionReviewFile as CoreReviewFile,
+    CompanionReviewSummary as CoreReviewSummary, CompanionRun as CoreRun,
+    CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
     CompanionToolCall as CoreToolCall, CompanionWorktree as CoreWorktree,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
@@ -22,6 +23,7 @@ use shared_types::{
     PrReviewDecision as CoreReviewDecision, RunKind as CoreRunKind, RunState as CoreRunState,
     RunStepKind as CoreRunStepKind, RunStepState as CoreRunStepState,
 };
+use zeroize::Zeroize;
 
 uniffi::setup_scaffolding!();
 
@@ -43,6 +45,8 @@ pub enum CompanionError {
     InvalidKey,
     #[error("the computer's address is invalid")]
     InvalidAddress,
+    #[error("this is not the computer this phone paired with")]
+    WrongComputer,
 }
 
 fn map_error(error: CoreError) -> CompanionError {
@@ -64,6 +68,9 @@ fn map_error(error: CoreError) -> CompanionError {
         CoreError::RemoteCall { code, .. } => CompanionError::Refused { code: code.to_owned() },
         CoreError::Transport { cause: TransportCause::Protocol, .. } => {
             CompanionError::MalformedReply
+        }
+        CoreError::Transport { cause: TransportCause::HostKey, .. } => {
+            CompanionError::WrongComputer
         }
         CoreError::Transport { .. } => CompanionError::Unanswered,
         other => CompanionError::Refused { code: other.code().to_owned() },
@@ -670,8 +677,8 @@ pub struct CompanionReviewDecision {
     pub body: String,
 }
 
-fn to_review_decision(decision: CompanionReviewDecision) -> CoreReviewDecision {
-    CoreReviewDecision {
+fn to_review_decision(decision: CompanionReviewDecision) -> CoreReviewDecisionInput {
+    CoreReviewDecisionInput {
         repository: decision.repository,
         number: decision.number,
         head: decision.head,
@@ -690,7 +697,11 @@ pub enum CompanionAction {
 }
 
 fn to_run_id(run_id: String) -> Result<AgentRunId, CompanionError> {
-    AgentRunId::try_from(run_id).map_err(|_| CompanionError::RequestTooLarge)
+    AgentRunId::try_from(run_id).map_err(|_| CompanionError::Refused {
+        code: CoreError::Companion { reason: CompanionRejection::MalformedRequest }
+            .code()
+            .to_owned(),
+    })
 }
 
 fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError> {
@@ -738,8 +749,13 @@ pub struct CompanionClient {
 #[uniffi::export(async_runtime = "tokio")]
 impl CompanionClient {
     #[uniffi::constructor]
-    pub fn new(phone_key: Vec<u8>, address: ComputerAddress) -> Result<Arc<Self>, CompanionError> {
-        let key: [u8; 32] = phone_key.try_into().map_err(|_| CompanionError::InvalidKey)?;
+    pub fn new(
+        mut phone_key: Vec<u8>,
+        address: ComputerAddress,
+    ) -> Result<Arc<Self>, CompanionError> {
+        let key: Result<[u8; 32], _> = phone_key.as_slice().try_into();
+        phone_key.zeroize();
+        let key = key.map_err(|_| CompanionError::InvalidKey)?;
         let host = to_paired_host(address)?;
         let core = CoreClient::new(key, host).map_err(map_error)?;
         Ok(Arc::new(Self { core }))

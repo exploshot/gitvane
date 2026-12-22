@@ -32,6 +32,7 @@ repository = "https://github.com/exploshot/next-git-gui"
 
 [workspace.dependencies]
 uuid = "1"
+parking_lot = "0.12"
 open = "=5.4.4"
 rmcp = { version = "=3.5.0", default-features = false, features = ["server"] }
 unicode-segmentation = "1.13"
@@ -130,6 +131,7 @@ tree-sitter = "=0.27.0"
 tree-sitter-rust = "=0.24.2"
 tree-sitter-typescript = "=0.23.2"
 tree-sitter-json = "=0.24.8"
+uniffi = { version = "=0.33.0", features = ["tokio"] }
 
 [profile.dev]
 debug = "line-tables-only"

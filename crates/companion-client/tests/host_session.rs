@@ -197,7 +197,7 @@ async fn a_confirmed_phone_reads_and_acts_until_it_is_revoked() {
 
     let device = client.next_address().await.unwrap();
     assert_eq!(device.capabilities, paired.capabilities);
-    assert!(!device.addresses.is_empty());
+    assert!(device.addresses.is_empty());
 
     let repositories = client.repositories().await.unwrap();
     assert_eq!(repositories.len(), 1);

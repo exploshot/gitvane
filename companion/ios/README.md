@@ -83,7 +83,7 @@ pub enum RunEvent { Run(CompanionRun), Step(CompanionRunStep), LiveOutput { text
 #[derive(uniffi::Error)]
 pub enum CompanionError {
     Refused { code: String }, NotPaired, NotConnected, Unanswered,
-    RequestTooLarge, MalformedReply, InvalidKey, InvalidAddress,
+    RequestTooLarge, MalformedReply, InvalidKey, InvalidAddress, WrongComputer,
 }
 ```
 
@@ -100,17 +100,21 @@ Rules the Swift side relies on:
   code 2, dial later. `HostFailed`: close code 3, an internal error of the computer, dial later.
   `NotPaired`: close code 1; the library stops dialling. The app never forgets a computer by itself.
 - Requests never wait for a connection: without one they give `NotConnected`. Reads that lose their
-  connection give `Unanswered`.
+  connection give `Unanswered`. A node id mismatch on dial, including during `pair`, gives
+  `WrongComputer`, not `Unanswered`: the address answered as a different computer.
 - `act` sends once and never again. `NotConnected` only if no byte was sent; `Unanswered` if the answer
   is missing after sending.
 - `next_run_event` gives `None` when the host ends the stream and after `end_watch`, also to a caller
   that waits already: Swift does not cancel Rust futures.
-- Every successful connect sends a `Device` request itself and offers the newest reply through
-  `next_address`, which behaves like `next_state`: it blocks until the first successful connect, then
-  gives the newest `CompanionDeviceInfo` on every later address or capability change, and `None` after
-  `close`. The library already dials the newest address for its own next reconnect; the app stores what
-  `next_address` gives it so a later pairing code is seeded with it. The node id never changes: the
-  remote id must stay equal to `address.node`, so losing every address still needs a new pairing code.
+- A connect is admitted by a plain, always-supported request, not `Device`: an older computer, or one
+  that cannot answer `Device` (for example it has nothing but a loopback address), still reaches
+  `Connected`. Every successful connect then also sends a `Device` request on a best-effort basis and
+  offers the newest reply through `next_address`, which behaves like `next_state`: it blocks until the
+  first successful connect, then gives the newest `CompanionDeviceInfo` on every later address or
+  capability change, and `None` after `close`. The library already dials the newest address for its own
+  next reconnect; the app stores what `next_address` gives it so a later pairing code is seeded with
+  it. The node id never changes: the remote id must stay equal to `address.node`, so losing every
+  address still needs a new pairing code.
 - `Refused.code` is the code of the host, unchanged.
 - `pending_tool_calls` gives `argument_sha256`, `arguments` and `hidden_characters` unchanged: the app sends
   the hash back as it came. `CompanionToolCall.tool` is the wire name (`commit_proposal`).

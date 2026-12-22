@@ -1097,9 +1097,6 @@ impl CompanionHost {
         let (own, relay, addresses) = (self.routes)().await?;
         let relay = relay.filter(|relay| valid_relay_scheme(relay));
         let addresses = bounded_host_addresses(addresses);
-        if relay.is_none() && addresses.is_empty() {
-            return Err(rejected(CompanionRejection::NoAddress));
-        }
         Ok(CompanionReply::Device {
             device: CompanionDeviceInfo {
                 host: format!("{HOST_NAME_PREFIX}{}", own.fingerprint()),

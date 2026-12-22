@@ -37,6 +37,7 @@ enum CompanionError: Error, Hashable, Sendable {
     case MalformedReply
     case InvalidKey
     case InvalidAddress
+    case WrongComputer
 }
 
 enum RunEvent: Hashable, Codable, Sendable {

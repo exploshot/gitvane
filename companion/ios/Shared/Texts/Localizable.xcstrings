@@ -960,6 +960,17 @@
         }
       }
     },
+    "failureWrongComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is not the computer this phone paired with. Check the address before you try again."
+          }
+        }
+      }
+    },
     "fileAdded" : {
       "extractionState" : "manual",
       "localizations" : {

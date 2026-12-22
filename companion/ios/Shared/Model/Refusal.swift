@@ -44,6 +44,7 @@ enum Refusal {
         case CompanionError.InvalidKey, is SecretStoreFailure, is DecodingError:
             String(localized: .failureKeychain)
         case CompanionError.InvalidAddress: String(localized: .pairingDamaged)
+        case CompanionError.WrongComputer: String(localized: .failureWrongComputer)
         case PairingRejection.notAPairingCode: String(localized: .pairingNotACode)
         case PairingRejection.otherVersion: String(localized: .pairingOtherVersion)
         case PairingRejection.damaged: String(localized: .pairingDamaged)

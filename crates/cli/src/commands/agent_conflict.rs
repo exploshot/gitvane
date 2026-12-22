@@ -168,7 +168,7 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
                             .await;
                         }
                     }
-                    let remote = Remote::discover_for_repository(local.path())
+                    let remote = Remote::discover_for_repository(local.path(), true)
                         .await?
                         .ok_or(Error::RemoteTransport { reason: DAEMON_HOST_MISSING })?;
                     let run = remote

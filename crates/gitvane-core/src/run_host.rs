@@ -322,8 +322,8 @@ fn private_run_host_directory(common: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(runtime))
 }
 
-pub async fn connect_settled(common: &Path) -> Result<Option<RunHost>> {
-    if let Some(host) = connect_or_retire(common).await? {
+pub async fn connect_settled(common: &Path, wait: bool) -> Result<Option<RunHost>> {
+    if let Some(host) = connect_retired(common, wait).await? {
         return Ok(Some(host));
     }
     let Some(runtime) = private_run_host_directory(common)? else { return Ok(None) };
@@ -747,10 +747,10 @@ async fn wait_until_gone(runtime: &Path, limit: Duration) -> Result<bool> {
     }
 }
 
-async fn connect_or_retire(common: &Path) -> Result<Option<RunHost>> {
+async fn connect_retired(common: &Path, wait: bool) -> Result<Option<RunHost>> {
     match connect_retiring(common).await {
         Err(Error::AgentRunHostOutdated { server_version, .. })
-            if server_version >= FINISH_SIGNAL_PROTOCOL =>
+            if wait && server_version >= FINISH_SIGNAL_PROTOCOL =>
         {
             let runtime = run_host_directory(common);
             wait_until_gone(&runtime, FINISH_GRACE).await?;
@@ -790,8 +790,7 @@ pub async fn recover(common: &Path) -> Result<Option<RunHost>> {
 async fn ensure_with_retirement(common: &Path, wait: bool) -> Result<Option<RunHost>> {
     let found = match configured_host(common).await? {
         Some(host) => Some(host),
-        None if wait => connect_or_retire(common).await?,
-        None => connect_retiring(common).await?,
+        None => connect_retired(common, wait).await?,
     };
     let deadline = Instant::now() + START_TIMEOUT;
     if let Some(host) = found {

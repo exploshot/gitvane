@@ -628,7 +628,15 @@ async fn run_local(
     local: &Local,
     json: bool,
 ) -> Result<Output, Failure> {
-    let discovered = match Remote::discover_for_repository(local.path()).await {
+    let wait = !matches!(
+        &command,
+        RunCommand::List { .. }
+            | RunCommand::Show { .. }
+            | RunCommand::Detail { .. }
+            | RunCommand::Attach { .. }
+            | RunCommand::Stats
+    );
+    let discovered = match Remote::discover_for_repository(local.path(), wait).await {
         Ok(Some(remote)) => Ok(Some(remote)),
         Ok(None) => Remote::run_host(local.common_directory()).await,
         Err(error) => Err(error),

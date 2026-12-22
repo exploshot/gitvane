@@ -1877,28 +1877,32 @@ impl Remote {
         }
     }
 
-    pub async fn discover_for_repository(repository: &Path) -> Result<Option<Self>, Failure> {
-        Self::discover_for_repository_at(repository, None).await
+    pub async fn discover_for_repository(
+        repository: &Path,
+        wait: bool,
+    ) -> Result<Option<Self>, Failure> {
+        Self::discover_for_repository_checked(repository, None, false, wait).await
     }
 
     async fn discover_for_repository_at(
         repository: &Path,
         runtime: Option<&Path>,
     ) -> Result<Option<Self>, Failure> {
-        Self::discover_for_repository_checked(repository, runtime, false).await
+        Self::discover_for_repository_checked(repository, runtime, false, true).await
     }
 
     async fn discover_for_repository_with_lease_guard(
         repository: &Path,
         runtime: Option<&Path>,
     ) -> Result<Option<Self>, Failure> {
-        Self::discover_for_repository_checked(repository, runtime, true).await
+        Self::discover_for_repository_checked(repository, runtime, true, true).await
     }
 
     async fn discover_for_repository_checked(
         repository: &Path,
         runtime: Option<&Path>,
         guard_lease_state: bool,
+        wait: bool,
     ) -> Result<Option<Self>, Failure> {
         let explicit = explicit_runtime(runtime);
         let (candidates, run_hosts) = match explicit.as_ref() {
@@ -2023,7 +2027,7 @@ impl Remote {
             }
         }
         if selected.is_none() && !run_hosts.is_empty() {
-            selected = Self::own_run_host(repository, &run_hosts).await?;
+            selected = Self::own_run_host(repository, &run_hosts, wait).await?;
         }
         if selected.is_none() && stale_owner {
             return Err(Error::AgentLeaseOwnerStale.into());
@@ -2034,6 +2038,7 @@ impl Remote {
     async fn own_run_host(
         repository: &Path,
         run_hosts: &[PathBuf],
+        wait: bool,
     ) -> Result<Option<Self>, Failure> {
         let path = repository
             .to_str()
@@ -2042,7 +2047,7 @@ impl Remote {
         if !run_hosts.contains(&run_host_directory(metadata.common())) {
             return Ok(None);
         }
-        run_host::connect_settled(metadata.common())
+        run_host::connect_settled(metadata.common(), wait)
             .await?
             .filter(|host| Path::new(&host.repository_path) == repository)
             .map(Self::from_run_host)

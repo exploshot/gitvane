@@ -20,7 +20,7 @@ impl RepositoryView {
             let (subscription, reading) =
                 self.runtime.ownership_gaps(path.clone(), ownership_window_start());
             self.ownership_subscription = Some(subscription);
-            self.spawn_tracked(
+            self.spawn_loading(
                 copy::JOB_LOADING_OWNERSHIP,
                 reading,
                 cx,

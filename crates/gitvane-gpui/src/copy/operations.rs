@@ -212,6 +212,10 @@ pub const UNDO_MOVED_PLURAL: &str = "commits";
 pub const UNDO_MOVES_SINGULAR: &str = "moves";
 pub const UNDO_MOVES_PLURAL: &str = "move";
 
+pub fn integration_leftover(path: &str) -> String {
+    format!("Integration done, but its working files at {path} were not cleaned up")
+}
+
 pub fn undo_summary(branch: &str, moved: u32, commits: &str, undo_ref: &str) -> String {
     let (noun, verb) = if moved == 1 {
         (UNDO_MOVED_SINGULAR, UNDO_MOVES_SINGULAR)

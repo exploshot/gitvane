@@ -2,8 +2,8 @@ use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
-    MergeRecoveryToken, MergeStatus, RebaseAction, RebaseRecovery, RebaseRecoveryEntry,
-    RebaseRecoveryPhase,
+    IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseRecovery,
+    RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -559,6 +559,14 @@ pub fn undo_offer(outcome: &BranchIntegrationOutcome) -> Option<UndoOffer> {
             undo_ref: undo_ref.clone(),
             confirming: false,
         }),
+        _ => None,
+    }
+}
+
+pub fn integration_leftover(result: &MutationResult) -> Option<&IntegrationLeftover> {
+    match result {
+        MutationResult::ContinueBranchIntegrationMerge(outcome)
+        | MutationResult::ContinueBranchIntegrationRebase(outcome) => outcome.leftover(),
         _ => None,
     }
 }

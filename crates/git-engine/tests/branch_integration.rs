@@ -14,6 +14,8 @@ use tempfile::TempDir;
 const MAIN: &str = "refs/heads/main";
 const FEATURE: &str = "refs/heads/feature";
 const ALTERNATE: &str = "refs/heads/alternate";
+const RELEASE: &str = "refs/heads/release";
+const RESERVATION_LOCK_FILE: &str = "gitvane-checkout.lock";
 const FILE: &str = "file.txt";
 const OTHER: &str = "other.txt";
 const BASE_CONTENT: &str = "base\n";
@@ -281,6 +283,51 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
         fixture.repository.find_commit(tip(&fixture.repository, MAIN)).expect("merged commit");
     assert_eq!(commit.parent_count(), 2);
     assert_eq!(commit.summary(), Ok(Some("Merge branch 'feature' into main")));
+}
+
+#[test]
+fn a_failed_cleanup_after_the_ref_moved_still_reports_the_merge() {
+    let fixture = Fixture::new();
+    let release = commit(
+        &fixture.repository,
+        RELEASE,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "release conflict",
+    );
+    let request = fixture.request(RELEASE, release, BranchIntegrationOperation::Merge);
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("conflict outcome");
+    let BranchIntegrationOutcome::Conflicted { worktree_path, .. } = outcome else {
+        panic!("expected conflict outcome")
+    };
+    git_engine::resolve_branch_integration_conflicts(
+        fixture.path(),
+        None,
+        &worktree_path,
+        &request,
+        None,
+        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
+    )
+    .expect("resolve merge conflict");
+    let reservation = fixture.repository.commondir().join(RESERVATION_LOCK_FILE);
+    fs::remove_file(&reservation).expect("remove reservation lock");
+    fs::create_dir(&reservation).expect("refuse reservations");
+    let applied = git_engine::continue_branch_integration_merge(
+        fixture.path(),
+        &worktree_path,
+        &request,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("the landed merge is reported");
+    let leftover = applied.leftover().expect("the kept worktree is reported");
+    assert_eq!(leftover.worktree_path, worktree_path);
+    assert_ne!(tip(&fixture.repository, RELEASE), release);
 }
 
 #[test]

@@ -6,7 +6,6 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -25,6 +24,7 @@ use shared_types::history_purge::{
 use crate::{
     git_environment::{
         GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
+        worktree_git_command,
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
@@ -35,7 +35,6 @@ use crate::{
 const OPERATION: &str = "history_purge";
 const BACKUP_PREFIX: &str = "refs/gitvane/purge";
 const MANIFEST_DIR: &str = "gitvane/purges";
-const GIT: &str = "git";
 const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
 const PREVIEW_WITH_EXPECTATION: &str = "a preview cannot require a prior plan";
 const REDACTION: &[u8] = b"***REMOVED***";
@@ -1748,7 +1747,7 @@ fn run_git(
     args: &[&str],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let mut command = Command::new(GIT);
+    let mut command = worktree_git_command();
     command.args(args);
     select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
     let output = command.output().map_err(|error| spawn_error(OPERATION, &error))?;

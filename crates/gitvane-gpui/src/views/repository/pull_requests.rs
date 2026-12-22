@@ -234,7 +234,7 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
-        self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(linked) => {
                     let origin = linked
@@ -266,7 +266,7 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let reading = retry_superseded(move || runtime.cached_account_emails(path.clone()));
-        self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, reading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::ACCOUNT_EMAILS_JOB, reading, cx, move |view, outcome, cx| {
             let mut fresh = false;
             match outcome {
                 Ok(Some(cached)) => {
@@ -299,7 +299,7 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let resolving = retry_superseded(move || runtime.linked_account_emails(path.clone()));
-        self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, resolving, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::ACCOUNT_EMAILS_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(Some(outcome)) => {
                     if !view.graph.set_email_logins(generation, outcome.logins) {
@@ -425,7 +425,7 @@ impl RepositoryView {
             let loaded = loading.await?;
             Ok((loaded, accounts.await, now_seconds()?, teams.await))
         };
-        self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, accounts, now, teams)| {
                 if view.repository_pull_requests.admits(generation) {
                     match teams {
@@ -544,7 +544,7 @@ impl RepositoryView {
                 .repository_pull_requests(path.clone(), PullRequestStateFilter::Open.query_state())
         });
         let work = async move { Ok((loading.await?, now_seconds()?)) };
-        self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, now)| {
                 view.repository_pull_requests.apply_open_backfill(generation, &loaded, now)
             });
@@ -563,7 +563,7 @@ impl RepositoryView {
             return;
         };
         let loading = self.runtime.pr_views(connection_id);
-        self.spawn_tracked(copy::JOB_LOADING_REPO_VIEWS, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_REPO_VIEWS, loading, cx, move |view, outcome, cx| {
             if view.repository_pull_requests.admits(generation) {
                 match outcome {
                     Ok(loaded) => {

@@ -23,6 +23,7 @@ use store::lease_ledger::{
 const ID_BYTES: usize = LEDGER_ID_BYTES;
 const MAX_LEASE_DURATION: Duration = Duration::from_secs(3600);
 const MAX_LEDGER_ATTEMPTS: usize = 64;
+const LEDGER_SETTLE_THREAD: &str = "gitvane-ledger-settle";
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
@@ -135,7 +136,7 @@ impl Drop for OwnerSession {
     fn drop(&mut self) {
         self.owner.alive.store(false, Ordering::Release);
         if let Some(core) = self.core.upgrade()
-            && let Err(error) = core.close_owner(&self.owner)
+            && let Err(error) = core.close_owner(self.owner.id)
         {
             eprintln!("gitvane-agent-lease owner close: {error}");
         }
@@ -241,7 +242,35 @@ impl Core {
                 Err(error) => return Err(unavailable(error)),
             }
         }
-        Err(LeaseError::StateUnavailable)
+        Err(LeaseError::LedgerBusy)
+    }
+    fn settle(
+        self: &Arc<Self>,
+        store: &Arc<LeaseLedgerStore>,
+        mut change: impl FnMut(&mut LeaseLedger) -> LeaseResult<()> + Send + 'static,
+    ) -> LeaseResult<()> {
+        match self.transact(store, &mut change) {
+            Err(LeaseError::LedgerBusy) => {}
+            outcome => return outcome,
+        }
+        let core = Arc::clone(self);
+        let store = Arc::clone(store);
+        std::thread::Builder::new()
+            .name(LEDGER_SETTLE_THREAD.to_owned())
+            .spawn(move || {
+                loop {
+                    match core.transact(&store, &mut change) {
+                        Err(LeaseError::LedgerBusy) => {}
+                        Ok(()) | Err(LeaseError::Fenced) => return,
+                        Err(error) => {
+                            eprintln!("{LEDGER_SETTLE_THREAD}: {error}");
+                            return;
+                        }
+                    }
+                }
+            })
+            .map(drop)
+            .map_err(|_| LeaseError::StateUnavailable)
     }
     fn status(&self, lease: &LedgerLease, now: u64) -> LeaseResult<LeaseStatus> {
         Ok(match lease.state {
@@ -256,14 +285,14 @@ impl Core {
             LedgerLeaseState::Quarantined => LeaseStatus::Quarantined,
         })
     }
-    fn close_owner(&self, owner: &Owner) -> LeaseResult<()> {
+    fn close_owner(self: &Arc<Self>, owner: LeaseId) -> LeaseResult<()> {
         for (_, ledger) in self.cached_ledgers()? {
-            self.transact(&ledger, |ledger| {
+            self.settle(&ledger, move |ledger| {
                 ledger
                     .leases
                     .iter_mut()
                     .filter(|lease| {
-                        lease.owner_id == owner.id.0 && lease.state == LedgerLeaseState::Active
+                        lease.owner_id == owner.0 && lease.state == LedgerLeaseState::Active
                     })
                     .for_each(|lease| lease.state = LedgerLeaseState::OwnerClosed);
                 Ok(())
@@ -611,8 +640,11 @@ fn open_directory(path: &Path) -> LeaseResult<File> {
 fn nanos(time: Duration) -> LeaseResult<u64> {
     u64::try_from(time.as_nanos()).map_err(|_| LeaseError::InvalidClock)
 }
-fn unavailable(_: Error) -> LeaseError {
-    LeaseError::StateUnavailable
+fn unavailable(error: Error) -> LeaseError {
+    match error {
+        Error::StoreBusy { .. } => LeaseError::LedgerBusy,
+        _ => LeaseError::StateUnavailable,
+    }
 }
 fn occupied_by(lease: &LedgerLease) -> LeaseError {
     LeaseError::OccupiedByAgent {
@@ -627,7 +659,7 @@ fn occupant(ledger: &LeaseLedgerStore, path: &Path) -> LeaseError {
             Some(lease) => occupied_by(lease),
             None => LeaseError::Occupied,
         },
-        Err(_) => LeaseError::StateUnavailable,
+        Err(error) => unavailable(error),
     }
 }
 
@@ -706,11 +738,17 @@ impl Reservation {
         self.ensure_active()?;
         Ok(result)
     }
-    fn quarantine(&self, flag: &AtomicBool) -> LeaseResult<()> {
-        self.update(|lease| {
-            lease.state = LedgerLeaseState::Quarantined;
+    fn settle(&self, mut change: impl FnMut(&mut LedgerLease) + Send + 'static) -> LeaseResult<()> {
+        let id = self.id.0;
+        self.core.settle(&self.ledger, move |ledger| {
+            let lease =
+                ledger.leases.iter_mut().find(|lease| lease.id == id).ok_or(LeaseError::Fenced)?;
+            change(lease);
             Ok(())
-        })?;
+        })
+    }
+    fn quarantine(&self, flag: &AtomicBool) -> LeaseResult<()> {
+        self.settle(|lease| lease.state = LedgerLeaseState::Quarantined)?;
         flag.store(true, Ordering::Release);
         Ok(())
     }
@@ -721,8 +759,9 @@ impl Reservation {
     }
     fn release(&self, cleanup_lock: Option<DirectoryLock>) -> LeaseResult<()> {
         let mut admitted = self.core.admitted.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        let result = self.core.transact(&self.ledger, |ledger| {
-            ledger.leases.retain(|lease| !self.is_current(lease));
+        let id = self.id.0;
+        let result = self.core.settle(&self.ledger, move |ledger| {
+            ledger.leases.retain(|lease| lease.id != id);
             Ok(())
         });
         drop(cleanup_lock);
@@ -802,11 +841,10 @@ impl WorkerLease {
 impl Drop for WorkerLease {
     fn drop(&mut self) {
         let observed = self.reservation.core.last.load(Ordering::Acquire);
-        let outcome = self.reservation.update(|lease| {
+        let outcome = self.reservation.settle(move |lease| {
             if lease.state == LedgerLeaseState::Active && lease.deadline_nanos > observed {
                 lease.state = LedgerLeaseState::Draining;
             }
-            Ok(())
         });
         match outcome {
             Ok(()) | Err(LeaseError::Fenced) => {}
@@ -883,8 +921,9 @@ impl RepositoryMutationPermit {
 }
 impl Drop for RepositoryMutationPermit {
     fn drop(&mut self) {
-        let outcome = self.core.transact(&self.ledger, |ledger| {
-            ledger.holds.retain(|hold| hold.id != self.id.0);
+        let id = self.id.0;
+        let outcome = self.core.settle(&self.ledger, move |ledger| {
+            ledger.holds.retain(|hold| hold.id != id);
             Ok(())
         });
         if let Err(error) = outcome {

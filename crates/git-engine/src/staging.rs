@@ -7,7 +7,6 @@ use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use git2::{
     ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Index, Oid,
@@ -19,7 +18,10 @@ use shared_types::{HunkLineSelection, HunkSelection};
 
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
-    git_environment::{GitEnvironmentPolicy, capture_capped_output, select_repository_location},
+    git_environment::{
+        GitEnvironmentPolicy, capture_capped_output, select_repository_location,
+        worktree_git_command,
+    },
     patch::{hunk_range, matching_hunks},
     repository::{git_err, open_repository},
     validation::{
@@ -29,7 +31,6 @@ use crate::{
 };
 
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const GIT_PROGRAM: &str = "git";
 const INTENT_TO_ADD_ARGS: [&str; 3] = ["add", "--intent-to-add", "--"];
 const ADD_ARGS: [&str; 2] = ["add", "--"];
 const FORCE_ADD_ARGS: [&str; 3] = ["add", "--force", "--"];
@@ -276,7 +277,7 @@ fn run_index_git(
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     command.current_dir(workdir);
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
     for variable in INHERITED_PATHSPEC_ENV {

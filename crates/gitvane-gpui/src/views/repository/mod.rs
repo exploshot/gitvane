@@ -1238,7 +1238,7 @@ impl RepositoryView {
         if let Some(id) = self.history_job.get() {
             return id;
         }
-        let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_HISTORY, cx));
+        let id = self.jobs.update(cx, |jobs, cx| jobs.start_routine(copy::JOB_LOADING_HISTORY, cx));
         self.history_job.set(Some(id));
         id
     }
@@ -1991,7 +1991,7 @@ impl RepositoryView {
         }
         self.graph_insights.begin_load();
         let loading = self.runtime.graph_date_map(self.path.clone(), snapshot);
-        self.spawn_tracked(copy::JOB_GRAPH_INSIGHTS, loading, cx, |view, outcome, _| {
+        self.spawn_loading(copy::JOB_GRAPH_INSIGHTS, loading, cx, |view, outcome, _| {
             view.graph_insights.finish_load(outcome.ok())
         });
     }
@@ -2034,7 +2034,7 @@ impl RepositoryView {
             request.count,
             request.metric,
         );
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_GRAPH_HEAT,
             loading,
             cx,

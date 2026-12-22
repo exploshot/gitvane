@@ -656,6 +656,16 @@ impl DashboardSession {
         self.services.history_index.as_ref().map(|index| index.subscribe_progress())
     }
 
+    pub async fn remote_index_progress(
+        &self,
+        path: &Path,
+        seen: Option<u64>,
+    ) -> Result<Option<u64>> {
+        let endpoint = remote_endpoint(path)
+            .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_owned() })?;
+        self.reopen.index_progress(endpoint, seen).await
+    }
+
     pub async fn read_as(
         &self,
         path: PathBuf,

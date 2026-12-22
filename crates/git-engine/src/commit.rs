@@ -10,7 +10,9 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail, printable};
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
+use crate::git_environment::{
+    GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+};
 use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
@@ -236,7 +238,7 @@ fn write_commit(
     }
     let workdir = repo.workdir().ok_or_else(|| commit_error(WORKDIR_REQUIRED))?;
     let date = git_date(&request.author);
-    let mut command = Command::new(GIT);
+    let mut command = worktree_git_command();
     command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT).arg(QUIET);
     select_repository_location(&mut command, &repo, environment)?;
     command.stdin(Stdio::null());

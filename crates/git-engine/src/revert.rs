@@ -10,7 +10,9 @@ use crate::{
     commit_graph::commit_node,
     conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths},
     diff::tree_diff,
-    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+    },
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
@@ -23,7 +25,6 @@ const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "revert requires a committed HEAD";
 const DIRTY_WORKTREE: &str = "revert requires a clean index and working tree";
 const PARENT_COUNT_OVERFLOW: &str = "commit parent count exceeds the mainline index range";
-const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_REVERT: &str = "revert";
 const GIT_NO_EDIT: &str = "--no-edit";
@@ -211,7 +212,7 @@ fn run_revert_control(
 }
 
 fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: "revert requires a worktree".to_owned() })?;

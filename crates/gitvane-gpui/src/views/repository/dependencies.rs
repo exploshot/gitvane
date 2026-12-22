@@ -97,7 +97,7 @@ impl RepositoryView {
         self.start_dependency_refresh(cx);
         let reading = self.runtime.dependency_summary(self.path.clone(), load.head, load.paths);
         let generation = load.generation;
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCIES,
             reading,
             cx,
@@ -113,7 +113,7 @@ impl RepositoryView {
         };
         self.start_dependency_refresh(cx);
         let reading = self.runtime.working_dependency_summary(self.shown_path(), paths);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCIES,
             reading,
             cx,

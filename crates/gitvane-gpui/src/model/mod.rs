@@ -444,8 +444,9 @@ pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
     OperationsModel, RebaseTyped, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results,
-    finish_plan, integration_commits_line, integration_label, integration_slug, recovery_plan,
-    recovery_rows, session_from_outcome, session_rows, submit_plan, undo_offer,
+    finish_plan, integration_commits_line, integration_label, integration_leftover,
+    integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
+    submit_plan, undo_offer,
 };
 pub use outbox_conflicts::{OutboxConflictView, OutboxKey, OutboxList};
 pub use ownership_gaps::{

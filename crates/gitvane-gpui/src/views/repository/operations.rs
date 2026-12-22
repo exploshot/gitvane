@@ -8,7 +8,7 @@ use gpui::{
 use shared_errors::Error;
 use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings,
-    CommitMoveDirection,
+    CommitMoveDirection, IntegrationLeftover,
 };
 
 use super::{RepositoryState, RepositoryView};
@@ -21,8 +21,9 @@ use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
-    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows,
-    reorder_block, session_from_outcome, session_rows, submit_plan, syntax_language, undo_offer,
+    classify_results, finish_plan, integration_leftover, mutation_unavailable_reason,
+    recovery_plan, recovery_rows, reorder_block, session_from_outcome, session_rows, submit_plan,
+    syntax_language, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -52,7 +53,7 @@ impl RepositoryView {
     pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
         self.load_recoveries(cx);
         let loading = self.runtime.integration_sessions(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(sessions) => {
                     view.operations.sessions = sessions;
@@ -64,7 +65,7 @@ impl RepositoryView {
 
     fn load_recoveries(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.rebase_recoveries(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_RECOVERIES, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_RECOVERIES, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(recoveries) => {
                     view.operations.recoveries = recoveries;
@@ -279,7 +280,7 @@ impl RepositoryView {
         };
         self.history_reorder.checking();
         let loading = self.runtime.history_reorder_preflight(self.path.clone(), branch);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_CHECKING_HISTORY_REORDER,
             loading,
             cx,
@@ -504,6 +505,21 @@ impl RepositoryView {
         });
     }
 
+    fn warn_leftover(&self, leftover: Option<&IntegrationLeftover>, cx: &mut Context<Self>) {
+        let Some(leftover) = leftover else {
+            return;
+        };
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Warning,
+                copy::integration_leftover(&leftover.worktree_path),
+                Some(leftover.reason.clone()),
+                None,
+                cx,
+            )
+        });
+    }
+
     fn session_request(&self) -> Option<BranchIntegrationRequest> {
         let conflicts = self.operations.conflicts.as_ref()?;
         match conflicts.scope() {
@@ -548,6 +564,9 @@ impl RepositoryView {
                         Ok(results) => {
                             let outcome = classify_results(&results, request.as_ref());
                             let switched = matches!(outcome, OperationOutcome::Completed);
+                            for leftover in results.iter().filter_map(integration_leftover) {
+                                view.warn_leftover(Some(leftover), cx);
+                            }
                             view.finish_plan_outcome(outcome, cx);
                             if switched
                                 && view.graph_selected == selected
@@ -706,6 +725,7 @@ impl RepositoryView {
                     None => {
                         view.operations.close_all();
                         view.operations.undo = undo_offer(&outcome);
+                        view.warn_leftover(outcome.leftover(), cx);
                         view.announce(copy::INTEGRATION_APPLIED, cx);
                         view.load_recoverable(cx);
                         view.reload(cx);

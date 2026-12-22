@@ -23,6 +23,7 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const GIT_PROGRAM: &str = "git";
+const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const GIT_CONFIG: &str = "config";
 const GIT_CONFIG_PATH: &str = "--path";
 const GIT_CONFIG_GET: &str = "--get";
@@ -69,6 +70,12 @@ const COMMAND_CONFIG_VARIABLES: [&str; 5] = [
 pub enum GitEnvironmentPolicy {
     ScrubInherited,
     HonourCaller,
+}
+
+pub(crate) fn worktree_git_command() -> Command {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.args(FSMONITOR_DISABLED_ARGS);
+    command
 }
 
 pub(crate) fn select_repository_location(

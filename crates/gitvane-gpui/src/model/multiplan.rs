@@ -985,19 +985,22 @@ impl MultiplanTab {
         self.graph_focus = kept.or_else(|| view.graph.first_node());
     }
 
+    fn land_graph_focus(&mut self, next: Option<String>) {
+        let Some(next) = next else {
+            return;
+        };
+        if let Some(rect) = self.shown().and_then(|view| view.graph.rect_of(&next)) {
+            self.canvas.reveal(rect);
+        }
+        self.graph_focus = Some(next);
+    }
+
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
         let Some(view) = self.shown() else {
             return;
         };
-        let Some(next) =
-            self.graph_focus.as_deref().and_then(|from| view.graph.step(from, movement))
-        else {
-            return;
-        };
-        if let Some(rect) = view.graph.rect_of(&next) {
-            self.canvas.reveal(rect);
-        }
-        self.graph_focus = Some(next);
+        let next = self.graph_focus.as_deref().and_then(|from| view.graph.step(from, movement));
+        self.land_graph_focus(next);
     }
 
     pub fn queue_collapsed(&self) -> bool {
@@ -1049,14 +1052,8 @@ impl MultiplanTab {
         let Some(view) = self.shown() else {
             return;
         };
-        let Some(next) = self.graph_focus.as_deref().and_then(|from| view.graph.walk(from, delta))
-        else {
-            return;
-        };
-        if let Some(rect) = view.graph.rect_of(&next) {
-            self.canvas.reveal(rect);
-        }
-        self.graph_focus = Some(next);
+        let next = self.graph_focus.as_deref().and_then(|from| view.graph.walk(from, delta));
+        self.land_graph_focus(next);
     }
 
     pub fn shown_lens(&self) -> &MultiplanLens {

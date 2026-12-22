@@ -1290,6 +1290,14 @@ fn primary_parent<'a>(stack: &'a Stack, branch: &str) -> Option<&'a StackEdge> {
     stack.edges.iter().find(|edge| edge.primary && edge.child_branch == branch)
 }
 
+fn node_summary<'a>(data: &'a StackPanelData, branch_name: &str) -> Option<&'a StackBranchSummary> {
+    data.summaries.iter().find(|summary| summary.branch_name == branch_name)
+}
+
+fn node_outcome<'a>(data: &'a StackPanelData, branch_name: &str) -> Option<&'a StackNodeOutcome> {
+    data.reconciliations.iter().find(|row| row.branch_name == branch_name).map(|row| &row.outcome)
+}
+
 fn fork_point(stack: &Stack, branch: &str) -> Option<String> {
     primary_parent(stack, branch).map(|edge| short_oid(&edge.fork_oid))
 }
@@ -2749,13 +2757,8 @@ impl StackModel {
                 let index = kept[visible_index];
                 let node = &selected.nodes[index];
                 let below = descendants(&children, node.branch_name.as_str()).len();
-                let outcome = data
-                    .reconciliations
-                    .iter()
-                    .find(|row| row.branch_name == node.branch_name)
-                    .map(|row| &row.outcome);
-                let summary =
-                    data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
+                let outcome = node_outcome(data, &node.branch_name);
+                let summary = node_summary(data, &node.branch_name);
                 let linked = linked_pull_request(node, pull_requests);
                 StackTableRow {
                     number: (position + 1).to_string(),
@@ -2790,12 +2793,8 @@ impl StackModel {
     fn inspector(&self, data: &StackPanelData, selected: &Stack) -> Option<StackInspector> {
         let index = self.focused_index(selected)?;
         let node = &selected.nodes[index];
-        let summary = data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
-        let reconciled = data
-            .reconciliations
-            .iter()
-            .find(|row| row.branch_name == node.branch_name)
-            .map(|row| &row.outcome);
+        let summary = node_summary(data, &node.branch_name);
+        let reconciled = node_outcome(data, &node.branch_name);
         let mut fields = vec![InspectorField {
             label: copy::STACK_FIELD_STATE,
             value: sync_chip(reconciled).label,
@@ -2894,13 +2893,8 @@ impl StackModel {
             .into_iter()
             .map(|(index, rail)| {
                 let node = &selected.nodes[index];
-                let summary =
-                    data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
-                let outcome = data
-                    .reconciliations
-                    .iter()
-                    .find(|row| row.branch_name == node.branch_name)
-                    .map(|row| &row.outcome);
+                let summary = node_summary(data, &node.branch_name);
+                let outcome = node_outcome(data, &node.branch_name);
                 let locatable = summary.is_some_and(|summary| {
                     summary.tip_oid.is_some() && summary.unavailable.is_none()
                 });
@@ -3075,10 +3069,7 @@ impl StackModel {
 
     fn summary_for(&self, index: usize) -> Result<&StackBranchSummary, StackRefusal> {
         let name = &self.node(index)?.branch_name;
-        self.data
-            .as_ref()
-            .and_then(|data| data.summaries.iter().find(|summary| &summary.branch_name == name))
-            .ok_or(StackRefusal::UnknownRow)
+        self.data.as_ref().and_then(|data| node_summary(data, name)).ok_or(StackRefusal::UnknownRow)
     }
 
     pub fn diff_oids(&self, index: usize) -> Result<(String, String), StackRefusal> {
@@ -3096,13 +3087,7 @@ impl StackModel {
     pub fn adopt_tip_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
         let node = self.node(index)?;
         let summary = self.summary_for(index)?;
-        let outcome = self
-            .data
-            .as_ref()
-            .and_then(|data| {
-                data.reconciliations.iter().find(|row| row.branch_name == node.branch_name)
-            })
-            .map(|row| &row.outcome);
+        let outcome = self.data.as_ref().and_then(|data| node_outcome(data, &node.branch_name));
         if !tip_adoptable(Some(summary), outcome) {
             return Err(StackRefusal::NoAdoptableTip);
         }

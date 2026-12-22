@@ -3113,6 +3113,9 @@ impl RepositoryView {
         if let Some(anchor) = anchor {
             self.shift_to_anchor(&anchor);
         }
+        if self.scroll_anchor.is_some() {
+            self.scroll_anchor = self.first_visible_anchor();
+        }
     }
 
     fn report_unavailable_worktrees(&mut self, rows: &[WorktreeRowView], cx: &mut Context<Self>) {

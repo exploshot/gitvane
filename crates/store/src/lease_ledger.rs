@@ -129,21 +129,25 @@ impl LeaseLedgerStore {
         Ok(())
     }
 
+    fn run<T>(&self, operation: impl FnOnce(&Engine) -> Result<T>) -> Result<T> {
+        let engine = self.engine()?;
+        let outcome = operation(&engine);
+        if !matches!(&outcome, Ok(_) | Err(Error::StoreWriteConflict { .. })) {
+            self.discard(&engine)?;
+        }
+        outcome
+    }
+
     pub fn read(&self) -> Result<Record<LeaseLedger>> {
-        match self.engine()?.snapshot()?.get(&LEASE_LEDGER, &RecordKey::new())? {
+        self.run(|engine| match engine.snapshot()?.get(&LEASE_LEDGER, &RecordKey::new())? {
             Some(record) => Ok(record),
             None => Ok(Record { version: RecordVersion::ABSENT, value: LeaseLedger::GENESIS }),
-        }
+        })
     }
 
     pub fn write(&self, expected: RecordVersion, ledger: &LeaseLedger) -> Result<RecordVersion> {
         let mut set = WriteSet::new();
         set.put_if(&LEASE_LEDGER, &RecordKey::new(), expected, ledger)?;
-        let engine = self.engine()?;
-        let written = engine.submit(set)?.wait();
-        if !matches!(&written, Ok(_) | Err(Error::StoreWriteConflict { .. })) {
-            self.discard(&engine)?;
-        }
-        written
+        self.run(|engine| engine.submit(set)?.wait())
     }
 }

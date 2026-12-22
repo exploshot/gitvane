@@ -431,7 +431,8 @@ pub fn position_agent_worktree(
         repo.find_commit(oid).map_err(|error| git_err("position_agent_worktree", error))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().disable_filters(true);
-    repo.checkout_tree(commit.as_object(), Some(&mut checkout))
+    crate::checkout_filters::require_unfiltered_checkout(&repo)?
+        .checkout_tree(commit.as_object(), Some(&mut checkout))
         .map_err(|error| git_err("position_agent_worktree", error))?;
     repo.set_head_detached(oid).map_err(|error| git_err("position_agent_worktree", error))?;
     Ok(())

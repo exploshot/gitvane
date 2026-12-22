@@ -336,7 +336,7 @@ pub fn checkout_submodule_commit(
         .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
     let commit =
         child.find_commit(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
-    child
+    crate::checkout_filters::require_unfiltered_checkout(&child)?
         .checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
         .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
     child.set_head_detached(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))

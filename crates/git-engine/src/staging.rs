@@ -632,7 +632,8 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
             checkout.path(spec.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
         }
     }
-    repo.checkout_index(Some(&mut index), Some(&mut checkout))
+    crate::checkout_filters::require_unfiltered_checkout(&repo)?
+        .checkout_index(Some(&mut index), Some(&mut checkout))
         .map_err(|err| staging_err("restore_paths", err))?;
     Ok(paths.to_vec())
 }

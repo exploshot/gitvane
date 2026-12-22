@@ -361,7 +361,9 @@ fn pull_branch_with_conflict_policy(
         if has_local_changes {
             let mut checkout = CheckoutBuilder::new();
             checkout.dry_run().update_index(false);
-            match repo.checkout_tree(target.as_object(), Some(&mut checkout)) {
+            match crate::checkout_filters::require_unfiltered_checkout(&repo)?
+                .checkout_tree(target.as_object(), Some(&mut checkout))
+            {
                 Ok(()) => {}
                 Err(error)
                     if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>

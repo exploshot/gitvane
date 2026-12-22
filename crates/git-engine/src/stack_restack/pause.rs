@@ -451,7 +451,7 @@ fn apply_cached_resolution(
     };
     let mut checkout = CheckoutBuilder::new();
     checkout.force().remove_untracked(true);
-    isolated
+    crate::checkout_filters::require_unfiltered_checkout(isolated)?
         .checkout_tree(tree.as_object(), Some(&mut checkout))
         .map_err(|err| git_err(OPERATION, err))?;
     let mut index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
@@ -634,7 +634,9 @@ fn repick<J: StackOperationJournal + ?Sized>(
     isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force().remove_untracked(true);
-    isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))?;
+    crate::checkout_filters::require_unfiltered_checkout(isolated)?
+        .checkout_head(Some(&mut checkout))
+        .map_err(|err| git_err(OPERATION, err))?;
     let mut conflicted_paths =
         apply_pause_pick(isolated, line, intent.picked, intent.secondary_tip)?;
     if !conflicted_paths.is_empty()

@@ -57,13 +57,17 @@ pub fn checkout_commit(
     if repo.workdir().is_none() {
         return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
     }
-    if worktree_has_tracked_changes(repo_path)? {
+    let dirty = match crate::checkout_filters::tracked_changes(&repo, environment)? {
+        Some(dirty) => dirty,
+        None => worktree_has_tracked_changes(repo_path)?,
+    };
+    if dirty {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
     }
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CHECKOUT, err))?;
     let old_oid = checkout_head_oid(&repo)?;
-    safe_checkout(&repo, commit.as_object(), commit_oid)?;
+    safe_checkout(&repo, commit.as_object(), commit_oid, environment)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
     run_post_checkout_hook(&repo, old_oid, oid, environment)?;
     Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
@@ -93,7 +97,7 @@ pub fn checkout_branch(
         let commit =
             repo.find_commit(validated_oid(&oid)?).map_err(|err| git_err(CHECKOUT, err))?;
         let old_oid = checkout_head_oid(&repo)?;
-        safe_checkout(&repo, commit.as_object(), &request.target)?;
+        safe_checkout(&repo, commit.as_object(), &request.target, environment)?;
         repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
         run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
         return Ok(CheckoutOutcome {
@@ -127,7 +131,7 @@ pub fn checkout_branch(
         }
         None => None,
     };
-    if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target) {
+    if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target, environment) {
         if let Some(local) = created.as_mut() {
             local.delete().map_err(|cleanup| git_err(DELETE, cleanup))?;
         }
@@ -652,7 +656,15 @@ fn require_available_worktree_branch(
     Ok(())
 }
 
-fn safe_checkout(repo: &Repository, object: &git2::Object<'_>, target: &str) -> Result<(), Error> {
+fn safe_checkout(
+    repo: &Repository,
+    object: &git2::Object<'_>,
+    target: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    if crate::checkout_filters::materialize(repo, object, environment)? {
+        return Ok(());
+    }
     let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().overwrite_ignored(false).notify_on(CheckoutNotificationType::CONFLICT);
@@ -662,7 +674,8 @@ fn safe_checkout(repo: &Repository, object: &git2::Object<'_>, target: &str) -> 
         }
         true
     });
-    let result = repo.checkout_tree(object, Some(&mut checkout));
+    let result = crate::checkout_filters::require_unfiltered_checkout(repo)?
+        .checkout_tree(object, Some(&mut checkout));
     drop(checkout);
     result.map_err(|err| {
         if err.code() == ErrorCode::Conflict || !paths.is_empty() {

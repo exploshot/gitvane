@@ -13,6 +13,8 @@ mod branches;
 mod change_token;
 mod changelog;
 mod checkout;
+mod checkout_filters;
+pub use checkout_filters::require_unfiltered_checkout;
 mod cherry_pick;
 #[cfg(unix)]
 mod clone_process;

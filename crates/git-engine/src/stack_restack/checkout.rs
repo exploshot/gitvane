@@ -52,7 +52,8 @@ pub(super) fn checkout_head(
     builder.force().target_dir(staging.path());
     guard.verify()?;
     before_checkout();
-    let checked_out = repository.checkout_head(Some(&mut builder));
+    let checked_out = crate::checkout_filters::require_unfiltered_checkout(repository)?
+        .checkout_head(Some(&mut builder));
     guard.verify()?;
     checked_out.map_err(|error| git_err(OPERATION, error))?;
 

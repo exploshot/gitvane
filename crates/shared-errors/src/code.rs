@@ -630,6 +630,8 @@ define_error_codes! {
     Error::Ipc { .. } => "ipc", Internal,
     Error::SchedulerParallelismUnavailable { .. } => "scheduler_parallelism_unavailable", Internal,
     Error::CheckoutRefused { .. } => "checkout_refused", Refused,
+    Error::CheckoutFilterUnavailable { .. } => "checkout_filter_unavailable", Refused,
+    Error::CheckoutFilterFailed { .. } => "checkout_filter_failed", Refused,
     Error::Commit { cause: CommitCause::HookRejected, .. } => "commit_hook_rejected", Refused,
     Error::Commit { cause: CommitCause::Other, .. } => "commit", Internal,
     Error::Signing { .. } => "signing", Refused,

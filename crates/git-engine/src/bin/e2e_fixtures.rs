@@ -123,7 +123,10 @@ fn finish_checkout(repository: &Repository, head: Oid) -> Result<()> {
         repository.reference(MAIN_REF, head, false, REFERENCE_MESSAGE),
     )?;
     git("set fixture head", repository.set_head(MAIN_REF))?;
-    git("checkout fixture head", repository.checkout_head(None))
+    git(
+        "checkout fixture head",
+        git_engine::require_unfiltered_checkout(repository)?.checkout_head(None),
+    )
 }
 
 fn branch_count(repository: &Repository) -> Result<usize> {

@@ -1906,7 +1906,7 @@ fn populate_sequencer(
             upstream_commit.tree().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.force();
-        repository
+        crate::checkout_filters::require_unfiltered_checkout(&repository)?
             .checkout_tree(upstream_tree.as_object(), Some(&mut checkout))
             .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     }
@@ -2887,7 +2887,8 @@ pub(crate) fn checkout_rebase_tree(
         }
         true
     });
-    let result = source.checkout_tree(tree.as_object(), Some(&mut checkout));
+    let result = crate::checkout_filters::require_unfiltered_checkout(source)?
+        .checkout_tree(tree.as_object(), Some(&mut checkout));
     drop(checkout);
     result.map_err(|error| {
         if conflicting_paths.is_empty() {

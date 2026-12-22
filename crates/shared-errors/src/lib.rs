@@ -91,6 +91,16 @@ pub use suggestion_apply::SuggestionApplyRejection;
 
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CheckoutFilterRefusal {
+    #[error("libgit2 cannot execute external filters")]
+    Libgit2Checkout,
+    #[error("isolated worktrees cannot execute external filters")]
+    IsolatedWorktree,
+    #[error("the filter name cannot be safely overridden")]
+    UnsupportedDriverName,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StagedDeletionCause {
     StagedTreeDepth,
@@ -818,6 +828,12 @@ pub enum Error {
 
     #[error("checkout of '{target}' refused: dirty worktree")]
     CheckoutRefused { target: String },
+
+    #[error("checkout filter '{driver}' unavailable: {reason}")]
+    CheckoutFilterUnavailable { driver: String, reason: CheckoutFilterRefusal },
+
+    #[error("filtered checkout failed: {detail}")]
+    CheckoutFilterFailed { detail: String },
 
     #[error("commit failed: {detail}")]
     Commit { detail: String, cause: CommitCause },

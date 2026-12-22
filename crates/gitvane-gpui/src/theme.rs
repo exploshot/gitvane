@@ -242,6 +242,10 @@ const DARK: Palette = Palette {
     rem_size_px: BASE_REM_PX,
 };
 
+pub fn palette_of(dark: bool) -> Palette {
+    if dark { DARK } else { LIGHT }
+}
+
 const LIGHT: Palette = Palette {
     is_dark: false,
     background: 0xf5f6f8,

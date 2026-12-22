@@ -5,16 +5,18 @@ use std::thread;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
 use shared_errors::Error;
 use shared_types::gitvane_account::{
     GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
 };
 use workspace_runtime::gitvane_account::AccountRelay;
 
+#[path = "common/local_transport.rs"]
+mod local_transport;
 #[path = "common/memory_keychain.rs"]
 mod memory_keychain;
 
+use local_transport::LocalTransport;
 use memory_keychain::MemoryKeychain;
 
 const MAX_REQUEST_BYTES: usize = 16_384;
@@ -201,33 +203,5 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
         assert_eq!(requests.len(), 4);
         assert!(requests[1].starts_with("PUT /v1/devices/endpoint-key "));
         assert!(requests[3].starts_with("PUT /v1/devices/endpoint-key "));
-    }
-}
-
-struct LocalTransport(reqwest::Client);
-
-impl LocalTransport {
-    fn new() -> Result<Self, reqwest::Error> {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .no_proxy()
-            .build()
-            .map(Self)
-    }
-}
-
-impl HttpTransport for LocalTransport {
-    fn send(&self, request: reqwest::Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            let failure = || {
-                TransportFault::new(providers::transport::diagnostics::ConnectionFailure::Routing)
-            };
-            let response = self.0.execute(request).await.map_err(|_| failure())?;
-            let status = response.status();
-            let headers = response.headers().clone();
-            let body = response.bytes().await.map_err(|_| failure())?.to_vec();
-            Ok(HttpResponse { status, headers, body })
-        })
     }
 }

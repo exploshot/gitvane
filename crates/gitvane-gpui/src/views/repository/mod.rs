@@ -494,6 +494,7 @@ pub struct RepositoryView {
     issues_scroll: ScrollHandle,
     issues_activation: Option<Subscription>,
     pull_requests_scroll: ScrollHandle,
+    pr_suggestions_scroll: ScrollHandle,
     saved_views: Vec<SavedRow>,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
@@ -714,6 +715,7 @@ impl RepositoryView {
             issues_scroll: ScrollHandle::new(),
             issues_activation: None,
             pull_requests_scroll: ScrollHandle::new(),
+            pr_suggestions_scroll: ScrollHandle::new(),
             saved_views: Vec::new(),
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx),
@@ -3219,10 +3221,10 @@ impl RepositoryView {
             let Some(path) = self.worktree_queue.pop_front() else {
                 break;
             };
-            if self.worktree_health.is_target(&path) {
-                batch.push(path);
-            } else {
+            if !self.worktree_health.is_target(&path) {
                 self.worktree_health.finish_read(&path);
+            } else if !batch.contains(&path) {
+                batch.push(path);
             }
         }
         if batch.is_empty() {

@@ -2,14 +2,16 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, px};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, px};
 use gpui_base::v_flex;
 
 use super::popover::{DropdownAlign, dropdown_host};
 use super::query_hint::query_hint;
 use super::switcher::{SwitcherChoice, choice_row};
 use crate::atoms::{ActionHandler, action_click, avatar, color_swatch, status_dot, status_square};
-use crate::element_ids::{REPO_PR_QUERY_SUGGESTIONS_ID, repo_pr_query_suggestion_id};
+use crate::element_ids::{
+    REPO_PR_QUERY_SUGGESTION_ROWS_ID, REPO_PR_QUERY_SUGGESTIONS_ID, repo_pr_query_suggestion_id,
+};
 use crate::model::{Adornment, QueryHint, ReviewBucket, Suggestion};
 use crate::theme;
 
@@ -67,6 +69,7 @@ pub struct QueryBoxProps<'a> {
     pub suggestions: &'a [Suggestion],
     pub suggestions_open: bool,
     pub highlighted: Option<usize>,
+    pub scroll: &'a ScrollHandle,
     pub hint: Option<QueryHint>,
 }
 
@@ -77,9 +80,13 @@ pub fn pr_query_box<A: Clone + 'static>(
     on_action: &ActionHandler<A>,
 ) -> Div {
     let QueryBoxActions { pick, dismiss, replace } = actions;
-    let QueryBoxProps { suggestions, suggestions_open, highlighted, hint } = props;
+    let QueryBoxProps { suggestions, suggestions_open, highlighted, scroll, hint } = props;
     let panel = suggestions_open.then(|| {
         v_flex()
+            .id(REPO_PR_QUERY_SUGGESTION_ROWS_ID)
+            .max_h(px(theme::PR_QUERY_SUGGESTIONS_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
             .children(suggestions.iter().enumerate().map(|(index, suggestion)| {
                 suggestion_row(index, suggestion, highlighted == Some(index), pick, on_action)
             }))

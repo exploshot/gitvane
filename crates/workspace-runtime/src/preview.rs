@@ -925,7 +925,7 @@ impl PreviewService {
         identity: PreviewIdentity,
         edit: PreviewConfigurationEdit,
     ) -> Result<PreviewConfigurationOutcome> {
-        let context = match self.configuration_context(repository_path, &identity).await {
+        let context = match self.configuration_context(repository_path, &identity).await? {
             Ok(context) => context,
             Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
         };

@@ -2,7 +2,7 @@ use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-use shared_errors::{Error, Result};
+use shared_errors::{Error, HistoryIndexRetry, Result};
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, watch};
 
@@ -36,13 +36,13 @@ pub async fn read_indexed<T, F: Future<Output = Result<T>>>(
     waiting: impl Fn(&T) -> bool,
     mut publish: impl FnMut(&T) -> Result<()>,
 ) -> Result<T> {
-    let remote = progress.is_none() && is_remote_path(path);
+    let remote = is_remote_path(path);
     let mut partial = None;
     let work = async {
         loop {
             let next_read = tokio::time::Instant::now() + INDEX_READ_INTERVAL;
-            match read().await {
-                Err(Error::HistoryIndexRetry { .. }) => {}
+            let retry = match read().await {
+                Err(Error::HistoryIndexRetry { reason }) => Some(reason),
                 outcome => {
                     let value = outcome?;
                     if !waiting(&value) {
@@ -50,19 +50,21 @@ pub async fn read_indexed<T, F: Future<Output = Result<T>>>(
                     }
                     publish(&value)?;
                     partial = Some(value);
+                    None
                 }
-            }
-            if let Some(receiver) = progress.as_mut() {
+            };
+            if remote || retry == Some(HistoryIndexRetry::ReferencesChanged) {
+                tokio::time::sleep(INDEX_RETRY_INTERVAL).await;
+            } else if let Some(receiver) = progress.as_mut() {
                 loop {
                     receiver.changed().await.map_err(|_| Error::HistoryIndexServiceStopped)?;
-                    if receiver.borrow_and_update().as_deref().map(Path::new) == Some(path) {
+                    let changed = receiver.borrow_and_update();
+                    if retry.is_some() || changed.as_deref().map(Path::new) == Some(path) {
                         break;
                     }
                 }
                 tokio::time::sleep_until(next_read).await;
                 receiver.borrow_and_update();
-            } else if remote {
-                tokio::time::sleep(INDEX_RETRY_INTERVAL).await;
             } else {
                 return Err(Error::HistoryIndexServiceStopped);
             }

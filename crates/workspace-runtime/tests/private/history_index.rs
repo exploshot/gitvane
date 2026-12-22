@@ -9,6 +9,24 @@ const CAPACITY_CHILD: &str = "GITVANE_HISTORY_CAPACITY_TEST_CHILD";
 const CAPACITY_TEST: &str =
     "history_index::tests::history_index_worker_leaves_capacity_for_foreground_reads";
 
+#[test]
+fn worker_release_publishes_progress_after_capacity_is_available() {
+    let (progress, mut receiver) = watch::channel(None);
+    let finished = Arc::new(AtomicBool::new(false));
+    let ready = Arc::new(AdmissionReady::default());
+    let release = WorkerRelease {
+        finished: Arc::clone(&finished),
+        ready: Arc::clone(&ready),
+        progress,
+        repo: "released".to_owned(),
+    };
+    assert!(!receiver.has_changed().expect("progress open"));
+    drop(release);
+    assert!(finished.load(Ordering::Acquire));
+    assert_eq!(ready.generation.load(Ordering::Acquire), 1);
+    assert_eq!(receiver.borrow_and_update().as_deref(), Some("released"));
+}
+
 #[tokio::test]
 async fn history_retry_job_identity_survives_submission_reordering() {
     let scope = Path::new("/history/retry");

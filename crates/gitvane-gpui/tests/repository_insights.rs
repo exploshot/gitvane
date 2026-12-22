@@ -176,8 +176,9 @@ async fn partial_activity_reaches_the_view_and_survives_remote_timeout() {
     model.open();
     let generation = model.begin_load(TODAY);
     let (updates, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let (_progress, progress_receiver) = tokio::sync::watch::channel(None);
     let reading = read_indexed(
-        None,
+        Some(progress_receiver),
         Path::new("remote://host/repository"),
         || std::future::ready(Ok(ready(false, true))),
         |activity| matches!(activity, RepositoryActivity::Ready { is_complete: false, .. }),

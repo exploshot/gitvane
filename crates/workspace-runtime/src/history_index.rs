@@ -205,6 +205,8 @@ struct AdmissionReady {
 struct WorkerRelease {
     finished: Arc<AtomicBool>,
     ready: Arc<AdmissionReady>,
+    progress: watch::Sender<Option<String>>,
+    repo: String,
 }
 
 impl Drop for WorkerRelease {
@@ -213,6 +215,7 @@ impl Drop for WorkerRelease {
         self.ready.generation.fetch_add(1, Ordering::AcqRel);
         drop(self.ready.lock.lock());
         self.ready.changed.notify_all();
+        self.progress.send_replace(Some(self.repo.clone()));
     }
 }
 
@@ -1659,7 +1662,10 @@ impl HistoryIndexService {
         provider_kind: Option<shared_types::provider::ProviderKind>,
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<shared_types::repository_insights::OwnershipGaps> {
-        let hotspots = match self.current_file_hotspots(repo, admission, since, checkpoint) {
+        let hotspots = match self
+            .start_history_attempt(repo.to_owned(), None, admission.clone(), false)
+            .and_then(|status| self.file_hotspots(admission, &status.snapshot, since, checkpoint))
+        {
             Ok(hotspots) => hotspots,
             Err(error) if error.is_repository_unavailable() => {
                 return Ok(
@@ -1988,6 +1994,8 @@ impl HistoryIndexService {
             let release = WorkerRelease {
                 finished: Arc::clone(&entry.finished),
                 ready: Arc::clone(&self.admission_ready),
+                progress: self.progress_changes.clone(),
+                repo: entry.repo.clone(),
             };
             let scheduler = self.scheduler.clone();
             let runtime = self.runtime.clone();

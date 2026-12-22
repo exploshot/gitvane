@@ -3753,16 +3753,6 @@ impl RepositoryRuntime {
                     session
                         .load(
                             path.clone(),
-                            ReadOperation::CommitIndexStatus {
-                                seed_filter: None,
-                                retry_failed: false,
-                            },
-                        )
-                        .await?
-                        .into_commit_index_status()?;
-                    session
-                        .load(
-                            path.clone(),
                             ReadOperation::CurrentOwnershipGaps { since, provider_kind },
                         )
                         .await?

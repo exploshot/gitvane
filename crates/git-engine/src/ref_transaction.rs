@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::ErrorKind,
+};
 
 use git2::{Error, ErrorCode, Oid, Reflog, Repository, Signature, Transaction};
 
@@ -15,7 +18,9 @@ const COMMITTED: &str = "committed";
 const ABORTED: &str = "aborted";
 const CHANGED: &str = "reference changed while preparing transaction";
 const SYMBOLIC_UPDATE: &str = "expected a direct reference or an absent reference";
-const NON_UTF8_PATH: &str = "repository path is not UTF-8";
+const WORKTREES: &str = "worktrees";
+const HEAD_FILE: &str = "HEAD";
+const SYMBOLIC_PREFIX: &str = "ref: ";
 const UNLOCKED: &str = "reference must be locked before staging an update";
 
 pub(crate) struct RefTransaction<'repo> {
@@ -234,20 +239,46 @@ pub(crate) fn discard_local_check_reference(
     }
 }
 
+fn refuse_checked_out_branch(repo: &Repository, name: &str) -> Result<(), SharedError> {
+    let mut directories = vec![repo.commondir().to_path_buf()];
+    match std::fs::read_dir(repo.commondir().join(WORKTREES)) {
+        Ok(entries) => {
+            for entry in entries {
+                directories.push(entry.map_err(head_error)?.path());
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(head_error(error)),
+    }
+    let head = format!("{SYMBOLIC_PREFIX}{name}");
+    for directory in directories {
+        match std::fs::read(directory.join(HEAD_FILE)) {
+            Ok(content) if content.trim_ascii_end() == head.as_bytes() => {
+                return Err(SharedError::WorktreeBranchCheckedOut {
+                    branch_name: name.to_owned(),
+                    worktree_path: directory.display().to_string(),
+                });
+            }
+            Ok(_) => {}
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(error) => return Err(head_error(error)),
+        }
+    }
+    Ok(())
+}
+
+fn head_error(error: std::io::Error) -> SharedError {
+    git_err(HOOK, Error::from_str(&error.to_string()))
+}
+
 pub(crate) fn delete_branch(
     repo: &Repository,
     branch: &git2::Branch<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), SharedError> {
     let name = branch.get().name().map_err(|error| git_err(HOOK, error))?;
-    let directory = match repo.workdir() {
-        Some(path) => path,
-        None => repo.path(),
-    };
-    let path = directory
-        .to_str()
-        .ok_or_else(|| SharedError::Validation { reason: NON_UTF8_PATH.to_owned() })?;
-    crate::ref_write::refuse_checked_out_branch(path, name)?;
+    refuse_checked_out_branch(repo, name)?;
     delete_reference(repo, branch.get(), environment)?;
     crate::checkout::remove_branch_config(
         repo,

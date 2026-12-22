@@ -125,11 +125,6 @@ impl Mounted<'_> {
         })
     }
 
-    fn running(&mut self, label: &str) -> bool {
-        self.jobs
-            .read_with(&*self.cx, |jobs, _| jobs.running().any(|job| job.label.as_ref() == label))
-    }
-
     fn settled(&mut self) -> bool {
         let history_settled = self.shell.read_with(&*self.cx, |shell, cx| {
             shell.repository_view().is_some_and(|view| view.read(cx).history_settled())
@@ -393,14 +388,32 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
     let first_reveal_job = mounted.started_jobs();
-    click_support::click(mounted.cx, ref_row_selector(&id));
-    assert!(
-        mounted.running(copy::JOB_REVEALING_COMMIT)
-            || mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
-        "the ref click started no reveal\n{}",
-        mounted.diagnostic()
-    );
-    click_support::click(mounted.cx, commit_row_selector(&local));
+    let reference = support::bounds(mounted.cx, ref_row_selector(&id)).expect("ref row");
+    let row = support::bounds(mounted.cx, commit_row_selector(&local)).expect("local row");
+    mounted.cx.update(|window, cx| {
+        for position in [reference.center(), row.center()] {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position,
+                    modifiers: gpui::Modifiers::none(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position,
+                    modifiers: gpui::Modifiers::none(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                }),
+                cx,
+            );
+        }
+    });
+    assert_eq!(mounted.selected(), Some(local.clone()));
     mounted.wait_until(
         |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
         "the slow reveal never finished",

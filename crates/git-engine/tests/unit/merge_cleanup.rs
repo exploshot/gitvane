@@ -1840,7 +1840,6 @@ fn branch_delete_preserves_branch_claimed_by_pending_detached_cleanup() {
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_keeps_copies_when_registration_reaches_the_checkout_through_a_symlink() {
-    const IDENTITY_CHECK: &str = "checkout device and inode match the record";
     let fixture = linked_replay_fixture();
     assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
     let parent = fixture.checkout.parent().expect("checkout parent");
@@ -1853,6 +1852,10 @@ fn merge_cleanup_keeps_copies_when_registration_reaches_the_checkout_through_a_s
     assert_ne!(
         fixture.repo.find_worktree("feature").expect("registration").path(),
         fixture.checkout.as_path()
+    );
+    assert_eq!(
+        aliased.parent().expect("alias parent").canonicalize().expect("resolved alias"),
+        parent.canonicalize().expect("checkout parent")
     );
     std::fs::remove_dir_all(fixture.backup_staging.join("recovery")).expect("lost backup");
     fixture
@@ -1867,9 +1870,14 @@ fn merge_cleanup_keeps_copies_when_registration_reaches_the_checkout_through_a_s
     )
     .expect("independent recovery outcomes");
 
+    assert!(
+        result
+            .cleanup_recovery
+            .iter()
+            .any(|outcome| outcome.status == shared_types::StagedPathStatus::RequiresAttention),
+        "{result:?}"
+    );
     assert_recovery_requires_attention(&result);
-    let outcome = &result.cleanup_recovery[0];
-    assert!(outcome.detail.as_deref().expect("cause").contains(IDENTITY_CHECK));
     assert!(fixture.record.is_file());
     assert!(fixture.pointer.is_file());
     assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), 1);

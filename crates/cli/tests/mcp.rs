@@ -942,6 +942,12 @@ fn every_tool_schema_rejects_clap_rejected_missing_inputs() {
             .split('.')
             .fold(&root, |command, part| command.find_subcommand(part).unwrap())
             .clone();
+        if name == "stack.adopt" {
+            let schema = &tool["inputSchema"];
+            assert!(!schema_accepts(schema, &json!({"branches": []})));
+            assert!(schema_accepts(schema, &json!({"candidate_id": "candidate"})));
+            assert!(schema_accepts(schema, &json!({"branches": ["topic"]})));
+        }
         let empty = json!({});
         let unknown = json!({"unknown_schema_field": true});
         assert!(

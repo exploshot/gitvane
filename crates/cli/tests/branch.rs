@@ -381,8 +381,8 @@ fn assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json: bool)
     assert!(population >= 4);
     let hook = fixture.repo.path().join("hooks/reference-transaction");
     let padding = "x".repeat(CLEANUP_HOOK_PADDING_CHARS);
-    let cause = format!("{padding}{CLEANUP_HOOK_CAUSE}{padding}");
-    let hook_stdout = format!("{padding}{CLEANUP_HOOK_STDOUT}{padding}");
+    let cause = format!("{CLEANUP_HOOK_CAUSE}{padding}");
+    let hook_stdout = format!("{CLEANUP_HOOK_STDOUT}{padding}");
     let script = CLEANUP_HOOK_SCRIPT
         .replace(CLEANUP_HOOK_CAUSE, &cause)
         .replace(CLEANUP_HOOK_STDOUT, &hook_stdout);
@@ -404,8 +404,9 @@ fn assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json: bool)
         assert_eq!(failures[0]["branchName"], "landed-first");
         assert_eq!(failures[0]["branchPresent"], true);
         let detail = failures[0]["cause"].as_str().unwrap();
-        assert!(detail.contains(&cause), "{detail}");
-        assert!(detail.contains(&hook_stdout), "{detail}");
+        assert!(detail.contains(CLEANUP_HOOK_CAUSE), "{detail}");
+        assert!(detail.contains(CLEANUP_HOOK_STDOUT), "{detail}");
+        assert!(!detail.contains(&padding), "hook output must stay bounded");
         let removed = reply["result"]["removed"].as_array().unwrap();
         assert_eq!(removed.len(), 2);
         assert_eq!(removed[0]["kind"], "branch");
@@ -417,8 +418,9 @@ fn assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json: bool)
         assert!(stdout.contains("worktree location unavailable"), "{stdout}");
         assert!(!stdout.contains("no linked worktree"), "{stdout}");
         assert!(stdout.contains("cause:"), "{stdout}");
-        assert!(stdout.contains(&cause), "{stdout}");
-        assert!(stdout.contains(&hook_stdout), "{stdout}");
+        assert!(stdout.contains(CLEANUP_HOOK_CAUSE), "{stdout}");
+        assert!(stdout.contains(CLEANUP_HOOK_STDOUT), "{stdout}");
+        assert!(!stdout.contains(&padding), "hook output must stay bounded");
         assert!(stdout.contains("Removed branch landed-second"), "{stdout}");
         assert!(stdout.contains("Removed branch landed-third"), "{stdout}");
         assert_eq!(stdout.lines().filter(|line| line.contains("branch landed-")).count(), 3);

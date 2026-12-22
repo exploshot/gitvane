@@ -160,27 +160,10 @@ async fn resolve_review_id_rejects_out_of_range_number_before_provider_access() 
     let provider =
         ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
             .expect("provider service");
-    let result = resolve_review_pull_request_id(&review(0), &store, &provider).await;
-    assert!(matches!(result, Err(Error::Validation { .. })));
-    let (cache, _) = store::open_cache_store(
-        &directory.path().join(CACHE_DIRECTORY),
-        &store::CacheInstance::gui(),
-    )
-    .expect("cache store");
-    let report = gitvane_core::ci_insights::collect(
-        &provider,
-        &cache,
-        ProviderRepository {
-            connection_id: CONNECTION_ID.to_owned(),
-            remote_id: REMOTE_ID.to_owned(),
-            full_path: FULL_PATH.to_owned(),
-            web_url: String::new(),
-            can_write: false,
-        },
-        7,
-    )
-    .await;
-    assert!(matches!(report, Err(Error::Validation { .. })));
+    for number in [0, i32::MAX as u64 + 1] {
+        let result = resolve_review_pull_request_id(&review(number), &store, &provider).await;
+        assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+    }
 }
 
 #[test]

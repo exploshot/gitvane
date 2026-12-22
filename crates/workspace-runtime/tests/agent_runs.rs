@@ -1257,13 +1257,13 @@ async fn a_refusing_microvm_runner_never_falls_back_to_the_os_sandbox() {
     }));
     assert!(matches!(
         services.effective_isolation_for(RunKind::LocalTask, None),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingModel, .. })
     ));
     let preflight = services
         .flow_isolation_preflight(&fixture.path, &workspace_runtime::flows::built_in_definition())
         .expect("preflight");
     assert_eq!(preflight.backend, None);
-    assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingLaunchProfile));
+    assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingModel));
 }
 
 fn process_config(argument: &str) -> RunLaunchConfig {

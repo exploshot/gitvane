@@ -336,11 +336,18 @@ fn delete_branch_in_linked_worktree_is_refused() {
 #[test]
 fn checkout_preserves_unrelated_untracked_file() {
     let fixture = BareRemoteFixture::new("checkout-untracked");
-    remote_topic(&fixture);
+    let topic = remote_topic(&fixture);
+    fixture.remote.reference(TOPIC_REF, topic, false, "remote topic").unwrap();
+    fixture
+        .local
+        .find_remote(ORIGIN)
+        .unwrap()
+        .fetch(&[format!("+{TOPIC_REF}:{TOPIC_TRACKING}")], None, None)
+        .unwrap();
     let path = fixture.local.workdir().unwrap().join(OTHER_FILE);
     std::fs::write(&path, INITIAL_CONTENT).unwrap();
     checkout(&fixture, TOPIC).unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), INITIAL_CONTENT.as_bytes());
+    assert_eq!(std::fs::read(&path).unwrap(), INITIAL_CONTENT.as_bytes());
     #[cfg(unix)]
     {
         checkout(&fixture, MAIN_BRANCH).unwrap();
@@ -351,10 +358,10 @@ fn checkout_preserves_unrelated_untracked_file() {
             &hook,
             "#!/bin/sh\ncat > /dev/null\nexit 1\n",
         );
-        assert!(matches!(
-            checkout(&fixture, TOPIC_UPSTREAM),
-            Err(Error::ReferenceTransactionHookRejected { .. })
-        ));
+        let error = checkout(&fixture, TOPIC_UPSTREAM).unwrap_err();
+        assert!(matches!(error, Error::ReferenceTransactionHookRejected { .. }), "{error:?}");
+        assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
+        assert_eq!(std::fs::read(&path).unwrap(), INITIAL_CONTENT.as_bytes());
         assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_err());
         crate::common::script_fixture::write_executable(
             &hook,

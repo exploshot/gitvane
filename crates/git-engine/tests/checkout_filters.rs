@@ -19,7 +19,7 @@ impl Fixture {
 
     fn with_attributes(path: &str, base_attributes: bool, target_attributes: bool) -> Self {
         test_support::isolate_ambient_git_config();
-        let directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
         let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
         let mut builder = repository.treebuilder(None).unwrap();
@@ -458,7 +458,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
         super::stack_restack::apply_moves_every_linear_ref_and_refreshes_a_clean_checkout();
         return;
     }
-    let directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let directory = tempfile::tempdir().unwrap();
     let global = directory.path().join(".gitconfig");
     fs::write(&global, "[filter \"lfs\"]\n smudge = git-lfs smudge -- %f\n process = git-lfs filter-process\n clean = git-lfs clean -- %f\n required = true\n").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())

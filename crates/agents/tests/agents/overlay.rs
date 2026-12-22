@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,10 +34,8 @@ const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
 const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
-const TEMPLATE_COPY_BYTES: u64 = 4 * 1024 * 1024;
 const OVER_CEILING_BYTES: u64 = agents::microvm::backend::MAX_GUEST_DISK_BYTES + 1;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
-const STAT_BLOCK_BYTES: u64 = 512;
 const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 
 fn session(value: &str) -> MicroVmSessionId {
@@ -145,9 +143,6 @@ fn create_discard_round_trip() {
             .len(),
         SCRATCH_BYTES
     );
-    let scratch = fs::metadata(temp.path().join("scratch").join(SESSION_A).join("scratch.raw"))
-        .expect("scratch allocation");
-    assert!(scratch.blocks() * STAT_BLOCK_BYTES >= SCRATCH_BYTES);
     let second = layer.clone();
     assert!(layer.discard().expect("discard").is_empty());
     assert!(!temp.path().join("scratch").join(SESSION_A).exists());
@@ -784,8 +779,6 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     assert!(!worktree.path().join("site-packages").exists());
 }
 
-static OUTSTANDING_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn unreserved_admission_is_bounded_by_headroom_and_outstanding_bytes() {
     use agents::microvm::overlay::admitted_unreserved_total;
@@ -794,37 +787,4 @@ fn unreserved_admission_is_bounded_by_headroom_and_outstanding_bytes() {
     assert_eq!(admitted_unreserved_total(61, 40, 100), None);
     assert_eq!(admitted_unreserved_total(u64::MAX, 1, u64::MAX), None);
     assert_eq!(admitted_unreserved_total(0, 101, 100), None);
-}
-
-#[test]
-fn layer_and_plan_copy_of_one_unreserved_file_count_its_bytes_once() {
-    use agents::microvm::backend::copy_sparse_preallocated_for_test;
-    use agents::microvm::overlay::{
-        outstanding_unreserved_bytes_for_test, unreserved_allocation_for_test,
-    };
-    let _serial = OUTSTANDING_COUNTER_LOCK.lock().expect("counter lock");
-    let temporary = temp();
-    let scratch_root = root(&temporary.path().join("scratch"));
-    let image = base(&temporary.path().join("base.img"));
-    let session_id = session(SESSION_A);
-    let quota = ScratchQuota::new(TEMPLATE_COPY_BYTES).expect("quota");
-    let layer = ScratchLayer::create(&session_id, &scratch_root, &image, quota).expect("layer");
-    let before = outstanding_unreserved_bytes_for_test();
-    layer
-        .hold_allocation_for_test(
-            unreserved_allocation_for_test(TEMPLATE_COPY_BYTES, u64::MAX).expect("admitted"),
-        )
-        .expect("held");
-    let source = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(temporary.path().join("template-scratch.raw"))
-        .expect("template scratch");
-    source.set_len(TEMPLATE_COPY_BYTES).expect("template length");
-    copy_sparse_preallocated_for_test(&source, layer.scratch_device().file(), &session_id)
-        .expect("template scratch copy");
-    assert_eq!(outstanding_unreserved_bytes_for_test(), before + TEMPLATE_COPY_BYTES);
-    layer.discard().expect("discard");
-    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
 }

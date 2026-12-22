@@ -22,6 +22,7 @@ use workspace_runtime::pull_request_sync_coordinator::{
     SnapshotBudgetEnforcer, SyncBudget, SyncEvent,
 };
 
+const ACCOUNT_ID: &str = "11111111111111111111111111111111";
 const CACHED_NUMBER: u64 = 7;
 const UNCACHED_NUMBER: u64 = 8;
 const OPENED_AT: i64 = 1_700_000_000;
@@ -230,7 +231,7 @@ impl DeltaSource for UnusedSource {
 }
 
 async fn seed_repository(store: &SqlStore) -> RecordId {
-    let account = RecordId::generate().expect("account id");
+    let account = RecordId::parse(ACCOUNT_ID).expect("account id");
     store
         .upsert_provider_account(ProviderAccountRecord {
             id: account.clone(),
@@ -246,13 +247,14 @@ async fn seed_repository(store: &SqlStore) -> RecordId {
         .await
         .expect("account");
     let repository = RecordId::generate().expect("repository id");
+    let full_path = format!("fixture/{}", repository.as_str());
     store
         .upsert_provider_repository(ProviderRepositoryRecord {
             id: repository.clone(),
             provider_account_id: account,
-            remote_repository_id: "99001".to_owned(),
-            display_name: "exploshot/ngg".to_owned(),
-            full_path: "exploshot/ngg".to_owned(),
+            remote_repository_id: repository.as_str().to_owned(),
+            display_name: full_path.clone(),
+            full_path,
         })
         .await
         .expect("repository");

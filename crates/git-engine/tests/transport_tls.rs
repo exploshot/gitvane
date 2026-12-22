@@ -465,15 +465,10 @@ fn ca_fetch_reply(oid: git2::Oid) -> Reply {
     ))
 }
 
-#[test]
-fn per_remote_ca_locations_preserve_verification() {
+fn ca_case_is_child(name: &str) -> bool {
     if std::env::var_os(CHILD).is_none() {
         let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "transport_tls::per_remote_ca_locations_preserve_verification",
-                "--nocapture",
-            ])
+            .args(["--exact", &format!("transport_tls::{name}"), "--nocapture"])
             .env(CHILD, "1")
             .env_remove("GIT_SSL_CAINFO")
             .env_remove("GIT_SSL_CAPATH")
@@ -486,6 +481,14 @@ fn per_remote_ca_locations_preserve_verification() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"));
+        return false;
+    }
+    true
+}
+
+#[test]
+fn per_remote_ca_locations_preserve_verification() {
+    if !ca_case_is_child("per_remote_ca_locations_preserve_verification") {
         return;
     }
     let trust = tempfile::tempdir().unwrap();
@@ -505,7 +508,11 @@ fn per_remote_ca_locations_preserve_verification() {
     assert!(matches!(fetch(&fixture, &source), Err(Error::Transport { .. })));
     let mut config = fixture.local.config().unwrap();
     config.set_str("http.sslCAInfo", ca_file.to_str().unwrap()).unwrap();
-    fetch(&fixture, &source).unwrap();
+    fetch(&fixture, &source).unwrap_or_else(|error| {
+        let raw =
+            fixture.local.find_remote("origin").unwrap().fetch(&["refs/heads/main"], None, None);
+        panic!("trusted fetch failed: {error:?}; direct libgit2 result: {raw:?}");
+    });
     config.set_str("http.sslCAInfo", other_file.to_str().unwrap()).unwrap();
     assert!(matches!(fetch(&fixture, &source), Err(Error::Transport { .. })));
     let specific = format!("http.{}.sslCAInfo", server.url());
@@ -574,6 +581,9 @@ fn per_remote_ca_locations_preserve_verification() {
 
 #[test]
 fn invalid_ca_locations_are_explicit_errors() {
+    if !ca_case_is_child("invalid_ca_locations_are_explicit_errors") {
+        return;
+    }
     let trust = tempfile::tempdir().unwrap();
     let fixture = BareRemoteFixture::new("invalid-ca");
     fixture.local.remote_set_url("origin", "https://localhost:1/repo.git").unwrap();

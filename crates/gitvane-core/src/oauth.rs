@@ -87,7 +87,7 @@ pub enum SessionRequest {
 
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct SessionResponse(pub Result<Option<ProviderSignInStatus>, SessionError>);
+pub struct SessionResponse(pub std::result::Result<Option<ProviderSignInStatus>, SessionError>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

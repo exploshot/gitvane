@@ -2552,7 +2552,7 @@ async fn admission_wait_checks_cancel_without_a_worker_notification() {
                     Instant::now() + RETIREMENT_WAIT,
                     || {
                         assert!(service.admission_ready.lock.try_lock().is_ok());
-                        ensure_live(&cancel)
+                        ensure_live(cancel)
                     },
                     || {
                         attempted.send(()).unwrap();

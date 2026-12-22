@@ -68,10 +68,10 @@ def progress_delta(previous_cpu, current_cpu, previous_files, current_files):
     return cpu_ticks, target_bytes
 
 
-def run_build(command, target, output=None):
+def run_build(command, target, output=None, merge_stderr=True):
     previous_files = export_sizes(target)
     with subprocess.Popen(command, stdout=subprocess.PIPE if output is not None else None,
-                          stderr=subprocess.STDOUT if output is not None else None) as process:
+                          stderr=subprocess.STDOUT if output is not None and merge_stderr else None) as process:
         previous_cpu = process_ticks(process.pid)
         next_sample = time.monotonic() + HEARTBEAT_SECONDS
         pipe_open = output is not None

@@ -823,6 +823,19 @@ pub async fn list_with_store(local: &Local, store: &store::SqlStore) -> Result<O
     Output::new(LIST_COMMAND, &result, text)
 }
 
+macro_rules! stack_mutation {
+    ($local:expr, $operation:ident, $($argument:expr),+ $(,)?) => {
+        $local.stack_mutation(
+            MutationInterruption::Unsupported,
+            move |canonical, job_context| {
+                stack_commands::$operation(
+                    &STACK_SERVICES, $($argument,)+ canonical, &job_context,
+                )
+            },
+        )
+    };
+}
+
 async fn adopt(
     local: &Local,
     candidate_id: String,
@@ -833,23 +846,19 @@ async fn adopt(
     let store = open_store().await?;
     let remedy_candidate_id = candidate_id.clone();
     let remedy_trunk_given = trunk_branch.is_some();
-    let adopted = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::adopt_stack_candidate_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack_commands::StackAdoptionRequest {
-                    candidate_id,
-                    into_stack_id: into_stack,
-                    trunk_branch,
-                },
-                canonical,
-                &job_context,
-            )
-        })
-        .await
-        .map_err(|failure| with_trunk_remedy(failure, &remedy_candidate_id, remedy_trunk_given))?;
+    let adopted = stack_mutation!(
+        local,
+        adopt_stack_candidate_impl,
+        store,
+        repo_path,
+        stack_commands::StackAdoptionRequest {
+            candidate_id,
+            into_stack_id: into_stack,
+            trunk_branch,
+        }
+    )
+    .await
+    .map_err(|failure| with_trunk_remedy(failure, &remedy_candidate_id, remedy_trunk_given))?;
     let text = views::stack::create(&adopted);
     Output::new(ADOPT_COMMAND, &StackResult::Adopt(adopted), text)
 }
@@ -938,18 +947,7 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
         .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
-    let created = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::create_stack_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack,
-                canonical,
-                &job_context,
-            )
-        })
-        .await?;
+    let created = stack_mutation!(local, create_stack_impl, store, repo_path, stack).await?;
     let text = views::stack::create(&created);
     let result = StackResult::Create(Box::new(created));
     Output::new(CREATE_COMMAND, &result, text)
@@ -963,18 +961,7 @@ async fn update(local: &Local, stack_id: String, payload: String) -> Result<Outp
     }
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
-    let updated = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::update_stack_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack,
-                canonical,
-                &job_context,
-            )
-        })
-        .await?;
+    let updated = stack_mutation!(local, update_stack_impl, store, repo_path, stack).await?;
     let text = views::stack::show(&updated);
     let result = StackResult::Update(Box::new(updated));
     Output::new(UPDATE_COMMAND, &result, text)
@@ -998,18 +985,7 @@ async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let deleted_id = stack_id.clone();
-    local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::delete_stack_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack_id,
-                canonical,
-                &job_context,
-            )
-        })
-        .await?;
+    stack_mutation!(local, delete_stack_impl, store, repo_path, stack_id).await?;
     let text = views::stack::delete(&deleted_id);
     let result = StackResult::Delete(());
     Output::new(DELETE_COMMAND, &result, text)
@@ -1105,20 +1081,10 @@ async fn sync(
     let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
-    let updated = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::sync_stack_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack,
-                &adopt_rewritten,
-                canonical,
-                &job_context,
-            )
-        })
-        .await
-        .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+    let updated =
+        stack_mutation!(local, sync_stack_impl, store, repo_path, stack, &adopt_rewritten)
+            .await
+            .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
     let text = views::stack::show(&updated);
     let result = StackResult::Sync(Box::new(updated));
     Output::new(SYNC_COMMAND, &result, text)
@@ -1212,19 +1178,9 @@ async fn abort(local: &Local, operation_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let job = stack_job_id();
-    let operation = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::abort_stack_restack_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                operation_id,
-                job,
-                canonical,
-                &job_context,
-            )
-        })
-        .await?;
+    let operation =
+        stack_mutation!(local, abort_stack_restack_impl, store, repo_path, operation_id, job)
+            .await?;
     let text = views::stack::operation(&operation);
     let result = StackResult::Abort(operation);
     Output::new(ABORT_COMMAND, &result, text)

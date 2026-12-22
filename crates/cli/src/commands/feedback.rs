@@ -39,35 +39,24 @@ pub enum FeedbackCommand {
 }
 
 fn confirm_logs(text: &str, yes: bool) -> Result<(), Error> {
+    let failure = |error: io::Error| Error::Repo {
+        operation: LOG_PREVIEW_OPERATION,
+        path: None,
+        detail: error.to_string(),
+    };
     let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
     if !interactive && !yes {
         return Err(Error::Validation { reason: LOG_CONFIRMATION_REQUIRED.to_owned() });
     }
     let mut stderr = io::stderr().lock();
-    stderr.write_all(text.as_bytes()).map_err(|error| Error::Repo {
-        operation: LOG_PREVIEW_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
+    stderr.write_all(text.as_bytes()).map_err(failure)?;
     if yes {
         return Ok(());
     }
-    stderr.write_all(LOG_CONFIRMATION_PROMPT.as_bytes()).map_err(|error| Error::Repo {
-        operation: LOG_PREVIEW_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
-    stderr.flush().map_err(|error| Error::Repo {
-        operation: LOG_PREVIEW_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
+    stderr.write_all(LOG_CONFIRMATION_PROMPT.as_bytes()).map_err(failure)?;
+    stderr.flush().map_err(failure)?;
     let mut answer = String::new();
-    io::stdin().read_line(&mut answer).map_err(|error| Error::Repo {
-        operation: LOG_PREVIEW_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
+    io::stdin().read_line(&mut answer).map_err(failure)?;
     if answer.trim().eq_ignore_ascii_case("yes") || answer.trim().eq_ignore_ascii_case("y") {
         Ok(())
     } else {

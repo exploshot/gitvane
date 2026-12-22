@@ -3341,6 +3341,34 @@ async fn a_starting_run_host_leaves_the_live_run_of_another_host_alone() {
 }
 
 #[tokio::test]
+async fn a_read_leaves_the_start_error_to_the_owner_that_still_writes_it() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let run_id = prepared.run.run_id;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let owner = async {
+        tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        let (failed, step) = apply_run_transition(
+            &prepared,
+            &RunTransition::Failed(RunFailure::IsolationUnavailable),
+            prepared.run.updated_at_ms,
+        )
+        .expect("start error transition");
+        fixture
+            .store
+            .transition_agent_run(run_id, prepared.run.revision, failed, step)
+            .await
+            .expect("persist start error");
+    };
+    let read = execute(&fixture.services, &admission, AgentRunOperation::Show { run_id });
+    let (served, ()) = tokio::join!(read, owner);
+    served.expect("served run");
+    let stored = fixture.store.get_agent_run(run_id).await.expect("run row").run;
+    assert_eq!(stored.state, RunState::Failed);
+    assert_eq!(stored.failure, Some(RunFailure::IsolationUnavailable));
+}
+
+#[tokio::test]
 async fn a_run_taken_from_the_queue_is_work_before_its_process_lives() {
     let fixture = live_fixture().await;
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });

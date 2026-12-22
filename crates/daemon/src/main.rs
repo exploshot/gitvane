@@ -694,8 +694,8 @@ async fn until_unused(
         tokio::select! {
             Some(()) = finish.recv() => lifetime.finish(),
             () = tokio::time::sleep(lifetime.check_interval()) => {
-                let connected = Arc::strong_count(clients) > 1;
                 let busy = working(binding).await;
+                let connected = Arc::strong_count(clients) > 1;
                 if lifetime.ends(connected, busy) {
                     return;
                 }

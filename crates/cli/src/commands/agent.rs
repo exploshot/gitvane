@@ -29,6 +29,7 @@ use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_author::publish_author_run;
 use workspace_runtime::agent_environment::{
@@ -83,6 +84,7 @@ const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
 const STOP_HOST_ABOUT: &str =
     "End this repository's background agent run host and stop the runs it still has";
+const ATTACH_LONGEST_PAUSE: Duration = Duration::from_secs(1);
 const STOP_HOST_COMMAND: &str = "agent.stop-host";
 const HOST_STOPPED: &str = "Agent run host ended";
 const HOST_NOT_RUNNING: &str = "No agent run host is running for this repository";
@@ -994,6 +996,7 @@ async fn attach(
     let run_id = run_id_value(run_id)?;
     let mut log_cursor = None;
     let mut log_elsewhere = false;
+    let mut pause = agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL;
     loop {
         let detail = source.detail(run_id, after_step_sequence).await?;
         for step in &detail.steps {
@@ -1020,7 +1023,12 @@ async fn attach(
             eprintln!("{LOG_ELSEWHERE}");
             log_elsewhere = true;
         }
-        tokio::time::sleep(agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL).await;
+        tokio::time::sleep(pause).await;
+        pause = if log_cursor.is_none() {
+            (pause * 2).min(ATTACH_LONGEST_PAUSE)
+        } else {
+            agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL
+        };
     }
 }
 

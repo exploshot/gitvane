@@ -189,6 +189,8 @@ const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
+const OWNER_LOSS_CONFIRMATION: std::time::Duration = std::time::Duration::from_millis(500);
+
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 
 pub const MAX_RECOVERY_ERROR_CAUSES_PER_RUN: usize = 16;

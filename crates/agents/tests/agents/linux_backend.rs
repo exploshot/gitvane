@@ -5,6 +5,8 @@ use agents::microvm::linux::{
     ChildSetupStep, LinuxSidecars, RealLinuxHost, check_apparmor, child_setup_steps,
     child_spawn_error,
 };
+use agents::microvm::session::{SessionArtifactFiles, SessionArtifacts};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestArchitecture;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -77,6 +79,34 @@ fn missing_or_relative_sidecars_are_refused() {
         let result = LinuxSidecars::resolve(Path::new(directory), GuestArchitecture::X86_64);
         assert_eq!(refusal(result), (MicroVmStage::Artifact, reason), "{directory}");
     }
+}
+
+#[test]
+fn intact_guest_files_without_a_sidecar_directory_are_refused() {
+    const GUEST_FILE_BYTES: &[u8] = b"guest file";
+    let directory = tempfile::tempdir().expect("guest directory");
+    let root = directory.path().canonicalize().expect("guest directory path");
+    let [manifest, kernel, base_disk] = ["manifest", "kernel", "disk"].map(|name| {
+        let path = root.join(name);
+        std::fs::write(&path, GUEST_FILE_BYTES).expect("guest file");
+        path
+    });
+    let bytes = GUEST_FILE_BYTES.len() as u64;
+    let digest: [u8; 32] = Sha256::digest(GUEST_FILE_BYTES).into();
+    let files = SessionArtifactFiles {
+        manifest,
+        manifest_bytes: bytes,
+        kernel,
+        kernel_sha256: digest,
+        kernel_bytes: bytes,
+        base_disk,
+        base_disk_sha256: digest,
+        base_disk_bytes: bytes,
+    };
+    let artifacts = SessionArtifacts::new(files, None, root).expect("guest artifacts");
+    let manifest_digest = format!("{:x}", Sha256::digest(GUEST_FILE_BYTES));
+    let result = artifacts.verify(GuestArchitecture::X86_64, &manifest_digest);
+    assert_eq!(refusal(result), (MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
 }
 
 #[test]

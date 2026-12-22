@@ -1395,9 +1395,17 @@ async fn local_subtree_push_respects_destination_publication_lease() {
     let (source, scope, _, binding) = fixture();
     let binding =
         binding.with_transport_credentials(Arc::new(providers_remote::HostSshAgent::disabled()));
+    let library = tempfile::tempdir().unwrap();
+    commit_subtree_fixture(
+        &git2::Repository::init(library.path()).unwrap(),
+        library.path(),
+        "library\n",
+    );
     let destination = tempfile::tempdir().unwrap();
-    let target = git2::Repository::init(destination.path()).unwrap();
-    commit_subtree_fixture(&target, destination.path(), "library\n");
+    let target = git2::build::RepoBuilder::new()
+        .bare(true)
+        .clone(library.path().to_str().unwrap(), destination.path())
+        .unwrap();
     let repository = git2::Repository::open(source.path()).unwrap();
     commit_subtree_fixture(&repository, source.path(), "source\n");
     repository.config().unwrap().set_str("user.name", "Fixture").unwrap();
@@ -1442,9 +1450,6 @@ async fn local_subtree_push_respects_destination_publication_lease() {
     assert!(target.find_reference("refs/heads/exported").is_err());
     drop(lease);
     push.id = RequestId::new(2).unwrap();
-    let error = binding.execute(push, Cancellation::default()).await.unwrap_err();
-    assert!(
-        matches!(&error, Error::Git { operation, .. } if *operation == "push_subtree"),
-        "{error:?}"
-    );
+    binding.execute(push, Cancellation::default()).await.unwrap();
+    assert!(target.find_reference("refs/heads/exported").is_ok());
 }

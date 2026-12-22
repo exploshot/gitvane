@@ -391,7 +391,7 @@ fn delete_branch_internal(
         |error| match error {
             Error::WorktreeBranchCheckedOut { branch_name, worktree_path } => {
                 let detail = format!(
-                    "cannot delete branch '{branch_name}' checked out at '{worktree_path}'"
+                    "cannot delete branch '{branch_name}' used by worktree at '{worktree_path}'"
                 );
                 Error::BranchMutationRefused { branch_name, detail }
             }

@@ -94,6 +94,97 @@ fn adapter_root() -> tempfile::TempDir {
 }
 
 #[test]
+fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
+    let root = adapter_root();
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("handshake");
+    for instance_id in ["first", "second"] {
+        let mounted = adapter_wire(
+            serde_json::json!({"kind":"mounted", "value":adapter_instance(instance_id, "src/App.vue")}),
+        );
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mount");
+    }
+    state.can_focus("first").expect("first instance");
+    state.can_focus("second").expect("second instance");
+    let unmounted =
+        adapter_wire(serde_json::json!({"kind":"unmounted", "value":{"instanceId":"first"}}));
+    state.accept_raw(&unmounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("unmount");
+    assert!(state.can_focus("first").is_err());
+    state.can_focus("second").expect("the other instance stays mounted");
+    let reused = adapter_wire(
+        serde_json::json!({"kind":"reused", "value":adapter_instance("second", "src/App.vue")}),
+    );
+    state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("reuse");
+    state.can_focus("second").expect("reused instance");
+    state.reset();
+    assert!(state.can_focus("second").is_err());
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("new handshake");
+    assert!(state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+
+    assert!(PreviewAdapterState::unavailable().can_focus("first").is_err());
+
+    let paths = vec!["src/App.vue".to_owned()];
+    state.source_paths(&paths).expect("manifest before root loss");
+    assert_eq!(state.document_source_paths(), paths);
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("handshake before root loss");
+    state
+        .accept_raw(
+            &adapter_wire(serde_json::json!({"kind":"mounted", "value":adapter_instance("first", "src/App.vue")})),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("mount before root loss");
+    state.can_focus("first").expect("mounted before root loss");
+    let moved = tempfile::tempdir().expect("moved snapshot parent");
+    std::fs::rename(root.path(), moved.path().join("original")).expect("move snapshot root away");
+    assert!(matches!(state.can_focus("first"), Err(Error::RepositoryPathUnavailable { .. })));
+    assert!(state.document_source_paths().is_empty());
+    assert!(matches!(
+        state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(Error::RepositoryPathUnavailable { .. })
+    ));
+    std::fs::rename(moved.path().join("original"), root.path())
+        .expect("restore original snapshot root");
+    assert!(matches!(
+        state.accept_raw(
+            &adapter_handshake(&["sourceMapping"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION
+        ),
+        Err(Error::RepositoryPathUnavailable { .. })
+    ));
+    std::fs::rename(root.path(), moved.path().join("original"))
+        .expect("move original snapshot root away again");
+    std::fs::create_dir(root.path()).expect("replacement snapshot root");
+    assert!(matches!(
+        state.accept_raw(
+            &adapter_handshake(&["sourceMapping"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        ),
+        Err(Error::RepositoryPathUnavailable { .. })
+    ));
+}
+
+#[test]
 fn preview_adapter_rejects_malformed_and_oversized_messages() {
     let root = adapter_root();
     for wrong in [

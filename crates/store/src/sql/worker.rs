@@ -1497,10 +1497,9 @@ impl SqlStore {
     ) -> Result<Vec<LocalCheckDefinition>> {
         let durable = self.durable_handle();
         self.read(move || {
-            local_checks::list_local_check_definitions(
-                durable.handle()?.as_ref(),
-                &repository_identity,
-            )
+            durable.with_engine(|engine| {
+                local_checks::list_local_check_definitions(engine, &repository_identity)
+            })
         })
         .await
     }
@@ -1512,11 +1511,9 @@ impl SqlStore {
     ) -> Result<()> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&definition)?, move || {
-            local_checks::put_local_check_definition(
-                durable.handle()?.as_ref(),
-                &repository_identity,
-                &definition,
-            )
+            durable.with_engine(|engine| {
+                local_checks::put_local_check_definition(engine, &repository_identity, &definition)
+            })
         })
         .await
     }
@@ -1528,11 +1525,9 @@ impl SqlStore {
     ) -> Result<bool> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&name)?, move || {
-            local_checks::remove_local_check_definition(
-                durable.handle()?.as_ref(),
-                &repository_identity,
-                &name,
-            )
+            durable.with_engine(|engine| {
+                local_checks::remove_local_check_definition(engine, &repository_identity, &name)
+            })
         })
         .await
     }
@@ -1545,12 +1540,14 @@ impl SqlStore {
     ) -> Result<()> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&run)?, move || {
-            local_checks::record_local_check_run(
-                durable.handle()?.as_ref(),
-                &repository_identity,
-                &pull_request_id,
-                &run,
-            )
+            durable.with_engine(|engine| {
+                local_checks::record_local_check_run(
+                    engine,
+                    &repository_identity,
+                    &pull_request_id,
+                    &run,
+                )
+            })
         })
         .await
     }
@@ -1563,12 +1560,14 @@ impl SqlStore {
     ) -> Result<Option<LocalCheckRun>> {
         let durable = self.durable_handle();
         self.read(move || {
-            local_checks::latest_local_check_run(
-                durable.handle()?.as_ref(),
-                &repository_identity,
-                &pull_request_id,
-                &head_oid,
-            )
+            durable.with_engine(|engine| {
+                local_checks::latest_local_check_run(
+                    engine,
+                    &repository_identity,
+                    &pull_request_id,
+                    &head_oid,
+                )
+            })
         })
         .await
     }
@@ -1581,12 +1580,14 @@ impl SqlStore {
     ) -> Result<LocalCheckVerdict> {
         let durable = self.durable_handle();
         self.read(move || {
-            local_checks::latest_local_check_verdict(
-                durable.handle()?.as_ref(),
-                &repository_identity,
-                &pull_request_id,
-                &head_oid,
-            )
+            durable.with_engine(|engine| {
+                local_checks::latest_local_check_verdict(
+                    engine,
+                    &repository_identity,
+                    &pull_request_id,
+                    &head_oid,
+                )
+            })
         })
         .await
     }
@@ -3191,10 +3192,9 @@ impl SqlStore {
     ) -> Result<usize> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&record)?, move || {
-            conditional_validators::upsert_conditional_validator(
-                durable.handle()?.as_ref(),
-                &record,
-            )
+            durable.with_engine(|engine| {
+                conditional_validators::upsert_conditional_validator(engine, &record)
+            })
         })
         .await
     }
@@ -3205,10 +3205,9 @@ impl SqlStore {
     ) -> Result<Vec<ConditionalValidatorRecord>> {
         let durable = self.durable_handle();
         self.read(move || {
-            conditional_validators::load_conditional_validators(
-                durable.handle()?.as_ref(),
-                &account_scope,
-            )
+            durable.with_engine(|engine| {
+                conditional_validators::load_conditional_validators(engine, &account_scope)
+            })
         })
         .await
     }
@@ -3220,11 +3219,13 @@ impl SqlStore {
     ) -> Result<usize> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&account_scope, &request_key))?, move || {
-            conditional_validators::delete_conditional_validator(
-                durable.handle()?.as_ref(),
-                &account_scope,
-                &request_key,
-            )
+            durable.with_engine(|engine| {
+                conditional_validators::delete_conditional_validator(
+                    engine,
+                    &account_scope,
+                    &request_key,
+                )
+            })
         })
         .await
     }
@@ -3235,10 +3236,12 @@ impl SqlStore {
     ) -> Result<usize> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&account_scope)?, move || {
-            conditional_validators::delete_conditional_validators_for_scope(
-                durable.handle()?.as_ref(),
-                &account_scope,
-            )
+            durable.with_engine(|engine| {
+                conditional_validators::delete_conditional_validators_for_scope(
+                    engine,
+                    &account_scope,
+                )
+            })
         })
         .await
     }

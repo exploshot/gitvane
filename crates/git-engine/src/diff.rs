@@ -18,6 +18,7 @@ use shared_types::{
 
 use crate::{
     repository::{git_err, open_repository, with_read_repository},
+    staging::head_commit,
     validation::{existing_repo_file_metadata_raw, validated_diff_path, validated_oid},
 };
 
@@ -1448,21 +1449,9 @@ fn attach_working_blobs(
 }
 
 pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
-    match repo.head() {
-        Ok(reference) => {
-            let commit =
-                reference.peel_to_commit().map_err(|err| git_err("head_peel_to_commit", err))?;
-            let tree = commit.tree().map_err(|err| git_err("head_commit_tree", err))?;
-            Ok(Some(tree))
-        }
-        Err(err)
-            if err.code() == git2::ErrorCode::UnbornBranch
-                || err.code() == git2::ErrorCode::NotFound =>
-        {
-            Ok(None)
-        }
-        Err(err) => Err(git_err("head", err)),
-    }
+    head_commit(repo)?
+        .map(|commit| commit.tree().map_err(|err| git_err("head_commit_tree", err)))
+        .transpose()
 }
 
 pub(crate) fn resolve_tree<'repo>(

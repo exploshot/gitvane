@@ -1761,13 +1761,7 @@ impl GraphPageStore {
     }
 
     pub fn new_portable(limits: GraphPageLimits) -> Result<Self, Error> {
-        limits.validate()?;
-        Ok(Self {
-            sessions: HashMap::new(),
-            desktop_sessions: HashMap::new(),
-            limits,
-            portable: true,
-        })
+        Ok(Self { portable: true, ..Self::new(limits)? })
     }
 
     pub fn is_portable(&self) -> bool {
@@ -3447,23 +3441,21 @@ fn unresumable(snapshot_id: &str, detail: &str) -> Error {
     Error::GraphCursorRejected { snapshot_id: snapshot_id.to_owned(), detail: detail.to_owned() }
 }
 
+fn bounded_cursor_snapshot_id(cursor: &GraphCursor) -> String {
+    if cursor.snapshot_id.len() <= SNAPSHOT_TOKEN_LENGTH {
+        cursor.snapshot_id.clone()
+    } else {
+        "invalid".to_string()
+    }
+}
+
 fn rejected(cursor: &GraphCursor, detail: &str) -> Error {
     Error::GraphCursorRejected {
-        snapshot_id: if cursor.snapshot_id.len() <= SNAPSHOT_TOKEN_LENGTH {
-            cursor.snapshot_id.clone()
-        } else {
-            "invalid".to_string()
-        },
+        snapshot_id: bounded_cursor_snapshot_id(cursor),
         detail: detail.to_string(),
     }
 }
 
 fn expired(cursor: &GraphCursor) -> Error {
-    Error::GraphCursorExpired {
-        snapshot_id: if cursor.snapshot_id.len() <= SNAPSHOT_TOKEN_LENGTH {
-            cursor.snapshot_id.clone()
-        } else {
-            "invalid".to_string()
-        },
-    }
+    Error::GraphCursorExpired { snapshot_id: bounded_cursor_snapshot_id(cursor) }
 }

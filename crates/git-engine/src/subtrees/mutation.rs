@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
-    AutotagOption, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, ObjectType, Oid,
+    AutotagOption, Commit, ErrorCode, FetchOptions, FileMode, MergeOptions, ObjectType, Oid,
     PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort, StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
@@ -19,7 +19,7 @@ use shared_types::{
     SubtreePushRequest,
 };
 
-use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
+use crate::conflicts::conflict_paths;
 use crate::credentials::CredentialSource;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::{DetachedPush, classify_remote_url, push_commit_to_url};
@@ -1354,16 +1354,6 @@ fn resolve_previous_split_tree<'repo>(
         }
         Err(err) => Err(git_err(operation, err)),
     }
-}
-
-fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {
-    let paths = conflicted_index_paths(index, operation).map_err(|error| match error {
-        ConflictPathsError::NonUtf8(_) => {
-            Error::Git { operation, detail: NON_UTF8_CONFLICT_PATH.to_string() }
-        }
-        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
-    })?;
-    Ok(paths.into_iter().collect())
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use reqwest::{StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, ModelKeyRefusal, Result};
 use shared_types::account_registry::{
     ACCOUNT_KEYCHAIN_SCHEME, AccountCredentialReference, AccountToolKind, OPENROUTER_SERVICE_URL,
@@ -20,6 +20,7 @@ const MAX_KEY_CHECK_BYTES: usize = 8 * 1024 * 1024;
 const MODELS_RESOURCE: &str = "models";
 const KEY_RESOURCE: &str = "key";
 const COUNT_TOKENS_RESOURCE: &str = "messages/count_tokens";
+const MODEL_ID_FIELD: &str = "id";
 const TOOLS_PARAMETER: &str = "tools";
 const CHECK_MESSAGE: &str = "ping";
 const NO_CREDIT: f64 = 0.0;
@@ -166,7 +167,6 @@ pub struct ModelPrice {
 
 #[derive(Deserialize)]
 struct PricedModel {
-    id: String,
     pricing: ListedPrice,
     top_provider: Option<ReplyLimit>,
 }
@@ -423,12 +423,12 @@ pub async fn model_price(
 ) -> Result<ModelPrice> {
     let unknown = || refusal(ModelKeyRefusal::PriceUnknown);
     let secret = keychain.read(credential.key_handle().ok_or_else(unknown)?)?;
-    key_client(credential, tool, secret, resolver, transport)?
-        .read::<ModelList<PricedModel>>(MODELS_RESOURCE)
+    let listed = key_client(credential, tool, secret, resolver, transport)?
+        .read::<ModelList<Value>>(MODELS_RESOURCE)
         .await?
         .data
-        .iter()
-        .find(|listed| listed.id == model)
-        .ok_or_else(unknown)?
-        .price()
+        .into_iter()
+        .find(|listed| listed.get(MODEL_ID_FIELD).and_then(Value::as_str) == Some(model))
+        .ok_or_else(unknown)?;
+    serde_json::from_value::<PricedModel>(listed).map_err(|_| unknown())?.price()
 }

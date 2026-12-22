@@ -45,6 +45,8 @@ const ANTIGRAVITY_TUNNEL_URL: &str = "https://oauth2.googleapis.com/";
 const ANTIGRAVITY_SIGN_IN_URLS: [&str; 2] =
     ["https://accounts.google.com/", "https://www.googleapis.com/"];
 const TUNNEL_BUFFER_BYTES: usize = 65_536;
+const PICTURE_BYTES: usize = 300_000;
+const LONG_TEXT_BYTES: usize = 120_000;
 const SETTLE_POLL: Duration = Duration::from_millis(5);
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
 const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
@@ -85,7 +87,7 @@ fn configured_model_key_is_attached_only_to_its_account_and_origin() {
 
 const ROUTED_MODEL: &str = "vendor/coder";
 const ROUTED_LIMIT_USD_CENTS: u64 = 10;
-const ROUTED_PRICES: &[u8] = b"{\"data\":[{\"id\":\"vendor/coder\",\"pricing\":{\"prompt\":\"0.000001\",\"completion\":\"0.000004\"},\"top_provider\":{\"max_completion_tokens\":5000}}]}";
+const ROUTED_PRICES: &[u8] = b"{\"data\":[{\"id\":\"vendor/unpriced\",\"pricing\":{}},{\"id\":\"vendor/coder\",\"pricing\":{\"prompt\":\"0.000001\",\"completion\":\"0.000004\"},\"top_provider\":{\"max_completion_tokens\":5000}}]}";
 const ROUTED_REQUEST: &[u8] = b"{\"model\":\"vendor/coder\",\"input\":\"hello\"}";
 fn complete(status: u16, body: &[u8]) -> HttpResponse {
     HttpResponse { status, location: None, body: EgressBody::Complete(body.to_vec()) }
@@ -242,7 +244,14 @@ async fn a_key_run_counts_every_request_before_it_is_sent() {
     assert_denied(run.send(None, &transport, "responses", ROUTED_REQUEST).await);
     assert!(transport.calls.lock().expect("calls").is_empty());
 
-    assert_eq!(send(ROUTED_REQUEST).await.expect("a refused request is free").status, 400);
+    let picture = format!("data:image/png;base64,{}", "A".repeat(PICTURE_BYTES));
+    let long = serde_json::json!({ "model": ROUTED_MODEL, "input": [{ "content": [
+        { "type": "input_image", "image_url": picture },
+        { "type": "input_text", "text": "a".repeat(LONG_TEXT_BYTES) },
+    ]}]})
+    .to_string();
+    let refused = run.send(Some(&meter), &transport, "responses", long.as_bytes()).await;
+    assert_eq!(refused.expect("a refused request is free").status, 400);
     let sent: serde_json::Value =
         serde_json::from_slice(&transport.calls.lock().expect("calls")[0].body).expect("body");
     assert_eq!(sent["max_output_tokens"], 5_000);
@@ -252,20 +261,23 @@ async fn a_key_run_counts_every_request_before_it_is_sent() {
         panic!("streaming body")
     };
     while stream.recv().await.is_some() {}
+    let settled = async |body: &'static [u8]| loop {
+        match send(body).await {
+            Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::RateLimited }) => {
+                tokio::time::sleep(SETTLE_POLL).await;
+            }
+            reply => break reply,
+        }
+    };
     let thinking = br#"{"model":"vendor/coder","input":"hello","reasoning":{"max_tokens":4500}}"#;
-    assert_eq!(send(thinking).await.expect("lowered to what is left").status, 200);
+    assert_eq!(settled(thinking).await.expect("lowered to what is left").status, 200);
     let lowered: serde_json::Value =
         serde_json::from_slice(&transport.calls.lock().expect("calls")[3].body).expect("body");
     let reply_tokens = lowered["max_output_tokens"].as_u64().expect("reply tokens");
     assert!((4_800..5_000).contains(&reply_tokens));
     assert_eq!(lowered["reasoning"]["max_tokens"], reply_tokens - 1_024);
-    let refused = loop {
-        match refusal_of(send(ROUTED_REQUEST).await) {
-            Some(ModelKeyRefusal::RateLimited) => tokio::time::sleep(SETTLE_POLL).await,
-            settled => break settled,
-        }
-    };
-    assert_eq!(refused, Some(ModelKeyRefusal::SpendingLimit));
+    let exhausted = settled(ROUTED_REQUEST).await;
+    assert_eq!(refusal_of(exhausted), Some(ModelKeyRefusal::SpendingLimit));
     let restarted = run.meter("second").await;
     let after_restart = run.send(Some(&restarted), &transport, "responses", ROUTED_REQUEST).await;
     assert_eq!(refusal_of(after_restart), Some(ModelKeyRefusal::SpendingLimit));

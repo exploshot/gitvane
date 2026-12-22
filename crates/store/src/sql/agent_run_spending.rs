@@ -61,10 +61,10 @@ impl Ledger {
     fn admission(&self, least: u64, most: u64, limit: u64) -> SpendingAdmission {
         let unspent = limit.saturating_sub(self.value.used);
         let left = unspent.saturating_sub(self.value.reserved);
-        if least <= left {
-            SpendingAdmission::Reserved(most.min(left))
-        } else if least <= unspent {
+        if least <= unspent && (left < least || (left < most && most <= unspent)) {
             SpendingAdmission::Busy
+        } else if least <= left {
+            SpendingAdmission::Reserved(most.min(left))
         } else {
             SpendingAdmission::Exhausted
         }
@@ -137,6 +137,14 @@ fn stage_settlement(
     Ok(())
 }
 
+pub(crate) fn stage_restart(snapshot: &Snapshot, writes: &mut WriteSet, owner: &str) -> Result<()> {
+    for (key, ledger) in snapshot.scan_prefix(&AGENT_RUN_SPENDING, &run_key(owner))? {
+        let restarted = StoredSpending::default();
+        writes.put_if(&AGENT_RUN_SPENDING, &key, ledger.version, &restarted)?;
+    }
+    Ok(())
+}
+
 impl SqlStore {
     pub async fn claim_run_spending(
         &self,
@@ -164,13 +172,7 @@ impl SqlStore {
 
     pub async fn restart_spending(&self, owners: Vec<String>) -> Result<()> {
         self.commit_runs(payload_bytes_of(&owners)?, move |snapshot, writes| {
-            for owner in &owners {
-                for (key, ledger) in snapshot.scan_prefix(&AGENT_RUN_SPENDING, &run_key(owner))? {
-                    let restarted = StoredSpending::default();
-                    writes.put_if(&AGENT_RUN_SPENDING, &key, ledger.version, &restarted)?;
-                }
-            }
-            Ok(())
+            owners.iter().try_for_each(|owner| stage_restart(snapshot, writes, owner))
         })
         .await
     }

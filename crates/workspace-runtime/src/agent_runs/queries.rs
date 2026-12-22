@@ -1211,7 +1211,6 @@ impl RunServices {
         }
         let (queued, step) =
             apply_run_transition(&record, &RunTransition::ResumeQueued, resume_at_ms)?;
-        self.store.restart_spending(vec![run_id.to_hex()]).await?;
         self.store
             .transition_agent_run_requeueing_output(run_id, revision, queued, step, retain_unread)
             .await?;

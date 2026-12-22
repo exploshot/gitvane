@@ -28,10 +28,18 @@ pub struct GitVaneEnrollment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum GitVaneEndpointStatus {
+    Bound,
+    Unbound { code: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitVaneAccountStatus {
     pub state: GitVaneConnectionState,
     pub device_id: Option<String>,
     pub enrollment: Option<GitVaneEnrollment>,
+    pub endpoint: Option<GitVaneEndpointStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

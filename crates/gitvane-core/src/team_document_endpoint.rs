@@ -36,3 +36,30 @@ pub async fn bind_team_endpoint(
     let presence = Arc::new(PresenceHost::new(key.device_id(), trusted));
     Ok((endpoint, presence))
 }
+
+pub struct PeerDocumentReplica(pub workspace_runtime::team_document_sync::PeerDocumentReplica);
+
+impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica {
+    async fn converge(
+        &self,
+        document: String,
+        remote: Option<Vec<u8>>,
+    ) -> Result<git_engine::Converged> {
+        self.0.converge(document, remote).await
+    }
+
+    async fn trusted_devices(&self) -> Result<Vec<String>> {
+        self.0.trusted_devices()
+    }
+}
+
+pub struct TeamDocumentFailure {
+    pub peer: Option<team_docs::DeviceId>,
+    pub error: Error,
+}
+
+impl From<Error> for TeamDocumentFailure {
+    fn from(error: Error) -> Self {
+        Self { peer: None, error }
+    }
+}

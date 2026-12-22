@@ -364,6 +364,37 @@ impl PeerDocumentReplica {
         store::remember_team_peer_address(&self.store, &device.to_hex(), &address.to_string())
     }
 
+    pub fn sync_routes(
+        &self,
+        peer: Option<DeviceId>,
+        addresses: &[SocketAddr],
+        relay: bool,
+    ) -> Result<Vec<(DeviceId, Vec<SocketAddr>)>, Error> {
+        use shared_errors::TeamDocumentRejection;
+        let mut routes = self.peer_routes()?;
+        if let Some(peer) = peer {
+            routes.retain(|(device, _)| *device == peer);
+            let (_, known) = routes
+                .first_mut()
+                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })?;
+            for address in addresses {
+                self.remember_peer_address(&peer, *address)?;
+                if !known.contains(address) {
+                    known.push(*address);
+                }
+            }
+        }
+        if routes.is_empty() {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::NoTrustedPeer });
+        }
+        if !relay && routes.iter().all(|(_, addresses)| addresses.is_empty()) {
+            return Err(Error::TeamDocument {
+                reason: TeamDocumentRejection::PeerAddressUnavailable,
+            });
+        }
+        Ok(routes)
+    }
+
     pub fn peer_routes(&self) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
         peer_routes(&self.store, self.trusted_devices()?, self.key.device_id())
     }

@@ -16,6 +16,8 @@
  * the current platform, whether that's SecureTransport on macOS,
  * OpenSSL or mbedTLS on other Unixes, or something else entirely.
  */
+extern int git_tls_stream_set_cert_location(git_stream *stream, const char *file, const char *path);
+
 extern int git_tls_stream_new(git_stream **out, const char *host, const char *port);
 
 /**

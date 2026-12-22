@@ -222,6 +222,7 @@ pub struct SqlStore {
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
     bus_receipt_changes: watch::Sender<u64>,
     profile_changes: ProfileChangeWatcher,
+    multiplan_changes: Arc<tokio::sync::Notify>,
     run_state_observers: Mutex<Vec<RunStateObserver>>,
     issue_cache: OnceLock<Arc<StoreHandle>>,
     #[cfg(feature = "test-support")]
@@ -575,6 +576,10 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 }
 
 impl SqlStore {
+    pub fn multiplan_changes(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.multiplan_changes)
+    }
+
     pub fn attach_issue_cache(&self, cache: Arc<StoreHandle>) -> Result<()> {
         self.issue_cache.set(cache).map_err(|_| Error::IssueCacheAlreadyAttached)
     }
@@ -921,6 +926,7 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         bus_receipt_changes,
         profile_changes,
+        multiplan_changes: Arc::default(),
         run_state_observers: Mutex::new(Vec::new()),
         issue_cache: OnceLock::new(),
         #[cfg(feature = "test-support")]
@@ -1476,13 +1482,21 @@ impl SqlStore {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn fail_next_profile_change_polls_for_test(&self, count: u32) {
-        self.profile_changes.fail_next_polls_for_test(count);
+    pub fn fail_next_profile_change_attempts_for_test(&self, count: u32) {
+        self.profile_changes.fail_next_attempts_for_test(count);
     }
 
     #[cfg(feature = "test-support")]
-    pub fn profile_change_polls_for_test(&self) -> watch::Receiver<u64> {
-        self.profile_changes.polls_for_test()
+    pub fn profile_change_attempts_for_test(&self) -> watch::Receiver<u64> {
+        self.profile_changes.attempts_for_test()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn override_profile_change_source_for_test(
+        &self,
+        receiver: watch::Receiver<crate::engine::RecordVersion>,
+    ) -> Result<()> {
+        self.profile_changes.override_source_for_test(receiver)
     }
 
     pub fn observe_run_states(

@@ -1631,16 +1631,9 @@ fn linked_land_fixture() -> (StackedFixture, std::path::PathBuf) {
         .reference()
         .unwrap();
     let registration = store::PullRequestCacheRegistration {
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").unwrap(),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "1".to_owned(),
         credential_reference: store::CredentialReference::parse(&reference).unwrap(),
         login: Some("tester".to_owned()),
-        remote_repository_id: "42".to_owned(),
-        display_name: "owner/repo".to_owned(),
-        full_path: "owner/repo".to_owned(),
+        ..crate::common::github_cache_registration("1", "42", "owner/repo")
     };
     tokio::runtime::Runtime::new()
         .unwrap()
@@ -2251,16 +2244,9 @@ fn bind_provider_fixture(
         .reference()
         .unwrap();
     let registration = store::PullRequestCacheRegistration {
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").unwrap(),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "1".to_owned(),
         credential_reference: store::CredentialReference::parse(&reference).unwrap(),
         login: Some("fixture".to_owned()),
-        remote_repository_id: "42".to_owned(),
-        display_name: "group/project".to_owned(),
-        full_path: "group/project".to_owned(),
+        ..crate::common::github_cache_registration("1", "42", "group/project")
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let registered = runtime.block_on(store.register_pull_request_cache(registration)).unwrap();
@@ -2606,17 +2592,10 @@ fn linked_provider_is_silent_when_unlinked_and_warns_when_the_linked_account_is_
     let sql = store::open_app_sql_store(linked_data.path()).unwrap();
     let registered = runtime
         .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").unwrap(),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1".to_owned(),
             credential_reference:
                 store::CredentialReference::parse("keychain:github.com/one").unwrap(),
             login: Some("fixture".to_owned()),
-            remote_repository_id: "42".to_owned(),
-            display_name: "group/project".to_owned(),
-            full_path: "group/project".to_owned(),
+            ..crate::common::github_cache_registration("1", "42", "group/project")
         }))
         .unwrap();
     runtime
@@ -3388,16 +3367,9 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         .reference()
         .unwrap();
     let registration = store::PullRequestCacheRegistration {
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").unwrap(),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "1".to_owned(),
         credential_reference: store::CredentialReference::parse(&reference).unwrap(),
         login: Some("tester".to_owned()),
-        remote_repository_id: "42".to_owned(),
-        display_name: "group/project".to_owned(),
-        full_path: "group/project".to_owned(),
+        ..crate::common::github_cache_registration("1", "42", "group/project")
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let registered = runtime.block_on(sql.register_pull_request_cache(registration)).unwrap();
@@ -3703,16 +3675,9 @@ fn remote_candidate_fixture() -> (common::Fixture, tempfile::TempDir, String, gi
         .reference()
         .unwrap();
     let registration = store::PullRequestCacheRegistration {
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse(REMOTE_CANDIDATE_HOST).unwrap(),
-        origin: format!("https://{REMOTE_CANDIDATE_HOST}:443"),
-        remote_account_id: "1".to_owned(),
         credential_reference: store::CredentialReference::parse(&reference).unwrap(),
         login: Some("fixture".to_owned()),
-        remote_repository_id: "42".to_owned(),
-        display_name: REMOTE_CANDIDATE_FULL_PATH.to_owned(),
-        full_path: REMOTE_CANDIDATE_FULL_PATH.to_owned(),
+        ..crate::common::github_cache_registration("1", "42", REMOTE_CANDIDATE_FULL_PATH)
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let registered = runtime.block_on(store.register_pull_request_cache(registration)).unwrap();

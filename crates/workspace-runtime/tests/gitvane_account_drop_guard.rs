@@ -45,6 +45,7 @@ impl AccountRelay for HangingThenReadyRelay {
                 state: GitVaneConnectionState::Disconnected,
                 device_id: None,
                 enrollment: None,
+                endpoint: None,
             })
         })
     }

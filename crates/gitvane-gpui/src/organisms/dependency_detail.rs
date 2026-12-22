@@ -28,18 +28,18 @@ fn origin_row(
     origin: &DependencyOriginView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
-    let body = match origin.line.clone().map(SharedString::from) {
-        None => div()
+    let body = match origin {
+        DependencyOriginView::Loading => div()
             .flex_1()
-            .child(skeleton_line(theme::DEPENDENCY_ORIGIN_SKELETON_WIDTH))
+            .child(skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH))
             .into_any_element(),
-        Some(line) if origin.openable => pressable(
-            div().text_color(rgb(theme::palette().accent)).child(line),
+        DependencyOriginView::Openable(line) => pressable(
+            div().text_color(rgb(theme::palette().accent)).child(SharedString::from(line.clone())),
             DEPENDENCIES_ORIGIN_ID,
             press(action_click(on_action, DependencyAction::OpenOrigin)),
         )
         .into_any_element(),
-        Some(line) => muted_text(line).into_any_element(),
+        DependencyOriginView::Unavailable(line) => muted_text(line.clone()).into_any_element(),
     };
     layout::inline(layout::NORMAL)
         .child(meta_text(copy::DEPENDENCY_ORIGIN_TITLE))

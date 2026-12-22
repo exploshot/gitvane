@@ -1445,7 +1445,9 @@ pub fn save_multiplan_observing_heads(
             stage_pr_heads(engine_snapshot, &mut writes, &stored, &heads)?;
             Ok((writes, ()))
         })
-    })
+    })?;
+    store.multiplan_changes().notify_one();
+    Ok(())
 }
 
 pub fn multiplan_prs_for_repository(

@@ -213,9 +213,9 @@ impl CiCard {
 }
 
 impl CiInsightsBody {
-    pub fn from_insights(insights: CiInsights) -> Result<Self> {
+    pub fn from_insights(insights: &CiInsights) -> Result<Self> {
         match insights {
-            CiInsights::Ready(report) => CiCard::build(&report).map(Self::Ready),
+            CiInsights::Ready(report) => CiCard::build(report).map(Self::Ready),
             CiInsights::Unavailable { .. } => Ok(Self::Unavailable),
         }
     }

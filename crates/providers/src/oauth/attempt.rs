@@ -26,22 +26,24 @@ pub const MAX_ACTIVE_ATTEMPTS: usize = 4;
 pub const MAX_RETAINED_ATTEMPTS: usize = 16;
 pub const MAX_ATTEMPT_LIFETIME_SECONDS: u64 = 60 * 15;
 pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
+const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const BROWSER_LAUNCH_CHECK: Duration = Duration::from_millis(100);
 
-const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
-const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
+pub const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
+pub const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
 pub const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
-const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
-const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
-const ATTEMPT_NO_VERIFICATION_URL: &str = "provider sign-in attempt has no verification page yet";
+pub const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
+pub const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
+pub const ATTEMPT_NO_VERIFICATION_URL: &str =
+    "provider sign-in attempt has no verification page yet";
 
 const MESSAGE_NOT_CONFIGURED: &str =
     "this build has no public OAuth client identifier for the provider";
-const MESSAGE_BROWSER: &str = "the system browser could not be opened";
+pub const MESSAGE_BROWSER: &str = "the system browser could not be opened";
 const MESSAGE_PROVIDER: &str = "the provider refused the sign-in request";
 const MESSAGE_NETWORK: &str = "the provider could not be reached";
 const MESSAGE_CALLBACK: &str = "the sign-in callback was rejected";
-const MESSAGE_CANCELLED: &str = "the sign-in was cancelled";
+pub const MESSAGE_CANCELLED: &str = "the sign-in was cancelled";
 const MESSAGE_EXPIRED: &str = "the sign-in request expired before it was approved";
 const MESSAGE_DENIED: &str = "the sign-in request was denied";
 const MESSAGE_LIMIT: &str = "too many sign-in attempts are already running";
@@ -197,6 +199,7 @@ struct Attempt {
     publication_gate: Arc<Mutex<()>>,
     poll_gate: Mutex<()>,
     cancel: Notify,
+    ready: Notify,
     settled: AtomicBool,
     settled_notify: Notify,
     record: Mutex<AttemptRecord>,
@@ -214,6 +217,7 @@ impl Attempt {
             publication_gate: Arc::new(Mutex::new(())),
             poll_gate: Mutex::new(()),
             cancel: Notify::new(),
+            ready: Notify::new(),
             settled: AtomicBool::new(false),
             settled_notify: Notify::new(),
             record: Mutex::new(AttemptRecord {
@@ -253,6 +257,7 @@ impl Attempt {
             return;
         }
         record.state = state;
+        self.ready.notify_waiters();
     }
 
     async fn note(&self, value: ProviderSignInFailure) {
@@ -269,6 +274,7 @@ impl Attempt {
             return;
         }
         record.state = state;
+        self.ready.notify_waiters();
         record.failure = value;
     }
 
@@ -278,6 +284,7 @@ impl Attempt {
             return;
         }
         record.state = ProviderSignInState::Connected;
+        self.ready.notify_waiters();
         record.account = Some(account);
         record.failure = None;
     }
@@ -355,6 +362,25 @@ impl SignInRegistry {
         attempt.snapshot(self.clock.as_ref()).await
     }
 
+    pub async fn wait_until_ready(&self, raw: &str) -> Result<ProviderSignInStatus> {
+        let attempt = self.lookup(raw).await?;
+        let deadline = tokio::time::sleep(READY_TIMEOUT);
+        tokio::pin!(deadline);
+        loop {
+            let notified = attempt.ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let status = attempt.snapshot(self.clock.as_ref()).await?;
+            if status.state != ProviderSignInState::Opening {
+                return Ok(status);
+            }
+            tokio::select! {
+                _ = notified => {},
+                _ = &mut deadline => return attempt.snapshot(self.clock.as_ref()).await,
+            }
+        }
+    }
+
     pub async fn wait_until_settled(&self, raw: &str) -> Result<()> {
         let attempt = self.lookup(raw).await?;
         loop {
@@ -392,10 +418,7 @@ impl SignInRegistry {
             return Err(Error::Validation { reason: ATTEMPT_NOT_DEVICE_CODE.to_owned() });
         }
         let _poll = attempt.poll_gate.lock().await;
-        if attempt.is_cancelled() {
-            return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
-        }
-        if attempt.is_finished().await {
+        if attempt.is_cancelled() || attempt.is_finished().await {
             return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
         }
         let verification_url = attempt.record.lock().await.verification_url.clone();
@@ -527,6 +550,7 @@ impl SignInRegistry {
                 return Ok(());
             }
             record.state = ProviderSignInState::Waiting;
+            attempt.ready.notify_waiters();
             record.verification_url = Some(authorization.verification_url.clone());
             record.user_code = Some(authorization.user_code.clone());
             record.expires_at = Some(deadline);

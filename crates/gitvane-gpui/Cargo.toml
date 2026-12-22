@@ -57,4 +57,5 @@ gpui = { workspace = true, features = ["test-support"] }
 serde = { workspace = true }
 store = { workspace = true, features = ["test-fixtures"] }
 reqwest = { workspace = true }
+team-docs = { workspace = true }
 

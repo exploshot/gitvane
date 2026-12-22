@@ -180,7 +180,12 @@ impl GitVaneAccountService {
                 ) {
                     return Ok(existing);
                 }
-                Ok(GitVaneAccountStatus { state, device_id: None, enrollment: None })
+                Ok(GitVaneAccountStatus {
+                    state,
+                    device_id: None,
+                    enrollment: None,
+                    endpoint: None,
+                })
             }
         }
     }
@@ -200,6 +205,7 @@ impl GitVaneAccountService {
             state: GitVaneConnectionState::Cancelled,
             device_id: None,
             enrollment: None,
+            endpoint: None,
         })
     }
 
@@ -216,6 +222,7 @@ fn pending_status(enrollment: &GitVaneEnrollment) -> GitVaneAccountStatus {
         state: GitVaneConnectionState::Pending,
         device_id: None,
         enrollment: Some(enrollment.clone()),
+        endpoint: None,
     }
 }
 

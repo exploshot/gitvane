@@ -302,7 +302,7 @@ async fn fixture_with_options(
         scheduler,
         ReadServices::default(),
         leases,
-        std::env::temp_dir(),
+        repository.temp.path().join("data"),
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap()

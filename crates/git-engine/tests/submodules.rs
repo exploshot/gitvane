@@ -2236,3 +2236,72 @@ fn cancelled_job() -> Error {
         cause: shared_errors::JobCancellationCause::RequestedByUser,
     }
 }
+
+#[test]
+fn checkout_submodule_commit_rejects_invalid_targets_and_preserves_dirty_work() {
+    let fixture = Fixture::new();
+    let original = init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let source = fixture.root().join(ORIGIN_PATH);
+    setup_bound_submodule(&fixture, source.to_str().unwrap());
+    let child_root = fixture.parent_path().join(UPDATED_PATH);
+    let child = Repository::open(&child_root).unwrap();
+    git_engine::checkout_submodule_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        &original.to_string(),
+    )
+    .unwrap();
+    assert_eq!(child.head().unwrap().target(), Some(original));
+    write_file(&child_root, CHILD_FILE, CHILD_BODY_LONGER);
+    let mut index = child.index().unwrap();
+    index.add_path(Path::new(CHILD_FILE)).unwrap();
+    index.write().unwrap();
+    let target = commit(&child, CHILD_COMMIT);
+    let original_commit = child.find_commit(original).unwrap();
+    child
+        .checkout_tree(
+            original_commit.as_object(),
+            Some(git2::build::CheckoutBuilder::new().force()),
+        )
+        .unwrap();
+    child.set_head_detached(original).unwrap();
+    write_file(&child_root, CHILD_FILE, UNTRACKED_BODY);
+    let parent_index = std::fs::read(fixture.parent.path().join(INDEX_FILE)).unwrap();
+    assert!(!parent_index.is_empty());
+    let target_string = target.to_string();
+    let missing = synthetic_oid(0).to_string();
+    assert!(child.find_commit(Oid::from_str(&missing).unwrap()).is_err());
+    for (path, oid, validation) in [
+        (ESCAPING_PATH, target_string.as_str(), true),
+        (BETA_PATH, target_string.as_str(), true),
+        (UPDATED_PATH, "invalid", true),
+        (UPDATED_PATH, missing.as_str(), false),
+        (UPDATED_PATH, target_string.as_str(), false),
+    ] {
+        let error = git_engine::checkout_submodule_commit(&fixture.parent_argument(), path, oid)
+            .unwrap_err();
+        assert!(matches!(error, Error::Validation { .. } | Error::Git { .. }), "{error}");
+        assert_eq!(matches!(error, Error::Validation { .. }), validation, "{path}: {oid}");
+        assert_eq!(child.head().unwrap().target(), Some(original));
+        assert_eq!(std::fs::read(child_root.join(CHILD_FILE)).unwrap(), UNTRACKED_BODY.as_bytes());
+        assert_eq!(std::fs::read(fixture.parent.path().join(INDEX_FILE)).unwrap(), parent_index);
+    }
+    let external = fixture.outside_path();
+    let external_oid = init_child(&external, CONTAINED_PATH, SENTINEL_BODY);
+    let external_gitdir = external.join(CONTAINED_PATH).join(GIT_MARKER);
+    let child_gitdir = child_root.join(GIT_MARKER);
+    std::fs::remove_dir_all(&child_gitdir).unwrap();
+    std::fs::write(&child_gitdir, format!("{GITDIR_PREFIX}{}\n", external_gitdir.display()))
+        .unwrap();
+    let before = git_directory_bytes(&external_gitdir);
+    assert!(!before.is_empty());
+    let result = git_engine::checkout_submodule_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        &external_oid.to_string(),
+    );
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason == SUBMODULE_GITDIR_UNOWNED_REASON)
+    );
+    assert_eq!(git_directory_bytes(&external_gitdir), before);
+}

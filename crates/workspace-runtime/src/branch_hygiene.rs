@@ -23,6 +23,7 @@ pub const MIN_STALE_AFTER_DAYS: u32 = 1;
 pub const MAX_STALE_AFTER_DAYS: u32 = 3_650;
 const INVALID_STALE_THRESHOLD: &str = "stale threshold is outside the supported range";
 const SECONDS_PER_DAY: u64 = 86_400;
+const PREFLIGHT_OPERATION: &str = "branch_cleanup_preflight";
 const CLOCK_OPERATION: &str = "branch_health_clock";
 pub const MAX_INDEXED_HEALTH_NODES: u64 = 50_000;
 const MAX_INDEXED_HEALTH_BRANCHES: usize = 128;
@@ -158,6 +159,7 @@ pub enum BranchCleanupAction {
     RemovedBranch { branch_name: String },
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BranchCleanupFailure<E> {
     pub branch_name: String,
     pub worktree_path: Option<String>,
@@ -176,6 +178,7 @@ pub struct BranchCleanupRun<E> {
 pub struct BranchCleanupPreparation {
     pub report: BranchHygieneReport,
     pub decisions: Vec<BranchCleanupDecision>,
+    pub preflight_failures: Vec<BranchCleanupFailure<String>>,
     pub worktree_logical_bytes: HashMap<String, u64>,
     pub measurement_errors: HashMap<String, String>,
     pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
@@ -417,7 +420,7 @@ pub fn prepare_cleanup(
 ) -> SharedResult<BranchCleanupPreparation> {
     let mut report = classify_with_threshold(repo_path, base_ref, stale_after_days)?;
     let protected_branches = protected_worktree_bases(repo_path)?;
-    let decisions = cleanup_plan_with_protected(
+    let planned = cleanup_plan_with_protected(
         &report,
         include_ignored,
         fresh_grace,
@@ -425,10 +428,14 @@ pub fn prepare_cleanup(
         &protected_branches,
     );
     let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path)?;
-    let decisions = decisions
-        .into_iter()
-        .map(|decision| preflight_decision(&preflight, &mut report, include_ignored, decision))
-        .collect::<Vec<_>>();
+    let mut decisions = Vec::new();
+    let mut preflight_failures = Vec::new();
+    for decision in planned {
+        match preflight_decision(&preflight, &mut report, include_ignored, decision) {
+            Ok(decision) => decisions.push(decision),
+            Err(failure) => preflight_failures.push(failure),
+        }
+    }
     let cleanup_recovery = preflight.into_cleanup_recovery();
     let mut worktree_logical_bytes = HashMap::new();
     let mut measurement_errors = HashMap::new();
@@ -449,6 +456,7 @@ pub fn prepare_cleanup(
     Ok(BranchCleanupPreparation {
         report,
         decisions,
+        preflight_failures,
         worktree_logical_bytes,
         measurement_errors,
         cleanup_recovery,
@@ -460,34 +468,63 @@ fn preflight_decision(
     report: &mut BranchHygieneReport,
     include_ignored: bool,
     decision: BranchCleanupDecision,
-) -> BranchCleanupDecision {
+) -> std::result::Result<BranchCleanupDecision, BranchCleanupFailure<String>> {
     let BranchCleanupDecision::Remove { branch_name, tip_oid, verdict, worktree_path } = decision
     else {
-        return decision;
+        return Ok(decision);
     };
-    match preflight.check(&branch_name, include_ignored) {
+    let failure = |error: Error, worktree_path| BranchCleanupFailure {
+        branch_name: branch_name.clone(),
+        worktree_path,
+        error: error.to_string(),
+    };
+    Ok(match preflight.check(&branch_name, include_ignored) {
         Ok(resolved) => BranchCleanupDecision::Remove {
             branch_name,
             tip_oid,
             verdict,
             worktree_path: worktree_path.or(resolved),
         },
-        Err(Error::WorktreeRemoveIgnored { worktree_path, .. }) => {
+        Err(Error::WorktreeRemoveIgnored { worktree_path: path, .. }) => {
             if let Some(entry) =
                 report.entries.iter_mut().find(|entry| entry.branch_name == branch_name)
             {
-                entry.worktree_path = Some(worktree_path.clone());
+                entry.worktree_path = Some(path.clone());
             }
-            let reason = match git_engine::ignored_worktree_top_level_paths(&worktree_path) {
-                Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
-                Err(error) => BranchCleanupSkipReason::Refused(error.to_string()),
-            };
-            BranchCleanupDecision::Skip { branch_name, reason }
+            let paths = git_engine::ignored_worktree_top_level_paths(&path)
+                .map_err(|error| failure(error, Some(path)))?;
+            BranchCleanupDecision::Skip {
+                branch_name,
+                reason: BranchCleanupSkipReason::Ignored(paths),
+            }
         }
-        Err(error) => BranchCleanupDecision::Skip {
+        Err(error) if preflight_refused(&error) => BranchCleanupDecision::Skip {
             branch_name,
             reason: BranchCleanupSkipReason::Refused(error.to_string()),
         },
+        Err(error) => return Err(failure(error, worktree_path)),
+    })
+}
+
+fn preflight_refused(error: &Error) -> bool {
+    use std::error::Error as _;
+    match error {
+        Error::MergeCleanupRecovery { source, .. } => {
+            let mut cause = source.source();
+            while let Some(source) = cause {
+                if let Some(error) = source.downcast_ref::<Error>() {
+                    return preflight_refused(error);
+                }
+                cause = source.source();
+            }
+            false
+        }
+        Error::MergeCleanupValidation {
+            check: shared_errors::MergeCleanupCheck::JsonDecode,
+            ..
+        }
+        | Error::MergeCleanupDiscovery { .. } => false,
+        _ => error.class() == shared_errors::ErrorClass::Refused,
     }
 }
 
@@ -498,10 +535,11 @@ pub async fn execute_prepared_cleanup<F, Fut, E>(
     mutate: F,
 ) -> BranchCleanupRun<E>
 where
+    E: From<Error>,
     F: FnMut(MutationOperation) -> Fut,
     Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
 {
-    execute_cleanup_decisions(
+    let mut run = execute_cleanup_decisions(
         &preparation.report,
         preparation.decisions.clone(),
         preparation.cleanup_recovery.clone(),
@@ -510,7 +548,16 @@ where
         |path| preparation.worktree_logical_bytes.get(path.to_str()?).copied(),
         mutate,
     )
-    .await
+    .await;
+    run.failures.extend(preparation.preflight_failures.iter().map(|failure| {
+        BranchCleanupFailure {
+            branch_name: failure.branch_name.clone(),
+            worktree_path: failure.worktree_path.clone(),
+            error: Error::Git { operation: PREFLIGHT_OPERATION, detail: failure.error.clone() }
+                .into(),
+        }
+    }));
+    run
 }
 
 pub fn cleanup_plan(

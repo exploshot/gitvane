@@ -792,13 +792,13 @@ impl Reservation {
     }
     fn release(&self, cleanup_lock: Option<DirectoryLock>) -> LeaseResult<()> {
         let mut admitted = self.core.admitted.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.core.transact(&self.ledger, |ledger| {
+        let result = self.core.transact(&self.ledger, |ledger| {
             ledger.leases.retain(|lease| !self.is_current(lease));
             Ok(())
-        })?;
+        });
         drop(cleanup_lock);
         *admitted = admitted.checked_sub(1).ok_or(LeaseError::StateUnavailable)?;
-        Ok(())
+        result
     }
 }
 impl Drop for Reservation {

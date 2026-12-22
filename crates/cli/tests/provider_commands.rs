@@ -281,16 +281,9 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
         .reference()
         .unwrap();
     let registration = store::PullRequestCacheRegistration {
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").unwrap(),
-        origin: format!("https://{}:443", "github.com"),
-        remote_account_id: "1".to_owned(),
         credential_reference: store::CredentialReference::parse(&reference).unwrap(),
         login: Some("tester".to_owned()),
-        remote_repository_id: "42".to_owned(),
-        display_name: "owner/repo".to_owned(),
-        full_path: "owner/repo".to_owned(),
+        ..crate::common::github_cache_registration("1", "42", "owner/repo")
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut second_registration = registration.clone();
@@ -531,16 +524,9 @@ fn pr_list_uses_existing_link_when_two_cached_remotes_match() {
         .reference()
         .unwrap();
     let registration = |full_path: &str, remote_id: &str| store::PullRequestCacheRegistration {
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").unwrap(),
-        origin: format!("https://{}:443", "github.com"),
-        remote_account_id: "1".to_owned(),
         credential_reference: store::CredentialReference::parse(&reference).unwrap(),
         login: Some("tester".to_owned()),
-        remote_repository_id: remote_id.to_owned(),
-        display_name: full_path.to_owned(),
-        full_path: full_path.to_owned(),
+        ..crate::common::github_cache_registration("1", remote_id, full_path)
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let origin = runtime

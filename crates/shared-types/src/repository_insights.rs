@@ -580,6 +580,8 @@ pub enum CouplingUnavailableReason {
     SelectionLimit { selected: usize, limit: usize },
 }
 
+pub const GRAPH_HEAT_RANGE_LIMIT: u32 = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GraphHeatMetric {

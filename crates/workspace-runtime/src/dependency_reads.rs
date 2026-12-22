@@ -42,7 +42,6 @@ const DEPENDENCY_INDEX_CAPACITY: usize = 4;
 const SINGLE_ENTRY: usize = 1;
 const TREE_CAPACITY: usize = 8;
 const ORIGIN_WALK_CAPACITY: usize = 8;
-const USAGE_FALLBACK_CAPACITY: usize = 16;
 const ORIGIN_STEP_CAPACITY: usize = 4 * ORIGIN_WALK_COMMIT_CAP;
 const USAGE_WAIT_TICK: Duration = Duration::from_millis(25);
 const USAGE_HIT_CAPACITY: usize = 4 * git_engine::MAX_GREP_MATCHES;
@@ -67,7 +66,6 @@ struct RevisionIndex {
     documents: Mutex<Documents>,
     trees: Bounded<String, DependencyTreeView>,
     usages: (Mutex<UsageState>, Condvar),
-    fallbacks: Bounded<(DependencyIdentity, Vec<String>), UsageScan>,
     window: Bounded<(), FirstParentWindow>,
 }
 
@@ -88,7 +86,7 @@ struct UsageScan {
 impl DependencyIndex {
     fn revision(&self, path: &str, revision: &str) -> Result<Arc<RevisionIndex>> {
         let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
-        let oid = resolve(path, revision)?;
+        let oid = git_engine::resolve_revision(path, revision)?;
         let key = (repository.clone(), oid.clone());
         memo(&self.revisions, key, DEPENDENCY_INDEX_CAPACITY, || {
             Ok(RevisionIndex { repository, oid, ..RevisionIndex::default() })
@@ -458,19 +456,7 @@ pub fn read_usages(
             if let Some(error) = shared.index.unmatchable(&query.identity) {
                 return Err(error.clone());
             }
-            let narrower = !pathspecs.is_empty();
-            let served = shared
-                .index
-                .usages(&query.identity)
-                .is_some_and(|(_, over)| !narrower || !(over || shared.scan.truncated));
-            if served {
-                shared
-            } else {
-                let key = (query.identity.clone(), pathspecs.clone());
-                memo(&entry.fallbacks, key, USAGE_FALLBACK_CAPACITY, || {
-                    package_scan(path, Some(&entry.oid), &pathspecs, &query.identity, checkpoint)
-                })?
-            }
+            shared
         }
         None => Arc::new(package_scan(path, None, &pathspecs, &query.identity, checkpoint)?),
     };
@@ -495,10 +481,7 @@ pub fn read_usages(
     usages.truncate(MAX_USAGES);
     if scan_over_cap && usages.is_empty() {
         return Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::UsageScanOverCap {
-                limit: u64::try_from(git_engine::MAX_GREP_MATCHES)
-                    .map_err(|_| Error::Validation { reason: LIMIT_INVALID.to_owned() })?,
-            },
+            reason: DependencyInsightsRejection::UsageScanOverCap,
         });
     }
     Ok(DependencyUsageReport { usages, truncated: scan_over_cap || over_cap })
@@ -732,13 +715,6 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
         | Error::RevisionAmbiguous { .. } => Some(DependencyUnavailable::Revision),
         _ => None,
     }
-}
-
-fn resolve(path: &str, revision: &str) -> Result<String> {
-    git_engine::resolve_revision(path, revision).map_err(|error| match error {
-        Error::Validation { .. } => Error::RevisionInvalid { revision: revision.to_owned() },
-        error => error,
-    })
 }
 
 fn inventory_of(

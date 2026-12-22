@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use git_engine::Converged;
 use gitvane_core::team_document_endpoint::{
-    bind_team_endpoint, local_key_vault, skipped_entry_text,
+    PeerDocumentReplica, TeamDocumentFailure, bind_team_endpoint, local_key_vault,
+    skipped_entry_text,
 };
 use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
@@ -18,11 +19,12 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceState, programme_document,
 };
-use workspace_runtime::team_document_sync::{PeerDocumentReplica, peer_routes};
+use workspace_runtime::team_document_sync::peer_routes;
 use workspace_runtime::team_identity::{create_graph_document, local_device};
 
 use super::{RepositoryRuntime, RuntimeFuture, run_on};
 
+const TEAM_DOCUMENT_SYNC_INTERVAL: Duration = Duration::from_secs(15);
 const TEAM_DOCUMENT_OPERATION: &str = "team_document";
 const PRESENCE_NAME_HEX_CHARS: usize = 8;
 const SERVE_ENDED: &str = "team document endpoint stopped serving";
@@ -32,7 +34,7 @@ const SERVE_RESTART_BACKOFF: Duration = Duration::from_secs(5);
 struct ServeState {
     task: Option<JoinHandle<Result<()>>>,
     retry_at: Option<Instant>,
-    failure: Option<String>,
+    failure: Option<Error>,
 }
 
 struct ActiveReplica {
@@ -84,7 +86,7 @@ impl TeamDocumentReplica for ActiveReplica {
 
     async fn trusted_devices(&self) -> Result<Vec<String>> {
         match self.current.lock().await.as_ref() {
-            Some(active) => active.replica.trusted_devices(),
+            Some(active) => active.replica.0.trusted_devices(),
             None => Ok(Vec::new()),
         }
     }
@@ -101,14 +103,14 @@ struct Session {
 #[derive(Default)]
 pub struct PresenceTick {
     pub names: Vec<String>,
-    pub serve_failure: Option<String>,
-    pub peer_failures: Vec<String>,
+    pub serve_failure: Option<TeamDocumentFailure>,
+    pub peer_failures: Vec<TeamDocumentFailure>,
 }
 
 #[derive(Default)]
 pub struct SyncTick {
     pub changed: bool,
-    pub failures: Vec<String>,
+    pub failures: Vec<TeamDocumentFailure>,
     pub skipped: Vec<String>,
 }
 
@@ -150,15 +152,15 @@ impl TeamDocumentRuntime {
         Ok(session)
     }
 
-    async fn supervise_serve(&self, session: &Session) -> Option<String> {
+    async fn supervise_serve(&self, session: &Session) -> Option<TeamDocumentFailure> {
         let mut serving = session.serving.lock().await;
         if serving.task.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(ended) = serving.task.take()
         {
             let failure = match ended.await {
-                Ok(Ok(())) => SERVE_ENDED.to_owned(),
-                Ok(Err(error)) => error.to_string(),
-                Err(error) => error.to_string(),
+                Ok(Ok(())) => Error::Ipc { detail: SERVE_ENDED.to_owned() },
+                Ok(Err(error)) => error,
+                Err(error) => Error::Ipc { detail: error.to_string() },
             };
             serving.failure = Some(failure);
             serving.retry_at = Some(Instant::now() + SERVE_RESTART_BACKOFF);
@@ -168,7 +170,7 @@ impl TeamDocumentRuntime {
             serving.retry_at = None;
             serving.failure = None;
         }
-        serving.failure.clone()
+        serving.failure.clone().map(Into::into)
     }
 
     async fn switch_document(&self, session: &Session, next: Option<&str>) -> Result<()> {
@@ -212,7 +214,7 @@ impl TeamDocumentRuntime {
             let host = Arc::clone(&session.host);
             let document = document.clone();
             exchanges.spawn(async move {
-                tokio::time::timeout(
+                let result = tokio::time::timeout(
                     PRESENCE_EXCHANGE_TIMEOUT,
                     endpoint.exchange_presence(&*host, &document, &peer, &addresses),
                 )
@@ -221,15 +223,17 @@ impl TeamDocumentRuntime {
                     host: peer.to_hex(),
                     username: None,
                     cause: TransportCause::TimedOut,
-                })?
+                })
+                .and_then(std::convert::identity);
+                result.map_err(|error| TeamDocumentFailure { peer: Some(peer), error })
             });
         }
         let mut peer_failures = Vec::new();
         while let Some(finished) = exchanges.join_next().await {
             match finished {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => peer_failures.push(error.to_string()),
-                Err(error) => peer_failures.push(error.to_string()),
+                Ok(Err(failure)) => peer_failures.push(failure),
+                Err(error) => peer_failures.push(Error::Ipc { detail: error.to_string() }.into()),
             }
         }
         let names =
@@ -253,8 +257,10 @@ impl TeamDocumentRuntime {
         if let Some(active) = current.as_mut()
             && active.repository == repository
         {
-            active.document = document;
-            active.snapshot = None;
+            if active.document != document {
+                active.document = document;
+                active.snapshot = None;
+            }
             return Ok(());
         }
         let opening = repository.clone();
@@ -265,7 +271,7 @@ impl TeamDocumentRuntime {
         *current = Some(ActiveDocument {
             repository,
             document,
-            replica: Arc::new(replica),
+            replica: Arc::new(PeerDocumentReplica(replica)),
             snapshot: None,
         });
         Ok(())
@@ -281,7 +287,7 @@ impl TeamDocumentRuntime {
         let document = programme_document(&programme);
         self.activate_replica(session, dashboard, repository, document.clone()).await?;
         let routes = match session.replica.current.lock().await.as_ref() {
-            Some(active) => active.replica.peer_routes()?,
+            Some(active) => active.replica.0.peer_routes()?,
             None => Vec::new(),
         };
         let outcomes =
@@ -297,14 +303,26 @@ impl TeamDocumentRuntime {
                     }
                 }
                 Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) => {}
-                Err(error) => tick.failures.push(error.to_string()),
+                Err(error) => {
+                    tick.failures.push(TeamDocumentFailure { peer: Some(outcome.peer), error })
+                }
             }
         }
         tick.changed = session.replica.changed.swap(false, Ordering::SeqCst);
-        tick.failures.extend(
-            session.endpoint.drain_exchange_failures().await.iter().map(ToString::to_string),
-        );
+        tick.failures
+            .extend(session.endpoint.drain_exchange_failures().await.into_iter().map(Into::into));
         Ok(tick)
+    }
+
+    pub fn wait_for_sync(&self) -> RuntimeFuture<()> {
+        let wake = self.store.multiplan_changes();
+        run_on(&self.handle, async move {
+            tokio::select! {
+                _ = wake.notified() => {},
+                _ = tokio::time::sleep(TEAM_DOCUMENT_SYNC_INTERVAL) => {},
+            }
+            Ok(())
+        })
     }
 
     pub fn sync(

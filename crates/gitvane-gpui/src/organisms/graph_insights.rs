@@ -80,14 +80,17 @@ fn clear_button(props: &GraphInsightsProps) -> Option<Stateful<Div>> {
 }
 
 pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
-    let map = props.state.map().filter(|_| props.state.is_enabled())?;
+    if !props.state.is_enabled() {
+        return None;
+    }
     let palette = theme::palette();
-    let peak = map.bins.iter().fold(0, |peak, bin| peak.max(bin.count));
-    let bars = map
-        .bins
-        .iter()
-        .enumerate()
-        .map(|(index, bin)| bar(props.state, index, bin.count, peak, props.on_pick));
+    let bars = props.state.map().into_iter().flat_map(|map| {
+        let peak = map.bins.iter().fold(0, |peak, bin| peak.max(bin.count));
+        map.bins
+            .iter()
+            .enumerate()
+            .map(move |(index, bin)| bar(props.state, index, bin.count, peak, props.on_pick))
+    });
     let status =
         props.state.is_empty_range().then(|| SharedString::from(copy::GRAPH_INSIGHTS_NONE));
     Some(

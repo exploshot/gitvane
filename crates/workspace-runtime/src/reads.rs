@@ -1558,26 +1558,23 @@ fn dispatch_read(
             };
             let index = history_index(services)?;
             let history = authority.history_admission();
-            let indexed = if git_engine::is_canonical_oid(&revision) {
-                index.position(&history, &snapshot, &revision, checkpoint)?
+            let (sha, position) = if git_engine::is_canonical_oid(&revision) {
+                let position = index.position(&history, &snapshot, &revision, checkpoint)?;
+                let sha = if position.is_none() {
+                    git_engine::resolve_revision(path, &revision)?
+                } else {
+                    revision.clone()
+                };
+                let position = if sha != revision {
+                    index.position(&history, &snapshot, &sha, checkpoint)?
+                } else {
+                    position
+                };
+                (sha, position)
             } else {
-                None
-            };
-            let (sha, position) = match indexed {
-                Some(position) => (revision.clone(), Some(position)),
-                None => {
-                    let sha =
-                        git_engine::resolve_revision(path, &revision).map_err(
-                            |error| match error {
-                                Error::Validation { .. } => {
-                                    Error::RevisionInvalid { revision: revision.clone() }
-                                }
-                                other => other,
-                            },
-                        )?;
-                    let position = index.position(&history, &snapshot, &sha, checkpoint)?;
-                    (sha, position)
-                }
+                let sha = git_engine::resolve_revision(path, &revision)?;
+                let position = index.position(&history, &snapshot, &sha, checkpoint)?;
+                (sha, position)
             };
             let range = position
                 .map(|position| {

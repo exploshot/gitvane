@@ -108,6 +108,9 @@ mod mermaid_viewer;
 mod messages_tracing;
 #[path = "../multiplan_scene.rs"]
 mod multiplan_scene;
+#[path = "../../../cli/tests/network_startup.rs"]
+mod network_startup;
+const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
 #[path = "../no_inline_banners.rs"]
 mod no_inline_banners;
 #[path = "../open_dispatch_once.rs"]
@@ -178,6 +181,10 @@ mod review_verdict_before_status;
 mod reviewer_suggestions;
 #[path = "../routine_jobs.rs"]
 mod routine_jobs;
+#[path = "../scrollable.rs"]
+mod scrollable;
+#[path = "../triage_l3715.rs"]
+mod triage_l3715;
 #[path = "../selection_check.rs"]
 mod selection_check;
 #[path = "../settings_editors.rs"]

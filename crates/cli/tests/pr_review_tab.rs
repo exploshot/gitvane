@@ -66,17 +66,9 @@ fn persist_profile(sql: &store::SqlStore) {
 
 async fn cache_provider_repository(sql: &store::SqlStore) -> store::RegisteredPullRequestCache {
     sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse(HOST).expect("provider host"),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: ACCOUNT_ID.to_owned(),
         credential_reference: store::CredentialReference::parse("keychain:fixture")
             .expect("credential reference"),
-        login: Some(ACCOUNT_ID.to_owned()),
-        remote_repository_id: REMOTE_ID.to_owned(),
-        display_name: FULL_PATH.to_owned(),
-        full_path: FULL_PATH.to_owned(),
+        ..crate::common::github_cache_registration(ACCOUNT_ID, REMOTE_ID, FULL_PATH)
     })
     .await
     .expect("cached provider repository")

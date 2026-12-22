@@ -13,6 +13,7 @@ name = "providers"
 path = "src/lib.rs"
 
 [dependencies]
+uuid = { workspace = true }
 agents = { workspace = true }
 node-semver = { workspace = true }
 semver = { workspace = true }
@@ -43,7 +44,17 @@ futures-util = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "time", "process", "io-util"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))'.dependencies]
+dbus-secret-service = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))'.dev-dependencies]
+dbus = { workspace = true }
+
 [dev-dependencies]
+ed25519-dalek = { workspace = true }
 git2 = { workspace = true }
 openssl = { workspace = true }
 syn = { workspace = true }

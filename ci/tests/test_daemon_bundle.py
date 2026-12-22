@@ -1,7 +1,11 @@
+import contextlib
 import hashlib
+import io
 import importlib.util
 import json
 import os
+import plistlib
+import re
 import subprocess
 from pathlib import Path
 import struct
@@ -16,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('daemon_bundle', ROOT / 'tools/ci/daemon_bundle.py')
 bundle = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bundle)
+VALIDATOR_SPEC = importlib.util.spec_from_file_location('gpui_macos_validate', ROOT / 'tools/ci/gpui_macos_validate.py')
+validator = importlib.util.module_from_spec(VALIDATOR_SPEC)
+with patch.dict(sys.modules, {'daemon_bundle': bundle}):
+    VALIDATOR_SPEC.loader.exec_module(validator)
 TARGET = 'x86_64-unknown-linux-musl'
 ARM64_TARGET = 'aarch64-unknown-linux-musl'
 ARM64_ELF_MACHINE = 183
@@ -99,6 +107,69 @@ def count_macho_rejections(cases):
 
 
 class DaemonBundle(unittest.TestCase):
+    def test_packaged_linux_resources_validate_manifests_and_directory_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app = root / 'GitVane.app'
+            info = {key: key for key in validator.REQUIRED_KEYS}
+            info['CFBundleExecutable'] = 'gitvane'
+            info['CFBundleIconFile'] = 'gitvane.icns'
+            for path in ('Contents/MacOS/gitvane', 'Contents/Resources/gitvane.icns', validator.SEAL):
+                destination = app / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(b'fixture')
+            (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+            cargo = root / 'Cargo.toml'
+            cargo.write_text(f'[workspace.package]\nversion = "{VERSION}"\n')
+            for target in (bundle.MACOS_TARGET, *bundle.TARGETS):
+                directory = app / validator.DAEMON_BUNDLES / target
+                directory.mkdir(parents=True)
+                binary = directory / 'gitvane-daemon'
+                binary.write_bytes(macho() if target == bundle.MACOS_TARGET else elf(bundle.TARGETS[target][0]))
+                binary.chmod(0o755)
+                if target == bundle.MACOS_TARGET:
+                    with patch.object(bundle, 'bounded_process', return_value=json.dumps(identity()).encode()):
+                        bundle.produce_macos(directory, VERSION, Path('/native/gitvane-daemon'))
+                else:
+                    probe = identity() | {'arch': bundle.TARGETS[target][1]}
+                    bundle.produce(directory, target, VERSION, json.dumps(probe))
+            validator.validate(app, cargo)
+            self.assertEqual(len(bundle.TARGETS), 2)
+            for target in bundle.TARGETS:
+                directory = app / validator.DAEMON_BUNDLES / target
+                manifest = directory / 'manifest.json'
+                original = manifest.read_bytes()
+                for field, value in (('sha256', '0' * 64), ('target', bundle.MACOS_TARGET),
+                                     ('binaryVersion', 'wrong'), ('byteLength', 1)):
+                    with self.subTest(target=target, field=field):
+                        manifest.write_text(json.dumps(json.loads(original) | {field: value}))
+                        with self.assertRaises(ValueError):
+                            validator.validate(app, cargo)
+                        manifest.write_bytes(original)
+                moved = root / target
+                directory.rename(moved)
+                directory.symlink_to(moved, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    validator.validate(app, cargo)
+                directory.unlink()
+                moved.rename(directory)
+            validator.validate(app, cargo)
+
+    def test_signer_uses_shared_resource_location(self):
+        signer = (ROOT / 'tools/ci/gpui_macos_sign.sh').read_text()
+        command = re.search(r"python3 -c '([^']+)'", signer)
+        self.assertIsNotNone(command)
+        output = io.StringIO()
+        with patch.dict(sys.modules, {'daemon_bundle': bundle}), \
+                patch.object(bundle, 'DAEMON_BUNDLES', 'fixture-resources'), \
+                patch.object(bundle, 'MACOS_TARGET', 'fixture-target'), \
+                contextlib.redirect_stdout(output):
+            exec(command.group(1), {})
+        self.assertEqual(output.getvalue(), 'fixture-resources/fixture-target\n')
+        self.assertNotIn(bundle.MACOS_TARGET, signer)
+        self.assertNotIn(bundle.DAEMON_BUNDLES, signer)
+        self.assertEqual(validator.DAEMON_BUNDLES, bundle.DAEMON_BUNDLES)
+
     def test_signed_macos_binary_refreshes_manifest_before_export(self):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'gitvane-daemon'
@@ -108,10 +179,10 @@ class DaemonBundle(unittest.TestCase):
                 previous = bundle.produce_macos(temporary, VERSION, Path('/native/gitvane-daemon'))
             binary.write_bytes(macho() + b'signed')
             with self.assertRaises(ValueError):
-                bundle.verify_exported_macos(temporary, VERSION)
-            current = bundle.verify_exported_macos(temporary, VERSION, refresh_signed=True)
+                bundle.verify_exported(temporary, VERSION)
+            current = bundle.verify_exported(temporary, VERSION, refresh_signed=True)
             self.assertNotEqual(current['sha256'], previous['sha256'])
-            self.assertEqual(bundle.verify_exported_macos(temporary, VERSION), current)
+            self.assertEqual(bundle.verify_exported(temporary, VERSION), current)
 
     def test_packaged_macos_resource_rechecks_exact_manifest_and_binary(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -120,10 +191,10 @@ class DaemonBundle(unittest.TestCase):
             binary.chmod(0o755)
             with patch.object(bundle, 'bounded_process', return_value=json.dumps(identity()).encode()):
                 manifest = bundle.produce_macos(temporary, VERSION, Path('/native/gitvane-daemon'))
-            self.assertEqual(bundle.verify_exported_macos(temporary, VERSION), manifest)
+            self.assertEqual(bundle.verify_exported(temporary, VERSION), manifest)
             binary.write_bytes(macho() + b'changed')
             with self.assertRaises(ValueError):
-                bundle.verify_exported_macos(temporary, VERSION)
+                bundle.verify_exported(temporary, VERSION)
 
     def test_arm64_macho_requires_bounded_code_signature_command(self):
         valid = macho()

@@ -664,16 +664,9 @@ fn provider_import_fixture(
             .reference()
             .unwrap();
         let registration = store::PullRequestCacheRegistration {
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").unwrap(),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1".to_owned(),
             credential_reference: store::CredentialReference::parse(&reference).unwrap(),
             login: Some("tester".to_owned()),
-            remote_repository_id: "42".to_owned(),
-            display_name: "octo/fixture".to_owned(),
-            full_path: "octo/fixture".to_owned(),
+            ..crate::common::github_cache_registration("1", "42", "octo/fixture")
         };
         tokio::runtime::Runtime::new()
             .unwrap()

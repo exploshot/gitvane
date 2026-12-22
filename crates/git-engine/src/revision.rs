@@ -4,7 +4,6 @@ use shared_errors::Error;
 use crate::repository::{git_err, open_repository};
 
 const RESOLVE_REVISION: &str = "resolve_revision";
-const INVALID_REVISION: &str = "revision is invalid";
 const MAX_REVISION_BYTES: usize = 4096;
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const IS_ANCESTOR: &str = "is_ancestor";
@@ -44,12 +43,12 @@ pub(crate) fn revparse_checked<'repo>(
         || revision.len() > MAX_REVISION_BYTES
         || revision.chars().any(char::is_control)
     {
-        return Err(Error::Validation { reason: INVALID_REVISION.to_owned() });
+        return Err(Error::RevisionInvalid { revision: revision.to_owned() });
     }
     repo.revparse_single(revision).map_err(|error| match error.code() {
         ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_owned() },
         ErrorCode::UnbornBranch | ErrorCode::InvalidSpec | ErrorCode::Invalid => {
-            Error::Validation { reason: format!("{INVALID_REVISION}: {revision}") }
+            Error::RevisionInvalid { revision: revision.to_owned() }
         }
         ErrorCode::Ambiguous => Error::RevisionAmbiguous { revision: revision.to_owned() },
         _ => git_err(RESOLVE_REVISION, error),
@@ -183,7 +182,7 @@ pub fn is_ancestor(
 
 fn parse_oid(repo: &Repository, sha: &str) -> Result<Oid, Error> {
     crate::validation::parse_repository_oid(repo, sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })
+        .map_err(|_| Error::RevisionInvalid { revision: sha.to_owned() })
 }
 
 pub(crate) fn reachable_from_head(

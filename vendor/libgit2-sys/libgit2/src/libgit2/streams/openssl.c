@@ -471,23 +471,24 @@ done:
 
 #endif
 
-static bool chain_trusted(SSL *ssl, const char *host)
+static bool chain_trusted(SSL *ssl, const char *host, bool stream_cert_locations)
 {
 	if (SSL_get_verify_result(ssl) == X509_V_OK)
 		return true;
 
 #ifdef GIT_HTTPS_APPLE_SECTRUST
 	/* The application's certificate locations replace the system's */
-	if (!custom_cert_locations)
+	if (!custom_cert_locations && !stream_cert_locations)
 		return sectrust_trusts(ssl, host);
 #else
 	GIT_UNUSED(host);
+	GIT_UNUSED(stream_cert_locations);
 #endif
 
 	return false;
 }
 
-static int verify_server_cert(SSL *ssl, const char *host)
+static int verify_server_cert(SSL *ssl, const char *host, bool stream_cert_locations)
 {
 	X509 *cert = NULL;
 	X509_NAME *peer_name;
@@ -501,7 +502,7 @@ static int verify_server_cert(SSL *ssl, const char *host)
 	size_t addrlen = 0;
 	int i = -1, j, error = 0;
 
-	if (!chain_trusted(ssl, host)) {
+	if (!chain_trusted(ssl, host, stream_cert_locations)) {
 		git_error_set(GIT_ERROR_SSL, "the SSL certificate is invalid");
 		return GIT_ECERTIFICATE;
 	}
@@ -625,6 +626,7 @@ typedef struct {
 	git_stream *io;
 	int owned;
 	bool connected;
+	bool custom_cert_locations;
 	char *host;
 	SSL *ssl;
 	git_cert_x509 cert_info;
@@ -655,7 +657,7 @@ static int openssl_connect(git_stream *stream)
 
 	st->connected = true;
 
-	return verify_server_cert(st->ssl, st->host);
+	return verify_server_cert(st->ssl, st->host, st->custom_cert_locations);
 }
 
 static int openssl_certificate(git_cert **out, git_stream *stream)
@@ -829,6 +831,42 @@ int git_openssl_stream_new(git_stream **out, const char *host, const char *port)
 
 	return error;
 }
+
+#if defined(GIT_HTTPS_OPENSSL) && !defined(GIT_HTTPS_OPENSSL_LEGACY)
+int git_openssl_stream_set_cert_location(git_stream *stream, const char *file, const char *path)
+{
+	openssl_stream *st;
+	X509_STORE *store;
+	int loaded;
+
+	if (stream->connect != openssl_connect) {
+		git_error_set(GIT_ERROR_SSL, "http.sslCAInfo/http.sslCAPath unsupported by custom TLS stream");
+		return GIT_EINVALID;
+	}
+	if ((file && !file[0]) || (path && !path[0])) {
+		git_error_set(GIT_ERROR_SSL, "http.sslCAInfo/http.sslCAPath must not be empty");
+		return GIT_EINVALID;
+	}
+	st = (openssl_stream *)stream;
+	store = X509_STORE_new();
+	if (!store) {
+		git_error_set(GIT_ERROR_SSL, "failed to allocate per-connection CA store");
+		return -1;
+	}
+	ERR_clear_error();
+	loaded = X509_STORE_load_locations(store, file, path);
+	if (loaded == 1)
+		loaded = SSL_set1_verify_cert_store(st->ssl, store);
+	X509_STORE_free(store);
+	ERR_clear_error();
+	if (loaded != 1) {
+		git_error_set(GIT_ERROR_SSL, "failed to load http.sslCAInfo/http.sslCAPath certificates");
+		return GIT_EINVALID;
+	}
+	st->custom_cert_locations = true;
+	return 0;
+}
+#endif
 
 int git_openssl__set_cert_location(const char *file, const char *path)
 {

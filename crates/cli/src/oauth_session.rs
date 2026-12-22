@@ -2,7 +2,6 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +13,7 @@ use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInSink};
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpTransport, ReqwestTransport, SpendCaller, TransportConfig};
 use rustix::fs::{FlockOperation, flock};
-use shared_errors::Error;
+use shared_errors::{Error, OAuthSessionStartFailure};
 use shared_types::provider::{ProviderAccountView, ProviderSignInRequest, ProviderSignInStatus};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -27,10 +26,7 @@ const CALLBACK_INPUT_INVALID: &str = "provider callback input is invalid";
 const CALLBACK_LINE_END_BYTES: usize = 2;
 const SERVICE_IDLE_SECONDS: u64 = 60 * 15;
 const FIXTURE_IDLE_SECONDS: u64 = 60;
-const START_RETRIES: usize = 100;
-const START_RETRY_MILLIS: u64 = 50;
-const READY_RETRIES: usize = 150;
-const READY_RETRY_MILLIS: u64 = 100;
+const FIRST_PRIVATE_FD: i32 = 3;
 const SOCKET_PERMISSIONS: u32 = 0o600;
 const SOCKET_CONNECT_OPERATION: &str = "oauth_socket_connect";
 const SOCKET_INSPECTION_OPERATION: &str = "oauth_socket_inspection";
@@ -85,10 +81,6 @@ impl SignInSink for AccountSink {
     }
 }
 
-fn socket_path() -> shared_errors::Result<PathBuf> {
-    Ok(data_dir::app_data_dir()?.join(gitvane_core::oauth::SESSION_SOCKET_NAME))
-}
-
 fn lock_socket(directory: &std::path::Path) -> shared_errors::Result<std::fs::File> {
     let lock = std::fs::OpenOptions::new()
         .read(true)
@@ -96,8 +88,9 @@ fn lock_socket(directory: &std::path::Path) -> shared_errors::Result<std::fs::Fi
         .create(true)
         .mode(SOCKET_PERMISSIONS)
         .open(directory.join(SOCKET_LOCK_NAME))
-        .map_err(|_| session_unavailable())?;
-    flock(&lock, FlockOperation::LockExclusive).map_err(|_| session_unavailable())?;
+        .map_err(|_| startup_failure(OAuthSessionStartFailure::Lock))?;
+    flock(&lock, FlockOperation::LockExclusive)
+        .map_err(|_| startup_failure(OAuthSessionStartFailure::Lock))?;
     Ok(lock)
 }
 
@@ -116,6 +109,10 @@ async fn listener_is_live(path: &std::path::Path) -> shared_errors::Result<bool>
     }
 }
 
+fn startup_failure(reason: OAuthSessionStartFailure) -> Error {
+    Error::OAuthSessionStart { reason }
+}
+
 fn socket_io(operation: &'static str, path: &std::path::Path, error: std::io::Error) -> Error {
     Error::Repo { operation, path: Some(path.to_path_buf()), detail: error.to_string() }
 }
@@ -124,43 +121,83 @@ async fn exchange(request: &SessionRequest) -> shared_errors::Result<ProviderSig
     gitvane_core::oauth::exchange_session(&data_dir::app_data_dir()?, request).await?.status()
 }
 
+pub fn startup_channel() -> shared_errors::Result<Option<std::fs::File>> {
+    if !is_service_argument(&std::env::args_os().collect::<Vec<_>>()) {
+        return Ok(None);
+    }
+    let channel = rustix::io::fcntl_dupfd_cloexec(std::io::stdout(), FIRST_PRIVATE_FD)
+        .map_err(|_| session_unavailable())?;
+    let null = std::fs::File::options()
+        .write(true)
+        .open("/dev/null")
+        .map_err(|_| session_unavailable())?;
+    rustix::stdio::dup2_stdout(null).map_err(|_| session_unavailable())?;
+    Ok(Some(channel.into()))
+}
+
+pub fn signal_startup(
+    channel: &mut Option<std::fs::File>,
+    result: shared_errors::Result<()>,
+) -> shared_errors::Result<()> {
+    use std::io::Write;
+    if let Some(mut channel) = channel.take() {
+        let response = SessionResponse(result.map(|()| None).map_err(|error| match error {
+            Error::OAuthSessionStart { reason } => {
+                gitvane_core::oauth::SessionError::Startup { reason }
+            }
+            _ => gitvane_core::oauth::SessionError::Startup {
+                reason: OAuthSessionStartFailure::Initialization,
+            },
+        }));
+        channel
+            .write_all(&serde_json::to_vec(&response).map_err(|_| session_protocol())?)
+            .map_err(|_| session_unavailable())?;
+    }
+    Ok(())
+}
+
+pub async fn await_startup(child: &mut tokio::process::Child) -> shared_errors::Result<()> {
+    tokio::time::timeout(gitvane_core::oauth::SESSION_TIMEOUT, async {
+        let mut body = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or_else(session_unavailable)?
+            .take(gitvane_core::oauth::SESSION_REPLY_LIMIT + 1)
+            .read_to_end(&mut body)
+            .await
+            .map_err(|_| session_unavailable())?;
+        if body.is_empty() {
+            child.wait().await.map_err(|_| session_unavailable())?;
+            return Err(startup_failure(OAuthSessionStartFailure::Exited));
+        }
+        serde_json::from_slice::<SessionResponse>(&body)
+            .map_err(|_| session_protocol())?
+            .completed()
+    })
+    .await
+    .map_err(|_| session_unavailable())?
+}
+
 pub async fn begin(request: ProviderSignInRequest) -> shared_errors::Result<ProviderSignInStatus> {
     let wire = SessionRequest::Begin { kind: request.kind, scope_profile: request.scope_profile };
     match exchange(&wire).await {
-        Ok(status) => return ready_status(status).await,
-        Err(Error::OAuthSessionUnavailable) => {}
-        Err(error) => return Err(error),
-    }
-    let executable = std::env::current_exe().map_err(|_| session_unavailable())?;
-    std::process::Command::new(executable)
-        .arg(SERVICE_ARGUMENT)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| session_unavailable())?;
-    for _ in 0..START_RETRIES {
-        tokio::time::sleep(Duration::from_millis(START_RETRY_MILLIS)).await;
-        match exchange(&wire).await {
-            Ok(status) => return ready_status(status).await,
-            Err(Error::OAuthSessionUnavailable) => {}
-            Err(error) => return Err(error),
+        Ok(status) => Ok(status),
+        Err(Error::OAuthSessionUnavailable) => {
+            let mut child = tokio::process::Command::new(
+                std::env::current_exe().map_err(|_| session_unavailable())?,
+            )
+            .arg(SERVICE_ARGUMENT)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| session_unavailable())?;
+            await_startup(&mut child).await?;
+            exchange(&wire).await
         }
+        Err(error) => Err(error),
     }
-    Err(session_unavailable())
-}
-
-async fn ready_status(
-    mut status: ProviderSignInStatus,
-) -> shared_errors::Result<ProviderSignInStatus> {
-    for _ in 0..READY_RETRIES {
-        if status.state != shared_types::provider::ProviderSignInState::Opening {
-            return Ok(status);
-        }
-        tokio::time::sleep(Duration::from_millis(READY_RETRY_MILLIS)).await;
-        status = poll(status.attempt_id).await?;
-    }
-    Ok(status)
 }
 
 pub async fn poll(attempt_id: String) -> shared_errors::Result<ProviderSignInStatus> {
@@ -201,35 +238,44 @@ pub fn is_service_argument(arguments: &[std::ffi::OsString]) -> bool {
     arguments.len() == 2 && arguments[1] == SERVICE_ARGUMENT
 }
 
-pub async fn serve() -> shared_errors::Result<()> {
-    let path = socket_path()?;
-    let directory = data_dir::app_data_dir()?;
-    std::fs::create_dir_all(&directory).map_err(|_| session_unavailable())?;
+pub async fn serve(channel: &mut Option<std::fs::File>) -> shared_errors::Result<()> {
+    let directory = data_dir::app_data_dir()
+        .map_err(|_| startup_failure(OAuthSessionStartFailure::Directory))?;
+    let path = directory.join(gitvane_core::oauth::SESSION_SOCKET_NAME);
+    std::fs::create_dir_all(&directory)
+        .map_err(|_| startup_failure(OAuthSessionStartFailure::Directory))?;
     let startup_lock = lock_socket(&directory)?;
     match std::fs::symlink_metadata(&path) {
-        Ok(_) if listener_is_live(&path).await? => return Ok(()),
-        Ok(_) => std::fs::remove_file(&path).map_err(|_| session_unavailable())?,
+        Ok(_) if listener_is_live(&path).await? => return signal_startup(channel, Ok(())),
+        Ok(_) => std::fs::remove_file(&path)
+            .map_err(|_| startup_failure(OAuthSessionStartFailure::Socket))?,
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(socket_io(SOCKET_INSPECTION_OPERATION, &path, error)),
     }
-    let listener = UnixListener::bind(&path).map_err(|_| session_unavailable())?;
+    let listener =
+        UnixListener::bind(&path).map_err(|_| startup_failure(OAuthSessionStartFailure::Socket))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_PERMISSIONS))
-        .map_err(|_| session_unavailable())?;
+        .map_err(|_| startup_failure(OAuthSessionStartFailure::Socket))?;
     let identity = std::fs::metadata(&path)
         .map_err(|error| socket_io(SOCKET_INSPECTION_OPERATION, &path, error))?;
-    drop(startup_lock);
-    let database = Arc::new(store::open_peer_sql_store(&directory)?);
+    let database = Arc::new(
+        store::open_peer_sql_store(&directory)
+            .map_err(|_| startup_failure(OAuthSessionStartFailure::Database))?,
+    );
     let fixture = std::env::var_os(providers::oauth::device::DEVICE_ENDPOINT_ENV).is_some();
-    let transport: Arc<dyn HttpTransport> = if fixture {
-        Arc::new(ReqwestTransport::oauth_loopback_fixture()?)
+    let transport = if fixture {
+        ReqwestTransport::oauth_loopback_fixture()
     } else {
-        Arc::new(ReqwestTransport::new(TransportConfig::default())?)
-    };
+        ReqwestTransport::new(TransportConfig::default())
+    }
+    .map_err(|_| startup_failure(OAuthSessionStartFailure::Transport))?;
     let registry = gitvane_core::oauth::sign_in_registry_with_transport(
-        transport,
+        Arc::new(transport),
         Arc::new(SystemBrowser),
         Arc::new(AccountSink { database }),
     );
+    drop(startup_lock);
+    signal_startup(channel, Ok(()))?;
     let idle_seconds = if fixture { FIXTURE_IDLE_SECONDS } else { SERVICE_IDLE_SECONDS };
     loop {
         let accepted =
@@ -277,37 +323,19 @@ async fn handle(
     let request: SessionRequest = serde_json::from_slice(&body).map_err(|_| session_protocol())?;
     let result = match request {
         SessionRequest::Begin { kind, scope_profile } => {
-            gitvane_core::oauth::begin_provider_sign_in_impl(
-                &registry,
-                ProviderSignInRequest { kind, scope_profile },
-            )
-            .await
-            .map(Some)
+            match registry.begin(kind, scope_profile).await {
+                Ok(status) => registry.wait_until_ready(&status.attempt_id).await.map(Some),
+                Err(error) => Err(error),
+            }
         }
-        SessionRequest::Poll { attempt_id } => {
-            gitvane_core::oauth::poll_provider_sign_in_impl(&registry, &attempt_id).await.map(Some)
-        }
-        SessionRequest::Cancel { attempt_id } => {
-            gitvane_core::oauth::cancel_provider_sign_in_impl(&registry, &attempt_id)
-                .await
-                .map(Some)
-        }
+        SessionRequest::Poll { attempt_id } => registry.status(&attempt_id).await.map(Some),
+        SessionRequest::Cancel { attempt_id } => registry.cancel(&attempt_id).await.map(Some),
         SessionRequest::Verify { attempt_id } => {
-            gitvane_core::oauth::open_provider_sign_in_verification_impl(&registry, &attempt_id)
-                .await
-                .map(|()| None)
+            registry.reopen_verification(&attempt_id).await.map(|()| None)
         }
-        SessionRequest::Callback { url } => {
-            gitvane_core::oauth::deliver_oauth_callback(&registry, &url).await.map(|()| None)
-        }
+        SessionRequest::Callback { url } => registry.deliver_callback(&url).await.map(|()| None),
     };
-    let response = match result {
-        Ok(status) => SessionResponse { status, error: None },
-        Err(error) => SessionResponse {
-            status: None,
-            error: Some(gitvane_core::oauth::SessionError::from(error)),
-        },
-    };
+    let response = SessionResponse(result.map_err(Into::into));
     let body = serde_json::to_vec(&response).map_err(|_| session_protocol())?;
     stream.write_all(&body).await.map_err(|_| session_unavailable())
 }

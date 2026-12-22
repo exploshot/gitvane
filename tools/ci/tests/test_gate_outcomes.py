@@ -44,6 +44,13 @@ class GateOutcomeTests(unittest.TestCase):
         self.assertNotIn('fails the same way', message)
         self.assertNotIn('<', message)
 
+    def test_unnamed_engine_header_retains_server_version(self):
+        text = self.fixture('engine-cache-miss.log')
+        self.assertIn('connected name=b56d9e4a1707 ', text)
+        result = gate.classify_failure(text.replace('name=b56d9e4a1707 ', ''))
+        self.assertEqual(result['engine_cache']['engine'], 'v0.21.12')
+        self.assertIn('on Dagger engine v0.21.12', gate.engine_cache_message(result))
+
     def test_lost_reference_without_engine_header_names_only_what_was_read(self):
         result = gate.classify_failure(self.fixture('lost-reference.log'))
         self.assertEqual(result['engine_cache']['missing_records'], ['r6i1g52jjkw9lgcsz8zy11chb'])

@@ -24,7 +24,12 @@ struct FakeRelay {
 }
 
 fn status(state: GitVaneConnectionState, device_id: Option<&str>) -> GitVaneAccountStatus {
-    GitVaneAccountStatus { state, device_id: device_id.map(str::to_owned), enrollment: None }
+    GitVaneAccountStatus {
+        state,
+        device_id: device_id.map(str::to_owned),
+        enrollment: None,
+        endpoint: None,
+    }
 }
 
 impl AccountRelay for FakeRelay {

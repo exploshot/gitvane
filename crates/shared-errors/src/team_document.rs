@@ -14,6 +14,10 @@ pub enum TeamDocumentRejection {
     OutdatedUpdate,
     #[error("team document peer is not trusted")]
     UntrustedPeer,
+    #[error("{}", crate::copy::TEAM_DOCUMENT_NO_TRUSTED_PEER)]
+    NoTrustedPeer,
+    #[error("{}", crate::copy::TEAM_DOCUMENT_PEER_ADDRESS_UNAVAILABLE)]
+    PeerAddressUnavailable,
     #[error("team document peer request is malformed")]
     MalformedPeerRequest,
     #[error("team document edge key is malformed")]

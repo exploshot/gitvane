@@ -121,6 +121,8 @@ pub const ACCOUNT_GITVANE_DISCONNECT: &str = "Disconnect";
 pub const ACCOUNT_GITVANE_DISCONNECTED: &str = "Not connected";
 pub const ACCOUNT_GITVANE_PENDING: &str = "Waiting for your approval in the browser";
 pub const ACCOUNT_GITVANE_CONNECTED: &str = "Connected";
+pub const ACCOUNT_GITVANE_ENDPOINT_PENDING: &str =
+    "Endpoint registration pending. Check account status to retry.";
 pub const ACCOUNT_GITVANE_REVOKED: &str = "This device was revoked. Disconnect to clear it.";
 pub const ACCOUNT_GITVANE_FAILED: &str = "The GitVane account did not connect";
 pub const ACCOUNT_GITVANE_STATUS_FAILED: &str = "The GitVane account status could not be read";

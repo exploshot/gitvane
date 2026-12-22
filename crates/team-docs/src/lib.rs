@@ -10,7 +10,7 @@ mod signed_update;
 mod threads;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
-pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault};
+pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, encode_hex};
 use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;

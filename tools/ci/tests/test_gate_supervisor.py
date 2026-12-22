@@ -45,6 +45,7 @@ SPEC.loader.exec_module(gate)
 
 class Arguments:
     def __init__(self, **values):
+        self.engine = ''
         self.__dict__.update(values)
 
 
@@ -1239,7 +1240,7 @@ class GateSupervisorTests(unittest.TestCase):
                     with mock.patch.object(gate, 'run', side_effect=failed):
                         with mock.patch.object(gate, 'summarize_failure') as summarize:
                             self.assertEqual(gate.verify(args), 1)
-            summarize.assert_called_once_with(args.log, args.raw)
+            summarize.assert_called_once_with(args.log, args.raw, args.engine)
             self.assertIn(failure, args.log.read_bytes())
             self.assertFalse(args.stamp.exists())
 
@@ -1280,7 +1281,7 @@ class GateSupervisorTests(unittest.TestCase):
                                                side_effect=subprocess.CalledProcessError(1, 'summary')) as summary:
                             self.assertEqual(gate.verify(args), 1)
             summary.assert_called_once_with(
-                [sys.executable, str(gate.GATE_SUMMARY), 'summary', str(args.raw)],
+                [sys.executable, str(gate.GATE_SUMMARY), 'summary', str(args.raw), '--engine', args.engine],
                 check=True)
             log = args.log.read_text()
             self.assertTrue(log.startswith(gate.RED + '\n'))

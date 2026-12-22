@@ -54,7 +54,7 @@ class GpuiMacosBinaryTests(unittest.TestCase):
         self.assertIn('for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS)', body)
         validator = (ROOT / 'tools/ci/gpui_macos_validate.py').read_text()
         self.assertIn('--verify-macos', (ROOT / 'tools/ci/gpui_macos_sign.sh').read_text())
-        self.assertIn('verify_exported_macos(', validator)
+        self.assertIn('verify_exported(', validator)
         self.assertNotIn('DAEMON_TARGETS', validator)
         signer = (ROOT / 'tools/ci/gpui_macos_sign.sh').read_text()
         self.assertNotIn('--exclude', signer)

@@ -14,7 +14,7 @@ pub trait KeyVault {
     fn write(&self, secret: &[u8]) -> Result<()>;
 }
 
-fn encode_hex(bytes: &[u8; KEY_BYTES]) -> String {
+pub fn encode_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -144,7 +144,7 @@ impl DeviceKey {
         self.signing.as_bytes()
     }
 
-    pub(crate) fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_BYTES] {
+    pub fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_BYTES] {
         self.signing.sign(message).to_bytes()
     }
 }

@@ -159,24 +159,39 @@ fn valid_program(value: &str) -> bool {
         && (!value.contains(std::path::MAIN_SEPARATOR) || path.is_absolute())
 }
 
-fn defining_level(global: &Config, key: &str) -> Result<Config, Error> {
-    let level = match global.get_entry(key) {
-        Ok(entry) => entry.level(),
-        Err(error) if error.code() == ErrorCode::NotFound => ConfigLevel::Global,
-        Err(error) => return Err(git_err(OPERATION, error)),
-    };
-    global.open_level(level).map_err(|error| git_err(OPERATION, error))
-}
-
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
-    let mut global = defining_level(&global_level()?, key)?;
-    match key {
-        FORMAT_KEY if matches!(value, OPENPGP | SSH | X509) => global.set_str(key, value),
-        COMMIT_KEY | TAG_KEY if matches!(value, TRUE | FALSE) => global.set_str(key, value),
-        KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY if value.is_empty() => global.remove(key),
-        KEY_KEY if !value.chars().any(char::is_control) => global.set_str(key, value),
-        PROGRAM_KEY | SSH_PROGRAM_KEY if valid_program(value) => global.set_str(key, value),
-        _ => return Err(invalid("invalid signing configuration value")),
-    }
-    .map_err(|error| git_err(OPERATION, error))
+    let global = global_level()?;
+    let reset = matches!(key, KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY) && value.is_empty();
+    let mut removed = Vec::new();
+    (|| loop {
+        let level = match global.get_entry(key) {
+            Ok(entry) => entry.level(),
+            Err(error) if error.code() == ErrorCode::NotFound && reset => return Ok(()),
+            Err(error) if error.code() == ErrorCode::NotFound => ConfigLevel::Global,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        let mut config = global.open_level(level).map_err(|error| git_err(OPERATION, error))?;
+        match key {
+            FORMAT_KEY if matches!(value, OPENPGP | SSH | X509) => config.set_str(key, value),
+            COMMIT_KEY | TAG_KEY if matches!(value, TRUE | FALSE) => config.set_str(key, value),
+            _ if reset => config.remove(key),
+            KEY_KEY if !value.chars().any(char::is_control) => config.set_str(key, value),
+            PROGRAM_KEY | SSH_PROGRAM_KEY if valid_program(value) => config.set_str(key, value),
+            _ => return Err(invalid("invalid signing configuration value")),
+        }
+        .map_err(|error| git_err(OPERATION, error))?;
+        if !reset {
+            return Ok(());
+        }
+        removed.push(level);
+    })()
+    .map_err(|error| {
+        if removed.is_empty() {
+            error
+        } else {
+            invalid(&format!(
+                "reset {key} removed definitions at {removed:?} before failing: {error}"
+            ))
+        }
+    })
 }

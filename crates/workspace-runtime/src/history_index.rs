@@ -13,7 +13,8 @@ use crate::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, HistoryIndexRetry, Result};
 use shared_types::repository_insights::{
-    ActivityCommit, ActivityQuery, ActivityUnavailableReason, RepositoryActivity,
+    ActivityCommit, ActivityQuery, ActivityUnavailableReason, GRAPH_HEAT_RANGE_LIMIT,
+    RepositoryActivity,
 };
 use shared_types::{
     CommitIndexStatus, CommitNode, CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric,
@@ -35,8 +36,9 @@ const STREAM_STARTING_EVENT: &str = "history_stream_starting";
 const POPULATION_READY_EVENT: &str = "history_population_ready";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 const MAX_INDEXERS: usize = 1;
-const HISTORY_ADMISSION_MAX_ATTEMPTS: usize = 120;
-const HISTORY_ADMISSION_RETRY_DELAY: Duration = Duration::from_millis(250);
+const HISTORY_ADMISSION_DEADLINE: Duration = Duration::from_secs(30);
+const HISTORY_REFERENCE_RETRY_DELAY: Duration = Duration::from_millis(250);
+const HISTORY_CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(25);
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const MAX_PIN_LAYOUT_WORKERS: usize = 16;
@@ -181,6 +183,7 @@ struct Entry {
     store_key: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    finished: Arc<AtomicBool>,
     total: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<Error>>>,
     membership: Arc<Mutex<Option<Arc<HashSet<String>>>>>,
@@ -190,6 +193,27 @@ struct Entry {
     pin_workers: HashMap<String, PinWorker>,
     retired_pin_workers: Vec<PinWorker>,
     pin_guard: Arc<Mutex<()>>,
+}
+
+#[derive(Default)]
+struct AdmissionReady {
+    generation: AtomicU64,
+    lock: Mutex<()>,
+    changed: Condvar,
+}
+
+struct WorkerRelease {
+    finished: Arc<AtomicBool>,
+    ready: Arc<AdmissionReady>,
+}
+
+impl Drop for WorkerRelease {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::Release);
+        self.ready.generation.fetch_add(1, Ordering::AcqRel);
+        drop(self.ready.lock.lock());
+        self.ready.changed.notify_all();
+    }
 }
 
 struct PinWorker {
@@ -256,6 +280,7 @@ pub struct HistoryIndexService {
     retiring: Mutex<HashMap<String, usize>>,
     retiring_pin_workers: AtomicUsize,
     retirement_ready: Condvar,
+    admission_ready: Arc<AdmissionReady>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -758,15 +783,13 @@ fn evict_for_capacity(
 ) -> Result<Option<LiveKey>> {
     let active = entries
         .iter()
-        .filter(|(key, entry)| {
-            *key != live && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished())
-        })
+        .filter(|(key, entry)| *key != live && !entry.finished.load(Ordering::Acquire))
         .count();
     let victim = if entries.len() >= MAX_ENTRIES && !entries.contains_key(live) {
         Some(
             entries
                 .iter()
-                .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
+                .find(|(_, entry)| entry.finished.load(Ordering::Acquire))
                 .map(|(key, _)| key.clone())
                 .ok_or(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })?,
         )
@@ -1732,6 +1755,7 @@ impl HistoryIndexService {
             retiring: Mutex::new(HashMap::new()),
             retiring_pin_workers: AtomicUsize::new(0),
             retirement_ready: Condvar::new(),
+            admission_ready: Arc::new(AdmissionReady::default()),
             stopped: AtomicBool::new(false),
             scope,
             scheduler,
@@ -1804,23 +1828,57 @@ impl HistoryIndexService {
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
-        for attempt in 0..HISTORY_ADMISSION_MAX_ATTEMPTS {
-            match self.start_history_attempt(
-                repo.clone(),
-                filter.clone(),
-                admission.clone(),
-                retry_failed,
-            ) {
-                Err(Error::HistoryIndexRetry { .. })
-                    if attempt + 1 < HISTORY_ADMISSION_MAX_ATTEMPTS =>
-                {
-                    admission.checkpoint()?;
-                    std::thread::sleep(HISTORY_ADMISSION_RETRY_DELAY);
-                }
+        self.wait_for_admission(
+            Instant::now() + HISTORY_ADMISSION_DEADLINE,
+            || self.validate(&admission),
+            || {
+                self.start_history_attempt(
+                    repo.clone(),
+                    filter.clone(),
+                    admission.clone(),
+                    retry_failed,
+                )
+            },
+        )
+    }
+
+    fn wait_for_admission<T>(
+        &self,
+        deadline: Instant,
+        checkpoint: impl Fn() -> Result<()>,
+        mut attempt: impl FnMut() -> Result<T>,
+    ) -> Result<T> {
+        let ready = &self.admission_ready;
+        loop {
+            checkpoint()?;
+            let observed = ready.generation.load(Ordering::Acquire);
+            let error = match attempt() {
+                Err(error @ Error::HistoryIndexRetry { .. }) => error,
                 outcome => return outcome,
+            };
+            let retry_at = match error {
+                Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => {
+                    deadline.min(Instant::now() + HISTORY_REFERENCE_RETRY_DELAY)
+                }
+                _ => deadline,
+            };
+            loop {
+                checkpoint()?;
+                let current =
+                    ready.lock.lock().map_err(|_| invalid("history admission lock poisoned"))?;
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(error);
+                }
+                if ready.generation.load(Ordering::Acquire) != observed || now >= retry_at {
+                    break;
+                }
+                let _wait = ready
+                    .changed
+                    .wait_timeout(current, HISTORY_CANCEL_CHECK_INTERVAL.min(retry_at - now))
+                    .map_err(|_| invalid("history admission lock poisoned"))?;
             }
         }
-        Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
     }
 
     fn start_history_attempt(
@@ -1915,6 +1973,7 @@ impl HistoryIndexService {
             store_key: store_key.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
+            finished: Arc::new(AtomicBool::new(false)),
             total: Arc::clone(&total),
             failure: Arc::clone(&failure),
             membership: Arc::clone(&membership),
@@ -1926,6 +1985,10 @@ impl HistoryIndexService {
             pin_guard: Arc::clone(&pin_guard),
         };
         let worker = {
+            let release = WorkerRelease {
+                finished: Arc::clone(&entry.finished),
+                ready: Arc::clone(&self.admission_ready),
+            };
             let scheduler = self.scheduler.clone();
             let runtime = self.runtime.clone();
             let db = Arc::clone(&self.db);
@@ -1947,6 +2010,7 @@ impl HistoryIndexService {
             std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
+                    let _release = release;
                     if let Some(worker_gate) = worker_gate {
                         if let Ok(never) = worker_gate.recv() {
                             match never {}
@@ -2124,7 +2188,7 @@ impl HistoryIndexService {
         retry_failed: bool,
     ) -> Result<Option<HistoryIndexStatus>> {
         if let Some(entry) = entries.get(live) {
-            let finished = entry.worker.as_ref().is_none_or(JoinHandle::is_finished);
+            let finished = entry.finished.load(Ordering::Acquire);
             let failure =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?;
             let failed = failure.is_some();
@@ -2184,10 +2248,9 @@ impl HistoryIndexService {
         if entry.cancel.load(Ordering::Acquire) {
             return Err(self.cancellation());
         }
-        let running = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
         let status = match store::get_commit_index_status(&self.db, &entry.store_key)? {
             Some(status) if status.snapshot == snapshot => status,
-            _ if running => CommitIndexStatus {
+            _ if !entry.finished.load(Ordering::Acquire) => CommitIndexStatus {
                 snapshot: snapshot.to_owned(),
                 indexed_count: 0,
                 is_complete: false,
@@ -2210,7 +2273,7 @@ impl HistoryIndexService {
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         let entry = owned_entry(&entries, admission, admission.repository_key(), snapshot)?;
         entry.authority.checkpoint()?;
-        let building = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
+        let building = !entry.finished.load(Ordering::Acquire);
         let cached = store::get_repository_activity_days(
             &self.db,
             &entry.store_key,
@@ -2404,7 +2467,7 @@ impl HistoryIndexService {
                 }
                 if covered < status.indexed_count || pin_changed {
                     let head_running = entry.preferred_pin.as_deref() == Some(pin)
-                        && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
+                        && !entry.finished.load(Ordering::Acquire);
                     if !shared_pin_worker && !entry.pin_workers.contains_key(pin) {
                         if live_pin_workers >= MAX_PIN_LAYOUT_WORKERS {
                             return Err(invalid(PIN_LAYOUT_WORKER_CAPACITY));
@@ -2510,8 +2573,7 @@ impl HistoryIndexService {
         metric: GraphHeatMetric,
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<GraphHeatRange> {
-        const MAX_HEAT_RANGE: u32 = 256;
-        if count == 0 || count > MAX_HEAT_RANGE {
+        if count == 0 || count > GRAPH_HEAT_RANGE_LIMIT {
             return Err(invalid("commit heat range size is invalid"));
         }
         let key = self.insights_key(admission, snapshot)?;

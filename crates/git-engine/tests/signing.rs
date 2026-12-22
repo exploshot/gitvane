@@ -219,9 +219,15 @@ fn global_signing_configuration_is_written_at_global_level() {
     let home = tempfile::tempdir().expect("home");
     std::fs::write(
         home.path().join(".gitconfig"),
-        "[user]\n\tname = Signer\n\temail = signer@example.test\n",
+        "[user]\n\tname = Signer\n\temail = signer@example.test\n\tsigningkey = visible-key\n[gpg]\n program = /visible/gpg\n[gpg \"ssh\"]\n program = /visible/ssh\n",
     )
     .expect("global config");
+    let xdg = home.path().join("xdg");
+    std::fs::create_dir_all(xdg.join("git")).expect("XDG config directory");
+    std::fs::write(
+        xdg.join("git/config"),
+        "[user]\n signingkey = shadowed-key\n[gpg]\n program = /shadowed/gpg\n[gpg \"ssh\"]\n program = /shadowed/ssh\n",
+    ).expect("shadowed config");
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args([
             "--ignored",
@@ -230,6 +236,8 @@ fn global_signing_configuration_is_written_at_global_level() {
             "--nocapture",
         ])
         .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", &xdg)
+        .env_remove("GIT_CONFIG_GLOBAL")
         .output()
         .expect("child");
     assert!(
@@ -267,6 +275,27 @@ fn global_signing_configuration_child() {
     assert_eq!(effective.key.value.as_deref(), Some("local-key"));
     assert_eq!(effective.key.level.as_deref(), Some("local"));
     assert_eq!(effective.format.level.as_deref(), Some("global"));
+    for key in ["user.signingkey", "gpg.program", "gpg.ssh.program"] {
+        set_global_signing_value(key, "").expect("reset every global definition");
+        for path in [
+            std::path::PathBuf::from(std::env::var_os("HOME").expect("home")).join(".gitconfig"),
+            std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").expect("xdg"))
+                .join("git/config"),
+        ] {
+            let config = git2::Config::open(&path).expect("global config file");
+            assert!(
+                matches!(config.get_entry(key), Err(error) if error.code() == git2::ErrorCode::NotFound)
+            );
+        }
+        set_global_signing_value(key, "").expect("reset is idempotent");
+    }
+    assert_eq!(config.get_string("user.signingkey").expect("local key"), "local-key");
+    let settings = get_signing_settings(Some(directory.path().to_str().expect("path")))
+        .expect("reset settings");
+    assert!(settings.global.key.is_none());
+    assert!(settings.global.gpg_program.is_none());
+    assert!(settings.global.ssh_program.is_none());
+    assert_eq!(settings.effective.expect("effective").key.value.as_deref(), Some("local-key"));
 }
 
 #[test]

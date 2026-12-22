@@ -1,4 +1,10 @@
+mod merge_cleanup;
+pub use merge_cleanup::MergeCleanupCheck;
+
 mod branch_integration;
+mod copy;
+mod oauth_session;
+pub use oauth_session::OAuthSessionStartFailure;
 mod nested_reason;
 mod worktree_path;
 pub use nested_reason::NestedReason;
@@ -288,11 +294,11 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("merge cleanup check '{check}' failed at {path}")]
-    MergeCleanupValidation { path: PathBuf, check: &'static str },
+    MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
     MergeCleanupRecovery {
         path: PathBuf,
-        check: &'static str,
+        check: MergeCleanupCheck,
         #[source]
         source: MergeCleanupRecoveryCause,
     },
@@ -304,6 +310,8 @@ pub enum Error {
     },
     #[error("recorded cleanup entry changed at {path}")]
     MergeCleanupEntryChanged { path: PathBuf },
+    #[error("merge cleanup check '{check}' failed at {path} (original relative path: {relative})")]
+    MergeCleanupQuarantinedEntry { path: PathBuf, relative: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup abandonment requires Unix")]
     MergeCleanupAbandonUnsupported,
     #[error("cleanup replay abandoned at {path}{}; worktree prune failed: {source}", cause_suffix(.detail))]
@@ -337,6 +345,14 @@ pub enum Error {
     GitVaneEnrollmentDenied,
     #[error("the GitVane account connection code expired")]
     GitVaneEnrollmentExpired,
+    #[error("the GitVane endpoint key is invalid")]
+    GitVaneInvalidEndpointKey,
+    #[error("the GitVane endpoint proof is invalid")]
+    GitVaneInvalidEndpointProof,
+    #[error(
+        "the GitVane endpoint key is already in use; revoke the old device on the web, then connect again"
+    )]
+    GitVaneEndpointKeyInUse,
     #[error("the GitVane relay refused HTTP {status_code}: {code}")]
     GitVaneRelayRejected { status_code: u16, code: String },
     #[error("owned remote data is held by a live daemon")]
@@ -506,6 +522,8 @@ pub enum Error {
     AgentLeaseOwnerStale,
     #[error("provider sign-in session is unavailable")]
     OAuthSessionUnavailable,
+    #[error("OAuth session startup failed: {reason}")]
+    OAuthSessionStart { reason: OAuthSessionStartFailure },
     #[error("{message}")]
     RemoteConnection { message: String },
     #[error("remote host specs request refused: {0}")]

@@ -190,9 +190,10 @@ pub fn prepare_preview_workspace_recorded(
     let root = if proposal.project_root == "." {
         match std::fs::symlink_metadata(workspace.path()) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
-            Ok(_) | Err(_) => {
-                Err(Error::Validation { reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() })
-            }
+            Ok(_) => Err(Error::Validation { reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() }),
+            Err(error) => Err(Error::Validation {
+                reason: format!("{PREVIEW_PROJECT_ROOT_UNAVAILABLE}: {error}"),
+            }),
         }
     } else {
         shared_types::repository_configuration::open_repository_directory(
@@ -497,11 +498,10 @@ impl PreviewService {
                     record.session.generation,
                     owner_process_identity,
                 ) {
-                    Self::report_recovery_failure(
-                        store,
-                        &record.session.identity,
-                        record.session.generation,
-                        &error,
+                    tracing::error!(
+                        identity = ?record.session.identity,
+                        %error,
+                        "preview recovery could not claim a session"
                     );
                     unavailable
                         .insert(record.session.identity.clone(), PreviewUnavailable::Workspace);

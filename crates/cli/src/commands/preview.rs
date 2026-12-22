@@ -1127,18 +1127,19 @@ fn run_sources(
             Err(error) => Err(error),
         }
     };
-    let (status, source_paths, text) = match sources {
-        Ok(Some(paths)) => (PreviewManifestStatus::Ready, paths, READY_TEXT.to_owned()),
-        Ok(None) => (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT.to_owned()),
+    let (status, source_paths, text, cause) = match sources {
+        Ok(Some(paths)) => (PreviewManifestStatus::Ready, paths, READY_TEXT, None),
+        Ok(None) => (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT, None),
         Err(error) => {
-            (PreviewManifestStatus::Unavailable, Vec::new(), format!("{UNAVAILABLE_TEXT}: {error}"))
+            (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT, Some(error))
         }
     };
-    Output::new(
+    Ok(Output::new(
         SOURCES_COMMAND,
         &PreviewManifestResult { operation: SOURCES_COMMAND, status, source_paths },
-        text,
-    )
+        text.to_owned(),
+    )?
+    .with_warning(cause.map(|error| error.to_string())))
 }
 
 fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<Output, Failure> {

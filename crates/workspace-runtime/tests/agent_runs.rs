@@ -3,6 +3,8 @@
 use std::os::unix::fs::PermissionsExt;
 #[path = "agent_runs/flow_local_tasks.rs"]
 mod flow_local_tasks;
+#[path = "agent_runs/run_guards.rs"]
+mod run_guards;
 
 use crate::raw_records::write_blob;
 use agents::guest_mcp::effective_configuration_digest;

@@ -5,20 +5,17 @@ use providers::gitvane_account::RelayClient;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{BlobHash, RelaySession, RelaySessionEvent};
 use providers::relay_spaces::RelaySpace;
-use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
+use shared_errors::{RelayRefusal, RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::SpaceHash;
-use team_docs::{SpaceId, Zeroizing};
-use workspace_runtime::gitvane_account::{AccountEvent, AccountWatch, RelayFuture};
+use team_docs::{DeviceId, SpaceId, Zeroizing, refuse};
+use tokio::sync::broadcast;
+use workspace_runtime::gitvane_account::{AccountEvent, AccountWatch, RelayFuture, WatchHint};
 use workspace_runtime::space_admin::{AccessCut, SpaceAccount};
 use workspace_runtime::space_log::SpaceLog;
 
-fn refused(reason: RelaySpaceError) -> Error {
-    Error::RelaySpace { reason }
-}
-
 fn sequence<A, B: TryFrom<A>>(value: A) -> Result<B> {
-    B::try_from(value).map_err(|_| refused(RelaySpaceError::Malformed))
+    B::try_from(value).map_err(|_| refuse(RelaySpaceError::Malformed))
 }
 
 pub(crate) struct RelaySpaceAccount {
@@ -39,6 +36,15 @@ impl RelaySpaceAccount {
 
     pub(crate) async fn delete_space(&self, space: SpaceId) -> Result<()> {
         self.client.delete_space(&self.token, space).await
+    }
+
+    pub(crate) async fn leave_space(&self, space: SpaceId, device: DeviceId) -> Result<()> {
+        let devices = self.client.list_space_devices(&self.token, space).await?;
+        let own = devices
+            .iter()
+            .find(|listed| listed.active && listed.endpoint_key == Some(device))
+            .ok_or_else(|| refuse(RelaySpaceError::UnknownDevice))?;
+        self.client.remove_member(&self.token, space, own.account).await
     }
 }
 
@@ -73,7 +79,7 @@ impl SpaceAccount for RelaySpaceAccount {
                         .iter()
                         .any(|device| device.active && device.endpoint_key == Some(*removed));
                     if signed_in {
-                        return Err(refused(RelaySpaceError::Relay(RelayRefusal::Forbidden)));
+                        return Err(refuse(RelaySpaceError::Relay(RelayRefusal::Forbidden)));
                     }
                 }
                 AccessCut::Member(removed) => {
@@ -94,7 +100,21 @@ impl SpaceAccount for RelaySpaceAccount {
     }
 }
 
-pub(crate) struct RelaySpaceLog(RelaySession);
+pub(crate) struct RelaySpaceLog {
+    session: RelaySession,
+    hints: Option<broadcast::Sender<WatchHint>>,
+}
+
+impl RelaySpaceLog {
+    fn session(&mut self) -> &mut RelaySession {
+        if let Some(listeners) = &self.hints {
+            for hint in self.session.take_hints() {
+                drop(listeners.send(WatchHint::Repository(hint)));
+            }
+        }
+        &mut self.session
+    }
+}
 
 impl SpaceLog for RelaySpaceLog {
     fn entries_after(
@@ -103,7 +123,7 @@ impl SpaceLog for RelaySpaceLog {
         after: u64,
     ) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
         Box::pin(async move {
-            self.0
+            self.session()
                 .entries_after(space, sequence(after)?)
                 .await?
                 .into_iter()
@@ -113,7 +133,7 @@ impl SpaceLog for RelaySpaceLog {
     }
 
     fn get(&mut self, space: SpaceId, hash: SpaceHash) -> RelayFuture<'_, Vec<u8>> {
-        Box::pin(async move { self.0.get(space, &BlobHash::from_bytes(&hash)).await })
+        Box::pin(async move { self.session().get(space, &BlobHash::from_bytes(&hash)).await })
     }
 
     fn put<'a>(
@@ -122,7 +142,7 @@ impl SpaceLog for RelaySpaceLog {
         bytes: &'a [u8],
         claim: QuotaClaim,
     ) -> RelayFuture<'a, SpaceHash> {
-        Box::pin(async move { self.0.put(space, bytes, claim).await?.to_bytes() })
+        Box::pin(async move { self.session().put(space, bytes, claim).await?.to_bytes() })
     }
 
     fn append(
@@ -132,7 +152,7 @@ impl SpaceLog for RelaySpaceLog {
         claim: QuotaClaim,
     ) -> RelayFuture<'_, u64> {
         Box::pin(async move {
-            sequence(self.0.append(space, &BlobHash::from_bytes(&hash), claim).await?)
+            sequence(self.session().append(space, &BlobHash::from_bytes(&hash), claim).await?)
         })
     }
 }
@@ -145,14 +165,19 @@ pub(crate) struct SpaceConnection {
 impl SpaceConnection {
     pub(crate) async fn open(account: RelaySpaceAccount, limits: &NetworkTimeouts) -> Result<Self> {
         let session = account.client.session(&account.token, limits).await?;
-        Ok(Self { account, log: RelaySpaceLog(session) })
+        Ok(Self { account, log: RelaySpaceLog { session, hints: None } })
+    }
+
+    pub(crate) fn reporting(mut self, hints: broadcast::Sender<WatchHint>) -> Self {
+        self.log.hints = Some(hints);
+        self
     }
 }
 
 impl AccountWatch for SpaceConnection {
     fn next_event(&mut self) -> RelayFuture<'_, Option<AccountEvent>> {
         Box::pin(async move {
-            Ok(self.log.0.next_event().await?.map(|event| match event {
+            Ok(self.log.session.next_event().await?.map(|event| match event {
                 RelaySessionEvent::Watch(event) => AccountEvent::Watch(event),
                 RelaySessionEvent::Log { space } => AccountEvent::SpaceLog(space),
             }))

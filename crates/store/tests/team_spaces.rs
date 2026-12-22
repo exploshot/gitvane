@@ -99,11 +99,17 @@ fn unfinished_admin_work_survives_reopen_and_adoption_starts_the_log_again() {
     };
     store::update_space(&store, &SPACE, |space| space.admin_work = Some(work.clone()))
         .expect("intent");
+    let cut = StoredSpaceChange::RemoveDevice([6; 32]);
+    store::update_space(&store, &SPACE, |space| space.unanswered_cuts = vec![cut.clone()])
+        .expect("cut");
     drop(store);
     let store = store::open_app_sql_store(directory.path()).expect("reopen");
     let stored = store::get_space(&store, &SPACE).expect("get").expect("stored");
-    assert_eq!((stored.space.admin_work, stored.cursor), (Some(work), 4));
+    assert_eq!((stored.space.admin_work, stored.cursor), (Some(work.clone()), 4));
     store::adopt_space(&store, &SPACE, &space(), &[]).expect("replace");
+    let kept = store::get_space(&store, &SPACE).expect("get").expect("stored").space;
+    assert_eq!(kept.admin_work, Some(StoredSpaceAdminWork { record: None, ..work }));
+    assert_eq!(kept.unanswered_cuts, [cut]);
     assert_eq!(cursor(&store), 0);
     assert!(store::list_space_entries(&store, &SPACE).expect("entries").is_empty());
     assert_eq!(store::list_spaces(&store).expect("spaces")[0].0, SPACE);
@@ -155,7 +161,9 @@ fn a_settled_entry_is_not_run_again_after_a_rewind() {
     let log = [(4, [1; 32]), (5, [2; 32]), (8, [1; 32])];
     store::rewind_space_cursor(&store, &SPACE, &log).expect("rewind");
     let mut again = page(&[(4, 1), (5, 2), (8, 1)]);
-    again.generation = 1;
+    let record = store::get_space(&store, &SPACE).expect("space").expect("stored");
+    assert_eq!((record.adoption(), record.cursor), (0, 0));
+    again.generation = record.generation;
     for (_, row) in &mut again.entries {
         row.state = StoredSpaceEntryState::Attempting(1);
     }
@@ -166,4 +174,7 @@ fn a_settled_entry_is_not_run_again_after_a_rewind() {
         .map(|(seq, row)| (seq, row.state))
         .collect();
     assert_eq!(states, vec![(4, crashed), (5, entry(2).state), (8, crashed)]);
+    store::adopt_space(&store, &SPACE, &space(), &[]).expect("adopted again");
+    let record = store::get_space(&store, &SPACE).expect("space").expect("stored");
+    assert_eq!(record.adoption(), 1);
 }

@@ -11,7 +11,9 @@ mod space;
 mod threads;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
-pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, encode_hex};
+pub use identity::{
+    Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, device_hex, devices_hex, encode_hex,
+};
 use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
@@ -19,7 +21,7 @@ pub use space::{
     Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, EntryHeader, MAX_ENTRY_BYTES,
     MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId, RecordChange, RecordId, RecoveryKey, Seat,
     SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin,
-    VerifiedUpdate,
+    VerifiedUpdate, refuse,
 };
 pub use zeroize::Zeroizing;
 

@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
+use serde::Serialize;
 use shared_errors::{Error, LocalReviewRefusal, RelaySpaceError, Result};
 use shared_types::RefKind;
 use store::{DocumentHolding, DurableGrantee, SqlStore, StoredSpaceDocument, StoredSpaceLink};
-use team_docs::{DocumentIdentity, SpaceId, TeamDocumentKind};
+use team_docs::{DocumentIdentity, SpaceId, TeamDocumentKind, refuse};
 
 use crate::branch_review::{LOCAL_PULL_REQUEST_SCOPE_PREFIX, MAX_BRANCH_BYTES};
 use crate::team_identity::trust_scope_at;
@@ -13,7 +14,8 @@ const REMOTE_SEPARATOR: char = '/';
 const SHARED_KINDS: [TeamDocumentKind; 2] =
     [TeamDocumentKind::Threads, TeamDocumentKind::ReviewState];
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LinkOutcome {
     pub linked: bool,
     pub same_root: Vec<String>,
@@ -29,7 +31,7 @@ pub fn link(
     moves_from: Option<SpaceId>,
 ) -> Result<LinkOutcome> {
     if store::get_space(store, space.as_bytes())?.is_none() {
-        return Err(Error::RelaySpace { reason: RelaySpaceError::NotStored });
+        return Err(refuse(RelaySpaceError::NotStored));
     }
     let repository = trust_scope_at(path)?;
     let root = git_engine::first_parent_root(path, HEAD)?;

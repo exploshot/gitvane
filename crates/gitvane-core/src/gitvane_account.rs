@@ -5,7 +5,8 @@ use crate::space_log::{RelaySpaceAccount, SpaceConnection};
 use crate::team_document_endpoint::local_key_vault;
 use git_engine::network_timeouts::NetworkTimeouts;
 use team_docs::KeyVault;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::team_identity::local_device;
 
 use providers::gitvane_account::{
@@ -20,10 +21,11 @@ use shared_types::gitvane_account::{
 };
 use workspace_runtime::gitvane_account::{
     AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
-    RelayFuture, account_status,
+    RelayFuture, WatchHint, account_status,
 };
 
 const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
+const OPERATION: &str = "gitvane_account";
 const UNAUTHORIZED_STATUS: u16 = 401;
 
 struct ConfiguredRelay {
@@ -86,15 +88,18 @@ impl GitVaneAccountRelay {
         Ok(Arc::clone(&self.configured()?.vault))
     }
 
-    pub(crate) fn space_account(&self) -> Result<RelaySpaceAccount> {
+    pub(crate) async fn space_account(&self) -> Result<RelaySpaceAccount> {
         let relay = self.configured()?;
-        let credential = relay.store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
-        Ok(RelaySpaceAccount::new(relay.client.clone(), credential.token.clone()))
+        let store = relay.store.clone();
+        let credential = run_blocking(OPERATION, move || store.load())
+            .await?
+            .ok_or(Error::GitVaneAccountNotConnected)?;
+        Ok(RelaySpaceAccount::new(relay.client.clone(), credential.token))
     }
 
     pub(crate) async fn space_connection(&self) -> Result<SpaceConnection> {
         let limits = NetworkTimeouts::from_overrides(None, None)?;
-        SpaceConnection::open(self.space_account()?, &limits).await
+        SpaceConnection::open(self.space_account().await?, &limits).await
     }
 }
 
@@ -211,10 +216,11 @@ impl AccountRelay for GitVaneAccountRelay {
         })
     }
 
-    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>> {
-        Box::pin(
-            async move { Ok(Box::new(self.space_connection().await?) as Box<dyn AccountWatch>) },
-        )
+    fn watch(&self, hints: broadcast::Sender<WatchHint>) -> RelayFuture<'_, Box<dyn AccountWatch>> {
+        Box::pin(async move {
+            let connection = self.space_connection().await?.reporting(hints);
+            Ok(Box::new(connection) as Box<dyn AccountWatch>)
+        })
     }
 
     fn disconnect(&self) -> RelayFuture<'_, ()> {

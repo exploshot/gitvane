@@ -1,9 +1,10 @@
-use gitvane_core::space_service::{AccountSpace, SpaceDeletion, SpaceSummary};
-use providers::relay_spaces::RelayRole;
-use serde::Serialize;
-use shared_errors::{Error, Result};
-use shared_types::{SpaceDevice, SpaceRole, SpaceStatus};
-use team_docs::{DeviceId, Seat};
+use gitvane_core::space_service::{SpaceDeletion, SpaceSummary};
+use providers::relay_spaces::{RelayRole, RelaySpace};
+use shared_errors::Result;
+use shared_types::{SpaceRole, SpaceStatus};
+use team_docs::{DeviceId, RecordChange, Seat, SpaceId};
+use workspace_runtime::live_spaces::SpaceReport;
+use workspace_runtime::space_admin::{AccessCut, AdminOutcome};
 use workspace_runtime::space_link::LinkOutcome;
 
 use super::{render_table, sanitize};
@@ -11,6 +12,8 @@ use super::{render_table, sanitize};
 pub const DEVICE_CODE_PROMPT: &str = "Device code of the new device: ";
 pub const ADMISSION_CODE_PROMPT: &str = "Admission code: ";
 pub const RECOVERY_CODE_PROMPT: &str = "Recovery code: ";
+pub const RECOVERY_CODE_TITLE: &str = "Recovery code, shown only once:\n\n";
+pub const REPLACE_CODE: &str = "This device is admitted. The code you used must be replaced now.\n";
 pub const RECOVERY_CODE_SET: &str =
     "The new recovery code is active. Older codes no longer work.\n";
 pub const REPLACE_QUESTION: &str = "This device already has this space. Joining again replaces \
@@ -18,9 +21,6 @@ pub const REPLACE_QUESTION: &str = "This device already has this space. Joining 
     the space needs it.\n";
 pub const LINK_CONSEQUENCE: &str = "All branch reviews and local pull request reviews of this \
     repository will be shared with every member of the space.\n";
-pub const DELETE_QUESTION: &str = "If your account owns the space, it is deleted at the relay for \
-    every member. This device forgets its copy and its repository links. Reviews stay on this \
-    device.\n";
 const TITLE: &str = "Spaces";
 const NO_SPACES: &str = "Spaces\nThis device has no space.\n";
 const NO_ACCOUNT_SPACES: &str = "Spaces\nThe account has no space.\n";
@@ -37,59 +37,6 @@ const NOT_PENDING: &str = "no";
 const MEMBER_PREFIX_CHARS: usize = 8;
 const LOSS_WARNING: &str = "Without this code the space is lost when all your devices are lost. \
     The code does not replace your GitVane account: without the account the relay refuses the space.";
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase", tag = "state", content = "detail")]
-pub enum RelayAccess {
-    Cut,
-    Refused(String),
-    Pending(String),
-}
-
-impl RelayAccess {
-    pub fn new(refused: Option<&Error>, pending: Option<&Error>) -> Self {
-        match (pending, refused) {
-            (Some(error), _) => Self::Pending(error.to_string()),
-            (None, Some(error)) => Self::Refused(error.to_string()),
-            (None, None) => Self::Cut,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemovalReply {
-    pub device: String,
-    pub member: bool,
-    pub access: RelayAccess,
-    pub held: Vec<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListChange {
-    pub record: String,
-    pub signer: String,
-    pub signed_by_recovery: bool,
-    pub recovery_changed: bool,
-    pub removed: Vec<SpaceDevice>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncReply {
-    pub published: usize,
-    pub merged: usize,
-    pub held: Vec<String>,
-    pub rewound: bool,
-    pub overdue: usize,
-    pub foreign_records: Vec<String>,
-    pub reused_operations: Vec<String>,
-    pub access_refused: Option<String>,
-    pub access_pending: Option<String>,
-    pub replace_recovery_code: bool,
-    pub changes: Vec<ListChange>,
-}
 
 fn role_word(role: SpaceRole) -> &'static str {
     match role {
@@ -129,13 +76,13 @@ pub fn spaces(spaces: &[SpaceSummary]) -> String {
     render_table(TITLE, HEADERS, rows)
 }
 
-pub fn account_spaces(spaces: &[AccountSpace]) -> String {
+pub fn account_spaces(spaces: &[RelaySpace]) -> String {
     if spaces.is_empty() {
         return NO_ACCOUNT_SPACES.to_owned();
     }
     let rows = spaces
         .iter()
-        .map(|space| [space.space_id.clone(), relay_role_word(space.role).to_owned()])
+        .map(|space| [space.id.to_hex(), relay_role_word(space.role).to_owned()])
         .collect();
     render_table(TITLE, ACCOUNT_HEADERS, rows)
 }
@@ -161,17 +108,36 @@ fn recovery_command(space: &str) -> String {
     format!("gv space recovery-code {space}")
 }
 
-pub fn recovery_code(code: &str) -> String {
+pub fn recovery_code_notice() -> String {
     format!(
-        "Recovery code, shown only once:\n\n{code}\n\n{LOSS_WARNING}\n\
+        "\n\n{LOSS_WARNING}\n\
         Confirm after you stored the code in a safe place; it replaces any earlier code.\n"
     )
 }
 
-pub fn replacement_code(code: &str) -> String {
+pub fn own_fingerprint(device: DeviceId) -> String {
     format!(
-        "This device is admitted. The code you used must be replaced now.\n{}",
-        recovery_code(code)
+        "Fingerprint of this device: {}\nThe other side must see the same one; tell it over \
+        another channel, never together with the code.\n",
+        device.fingerprint()
+    )
+}
+
+pub fn delete_question(space: SpaceId, deletion: SpaceDeletion) -> String {
+    let consequence = match deletion {
+        SpaceDeletion::Everywhere => "You own it: it is deleted at the relay for every member.",
+        SpaceDeletion::Membership => {
+            "You do not own it: your account leaves the space and none of your devices can sync it \
+            any more. The other members keep it."
+        }
+        SpaceDeletion::LocalCopy => {
+            "Your account has no such space at the relay: only the copy on this device is deleted."
+        }
+    };
+    format!(
+        "Space {}\n{consequence}\nThis device forgets its copy and its repository links. Reviews \
+        stay on this device.\n",
+        space.to_hex()
     )
 }
 
@@ -250,30 +216,47 @@ pub fn removal_question(label: &str, device: DeviceId, member: bool) -> String {
     )
 }
 
-pub fn removed(reply: &RemovalReply, space: &str) -> String {
-    let mut text =
-        if reply.member { "Removed the member" } else { "Removed the device" }.to_owned();
+pub fn removed(outcome: &AdminOutcome, member: bool, space: SpaceId) -> String {
+    let mut text = if member { "Removed the member" } else { "Removed the device" }.to_owned();
     text.push_str(" from the space\n");
-    match &reply.access {
-        RelayAccess::Cut => {}
-        RelayAccess::Refused(_) if !reply.member => {
+    match (&outcome.access_pending, &outcome.access_refused) {
+        (Some(error), _) => text.push_str(&pending_cut(&error.to_string(), space)),
+        (None, Some(_)) if !member => {
             text.push_str(
                 "The device is still signed in at the relay; only its owner can end that.\n",
             );
         }
-        RelayAccess::Refused(detail) => {
-            text.push_str(&format!("The relay refused to cut the access: {}\n", sanitize(detail)));
-        }
-        RelayAccess::Pending(detail) => text.push_str(&pending_cut(detail, space)),
+        (None, Some(error)) => text.push_str(&refused_cut(&error.to_string())),
+        (None, None) => {}
     }
-    text.push_str(&held(&reply.held));
+    text.push_str(&dropped_cuts(&outcome.dropped_cuts));
+    text.push_str(&held(&outcome.held));
     text
 }
 
-fn pending_cut(detail: &str, space: &str) -> String {
+fn refused_cut(detail: &str) -> String {
+    format!("The relay refused to cut an access: {}\n", sanitize(detail))
+}
+
+fn dropped_cuts(cuts: &[AccessCut]) -> String {
+    let given_up = |cut: &AccessCut| {
+        let devices: Vec<String> = match cut {
+            AccessCut::Device(device) => vec![device.fingerprint()],
+            AccessCut::Member(devices) => devices.iter().map(DeviceId::fingerprint).collect(),
+        };
+        format!(
+            "The relay never confirmed that the access of {} is cut, and it is NOT tried again\n",
+            devices.join(", ")
+        )
+    };
+    cuts.iter().map(given_up).collect()
+}
+
+fn pending_cut(detail: &str, space: SpaceId) -> String {
     format!(
-        "The relay has NOT confirmed that the access is cut: {}\nFinish it with gv space sync {space}\n",
-        sanitize(detail)
+        "The relay has NOT confirmed that the access is cut: {}\nFinish it with gv space sync {}\n",
+        sanitize(detail),
+        space.to_hex()
     )
 }
 
@@ -317,42 +300,47 @@ pub fn unlinked(unlinked: bool, git_allowed: bool) -> String {
     format!("{link}{git}")
 }
 
-pub fn synced(reply: &SyncReply, space: &str) -> Result<String> {
-    let mut text = format!("Published {}, received {}\n", reply.published, reply.merged);
-    text.push_str(&held(&reply.held));
-    if reply.rewound {
+pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
+    let SpaceReport { outcome, access_refused, access_pending, dropped_cuts: dropped, notices } =
+        report;
+    let pulled = &outcome.pulled;
+    let mut text = format!("Published {}, received {}\n", outcome.published, pulled.merged);
+    text.push_str(&held(&outcome.held));
+    if pulled.rewound {
         text.push_str("The relay lost entries; they were sent again\n");
     }
-    if reply.overdue > 0 {
-        text.push_str(&format!("{} entries miss data for a long time\n", reply.overdue));
+    let overdue = pulled.overdue_records + pulled.overdue_gaps;
+    if overdue > 0 {
+        text.push_str(&format!("{overdue} entries miss data for a long time\n"));
     }
-    for device in &reply.foreign_records {
-        text.push_str(&format!("Refused a device list signed by {}\n", fingerprint(device)?));
+    for device in &pulled.foreign_records {
+        text.push_str(&format!("Refused a device list signed by {}\n", device.fingerprint()));
     }
-    for device in &reply.reused_operations {
-        text.push_str(&format!("Refused conflicting edits of device {}\n", fingerprint(device)?));
+    for (_, device) in &pulled.reused_operations {
+        text.push_str(&format!("Refused conflicting edits of device {}\n", device.fingerprint()));
     }
-    if let Some(detail) = &reply.access_refused {
-        text.push_str(&format!("The relay refused to cut an access: {}\n", sanitize(detail)));
+    if let Some(error) = access_refused {
+        text.push_str(&refused_cut(&error.to_string()));
     }
-    if let Some(detail) = &reply.access_pending {
-        text.push_str(&pending_cut(detail, space));
+    if let Some(error) = access_pending {
+        text.push_str(&pending_cut(&error.to_string(), space));
     }
-    for change in &reply.changes {
+    text.push_str(&dropped_cuts(dropped));
+    for change in &notices.changes {
         text.push_str(&change_text(change)?);
     }
-    if reply.replace_recovery_code {
-        let command = recovery_command(space);
+    if notices.replace_recovery_code {
+        let command = recovery_command(&space.to_hex());
         text.push_str(&format!("The recovery code was used and must be replaced: {command}\n"));
     }
     Ok(text)
 }
 
-fn change_text(change: &ListChange) -> Result<String> {
+fn change_text(change: &RecordChange) -> Result<String> {
     let signer = if change.signed_by_recovery {
         "the RECOVERY CODE".to_owned()
     } else {
-        fingerprint(&change.signer)?
+        change.signer.fingerprint()
     };
     let mut text = format!("The device list was changed by {signer}\n");
     if change.recovery_changed {
@@ -371,6 +359,7 @@ fn change_text(change: &ListChange) -> Result<String> {
 pub fn deleted(deletion: SpaceDeletion) -> &'static str {
     match deletion {
         SpaceDeletion::Everywhere => "Deleted the space for all members\n",
+        SpaceDeletion::Membership => "Left the space\n",
         SpaceDeletion::LocalCopy => "Deleted this device's copy of the space\n",
     }
 }

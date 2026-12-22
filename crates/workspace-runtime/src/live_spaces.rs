@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
 use shared_types::SpaceStatus;
@@ -12,7 +13,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::blocking::run_blocking;
 use crate::gitvane_account::{WATCH_RETRY_CAP, WATCH_SLOW_RETRY};
-use crate::space_admin::{Notices, SpaceAccount, notices, resume};
+use crate::space_admin::{AccessCut, Notices, SpaceAccount, error_text, notices, resume};
 use crate::space_log::SpaceLog;
 use crate::space_replica::SpaceReplica;
 use crate::space_sync::{PublishOutcome, publish, pull};
@@ -21,6 +22,8 @@ use crate::team_identity::local_device;
 pub const SPACE_COLLECT_DELAY: Duration = Duration::from_secs(2);
 const NOTICE_CAPACITY: usize = 64;
 const OPERATION: &str = "live_spaces";
+const SYNCED: &str = "synced";
+const UNHEARD_NOTICE: &str = "nobody listens to the notices of a space";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceTransfer {
@@ -28,11 +31,15 @@ pub enum SpaceTransfer {
     PullAndPublish,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SpaceReport {
     pub outcome: PublishOutcome,
+    #[serde(serialize_with = "error_text")]
     pub access_refused: Option<Error>,
+    #[serde(serialize_with = "error_text")]
     pub access_pending: Option<Error>,
+    pub dropped_cuts: Vec<AccessCut>,
     pub notices: Notices,
 }
 
@@ -81,6 +88,7 @@ pub async fn synchronize(
         outcome,
         access_refused: admin.access_refused,
         access_pending: admin.access_pending,
+        dropped_cuts: admin.dropped_cuts,
         notices,
     })
 }
@@ -101,7 +109,14 @@ impl LiveSpaces {
     }
 
     fn announce(&self, space: SpaceKey, event: SpaceEvent) {
-        drop(self.notices.send(SpaceNotice { space: SpaceId::from_bytes(space), event }));
+        let space = SpaceId::from_bytes(space);
+        let outcome = match &event {
+            SpaceEvent::Synced(_) => SYNCED,
+            SpaceEvent::Failed(error) | SpaceEvent::Stopped(error) => error.code(),
+        };
+        if self.notices.send(SpaceNotice { space, event }).is_err() {
+            tracing::warn!(space = %space.to_hex(), outcome, "{UNHEARD_NOTICE}");
+        }
     }
 }
 
@@ -147,7 +162,7 @@ fn fault_of(error: &Error) -> Fault {
 
 struct Observed {
     space: SpaceKey,
-    generation: u64,
+    adoption: u64,
     contents: SpaceHash,
 }
 
@@ -162,13 +177,13 @@ fn observe(store: &SqlStore) -> Result<Vec<Observed>> {
             }
         }
         let contents = contents.finalize().into();
-        observed.push(Observed { space, generation: record.generation, contents });
+        observed.push(Observed { space, adoption: record.adoption(), contents });
     }
     Ok(observed)
 }
 
 struct Track {
-    generation: u64,
+    adoption: u64,
     contents: Option<SpaceHash>,
     due: Option<Instant>,
     full_until: Option<Instant>,
@@ -177,9 +192,9 @@ struct Track {
 }
 
 impl Track {
-    fn new(generation: u64) -> Self {
+    fn new(adoption: u64) -> Self {
         Self {
-            generation,
+            adoption,
             contents: None,
             due: None,
             full_until: None,
@@ -266,12 +281,10 @@ impl<'a> SpaceSchedule<'a> {
                 self.scan_at = Some(Instant::now() + WATCH_RETRY_CAP);
             }
         }
-        while let Some(space) = self.next_due() {
-            if !self.attempt(space, account, log).await? {
-                return Ok(());
-            }
+        match self.next_due() {
+            Some(space) => self.attempt(space, account, log).await,
+            None => Ok(()),
         }
-        Ok(())
     }
 
     async fn scan(&mut self) -> Result<()> {
@@ -280,10 +293,10 @@ impl<'a> SpaceSchedule<'a> {
         let everything = std::mem::take(&mut self.everything);
         let now = Instant::now();
         let mut held = std::mem::take(&mut self.tracks);
-        for Observed { space, generation, contents } in observed {
+        for Observed { space, adoption, contents } in observed {
             let mut track = match held.remove(&space) {
-                Some(track) if track.generation == generation => track,
-                _ => Track::new(generation),
+                Some(track) if track.adoption == adoption => track,
+                _ => Track::new(adoption),
             };
             let changed = track.contents != Some(contents);
             track.contents = Some(contents);
@@ -329,7 +342,7 @@ impl<'a> SpaceSchedule<'a> {
         space: SpaceKey,
         account: &mut dyn SpaceAccount,
         log: &mut dyn SpaceLog,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         let full = self
             .tracks
             .get(&space)
@@ -339,7 +352,7 @@ impl<'a> SpaceSchedule<'a> {
         let outcome = self.run(space, transfer, account, log).await;
         let live = self.live;
         let Some(track) = self.tracks.get_mut(&space) else {
-            return Ok(true);
+            return Ok(());
         };
         let error = match outcome {
             Ok(report) => {
@@ -353,21 +366,24 @@ impl<'a> SpaceSchedule<'a> {
                     track.due = Some(Instant::now() + WATCH_RETRY_CAP);
                 }
                 live.announce(space, SpaceEvent::Synced(report));
-                return Ok(true);
+                return Ok(());
             }
             Err(error) => error,
         };
         let now = Instant::now();
         match fault_of(&error) {
-            Fault::Connection(reason) => return Err(Error::RelayWatch { reason }),
+            Fault::Connection(reason) => {
+                track.due = Some(now + WATCH_RETRY_CAP);
+                return Err(Error::RelayWatch { reason });
+            }
             Fault::Forgotten => {
                 self.tracks.remove(&space);
-                return Ok(false);
+                return Ok(());
             }
             Fault::Stopped => {
                 track.stopped = true;
                 live.announce(space, SpaceEvent::Stopped(error));
-                return Ok(false);
+                return Ok(());
             }
             Fault::Full => {
                 track.full_until = Some(now + WATCH_SLOW_RETRY);
@@ -379,6 +395,6 @@ impl<'a> SpaceSchedule<'a> {
             track.reported = Some(error.code());
             live.announce(space, SpaceEvent::Failed(error));
         }
-        Ok(false)
+        Ok(())
     }
 }

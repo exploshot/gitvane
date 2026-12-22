@@ -6,9 +6,9 @@ use git_engine::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::commit_blobs;
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::{QuotaClaim, SpaceRole};
-use store::{SpaceRejection, SqlStore, StoredSpace, StoredSpaceEntryState};
+use store::{SpaceRejection, SqlStore, StoredSpace, StoredSpaceChange, StoredSpaceEntryState};
 use team_docs::{
-    AdmissionCode, DeviceCode, DeviceKey, DocumentIdentity, RecordId, RecoveryKey, Seat,
+    AdmissionCode, DeviceCode, DeviceId, DeviceKey, DocumentIdentity, RecordId, RecoveryKey, Seat,
     SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, TeamDocument, TeamDocumentKind,
     Threads, UpdateForm, Zeroizing,
 };
@@ -49,12 +49,12 @@ const TEAM_REFS: &str = "refs/gitvane/team/*";
 struct Account {
     log: MemoryLog,
     cuts: Arc<Mutex<Vec<(AccessCut, usize)>>>,
-    silent: Option<AccessCut>,
+    silent: Vec<AccessCut>,
 }
 
 impl Account {
     fn new(log: &MemoryLog) -> Self {
-        Self { log: log.clone(), cuts: Arc::default(), silent: None }
+        Self { log: log.clone(), cuts: Arc::default(), silent: Vec::new() }
     }
 }
 
@@ -79,7 +79,7 @@ impl SpaceAccount for Account {
     fn cut_access<'a>(&'a mut self, _: SpaceId, access: &'a AccessCut) -> RelayFuture<'a, ()> {
         let entries = self.log.hashes().len();
         self.cuts.lock().expect("cuts").push((access.clone(), entries));
-        let silent = self.silent.as_ref() == Some(access);
+        let silent = self.silent.contains(access);
         let answer = self.log.answer(|_| if silent { Err(cut()) } else { Ok(()) });
         Box::pin(async move { answer })
     }
@@ -461,14 +461,14 @@ async fn a_second_device_is_removed_while_the_first_cut_has_no_answer() {
     let [first, second] = [REMOVED, READER].map(|seed| identity(seed).device_id());
     let mut log = team.log.clone();
     let mut account = Account::new(&team.log);
-    account.silent = Some(AccessCut::Device(first));
+    account.silent = vec![AccessCut::Device(first)];
     let mut replica = owner.connect().await;
     for device in [first, second] {
         let outcome = remove(&mut replica, &mut account, &mut log, Removal::Device(device)).await;
         assert!(outcome.expect("removed").access_pending.is_some());
     }
     assert_eq!(listed(&team.log).len(), 1);
-    account.silent = None;
+    account.silent.clear();
     account.cuts.lock().expect("cuts").clear();
     for left in [1, 0] {
         let outcome = resume(&mut replica, &mut account, &mut log).await.expect("resumed");
@@ -477,6 +477,32 @@ async fn a_second_device_is_removed_while_the_first_cut_has_no_answer() {
         assert_eq!(cuts.len(), left);
         assert!(cuts.iter().all(|(access, _)| *access == AccessCut::Device(first)));
     }
+}
+
+#[tokio::test]
+async fn the_oldest_cut_without_an_answer_is_dropped_and_reported_when_the_list_is_full() {
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    let gone = identity(REMOVED).device_id();
+    let earlier: Vec<[u8; 32]> =
+        (0..=u8::MAX).map(|byte| [byte; 32]).take(store::MAX_UNANSWERED_CUTS).collect();
+    store::update_space(&owner.store, &SPACE, |space| {
+        space.unanswered_cuts =
+            earlier.iter().copied().map(StoredSpaceChange::RemoveDevice).collect();
+    })
+    .expect("cuts");
+    let mut log = team.log.clone();
+    let mut account = Account::new(&team.log);
+    let cut = |device: &[u8; 32]| AccessCut::Device(DeviceId::from_bytes(*device));
+    account.silent = earlier.iter().map(cut).chain([AccessCut::Device(gone)]).collect();
+    let mut replica = owner.connect().await;
+    let outcome = remove(&mut replica, &mut account, &mut log, Removal::Device(gone)).await;
+    assert_eq!(outcome.expect("removed").dropped_cuts, [cut(&earlier[0])]);
+    let kept = store::get_space(&owner.store, &SPACE).expect("get").expect("stored").space;
+    assert_eq!(
+        kept.unanswered_cuts.last(),
+        Some(&StoredSpaceChange::RemoveDevice(*gone.as_bytes()))
+    );
 }
 
 #[tokio::test]

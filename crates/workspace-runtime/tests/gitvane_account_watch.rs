@@ -94,7 +94,7 @@ impl AccountRelay for Relay {
             Ok(())
         })
     }
-    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>> {
+    fn watch(&self, _: broadcast::Sender<WatchHint>) -> RelayFuture<'_, Box<dyn AccountWatch>> {
         Box::pin(async move {
             let (send, receive) = oneshot::channel();
             self.attempts.send((Instant::now(), send)).unwrap();
@@ -144,13 +144,13 @@ impl SpaceAccount for NoAccount {
     }
 }
 
-struct RemovedLog(Arc<AtomicUsize>);
+struct FailingLog(Arc<AtomicUsize>, Error);
 
-impl SpaceLog for RemovedLog {
+impl SpaceLog for FailingLog {
     fn entries_after(&mut self, _: SpaceId, _: u64) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        let reason = RelaySpaceError::Relay(RelayRefusal::Forbidden);
-        Box::pin(async move { Err(Error::RelaySpace { reason }) })
+        let error = self.1.clone();
+        Box::pin(async move { Err(error) })
     }
 
     fn get(&mut self, _: SpaceId, _: SpaceHash) -> RelayFuture<'_, Vec<u8>> {
@@ -429,8 +429,10 @@ async fn a_removed_device_reports_the_stop_once_and_does_not_ask_the_relay_again
     let mut notices = fixture.spaces.subscribe();
     let _hints = fixture.start().await.unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
+    let forbidden = Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Forbidden) };
     for round in 0..3 {
-        let (events, closed) = accept_with(fixture.attempt().await, RemovedLog(Arc::clone(&calls)));
+        let log = FailingLog(Arc::clone(&calls), forbidden.clone());
+        let (events, closed) = accept_with(fixture.attempt().await, log);
         if round == 0 {
             let notice = timeout(DEADLINE, notices.recv()).await.unwrap().unwrap();
             let forbidden = RelaySpaceError::Relay(RelayRefusal::Forbidden);
@@ -445,5 +447,27 @@ async fn a_removed_device_reports_the_stop_once_and_does_not_ask_the_relay_again
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(notices.try_recv().is_err());
+    stop(&fixture.service).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_that_ends_the_connection_waits_before_it_is_tried_again() {
+    let _serial = SERIAL.lock().await;
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    let mut fixture = Fixture::with_spaces(live_spaces(&owner.store, OWNER));
+    let _hints = fixture.start().await.unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let failing = || {
+        let lost = Error::RelayWatch { reason: RelayWatchError::Transport };
+        FailingLog(Arc::clone(&calls), lost)
+    };
+    let (_first, closed) = accept_with(fixture.attempt().await, failing());
+    timeout(DEADLINE, closed).await.unwrap().unwrap();
+    let (_second, closed) = accept_with(fixture.attempt().await, failing());
+    tokio::time::sleep(SPACE_COLLECT_DELAY * 2).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    timeout(DEADLINE, closed).await.unwrap().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     stop(&fixture.service).await;
 }

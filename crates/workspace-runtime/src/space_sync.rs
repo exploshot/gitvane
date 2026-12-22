@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
+use serde::Serialize;
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::SpaceHash;
-use team_docs::SpaceId;
+use team_docs::{SpaceId, refuse};
 
 use crate::space_log::SpaceLog;
 use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
@@ -12,7 +13,8 @@ const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_ENTRIES: usize = 100;
 const MAX_LISTED_ENTRIES: usize = 1 << 20;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishOutcome {
     pub pulled: PullOutcome,
     pub published: usize,
@@ -20,7 +22,7 @@ pub struct PublishOutcome {
 }
 
 fn malformed() -> Error {
-    Error::RelaySpace { reason: RelaySpaceError::Malformed }
+    refuse(RelaySpaceError::Malformed)
 }
 
 pub async fn pull(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<PullOutcome> {
@@ -92,7 +94,9 @@ async fn advance(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<b
         return Ok(true);
     }
     let listed = list_log(space, log, 0).await?;
-    let absent = replica.run(move |open| open.absent(listed)).await?;
+    let Some(absent) = replica.run(move |open| open.absent(listed)).await? else {
+        return Ok(false);
+    };
     read(replica, log, 0, &absent).await?;
     retry_due(replica, log).await
 }
@@ -138,20 +142,27 @@ async fn take(
     known: &BTreeSet<SpaceHash>,
 ) -> Result<u64> {
     let space = replica.space();
+    let mut seen = BTreeSet::new();
+    let (once, repeated): (Vec<_>, Vec<_>) =
+        listed.iter().copied().partition(|(_, hash)| seen.insert(*hash));
     let mut arrivals = Vec::new();
     let mut size = 0;
-    for (index, &(seq, hash)) in listed.iter().enumerate() {
+    for (index, &(seq, hash)) in once.iter().enumerate() {
         let bytes = if known.contains(&hash) { None } else { Some(log.get(space, hash).await?) };
         size += bytes.as_ref().map_or(0, Vec::len);
         arrivals.push(Arrival { seq, hash, bytes });
-        if size >= BATCH_BYTES || arrivals.len() >= BATCH_ENTRIES || index + 1 == listed.len() {
+        if size >= BATCH_BYTES || arrivals.len() >= BATCH_ENTRIES || index + 1 == once.len() {
             let batch = std::mem::take(&mut arrivals);
             size = 0;
             replica.run(move |open| open.ingest(after, batch)).await?;
             after = seq;
         }
     }
-    Ok(after)
+    for part in repeated.chunks(BATCH_ENTRIES) {
+        let rows = part.iter().map(|&(seq, hash)| Arrival { seq, hash, bytes: None }).collect();
+        replica.run(move |open| open.ingest(0, rows)).await?;
+    }
+    Ok(listed.last().map_or(after, |(seq, _)| *seq))
 }
 
 pub(crate) async fn list_log(

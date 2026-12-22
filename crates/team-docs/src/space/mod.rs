@@ -6,6 +6,7 @@ mod record;
 mod secret;
 mod wire;
 
+use serde::{Serialize, Serializer};
 use shared_errors::Result;
 
 use crate::identity::{encode_hex, from_hex};
@@ -18,6 +19,7 @@ pub use entry::{
 pub use keys::{Acceptance, RecordChange, Seat, SpaceChange, SpaceKeys};
 pub use record::{MAX_SPACE_DEVICES, MemberId, RecordId};
 pub use secret::{RecoveryKey, SpaceIdentity};
+pub use wire::refuse;
 
 pub const MAX_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PAYLOAD_BYTES: usize = MAX_ENTRY_BYTES - 1024;
@@ -45,5 +47,11 @@ impl SpaceId {
 
     pub fn to_hex(&self) -> String {
         encode_hex(&self.0)
+    }
+}
+
+impl Serialize for SpaceId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_hex())
     }
 }

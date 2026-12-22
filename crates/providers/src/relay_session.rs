@@ -307,6 +307,18 @@ impl RelaySession {
         result
     }
 
+    pub fn take_hints(&mut self) -> Vec<RepositoryHint> {
+        let mut hints = Vec::new();
+        self.events.retain(|event| match event {
+            RelaySessionEvent::Watch(RelayWatchEvent::Hint(hint)) => {
+                hints.push(hint.clone());
+                false
+            }
+            _ => true,
+        });
+        hints
+    }
+
     async fn receive_event(&mut self) -> Result<Option<RelaySessionEvent>> {
         let Some(socket) = self.socket.as_mut() else { return Ok(None) };
         while let Some(text) = socket.receive().await? {

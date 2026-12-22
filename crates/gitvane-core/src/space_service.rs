@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
-use providers::relay_spaces::RelayRole;
+use providers::relay_spaces::{RelayRole, RelaySpace};
 use serde::Serialize;
-use shared_errors::{Error, RelaySpaceError, Result};
+use shared_errors::{RelaySpaceError, Result};
 use shared_types::{SpaceRole, SpaceStatus};
 use store::SqlStore;
 use team_docs::{
     AdmissionCode, DeviceCode, DeviceId, RecordId, RecoveryKey, Seat, SpaceId, SpaceIdentity,
+    refuse,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::live_spaces::{
@@ -35,17 +36,11 @@ pub struct SpaceSummary {
     pub pending_change: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountSpace {
-    pub space_id: String,
-    pub role: RelayRole,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SpaceDeletion {
     Everywhere,
+    Membership,
     LocalCopy,
 }
 
@@ -89,10 +84,6 @@ impl RecoveryOffer {
 pub struct SpaceService {
     relay: Arc<GitVaneAccountRelay>,
     store: Arc<SqlStore>,
-}
-
-fn refused(reason: RelaySpaceError) -> Error {
-    Error::RelaySpace { reason }
 }
 
 impl SpaceService {
@@ -143,12 +134,8 @@ impl SpaceService {
         .await
     }
 
-    pub async fn account_spaces(&self) -> Result<Vec<AccountSpace>> {
-        let listed = self.relay.space_account()?.list_spaces().await?;
-        Ok(listed
-            .into_iter()
-            .map(|space| AccountSpace { space_id: space.id.to_hex(), role: space.role })
-            .collect())
+    pub async fn account_spaces(&self) -> Result<Vec<RelaySpace>> {
+        self.relay.space_account().await?.list_spaces().await
     }
 
     pub async fn device_code(&self, label: &str) -> Result<String> {
@@ -303,18 +290,24 @@ impl SpaceService {
         space_admin::mark_seen(&mut self.replica(space).await?, record).await
     }
 
+    pub async fn deletion(&self, space: SpaceId) -> Result<SpaceDeletion> {
+        let listed = self.account_spaces().await?.into_iter().find(|listed| listed.id == space);
+        match listed.map(|listed| listed.role) {
+            Some(RelayRole::Owner) => Ok(SpaceDeletion::Everywhere),
+            Some(RelayRole::Writer | RelayRole::Reader) => Ok(SpaceDeletion::Membership),
+            None if self.is_stored(space).await? => Ok(SpaceDeletion::LocalCopy),
+            None => Err(refuse(RelaySpaceError::NotStored)),
+        }
+    }
+
     pub async fn delete(&self, space: SpaceId) -> Result<SpaceDeletion> {
-        let account = self.relay.space_account()?;
-        let listed = account.list_spaces().await?.into_iter().find(|listed| listed.id == space);
-        let deletion = match listed.map(|listed| listed.role) {
-            Some(RelayRole::Owner) => {
-                account.delete_space(space).await?;
-                SpaceDeletion::Everywhere
-            }
-            Some(_) => return Err(refused(RelaySpaceError::NotAdmin)),
-            None if self.is_stored(space).await? => SpaceDeletion::LocalCopy,
-            None => return Err(refused(RelaySpaceError::NotStored)),
-        };
+        let deletion = self.deletion(space).await?;
+        let account = self.relay.space_account().await?;
+        match deletion {
+            SpaceDeletion::Everywhere => account.delete_space(space).await?,
+            SpaceDeletion::Membership => account.leave_space(space, self.device().await?).await?,
+            SpaceDeletion::LocalCopy => {}
+        }
         self.stored(move |store| store::remove_space(store, space.as_bytes())).await?;
         Ok(deletion)
     }

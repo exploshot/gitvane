@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use gitvane_core::space_service::SpaceService;
+use gitvane_core::space_service::{SpaceDeletion, SpaceService};
 use providers::gitvane_account::{
     DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
 };
@@ -91,8 +91,17 @@ impl Relay {
                     .collect();
                 ("200 OK", json!({"devices": listed, "next": null}))
             }
+            "GET /v1/spaces" => {
+                let role = if account == OWNER { "owner" } else { "writer" };
+                let listed: Vec<Value> = self
+                    .members
+                    .get(account)
+                    .map(|_| json!({"id": SPACE, "role": role}))
+                    .into_iter()
+                    .collect();
+                ("200 OK", Value::Array(listed))
+            }
             line if line == guest => {
-                assert_eq!(account, OWNER);
                 self.members.remove(GUEST);
                 ("204 No Content", Value::Null)
             }
@@ -291,14 +300,7 @@ fn remote_repository(directory: &tempfile::TempDir) -> String {
     remote.path().to_str().unwrap().to_owned()
 }
 
-#[tokio::test]
-async fn two_profiles_exchange_a_branch_review_that_the_relay_cannot_read() {
-    let directory = tempfile::tempdir().unwrap();
-    let remote = remote_repository(&directory);
-    let (relay, origin) = start_relay().await;
-    let owner = Profile::new(&relay, &origin, OWNER, &remote);
-    let guest = Profile::new(&relay, &origin, GUEST, &remote);
-
+async fn shared_space(owner: &Profile, guest: &Profile) -> SpaceId {
     let created = owner.service.create(OWNER_LABEL).await.unwrap();
     let space = SpaceId::from_hex(&created.space_id).unwrap();
     let code = guest.service.device_code(GUEST_LABEL).await.unwrap();
@@ -307,9 +309,38 @@ async fn two_profiles_exchange_a_branch_review_that_the_relay_cannot_read() {
     let admission = owner.service.admit(space, &pasted, Seat::NewMember).await.unwrap();
     let admission = AdmissionCode::decode(&admission.encode().unwrap()).unwrap();
     let invitation = guest.service.read_invitation(&admission).await.unwrap();
-    assert_eq!(invitation.inviter(), owner.device);
+    assert_eq!(invitation.inviter(), owner.service.device().await.unwrap());
     assert!(guest.service.list().await.unwrap().is_empty());
     assert_eq!(guest.service.join(invitation).await.unwrap().devices.len(), 2);
+    space
+}
+
+#[tokio::test]
+async fn a_member_who_does_not_own_the_space_leaves_it_and_the_owner_keeps_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let remote = remote_repository(&directory);
+    let (relay, origin) = start_relay().await;
+    let owner = Profile::new(&relay, &origin, OWNER, &remote);
+    let guest = Profile::new(&relay, &origin, GUEST, &remote);
+    let space = shared_space(&owner, &guest).await;
+
+    assert_eq!(owner.service.deletion(space).await.unwrap(), SpaceDeletion::Everywhere);
+    assert_eq!(guest.service.deletion(space).await.unwrap(), SpaceDeletion::Membership);
+    assert_eq!(guest.service.delete(space).await.unwrap(), SpaceDeletion::Membership);
+    assert!(guest.service.list().await.unwrap().is_empty());
+    assert_eq!(relay.lock().unwrap().members, BTreeSet::from([OWNER]));
+    owner.service.sync(space).await.unwrap();
+}
+
+#[tokio::test]
+async fn two_profiles_exchange_a_branch_review_that_the_relay_cannot_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let remote = remote_repository(&directory);
+    let (relay, origin) = start_relay().await;
+    let owner = Profile::new(&relay, &origin, OWNER, &remote);
+    let guest = Profile::new(&relay, &origin, GUEST, &remote);
+
+    let space = shared_space(&owner, &guest).await;
 
     let thread = owner.review().open_thread("src.txt", 1, COMMENT).await.unwrap();
     owner.link(space).await;

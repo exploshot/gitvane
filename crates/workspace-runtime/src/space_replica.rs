@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use serde::{Serialize, Serializer};
 use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
 use shared_types::{OperationSpan, QuotaClaim, SpaceRole};
 use store::{
@@ -10,6 +11,7 @@ use store::{
 use team_docs::{
     Acceptance, DeviceId, DocumentIdentity, EntryHeader, RecordId, SpaceEntry, SpaceId,
     SpaceIdentity, SpaceKeys, TeamDocumentKind, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    devices_hex, refuse,
 };
 
 use crate::blocking::run_blocking;
@@ -22,11 +24,21 @@ const MAX_CRASHED_ATTEMPTS: u8 = 2;
 const RETRY: StoredSpaceEntryState = StoredSpaceEntryState::Pending(SpacePendingReason::Gap);
 const OVERDUE_SECONDS: i64 = 60 * 60;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+fn authors_hex<S: Serializer>(
+    operations: &[(String, DeviceId)],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(operations.iter().map(|(document, author)| (document, author.to_hex())))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PullOutcome {
     pub merged: usize,
     pub rewound: bool,
+    #[serde(serialize_with = "devices_hex")]
     pub foreign_records: Vec<DeviceId>,
+    #[serde(serialize_with = "authors_hex")]
     pub reused_operations: Vec<(String, DeviceId)>,
     pub overdue_records: usize,
     pub overdue_gaps: usize,
@@ -105,10 +117,6 @@ impl SpaceReplica {
         self.open = Some(open);
         Ok(value)
     }
-}
-
-pub(crate) fn refuse(reason: RelaySpaceError) -> Error {
-    Error::RelaySpace { reason }
 }
 
 fn refused_state(error: Error) -> Result<StoredSpaceEntryState> {
@@ -256,9 +264,18 @@ impl OpenSpace {
         Ok(false)
     }
 
-    pub(crate) fn absent(&self, listed: Vec<(u64, SpaceHash)>) -> Result<Vec<(u64, SpaceHash)>> {
-        let held: BTreeSet<u64> = self.rows()?.into_iter().map(|(seq, _)| seq).collect();
-        Ok(listed.into_iter().filter(|(seq, _)| !held.contains(seq)).collect())
+    pub(crate) fn absent(
+        &self,
+        listed: Vec<(u64, SpaceHash)>,
+    ) -> Result<Option<Vec<(u64, SpaceHash)>>> {
+        let held: BTreeMap<u64, SpaceHash> =
+            self.rows()?.into_iter().map(|(seq, row)| (seq, row.hash)).collect();
+        let replaced =
+            |(seq, hash): &(u64, SpaceHash)| held.get(seq).is_some_and(|old| old != hash);
+        if listed.iter().any(replaced) {
+            return Ok(None);
+        }
+        Ok(Some(listed.into_iter().filter(|(seq, _)| !held.contains_key(seq)).collect()))
     }
 
     fn is_admin(&self) -> bool {
@@ -528,7 +545,7 @@ impl OpenSpace {
 
     pub(crate) fn ingest(&mut self, after: u64, arrivals: Vec<Arrival>) -> Result<()> {
         let held: BTreeMap<SpaceHash, StoredSpaceEntry> =
-            self.rows()?.into_iter().map(|(_, row)| (row.hash, row)).collect();
+            self.rows()?.into_iter().rev().map(|(_, row)| (row.hash, row)).collect();
         let now = timestamp()?;
         let head = self.keys.head();
         let mut page =

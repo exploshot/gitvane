@@ -12,6 +12,7 @@ use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
+use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
@@ -28,6 +29,7 @@ use shared_types::{
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use workspace_runtime::gitvane_account::GitVaneAccountService;
+use workspace_runtime::live_spaces::LiveSpaces;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportResult;
@@ -235,6 +237,7 @@ impl ManagedBackend {
         Self {
             handle,
             trackers: Arc::new(TrackerService::new(Arc::clone(&store))),
+            live_spaces: Arc::new(LiveSpaces::new(Arc::clone(&store), Arc::new(local_key_vault()))),
             store,
             provider,
             data_dir,

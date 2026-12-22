@@ -190,14 +190,9 @@ async fn events_that_arrive_during_a_get_are_kept() {
     ])
     .await;
     assert_eq!(session.get(space(), &hash()).await.unwrap(), BLOB);
+    let hint = RepositoryHint { kind: ProviderKind::GitHub, remote_id: "9".into() };
+    assert_eq!(session.take_hints(), [hint]);
     assert_eq!(next(&mut session).await, Some(watching()));
-    assert_eq!(
-        next(&mut session).await,
-        Some(RelaySessionEvent::Watch(RelayWatchEvent::Hint(RepositoryHint {
-            kind: ProviderKind::GitHub,
-            remote_id: "9".into(),
-        })))
-    );
     assert_eq!(next(&mut session).await, Some(RelaySessionEvent::Log { space: space() }));
     assert_eq!(next(&mut session).await, Some(lagged()));
     server.abort();

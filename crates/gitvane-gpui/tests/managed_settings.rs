@@ -424,6 +424,23 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
 }
 
+#[gpui::test]
+fn showing_the_same_repository_again_reads_its_commit_signing_once(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let idle =
+        |cx: &mut VisualTestContext| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0;
+    assert!(settle(window_cx, idle));
+    let before = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count());
+    let repository = fixture.directory.path().to_path_buf();
+    fixture.view.update(window_cx, |view, cx| {
+        view.set_repository(Some(repository.clone()), cx);
+        view.set_repository(Some(repository), cx);
+    });
+    assert!(settle(window_cx, idle));
+    let started = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count()) - before;
+    assert_eq!(started, 1);
+}
+
 fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome> {
     fixture.jobs.read_with(cx, |jobs, _| {
         jobs.finished()

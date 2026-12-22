@@ -30,6 +30,7 @@ pub struct PeerDirectory(PathBuf);
 #[derive(Debug)]
 pub(super) struct PeerEnrollment {
     pub(super) directory: PeerDirectory,
+    pub(super) announced: Result<(), Error>,
     _lock: OwnedFd,
 }
 
@@ -38,7 +39,7 @@ impl PeerDirectory {
         Self(engine_path.with_extension(PEER_DIRECTORY_EXTENSION))
     }
 
-    pub(super) fn enroll(&self) -> Result<PeerEnrollment, Error> {
+    pub(super) fn enroll(&self, initial: &MetricsSnapshot) -> Result<PeerEnrollment, Error> {
         self.create_directory()?;
         let lock = open_private_file(
             &self.file(PEER_LOCK_EXTENSION),
@@ -47,7 +48,8 @@ impl PeerDirectory {
             PEER_SUBJECT,
         )?;
         flock(&lock, FlockOperation::LockShared).map_err(store_err("lock", PEER_SUBJECT))?;
-        Ok(PeerEnrollment { directory: self.clone(), _lock: lock })
+        let announced = self.publish(initial).and_then(|()| self.sweep().map(drop));
+        Ok(PeerEnrollment { directory: self.clone(), announced, _lock: lock })
     }
 
     fn create_directory(&self) -> Result<(), Error> {
@@ -72,21 +74,25 @@ impl PeerDirectory {
     }
 
     pub fn read(&self) -> Result<Vec<PeerMetrics>, Error> {
+        self.sweep()?.iter().filter_map(|path| read_peer(path).transpose()).collect()
+    }
+
+    fn sweep(&self) -> Result<Vec<PathBuf>, Error> {
         let entries = match fs::read_dir(&self.0) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(store_err("read_directory", PEER_SUBJECT)(error)),
         };
-        let mut peers = Vec::new();
+        let mut live = Vec::new();
         for entry in entries {
             let path = entry.map_err(store_err("read_entry", PEER_SUBJECT))?.path();
             if path.extension().is_some_and(|extension| extension == PEER_FILE_EXTENSION)
                 && is_live(&path)?
             {
-                peers.push(read_peer(&path)?);
+                live.push(path);
             }
         }
-        Ok(peers)
+        Ok(live)
     }
 
     fn file(&self, extension: &str) -> PathBuf {
@@ -121,7 +127,7 @@ fn is_live(peer_file: &Path) -> Result<bool, Error> {
     }
 }
 
-fn read_peer(path: &Path) -> Result<PeerMetrics, Error> {
+fn read_peer(path: &Path) -> Result<Option<PeerMetrics>, Error> {
     let process_id = path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -129,7 +135,11 @@ fn read_peer(path: &Path) -> Result<PeerMetrics, Error> {
         .ok_or_else(|| {
             store_failure("decode_peer_name", PEER_SUBJECT, &path.display().to_string())
         })?;
-    let bytes = fs::read(path).map_err(store_err("read", PEER_SUBJECT))?;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(store_err("read", PEER_SUBJECT)(error)),
+    };
     let metrics = serde_json::from_slice(&bytes).map_err(store_err("decode", PEER_SUBJECT))?;
-    Ok(PeerMetrics { process_id, metrics })
+    Ok(Some(PeerMetrics { process_id, metrics }))
 }

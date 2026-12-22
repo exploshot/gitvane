@@ -240,7 +240,6 @@ impl SettingsView {
 
     pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
         self.backend = Some(backend);
-        self.load_signing(cx);
         self.load_agent_status(cx);
         self.load_snapshot_usage(cx);
     }
@@ -298,7 +297,7 @@ impl SettingsView {
 
     pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.repository == repository {
-            return self.load_signing(cx);
+            return;
         }
         self.repository = repository;
         self.outcome.clear();
@@ -313,6 +312,7 @@ impl SettingsView {
     }
 
     pub fn open_at(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
+        self.load_signing(cx);
         match destination {
             SettingsDestination::Global => self.set_scope(SettingScope::Global, cx),
             SettingsDestination::Repository => self.set_scope(SettingScope::Repository, cx),

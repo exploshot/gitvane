@@ -68,10 +68,10 @@ fn a_drained_quit_runs_one_tracked_job_terminates_once_and_ignores_repeats() {
     window.run_until_parked();
     assert_eq!((installed.drains.get(), installed.quits.get()), (1, 1));
     assert!(installed.gate.drained());
-    let finished = installed.jobs.read_with(&installed.cx, |jobs, _| jobs.finished().to_vec());
-    assert_eq!(finished.len(), 1);
-    assert_eq!(finished[0].label.as_ref(), copy::JOB_QUIT_DRAIN);
-    assert_eq!(finished[0].outcome, JobOutcome::Finished);
+    let (started, active, listed) = installed.jobs.read_with(&installed.cx, |jobs, _| {
+        (jobs.started_count(), jobs.active_count(), jobs.finished().len())
+    });
+    assert_eq!((started, active, listed), (1, 0, 0));
     let raised =
         installed.messages.read_with(&installed.cx, |messages, _| messages.entries().len());
     assert_eq!(raised, 0);

@@ -27,7 +27,6 @@ use crate::copy;
 use crate::model::FilterChip;
 use crate::model::ReviewVerdict;
 use crate::model::TooltipCard;
-use crate::model::link_references;
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, ReviewBucket, RowFacts, has_reviewed};
 use crate::model::pull_request_defer::Deferrals;
@@ -758,13 +757,13 @@ pub(super) fn row_view(
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url,
         repository_web_url: row.repository_web_url.clone(),
-        reference_urls: reference_urls.clone(),
+        reference_urls,
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
         facts: RowFacts::of(&inbox.pull_request, &inbox.repository_full_path),
         detail: PullRequestRowDetail {
             draft: inbox.is_draft,
-            ..row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref())
+            ..row_detail(&inbox.pull_request, &origin, now_seconds)
         },
         avatar_origin: origin,
         viewer: ViewerSignals::default(),
@@ -775,7 +774,6 @@ pub(super) fn row_detail(
     pull_request: &NormalizedPullRequest,
     origin: &AvatarOrigin,
     now_seconds: i64,
-    reference_urls: Option<&ReferenceUrls>,
 ) -> PullRequestRowDetail {
     let display = &pull_request.display;
     let counts = display
@@ -825,7 +823,7 @@ pub(super) fn row_detail(
             .description
             .as_deref()
             .filter(|text| !text.trim().is_empty())
-            .map(|text| link_references(text, reference_urls)),
+            .map(str::to_owned),
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
         checks_unknown: false,

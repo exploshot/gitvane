@@ -110,14 +110,13 @@ impl RepositoryView {
         let generation = self.integrations.detection_generation;
         let detecting = backend.detected_tracker_bindings(self.path.clone(), refresh);
         self.spawn_guarded_settings_read(
-            copy::JOB_LOADING_TRACKER_BINDINGS,
+            copy::JOB_DETECTING_TRACKER_BINDINGS,
             copy::TRACKER_BINDINGS_LOAD_FAILED,
             detecting,
             stored(RepositorySettingsModel::set_detected),
             move |view| view.integrations.detection_generation != generation,
             cx,
         );
-        self.resolve_picture_origin(cx);
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
@@ -134,6 +133,7 @@ impl RepositoryView {
         };
         self.load_tracker_connections(&backend, cx);
         self.load_tracker_bindings(&backend, false, cx);
+        self.resolve_picture_origin(cx);
     }
 
     fn integrations_backend(

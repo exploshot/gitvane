@@ -22,7 +22,7 @@ use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
     PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewVerdict, ReviewerView, comment_block, control_block,
+    ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
     DraftEditor, DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
@@ -349,7 +349,8 @@ fn sections(
             .stack_designation
             .clone()
             .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
-        detail.description.clone().map(|text| {
+        detail.description.as_deref().map(|text| {
+            let text = link_references(text, row.reference_urls.as_deref());
             let images = crate::description_images::DescriptionImages::new(
                 &row.connection_id,
                 &row.repository_remote_id,

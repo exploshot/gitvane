@@ -1,8 +1,8 @@
 use shared_errors::microvm::{MicroVmSessionId, ResidueKind, TeardownResidue};
 use shared_errors::{
-    Error, ErrorClass, GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause,
-    HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmStage, VzErrorDomain,
-    VzOperation,
+    Error, ErrorClass, GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure,
+    HostFailureCause, HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal,
+    MicroVmStage, VzErrorDomain, VzOperation,
 };
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -245,4 +245,16 @@ fn remote_wire_withholds_host_derived_detail_and_keeps_static_reasons() {
         static_reason.user_message(shared_errors::MessageAudience::Remote),
         "validation rejected input: invalid remote input"
     );
+}
+
+#[test]
+fn missing_guest_image_names_the_account_access_case() {
+    const NOT_FOUND: u16 = 404;
+    const SERVER_ERROR: u16 = 500;
+    const HIDDEN_IMAGE: &str = "missing or this GitHub account cannot see it";
+    let failure = GuestFetchFailure::ManifestRefused { status: NOT_FOUND };
+    let other = GuestFetchFailure::ManifestRefused { status: SERVER_ERROR };
+
+    assert!(failure.to_string().contains(HIDDEN_IMAGE));
+    assert!(!other.to_string().contains(HIDDEN_IMAGE));
 }

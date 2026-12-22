@@ -323,6 +323,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::RefreshIntervalMs, Performance, number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
     SettingDescriptor::global(SettingId::ReconciliationIntervalMs, Performance, number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
     SettingDescriptor::global(SettingId::OfflineQuotaBytes, Performance, number(MIN_OFFLINE_QUOTA_BYTES, MAX_OFFLINE_QUOTA_BYTES, OFFLINE_QUOTA_STEP_BYTES, NumberUnit::Bytes)),
+    SettingDescriptor::global(SettingId::ShowEngineMetrics, Performance, Toggle),
     SettingDescriptor::global(SettingId::KeyboardBindings, Keyboard, Bindings),
     SettingDescriptor::global(SettingId::ReviewerCli, Agents, choice(CLI_OPTIONS)),
     SettingDescriptor::global(SettingId::FeatureCli, Agents, choice(CLI_OPTIONS)),

@@ -668,6 +668,9 @@ impl AppShell {
         self.agents = Some(agents);
         self.store = Some(store_handle);
         self.backend = Some(shared_backend);
+        if let Some(settings) = self.stored_settings(cx) {
+            self.apply_footer_settings(&settings, cx);
+        }
         self
     }
 
@@ -743,6 +746,7 @@ impl AppShell {
             Err(error) => return self.report(copy::SETTINGS_APPLY_FAILED, error, cx),
         };
         theme::apply(&settings.appearance, cx);
+        self.apply_footer_settings(&settings, cx);
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
         let rebound = registry.and_then(|registry| {
             let mut bindings = registry.bindings(cx)?;
@@ -764,6 +768,11 @@ impl AppShell {
             }
             Err(error) => self.report(copy::SHORTCUTS_BINDINGS_REJECTED, error, cx),
         }
+    }
+
+    fn apply_footer_settings(&self, settings: &AppSettings, cx: &mut Context<Self>) {
+        let show = settings.performance.show_engine_metrics;
+        self.footer.update(cx, |footer, cx| footer.set_show_engine_metrics(show, cx));
     }
 
     fn zoom(&mut self, zoom: InterfaceZoom, cx: &mut Context<Self>) {

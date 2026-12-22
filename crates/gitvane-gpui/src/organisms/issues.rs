@@ -11,8 +11,8 @@ use shared_types::{IssueTransition, TrackerIssuePreview};
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_click, button,
-    icon_button, markdown_text, muted_text, press, press_if, refresh_button, scrolled_rows,
-    secondary_button, section_title, text_action, virtual_list,
+    icon_button, muted_text, press, press_if, refresh_button, scrolled_rows, secondary_button,
+    section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -30,7 +30,7 @@ use crate::model::{
 use crate::molecules::{
     IssueMenu, IssueRowStyle, OverflowItem, OverflowMenu, StatusOptions, action_row, card_sections,
     centred_empty_state, choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings,
-    issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame,
+    issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame, plain_comment_body,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
@@ -317,9 +317,12 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                     press(action_click(on_action, IssuesAction::StartWork(index))),
                 )),
         )
-        .children(view.description.as_ref().filter(|_| rich.is_none()).map(|text| {
-            div().type_primary().child(markdown_text(ISSUE_DESCRIPTION_ID, text.clone()))
-        }))
+        .children(
+            view.description
+                .as_ref()
+                .filter(|_| rich.is_none())
+                .map(|text| plain_comment_body(ISSUE_DESCRIPTION_ID.into(), text)),
+        )
         .child(match rich {
             Some(rich) => rich,
             None => card_sections(&card),

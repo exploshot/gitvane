@@ -1,6 +1,7 @@
 use loro::{EncodedBlobMode, LoroDoc};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
+use shared_types::OperationSpan;
 
 use super::envelope::{Draft, EntryKind, Envelope};
 use super::keys::SpaceKeys;
@@ -13,6 +14,7 @@ use crate::{NAME_SEPARATOR, TeamDocumentKind};
 
 const DOCUMENT_NAME_BYTES: usize = 64;
 const MAX_SCOPE_BYTES: usize = 256;
+const PROGRAMME_SEPARATOR: char = ':';
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
 
@@ -77,12 +79,31 @@ impl DocumentIdentity {
         Ok(Self { root: root.to_owned(), kind, scope: scope.to_owned() })
     }
 
+    pub fn programme(space: SpaceId, root: &str, id: &str) -> Result<Self> {
+        let scope = format!("{}{PROGRAMME_SEPARATOR}{id}", space.to_hex());
+        Self::new(root, TeamDocumentKind::Multiplan, &scope)
+    }
+
+    pub fn programme_in(&self, space: SpaceId) -> Option<&str> {
+        let (named, id) = self.scope.split_once(PROGRAMME_SEPARATOR)?;
+        let here = self.kind == TeamDocumentKind::Multiplan && named == space.to_hex();
+        (here && !id.is_empty()).then_some(id)
+    }
+
+    pub fn belongs_to(&self, space: SpaceId) -> bool {
+        self.kind != TeamDocumentKind::Multiplan || self.programme_in(space).is_some()
+    }
+
     pub fn root(&self) -> &str {
         &self.root
     }
 
     pub fn kind(&self) -> TeamDocumentKind {
         self.kind
+    }
+
+    pub fn scope(&self) -> &str {
+        &self.scope
     }
 
     pub fn name(&self) -> String {
@@ -97,20 +118,36 @@ impl DocumentIdentity {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOrigin {
+    Space { space: SpaceId, identity: DocumentIdentity },
+    Repository(String),
+}
+
 pub struct VerifiedUpdate {
-    origin: SpaceId,
-    document: DocumentIdentity,
+    origin: UpdateOrigin,
+    document: String,
     signer: DeviceId,
     form: UpdateForm,
     payload: Vec<u8>,
 }
 
 impl VerifiedUpdate {
-    pub fn origin(&self) -> SpaceId {
-        self.origin
+    pub(crate) fn from_repository(
+        scope: &str,
+        document: String,
+        signer: DeviceId,
+        payload: Vec<u8>,
+    ) -> Self {
+        let origin = UpdateOrigin::Repository(scope.to_owned());
+        Self { origin, document, signer, form: UpdateForm::FullExport, payload }
     }
 
-    pub fn document(&self) -> &DocumentIdentity {
+    pub fn origin(&self) -> &UpdateOrigin {
+        &self.origin
+    }
+
+    pub fn document(&self) -> &str {
         &self.document
     }
 
@@ -126,12 +163,29 @@ impl VerifiedUpdate {
         &self.payload
     }
 
+    pub fn spans(&self) -> Result<Vec<OperationSpan>> {
+        let meta =
+            LoroDoc::decode_import_blob_meta(&self.payload, true).map_err(|_| malformed())?;
+        let mut spans: Vec<OperationSpan> = meta
+            .partial_end_vv
+            .iter()
+            .map(|(peer, end)| OperationSpan {
+                peer: *peer,
+                start: meta.partial_start_vv.get(peer).map_or(0, |start| *start),
+                end: *end,
+            })
+            .collect();
+        spans.sort_by_key(|span| span.peer);
+        Ok(spans)
+    }
+
     pub fn attribute(&self, error: Error) -> Error {
-        match error {
-            Error::TeamDocument { reason: TeamDocumentRejection::ReusedOperationId } => {
-                refuse(RelaySpaceError::ReusedOperation { author: *self.signer.as_bytes() })
-            }
-            other => other,
+        match (&self.origin, error) {
+            (
+                UpdateOrigin::Space { .. },
+                Error::TeamDocument { reason: TeamDocumentRejection::ReusedOperationId },
+            ) => refuse(RelaySpaceError::ReusedOperation { author: *self.signer.as_bytes() }),
+            (_, other) => other,
         }
     }
 }
@@ -147,9 +201,23 @@ fn require_update_export(payload: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryHeader {
+    Update { author: DeviceId },
+    Record { author: DeviceId },
+}
+
 pub struct SpaceEntry;
 
 impl SpaceEntry {
+    pub fn header(bytes: &[u8], space: SpaceId) -> Result<EntryHeader> {
+        let envelope = Envelope::parse(bytes, space)?;
+        Ok(match envelope.kind {
+            EntryKind::Update => EntryHeader::Update { author: envelope.author },
+            EntryKind::Epoch => EntryHeader::Record { author: envelope.author },
+        })
+    }
+
     pub fn seal(
         keys: &SpaceKeys,
         identity: &SpaceIdentity,
@@ -192,7 +260,10 @@ impl SpaceEntry {
         let root = reader.text(SHA256_HEX_BYTES)?;
         let kind = kind_of(reader.byte()?)?;
         let scope = reader.text(MAX_SCOPE_BYTES)?;
-        let document = DocumentIdentity::new(root, kind, scope)?;
+        let identity = DocumentIdentity::new(root, kind, scope)?;
+        if !identity.belongs_to(keys.space()) {
+            return Err(refuse(RelaySpaceError::WrongSpace));
+        }
         let form = UpdateForm::from_tag(reader.byte()?)?;
         if form == UpdateForm::FullExport && !role.is_admin() {
             return Err(refuse(RelaySpaceError::NotAdmin));
@@ -205,8 +276,8 @@ impl SpaceEntry {
         }
         require_update_export(payload)?;
         Ok(VerifiedUpdate {
-            origin: keys.space(),
-            document,
+            document: identity.name(),
+            origin: UpdateOrigin::Space { space: keys.space(), identity },
             signer: envelope.author,
             form,
             payload: payload.to_vec(),

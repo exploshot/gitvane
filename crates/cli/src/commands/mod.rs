@@ -62,6 +62,7 @@ pub mod review_provider_comment;
 pub mod revision;
 pub mod schema;
 pub mod show;
+pub mod space;
 pub mod stack;
 pub mod stage;
 pub mod stash;
@@ -210,6 +211,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
     "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const DEVICE_ABOUT: &str = "Show device identity and manage trusted devices";
+const SPACE_ABOUT: &str = "Share reviews through end-to-end encrypted spaces";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
@@ -250,6 +252,11 @@ pub enum Command {
     Device {
         #[command(subcommand)]
         command: device::DeviceCommand,
+    },
+    #[command(about = SPACE_ABOUT)]
+    Space {
+        #[command(subcommand)]
+        command: space::SpaceCommand,
     },
     #[command(about = MULTIPLAN_ABOUT)]
     Multiplan {
@@ -824,6 +831,7 @@ where
         Command::Multiplan { command } => return Box::pin(multiplan::run(command, global)).await,
         Command::Device { command } => return device::run(command, global).await,
         Command::Account { command } => return Box::pin(account::run(command)).await,
+        Command::Space { command } => return Box::pin(space::run(command, global)).await,
         Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => return Box::pin(feedback::run(command)).await,
         Command::Store { command } => return storage::run(command),
@@ -1002,6 +1010,7 @@ async fn dispatch(
         } => Box::pin(insights::run_history(command, target)).await,
         Command::Dependency { command } => Box::pin(dependency::run(command, target)).await,
         Command::Account { command } => Box::pin(account::run(command)).await,
+        Command::Space { command } => Box::pin(space::run(command, global)).await,
         Command::Issue { command } => Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => Box::pin(feedback::run(command)).await,
         Command::Store { command } => storage::run(command),

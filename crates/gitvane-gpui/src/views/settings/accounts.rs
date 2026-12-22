@@ -2,7 +2,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AsyncApp, ClickEvent, ClipboardItem, Context, Div, IntoElement, ParentElement, WeakEntity,
+    AnyElement, AsyncApp, ClickEvent, ClipboardItem, Context, Div, IntoElement, ParentElement,
+    WeakEntity, Window,
 };
 use shared_errors::Error;
 use shared_types::TrackerConnection;
@@ -23,9 +24,11 @@ use crate::model::{
     sign_in_failure_detail, sign_in_finished,
 };
 use crate::organisms::{
-    account_connect, confirmation_card, gitvane_account_row, tracker_connect, tracker_empty_line,
+    account_connect, account_dialog, confirmation_card, gitvane_account_row, tracker_connect,
+    tracker_empty_line,
 };
 use crate::runtime::RuntimeFuture;
+use crate::views::SpacesView;
 use crate::views::open_external;
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -73,7 +76,7 @@ fn idle_when_failed(mut status: GitVaneAccountStatus) -> GitVaneAccountStatus {
 #[derive(Default)]
 pub(super) struct AccountsState {
     gitvane: GitVaneProgress,
-    form: AccountForm,
+    pub(super) form: AccountForm,
     sign_in: Option<SignInProgress>,
     beginning: bool,
     removing_tracker: Option<TrackerConnection>,
@@ -109,13 +112,36 @@ impl AccountsState {
 }
 
 impl SettingsView {
-    pub(super) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
+    fn account_handler(cx: &mut Context<Self>) -> ActionHandler<AccountAction> {
         let entity = cx.entity();
-        let on_action: ActionHandler<AccountAction> = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.account_action(action, cx))
-        });
-        let no_accounts =
-            matches!(self.managed_state(), Some(ManagedState::Loaded(rows)) if rows.is_empty());
+        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.account_action(action, cx)))
+    }
+
+    pub(super) fn account_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let open = self.accounts.form.is_open()
+            && self.managed_page() == Some(ManagedPage::GitAccounts)
+            && !SpacesView::is_open(self.spaces.as_ref(), cx);
+        self.account_focus.follow(open, window, cx);
+        open.then(|| {
+            let status = self.accounts.sign_in.as_ref().map(|progress| &progress.status);
+            let choices = SIGN_IN_KINDS
+                .map(|kind| (kind, SignInAvailability::of(kind, self.accounts.beginning)));
+            account_dialog(
+                &self.accounts.form,
+                Some((status, choices)),
+                false,
+                &self.account_focus.trap,
+                &Self::account_handler(cx),
+            )
+        })
+    }
+
+    pub(super) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
+        let on_action = Self::account_handler(cx);
         let confirmation = self.accounts.removing_tracker.as_ref().map(|tracker| {
             let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
             confirmation_card(
@@ -146,10 +172,9 @@ impl SettingsView {
         let tracker_list = rows(&tracker_rows, cx);
         let connected = rows(&account_rows, cx);
         let trackers = tracker_connect(
-            &self.accounts.form,
             tracker_list.into_iter().chain(empty_line),
-            false,
             self.accounts.remaining.is_some(),
+            (&self.account_focus.openers, cx),
             &on_action,
         );
         let progress = &self.accounts.gitvane;
@@ -166,14 +191,8 @@ impl SettingsView {
                 )
             });
         account_connect(
-            &self.accounts.form,
-            self.accounts.form.visible(no_accounts),
-            Some((
-                self.accounts.sign_in.as_ref().map(|progress| &progress.status),
-                SIGN_IN_KINDS
-                    .map(|kind| (kind, SignInAvailability::of(kind, self.accounts.beginning))),
-            )),
             gitvane.into_iter().chain(connected),
+            (&self.account_focus.openers, cx),
             &on_action,
         )
         .child(trackers)
@@ -199,14 +218,6 @@ impl SettingsView {
 
     pub fn account_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {
         match action {
-            AccountAction::Toggle => {
-                let no_accounts = matches!(
-                    self.managed_state(),
-                    Some(ManagedState::Loaded(rows)) if rows.is_empty()
-                );
-                let visible = self.accounts.form.visible(no_accounts);
-                self.accounts.form.toggle(visible);
-            }
             AccountAction::SignIn(kind) => self.begin_sign_in(kind, cx),
             AccountAction::CancelSignIn => self.cancel_sign_in(cx),
             AccountAction::OpenVerification => self.open_verification(cx),
@@ -239,13 +250,12 @@ impl SettingsView {
                 self.accounts.form.pick_deployment(deployment)
             }
             AccountAction::PickTokenKind(kind) => self.accounts.form.pick_token_kind(kind),
-            AccountAction::CancelEdit => self.accounts.form.close(),
+            AccountAction::Close => self.accounts.form.close(),
             AccountAction::RemoveRemaining => {
                 if let Some(tracker) = self.accounts.remaining.take() {
                     self.run_managed(ManagedCommand::RemoveLeftoverCredentials(tracker), cx);
                 }
             }
-            AccountAction::ConnectTracker => self.accounts.form.connect_tracker(),
             AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {}
             AccountAction::Edit(field, text) => self.accounts.form.set_text(field, text),
             AccountAction::Submit => self.submit_account(cx),
@@ -391,7 +401,12 @@ impl SettingsView {
         };
         self.finish_job(job, outcome, cx);
         match state {
-            ProviderSignInState::Connected => self.account_connected(cx),
+            ProviderSignInState::Connected => {
+                if !self.accounts.form.integration().is_tracker() {
+                    self.accounts.form.close();
+                }
+                self.account_connected(cx);
+            }
             ProviderSignInState::Cancelled => {}
             _ => self.report_account(
                 copy::ACCOUNT_SIGN_IN_GROUP,
@@ -410,7 +425,6 @@ impl SettingsView {
             messages.dismiss_group(copy::ACCOUNT_CONNECT_GROUP, cx);
             messages.dismiss_group(copy::ACCOUNT_FORM_GROUP, cx);
         });
-        self.accounts.form.close();
         cx.emit(ProviderAccountsChanged);
         if self.managed_page() == Some(ManagedPage::GitAccounts) {
             self.load_managed(ManagedPage::GitAccounts, cx);
@@ -499,6 +513,7 @@ impl SettingsView {
                 view.accounts.form.clear_token();
                 match outcome {
                     Ok(follow_ups) => {
+                        view.accounts.form.close();
                         view.account_connected(cx);
                         view.accounts.remaining = follow_ups.partial;
                         for (summary, error) in follow_ups.reports {

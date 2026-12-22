@@ -34,6 +34,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error};
+use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::ProviderIssueState;
 
 const GITHUB_WEB_REPOSITORY: &str = "https://github.com/group/project";
@@ -1333,10 +1334,15 @@ fn foreign_repository_response_ids_and_unsafe_check_urls_are_rejected() {
     );
 }
 
+fn linked(value: Value, next: &str) -> TransportResult {
+    let mut reply = response(value)?;
+    let link = HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap();
+    reply.headers.insert("link", link);
+    Ok(reply)
+}
+
 #[tokio::test]
 async fn forge_listings_return_rows_and_load_the_second_page() {
-    use shared_types::forge_repository::ForgeRepositoryQuery;
-
     let mut checked = 0;
     for (kind, search, owner, path, filters) in [
         (ProviderKind::GitHub, None, None, "user/repos", "sort=pushed"),
@@ -1381,27 +1387,23 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
                 json!([row])
             }
         };
-        let mut first = response(body(row)).unwrap();
         let next = format!(
             "{}/{path}?per_page=100&{filters}&page=2",
             scope.instance().origin().canonical()
         );
-        let linked = if kind == ProviderKind::GitLab && owner == Some("gitlab-org") {
+        let link = if kind == ProviderKind::GitLab && owner == Some("gitlab-org") {
             format!(
                 "{next}&id=gitlab-org&include_ancestor_groups=false&owned=false&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true"
             )
         } else {
             next.clone()
         };
-        first
-            .headers
-            .insert("link", HeaderValue::from_str(&format!("<{linked}>; rel=\"next\"")).unwrap());
         let needs_login = kind == ProviderKind::GitHub && search.is_some() && owner.is_none();
         let mut replies = Vec::new();
         if needs_login {
             replies.push(response(json!({"login":"mine"})));
         }
-        replies.push(Ok(first));
+        replies.push(linked(body(row), &link));
         if needs_login {
             replies.push(response(json!({"login":"mine"})));
         }
@@ -1437,7 +1439,8 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
             requests.iter().filter(|request| request.url().path().ends_with(path)).collect();
         assert_eq!(listing_requests.len(), 2);
         for (request, page) in listing_requests.iter().zip(1..=2) {
-            let expected = Url::parse(&next.replace("page=2", &format!("page={page}"))).unwrap();
+            let sent = if page == 1 { next.trim_end_matches("&page=2") } else { next.as_str() };
+            let expected = Url::parse(sent).unwrap();
             let mut expected: Vec<_> = expected.query_pairs().collect();
             let mut actual: Vec<_> = request.url().query_pairs().collect();
             expected.sort();
@@ -1447,54 +1450,26 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
         checked += 1;
     }
     assert_eq!(checked, 7);
-    let mut refused = 0;
-    for next in [
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=false&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&membership=true&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=50&membership=true&page=2",
-        "https://other.test/api/v4/projects?per_page=100&membership=true&page=2",
-        "https://gitlab.com/api/v4/other?per_page=100&membership=true&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&after=a&after=b",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=3",
-    ] {
-        let mut reply = response(json!([{"id":1}])).unwrap();
-        reply
-            .headers
-            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
-        let transport = ScriptedTransport::new(vec![Ok(reply)]);
-        let api =
-            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
-        let query = [
-            ("per_page", "100".to_owned()),
-            ("membership", "true".to_owned()),
-            ("page", "1".to_owned()),
-        ];
-        assert!(api.page(&["projects"], &query, PageCursor::First).await.is_err(), "{next}");
-        transport.assert_exhausted(1);
-        refused += 1;
-    }
-    assert_eq!(refused, 9);
 }
 
 #[tokio::test]
-async fn gitlab_merge_request_listing_walks_sanitized_next_links() {
-    let mut first = response(json!([])).unwrap();
-    first.headers.insert("link", HeaderValue::from_static("<https://gitlab.com/api/v4/projects/42/merge_requests?id=42&page=2&per_page=100&state=opened&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\""));
-    let transport = ScriptedTransport::new(vec![Ok(first), response(json!([]))]);
-    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let first = adapter.list_change_requests(&identity(&scope), PageCursor::First).await.unwrap();
-    let second =
-        adapter.list_change_requests(&identity(&scope), first.cursor().unwrap()).await.unwrap();
-    assert!(second.next.is_none());
-    transport.assert_exhausted(2);
+async fn a_next_link_can_not_change_the_filters_of_the_following_request() {
+    let query = [("per_page", "100".to_owned()), ("state", "open".to_owned())];
+    let changed = "https://api.github.com/user/repos?per_page=100&state=closed&page=2";
+    let transport = ScriptedTransport::new(vec![linked(json!([]), changed)]);
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let refused =
+        client(scope, transport.clone()).page(&["user", "repos"], &query, PageCursor::First).await;
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+
+    let changed = "https://gitlab.com/api/v4/projects?id=7&per_page=100&state=closed&page=2";
+    let transport = ScriptedTransport::new(vec![linked(json!([]), changed), response(json!([]))]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
     let requests = transport.requests.lock().unwrap();
-    let mut expected = requests[0].url().clone();
-    expected.query_pairs_mut().append_pair("page", "2");
-    assert_eq!(first.next.as_ref(), Some(&expected));
-    assert_eq!(requests[1].url(), &expected);
+    assert_eq!(requests[1].url().query(), Some("per_page=100&state=open&page=2"));
 }
 
 #[tokio::test]
@@ -1503,7 +1478,7 @@ async fn gitlab_real_next_links_discard_endpoint_ids_and_defaults_before_page_tw
     for (segments, sent, next) in [
         (
             vec!["groups", "gitlab-org", "projects"],
-            "per_page=2&page=1&order_by=last_activity_at&include_subgroups=true",
+            "per_page=2&order_by=last_activity_at&include_subgroups=true",
             "https://gitlab.com/api/v4/groups/gitlab-org/projects?id=gitlab-org&include_ancestor_groups=false&include_subgroups=true&order_by=last_activity_at&owned=false&page=2&per_page=2&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true",
         ),
         (
@@ -1580,6 +1555,7 @@ async fn pagination_refuses_added_github_link_parameters_and_added_cursor_parame
     }
     assert_eq!(checked, 2);
 }
+
 #[tokio::test]
 async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
     let first_url = "https://gitlab.com/api/v4/projects?per_page=100";

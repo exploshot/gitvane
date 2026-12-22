@@ -135,6 +135,7 @@ pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String 
 pub fn page_label(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => "Accounts & trackers",
+        ManagedPage::TeamSpace => "Team space",
         ManagedPage::ModelProviders => "Model providers",
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",

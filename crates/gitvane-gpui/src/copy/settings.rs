@@ -275,7 +275,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
         (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
         (ManagedPage::GuestImage, _) => Some("Image status"),
         (ManagedPage::About, _) => Some("This installation"),
-        (ManagedPage::GitAccounts, _) | (ManagedPage::UserLayers, _) => None,
+        (ManagedPage::GitAccounts | ManagedPage::TeamSpace | ManagedPage::UserLayers, _) => None,
     }
 }
 
@@ -284,6 +284,7 @@ pub fn page_description(page: ManagedPage) -> &'static str {
         ManagedPage::GitAccounts => {
             "Connect or disconnect GitHub and GitLab accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
         }
+        ManagedPage::TeamSpace => super::SPACE_PAGE_DESCRIPTION,
         ManagedPage::ModelProviders => "Manage model providers and their connections.",
         ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,

@@ -35,6 +35,7 @@ const SEQUENCE_SOURCE: &str = "sequenceDiagram
 
 const NODE_SHRINK_PX: f32 = 2.0;
 const MIN_POPULATION: usize = 2;
+const DASH_REACH_PX: f32 = 12.0;
 
 type Rect = (f32, f32, f32, f32);
 
@@ -70,6 +71,48 @@ fn flowchart_directions_preserve_bounds_and_edge_routing() {
             }
         }
     }
+}
+
+fn frame_holds(frame: &PlacedNode, node: &PlacedNode) -> bool {
+    let (outer, inner) = (node_rect(frame), node_rect(node));
+    outer.0 <= inner.0
+        && outer.1 <= inner.1
+        && outer.0 + outer.2 >= inner.0 + inner.2
+        && outer.1 + outer.3 >= inner.1 + inner.3
+}
+
+#[test]
+fn git67_subgraphs_frame_exactly_their_members() {
+    let source = include_str!("git67_diagram.mmd");
+    for direction in ["LR", "RL", "TD", "BT"] {
+        let source = source.replacen("LR", direction, 1);
+        let layout = Flowchart::parse(&source).expect("GIT-67 source").layout();
+        assert_nodes_are_sound(&layout.nodes, layout.size);
+        let titles: Vec<&str> = layout.groups.iter().map(|group| group.label.as_str()).collect();
+        assert_eq!(titles, ["envoy-gateway-system", "app namespace"]);
+        let members = [1..2, 2..7];
+        for (frame, members) in layout.groups.iter().zip(members) {
+            assert!(inside(node_rect(frame), layout.size));
+            for (index, node) in layout.nodes.iter().enumerate() {
+                assert_eq!(frame_holds(frame, node), members.contains(&index), "{}", node.label);
+                assert!(members.contains(&index) || !overlaps(node_rect(frame), node_rect(node)));
+            }
+        }
+        assert!(!overlaps(node_rect(&layout.groups[0]), node_rect(&layout.groups[1])));
+    }
+}
+
+#[test]
+fn edges_to_a_subgraph_end_at_its_frame() {
+    let source = "graph TD\n A --> work\n subgraph work [Work]\n B --> C\n end\n work --> D";
+    let layout = Flowchart::parse(source).expect("subgraph edges").layout();
+    assert_eq!(layout.nodes.len(), 4);
+    let frame = node_rect(&layout.groups[0]);
+    let touching = layout.edges.iter().filter(|edge| {
+        let reached = |at: f32, border: f32| (at - border).abs() < NODE_SHRINK_PX;
+        reached(edge.tip.1, frame.1) || reached(edge.tail.1, frame.1 + frame.3)
+    });
+    assert_eq!(touching.count(), 2);
 }
 
 #[test]
@@ -208,4 +251,35 @@ fn diagram_layouts_never_overlap_clip_or_cross_nodes() {
             }
         }
     }
+}
+
+#[test]
+fn hostile_flowcharts_never_panic_and_stay_bounded() {
+    let nested = "graph TD\nA\nsubgraph G1\nG2\nX\nend\nsubgraph G2\nY\nend\nA -.-> G1";
+    let layout = DiagramLayout::from(Flowchart::parse(nested).expect("nested proxies").layout());
+    let finite = |(x, y): Vertex| x.is_finite() && y.is_finite();
+    assert!(!layout.strokes.is_empty() && !layout.arrows.is_empty());
+    assert!(layout.strokes.iter().chain(&layout.arrows).all(|(a, b)| finite(*a) && finite(*b)));
+
+    let markers = format!("graph TD\nA -- {}", "--o".repeat(5_000));
+    assert_eq!(Flowchart::parse(&markers).err(), Some(MermaidError::Unsupported));
+    let circle = Flowchart::parse("graph TD\nA -- text--only --o B").expect("circle edge");
+    assert_eq!(circle.layout().edges[0].label.as_deref(), Some("text--only"));
+
+    let chain: String = (0..63).map(|at| format!("N{at} -.-> N{}\n", at + 1)).collect();
+    let long: String = (0..65).map(|_| "N0 -.-> N63\n").collect();
+    let deep = Flowchart::parse(&format!("graph TD\n{chain}{long}"));
+    assert_eq!(deep.err(), Some(MermaidError::TooLarge));
+    let dashed = Flowchart::parse(&format!("graph LR\n{chain}{}", "N0 -.-> N40\n".repeat(20)));
+    let dashed = DiagramLayout::from(dashed.expect("dashed chain").layout());
+    let solid = dashed.strokes.iter().filter(|(a, b)| (a.0 - b.0).abs() > DASH_REACH_PX).count();
+    assert!(solid > 0 && dashed.strokes.len() < theme::SEQUENCE_MAX_STROKE_SEGMENTS * 4);
+}
+
+#[test]
+fn labelled_state_becomes_the_composite_it_names() {
+    let source = "stateDiagram-v2\nstate \"Long name\" as S\nstate S {\nA --> B\n}\n[*] --> S";
+    let layout = parse_state_diagram(source).expect("composite").layout();
+    assert_eq!(layout.nodes.len(), 3);
+    assert_eq!(layout.groups[0].label, "Long name");
 }

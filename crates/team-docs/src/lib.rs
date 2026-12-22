@@ -11,15 +11,19 @@ mod space;
 mod threads;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
-pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, encode_hex};
+pub use identity::{
+    Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, device_hex, devices_hex, encode_hex,
+};
 use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
 pub use space::{
-    Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES,
-    MAX_SPACE_DEVICES, MemberId, RecordId, RecoveryKey, Seat, SpaceChange, SpaceEntry, SpaceId,
-    SpaceIdentity, SpaceKeys, UpdateForm, VerifiedUpdate,
+    Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, EntryHeader, MAX_ENTRY_BYTES,
+    MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId, RecordChange, RecordId, RecoveryKey, Seat,
+    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin,
+    VerifiedUpdate, refuse,
 };
+pub use zeroize::Zeroizing;
 
 use crate::document::{
     export_snapshot, export_updates, merge_verified, mutation_failed, new_doc, sorted_keys,
@@ -28,9 +32,15 @@ use crate::document::{
 
 pub use document::{
     ContainerShape, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION, Schema, TeamDocument,
-    TeamDocumentKind, open_document,
+    TeamDocumentKind, open_document, open_replica,
 };
-pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
+pub use multiplan::{
+    MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS, MAX_PROGRAMME_STEPS,
+    MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument, PROGRAMME_FACTS_INTERVAL_MS, PlanFacts,
+    Programme, ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan,
+    ProgrammeStatement, ProgrammeStep, ReportedDependency, ReportedFacts, ReportedPlan,
+    StateOutcome, dependency_columns,
+};
 pub use presence::PresenceStore;
 pub use read_marks::{ReadMarks, ReadMarksDocument};
 pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};
@@ -85,7 +95,7 @@ impl GraphDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, bytes, |doc| {
+        merge_verified(&self.doc, &[bytes], |doc| {
             verify_roots(doc, &[NODES, EDGES], true)?;
             for node in sorted_keys(doc, NODES) {
                 Self::require_identifier(&node)?;

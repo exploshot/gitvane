@@ -8,6 +8,7 @@ license.workspace = true
 [lib]
 name = "gitvane_gpui"
 path = "src/lib.rs"
+test = false
 
 [features]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
@@ -16,6 +17,7 @@ qa-bridge = ["gpui/test-support", "dep:serde"]
 [[bin]]
 name = "gitvane-gpui"
 path = "src/main.rs"
+test = false
 
 [[test]]
 name = "gitvane_gpui_integration"
@@ -43,6 +45,7 @@ serde_json = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+team-docs = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
 unicode-segmentation = { workspace = true }

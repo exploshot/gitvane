@@ -43,8 +43,8 @@ use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::shortcuts::{PULL_REQUESTS_LIST_CONTEXT, PullRequestApprove};
 use crate::theme;
 use crate::views::{
-    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
-    spawn_reviewer_search,
+    pull_request_command_work, spawn_ci_insights, spawn_conversation, spawn_merge_options,
+    spawn_pull_request_command, spawn_reviewer_search,
 };
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -218,6 +218,9 @@ impl RepositoryView {
     }
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if self.open_deferred && self.pull_requests_untouched() && self.settings.tab().is_none() {
+            return;
+        }
         self.resolve_picture_origin(cx);
         self.load_repository_pull_requests(self.subview == RepositorySubview::PullRequests, cx);
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
@@ -438,7 +441,16 @@ impl RepositoryView {
                     }
                 }
                 match &accounts {
-                    Ok(viewers) => view.repository_pull_requests.set_viewers(viewers),
+                    Ok(viewers) => {
+                        view.repository_pull_requests.set_viewers(&viewers.accounts);
+                        for failure in &viewers.unavailable {
+                            view.report_operation_error(
+                                copy::REPO_PR_VIEWER_UNAVAILABLE,
+                                &failure.error,
+                                cx,
+                            );
+                        }
+                    }
                     Err(error) => {
                         view.repository_pull_requests.set_viewers(&[]);
                         view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
@@ -533,7 +545,7 @@ impl RepositoryView {
             return;
         };
         let loading = self.runtime.pr_views(connection_id);
-        self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_REPO_VIEWS, loading, cx, move |view, outcome, cx| {
             if view.repository_pull_requests.admits(generation) {
                 match outcome {
                     Ok(loaded) => {
@@ -590,9 +602,7 @@ impl RepositoryView {
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
         self.repository_pull_requests.preview_mut().request(number);
-        if self.repository_pull_requests.body().is_none()
-            && !self.repository_pull_requests.is_loading()
-        {
+        if self.pull_requests_untouched() {
             self.load_repository_pull_requests(false, cx);
         }
         self.start_requested_preview(cx);
@@ -1063,33 +1073,24 @@ impl RepositoryView {
         );
     }
 
-    fn reload_conversation(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
-        match ReviewTarget::from_row(&row).repository() {
-            Ok(repository) => self.load_conversation(repository, row.number, cx),
-            Err(error) => {
-                self.report_operation_error(copy::REPO_PR_CONVERSATION_FAILED, &error, cx)
-            }
+    fn reload_conversation(&self, cx: &mut Context<Self>) {
+        if let Some(row) = self.repository_pull_requests.selected_row() {
+            self.load_conversation(ReviewTarget::from_row(row).repository(), row.number, cx);
         }
     }
 
     fn load_conversation(
-        &mut self,
-        repository: ProviderRepository,
+        &self,
+        repository: shared_errors::Result<ProviderRepository>,
         number: u64,
         cx: &mut Context<Self>,
     ) {
-        let loading = self.runtime.provider_review_conversation(repository, number);
-        self.spawn_tracked(
-            copy::JOB_LOADING_REPO_PR_CONVERSATION,
-            loading,
+        spawn_conversation(
+            repository.map(|repository| self.runtime.review_conversation(repository, number)),
+            self.jobs.clone(),
+            self.messages.clone(),
+            move |view: &mut Self| view.repository_pull_requests.conversation_slot(number),
             cx,
-            move |view, outcome, cx| match outcome {
-                Ok(comments) => view.repository_pull_requests.apply_conversation(number, comments),
-                Err(error) => {
-                    view.report_operation_error(copy::REPO_PR_CONVERSATION_FAILED, &error, cx)
-                }
-            },
         );
     }
 
@@ -1100,7 +1101,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.refresh_merge_options(false, cx);
-        self.load_conversation(repository.clone(), number, cx);
+        self.load_conversation(Ok(repository.clone()), number, cx);
         let loading = self.runtime.repository_ci_insights(repository, number);
         spawn_ci_insights(
             self.jobs.clone(),

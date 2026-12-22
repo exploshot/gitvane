@@ -75,6 +75,7 @@ impl RepositoryView {
                         cx,
                     );
                 }
+                view.settle_dependency_selection(cx);
                 if let Some(rows) = rows {
                     view.load_dependency_releases(generation, rows, cx);
                 }
@@ -106,6 +107,23 @@ impl RepositoryView {
         );
     }
 
+    fn settle_dependency_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(selection) = self.history_deps_mut().settle_selection() {
+            self.load_dependency_selection(selection, false, cx);
+        }
+    }
+
+    fn apply_dependency_releases(
+        &mut self,
+        generation: u64,
+        fetch: ReleaseFetch,
+        cx: &mut Context<Self>,
+    ) {
+        self.history_deps_mut().apply_releases(generation, fetch);
+        self.settle_dependency_selection(cx);
+        cx.notify();
+    }
+
     fn load_dependency_releases(
         &mut self,
         generation: u64,
@@ -135,14 +153,14 @@ impl RepositoryView {
                     Ok(ReleaseFetch::Fetched(fetched)) => {
                         let policy_failure = fetched.policy_failure.clone();
                         let scan = ReleaseScan::begin(*fetched);
-                        view.history_deps_mut().apply_releases(generation, scan.snapshot());
+                        view.apply_dependency_releases(generation, scan.snapshot(), cx);
                         if let Some(error) = policy_failure {
                             view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
                         }
                         view.fetch_dependency_release_batch(generation, scan, cx);
                     }
                     Ok(ReleaseFetch::Offline) => {
-                        view.history_deps_mut().apply_releases(generation, ReleaseFetch::Offline);
+                        view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                     }
                     Err(error) => {
                         view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
@@ -183,7 +201,7 @@ impl RepositoryView {
                 }
                 match outcome {
                     Ok(ReleaseFetch::Offline) => {
-                        view.history_deps_mut().apply_releases(generation, ReleaseFetch::Offline);
+                        view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                     }
                     Ok(ReleaseFetch::Fetched(fetched)) => {
                         if let Some(error) = fetched.incident() {
@@ -197,7 +215,7 @@ impl RepositoryView {
                         if let Some(error) = scan.absorb(*fetched) {
                             view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
                         }
-                        view.history_deps_mut().apply_releases(generation, scan.snapshot());
+                        view.apply_dependency_releases(generation, scan.snapshot(), cx);
                         view.fetch_dependency_release_batch(generation, scan, cx);
                     }
                     Err(error) => {

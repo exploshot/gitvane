@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gitvane_gpui::element_ids::{
     FORGE_EMPTY_SELECTOR, FORGE_FAILED_SELECTOR, FORGE_LOADING_SELECTOR, FORGE_RETRY_ID,
 };
-use gitvane_gpui::model::{ForgeAction, ForgeBrowser};
+use gitvane_gpui::model::{ForgeAction, ForgeBrowser, ForgeListing};
 use gitvane_gpui::organisms::{ForgeHandler, ForgeRowMode, forge_repositories};
 use gpui::{Context, IntoElement, Render, ScrollHandle, TestAppContext, Window};
 use shared_types::forge_repository::{ForgeRepository, ForgeRepositoryPage, ForgeVisibility};
@@ -28,16 +28,19 @@ impl Render for Host {
 
 fn connected_browser() -> ForgeBrowser {
     let mut browser = ForgeBrowser::default();
-    browser.set_accounts(vec![ProviderAccount {
-        connection_id: "github".to_owned(),
-        kind: ProviderKind::GitHub,
-        deployment: ProviderDeployment::Cloud,
-        account_id: "1".to_owned(),
-        login: "mine".to_owned(),
-        api_origin: "https://api.github.com".to_owned(),
-        web_origin: "https://github.com".to_owned(),
-        server_version: None,
-    }]);
+    browser.set_accounts(
+        vec![ProviderAccount {
+            connection_id: "github".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "mine".to_owned(),
+            api_origin: "https://api.github.com".to_owned(),
+            web_origin: "https://github.com".to_owned(),
+            server_version: None,
+        }],
+        false,
+    );
     browser
 }
 
@@ -57,6 +60,9 @@ fn repository(name: &str) -> ForgeRepository {
 
 #[test]
 fn forge_listing_shows_loading_failure_retry_and_then_empty_results() {
+    let mut browser = ForgeBrowser::default();
+    browser.set_accounts(Vec::new(), true);
+    assert_eq!(browser.listing(), ForgeListing::Failed);
     let mut browser = connected_browser();
     let (generation, _) = browser.begin_query(false).unwrap().unwrap();
     let actions = Rc::new(RefCell::new(Vec::new()));
@@ -130,6 +136,10 @@ fn a_failed_second_page_keeps_the_loaded_rows_and_a_new_query_drops_them() {
     support::redraw(window);
     assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_none());
     host.update(window, |host, cx| {
+        let items = vec![repository("first"), repository("second")];
+        host.browser.apply(generation, ForgeRepositoryPage { items, page: 2, has_more: false });
+        let listed: Vec<_> = host.browser.rows().iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(listed, ["first", "second"]);
         host.browser.begin_query(false).unwrap().unwrap();
         assert!(host.browser.rows().is_empty());
         assert_eq!(host.browser.selected_count(), 0);

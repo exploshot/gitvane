@@ -1,14 +1,19 @@
 use shared_errors::Error;
 use shared_types::CommitNode;
+use shared_types::durable::MAX_GRAPH_PAGE_SIZE;
 
 use super::graph::commit_matches;
 use super::management::ManagementAction;
 use super::repository::Listing;
 
+const FIRST_PAGE_LIMIT: u32 = 50;
+const PAGE_GROWTH_FACTOR: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmoduleModalAction {
     Query(String),
     Select(usize),
+    LoadMore,
     Manage(ManagementAction),
 }
 
@@ -17,21 +22,52 @@ pub struct SubmoduleHistory {
     listing: Listing<(Vec<CommitNode>, bool)>,
     query: String,
     selected: Option<String>,
+    limit: u32,
+    growing: bool,
 }
 
 impl Default for SubmoduleHistory {
     fn default() -> Self {
-        Self { listing: Listing::Pending, query: String::new(), selected: None }
+        Self {
+            listing: Listing::Pending,
+            query: String::new(),
+            selected: None,
+            limit: FIRST_PAGE_LIMIT,
+            growing: false,
+        }
     }
 }
 
 impl SubmoduleHistory {
     pub fn set(&mut self, nodes: Vec<CommitNode>, more: bool) {
+        self.growing = false;
         self.listing = Listing::Listed((nodes, more));
     }
 
     pub fn fail(&mut self, error: Error) {
-        self.listing = Listing::Unavailable(error);
+        self.growing = false;
+        if self.listing.listed().is_none() {
+            self.listing = Listing::Unavailable(error);
+        }
+    }
+
+    pub fn limit(&self) -> u32 {
+        self.limit
+    }
+
+    pub fn can_grow(&self) -> bool {
+        !self.growing
+            && self.limit < MAX_GRAPH_PAGE_SIZE
+            && self.listing.listed().is_some_and(|(_, more)| *more)
+    }
+
+    pub fn grow(&mut self) -> bool {
+        let grows = self.can_grow();
+        if grows {
+            self.growing = true;
+            self.limit = self.limit.saturating_mul(PAGE_GROWTH_FACTOR).min(MAX_GRAPH_PAGE_SIZE);
+        }
+        grows
     }
 
     pub fn listing(&self) -> &Listing<(Vec<CommitNode>, bool)> {

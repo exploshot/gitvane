@@ -95,6 +95,11 @@ impl RemoteReopener for UnsupportedRemoteReopener {
     }
 }
 
+pub struct ProviderAccounts {
+    pub accounts: Vec<ProviderAccount>,
+    pub unavailable: Vec<store::ProviderProfileFailure>,
+}
+
 pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
@@ -539,14 +544,14 @@ impl DashboardSession {
             .await
     }
 
-    pub async fn provider_accounts(&self) -> Result<Vec<ProviderAccount>> {
+    pub async fn provider_accounts(&self) -> Result<ProviderAccounts> {
         let store = Arc::clone(&self.store);
         run_blocking(SESSION_OPERATION, move || {
             let loaded = store::list_provider_profiles(&store)?;
-            if let Some(failure) = loaded.unavailable.into_iter().next() {
-                return Err(failure.error);
-            }
-            Ok(loaded.profiles.into_iter().map(|profile| profile.account).collect())
+            Ok(ProviderAccounts {
+                accounts: loaded.profiles.into_iter().map(|profile| profile.account).collect(),
+                unavailable: loaded.unavailable,
+            })
         })
         .await
     }

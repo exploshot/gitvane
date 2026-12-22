@@ -75,7 +75,7 @@ use crate::views::{
     MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
     PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
     ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    StatusFooter,
+    SpaceSettingsRequested, SpacesView, StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
@@ -248,6 +248,7 @@ pub struct AppShell {
     source_focus: FocusHandle,
     focus_source: bool,
     settings: Option<Entity<SettingsView>>,
+    spaces: Option<Entity<SpacesView>>,
     focus_settings: bool,
     agents: Option<Entity<AgentsView>>,
     focus_agents: bool,
@@ -341,6 +342,7 @@ impl AppShell {
             source_focus: cx.focus_handle(),
             focus_source: false,
             settings: None,
+            spaces: None,
             focus_settings: false,
             agents: None,
             focus_agents: false,
@@ -519,7 +521,9 @@ impl AppShell {
                 let Some(shell) = this.upgrade() else { return };
                 shell.update(cx, |shell, cx| {
                     let before = shell.remote_health.health(Path::new(event.endpoint()));
-                    shell.remote_health.apply(&event);
+                    for recovered in shell.remote_health.apply(&event) {
+                        shell.retire_watch_stopped(recovered, cx);
+                    }
                     if let Err(error) = shell.remap_reconnected_tabs(&event, cx) {
                         shell.report(copy::REOPEN_FAILED, error, cx);
                     }
@@ -586,7 +590,7 @@ impl AppShell {
                     .filter_map(OpenRepository::view);
                 for view in views {
                     view.update(cx, |view, cx| {
-                        view.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx)
+                        view.refresh_impact(&RepositoryWatchImpact::everything(), cx)
                     });
                 }
             }
@@ -597,6 +601,11 @@ impl AppShell {
         }
     }
 
+    fn retire_watch_stopped(&self, endpoint: String, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(endpoint, MessageKind::RemoteWatchStopped);
+        self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+    }
+
     fn report_watch_stopped(&mut self, endpoint: String, cx: &mut Context<Self>) {
         let remote = self.remote_runtime();
         let name = match repository_display(Path::new(&endpoint), remote.as_deref()) {
@@ -605,6 +614,7 @@ impl AppShell {
         };
         let shell = cx.weak_entity();
         let messages = self.messages.clone();
+        let key = MessageKey::bare(endpoint.clone(), MessageKind::RemoteWatchStopped);
         let action = ToastAction::new(copy::REWATCH_REMOTE, move |_, cx| {
             let endpoint = endpoint.clone();
             if shell.update(cx, |shell, cx| shell.restart_watch(endpoint, cx)).is_err() {
@@ -613,13 +623,7 @@ impl AppShell {
             }
         });
         self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Error,
-                copy::REMOTE_WATCH_STOPPED,
-                Some(name),
-                Some(action),
-                cx,
-            )
+            messages.push_keyed_with_action(key, copy::REMOTE_WATCH_STOPPED, name, action, cx)
         });
     }
 
@@ -645,6 +649,7 @@ impl AppShell {
             {
                 shell.update(cx, |shell, cx| {
                     shell.remote_health.rewatched(&endpoint);
+                    shell.retire_watch_stopped(endpoint, cx);
                     cx.notify();
                 });
             }
@@ -686,9 +691,23 @@ impl AppShell {
             this.dashboard.update(cx, |dashboard, cx| dashboard.set_agent_runs(runs, cx));
         })
         .detach();
+        self.spaces =
+            backend.space_backend().map_err(|error| tracing::warn!(%error)).ok().map(|spaces| {
+                cx.new(|cx| SpacesView::new(spaces, jobs.clone(), messages.clone(), cx))
+            });
+        if let Some(spaces) = &self.spaces {
+            cx.subscribe(spaces, |this, _, event: &SpaceSettingsRequested, cx| {
+                this.open_settings(SettingsDestination::Managed(event.0), cx)
+            })
+            .detach();
+        }
+        let spaces = self.spaces.clone();
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
+            if let Some(spaces) = spaces {
+                view.attach_spaces(spaces, cx);
+            }
             view
         });
         cx.subscribe(&settings, move |this, _, _: &SettingsApplied, cx| {
@@ -1847,8 +1866,14 @@ impl AppShell {
             cx,
             |this, outcome, cx| {
                 this.first_run = match outcome {
-                    Ok(accounts) if accounts.is_empty() => FirstRun::AwaitingRecents,
-                    Ok(_) => FirstRun::Done,
+                    Ok(loaded) => {
+                        let unconnected =
+                            loaded.accounts.is_empty() && loaded.unavailable.is_empty();
+                        for failure in loaded.unavailable {
+                            this.report(copy::ACCOUNTS_LOAD_FAILED, failure.error, cx);
+                        }
+                        if unconnected { FirstRun::AwaitingRecents } else { FirstRun::Done }
+                    }
                     Err(error) => {
                         this.report(copy::ACCOUNTS_LOAD_FAILED, error, cx);
                         FirstRun::Done
@@ -2249,6 +2274,9 @@ impl AppShell {
             cx.new(|cx| RepositoryView::new(runtime, path, header, messages, jobs, drafts, cx));
         if let Some(backend) = self.backend.clone() {
             view.update(cx, |view, cx| view.attach_managed(backend, cx));
+        }
+        if let Some(spaces) = self.spaces.clone() {
+            view.update(cx, |view, cx| view.attach_spaces(spaces, cx));
         }
         if self.store.is_some()
             && let Some(scope) = self.stored_diff_scope(cx)
@@ -3268,6 +3296,7 @@ impl Render for AppShell {
             .children(palette_overlay)
             .children(source_overlay)
             .children(forge_overlay)
+            .children(self.spaces.clone())
             .child(self.feedback.clone())
             .children(window_resize_edges(window))
     }

@@ -126,10 +126,9 @@ impl Mounted<'_> {
         })
     }
 
-    fn finished_since(&mut self, label: &str, first_id: u64) -> bool {
-        self.jobs.read_with(&*self.cx, |jobs, _| {
-            jobs.finished().iter().any(|job| job.label.as_ref() == label && job.id >= first_id)
-        })
+    fn running(&mut self, label: &str) -> bool {
+        self.jobs
+            .read_with(&*self.cx, |jobs, _| jobs.running().any(|job| job.label.as_ref() == label))
     }
 
     fn settled(&mut self) -> bool {
@@ -408,9 +407,14 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
             mounted.cx.update(|window, cx| window.dispatch_event(event, cx));
         }
     }
+    assert!(
+        mounted.started_jobs() > first_reveal_job,
+        "the ref click started no reveal\n{}",
+        mounted.diagnostic()
+    );
     assert_eq!(mounted.selected(), Some(local.clone()));
     mounted.wait_until(
-        |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
+        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
         "the slow reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
@@ -440,8 +444,9 @@ fn clearing_selection_for_the_composer_supersedes_a_pending_reveal() {
         gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_COMMIT)
             .to_string(),
     );
+    assert!(mounted.started_jobs() > first_job, "{}", mounted.diagnostic());
     mounted.wait_until(
-        |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_job),
+        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
         "reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "jobs never settled");

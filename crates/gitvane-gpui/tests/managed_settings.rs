@@ -11,7 +11,9 @@ use gitvane_core::remote_reopen::{
     RemoteSession, RemoteSessionConnector, SessionFuture, SessionRemoteReopener,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::managed_row_selector;
+use gitvane_gpui::element_ids::{
+    ACCOUNT_CANCEL_ID, ACCOUNT_CONNECT_SELECTOR, ACCOUNT_OPEN_ID, managed_row_selector,
+};
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
@@ -34,11 +36,15 @@ use shared_types::{RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing}
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::DashboardSession;
 
+use crate::click_support::click;
+use crate::support::bounds;
+
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
 const SEEDED_LOGIN: &str = "seeded-login";
 const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "credential"];
 const REJECTED_ACCOUNT: &str = "not a valid account id";
+const KEY_ESCAPE: &str = "escape";
 const ORIGIN: &str = "origin";
 const MAIN: &str = "main";
 const REPOSITORY_INFO_ROWS: usize = 3;
@@ -410,6 +416,23 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
 }
 
+#[gpui::test]
+fn showing_the_same_repository_again_reads_its_commit_signing_once(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let idle =
+        |cx: &mut VisualTestContext| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0;
+    assert!(settle(window_cx, idle));
+    let before = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count());
+    let repository = fixture.directory.path().to_path_buf();
+    fixture.view.update(window_cx, |view, cx| {
+        view.set_repository(Some(repository.clone()), cx);
+        view.set_repository(Some(repository), cx);
+    });
+    assert!(settle(window_cx, idle));
+    let started = fixture.jobs.read_with(window_cx, |jobs, _| jobs.started_count()) - before;
+    assert_eq!(started, 1);
+}
+
 fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome> {
     fixture.jobs.read_with(cx, |jobs, _| {
         jobs.finished()
@@ -435,6 +458,26 @@ fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
     assert!(settle(window_cx, |cx| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
     assert_eq!(sign_in_jobs(&fixture, window_cx), vec![JobOutcome::Failed]);
+}
+
+#[gpui::test]
+fn the_account_form_is_a_dialog_that_escape_and_cancel_close(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    fixture.view.update(window_cx, |view, cx| view.select_managed(ManagedPage::GitAccounts, cx));
+    assert!(settle(window_cx, |cx| loaded_rows(&fixture, cx).is_some()));
+    let shown = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        bounds(cx, ACCOUNT_CONNECT_SELECTOR.to_owned()).is_some()
+    };
+    assert!(!shown(window_cx));
+    click(window_cx, ACCOUNT_OPEN_ID.to_owned());
+    assert!(shown(window_cx));
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert!(!shown(window_cx));
+    click(window_cx, ACCOUNT_OPEN_ID.to_owned());
+    assert!(shown(window_cx));
+    click(window_cx, ACCOUNT_CANCEL_ID.to_owned());
+    assert!(!shown(window_cx));
 }
 
 const REMEMBERED_EMAIL: &str = "reporter@example.com";

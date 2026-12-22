@@ -178,6 +178,7 @@ pub const SAVED_MOVE_OUT_OF_RANGE: &str = "That view cannot move any further.";
 pub const SAVED_REORDER_FAILED: &str = "Could not reorder saved views";
 pub const JOB_REORDERING_VIEWS: &str = "Reordering saved views";
 pub const JOB_LOADING_SAVED: &str = "Loading saved filters and views";
+pub const JOB_LOADING_REPO_VIEWS: &str = "Loading the repository's saved views";
 pub const JOB_SAVING_FILTER: &str = "Saving filter";
 pub const JOB_SAVING_VIEW: &str = "Saving view";
 pub const JOB_DELETING_SAVED: &str = "Deleting saved entry";

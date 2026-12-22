@@ -62,7 +62,7 @@ use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
     RepositoryView, open_external, pull_request_command_work, spawn_ci_insights,
-    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
+    spawn_conversation, spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -431,7 +431,15 @@ impl PullRequestPanel {
         let teams = self.runtime.viewer_teams();
         let deferrals = self.runtime.deferrals();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
+            let outcome = match loading.await.and_then(|loaded| Ok((loaded, now_seconds()?))) {
+                Ok((loaded, now)) => Ok(cx
+                    .background_spawn(async move {
+                        let checks = check_items(&loaded, now);
+                        (loaded, now, checks)
+                    })
+                    .await),
+                Err(error) => Err(error),
+            };
             let teams = teams.await;
             let deferrals = deferrals.await;
             let Some(panel) = this.upgrade() else {
@@ -450,7 +458,7 @@ impl PullRequestPanel {
     fn finish_reload(
         &mut self,
         generation: u64,
-        outcome: Result<(DashboardPullRequests, i64)>,
+        outcome: Result<(DashboardPullRequests, i64, Vec<QueueItem>)>,
         (teams, deferrals): (Result<Vec<ConnectionViewerTeams>>, Result<Vec<PullRequestDeferral>>),
         cx: &mut Context<Self>,
     ) -> bool {
@@ -470,7 +478,8 @@ impl PullRequestPanel {
         }
         let sweep_requested = std::mem::take(&mut self.sweep_pending);
         match outcome {
-            Ok((loaded, now)) => {
+            Ok((loaded, now, checks)) => {
+                self.check_queue = checks;
                 let needs_sweep = sweep_requested && loaded.needs_initial_sweep;
                 self.apply(loaded, now, cx);
                 needs_sweep
@@ -530,7 +539,6 @@ impl PullRequestPanel {
                 None => messages.dismiss_key(&hidden_key, cx),
             }
         });
-        self.check_queue = check_items(&loaded, now);
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild(cx);
@@ -762,44 +770,20 @@ impl PullRequestPanel {
         });
     }
 
-    fn load_conversation(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
-        let loading = ReviewTarget::from_row(row).repository().and_then(|repository| {
-            Ok(self.runtime.repositories()?.provider_review_conversation(repository, row.number))
+    fn load_conversation(&self, row: &PullRequestRowView, cx: &mut Context<Self>) {
+        let reads = ReviewTarget::from_row(row).repository().and_then(|repository| {
+            Ok(self.runtime.repositories()?.review_conversation(repository, row.number))
         });
-        let loading = match loading {
-            Ok(loading) => loading,
-            Err(error) => {
-                self.report_conversation_failure(&error, cx);
-                return;
-            }
-        };
         let key = row.key.clone();
-        self.spawn_tracked(
-            copy::JOB_LOADING_REPO_PR_CONVERSATION,
-            loading,
-            cx,
-            move |panel, outcome, cx| {
-                if panel.selected.as_deref() != Some(key.as_str()) {
-                    return;
-                }
-                match outcome {
-                    Ok(comments) => panel.conversation = Some(comments),
-                    Err(error) => panel.report_conversation_failure(&error, cx),
-                }
+        spawn_conversation(
+            reads,
+            self.jobs.clone(),
+            self.messages.clone(),
+            move |panel: &mut Self| {
+                (panel.selected.as_deref() == Some(key.as_str())).then_some(&mut panel.conversation)
             },
+            cx,
         );
-    }
-
-    fn report_conversation_failure(&self, error: &Error, cx: &mut Context<Self>) {
-        let key = MessageKey::bare(copy::PR_CONVERSATION_GROUP, MessageKind::PullRequestNotice);
-        self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(
-                key,
-                copy::REPO_PR_CONVERSATION_FAILED,
-                Some(failure_detail(error)),
-                cx,
-            )
-        });
     }
 
     fn load_ci(&mut self, cx: &mut Context<Self>) {

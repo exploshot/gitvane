@@ -391,3 +391,42 @@ fn sentinel_entry(repo: &Repository) -> String {
         )
     )
 }
+
+#[test]
+fn restore_keeps_the_files_whose_content_the_index_does_not_hold() {
+    let fixture = build_multi_hunk_fixture("restore-untracked-again");
+    write_file(&fixture.path, "b.txt", "committed\n");
+    stage(&fixture.repo, "b.txt");
+    let parent = fixture.repo.head().unwrap().target();
+    commit_all(&fixture.repo, "add b", parent);
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(Path::new("b.txt")).unwrap();
+    index.write().unwrap();
+    write_file(&fixture.path, "new.txt", "not stored anywhere else\n");
+    let added = std::process::Command::new("git")
+        .args(["add", "--intent-to-add", "--", "new.txt"])
+        .current_dir(&fixture.path)
+        .status()
+        .unwrap();
+    assert!(added.success());
+
+    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()]).unwrap();
+
+    let read = |path: &str| std::fs::read_to_string(fixture.path.join(path)).unwrap();
+    assert_eq!(read("a.txt"), numbered_lines());
+    assert_eq!(read("b.txt"), "committed\n");
+    assert_eq!(read("new.txt"), "not stored anywhere else\n");
+}
+
+#[test]
+fn restore_replaces_a_file_that_stands_in_place_of_a_tracked_directory() {
+    let fixture = build_multi_hunk_fixture("restore-blocked-parent");
+    write_file(&fixture.path, "d/f.txt", "staged\n");
+    stage(&fixture.repo, "d/f.txt");
+    std::fs::remove_dir_all(fixture.path.join("d")).unwrap();
+    write_file(&fixture.path, "d", "in the way\n");
+
+    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()]).unwrap();
+
+    assert_eq!(std::fs::read_to_string(fixture.path.join("d/f.txt")).unwrap(), "staged\n");
+}

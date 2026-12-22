@@ -14,6 +14,7 @@ use gitvane_core::team_document_endpoint::PeerDocumentReplica;
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::multiplan::MultiplanSize;
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
@@ -23,8 +24,9 @@ use store::{
     StoredProviderKind,
 };
 use team_docs::{
-    DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, SignedUpdate,
-    ThreadComment, ThreadDocument, ThreadRecord,
+    DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, ProgrammeGroup,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, SignedUpdate, ThreadComment,
+    ThreadDocument, ThreadRecord,
 };
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
@@ -96,14 +98,34 @@ fn open_replica(
     ))
 }
 
+fn statement(plan: &str, title: &str) -> ProgrammeStatement {
+    ProgrammeStatement {
+        outline: ProgrammeOutline { title: title.to_owned(), goal: None },
+        groups: vec![ProgrammeGroup { id: "g".to_owned(), label: "Group".to_owned(), order: 0 }],
+        plans: vec![ProgrammePlan {
+            id: plan.to_owned(),
+            key: plan.to_owned(),
+            title: title.to_owned(),
+            repository: "acme/app".to_owned(),
+            group: "g".to_owned(),
+            steps: Vec::new(),
+            size: MultiplanSize::S,
+            estimated_minutes: None,
+            url: None,
+        }],
+        dependencies: Vec::new(),
+        facts: Vec::new(),
+    }
+}
+
 fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title: &str) -> Side {
     let root = tempfile::tempdir().unwrap();
     let repository = root.path().join("repository");
     git2::Repository::init(&repository).unwrap();
     let repository_text = repository.to_str().unwrap().to_owned();
-    let seed = MultiplanDocument::new(seed_peer).unwrap();
-    seed.set_title(plan, title).unwrap();
+    let seed = MultiplanDocument::named(DOCUMENT, seed_peer).unwrap();
     let key = DeviceKey::load_or_create_marked(vault).unwrap().0;
+    seed.state(&key, Some(&statement(plan, title))).unwrap();
     publish_team_document(
         &repository_text,
         DOCUMENT,
@@ -119,11 +141,18 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
 }
 
 fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
-    let merged = MultiplanDocument::new(MERGE_PEER).unwrap();
+    let members = trusted.iter().map(DeviceId::to_hex).collect();
+    let merged = MultiplanDocument::named(DOCUMENT, MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
-        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap().1).unwrap();
+        let opened = SignedUpdate::open(&update.bytes, DOCUMENT, repository, trusted).unwrap();
+        merged.merge(opened.payload()).unwrap();
     }
-    vec![merged.title(SERVER_PLAN).unwrap(), merged.title(CLIENT_PLAN).unwrap()]
+    let programme = merged.programme(&members).unwrap().unwrap();
+    let title = |plan: &str| {
+        let held = programme.plans.iter().find(|held| held.plan.id == plan);
+        held.map(|held| held.plan.title.clone())
+    };
+    vec![title(SERVER_PLAN), title(CLIENT_PLAN)]
 }
 
 #[tokio::test]

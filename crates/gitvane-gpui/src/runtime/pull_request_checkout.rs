@@ -134,9 +134,14 @@ pub(super) async fn provider_kind(
     session: &DashboardSession,
     connection_id: &str,
 ) -> Result<ProviderKind> {
-    session
-        .provider_accounts()
-        .await?
+    let loaded = session.provider_accounts().await?;
+    if let Some(failure) =
+        loaded.unavailable.into_iter().find(|failure| failure.connection_id == connection_id)
+    {
+        return Err(failure.error);
+    }
+    loaded
+        .accounts
         .into_iter()
         .find(|account| account.connection_id == connection_id)
         .map(|account| account.kind)

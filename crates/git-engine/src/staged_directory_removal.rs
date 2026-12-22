@@ -103,13 +103,6 @@ fn create_reserved_quarantine(parent: &OwnedFd, name: &OsStr) -> io::Result<Owne
 }
 
 #[cfg(unix)]
-#[derive(Clone, Copy)]
-pub enum SnapshotRemovalPhase {
-    Recorded,
-    RootMoved,
-}
-
-#[cfg(unix)]
 struct SnapshotBounds<'a> {
     parent: Option<(u64, u64)>,
     root: Option<(u64, u64)>,
@@ -553,23 +546,6 @@ pub fn remove_snapshot_directory(
         entries,
         SnapshotBounds { parent: None, root: None, protected: None },
         record_quarantine,
-        |_, _| Ok(()),
-    )
-}
-
-#[cfg(unix)]
-pub fn remove_snapshot_directory_recorded_with(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds { parent: None, root: None, protected: None },
-        record_quarantine,
-        after_phase,
     )
 }
 
@@ -591,7 +567,6 @@ pub fn remove_snapshot_directory_bound_all_recorded(
             protected: protected_entry,
         },
         record_quarantine,
-        |_, _| Ok(()),
     )
 }
 
@@ -601,7 +576,6 @@ fn remove_snapshot_directory_bound_with_record(
     entries: &[SnapshotEntry],
     bounds: SnapshotBounds<'_>,
     mut record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    mut after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let SnapshotBounds { parent: expected_parent, root: expected_root, protected: protected_entry } =
         bounds;
@@ -686,7 +660,6 @@ fn remove_snapshot_directory_bound_with_record(
         unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
         return Err(error);
     }
-    after_phase(SnapshotRemovalPhase::Recorded, &quarantine_path)?;
     let removal = (|| -> io::Result<()> {
         restore_owner_access(&root_directory, &root_identity)?;
         let mut retained_name = None;
@@ -800,10 +773,6 @@ fn remove_snapshot_directory_bound_with_record(
             )?;
             return Err(error.into());
         }
-        after_phase(
-            SnapshotRemovalPhase::RootMoved,
-            &quarantine_path.join(SNAPSHOT_ROOT_QUARANTINE_NAME),
-        )?;
         let moved =
             match snapshot_stat(&quarantine_directory, OsStr::new(SNAPSHOT_ROOT_QUARANTINE_NAME)) {
                 Ok(metadata) => metadata,

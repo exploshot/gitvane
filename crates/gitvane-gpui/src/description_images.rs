@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -197,15 +198,20 @@ struct Description {
     text: SharedString,
 }
 
+struct Parsed {
+    segments: Rc<[BodySegment]>,
+    preview: Option<Preview>,
+}
+
 struct Preview {
     source: ImageSource,
     focus: FocusHandle,
     previous: Option<FocusHandle>,
 }
 
-fn dismiss(state: &Entity<Option<Preview>>, window: &mut Window, cx: &mut App) {
-    state.update(cx, |preview, cx| {
-        if let Some(previous) = preview.take().and_then(|item| item.previous) {
+fn dismiss(state: &Entity<Parsed>, window: &mut Window, cx: &mut App) {
+    state.update(cx, |parsed, cx| {
+        if let Some(previous) = parsed.preview.take().and_then(|item| item.previous) {
             window.focus(&previous, cx);
         }
         cx.notify();
@@ -216,29 +222,31 @@ impl RenderOnce for Description {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut hash = DefaultHasher::new();
         (&self.scope, &self.text).hash(&mut hash);
+        let text = self.text;
         let state = window.use_keyed_state(
             gpui::ElementId::NamedInteger(self.id.clone(), hash.finish()),
             cx,
-            |_, _| None::<Preview>,
+            move |_, _| Parsed { segments: body_segments(&text).into(), preview: None },
         );
         let open = state.clone();
         let scope = self.scope.clone();
         let id = self.id;
-        let text = v_flex().gap_2().children(
-            body_segments(&self.text).into_iter().enumerate().map(
-                |(index, segment)| match segment {
-                    BodySegment::Diagram { source } => diagram_block((id.clone(), index), &source),
+        let segments = Rc::clone(&state.read(cx).segments);
+        let text =
+            v_flex().gap_2().children(segments.iter().enumerate().map(|(index, segment)| {
+                match segment {
+                    BodySegment::Diagram { source } => diagram_block((id.clone(), index), source),
                     BodySegment::Markdown(prose) => {
                         let open = open.clone();
                         let scope = scope.clone();
-                        markdown_text((id.clone(), index), prose)
+                        markdown_text((id.clone(), index), prose.clone())
                             .on_image_click(move |source, window, cx| {
                                 let Some(source) = scope.cached(source, window, cx) else { return };
-                                open.update(cx, |preview, cx| {
+                                open.update(cx, |parsed, cx| {
                                     let focus = cx.focus_handle();
                                     let previous = window.focused(cx);
                                     window.focus(&focus, cx);
-                                    *preview = Some(Preview { source, focus, previous });
+                                    parsed.preview = Some(Preview { source, focus, previous });
                                     cx.notify();
                                 });
                             })
@@ -249,18 +257,14 @@ impl RenderOnce for Description {
                         suggested,
                         original_emphases,
                         suggested_emphases,
-                    } => suggestion_block(
-                        &original,
-                        &original_emphases,
-                        &suggested,
-                        &suggested_emphases,
-                    )
-                    .into_any_element(),
-                },
-            ),
-        );
+                    } => {
+                        suggestion_block(original, original_emphases, suggested, suggested_emphases)
+                            .into_any_element()
+                    }
+                }
+            }));
         let body = image_cache(self.scope).w_full().child(text);
-        let Some(preview) = state.read(cx) else { return body };
+        let Some(preview) = &state.read(cx).preview else { return body };
         let keyboard = state.clone();
         let viewport = window.viewport_size();
         let overlay = dismissable_overlay(

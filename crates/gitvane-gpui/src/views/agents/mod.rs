@@ -7,8 +7,8 @@ use std::time::{Instant, SystemTime};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, Stateful,
-    WeakEntity, Window, div,
+    ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render,
+    ScrollHandle, Stateful, WeakEntity, Window, div, px,
 };
 use gpui_base::v_flex;
 
@@ -37,6 +37,7 @@ use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
     agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
     flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_workspace,
+    sync_console,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
@@ -65,7 +66,9 @@ pub struct AgentsView {
     task: Option<AgentTaskDraft>,
     task_focus: FocusHandle,
     published_attention: Option<String>,
-    console_scroll: ScrollHandle,
+    console_list: ListState,
+    flow_rail_scroll: ScrollHandle,
+    flow_runs_scroll: ScrollHandle,
     runs_scroll: ScrollHandle,
     repository: Option<PathBuf>,
     shown: bool,
@@ -112,7 +115,9 @@ impl AgentsView {
             task: None,
             task_focus: cx.focus_handle(),
             published_attention: None,
-            console_scroll: ScrollHandle::new(),
+            console_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX)),
+            flow_rail_scroll: ScrollHandle::new(),
+            flow_runs_scroll: ScrollHandle::new(),
             runs_scroll: ScrollHandle::new(),
             repository: None,
             shown: false,
@@ -416,7 +421,8 @@ impl AgentsView {
 
     fn follow_console(&self) {
         if self.runs.console().follow {
-            self.console_scroll.scroll_to_bottom();
+            sync_console(&self.runs, &self.console_list);
+            self.console_list.scroll_to_end();
         }
     }
 
@@ -1208,7 +1214,7 @@ impl Render for AgentsView {
                         .child(agent_run_inspector(
                             &self.runs,
                             now,
-                            &self.console_scroll,
+                            &self.console_list,
                             &on_run_action,
                             panels,
                         )),
@@ -1231,9 +1237,21 @@ impl Render for AgentsView {
                 .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
                 pane(
                     row()
-                        .child(flow_rail(&self.model, now, &flow_search, &on_action))
+                        .child(flow_rail(
+                            &self.model,
+                            now,
+                            &flow_search,
+                            &self.flow_rail_scroll,
+                            &on_action,
+                        ))
                         .child(split_gutter(Some(rail_handle)))
-                        .child(flow_workspace(&self.model, now, &designer, &on_action))
+                        .child(flow_workspace(
+                            &self.model,
+                            now,
+                            &designer,
+                            &self.flow_runs_scroll,
+                            &on_action,
+                        ))
                         .children(
                             panel
                                 .map(|panel| [split_gutter(panel_handle), panel.into_any_element()])

@@ -113,13 +113,13 @@ use crate::molecules::{
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
     CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
-    CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ContextHost, DependencyLens,
-    DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction, GraphInsightsProps,
-    GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction,
-    MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor,
-    StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
+    CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ConflictScrolls, ContextHost,
+    DependencyLens, DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction,
+    GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, LayoutAction,
+    LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions,
+    SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
+    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
     compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
@@ -251,6 +251,7 @@ struct HistoryScopes {
     working: Entity<ScopedView<RepositoryView>>,
     issues: Entity<ScopedView<RepositoryView>>,
     pull_requests: Entity<ScopedView<RepositoryView>>,
+    pull_request_detail: Entity<ScopedView<RepositoryView>>,
     dependencies: Entity<ScopedView<RepositoryView>>,
 }
 
@@ -276,6 +277,12 @@ impl HistoryScopes {
                 parent,
                 messages,
                 RepositoryView::pull_requests_scope,
+                cx,
+            ),
+            pull_request_detail: ScopedView::new(
+                parent,
+                messages,
+                RepositoryView::pull_request_detail_scope,
                 cx,
             ),
             dependencies: ScopedView::probed(
@@ -396,7 +403,7 @@ pub struct RepositoryView {
     detail: Rc<DetailModel>,
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
-    conflict_hunk_scroll: ScrollHandle,
+    conflict_scrolls: ConflictScrolls,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -611,7 +618,7 @@ impl RepositoryView {
             detail: Rc::default(),
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
-            conflict_hunk_scroll: ScrollHandle::new(),
+            conflict_scrolls: ConflictScrolls::default(),
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -5872,6 +5879,14 @@ impl RepositoryView {
         };
         let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
         Some(self.pull_requests_surface(&data.branches, width, cx).into_any_element())
+    }
+
+    fn pull_request_detail_scope(
+        &mut self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        Some(self.pull_request_detail_surface(cx).into_any_element())
     }
 
     fn dependencies_scope(

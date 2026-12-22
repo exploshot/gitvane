@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, px};
+use gpui::{AnyElement, Div, ScrollHandle, px};
 
 use crate::atoms::{ActionHandler, SurfaceVariant, action_click, surface};
 use crate::copy;
@@ -40,6 +40,7 @@ fn selected_body(
     summary: &FlowSummary,
     now_seconds: i64,
     designer: &FlowDesigner<'_>,
+    runs_scroll: &ScrollHandle,
     on_action: &ActionHandler<FlowAction>,
 ) -> Vec<AnyElement> {
     let tab = model.runs().tab();
@@ -53,7 +54,9 @@ fn selected_body(
                 .child(flow_designer(designer, definition, model))
                 .into_any_element()
         }),
-        FlowTab::Runs => Some(flow_runs(model, now_seconds, on_action).into_any_element()),
+        FlowTab::Runs => {
+            Some(flow_runs(model, now_seconds, runs_scroll, on_action).into_any_element())
+        }
     };
     [
         Some(flow_header(summary, model, on_action).into_any_element()),
@@ -69,10 +72,13 @@ pub fn flow_workspace(
     model: &FlowLibraryModel,
     now_seconds: i64,
     designer: &FlowDesigner<'_>,
+    runs_scroll: &ScrollHandle,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let body = match model.selected() {
-        Some(summary) => selected_body(model, summary, now_seconds, designer, on_action),
+        Some(summary) => {
+            selected_body(model, summary, now_seconds, designer, runs_scroll, on_action)
+        }
         None => vec![
             empty_state(copy::FLOWS_SELECT_PROMPT, None, FLOW_WORKSPACE_EMPTY_SELECTOR)
                 .into_any_element(),

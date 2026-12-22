@@ -1,12 +1,12 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, ListState, SharedString, div, px, rgb};
 use shared_types::AgentRun;
 use shared_types::agent_history::AgentArtifact;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, ScrollRegion, SurfaceVariant, action_click, badge, button,
-    muted_text, press, pressable, progress_bar, scrollbar_frame, secondary_button, section_title,
+    muted_text, press, pressable, progress_bar, resize_list, secondary_button, section_title,
     surface,
 };
 use crate::copy;
@@ -14,8 +14,8 @@ use crate::element_ids::{
     AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
     AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_INSPECTOR_ID,
     AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID,
-    AGENT_RUNS_EMPTY_SELECTOR, SCROLL_FRAME_SUFFIX, agent_run_artifact_id,
-    agent_run_console_tab_id, agent_run_detail_tab_id, agent_run_toolbar_id,
+    AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
+    agent_run_detail_tab_id, agent_run_toolbar_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
-    inspector_mono_field_row, labelled_row, log_box, selectable_tab, timeline_rows,
+    inspector_mono_field_row, labelled_row, log_list, selectable_tab, timeline_rows,
 };
 use crate::organisms::{discard_confirmation, scrim_modal};
 use crate::theme::{self, ThemeStyle};
@@ -116,13 +116,11 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
     let console = model.console();
     let plain =
         |text: &str, color: u32| LogLine { text: SharedString::from(text.to_owned()), color };
+    let shared = |text: &SharedString| LogLine { text: text.clone(), color: palette.text };
     let buffered = |buffer: &crate::model::LineBuffer| {
         let dropped = (buffer.dropped() > 0)
             .then(|| plain(&copy::agent_runs_dropped_lines(buffer.dropped()), palette.text_muted));
-        dropped
-            .into_iter()
-            .chain(buffer.lines().iter().map(|line| plain(line, palette.text)))
-            .collect::<Vec<_>>()
+        dropped.into_iter().chain(buffer.lines().iter().map(shared)).collect::<Vec<_>>()
     };
     match console.tab {
         ConsoleTab::Output if model.output_pending() => {
@@ -143,6 +141,10 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
             }
         }
     }
+}
+
+pub fn sync_console(model: &AgentRunsModel, list: &ListState) {
+    resize_list(list, console_lines(model).len(), theme::LOG_ROW_PX);
 }
 
 fn artifact_row(
@@ -195,13 +197,10 @@ fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> D
         }))
 }
 
-fn console(
-    model: &AgentRunsModel,
-    now_seconds: i64,
-    scroll: &ScrollHandle,
-    on_action: &Handler,
-) -> Div {
+fn console(model: &AgentRunsModel, now_seconds: i64, list: &ListState, on_action: &Handler) -> Div {
     let console = model.console();
+    let lines = console_lines(model);
+    resize_list(list, lines.len(), theme::LOG_ROW_PX);
     let tabs = ConsoleTab::EVERY.into_iter().map(|tab| {
         selectable_tab(
             agent_run_console_tab_id(tab),
@@ -224,20 +223,16 @@ fn console(
                 .then(|| artifacts(model, now_seconds, on_action)),
         )
         .child(
-            scrollbar_frame(
-                (ElementId::from(AGENT_RUN_CONSOLE_ID), SCROLL_FRAME_SUFFIX),
-                scroll,
-                log_box(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, console_lines(model)),
-            )
-            .h(px(theme::AGENT_CONSOLE_HEIGHT_PX))
-            .flex_none(),
+            log_list(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, list, lines)
+                .h(px(theme::AGENT_CONSOLE_HEIGHT_PX))
+                .flex_none(),
         )
 }
 
 pub fn agent_run_inspector(
     model: &AgentRunsModel,
     now_seconds: i64,
-    scroll: &ScrollHandle,
+    list: &ListState,
     on_action: &Handler,
     panels: Vec<DetailPanel>,
 ) -> Div {
@@ -269,7 +264,7 @@ pub fn agent_run_inspector(
         .child(tab(DETAIL_TAB_CONSOLE, copy::AGENT_RUN_DETAIL_CONSOLE))
         .children(panels.iter().map(|&(id, label, _)| tab(id, label)));
     let body = if selected == DETAIL_TAB_CONSOLE {
-        console(model, now_seconds, scroll, on_action).into_any_element()
+        console(model, now_seconds, list, on_action).into_any_element()
     } else if let Some((.., body)) = panels.into_iter().find(|(id, ..)| *id == selected) {
         body
     } else {

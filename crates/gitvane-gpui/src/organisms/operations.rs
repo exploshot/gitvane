@@ -355,11 +355,20 @@ pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAc
     )
 }
 
+#[derive(Default)]
+pub struct ConflictScrolls {
+    pub hunks: ScrollHandle,
+    pub ancestor: ScrollHandle,
+    pub ours: ScrollHandle,
+    pub result: ScrollHandle,
+    pub theirs: ScrollHandle,
+}
+
 pub fn conflicts_panel(
     model: &ConflictsModel,
     on_action: &ActionHandler<OperationAction>,
     result_field: Option<TextInput>,
-    hunk_scroll: &ScrollHandle,
+    scrolls: &ConflictScrolls,
 ) -> Div {
     let header = layout::inline(layout::LOOSE).child(section_title(copy::CONFLICTS_TITLE)).child(
         muted_text(SharedString::from(copy::conflict_progress(
@@ -417,6 +426,7 @@ pub fn conflicts_panel(
             conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
             copy::CONFLICT_RESULT,
             selected.result(),
+            &scrolls.result,
         ),
     };
     let ancestor = model.ancestor_shown().then(|| {
@@ -424,6 +434,7 @@ pub fn conflicts_panel(
             conflict_pane_id(CONFLICT_PANE_ANCESTOR_SLUG),
             copy::CONFLICT_ANCESTOR,
             Some(&selected.ancestor),
+            &scrolls.ancestor,
         )
     });
     let ancestor_label = if model.ancestor_shown() {
@@ -441,12 +452,14 @@ pub fn conflicts_panel(
             conflict_pane_id(CONFLICT_PANE_OURS_SLUG),
             copy::CONFLICT_OURS,
             Some(&selected.ours),
+            &scrolls.ours,
         ))
         .child(result_pane)
         .child(conflict_pane(
             conflict_pane_id(CONFLICT_PANE_THEIRS_SLUG),
             copy::CONFLICT_THEIRS,
             Some(&selected.theirs),
+            &scrolls.theirs,
         ));
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
@@ -456,7 +469,7 @@ pub fn conflicts_panel(
         .children(selected.editor.as_ref().map(|editor| {
             scrollbar_frame(
                 (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
-                hunk_scroll,
+                &scrolls.hunks,
                 div().id(CONFLICT_HUNK_LIST_ID).flex().flex_col().children(hunk_rows(
                     editor,
                     selected.hunk_cursor(),

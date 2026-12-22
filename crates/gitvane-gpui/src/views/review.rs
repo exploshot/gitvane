@@ -10,9 +10,9 @@ use gitvane_core::issue_intake::{IssueCursor, IssueScope};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
-    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, WeakEntity,
-    Window, canvas, point, px,
+    EventEmitter, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle,
+    SharedString, Subscription, WeakEntity, Window, canvas, point, px,
 };
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
@@ -22,7 +22,7 @@ use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
     ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
-    keep_top, muted_text, press_if, scrolled_rows, split_pane_handle,
+    keep_top, muted_text, press_if, resize_list, scrolled_rows, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -159,7 +159,7 @@ pub struct ReviewView {
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
-    side_scroll: ScrollHandle,
+    side_list: ListState,
     close_focus: FocusHandle,
     diff_focused: bool,
     submit_focus: FocusHandle,
@@ -284,7 +284,8 @@ impl ReviewView {
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
-            side_scroll: ScrollHandle::new(),
+            side_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))
+                .measure_all(),
             close_focus: cx.focus_handle(),
             diff_focused: false,
             submit_focus: cx.focus_handle(),
@@ -2180,7 +2181,10 @@ impl ReviewView {
         if let Some(slot) =
             thread_slot(self.model.threads(), index, self.model.pending_review().is_some())
         {
-            self.side_scroll.scroll_to_top_of_item(slot);
+            if self.side_list.item_count() <= slot {
+                resize_list(&self.side_list, slot + 1, theme::REVIEW_THREAD_MIN_HEIGHT_PX);
+            }
+            self.side_list.scroll_to(ListOffset { item_ix: slot, offset_in_item: px(0.0) });
         }
     }
 
@@ -3784,7 +3788,7 @@ impl Render for ReviewView {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
                     thread_ui: self.model.diff().thread_ui(),
-                    scroll: &self.side_scroll,
+                    list: &self.side_list,
                     threads_status: self.model.threads_status(),
                     pending_review: self.model.pending_review(),
                     confirming_pending_delete: self.confirming_pending_delete,

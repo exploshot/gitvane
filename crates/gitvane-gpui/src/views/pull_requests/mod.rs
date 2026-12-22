@@ -13,8 +13,8 @@ use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
+    Focusable, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -59,6 +59,7 @@ use crate::organisms::{
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
+use crate::theme;
 use crate::views::{
     open_external, pull_request_command_work, spawn_ci_insights, spawn_merge_options,
     spawn_pull_request_command, spawn_reviewer_search,
@@ -168,6 +169,7 @@ pub struct PullRequestPanel {
     local_selected: bool,
     local_groups: Vec<LocalPullRequestGroup>,
     graph_bounds: CanvasBounds,
+    queue_list: ListState,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
     review_open_generation: u64,
@@ -231,6 +233,8 @@ impl PullRequestPanel {
             local_selected: false,
             local_groups: Vec::new(),
             graph_bounds: Rc::new(Cell::new(Rect::default())),
+            queue_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))
+                .measure_all(),
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             review_open_generation: 0,
@@ -1161,6 +1165,7 @@ impl Render for PullRequestPanel {
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,
                     revision,
+                    queue_list: &self.queue_list,
                 },
             )
             .into_any_element()

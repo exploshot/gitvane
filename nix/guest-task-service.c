@@ -78,6 +78,8 @@
 #define EXIT_FRAME_KIND 3
 #define EXIT_FRAME_BYTES 6
 #define TASK_CLEANUP_FAILURE_MARKER 0
+#define REAPED_READY_FRAME "RDY1"
+#define REAPED_READY_FRAME_BYTES 4
 #define ACK_FRAME "ACK1"
 #define ACK_FRAME_BYTES (sizeof(ACK_FRAME) - 1)
 #define UNAVAILABLE_FRAME "UNA1"
@@ -3536,6 +3538,11 @@ static int serve_listener(int listener, int mcp_listener)
                     && recovered == 0;
                 if (active_channel >= 0) {
                     if (!completed && signal_task_failure(active_channel) != 0) {
+                        close(active_channel); close(listener); return 1;
+                    }
+                    if (completed && send(active_channel, REAPED_READY_FRAME,
+                        REAPED_READY_FRAME_BYTES, MSG_NOSIGNAL | MSG_DONTWAIT)
+                            != REAPED_READY_FRAME_BYTES) {
                         close(active_channel); close(listener); return 1;
                     }
                     close(active_channel); active_channel = -1;

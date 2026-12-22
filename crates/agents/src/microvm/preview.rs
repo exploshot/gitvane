@@ -30,8 +30,9 @@ use super::backend::{
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
 pub use super::preview_forward::PreviewForwarder;
 use super::session::{
-    BaseViewLeaseLoader, DevicePlanRequest, SessionArtifacts, connect_worker_stream,
-    release_base_view_lease, retain_base_view_lease, validate_preview_snapshot_mount,
+    BaseViewLeaseLoader, DevicePlanRequest, SessionArtifacts, await_guest_task_close_bounded,
+    connect_worker_stream, release_base_view_lease, retain_base_view_lease,
+    validate_preview_snapshot_mount,
 };
 use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
@@ -40,7 +41,6 @@ use super::task_protocol::{
 
 const TASK_RUNTIME: Duration = Duration::from_secs(60 * 60);
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
-const START_AFTER_INSTALL_REAP: Duration = Duration::from_millis(250);
 const PREVIEW_COMMAND_COUNT: usize = 2;
 const LOG_CAPACITY_BYTES: usize = PREVIEW_COMMAND_COUNT * MAX_OUTPUT_BYTES;
 const SINGLE_LINK: u64 = 1;
@@ -672,8 +672,7 @@ fn launch_tasks(
             _ => {}
         }
     }
-    drop(install_stream);
-    std::thread::sleep(START_AFTER_INSTALL_REAP);
+    await_guest_task_close_bounded(&mut *install_stream, id, Instant::now() + DEFAULT_STOP_GRACE)?;
     let start_task = task(start, max_processes)?;
     let mut start_stream = connect_worker_stream(backend, id)?;
     write_request(&mut start_stream, &start_task)?;

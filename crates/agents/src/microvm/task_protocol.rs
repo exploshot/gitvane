@@ -61,6 +61,7 @@ const EXIT_RESIDUE_OFFSET: usize = EVENT_KIND_BYTES + EXIT_CODE_BYTES;
 const EXIT_BYTES: usize = EXIT_RESIDUE_OFFSET + 1;
 const RESIDUE_PRESENT: u8 = 1;
 const CLEANUP_FAILURE_MARKER: u8 = 0;
+const REAPED_READY: &[u8; 4] = b"RDY1";
 const STDOUT_KIND: u8 = 1;
 const STDERR_KIND: u8 = 2;
 const EXIT_KIND: u8 = 3;
@@ -627,6 +628,7 @@ pub fn read_event_frame(stream: &mut impl Read, deadline: Instant) -> Result<Vec
 
 pub fn await_close(stream: &mut impl Read, deadline: Instant) -> Result<()> {
     let mut byte = [0_u8; 1];
+    let mut ready = false;
     loop {
         if Instant::now() >= deadline {
             return Err(timeout());
@@ -637,6 +639,19 @@ pub fn await_close(stream: &mut impl Read, deadline: Instant) -> Result<()> {
         }
         match read {
             Ok(0) => return Ok(()),
+            Ok(_) if !ready && byte[0] == REAPED_READY[0] => {
+                let mut frame = *REAPED_READY;
+                read_exact_retry(
+                    stream,
+                    &mut frame[1..],
+                    Some(deadline),
+                    GuestTaskReadField::AfterExit,
+                )?;
+                if frame != *REAPED_READY {
+                    return Err(invalid(MicroVmStage::Stream));
+                }
+                ready = true;
+            }
             Ok(_) => {
                 let violation = if byte[0] == CLEANUP_FAILURE_MARKER {
                     GuestTaskProtocolViolation::CleanupFailed { marker: byte[0] }

@@ -652,6 +652,7 @@ fn native_handshake_reader_rejects_task_protocol_ack() {
 const NATIVE_READ_DEADLINE: Duration = Duration::from_secs(1);
 const NATIVE_IDLE_TIMEOUT: Duration = Duration::from_secs(7);
 const NATIVE_SILENT_DEADLINE: Duration = Duration::from_millis(20);
+const NATIVE_SLOW_REAP: Duration = Duration::from_millis(300);
 const CHECK_FAILURE_CODE: i32 = 7;
 const CLEANUP_FAILURE_BYTE: u8 = 0;
 const INVALID_TRAILING_BYTE: u8 = u8::MAX;
@@ -781,6 +782,31 @@ fn native_task_close_still_requires_peer_eof_before_deadline()
         })
     ));
     assert!(started.elapsed() < NATIVE_READ_DEADLINE);
+    Ok(())
+}
+
+#[test]
+fn native_ready_waits_for_slow_reap_and_bounds_partial_frame()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(NATIVE_SLOW_REAP);
+        guest.write_all(b"RDY1").expect("ready after reap");
+    });
+    let started = Instant::now();
+    await_guest_task_close_bounded(&mut host, &session_id(), started + NATIVE_READ_DEADLINE)?;
+    assert!(started.elapsed() >= NATIVE_SLOW_REAP);
+    release.join().expect("guest joined");
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair()?;
+    guest.write_all(b"R")?;
+    assert!(matches!(
+        await_guest_task_close_bounded(
+            &mut host,
+            &session_id(),
+            Instant::now() + NATIVE_SILENT_DEADLINE
+        ),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestTaskTimedOut, .. })
+    ));
     Ok(())
 }
 

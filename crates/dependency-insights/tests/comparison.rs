@@ -220,6 +220,31 @@ fn git_57_pnpm_packages_without_a_declared_registry_still_get_advisories() {
 }
 
 #[test]
+fn ngg_4159_a_pnpm_bump_to_a_vulnerable_version_is_introduced() {
+    let records = [finding(INTRODUCED_ID, HEAD_VERSION, None)];
+    let side = |version: &str| {
+        let manifest = format!(r#"{{"dependencies":{{"{PACKAGE}":"{version}"}}}}"#);
+        let lock = format!(
+            "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      {PACKAGE}:\n        specifier: {version}\n        version: {version}\n"
+        );
+        let rows = parse_manifest(
+            "package.json",
+            manifest.as_bytes(),
+            Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: lock.as_bytes() }),
+            &RegistryContext::default(),
+        )
+        .expect("pnpm fixture");
+        assert_eq!(rows.len(), 1);
+        match_insight(&rows[0], &records, &provenance()).expect("local match")
+    };
+    let result =
+        compare_dependencies(&[side(BASE_VERSION)], &[side(HEAD_VERSION)]).expect("pnpm compare");
+    assert_eq!(result.introduced.len(), 1);
+    assert_eq!(result.introduced[0].primary, INTRODUCED_ID);
+    assert!(result.incomparable.is_empty());
+}
+
+#[test]
 fn mismatched_revisions_and_duplicate_versions_cannot_report_false_fix() {
     let records = [finding(FIXED_ID, "0", Some(HEAD_VERSION))];
     let base = matched(BASE_VERSION, &records);

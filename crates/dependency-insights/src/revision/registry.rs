@@ -337,15 +337,22 @@ pub fn refuse_redirected<T: Redirects>(
         _ => DependencyUnsupportedReason::RegistryRedirected,
     };
     for row in rows {
-        let redirected = match (configured, workspace) {
-            (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
-                config.redirects(&row.identity.name) || workspace.redirects(&row.identity.name)
-            }
-            _ => true,
-        };
-        if redirected {
+        if redirected(configured, workspace, &row.identity.name) {
             refuse(row, reason);
         }
+    }
+}
+
+pub fn redirected<T: Redirects>(
+    configured: &Configuration<T>,
+    workspace: &Configuration<T>,
+    name: &str,
+) -> bool {
+    match (configured, workspace) {
+        (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
+            config.redirects(name) || workspace.redirects(name)
+        }
+        _ => true,
     }
 }
 

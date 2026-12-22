@@ -3,8 +3,8 @@ use std::path::Path;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::dependency_local::{
-    RoutedRead, distinct_rows, filter_rows, registry_selectors, require_complete, require_readable,
-    resolve_identity, routed_read, unavailable,
+    RoutedRead, distinct_rows, filter_rows, matched_dependency_tree, registry_selectors,
+    require_complete, require_readable, resolve_identity, routed_read, unavailable,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -12,11 +12,11 @@ use shared_errors::Error;
 use shared_types::{
     BumpTarget, DependencyInsight, DependencyInsightSettings, DependencyNode,
     DependencyOriginOutcome, DependencyRelation, DependencyRevision, DependencyUsageQuery,
-    Ecosystem, ProjectFileWrite, SyncAdvisoryCorpusRequest,
+    Ecosystem, LockRewriteBlocker, ProjectFileWrite, SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
-    fetch_dependency_paths, fetch_dependency_tree, fetch_dependency_usages,
+    fetch_dependency_paths, fetch_dependency_usages,
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
@@ -256,6 +256,13 @@ struct Listing {
     truncated: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BumpApplied {
+    files_written: usize,
+    lockfile_unchanged: LockRewriteBlocker,
+}
+
 pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, Failure> {
     let root = Path::new(target.repository_path()?);
     let guard = match target {
@@ -402,10 +409,16 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
         }
         DependencyCommand::Tree { manifest, rev } => {
             let manifest = target.repository_tree_path_argument(&manifest)?;
-            let revision = DependencyRevision::try_new(rev.clone())?;
-            let tree = fetch_dependency_tree(&read, revision, manifest)
-                .await
-                .map_err(|error| settled(&failed, &rev, error))?;
+            let tree = matched_dependency_tree(
+                &read,
+                root,
+                &directory,
+                &configured,
+                rev.clone(),
+                manifest,
+            )
+            .await
+            .map_err(|error| settled(&failed, &rev, error))?;
             recheck()?;
             output(TREE_COMMAND, "tree", &tree)
         }
@@ -445,10 +458,12 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             if !apply {
                 return output(BUMP_COMMAND, "preview", &plan);
             }
+            let lockfile = plan.lockfile;
             let result = target.mutate(MutationOperation::WriteDependencyBump { plan }).await?;
-            expect_mutation!(result, WriteDependencyBump(written), BUMP_COMMAND);
+            expect_mutation!(result, WriteDependencyBump(files_written), BUMP_COMMAND);
             recheck()?;
-            output(BUMP_COMMAND, "apply", &written)
+            let applied = BumpApplied { files_written, lockfile_unchanged: lockfile };
+            output(BUMP_COMMAND, "apply", &applied)
         }
         DependencyCommand::Config { write } => {
             let local = target.local()?;

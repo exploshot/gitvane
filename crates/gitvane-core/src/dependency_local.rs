@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -21,12 +21,14 @@ use shared_types::{
     DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyNotice, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
-    DependencyRevision, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
-    PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
+    DependencyRevision, DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason,
+    Ecosystem, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
     WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
-use workspace_runtime::dependency_reads::{fetch_dependency_inventory, origin_documents};
+use workspace_runtime::dependency_reads::{
+    fetch_dependency_inventory, fetch_dependency_tree, origin_documents,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::dependency_policy::MILLIS_PER_DAY;
@@ -641,6 +643,50 @@ pub struct MatchedInventory {
     pub outcome: DependencyInventoryOutcome,
     pub transitive: Vec<DependencyInsight>,
     pub online: bool,
+}
+
+pub async fn matched_dependency_tree<R, F>(
+    read: &R,
+    repository: &Path,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    revision: String,
+    manifest: String,
+) -> Result<DependencyTreeView>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let matched = match_revision(read, directory, settings, revision.clone(), true).await?;
+    let inventory = match matched.outcome {
+        DependencyInventoryOutcome::Ready(inventory) => inventory,
+        DependencyInventoryOutcome::Unavailable { reason } => {
+            return Err(unavailable(reason, repository, &revision));
+        }
+    };
+    let pinned = DependencyRevision::try_new(inventory.inventory.revision_oid)?;
+    let mut tree = fetch_dependency_tree(read, pinned, manifest).await?;
+    let mut checked = HashMap::new();
+    for row in inventory.direct.iter().chain(&matched.transitive) {
+        let resolved = row.resolved.as_ref().map(|resolved| resolved.version.as_str());
+        let advisories = row.findings.iter().filter(|finding| !finding.withdrawn).count();
+        checked.insert(
+            (&row.identity, resolved.or(row.identity.version.as_deref())),
+            (row.status, u32::try_from(advisories).map_err(|error| invalid(&error.to_string()))?),
+        );
+    }
+    for node in &mut tree.nodes {
+        if !settings.enabled_ecosystems.contains(&node.identity.ecosystem) {
+            continue;
+        }
+        let found = checked.get(&(&node.identity, Some(node.version.as_str()))).copied();
+        (node.status, node.advisory_count) = found.ok_or_else(|| Error::DependencyInsights {
+            reason: DependencyInsightsRejection::InventoryIdentityMissing {
+                package: node.identity.name.clone(),
+            },
+        })?;
+    }
+    Ok(tree)
 }
 
 pub async fn compare_inventories<R, F>(

@@ -315,6 +315,7 @@ pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String
 }
 pub const DEPENDENCY_SUMMARY_INTRODUCED: &str = "advisories introduced";
 pub const DEPENDENCY_SUMMARY_FIXED: &str = "advisories fixed";
+pub const DEPENDENCY_SUMMARY_INCOMPARABLE: &str = "not checked for advisories";
 pub const DEPENDENCY_DATA_SYNCING: &str = "Syncing";
 pub const DEPENDENCY_FACET_SYNCING: &str = "Syncing";
 pub const DEPENDENCY_DATA_LOOKUPS_OFF: &str = "Lookups off";

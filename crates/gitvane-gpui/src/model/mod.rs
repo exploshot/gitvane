@@ -404,7 +404,7 @@ pub use management::{
     InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
     ManagementTab, PRIMARY_FIELD, RequestPlan, SubmoduleInspectorView, SubtreeDraft, SubtreeMode,
-    SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
+    SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};

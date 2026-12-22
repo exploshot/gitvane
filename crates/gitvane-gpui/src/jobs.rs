@@ -598,7 +598,10 @@ pub fn is_cancelled(error: &Error) -> bool {
 }
 
 pub fn is_user_cancelled(error: &Error) -> bool {
-    matches!(error, Error::JobCancelled { cause: JobCancellationCause::RequestedByUser, .. })
+    match error {
+        Error::JobCancelled { cause, .. } => *cause == JobCancellationCause::RequestedByUser,
+        error => error.is_job_cancelled(),
+    }
 }
 
 pub fn is_endpoint_unsupported(error: &Error) -> bool {

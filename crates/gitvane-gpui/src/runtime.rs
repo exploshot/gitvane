@@ -191,7 +191,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
-use workspace_runtime::pull_request_snapshot::SnapshotPriority;
+use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -1893,10 +1893,22 @@ impl RepositoryRuntime {
     pub fn review_snapshot_files(
         &self,
         key: PullRequestSnapshotKey,
+        head_oid: String,
     ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            providers?.environment.store().read_pull_request_snapshot_bodies(key).await
+            stored_files_at_head(providers?.environment.store(), key, head_oid).await
+        })
+    }
+
+    pub fn review_snapshot_head(
+        &self,
+        key: PullRequestSnapshotKey,
+    ) -> RuntimeFuture<Option<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let manifest = providers?.environment.store().read_pull_request_snapshot(key).await?;
+            Ok(manifest.map(|manifest| manifest.head_oid))
         })
     }
 
@@ -2719,8 +2731,15 @@ impl RepositoryRuntime {
         prefix: String,
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            issues?.link(path_text(&path)?, &connection_id, &prefix).await
+            let issues = issues?;
+            let repository = path_text(&path)?.to_owned();
+            session
+                .with_repository_lease(path, || async move {
+                    issues.link(&repository, &connection_id, &prefix).await
+                })
+                .await
         })
     }
 

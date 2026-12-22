@@ -1,9 +1,10 @@
 use bincode::Options;
 use redb::ReadableDatabase;
-use redb::{Database, TableHandle};
+use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::CommitNode;
 
+use crate::StoreHandle;
 use crate::error::store_err;
 use crate::schema::COMMIT_GRAPH_CACHE_TABLE;
 
@@ -11,7 +12,7 @@ const CACHE_VALUE_ENCODING_VERSION: u8 = 1;
 pub const REPOSITORY_CACHE_BUDGET_BYTES: usize = 8 * 1024 * 1024;
 pub const GLOBAL_CACHE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 pub fn put_commit_graph(
-    database: &Database,
+    database: &StoreHandle,
     cache_key: &[u8],
     nodes: &[CommitNode],
 ) -> Result<(), Error> {
@@ -32,7 +33,7 @@ pub fn put_commit_graph(
 }
 
 pub fn get_commit_graph(
-    database: &Database,
+    database: &StoreHandle,
     cache_key: &[u8],
 ) -> Result<Option<Vec<CommitNode>>, Error> {
     let read_txn =

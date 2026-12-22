@@ -20,6 +20,7 @@ use shared_types::{
 };
 
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::issue_previews::{TrackerPreviewOperation, TrackerPreviewResult};
 use workspace_runtime::reads::{IssuePrefixSources, ReadOperation};
 
@@ -919,24 +920,24 @@ async fn run_repository_tracker(
                 connection_id,
                 prefixes: prefix,
             };
-            issue_trackers::put_binding_admitted(
+            let saving = issue_trackers::put_binding_admitted(
                 service,
                 binding.clone(),
                 |store, binding| async move { issue_trackers::put_binding_impl(&store, &binding) },
-            )
-            .await?;
+            );
+            change_binding(service, target, saving).await?;
             Output::new("issue.tracker.bind", &binding, "Issue tracker binding saved\n".to_owned())
         }
         TrackerCommand::Unbind { connection_id } => {
-            issue_trackers::remove_binding_admitted(
+            let removing = issue_trackers::remove_binding_admitted(
                 service,
                 repo_path,
                 connection_id.clone(),
                 |store, repo_path, connection_id| async move {
                     issue_trackers::remove_binding_impl(&store, &repo_path, &connection_id)
                 },
-            )
-            .await?;
+            );
+            change_binding(service, target, removing).await?;
             Output::new(
                 "issue.tracker.unbind",
                 &connection_id,
@@ -945,6 +946,17 @@ async fn run_repository_tracker(
         }
         other => run_sourced_tracker(other, service, target, repo_path).await,
     }
+}
+
+async fn change_binding(
+    service: &TrackerService,
+    target: &Target,
+    change: impl Future<Output = Result<(), Error>>,
+) -> Result<(), Failure> {
+    let local = target.local()?;
+    let session =
+        DashboardSession::open_admitted(service.store(), local.scope(), local.mutation_gate())?;
+    Ok(session.with_repository_lease(local.path().to_path_buf(), || change).await?)
 }
 
 async fn run_sourced_tracker(

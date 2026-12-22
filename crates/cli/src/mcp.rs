@@ -111,6 +111,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "space.sync",
     "space.delete",
     "team-document.create",
+    "team-document.rebind",
     "team-document.sync",
     "team-document.sync-peer",
     "team-document.serve",

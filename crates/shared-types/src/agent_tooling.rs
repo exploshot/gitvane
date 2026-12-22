@@ -44,6 +44,13 @@ const JSON_ESCAPE_HEX_DIGITS: usize = 4;
 const HEX_ESCAPE_DIGITS: usize = 2;
 const JSON_UNICODE_ESCAPE_BYTES: usize = r"\u0000".len();
 const HEX_ESCAPE_BYTES: usize = r"\x00".len();
+const LONG_ESCAPE_DIGITS: usize = 8;
+const LONG_ESCAPE_BYTES: usize = r"\U00000000".len();
+const BRACED_ESCAPE_MAX_DIGITS: usize = 6;
+const BRACED_ESCAPE_PREFIX: &str = r"\u{";
+const OCTAL_ESCAPE_DIGITS: usize = 3;
+const OCTAL_ESCAPE_BYTES: usize = r"\000".len();
+const OCTAL_ESCAPE_RADIX: u32 = 8;
 const ESCAPE_PREFIX_BYTES: usize = 2;
 const JSON_ESCAPE_RADIX: u32 = 16;
 const UTF16_HIGH_SURROGATE_START: u32 = 0xd800;
@@ -485,10 +492,21 @@ fn credential_text_cut(line: &str) -> Option<usize> {
     }
 }
 
+fn escape_value(digits: &str, radix: u32) -> Option<u32> {
+    digits.chars().try_fold(0, |value, digit| Some(value * radix + digit.to_digit(radix)?))
+}
+
 fn hex_value(digits: &str) -> Option<u32> {
-    digits.chars().try_fold(0, |value, digit| {
-        Some(value * JSON_ESCAPE_RADIX + digit.to_digit(JSON_ESCAPE_RADIX)?)
-    })
+    escape_value(digits, JSON_ESCAPE_RADIX)
+}
+
+fn braced_escape(text: &str) -> Option<(char, usize)> {
+    let (digits, _) = text.strip_prefix(BRACED_ESCAPE_PREFIX)?.split_once('}')?;
+    if digits.is_empty() || digits.len() > BRACED_ESCAPE_MAX_DIGITS {
+        return None;
+    }
+    let consumed = BRACED_ESCAPE_PREFIX.len() + digits.len() + '}'.len_utf8();
+    char::from_u32(hex_value(digits)?).map(|character| (character, consumed))
 }
 
 fn json_text_code_unit(text: &str) -> Option<u32> {
@@ -508,6 +526,16 @@ fn json_text_escape(text: &str) -> Option<(char, usize)> {
             let value = hex_value(text.get(ESCAPE_PREFIX_BYTES..)?.get(..HEX_ESCAPE_DIGITS)?)?;
             return char::from_u32(value).map(|character| (character, HEX_ESCAPE_BYTES));
         }
+        'U' => {
+            let value = hex_value(text.get(ESCAPE_PREFIX_BYTES..)?.get(..LONG_ESCAPE_DIGITS)?)?;
+            return char::from_u32(value).map(|character| (character, LONG_ESCAPE_BYTES));
+        }
+        '0'..='7' => {
+            let digits = text.get('\\'.len_utf8()..)?.get(..OCTAL_ESCAPE_DIGITS)?;
+            let value = escape_value(digits, OCTAL_ESCAPE_RADIX)?;
+            return char::from_u32(value).map(|character| (character, OCTAL_ESCAPE_BYTES));
+        }
+        'u' if text.starts_with(BRACED_ESCAPE_PREFIX) => return braced_escape(text),
         'u' => {
             let first = json_text_code_unit(text)?;
             let (scalar, consumed) =

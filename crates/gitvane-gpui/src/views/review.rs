@@ -220,6 +220,7 @@ pub struct ReviewView {
     blame: BlameModel,
     blame_card: CommitCard,
     files_settled: bool,
+    reloaded_head: Option<String>,
     snapshot_key: Option<PullRequestSnapshotKey>,
     checks_opening: Option<u64>,
 }
@@ -348,6 +349,7 @@ impl ReviewView {
             blame: BlameModel::default(),
             blame_card: CommitCard::default(),
             files_settled: false,
+            reloaded_head: None,
             snapshot_key: None,
             checks_opening: None,
         };
@@ -925,7 +927,7 @@ impl ReviewView {
                                 messages.push_error(copy::REVIEW_FILES_FAILED, &error, cx)
                             });
                         }
-                        Ok(())
+                        Ok(None)
                     }
                 },
                 Err(error) => Err(error),
@@ -934,16 +936,7 @@ impl ReviewView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.model.admits(generation) {
-                        if let Err(error) = outcome
-                            && files_failure_reportable(&error, view.model.file_count())
-                        {
-                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
-                        }
-                        if finished == JobOutcome::Finished {
-                            view.complete_streamed_files(cx);
-                        }
-                        view.files_settled = true;
-                        view.load_dependencies(cx);
+                        view.settle_streamed_files(outcome, cx);
                     }
                     cx.notify();
                 });
@@ -1049,17 +1042,24 @@ impl ReviewView {
         generation: u64,
         job: u64,
         cx: &mut AsyncApp,
-    ) -> shared_errors::Result<()> {
-        let mut settled = false;
+    ) -> shared_errors::Result<Option<String>> {
+        let mut settled = None;
         loop {
             let admitted =
                 Self::reload_snapshot_files(this, runtime, &stream.key, generation, Some(job), cx)
                     .await?;
-            if settled || !admitted {
-                return Ok(());
+            if !admitted {
+                return Ok(None);
+            }
+            match settled {
+                Some(SnapshotWake::Synced) => {
+                    return runtime.review_snapshot_head(stream.key.clone()).await;
+                }
+                Some(_) => return Ok(None),
+                None => {}
             }
             let wake = Self::await_sync_change(&mut stream.events, &stream.key).await?;
-            settled = wake != SnapshotWake::Changed;
+            settled = Some(wake).filter(|wake| *wake != SnapshotWake::Changed);
         }
     }
 
@@ -1107,7 +1107,11 @@ impl ReviewView {
         job: Option<u64>,
         cx: &mut AsyncApp,
     ) -> shared_errors::Result<bool> {
-        let files = runtime.review_snapshot_files(key.clone()).await?;
+        let head = this.upgrade().and_then(|view| {
+            view.read_with(cx, |view, _| view.model.head_oid().map(str::to_owned))
+        });
+        let Some(head) = head else { return Ok(false) };
+        let files = runtime.review_snapshot_files(key.clone(), head).await?;
         let Some(view) = this.upgrade() else { return Ok(false) };
         let known: HashSet<String> =
             view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
@@ -1178,6 +1182,32 @@ impl ReviewView {
         if self.noticed.insert(notice) {
             self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
         }
+    }
+
+    fn settle_streamed_files(
+        &mut self,
+        outcome: shared_errors::Result<Option<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(Some(head)) if self.model.head_oid().is_some_and(|shown| shown != head) => {
+                if self.reloaded_head.as_ref() != Some(&head) {
+                    self.reloaded_head = Some(head);
+                    let line = copy::REVIEW_HEAD_MOVED_RELOADING.to_owned();
+                    self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+                    return self.refresh(cx);
+                }
+                let moved = Error::Validation { reason: copy::REVIEW_FILES_HEAD_MOVED.to_owned() };
+                self.report(copy::REVIEW_FILES_FAILED, &moved, cx);
+            }
+            Ok(_) => self.complete_streamed_files(cx),
+            Err(error) if files_failure_reportable(&error, self.model.file_count()) => {
+                self.report(copy::REVIEW_FILES_FAILED, &error, cx);
+            }
+            Err(_) => {}
+        }
+        self.files_settled = true;
+        self.load_dependencies(cx);
     }
 
     fn complete_streamed_files(&mut self, cx: &mut Context<Self>) {

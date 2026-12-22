@@ -12,7 +12,7 @@ use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
-use workspace_runtime::history_reveal::{open_index, reveal_window};
+use workspace_runtime::history_reveal::{RevealOutcome, open_index, reveal_window};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read, execute_read,
@@ -655,6 +655,24 @@ async fn revealing_an_absent_commit_over_a_complete_index_is_revision_not_found(
     local_completed(&fixture, &snapshot).await;
     let outcome = reveal_window(&read, Some(&snapshot), ABSENT_SHA, None, None).await;
     assert!(matches!(outcome, Err(Error::RevisionNotFound { .. })));
+}
+
+#[tokio::test]
+async fn revealing_an_indexed_commit_takes_one_read_of_one_window() {
+    let fixture = Fixture::build();
+    let reads = AtomicUsize::new(0);
+    let read = |operation| {
+        reads.fetch_add(1, Ordering::Relaxed);
+        fixture.read(operation)
+    };
+    let snapshot = open_index(&read, None).await.unwrap();
+    local_completed(&fixture, &snapshot).await;
+    reads.store(0, Ordering::Relaxed);
+    let head = revision_at(&fixture.path, "HEAD");
+    let (sha, outcome) = reveal_window(&read, Some(&snapshot), &head, None, None).await.unwrap();
+    assert_eq!(sha, head);
+    assert!(matches!(outcome, RevealOutcome::Window(range) if range.nodes.len() == COMMITS));
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
 }
 
 fn revision_at(path: &Path, revision: &str) -> String {

@@ -109,6 +109,11 @@ pub enum TeamDocumentRejection {
          sync or sync-peer"
     )]
     OwnedElsewhere,
+    #[error(
+        "another repository holds this team document and may still exist where GitVane cannot \
+         see it; confirm that its checkout is gone to move the document"
+    )]
+    RebindUnconfirmed,
     #[error("team document update reuses an operation id")]
     ReusedOperationId,
 }

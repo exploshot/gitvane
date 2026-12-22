@@ -228,6 +228,56 @@ pub fn claim_team_document(
     })
 }
 
+pub fn list_team_documents_of(store: &SqlStore, repository: &str) -> Result<Vec<String>> {
+    identifier(repository)?;
+    let mut documents = Vec::new();
+    for (binding, owner) in store.durable().scan(&TEAM_DOCUMENT_BINDINGS)? {
+        if owner.value == repository {
+            documents.extend(binding.texts()?);
+        }
+    }
+    Ok(documents)
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReboundTeamDocuments {
+    pub documents: Vec<String>,
+    pub contested: Vec<String>,
+}
+
+pub fn rebind_team_documents(
+    store: &SqlStore,
+    from: &str,
+    to: &str,
+) -> Result<ReboundTeamDocuments> {
+    identifier(from)?;
+    identifier(to)?;
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let mut moved = ReboundTeamDocuments::default();
+        for (binding, owner) in snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())? {
+            if owner.value != from {
+                continue;
+            }
+            writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &to.to_owned())?;
+            let contested = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some();
+            let list = if contested { &mut moved.contested } else { &mut moved.documents };
+            list.extend(binding.texts()?);
+        }
+        for (trusted, record) in
+            snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(from))?
+        {
+            writes.delete_if(&TEAM_TRUSTED_DEVICES, &trusted, record.version)?;
+            writes.put(
+                &TEAM_TRUSTED_DEVICES,
+                &trusted_key(to, &trusted_device_of(&trusted)?),
+                &(),
+            )?;
+        }
+        Ok((writes, moved))
+    })
+}
+
 pub fn create_team_document(
     store: &SqlStore,
     document: &str,

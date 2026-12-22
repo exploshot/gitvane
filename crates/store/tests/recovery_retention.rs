@@ -150,14 +150,15 @@ impl StorageBackend for FailingBackend {
 fn write_failure_recovers(kind: io::ErrorKind) {
     let fail = Arc::new(AtomicBool::new(false));
     let failures = Arc::new(AtomicUsize::new(0));
-    let database = Database::builder()
+    let database: store::StoreHandle = Database::builder()
         .create_with_backend(FailingBackend {
             inner: redb::backends::InMemoryBackend::new(),
             fail: fail.clone(),
             kind,
             failures: failures.clone(),
         })
-        .unwrap();
+        .unwrap()
+        .into();
     let transaction = database.begin_write().unwrap();
     transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
     transaction.open_table(store::CACHE_ENTRY_BYTES_TABLE).unwrap();

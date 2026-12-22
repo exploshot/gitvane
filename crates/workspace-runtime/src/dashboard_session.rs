@@ -179,6 +179,23 @@ pub async fn relocate_recent(
     }
 }
 
+fn restored_state(outcome: Result<RestoredGrant>) -> EntryRestoration {
+    match outcome {
+        Ok(_) | Err(Error::RepositoryNotInSession { .. }) => EntryRestoration::Settled,
+        Err(error) => EntryRestoration::Failed(DashboardFailure::from(&error)),
+    }
+}
+
+async fn settle_entry(
+    restoration: &watch::Sender<GrantRestoration>,
+    service: &DashboardService,
+    path: String,
+    state: EntryRestoration,
+) {
+    restoration.send_modify(|restoration| restoration.settle(path, state));
+    service.refresh().await;
+}
+
 impl DashboardSession {
     pub fn open(
         store: Arc<store::SqlStore>,
@@ -712,29 +729,25 @@ impl DashboardSession {
     }
 
     async fn restore_entry(&self, grant: store::AuthorizedRepositoryGrant) {
-        let state = self.restore_state(&grant).await;
-        self.restoration.send_modify(|restoration| restoration.settle(grant.canonical_path, state));
-        self.service.refresh().await;
-    }
-
-    async fn restore_state(&self, grant: &store::AuthorizedRepositoryGrant) -> EntryRestoration {
-        let store = Arc::clone(&self.store);
-        let scope = Arc::clone(&self.scope);
+        let store::AuthorizedRepositoryGrant { identity, canonical_path, .. } = grant;
+        let (store, scope) = (Arc::clone(&self.store), Arc::clone(&self.scope));
         let restorer = Arc::clone(&self.restorer);
-        let identity = grant.identity.clone();
-        let canonical = PathBuf::from(&grant.canonical_path);
-        let restored = tokio::time::timeout(
-            self.restore_timeout,
-            run_blocking(SESSION_OPERATION, move || {
-                restorer(store.as_ref(), scope.as_ref(), &identity, &canonical)
-            }),
-        )
-        .await;
-        match restored {
-            Err(_) => EntryRestoration::TimedOut,
-            Ok(Ok(_)) | Ok(Err(Error::RepositoryNotInSession { .. })) => EntryRestoration::Settled,
-            Ok(Err(error)) => EntryRestoration::Failed(DashboardFailure::from(&error)),
+        let canonical = PathBuf::from(&canonical_path);
+        let mut restoring = Box::pin(run_blocking(SESSION_OPERATION, move || {
+            restorer(store.as_ref(), scope.as_ref(), &identity, &canonical)
+        }));
+        let restored = tokio::time::timeout(self.restore_timeout, &mut restoring).await;
+        let (restoration, service) = (self.restoration.clone(), self.service.clone());
+        if let Ok(outcome) = restored {
+            settle_entry(&restoration, &service, canonical_path, restored_state(outcome)).await;
+            return;
         }
+        let timed_out = EntryRestoration::TimedOut;
+        settle_entry(&restoration, &service, canonical_path.clone(), timed_out).await;
+        tokio::spawn(async move {
+            let state = restored_state(restoring.await);
+            settle_entry(&restoration, &service, canonical_path, state).await;
+        });
     }
 
     pub fn service(&self) -> &DashboardService {

@@ -17,12 +17,14 @@ use workspace_runtime::mutations::MutationOperation;
 
 use super::detail::{FileEntry, FileStats, LineCounts, StatusCode};
 use crate::copy;
-use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
+use crate::model::diff_context::{
+    ContextDirection, ContextGap, ContextIntent, initial_gaps, refusal,
+};
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
 use crate::model::diff_syntax::{
     Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
-use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
+use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::{
@@ -710,6 +712,26 @@ fn hide_folded(rows: &mut Vec<DiffRow>, folded: &BTreeSet<(usize, usize)>) {
     });
 }
 
+fn line_hunk(
+    files: &[Arc<DiffFile>],
+    path: &str,
+    side: DiffSide,
+    line: u32,
+) -> Option<(usize, usize)> {
+    let (file, entry) =
+        files.iter().enumerate().find(|(_, entry)| file_path(entry) == Some(path))?;
+    let hunk = entry.hunks.iter().position(|hunk| {
+        hunk.lines.iter().any(|candidate| {
+            let number = match side {
+                DiffSide::Old => candidate.old_lineno,
+                DiffSide::New => candidate.new_lineno,
+            };
+            number == Some(line)
+        })
+    })?;
+    Some((file, hunk))
+}
+
 pub struct DiffModel {
     gate: LoadGate,
     layout: DiffLayout,
@@ -1129,7 +1151,18 @@ impl DiffModel {
         self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
     }
 
+    fn composer_hunk(&self, files: &[Arc<DiffFile>]) -> Option<(usize, usize)> {
+        let anchor = self.composer.as_ref()?;
+        let ThreadSlot::Line { side, line, .. } = anchor.slot else {
+            return None;
+        };
+        line_hunk(files, &anchor.path, side, line)
+    }
+
     fn laid_out(&mut self, files: &[Arc<DiffFile>]) -> Vec<DiffRow> {
+        if let Some(composing) = self.composer_hunk(files) {
+            self.folded.remove(&composing);
+        }
         let rows = flatten(files, &self.contexts, self.layout, self.anchoring, &mut self.tokens);
         let mut rows =
             weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref());
@@ -1148,12 +1181,22 @@ impl DiffModel {
         self.reflow();
     }
 
+    pub fn fold(&mut self, file: usize, hunk: usize, intent: ContextIntent) {
+        match intent {
+            ContextIntent::Fold => self.toggle_hunk_fold(file, hunk),
+            ContextIntent::FoldAll => self.toggle_all_folds(),
+            ContextIntent::Expand(_) | ContextIntent::Less => {}
+        }
+    }
+
     pub fn has_hunks(&self) -> bool {
         self.files.iter().any(|file| !file.hunks.is_empty())
     }
 
     pub fn all_folded(&self) -> bool {
-        self.has_hunks() && self.folded.len() == self.hunk_keys().count()
+        let composing = self.composer_hunk(&self.files);
+        let mut foldable = self.hunk_keys().filter(|key| Some(*key) != composing).peekable();
+        foldable.peek().is_some() && foldable.all(|key| self.folded.contains(&key))
     }
 
     pub fn toggle_all_folds(&mut self) {
@@ -1171,7 +1214,11 @@ impl DiffModel {
             .flat_map(|(file, entry)| (0..entry.hunks.len()).map(move |hunk| (file, hunk)))
     }
 
-    pub fn new_line_row(&self, line: u32) -> Option<usize> {
+    pub fn reveal_new_line(&mut self, path: &str, line: u32) -> Option<usize> {
+        let hunk = line_hunk(&self.files, path, DiffSide::New, line)?;
+        if self.folded.remove(&hunk) {
+            self.reflow();
+        }
         self.rows.iter().position(|row| match row {
             DiffRow::Unified(view) | DiffRow::Split { new: Some(view), .. } => {
                 view.new_lineno == Some(line)
@@ -1264,6 +1311,9 @@ impl DiffModel {
         let context =
             self.files.get(file).and_then(|entry| entry.context.clone()).ok_or_else(refusal)?;
         let request = self.gap_mut(file, gap).ok_or_else(refusal)?.request(&context, direction)?;
+        if direction == ContextDirection::Down {
+            self.folded.remove(&(file, gap.saturating_sub(1)));
+        }
         self.context_token += 1;
         let token = self.context_token;
         self.gap_mut(file, gap).ok_or_else(refusal)?.loading = Some(token);

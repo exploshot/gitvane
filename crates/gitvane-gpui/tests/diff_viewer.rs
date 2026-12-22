@@ -151,6 +151,17 @@ fn folded_hunks_hide_their_lines_until_reopened_or_reloaded() {
 }
 
 #[test]
+fn a_jump_into_a_folded_hunk_of_the_open_file_unfolds_it() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
+    let open = model.len();
+    model.toggle_all_folds();
+    let row = model.reveal_new_line("a.rs", 4);
+    assert_eq!((model.len(), row), (open, Some(open - 1)));
+}
+
+#[test]
 fn a_huge_diff_mounts_a_bounded_window() {
     let bound =
         (VIEWPORT_PX / theme::ROW_H_DENSE_PX).ceil() as usize + 2 * theme::COMMIT_OVERSCAN_ROWS + 1;

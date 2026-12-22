@@ -12,7 +12,7 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow,
     RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top,
-    flow_width_px, flow_window, focus_ring, hscrollbar, icon, icon_button, jump_to_row, muted_text,
+    flow_width_px, flow_window, focus_ring, hscrollbar, icon_button, jump_to_row, muted_text,
     press, press_if, pressable, range_background, ranged, scrolled_rows, secondary_button,
     text_input, virtual_list,
 };
@@ -395,12 +395,13 @@ fn fold_toggle(props: &DiffViewer, file: usize, hunk: usize) -> AnyElement {
         false => (IconName::ChevronDown, copy::HUNK_COLLAPSE),
     };
     let toggle = Rc::clone(props.on_context);
-    pressable(
-        div().child(icon(glyph, theme::palette().text_muted)),
+    icon_button(
         diff_context_id(ContextIntent::Fold, file, hunk),
+        glyph,
+        label,
+        IconButtonKind::Compact,
         press(move |_, _, cx| toggle(file, hunk, ContextIntent::Fold, cx)),
     )
-    .hint(label)
     .into_any_element()
 }
 

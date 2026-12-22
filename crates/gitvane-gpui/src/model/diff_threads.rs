@@ -70,7 +70,7 @@ fn line_index(rows: &[DiffRow]) -> HashMap<LineKey, usize> {
     index
 }
 
-fn file_path(file: &DiffFile) -> Option<&str> {
+pub(super) fn file_path(file: &DiffFile) -> Option<&str> {
     file.new_path.as_deref().or(file.old_path.as_deref())
 }
 

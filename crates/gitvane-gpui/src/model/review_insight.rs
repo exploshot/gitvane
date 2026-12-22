@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shared_types::stack::{Stack, StackNode};
-use shared_types::{DiffSide, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
+use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
 
 use super::provider_review::ReviewTarget;
 use crate::copy;
@@ -10,43 +10,12 @@ const PERCENT_SCALE: f64 = 100.0;
 const GROUP_VISIBLE_LIMIT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SectionNote {
-    pub title: String,
-    pub explanation: String,
-    pub line: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileNotes {
-    pub explanation: String,
-    pub sections: Vec<SectionNote>,
-}
-
-fn file_notes(file: &ReviewFile) -> FileNotes {
-    let sections = file.section_tree.iter().flat_map(|tree| tree.sections.iter());
-    FileNotes {
-        explanation: file.explanation.clone(),
-        sections: sections
-            .map(|section| SectionNote {
-                title: section.title.clone(),
-                explanation: section.explanation.clone(),
-                line: section
-                    .changed_line_ranges
-                    .iter()
-                    .find(|anchor| anchor.side == DiffSide::New)
-                    .map(|anchor| anchor.line_start),
-            })
-            .collect(),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewGroupRow {
     pub order: u32,
     pub title: String,
     pub why: String,
     pub paths: Vec<String>,
-    pub notes: BTreeMap<String, FileNotes>,
+    pub notes: BTreeMap<String, ReviewFile>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,7 +30,7 @@ impl ReviewGroups {
             title: page.stack.title.clone(),
             why: page.stack.explanation.clone(),
             paths: page.files.iter().map(|file| file.path.clone()).collect(),
-            notes: page.files.iter().map(|file| (file.path.clone(), file_notes(file))).collect(),
+            notes: page.files.iter().map(|file| (file.path.clone(), file.clone())).collect(),
         });
     }
 }
@@ -119,7 +88,7 @@ impl ReviewIntent {
         self.selected_group
     }
 
-    pub fn notes(&self, path: &str) -> Option<&FileNotes> {
+    pub fn notes(&self, path: &str) -> Option<&ReviewFile> {
         self.groups.get(self.selected_group?)?.notes.get(path)
     }
 

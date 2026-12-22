@@ -9,10 +9,10 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, CountStyle, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
-    action_click, badge, button, count_pill, highlight_card, icon, icon_badge, measured_list,
-    meta_text, muted_text, order_circle, press, press_if, pressable, resize_list, section_title,
-    side_card, surface, text_action, toned_bar, underline_tab,
+    BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
+    TooltipExt, action_click, badge, button, count_pill, highlight_card, icon, icon_badge,
+    icon_button, measured_list, meta_text, muted_text, order_circle, press, press_if, pressable,
+    resize_list, section_title, side_card, surface, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -48,6 +48,7 @@ use crate::organisms::{ci_insights_content, danger_tint_panel};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+use shared_types::DiffSide;
 use shared_types::provider::{ProviderPendingReview, ProviderReviewAction};
 
 pub struct PendingEdit<'a> {
@@ -569,21 +570,27 @@ fn noted_file(
         true => (IconName::ChevronDown, copy::REVIEW_GROUP_NOTES_HIDE),
         false => (IconName::ChevronRight, copy::REVIEW_GROUP_NOTES_SHOW),
     };
-    let toggle = pressable(
-        div().child(icon(glyph, theme::palette().text_muted)),
+    let toggle = icon_button(
         review_group_notes_id(index),
+        glyph,
+        hint,
+        IconButtonKind::Compact,
         press(action_click(on_action, ReviewAction::ToggleGroupFile(path.to_owned()))),
-    )
-    .hint(hint);
+    );
     let head = layout::inline(layout::COMPACT).child(toggle).child(row);
     let body = open.then(|| {
+        let sections = notes.section_tree.iter().flat_map(|tree| tree.sections.iter());
         layout::column(layout::NORMAL)
             .px(px(theme::SPACE_16_PX))
             .child(muted_text(SharedString::from(notes.explanation.clone())))
-            .children(notes.sections.iter().enumerate().map(|(position, section)| {
-                let action =
-                    ReviewAction::OpenSection { path: path.to_owned(), line: section.line };
-                let title = copy::review_section_title(&section.title, section.line);
+            .children(sections.enumerate().map(|(position, section)| {
+                let line = section
+                    .changed_line_ranges
+                    .iter()
+                    .find(|anchor| anchor.side == DiffSide::New)
+                    .map(|anchor| anchor.line_start);
+                let action = ReviewAction::OpenSection { path: path.to_owned(), line };
+                let title = copy::review_section_title(&section.title, line);
                 layout::column(layout::COMPACT)
                     .child(text_action(
                         review_group_section_id(index, position),

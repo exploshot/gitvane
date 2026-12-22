@@ -41,17 +41,16 @@ use crate::messages::{
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CheckDetail, CheckLog, CiInsightsBody, CommentRef,
-    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, ContextIntent,
-    DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DraftComposer,
-    DraftRecoveryAction, InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
-    RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag,
-    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
-    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
-    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
-    thread_slot,
+    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
+    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction,
+    InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel,
+    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
+    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute,
+    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
+    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -159,6 +158,7 @@ pub struct ReviewView {
     confirming_pending_delete: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
+    pending_jump: Option<(String, u32)>,
     tree_scroll: ScrollHandle,
     side_list: ListState,
     close_focus: FocusHandle,
@@ -285,6 +285,7 @@ impl ReviewView {
             confirming_pending_delete: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
+            pending_jump: None,
             tree_scroll: ScrollHandle::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))
                 .measure_all(),
@@ -1984,6 +1985,7 @@ impl ReviewView {
             return;
         }
         self.discard_draft_composer(cx);
+        self.pending_jump = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
@@ -2104,6 +2106,7 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
             match view.model.apply_local_diff(generation, outcome) {
                 Ok(DiffEffect::Applied) => {
+                    view.apply_pending_jump();
                     let loads = view
                         .model
                         .diff()
@@ -2238,21 +2241,6 @@ impl ReviewView {
         cx.notify();
     }
 
-    fn fold_diff(
-        &mut self,
-        file: usize,
-        hunk: usize,
-        intent: ContextIntent,
-        cx: &mut Context<Self>,
-    ) {
-        match intent {
-            ContextIntent::Fold => self.model.diff_mut().toggle_hunk_fold(file, hunk),
-            ContextIntent::FoldAll => self.model.diff_mut().toggle_all_folds(),
-            ContextIntent::Expand(_) | ContextIntent::Less => {}
-        }
-        cx.notify();
-    }
-
     fn open_in_files(&mut self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
         let Some(index) = self.model.file_index(path) else {
             let error = Error::Validation { reason: copy::review_thread_file_missing(path) };
@@ -2260,11 +2248,20 @@ impl ReviewView {
         };
         self.set_mode(ReviewMode::Files, cx);
         self.select(index, cx);
-        if let Some(row) = line.and_then(|line| self.model.diff().new_line_row(line)) {
+        self.pending_jump = line.map(|line| (path.to_owned(), line));
+        self.apply_pending_jump();
+        cx.notify();
+    }
+
+    fn apply_pending_jump(&mut self) {
+        let Some((path, line)) = self.pending_jump.as_ref() else {
+            return;
+        };
+        if let Some(row) = self.model.diff_mut().reveal_new_line(path, *line) {
             let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
             jump_to_row(&self.scroll, &heights, row);
+            self.pending_jump = None;
         }
-        cx.notify();
     }
 
     fn open_unit_file(&mut self, unit: usize, cx: &mut Context<Self>) {
@@ -3352,6 +3349,7 @@ impl Render for ReviewView {
             Rc::new(move |_: &mut Window, cx: &mut App| {
                 entity.update(cx, |view, cx| {
                     view.discard_draft_composer(cx);
+                    view.pending_jump = None;
                     view.model.deselect();
                     cx.notify();
                 })
@@ -3361,7 +3359,10 @@ impl Render for ReviewView {
         let on_fold: GapAction = {
             let entity = entity.clone();
             Rc::new(move |file, hunk, intent, cx: &mut App| {
-                entity.update(cx, |view, cx| view.fold_diff(file, hunk, intent, cx))
+                entity.update(cx, |view, cx| {
+                    view.model.diff_mut().fold(file, hunk, intent);
+                    cx.notify();
+                })
             })
         };
         let no_less: FocusAction = Rc::new(|_| {});

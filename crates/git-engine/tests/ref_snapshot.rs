@@ -94,7 +94,6 @@ fn captured_reads_refuse_replaced_main_git_directory() {
             GraphPageSession::capture(
                 fixture.path(),
                 GraphPageLimits::default(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(())
             ),
             Err(Error::RepositoryMetadataChanged { role: "common directory", path })

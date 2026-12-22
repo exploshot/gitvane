@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use libc::{c_char, c_int};
 
-use crate::raw;
-use crate::util::Binding;
+use crate::util::{Binding, IntoCString};
+use crate::{raw, Error};
 
 /// Time in a signature
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -27,6 +27,18 @@ impl Time {
                 sign: if offset < 0 { '-' } else { '+' } as c_char,
             })
         }
+    }
+
+    /// Parse a date the way `git log --since` does, relative dates included,
+    /// and return the seconds from epoch.
+    pub fn parse_seconds(date: &str) -> Result<i64, Error> {
+        crate::init();
+        let date = date.into_c_string()?;
+        let mut seconds: raw::git_time_t = 0;
+        unsafe {
+            try_call!(raw::git_date_parse(&mut seconds, date.as_ptr()));
+        }
+        Ok(seconds as i64)
     }
 
     /// Return the time, in seconds, from epoch

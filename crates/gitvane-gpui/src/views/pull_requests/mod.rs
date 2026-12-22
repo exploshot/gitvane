@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -63,7 +63,7 @@ use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_secon
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::theme;
-use crate::views::repository::WriteQueue;
+use crate::views::pane_persistence::PanePersistence;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
     RepositoryView, load_when_settled, open_external, pull_request_command_work, spawn_ci_insights,
@@ -193,8 +193,7 @@ pub struct PullRequestPanel {
     detail: SplitLayout,
     nav: SplitLayout,
     drag: Option<SplitDrag>,
-    pane_save: Rc<RefCell<WriteQueue<SavedPaneWidths>>>,
-    pane_restore: Option<Task<()>>,
+    pane_persistence: PanePersistence,
     selection_settle: Option<Task<()>>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
@@ -265,9 +264,21 @@ impl PullRequestPanel {
             detail: SplitLayout::new(SplitSide::PullRequest),
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
-            pane_save: Rc::default(),
             selection_settle: None,
-            pane_restore: Some(Self::restore_panes(runtime.pane_widths(), messages.clone(), cx)),
+            pane_persistence: PanePersistence::new(
+                runtime.pane_widths(),
+                {
+                    let runtime = runtime.clone();
+                    move |widths| runtime.save_pane_widths(widths)
+                },
+                [copy::PR_PANES_RESTORE_FAILED, copy::PR_PANES_SAVE_FAILED],
+                messages.clone(),
+                |panel: &mut Self, saved, _| {
+                    panel.nav = SplitLayout::restored(SplitSide::Sidebar, saved.nav);
+                    panel.detail = SplitLayout::restored(SplitSide::PullRequest, saved.detail);
+                },
+                cx,
+            ),
             bar: PullRequestBarState::default(),
             ci: None,
             conversation: None,
@@ -1108,30 +1119,6 @@ impl PullRequestPanel {
         }
     }
 
-    fn restore_panes(
-        loading: RuntimeFuture<Option<SavedPaneWidths>>,
-        messages: Entity<MessageCentre>,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let saved = match loading.await {
-                Ok(saved) => saved,
-                Err(error) => {
-                    let detail = Some(failure_detail(&error));
-                    deliver_from_task(&messages, copy::PR_PANES_RESTORE_FAILED, detail, cx);
-                    return;
-                }
-            };
-            if let (Some(panel), Some(saved)) = (this.upgrade(), saved) {
-                panel.update(cx, |panel, cx| {
-                    panel.nav = SplitLayout::restored(SplitSide::Sidebar, saved.nav);
-                    panel.detail = SplitLayout::restored(SplitSide::PullRequest, saved.detail);
-                    cx.notify();
-                });
-            }
-        })
-    }
-
     fn shown_width(&self, side: SplitSide, window: &Window) -> f32 {
         let available = f32::from(window.viewport_size().width) - theme::PANE_RAIL_PX;
         let nav = self.nav.fit(SplitSide::Sidebar, theme::PANE_DETAIL_MIN_PX, available);
@@ -1141,16 +1128,9 @@ impl PullRequestPanel {
         }
     }
 
-    fn save_panes(&self, cx: &mut Context<Self>) {
-        let runtime = self.runtime.clone();
-        WriteQueue::spawn(
-            &self.pane_save,
-            SavedPaneWidths { nav: self.nav.width(), detail: self.detail.width() },
-            copy::PR_PANES_SAVE_FAILED,
-            self.messages.clone(),
-            move |widths| runtime.save_pane_widths(widths),
-            cx,
-        );
+    fn save_panes(&mut self, cx: &mut Context<Self>) {
+        self.pane_persistence
+            .save(SavedPaneWidths { nav: self.nav.width(), detail: self.detail.width() }, cx);
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
@@ -1167,14 +1147,14 @@ impl PullRequestPanel {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.pane_restore = None;
+        self.pane_persistence.cancel_restore();
         let width = self.shown_width(side, window);
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
         cx.notify();
     }
 
     fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
-        self.pane_restore = None;
+        self.pane_persistence.cancel_restore();
         *self.layout(side) = SplitLayout::new(side);
         self.save_panes(cx);
         cx.notify();

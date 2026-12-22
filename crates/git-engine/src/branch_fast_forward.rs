@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::GitEnvironmentPolicy;
 use crate::branch_fast_forward_tip::{STALE_BRANCH, confirm_up_to_date};
 use crate::merge::fast_forward_merge;
-use crate::merge_cleanup::{SubmoduleStatus, UNTRACKED_NO, linked_worktree_has_changes};
+use crate::merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
@@ -143,7 +143,7 @@ fn fast_forward_occupied(
     let changed = linked_worktree_has_changes(
         &linked,
         GitEnvironmentPolicy::HonourCaller,
-        UNTRACKED_NO,
+        false,
         SubmoduleStatus::Include,
     )?;
     if changed {

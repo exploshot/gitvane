@@ -305,14 +305,12 @@ pub async fn run_foreground_start(
         };
         let current = match outcome {
             PreviewSessionOutcome::Session(current) => current,
-            PreviewSessionOutcome::Unavailable(reason) => {
+            ended => {
                 return emitted(
-                    unavailable(START, &PreviewSessionOutcome::Unavailable(reason), reason)?
-                        .with_warning(stop_cause),
+                    session_output(START, ended, false)?.with_warning(stop_cause),
                     &mut emit,
                 );
             }
-            ended => return emitted(session_output(START, ended, false)?, &mut emit),
         };
         let (bytes, next) = new_preview_log_bytes(&current, seen)?;
         if !bytes.is_empty() {
@@ -1495,8 +1493,13 @@ pub async fn run_foreground_compare_with_capacity(
                 return emitted(unavailable_for(COMPARE, reason)?.with_warning(cause), &mut emit);
             }
         };
-    let Ok(active) = active_preview_session_count(&source.store) else {
-        return emitted(unavailable_for(COMPARE, PreviewUnavailable::Storage)?, &mut emit);
+    let active = match location_or_unavailable(
+        active_preview_session_count(&source.store).map(Some),
+        COMPARE,
+        PreviewUnavailable::Storage,
+    )? {
+        Ok(active) => active,
+        Err(output) => return emitted(output, &mut emit),
     };
     let slots = capacity.saturating_sub(active);
     let mut launches = Vec::new();
@@ -1643,13 +1646,13 @@ async fn read_comparison(
     let Some((repository_path, common)) = location else {
         return Ok(Err((PreviewUnavailable::Repository, cause)));
     };
-    let (_, cause) = location_result(
+    let (scoped, cause) = location_result(
         with_scoped_repository(&repository_path, || {
             git_engine::preview_source_context(&repository_path)
         })
         .map(Some),
     );
-    if cause.is_some() {
+    if scoped.is_none() {
         return Ok(Err((PreviewUnavailable::Repository, cause)));
     }
     let directory = match data_directory {

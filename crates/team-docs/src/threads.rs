@@ -100,11 +100,11 @@ impl ReplicaDocument for ThreadDocument {
         HeldOperations::in_document(&self.doc)
     }
 
-    fn record_count(&self) -> usize {
+    fn record_keys(&self) -> Vec<String> {
         [PROVIDER_THREADS, LOCAL_THREADS, POSTED_LOCAL_THREADS]
             .into_iter()
-            .map(|container| self.doc.get_map(container).len())
-            .sum()
+            .flat_map(|container| sorted_keys(&self.doc, container))
+            .collect()
     }
 }
 

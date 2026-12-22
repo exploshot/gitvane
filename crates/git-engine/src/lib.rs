@@ -35,6 +35,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod external_filter;
 mod file_inspection;
 mod git_directory_case;
 mod git_environment;
@@ -53,6 +54,8 @@ mod local_check_git_cache;
 mod local_check_worktree;
 mod local_pull_request;
 mod local_pull_request_merge;
+mod log_text;
+mod log_walk;
 #[cfg(unix)]
 pub mod managed_review;
 #[cfg(unix)]
@@ -422,7 +425,6 @@ pub use worktrees::{
 };
 
 mod history_stream;
-#[cfg(unix)]
 mod history_topology;
 pub use history_stream::{
     CommitHistorySnapshot, cached_history_matches, capture_commit_history_snapshot,

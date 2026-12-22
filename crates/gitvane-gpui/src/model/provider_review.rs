@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -59,7 +58,9 @@ use crate::model::{
     ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
     card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
-use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_emphases, syntax_language};
+use crate::model::{
+    Before, Emphasis, SyntaxLanguage, diff_text, recolor_sourced, sourced_emphases, syntax_language,
+};
 use crate::theme;
 
 fn thread_write_unavailable() -> Error {
@@ -1378,6 +1379,7 @@ impl ProviderReviewModel {
             self.target.can_write == Some(true),
             &self.target.avatar_origin,
             self.target.reference_urls.as_deref(),
+            &self.diff,
         ))
     }
 
@@ -1395,6 +1397,26 @@ impl ProviderReviewModel {
         self.diff.set_threads(threads.clone());
         self.threads = threads;
         self.threads_status = status;
+    }
+
+    pub fn recolor_threads(&mut self) -> bool {
+        let mut changed = false;
+        let recolored: Vec<Arc<ReviewThread>> = self
+            .threads
+            .iter()
+            .map(|thread| match recolor_thread(thread, &self.diff) {
+                Some(updated) => {
+                    changed = true;
+                    Arc::new(updated)
+                }
+                None => Arc::clone(thread),
+            })
+            .collect();
+        if changed {
+            self.diff.recolor_threads(recolored.clone());
+            self.threads = recolored;
+        }
+        changed
     }
 
     pub fn fail_comments(&mut self, generation: u64) -> bool {
@@ -1969,12 +1991,26 @@ fn refuse<T>(
     }
 }
 
+fn recolor_thread(thread: &ReviewThread, diff: &DiffModel) -> Option<ReviewThread> {
+    let path = thread.path.as_deref()?;
+    let language = syntax_language(path)?;
+    let hunk = thread.hunk.as_deref()?;
+    let sided: Vec<DiffLine> = hunk.iter().map(HunkLine::to_diff).collect();
+    let sources = [
+        diff.cached_source(language, path, DiffSide::Old),
+        diff.cached_source(language, path, DiffSide::New),
+    ];
+    let hunk_emphases = recolor_sourced(&sided, thread.hunk_emphases.clone(), sources)?;
+    Some(ReviewThread { hunk_emphases, ..thread.clone() })
+}
+
 fn thread_rows(
     comments: &[ProviderReviewComment],
     head_oid: &str,
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
     reference_urls: Option<&ReferenceUrls>,
+    diff: &DiffModel,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut threads: Vec<ReviewThread> = Vec::new();
@@ -2021,9 +2057,18 @@ fn thread_rows(
         let raw_original: Option<Vec<String>> =
             anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
         let language = head.path.as_deref().and_then(syntax_language);
+        let path = head.path.as_deref();
         let hunk_emphases = hunk.as_deref().map_or_else(Vec::new, |lines| {
             let sided: Vec<DiffLine> = lines.iter().map(HunkLine::to_diff).collect();
-            syntax_emphases(language, &sided, |line| Cow::Borrowed(line.content.as_str()))
+            sourced_emphases(
+                language,
+                &sided,
+                |line| diff_text(&line.content),
+                |language, side| {
+                    let path = path?;
+                    diff.cached_source(language, path, side)
+                },
+            )
         });
         threads.push(ReviewThread {
             id: head.thread_id.clone(),

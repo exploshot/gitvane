@@ -194,7 +194,7 @@ where
                 &data_dir,
             )
             .await?,
-            common: admission.common().to_path_buf(),
+            common: crate::team_document_sync::repository_key(&admission)?,
         }),
         _ => None,
     };
@@ -307,7 +307,7 @@ impl<'a> LazyPublication<'a> {
 
 struct TeamPeer {
     peer: u64,
-    common: PathBuf,
+    common: String,
 }
 
 struct DispatchScope<'a> {

@@ -29,6 +29,7 @@ use crate::multiplan::analyse_multiplan;
 use crate::multiplan_imports::refresh_provider_facts;
 use crate::repository_scope::repository_identity_from_directory;
 use crate::space_replica::{OpenSpace, document_identity};
+use crate::team_document_generations::Generations;
 use crate::team_identity::{RepositoryMark, local_device, recognise};
 
 const OPERATION: &str = "space_programmes";
@@ -37,7 +38,7 @@ const REPOSITORY_SEPARATOR: char = '/';
 const BRANCH_SEPARATOR: char = ':';
 const SHARED_REVISION: i64 = 1;
 const UNDATED: i64 = 0;
-const MAX_FIRST_GENERATION: u32 = 1_000;
+pub(crate) const MAX_FIRST_GENERATION: u32 = 1_000;
 const UNREAD_PROGRAMME: &str = "a programme could not be read for its space";
 const UNREAD_REPOSITORY: &str = "a repository of a shared programme is not available";
 
@@ -437,11 +438,6 @@ impl Lineage {
     }
 }
 
-pub(crate) struct RetiredGeneration {
-    pub(crate) name: String,
-    pub(crate) links_later: bool,
-}
-
 impl OpenSpace {
     pub(crate) fn members(&self) -> BTreeMap<String, String> {
         let devices = self.keys.status().devices;
@@ -525,24 +521,19 @@ impl OpenSpace {
     pub(crate) fn retired_programmes(
         &self,
         logged: &BTreeSet<&str>,
-    ) -> Result<Vec<(String, Vec<RetiredGeneration>)>> {
+    ) -> Result<Vec<(String, Vec<DocumentIdentity>)>> {
         let mut retired = Vec::new();
         for lineage in self.lineages()? {
             if !lineage.earlier.iter().any(|earlier| logged.contains(earlier.name().as_str())) {
                 continue;
             }
-            let settled = self.settled_generations(&lineage)?.into_iter().map(|document| {
-                let generation =
-                    document.programme_in(self.space).map(|(_, generation)| generation);
-                let links_later = generation >= Some(MAX_FIRST_GENERATION);
-                RetiredGeneration { name: document.name(), links_later }
-            });
-            retired.push((lineage.current.name(), settled.collect()));
+            let settled = self.settled_generations(&lineage)?.into_iter().cloned().collect();
+            retired.push((lineage.current.name(), settled));
         }
         Ok(retired)
     }
 
-    pub(crate) fn superseded_programmes(&self) -> Result<BTreeSet<String>> {
+    pub(crate) fn superseded_documents(&self) -> Result<BTreeSet<String>> {
         let mut live = BTreeSet::new();
         for lineage in self.lineages()? {
             let settled = self.settled_generations(&lineage)?;
@@ -550,21 +541,27 @@ impl OpenSpace {
             let unsettled = held.filter(|document| !settled.contains(document));
             live.extend(unsettled.map(DocumentIdentity::name));
         }
-        Ok(store::list_space_documents(&self.store, self.space.as_bytes())?
-            .into_iter()
-            .map(|document| document.name)
-            .filter(|name| {
-                TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::Multiplan)
-                    && !live.contains(name)
-            })
-            .collect())
+        let generations = Generations::load(&self.store)?;
+        let mut superseded = BTreeSet::new();
+        for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
+            let identity = document_identity(&document)?;
+            let is_programme = identity.kind() == TeamDocumentKind::Multiplan;
+            if generations.is_closed(&identity) || (is_programme && !live.contains(&document.name))
+            {
+                superseded.insert(document.name);
+            }
+        }
+        Ok(superseded)
     }
 
     fn hand_over(&mut self, lineage: &mut Lineage) -> Result<Option<String>> {
         let name = lineage.current.name();
         let stored: usize =
             store::list_team_changes(&self.store, &name)?.iter().map(Vec::len).sum();
-        if stored <= PROGRAMME_ROTATION_BYTES || self.owner(&lineage.current)?.is_none() {
+        let generations = Generations::load(&self.store)?;
+        if stored <= PROGRAMME_ROTATION_BYTES
+            || self.owner(&generations, &lineage.current)?.is_none()
+        {
             return Ok(None);
         }
         let members = self.members().into_keys().collect();
@@ -645,7 +642,7 @@ pub(crate) fn state<S: Schema>(
     identity: &DocumentIdentity,
     restate: impl FnOnce(&TeamDocument<S>, &DeviceKey) -> Result<Option<StateOutcome>>,
 ) -> Result<StateOutcome> {
-    let Some(owner) = open.owner(identity)? else {
+    let Some(owner) = open.owner(&Generations::load(&open.store)?, identity)? else {
         return Ok(StateOutcome::Unchanged);
     };
     let name = identity.name();

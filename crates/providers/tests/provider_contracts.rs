@@ -2188,6 +2188,36 @@ fn forgejo_reads_a_deleted_head_branch_and_a_relative_status_link() {
     );
 }
 
+#[tokio::test]
+async fn forgejo_file_read_refuses_a_head_that_moved_between_the_diff_and_the_files() {
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let mut before_pull = github_pull(scope.instance());
+    before_pull["html_url"] = json!("https://forgejo.test:8443/forge/group/project/pulls/7");
+    before_pull["head"]["sha"] = json!(HEAD);
+    let mut after_pull = before_pull.clone();
+    after_pull["head"]["sha"] = json!(BASE);
+    let diff_text = "diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-old\n+new\n";
+    let files = json!([{"status":"modified","filename":"a.txt","additions":1,"deletions":1}]);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_repository(scope.instance())),
+        response(before_pull),
+        Ok(HttpResponse {
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            body: diff_text.as_bytes().to_vec(),
+        }),
+        response(files),
+        response(github_repository(scope.instance())),
+        response(after_pull),
+    ]);
+    let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    let outcome = adapter.changed_files(&repository, 7, PageCursor::First).await;
+    assert!(matches!(outcome, Err(Error::ReviewHeadChanged { .. })));
+    transport.assert_exhausted(7);
+}
+
 #[test]
 fn job_log_searches_only_displayed_body() {
     use providers::contract::dto::JobLog;

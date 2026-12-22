@@ -1,21 +1,19 @@
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
-use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, WorktreeLockStatus};
+use git2::{
+    BranchType, Delta, DiffDelta, DiffOptions, ErrorCode, Index, IndexEntry,
+    IndexEntryExtendedFlag, IndexEntryFlag, Oid, Repository, RepositoryState, WorktreeLockStatus,
+};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MergeCleanupCheck as CleanupCheck};
 use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
-use crate::command_failure::full_failure_detail;
-use crate::git_environment::{
-    GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
-    worktree_git_command,
-};
-use crate::merge::command;
+use crate::diff::head_tree;
+use crate::external_filter::with_clean_filters;
+use crate::git_environment::{GitEnvironmentPolicy, optional_config};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-#[cfg(unix)]
-use crate::repository::open_repository_path;
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_repository, open_repository_path};
 use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind, VerifiedCheckout};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
@@ -58,42 +56,21 @@ const BISECT_START: &str = "BISECT_START";
 const MAX_OPERATION_CLAIM_LINE_BYTES: u64 = 4096;
 const OPERATION_CLAIM_LINE_TOO_LONG: &str = "operation claim file line exceeds its bound";
 const REF_OPERATION: &str = "find checked out branches";
-const STATUS: &str = "status";
-const PORCELAIN: &str = "--porcelain=v1";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SubmoduleStatus {
     Include,
     Ignore,
 }
 
-impl SubmoduleStatus {
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Include => INCLUDE_SUBMODULES,
-            Self::Ignore => IGNORE_SUBMODULES,
-        }
-    }
-}
-
-pub(crate) const UNTRACKED_ALL: &str = "--untracked-files=all";
-pub(crate) const UNTRACKED_NO: &str = "--untracked-files=no";
-const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
-const IGNORE_SUBMODULES: &str = "--ignore-submodules=all";
 const MODULES_DIRECTORY: &str = "modules";
-const GIT_DIR_FLAG: &str = "--git-dir";
-const WORK_TREE_FLAG: &str = "--work-tree";
 const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_FILE_PREFIX: &str = "gitdir: ";
 const GITDIR_FILE_INVALID: &str = "initialized submodule has an unreadable gitdir file";
 const CHECKOUT_REQUIRED: &str = "linked worktree has no checkout directory";
 const SUBMODULE_GIT_ENTRY: &str = ".git";
-const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
-const SUBMODULE_STATUS_IGNORING_CTIME: [&str; 6] =
-    [CONFIG, IGNORE_CTIME, "status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
-const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
-const TRUST_CTIME: &str = "core.trustctime=true";
-const IGNORE_CTIME: &str = "core.trustctime=false";
-const CONFIG: &str = "-c";
+const TRUST_CTIME: &str = "[core]\ntrustctime = true\n";
+const SPARSE_CHECKOUT_KEY: &str = "core.sparseCheckout";
+const DIRECTORY_SUFFIX: &[u8] = b"/";
 const HOOK_NAME: &str = "reference-transaction";
 const HOOK_ACTIVE: &str = "linked worktree cleanup cannot run with a reference-transaction hook";
 const STAGING_PREFIX: &str = "gitvane-merge-cleanup-";
@@ -858,37 +835,135 @@ fn refused(branch_name: &str, detail: &str) -> Error {
 pub(crate) fn linked_worktree_has_changes(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
-    untracked: &'static str,
+    untracked: bool,
     submodules: SubmoduleStatus,
 ) -> Result<bool, Error> {
-    worktree_status_has_changes(linked, environment, untracked, submodules, TRUST_CTIME)
+    let repo = open_repository_path(linked.path())?;
+    checkout_has_changes(repo, checkout_directory(linked)?, environment, untracked, submodules)
 }
 
-fn worktree_status_has_changes(
-    linked: &Repository,
+fn checkout_directory(linked: &Repository) -> Result<&Path, Error> {
+    linked.workdir().ok_or_else(|| Error::Validation { reason: CHECKOUT_REQUIRED.to_owned() })
+}
+
+fn checkout_has_changes(
+    mut repo: Repository,
+    checkout: &Path,
     environment: GitEnvironmentPolicy,
-    untracked: &'static str,
+    untracked: bool,
     submodules: SubmoduleStatus,
-    ctime_config: &'static str,
 ) -> Result<bool, Error> {
-    let output = command(linked, environment)?
-        .arg(CONFIG)
-        .arg(ctime_config)
-        .arg(CONFIG)
-        .arg(STATUS_CONFIG)
-        .arg(STATUS)
-        .arg(PORCELAIN)
-        .arg(untracked)
-        .arg(submodules.flag())
-        .output()
-        .map_err(|error| spawn_error(OPERATION, &error))?;
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: OPERATION,
-            detail: full_failure_detail(&output.stdout, &output.stderr),
-        });
+    let git_error = |error| git_err(OPERATION, error);
+    repo.set_workdir(checkout, false).map_err(git_error)?;
+    let config = crate::caller_config::load_with(Some(&repo), environment, TRUST_CTIME)?;
+    repo.set_config(&config).map_err(git_error)?;
+    let mut index = repo.index().map_err(git_error)?;
+    let mut options = DiffOptions::new();
+    options.ignore_submodules(submodules == SubmoduleStatus::Ignore);
+    let staged = repo
+        .diff_tree_to_index(head_tree(&repo)?.as_ref(), Some(&index), Some(&mut options))
+        .map_err(git_error)?;
+    if staged.deltas().len() > 0 {
+        return Ok(true);
     }
-    Ok(!output.stdout.is_empty())
+    if optional_config(config.get_bool(SPARSE_CHECKOUT_KEY), OPERATION)? == Some(true) {
+        track_present_sparse_files(&mut index, checkout)?;
+    }
+    options
+        .ignore_submodules(true)
+        .include_untracked(untracked)
+        .recurse_untracked_dirs(untracked)
+        .include_ignored(untracked);
+    let changed = with_clean_filters(&repo, environment, || {
+        repo.diff_index_to_workdir(Some(&index), Some(&mut options)).map_err(git_error)
+    })?;
+    for delta in changed.deltas() {
+        if is_worktree_change(&repo, &index, checkout, &delta)? {
+            return Ok(true);
+        }
+    }
+    submodules_have_changes(&index, checkout, environment, untracked, submodules)
+}
+
+fn track_present_sparse_files(index: &mut Index, checkout: &Path) -> Result<(), Error> {
+    let skipped = IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+    let entries: Vec<_> =
+        index.iter().filter(|entry| entry.flags_extended & skipped != 0).collect();
+    for mut entry in entries {
+        let path = std::str::from_utf8(&entry.path).map_err(cleanup_git_error)?;
+        match std::fs::symlink_metadata(checkout.join(path)) {
+            Ok(_) => {
+                entry.flags_extended &= !skipped;
+                index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(cleanup_git_error(error)),
+        }
+    }
+    Ok(())
+}
+
+fn is_worktree_change(
+    repo: &Repository,
+    index: &Index,
+    checkout: &Path,
+    delta: &DiffDelta<'_>,
+) -> Result<bool, Error> {
+    match (delta.status(), delta.old_file().path(), delta.new_file().path()) {
+        (Delta::Deleted, Some(path), _) => {
+            Ok(index.get_path(path, INDEX_STAGE_NORMAL).is_none_or(|entry| !is_hidden(&entry)))
+        }
+        (Delta::Ignored, _, Some(path)) => {
+            let directory = delta
+                .new_file()
+                .path_bytes()
+                .is_some_and(|bytes| bytes.ends_with(DIRECTORY_SUFFIX));
+            Ok(directory
+                && std::fs::exists(checkout.join(path).join(SUBMODULE_GIT_ENTRY))
+                    .map_err(cleanup_git_error)?
+                && !repo.is_path_ignored(path).map_err(|error| git_err(OPERATION, error))?)
+        }
+        (Delta::Ignored, _, None) => Ok(false),
+        _ => Ok(true),
+    }
+}
+
+fn is_hidden(entry: &IndexEntry) -> bool {
+    entry.flags & IndexEntryFlag::VALID.bits() != 0
+        || entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0
+}
+
+fn submodules_have_changes(
+    index: &Index,
+    checkout: &Path,
+    environment: GitEnvironmentPolicy,
+    untracked: bool,
+    submodules: SubmoduleStatus,
+) -> Result<bool, Error> {
+    if submodules == SubmoduleStatus::Ignore {
+        return Ok(false);
+    }
+    for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE && !is_hidden(entry)) {
+        let relative = std::str::from_utf8(&entry.path).map_err(cleanup_git_error)?;
+        let work_tree = checkout.join(relative);
+        let Some(git_dir) = submodule_git_dir(&work_tree, &work_tree)? else {
+            if std::fs::exists(&work_tree).map_err(cleanup_git_error)? {
+                continue;
+            }
+            return Ok(true);
+        };
+        let module = open_module(&git_dir)?;
+        if module_head(&module)? != Some(entry.id)
+            || checkout_has_changes(module, &work_tree, environment, untracked, submodules)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) enum CleanupWorktreeBlocker {
@@ -901,7 +976,7 @@ pub(crate) fn cleanup_worktree_blocker(
     environment: GitEnvironmentPolicy,
     submodules: SubmoduleStatus,
 ) -> Result<Option<CleanupWorktreeBlocker>, Error> {
-    if linked_worktree_has_changes(linked, environment, UNTRACKED_ALL, submodules)? {
+    if linked_worktree_has_changes(linked, environment, true, submodules)? {
         return Ok(Some(CleanupWorktreeBlocker::Dirty));
     }
     let count = worktree_ignored_path_count(linked, submodules == SubmoduleStatus::Ignore)?;
@@ -934,7 +1009,7 @@ fn check_cleanup_worktree(
         Some(blocker) => return Err(refuse_worktree_cleanup_blocker(path, blocker)),
         None => {}
     }
-    check_submodule_work(linked, path, environment, &SUBMODULE_STATUS)
+    check_submodule_work(linked, path, environment)
 }
 
 fn normalized_join(base: &Path, relative: &str) -> PathBuf {
@@ -970,43 +1045,24 @@ fn submodule_git_dir(
     Ok(Some(normalized_join(original_work_tree, relative)))
 }
 
-fn submodule_output(
-    git_dir: &Path,
-    work_tree: &Path,
-    environment: GitEnvironmentPolicy,
-    arguments: &[&str],
-) -> Result<Vec<u8>, Error> {
-    let mut command = worktree_git_command();
-    select_repository_location_without_selection(&mut command, environment);
-    let output = command
-        .arg(GIT_DIR_FLAG)
-        .arg(git_dir)
-        .arg(WORK_TREE_FLAG)
-        .arg(work_tree)
-        .args(arguments)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| spawn_error(OPERATION, &error))?;
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: OPERATION,
-            detail: full_failure_detail(&output.stdout, &output.stderr),
-        });
+fn open_module(git_dir: &Path) -> Result<Repository, Error> {
+    Repository::open_bare(git_dir).map_err(|error| git_err(OPERATION, error))
+}
+
+fn module_head(module: &Repository) -> Result<Option<Oid>, Error> {
+    match module.refname_to_id(HEAD_REFERENCE) {
+        Ok(head) => Ok(Some(head)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
     }
-    Ok(output.stdout)
 }
 
 fn check_submodule_work(
     linked: &Repository,
     original_path: &str,
     environment: GitEnvironmentPolicy,
-    status_arguments: &[&str],
 ) -> Result<(), Error> {
-    let checkout = linked
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: CHECKOUT_REQUIRED.to_owned() })?;
-    let open =
-        |git_dir: &Path| Repository::open_bare(git_dir).map_err(|error| git_err(OPERATION, error));
+    let checkout = checkout_directory(linked)?;
     let unsaved = |module: &Repository| {
         submodule_history_block(module, linked.path(), checkout).map(|block| block.is_some())
     };
@@ -1018,19 +1074,21 @@ fn check_submodule_work(
         let Some(git_dir) = submodule_git_dir(&work_tree, &original)? else {
             let admin = linked.path().join(MODULES_DIRECTORY).join(relative);
             let present = std::fs::exists(&admin).map_err(cleanup_git_error)?;
-            if present && unsaved(&open(&admin)?)? {
+            if present && unsaved(&open_module(&admin)?)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
             }
             continue;
         };
-        let status = submodule_output(&git_dir, &work_tree, environment, status_arguments)?;
-        let module = open(&git_dir)?;
-        let head = match module.refname_to_id(HEAD_REFERENCE) {
-            Ok(head) => Some(head),
-            Err(error) if error.code() == ErrorCode::NotFound => None,
-            Err(error) => return Err(git_err(OPERATION, error)),
-        };
-        if !status.is_empty() || head != Some(entry.id) || unsaved(&module)? {
+        let module = open_module(&git_dir)?;
+        if checkout_has_changes(
+            open_module(&git_dir)?,
+            &work_tree,
+            environment,
+            true,
+            SubmoduleStatus::Ignore,
+        )? || module_head(&module)? != Some(entry.id)
+            || unsaved(&module)?
+        {
             return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
         }
     }
@@ -3790,16 +3848,10 @@ fn cleanup_branch_inner(
         }
         let verified = (|| -> Result<VerifiedCheckout, Error> {
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
-            if worktree_status_has_changes(
-                &linked,
-                environment,
-                UNTRACKED_ALL,
-                SubmoduleStatus::Ignore,
-                IGNORE_CTIME,
-            )? {
+            if linked_worktree_has_changes(&linked, environment, true, SubmoduleStatus::Ignore)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: path.to_owned() });
             }
-            check_submodule_work(&linked, path, environment, &SUBMODULE_STATUS_IGNORING_CTIME)?;
+            check_submodule_work(&linked, path, environment)?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}

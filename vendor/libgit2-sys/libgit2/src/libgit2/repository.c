@@ -978,7 +978,7 @@ static int load_grafts(git_repository *repo)
 
 	git_str_clear(&path);
 
-	if ((error = git_str_joinpath(&path, repo->gitdir, "shallow")) < 0 ||
+	if ((error = git_str_joinpath(&path, repo->commondir, "shallow")) < 0 ||
 	    (error = git_grafts_open_or_refresh(&repo->shallow_grafts, path.ptr, repo->oid_type)) < 0)
 		goto error;
 
@@ -3984,7 +3984,7 @@ int git_repository__shallow_roots_write(git_repository *repo, git_oidarray *root
 	filebuf_hash = git_filebuf_hash_flags(git_oid_algorithm(repo->oid_type));
 	GIT_ASSERT(filebuf_hash);
 
-	if ((error = git_str_joinpath(&path, repo->gitdir, "shallow")) < 0)
+	if ((error = git_str_joinpath(&path, repo->commondir, "shallow")) < 0)
 		goto on_error;
 
 	if ((error = git_filebuf_open(&file, git_str_cstr(&path), filebuf_hash, 0666)) < 0)

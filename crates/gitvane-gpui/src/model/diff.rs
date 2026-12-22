@@ -24,7 +24,7 @@ use crate::model::diff_context::{
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
 use crate::model::diff_sources::{ParsedSources, ReviewRevisions, SourceColors, SourceRequest};
 use crate::model::diff_syntax::{
-    Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
+    Emphasis, SourceSyntax, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
 use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
 use crate::model::excalidraw::drawing_preview;
@@ -923,6 +923,7 @@ pub struct DiffModel {
     range: LineRange,
     tokens: TokenCache,
     sources: SourceColors,
+    source_revision: u64,
 }
 
 impl Default for DiffModel {
@@ -959,6 +960,7 @@ impl Default for DiffModel {
             range: LineRange::default(),
             tokens: TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
             sources: SourceColors::default(),
+            source_revision: 0,
         }
     }
 }
@@ -1472,6 +1474,32 @@ impl DiffModel {
 
     pub fn set_review(&mut self, review: ReviewRevisions) {
         self.sources.set_review(review);
+        self.source_revision += 1;
+    }
+
+    pub fn cached_source(
+        &self,
+        language: SyntaxLanguage,
+        path: &str,
+        side: DiffSide,
+    ) -> Option<SourceSyntax> {
+        let lookup = match side {
+            DiffSide::Old => self.old_path_of(path)?,
+            DiffSide::New => path,
+        };
+        self.sources.cached(language, lookup, side)
+    }
+
+    fn old_path_of(&self, new_path: &str) -> Option<&str> {
+        self.loaded
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some(new_path))?
+            .old_path
+            .as_deref()
+    }
+
+    pub fn source_revision(&self) -> u64 {
+        self.source_revision
     }
 
     pub fn source_requests(&mut self) -> Vec<SourceRequest> {
@@ -1480,6 +1508,7 @@ impl DiffModel {
 
     pub fn apply_sources(&mut self, outcome: Result<ParsedSources>) -> DiffEffect {
         let admitted = outcome.and_then(|parsed| self.sources.admit(parsed));
+        self.source_revision += 1;
         self.reflow();
         match admitted {
             Ok(()) => DiffEffect::Applied,
@@ -1491,6 +1520,11 @@ impl DiffModel {
         self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
         self.revealed = None;
+        self.reflow();
+    }
+
+    pub fn recolor_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
+        self.threads = threads;
         self.reflow();
     }
 

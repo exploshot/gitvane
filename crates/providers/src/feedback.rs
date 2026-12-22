@@ -102,7 +102,7 @@ pub(crate) async fn read_json_capped(
     max_bytes: usize,
     on_error: impl Fn() -> Error,
 ) -> Result<Value> {
-    let bytes = read_capped(&mut response, max_bytes, |_| on_error(), || on_error()).await?;
+    let bytes = read_capped(&mut response, max_bytes, |_| on_error(), &on_error).await?;
     serde_json::from_slice(&bytes).map_err(|_| on_error())
 }
 

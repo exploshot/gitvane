@@ -4,7 +4,6 @@ use crate::common;
 
 use std::cell::Cell;
 use std::os::unix::fs::symlink;
-use std::path::Path;
 
 use common::{commit_all, write_file};
 use git2::Repository;

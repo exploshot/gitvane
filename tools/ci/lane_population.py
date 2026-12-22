@@ -47,6 +47,8 @@ EXPECTED_IGNORED_TESTS = {
         'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
         'session::live_guest_egress_dns_rebinding_refusal_reaches_run_stream',
         'session::live_guest_delivers_inbox_doorbell_during_running_task',
+        'session::live_guest_codex_exec_replies_through_the_subscription_account',
+        'session::live_guest_codex_layer_runs_with_tmpfs_profile_and_refused_egress',
         'share::live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal',
         'share::live_guest_share_transfer_times_real_repository_fixture',
     ),
@@ -56,6 +58,7 @@ EXPECTED_IGNORED_TESTS = {
         'commit_identity::identity_fixture_child',
         'commit_timezone::author_time_child',
         'signing::global_signing_configuration_child',
+        'caller_config::overlay_child',
     ),
     'providers-remote/live_remote': (
         'production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth',

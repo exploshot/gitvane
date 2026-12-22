@@ -340,7 +340,7 @@ fn desktop_graph_pagination_without_commit_graph_reuses_cached_order() {
     let mut cursor = None;
     let mut shas = Vec::new();
     let mut page_index = 0;
-    let mut second_page_checkpoints = 0;
+    let mut cached_page_checkpoints = 0;
     loop {
         let mut checkpoints = 0;
         let page = store
@@ -358,8 +358,8 @@ fn desktop_graph_pagination_without_commit_graph_reuses_cached_order() {
                 },
             )
             .unwrap();
-        if page_index == 1 {
-            second_page_checkpoints = checkpoints;
+        if page_index == 2 {
+            cached_page_checkpoints = checkpoints;
         }
         shas.extend(page.nodes.into_iter().map(|node| node.sha));
         cursor = page.next_cursor;
@@ -369,9 +369,9 @@ fn desktop_graph_pagination_without_commit_graph_reuses_cached_order() {
         }
     }
     assert_eq!(shas, expected);
-    assert!(page_index > 2);
-    assert!(second_page_checkpoints > 0);
-    assert!(second_page_checkpoints <= 10 * PAGE_LIMIT as usize);
+    assert!(page_index > 3);
+    assert!(cached_page_checkpoints > 0);
+    assert!(cached_page_checkpoints <= 10 * PAGE_LIMIT as usize);
 }
 
 #[test]
@@ -381,9 +381,10 @@ fn desktop_graph_order_cache_detects_unshallow_without_moving_the_tip() {
     let commits = origin.chain(ORIGIN_COMMITS);
     let tip = *commits.last().unwrap();
     let clone_directory = tempfile::tempdir().unwrap();
+    origin.repo.set_head("refs/heads/main").unwrap();
     let clone_status = Command::new("git")
         .args(["clone", "--quiet", "--depth", "1"])
-        .arg(origin.path())
+        .arg(format!("file://{}", origin.path()))
         .arg(clone_directory.path())
         .status()
         .unwrap();

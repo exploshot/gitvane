@@ -192,6 +192,7 @@ impl<'a> LogWalker<'a> {
             && walker.is_lazy()
             && range.order == LogOrder::Topological
             && walker.paths.is_empty()
+            && range.skip > 0
             && range.count.is_some()
             && !positive.is_empty()
             && !has_replace_refs(repo)?

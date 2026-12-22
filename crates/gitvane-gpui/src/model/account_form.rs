@@ -113,7 +113,6 @@ pub enum AccountRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountAction {
-    Toggle,
     SignIn(ProviderKind),
     CancelSignIn,
     OpenVerification,
@@ -125,8 +124,7 @@ pub enum AccountAction {
     PickTokenKind(ProviderTokenKind),
     Edit(AccountField, String),
     Submit,
-    CancelEdit,
-    ConnectTracker,
+    Close,
     BindPrefixes,
     ClearPrefixes,
     RemoveRemaining,
@@ -203,16 +201,8 @@ impl AccountField {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Visibility {
-    #[default]
-    Auto,
-    Open,
-    Closed,
-}
-
 pub struct AccountForm {
-    visibility: Visibility,
+    open: bool,
     kind: IntegrationKind,
     deployment: ProviderDeployment,
     token_kind: ProviderTokenKind,
@@ -233,7 +223,7 @@ pub struct AccountForm {
 impl Default for AccountForm {
     fn default() -> Self {
         Self {
-            visibility: Visibility::Auto,
+            open: false,
             kind: IntegrationKind::GitHub,
             deployment: ProviderDeployment::Cloud,
             token_kind: ProviderTokenKind::PersonalAccess,
@@ -254,23 +244,8 @@ impl Default for AccountForm {
 }
 
 impl AccountForm {
-    pub fn visible(&self, no_accounts: bool) -> bool {
-        match self.visibility {
-            Visibility::Auto => no_accounts,
-            Visibility::Open => true,
-            Visibility::Closed => false,
-        }
-    }
-
-    pub fn toggle(&mut self, visible: bool) {
-        let visible = visible && !self.kind.is_tracker();
-        if self.kind.is_tracker() {
-            self.select_kind(IntegrationKind::GitHub);
-        }
-        self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
-        self.token.clear();
-        self.menu = None;
-        self.clear_edit();
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     fn clear_edit(&mut self) {
@@ -300,7 +275,7 @@ impl AccountForm {
         }
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;
-        self.visibility = Visibility::Open;
+        self.open = true;
     }
 
     pub fn prefill_email(
@@ -318,7 +293,7 @@ impl AccountForm {
     }
 
     pub fn close(&mut self) {
-        *self = Self { visibility: Visibility::Closed, ..Self::default() };
+        *self = Self::default();
     }
 
     pub fn editing(&self) -> Option<&str> {
@@ -346,12 +321,6 @@ impl AccountForm {
         self.menu = menu;
     }
 
-    pub fn connect_tracker(&mut self) {
-        self.select_kind(IntegrationKind::YouTrack);
-        self.base_url.clear();
-        self.email.clear();
-    }
-
     pub fn kind_label(&self) -> &'static str {
         self.kind.label()
     }
@@ -367,7 +336,7 @@ impl AccountForm {
         self.token.clear();
         self.deployment = ProviderDeployment::Cloud;
         self.reset_origins();
-        self.visibility = Visibility::Open;
+        self.open = true;
     }
 
     pub fn deployment_label(&self) -> &'static str {

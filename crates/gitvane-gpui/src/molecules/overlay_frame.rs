@@ -3,6 +3,7 @@ use gpui::{
     App, Div, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Window, div,
 };
 
+use crate::atoms::FocusRing;
 use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::{FocusNext, FocusPrev};
 
@@ -22,6 +23,28 @@ pub fn dismissable_overlay(
         .child(
             div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content),
         )
+}
+
+pub struct DialogFocus {
+    pub trap: FocusHandle,
+    pub openers: FocusRing,
+    returning: Option<FocusHandle>,
+}
+
+impl DialogFocus {
+    pub fn new(cx: &mut App) -> Self {
+        Self { trap: cx.focus_handle(), openers: FocusRing::default(), returning: None }
+    }
+
+    pub fn follow(&mut self, open: bool, window: &mut Window, cx: &mut App) {
+        if open {
+            if self.returning.is_none() {
+                self.returning = window.focused(cx);
+            }
+        } else if let Some(previous) = self.returning.take() {
+            window.focus(&previous, cx);
+        }
+    }
 }
 
 fn cycle_within(

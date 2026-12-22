@@ -1,20 +1,22 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div, FocusHandle, deferred, div, px};
+use gpui_base::v_flex;
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
+use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
-    section_title, text_action, text_input,
+    ActionHandler, ButtonKind, FocusWire, ScrollRegion, action_click, button, dialog_actions,
+    dialog_panel, edit_action, muted_text, press, press_if, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_EDIT_ID, ACCOUNT_CLEAR_PREFIXES_ID,
+    ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_BODY_ID, ACCOUNT_CANCEL_ID, ACCOUNT_CLEAR_PREFIXES_ID,
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
-    ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
+    ACCOUNT_OPEN_ID, ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
     ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
-    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID,
-    ACCOUNT_TOKEN_KIND_ID, ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id,
+    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
+    ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id,
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
@@ -22,8 +24,8 @@ use crate::model::{
     sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    DeviceCodeActions, DeviceCodeIds, SelectState, cycle_row, device_code_panel, empty_state,
-    labeled_input, select_row, settings_group,
+    DeviceCodeActions, DeviceCodeIds, FocusTrap, SelectState, cycle_row, device_code_panel,
+    dismissable_overlay, empty_state, labeled_input, select_row, settings_group,
 };
 use crate::theme;
 
@@ -39,6 +41,11 @@ fn field_row(
     field: AccountField,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
+    let initial = if form.editing().is_some() {
+        Some(&AccountField::Token)
+    } else {
+        form.integration().fields().first()
+    };
     labeled_input(
         field.label(),
         text_input(
@@ -49,7 +56,7 @@ fn field_row(
         )
         .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
         .masked(field.masked())
-        .autofocus(field == AccountField::Token && form.editing().is_some())
+        .autofocus(initial == Some(&field))
         .readonly(field == AccountField::BaseUrl && form.editing().is_some())
         .on_enter_action(on_action, enter_action(field)),
     )
@@ -164,7 +171,7 @@ fn connection_form(
     form: &AccountForm,
     prefix_actions: bool,
     on_action: &ActionHandler<AccountAction>,
-) -> AnyElement {
+) -> Div {
     let tracker = form.integration().is_tracker();
     let provider = !tracker;
     let editing = form.editing().is_some();
@@ -214,25 +221,8 @@ fn connection_form(
         )
     });
     let prefixes = (prefix_actions && form.prefix_binding()).then(|| prefix_panel(form, on_action));
-    let cancel = (editing || tracker).then(|| {
-        text_action(
-            ACCOUNT_CANCEL_EDIT_ID,
-            if editing { copy::ACCOUNT_CANCEL_EDIT } else { copy::ACCOUNT_CLOSE_FORM },
-            press(action_click(on_action, AccountAction::CancelEdit)),
-        )
-    });
-    let submit_label = match (editing, tracker) {
-        (true, _) if form.text(AccountField::Token).trim().is_empty() => copy::ACCOUNT_SAVE_EDIT,
-        (true, _) => copy::ACCOUNT_REPLACE_TOKEN,
-        (false, true) => copy::ACCOUNT_CONNECT_TRACKER_SUBMIT,
-        (false, false) => copy::ACCOUNT_CONNECT,
-    };
     let help = if tracker { copy::ACCOUNT_TRACKER_TOKEN_HELP } else { copy::ACCOUNT_TOKEN_HELP };
-    div()
-        .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_3()
+    layout::column(layout::NORMAL)
         .children(kind)
         .children(hosting)
         .children(token_kind)
@@ -240,47 +230,96 @@ fn connection_form(
             form.integration().fields().iter().map(|field| field_row(form, *field, on_action)),
         )
         .child(muted_text(help))
-        .child(
-            layout::row(layout::LOOSE)
-                .child(text_action(
-                    ACCOUNT_SUBMIT_ID,
-                    submit_label,
-                    press(action_click(on_action, AccountAction::Submit)),
-                ))
-                .children(cancel),
-        )
         .children(prefixes)
-        .into_any_element()
 }
 
-fn form_row(content: impl IntoElement) -> AnyElement {
-    div().py_3().child(content).into_any_element()
+pub fn account_dialog(
+    form: &AccountForm,
+    sign_in: Option<(Option<&ProviderSignInStatus>, SignInChoices)>,
+    prefix_actions: bool,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<AccountAction>,
+) -> AnyElement {
+    let tracker = form.integration().is_tracker();
+    let editing = form.editing().is_some();
+    let title = match (editing, tracker) {
+        (true, _) => copy::ACCOUNT_EDIT_TRACKER,
+        (false, true) => copy::ACCOUNT_CONNECT_TRACKER,
+        (false, false) => copy::ACCOUNT_CONNECT,
+    };
+    let submit_label = match (editing, form.text(AccountField::Token).trim().is_empty()) {
+        (true, true) => copy::ACCOUNT_SAVE_EDIT,
+        (true, false) => copy::ACCOUNT_REPLACE_TOKEN,
+        (false, _) => copy::ACCOUNT_CONNECT_SUBMIT,
+    };
+    let sign_in = sign_in
+        .filter(|_| !tracker)
+        .map(|(status, choices)| sign_in_panel(form, status, choices, on_action));
+    let panel = dialog_panel(theme::palette().border)
+        .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
+        .w(px(theme::ACCOUNT_DIALOG_WIDTH_PX))
+        .child(section_title(title))
+        .child(
+            v_flex()
+                .gap_3()
+                .max_h(px(theme::ACCOUNT_DIALOG_BODY_MAX_HEIGHT_PX))
+                .scroll_y_fit(ACCOUNT_BODY_ID)
+                .children(sign_in)
+                .child(connection_form(form, prefix_actions, on_action)),
+        )
+        .child(dialog_actions(
+            button(
+                ButtonKind::Secondary,
+                ACCOUNT_CANCEL_ID,
+                copy::CANCEL,
+                press(action_click(on_action, AccountAction::Close)),
+            ),
+            button(
+                ButtonKind::Primary,
+                ACCOUNT_SUBMIT_ID,
+                submit_label,
+                press(action_click(on_action, AccountAction::Submit)),
+            ),
+        ));
+    let (dismiss, escape) = (Rc::clone(on_action), Rc::clone(on_action));
+    deferred(
+        dismissable_overlay(panel, move |_, _, cx| dismiss(AccountAction::Close, cx))
+            .bg(theme::MODAL_SCRIM.rgba())
+            .trap_focus(focus)
+            .on_escape(move |_, _, cx| escape(AccountAction::Close, cx)),
+    )
+    .with_priority(theme::MODAL_SHELL_PRIORITY)
+    .into_any_element()
+}
+
+fn open_button(
+    id: &'static str,
+    label: &'static str,
+    kind: IntegrationKind,
+    (focus, cx): FocusWire,
+    on_action: &ActionHandler<AccountAction>,
+) -> AnyElement {
+    let open = press(action_click(on_action, AccountAction::PickKind(kind)));
+    focus.wrap_static(button(ButtonKind::Primary, id, label, open), id, cx).into_any_element()
 }
 
 pub fn account_connect(
-    form: &AccountForm,
-    visible: bool,
-    sign_in: Option<(Option<&ProviderSignInStatus>, SignInChoices)>,
     connected: impl IntoIterator<Item = AnyElement>,
+    focus: FocusWire,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let visible = visible && !form.integration().is_tracker();
-    let panel = sign_in.and_then(|(status, choices)| {
-        (visible || status.is_some())
-            .then(|| form_row(sign_in_panel(form, status, choices, on_action)))
-    });
-    let body = visible.then(|| form_row(connection_form(form, false, on_action)));
-    let add = button(
-        ButtonKind::Primary,
-        ACCOUNT_TOGGLE_ID,
-        if visible { copy::ACCOUNT_CLOSE_FORM } else { copy::ACCOUNT_ADD },
-        press(action_click(on_action, AccountAction::Toggle)),
+    let add = open_button(
+        ACCOUNT_OPEN_ID,
+        copy::ACCOUNT_CONNECT,
+        IntegrationKind::GitHub,
+        focus,
+        on_action,
     );
     settings_group(
         copy::ACCOUNT_CONNECTED_TITLE,
         Some(copy::ACCOUNT_CARD_DESCRIPTION.into()),
-        Some(add.into_any_element()),
-        connected.into_iter().chain(panel).chain(body),
+        Some(add),
+        connected,
     )
 }
 
@@ -289,20 +328,18 @@ pub fn tracker_empty_line() -> Div {
 }
 
 pub fn tracker_connect(
-    form: &AccountForm,
     rows: impl IntoIterator<Item = AnyElement>,
-    prefix_actions: bool,
     remaining: bool,
+    focus: FocusWire,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let add = button(
-        ButtonKind::Primary,
+    let add = open_button(
         ACCOUNT_CONNECT_TRACKER_ID,
         copy::ACCOUNT_CONNECT_TRACKER,
-        press(action_click(on_action, AccountAction::ConnectTracker)),
+        IntegrationKind::YouTrack,
+        focus,
+        on_action,
     );
-    let body = (form.integration().is_tracker() && form.visible(false))
-        .then(|| form_row(connection_form(form, prefix_actions, on_action)));
     let remaining = remaining.then(|| {
         text_action(
             ACCOUNT_REMOVE_REMAINING_ID,
@@ -314,7 +351,7 @@ pub fn tracker_connect(
     settings_group(
         copy::ACCOUNT_TRACKERS_TITLE,
         Some(copy::ACCOUNT_TRACKERS_DESCRIPTION.into()),
-        Some(add.into_any_element()),
-        rows.into_iter().chain(remaining).chain(body),
+        Some(add),
+        rows.into_iter().chain(remaining),
     )
 }

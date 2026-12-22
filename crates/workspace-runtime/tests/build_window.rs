@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
-use shared_errors::{Error, FlowRejection, Result};
+use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
-use shared_types::flow::{FlowExecution, FlowNode, FlowNodeRunRole};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode, FlowNodeRunRole};
 use shared_types::multiplan::{
     Multiplan, MultiplanBuildWindow, MultiplanCiStatus, MultiplanGroup, MultiplanPr,
     MultiplanPrSource, MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState,
@@ -232,6 +232,13 @@ impl Runner {
 }
 
 impl FlowNodeRunner for Runner {
+    fn admit_agents(&self, _definition: &FlowDefinition) -> Result<()> {
+        if self.results.lock().expect("results").is_empty() {
+            return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
+        }
+        Ok(())
+    }
+
     fn execute<'a>(
         &'a self,
         _node: &'a FlowNode,
@@ -274,6 +281,22 @@ async fn nothing_starts_outside_the_window_and_one_build_starts_inside_it() {
 
 #[tokio::test]
 async fn failing_builds_pause_stop_and_do_not_block_each_other() {
+    let runner = Runner::new(
+        (0..FAILING_ATTEMPTS)
+            .map(|_| Err(Error::Flow { reason: FlowRejection::Package }))
+            .collect(),
+    );
+    let observed = observe_window(&runner).await;
+    assert_eq!(observed, [(2, 0, 0), (0, 0, 0), (2, 0, 0), (0, 0, 0), (2, 0, 0), (0, 0, 2)]);
+}
+
+#[tokio::test]
+async fn builds_whose_agent_is_unavailable_stop_after_the_same_attempts() {
+    let observed = observe_window(&Runner::new(Vec::new())).await;
+    assert_eq!(observed, [(0, 2, 0), (0, 0, 0), (0, 2, 0), (0, 0, 0), (0, 2, 0), (0, 0, 2)]);
+}
+
+async fn observe_window(runner: &Arc<Runner>) -> Vec<(usize, usize, usize)> {
     let now = Timestamp::now();
     let start = now
         .checked_sub(Span::new().hours(1))
@@ -282,15 +305,10 @@ async fn failing_builds_pause_stop_and_do_not_block_each_other() {
         .strftime("%H:%M")
         .to_string();
     let fixture = Fixture::new(Some(window("UTC", &start, Some(&start), &ALL_DAYS))).await;
-    let runner = Runner::new(
-        (0..FAILING_ATTEMPTS)
-            .map(|_| Err(Error::Flow { reason: FlowRejection::Package }))
-            .collect(),
-    );
     let mut observed = Vec::new();
     for minutes in [0, 1, 6, 10, 27, 60] {
         let instant = now.checked_add(Span::new().minutes(minutes)).expect("instant");
-        let shared: Arc<dyn FlowNodeRunner> = Arc::clone(&runner) as Arc<dyn FlowNodeRunner>;
+        let shared: Arc<dyn FlowNodeRunner> = Arc::clone(runner) as Arc<dyn FlowNodeRunner>;
         let report = run_all_due_builds(
             Arc::clone(&fixture.store),
             &|_: &str| Ok(Arc::clone(&shared)),
@@ -299,12 +317,11 @@ async fn failing_builds_pause_stop_and_do_not_block_each_other() {
         )
         .await
         .expect("tick");
-        assert!(report.failures.is_empty());
-        observed.push((report.started.len(), report.stopped.len()));
+        observed.push((report.started.len(), report.failures.len(), report.stopped.len()));
     }
-    assert_eq!(observed, [(2, 0), (0, 0), (2, 0), (0, 0), (2, 0), (0, 2)]);
     assert_eq!(fixture.attempts(FIRST).await, 3);
     assert_eq!(fixture.attempts(SECOND).await, 3);
+    observed
 }
 
 #[tokio::test]

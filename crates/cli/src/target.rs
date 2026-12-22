@@ -51,6 +51,7 @@ use workspace_runtime::{
         named_job_for_request, named_job_for_scope,
     },
     lease_gate::LeaseMutationAdmission,
+    live_control::LiveOperation,
     local_check_remote::{LocalCheckOperation, LocalCheckResult},
     mutations::{
         MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
@@ -2215,20 +2216,97 @@ fn ssh_target(ssh_host: &str) -> shared_errors::Result<RemoteDeploymentTarget> {
 }
 
 fn starts_agent(operation: &RepositoryOperation) -> bool {
-    matches!(
-        operation,
-        RepositoryOperation::AgentRun(
-            AgentRunOperation::Start(_)
-                | AgentRunOperation::StartInjected { .. }
-                | AgentRunOperation::StartAuthor { .. }
-                | AgentRunOperation::Resume { .. }
-        ) | RepositoryOperation::Flow(
-            FlowOperation::Start { .. }
-                | FlowOperation::Approve { .. }
-                | FlowOperation::Resume { .. }
-        ) | RepositoryOperation::ConflictDispatch { .. }
-            | RepositoryOperation::WorkerControl(WorkerControlOperation::Launch { .. })
-    )
+    match operation {
+        RepositoryOperation::AgentRun(operation) => run_starts_agent(operation),
+        RepositoryOperation::Flow(operation) => flow_starts_agent(operation),
+        RepositoryOperation::LiveControl(operation) => live_starts_agent(operation),
+        RepositoryOperation::ConflictDispatch { .. }
+        | RepositoryOperation::WorkerControl(WorkerControlOperation::Launch { .. }) => true,
+        #[cfg(unix)]
+        RepositoryOperation::HostClone(_) => false,
+        RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
+        | RepositoryOperation::Read(_)
+        | RepositoryOperation::ReadInLane { .. }
+        | RepositoryOperation::Settings(_)
+        | RepositoryOperation::PreviewMapping
+        | RepositoryOperation::RestartWatch
+        | RepositoryOperation::IndexProgress { .. }
+        | RepositoryOperation::JobProgress(_)
+        | RepositoryOperation::JobCancel(_)
+        | RepositoryOperation::Mutation(_)
+        | RepositoryOperation::Transport(_)
+        | RepositoryOperation::LeaseControl(_)
+        | RepositoryOperation::LocalCheck(_)
+        | RepositoryOperation::PullRequestSnapshot(_) => false,
+    }
+}
+
+fn run_starts_agent(operation: &AgentRunOperation) -> bool {
+    match operation {
+        AgentRunOperation::Start(_)
+        | AgentRunOperation::StartInjected { .. }
+        | AgentRunOperation::StartAuthor { .. }
+        | AgentRunOperation::Resume { .. }
+        | AgentRunOperation::Steer { .. } => true,
+        AgentRunOperation::Show { .. }
+        | AgentRunOperation::Detail { .. }
+        | AgentRunOperation::ReadOutput { .. }
+        | AgentRunOperation::List { .. }
+        | AgentRunOperation::Stats
+        | AgentRunOperation::Replay { .. }
+        | AgentRunOperation::Artifact { .. }
+        | AgentRunOperation::Author { .. }
+        | AgentRunOperation::Publish { .. }
+        | AgentRunOperation::Session { .. }
+        | AgentRunOperation::Log { .. }
+        | AgentRunOperation::Owners { .. }
+        | AgentRunOperation::OwnerField { .. }
+        | AgentRunOperation::Pause { .. }
+        | AgentRunOperation::Cancel { .. } => false,
+    }
+}
+
+fn flow_starts_agent(operation: &FlowOperation) -> bool {
+    match operation {
+        FlowOperation::Start { .. }
+        | FlowOperation::Approve { .. }
+        | FlowOperation::Reject { .. }
+        | FlowOperation::Resume { .. } => true,
+        FlowOperation::Get { .. }
+        | FlowOperation::List { .. }
+        | FlowOperation::ForRun { .. }
+        | FlowOperation::Stop { .. } => false,
+    }
+}
+
+fn live_starts_agent(operation: &LiveOperation) -> bool {
+    match operation {
+        LiveOperation::Flow { operation, .. } => flow_starts_agent(operation),
+        LiveOperation::LaunchWorker { .. } => true,
+        LiveOperation::StartLocal { .. }
+        | LiveOperation::StartRemote { .. }
+        | LiveOperation::CloneProgress { .. }
+        | LiveOperation::CancelClone { .. }
+        | LiveOperation::WorkerProfiles { .. }
+        | LiveOperation::WorkerBlocked { .. }
+        | LiveOperation::WorkerOutput { .. }
+        | LiveOperation::AcknowledgeWorkerOutput { .. }
+        | LiveOperation::LayerStatus
+        | LiveOperation::LayerFetch { .. }
+        | LiveOperation::LayerImportBegin { .. }
+        | LiveOperation::LayerImportChunk { .. }
+        | LiveOperation::LayerImportCommit { .. }
+        | LiveOperation::LayerImportAbort { .. }
+        | LiveOperation::LayerRemove { .. }
+        | LiveOperation::LayerPrune
+        | LiveOperation::UserLayerStatus
+        | LiveOperation::UserLayerBuild { .. }
+        | LiveOperation::UserLayerActivate { .. }
+        | LiveOperation::UserLayerRemove { .. }
+        | LiveOperation::RegisterRepository { .. }
+        | LiveOperation::ReleaseRepository { .. }
+        | LiveOperation::EngineCommit { .. } => false,
+    }
 }
 
 fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {

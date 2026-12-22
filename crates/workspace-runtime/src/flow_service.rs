@@ -496,8 +496,19 @@ impl FlowService {
         let mut execution = flow_execution::start(id, version, definition, package, now_ms()?)?;
         if repository_missing {
             flow_execution::unavailable(&mut execution, now_ms()?)?;
-        } else {
-            self.runner.admit_agents(&execution.definition)?;
+        } else if let Err(refusal) = self.runner.admit_agents(&execution.definition) {
+            if let Some(revision) = expected_multiplan_revision {
+                flow_execution::unavailable_because(&mut execution, &refusal, now_ms()?)?;
+                self.store
+                    .admit_multiplan_flow_execution(
+                        execution,
+                        revision,
+                        synchronize,
+                        flows::validate,
+                    )
+                    .await?;
+            }
+            return Err(refusal);
         }
         execution = match expected_multiplan_revision {
             Some(revision) => {

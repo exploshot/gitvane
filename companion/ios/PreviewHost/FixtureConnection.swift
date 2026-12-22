@@ -64,6 +64,7 @@ actor FixtureConnection: CompanionConnection {
     func worktrees(repository: String) async throws -> [CompanionWorktree] { world.worktrees(repository) }
     func runs(repository: String) async throws -> [CompanionRun] { world.runs[repository] ?? [] }
     func approvals() async throws -> [CompanionApproval] { world.approvals }
+    func pendingToolCalls() async throws -> [CompanionToolCall] { world.toolCalls }
     func reviews(repository: String) async throws -> [CompanionReview] { world.reviews[repository] ?? [] }
     func actions() async throws -> [CompanionActionRecord] { world.actions }
 

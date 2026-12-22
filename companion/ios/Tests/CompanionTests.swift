@@ -46,7 +46,23 @@ struct CompanionTests {
         #expect(throws: reason) { try PairingAddress(link) }
     }
 
-    @Test func sequenceNumbersRiseEvenWhenTheClockGoesBack() {
+    @Test func anUnreadListOfComputersIsReadAgainAndNeverReplaced() throws {
+        let secrets = FixtureSecrets()
+        try secrets.store([PreviewHost.computer], in: .computers)
+        secrets.refuseReads(true)
+        let app = AppModel(
+            secrets: secrets, files: SnapshotFiles(folder: .temporaryDirectory), owner: FixtureOwner(answer: .declined),
+            open: { _, _ in FixtureConnection() })
+        app.startPairing()
+        #expect(app.isUnread && app.pairing == nil)
+        secrets.refuseReads(false)
+        app.enterForeground()
+        #expect(app.computers == [PreviewHost.computer])
+        #expect(app.lock.isLocked)
+    }
+
+    @Test func thePhoneKeepsItsKeyAndItsNumbersRise() throws {
+        #expect(try PhoneIdentity(Keychain()).key == PhoneIdentity(Keychain()).key)
         var ledger = SequenceLedger()
         let now = Date(timeIntervalSince1970: 1_000)
         #expect(ledger.next(at: now) == 1_000_000)
@@ -56,6 +72,8 @@ struct CompanionTests {
         ledger.giveBack(1_000_002)
         #expect(ledger.next(at: now.addingTimeInterval(9)) == 1_000_002)
         #expect(ledger.next(at: now) == 1_000_003)
+        let kept = try SequenceBook(Keychain()).take()
+        #expect(try SequenceBook(Keychain()).take() > kept)
     }
 
     @Test func aRefusedActionIsNeverSentAgainByItself() async throws {
@@ -77,15 +95,20 @@ struct CompanionTests {
         #expect(sent[1] < sent[2])
     }
 
-    @Test func aDecisionOnAnOlderStateStaysOnThePhone() async throws {
+    @Test func aDecisionOnAnotherStateThanShownStaysOnThePhone() async throws {
         let connection = FixtureConnection()
         let host = try await host(connection)
         let approval = try #require(host.snapshot.approvals.first)
         let stale = CompanionAction.decide(
             execution: approval.execution, revision: approval.revision - 1, approve: true)
-        #expect(await !host.perform(stale, reason: .ownerApprove))
+        let call = try #require(host.toolCalls.first)
+        let otherArguments = CompanionAction.decideToolCall(
+            callId: call.callId, argumentSha256: String(repeating: "0", count: 64), approve: true)
+        for action in [stale, otherArguments] {
+            #expect(await !host.perform(action, reason: .ownerApprove))
+            #expect(host.notice?.text == Refusal.text(for: "companion_state_changed"))
+        }
         #expect(await connection.acted.isEmpty)
-        #expect(host.notice?.text == Refusal.text(for: "companion_state_changed"))
     }
 
     @Test func everyCodeOfTheComputerHasItsOwnText() throws {
@@ -93,23 +116,17 @@ struct CompanionTests {
         let codes = try String(contentsOf: source, encoding: .utf8)
             .matches(of: /"(companion_[a-z_]+)"/).map { String($0.1) }
         try #require(codes.count >= 15)
-        #expect(Set(codes) == Set(Refusal.texts.keys))
+        #expect(Set(codes) == Set(Refusal.texts.keys.filter { $0.hasPrefix("companion_") }))
         let texts = codes.map { Refusal.text(for: $0) }
         #expect(Set(texts).count == codes.count)
         #expect(texts.allSatisfy { $0.contains(" ") && !$0.contains("companion_") })
     }
 
-    @Test func theKeychainKeepsThePhoneKeyAcrossStarts() throws {
-        let first = try PhoneIdentity(Keychain())
-        #expect(try PhoneIdentity(Keychain()).key == first.key)
-        #expect(first.key.count == 32)
-        let book = SequenceBook(Keychain())
-        let sequence = try book.take()
-        #expect(try SequenceBook(Keychain()).take() > sequence)
-    }
-
     @Test func hostTextCannotHideOrForgeAnything() {
-        #expect(HostText.line("  main\u{202e}gpj.exe\u{200b}\n\u{7}rm ") == "maingpj.exerm")
+        #expect(HostText.line("  main\u{202e}gpj.exe\u{200b}\n\u{7}rm ") == "maingpj.exe rm")
+        #expect(HostText.line("a\u{3164}b") == "ab")
+        #expect(HostText.arguments("{\u{202e}\u{e0041}\n}").shown == "{\\u202E\\uE0041\n}")
+        #expect(HostText.arguments(String(repeating: "x", count: 4_100)).cut == 100)
         #expect(HostText.passage("a\n\u{0}b\tc") == "a\nb\tc")
         #expect(HostText.output("\u{1b}[31mred\u{1b}[0m \u{1b}]8;;https://x\u{7}link") == "red link")
         #expect(HostText.line("**bold** [a](https://b)") == "**bold** [a](https://b)")

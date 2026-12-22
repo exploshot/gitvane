@@ -21,6 +21,19 @@ struct RunView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(host.toolCalls.filter { $0.runId == watch.run.id }, id: \.callId) { call in
+                    NavigationLink(value: Destination.toolCall(call)) {
+                        HStack(spacing: Spacing.large) {
+                            ToolCallRow(call: call, repository: repository, showsRun: false)
+                            Image(systemName: "chevron.forward").foregroundStyle(Palette.muted)
+                        }
+                        .padding(Spacing.page)
+                        .background(Palette.surface, in: .rect(cornerRadius: Spacing.radius))
+                        .overlay { RoundedRectangle(cornerRadius: Spacing.radius).stroke(Palette.warning) }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, Spacing.page)
+                }
                 header.padding(.bottom, Spacing.page)
                 Text(.runOutput)
                     .font(.footnote.weight(.semibold))
@@ -62,6 +75,7 @@ struct RunView: View {
             if !watch.run.state.hasEnded { controls }
         }
         .task(id: host.isConnected) { await watch.follow(host) }
+        .modifier(ReadsToolCalls(host: host))
     }
 
     private var header: some View {

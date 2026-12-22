@@ -41,10 +41,8 @@ private struct RepositoryRow: View {
         VStack(alignment: .leading, spacing: Spacing.small) {
             HostLine(repository.name).font(.body.weight(.medium)).lineLimit(2)
             if let status {
-                MetaRow(date: nil) {
-                    ChangeCount(status: status)
-                    BranchName(status: status)
-                }
+                BranchName(status: status).lineLimit(1).truncationMode(.middle)
+                ChangeCount(status: status)
             }
         }
         .padding(.vertical, Spacing.small)
@@ -72,9 +70,9 @@ private struct ChangeCount: View {
 
     var body: some View {
         if status.conflicted > 0 {
-            Pill(text: .conflictCount(Int(status.conflicted)), tone: Palette.danger)
+            Pill(text: .conflictCount(Int(clamping: status.conflicted)), tone: Palette.danger)
         } else if status.changed > 0 {
-            Pill(text: .changeCount(Int(status.changed)), tone: Palette.warning)
+            Pill(text: .changeCount(Int(clamping: status.changed)), tone: Palette.warning)
         } else {
             Pill(text: .clean, tone: Palette.success)
         }
@@ -199,7 +197,7 @@ private struct ChangedFilesView: View {
                 .surfaceRow()
             } footer: {
                 if status.files.count < status.changed {
-                    Text(.listShortened(status.files.count, Int(status.changed)))
+                    Text(.listShortened(status.files.count, Int(clamping: status.changed)))
                 }
             }
         }

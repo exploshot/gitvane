@@ -57,22 +57,37 @@ struct Ago: View {
     }
 }
 
-struct MetaRow<Content: View>: View {
+struct EntryRow<Status: View>: View {
+    let context: String
     let date: Date?
-    @ViewBuilder let content: Content
+    let title: String
+    var detail: String?
+    @ViewBuilder let status: Status
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Spacing.medium) {
-                content
-                Spacer(minLength: Spacing.medium)
-                if let date { Ago(date: date) }
+        let isLarge = typeSize.isAccessibilitySize
+        let line = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.small))
+            : AnyLayout(HStackLayout(spacing: Spacing.medium))
+        VStack(alignment: .leading, spacing: Spacing.small) {
+            line {
+                Text(verbatim: context)
+                    .font(.caption)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !isLarge { Spacer(minLength: 0) }
+                if let date { Ago(date: date).layoutPriority(1) }
             }
-            VStack(alignment: .leading, spacing: Spacing.small) {
-                content
-                if let date { Ago(date: date) }
+            Text(verbatim: title).font(.body.weight(.medium)).lineLimit(2)
+            if let detail {
+                Text(verbatim: detail).font(.callout).foregroundStyle(Palette.muted).lineLimit(1)
             }
+            line { status }
         }
+        .padding(.vertical, Spacing.small)
+        .accessibilityElement(children: .combine)
     }
 }
 

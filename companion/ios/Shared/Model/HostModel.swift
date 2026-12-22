@@ -40,8 +40,10 @@ final class HostModel {
     private(set) var summaries: [ReviewReference: CompanionReviewSummary] = [:]
     private(set) var worktrees: [String: [CompanionWorktree]] = [:]
     private(set) var actions: [CompanionActionRecord] = []
-    private var refreshing: Task<Void, Never>?
+    private(set) var toolCalls: [CompanionToolCall] = []
+    private var toolCallRight: Right?
     private(set) var isActing = false
+    private(set) var isAskingOwner = false
     var notice: Notice?
 
     @ObservationIgnored let connection: (any CompanionConnection)?
@@ -50,6 +52,8 @@ final class HostModel {
     @ObservationIgnored private let sequences: SequenceBook
     @ObservationIgnored private let files: SnapshotFiles
     @ObservationIgnored private let network = NWPathMonitor()
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    @ObservationIgnored private var hasStopped = false
     private var link: Reachability
     private var phoneHasNetwork = true
 
@@ -78,8 +82,13 @@ final class HostModel {
     var isConnected: Bool { link == .connected }
 
     var rights: [Right] {
-        CompanionCapability.allCases.map { Right($0, of: computer, after: actions) }
+        CompanionCapability.allCases.map {
+            if let toolCallRight, toolCallRight.capability == $0 { return toolCallRight }
+            return Right($0, of: computer, after: actions)
+        }
     }
+
+    var needsAnswer: Int { toolCalls.count + snapshot.needsAnswer }
 
     func start() {
         guard let connection else { return }
@@ -97,6 +106,7 @@ final class HostModel {
     }
 
     func stop() {
+        hasStopped = true
         network.cancel()
         connection?.close()
     }
@@ -121,8 +131,6 @@ final class HostModel {
         notice = Notice(text: Refusal.text(of: error), isProblem: true)
     }
 
-    var isRefreshing: Bool { refreshing != nil }
-
     func refresh() async {
         if let refreshing { return await refreshing.value }
         guard let connection, isConnected else { return }
@@ -138,6 +146,7 @@ final class HostModel {
         do {
             async let approvals = connection.approvals()
             async let actions = connection.actions()
+            try await readToolCalls(connection)
             snapshot.repositories = try await connection.repositories()
             snapshot.approvals = try await approvals
             self.actions = try await actions
@@ -146,10 +155,27 @@ final class HostModel {
                 $0.runs[$1] = $2
             }
             snapshot.takenAt = .now
-            try files.write(snapshot, of: computer)
+            if !hasStopped { try files.write(snapshot, of: computer) }
         } catch {
             report(error)
         }
+    }
+
+    private func readToolCalls(_ connection: any CompanionConnection) async throws {
+        do {
+            toolCalls = try await connection.pendingToolCalls()
+            toolCallRight = Right(.decideToolCalls, allowed: true)
+        } catch CompanionError.Refused(let code)
+            where [Refusal.capabilityMissing, Refusal.malformedRequest].contains(code)
+        {
+            toolCalls = []
+            toolCallRight = Right(.decideToolCalls, allowed: false)
+        }
+    }
+
+    func refreshToolCalls() async {
+        guard let connection, isConnected else { return }
+        await reading { try await readToolCalls(connection) }
     }
 
     func refreshStatuses() async {
@@ -232,6 +258,8 @@ final class HostModel {
         case .submitReviewDecision(let decision):
             summaries[ReviewReference(repository: decision.repository, number: decision.number)]?.head
                 == decision.head
+        case .decideToolCall(let call, let arguments, _):
+            toolCalls.contains { $0.callId == call && $0.argumentSha256 == arguments }
         }
     }
 
@@ -241,7 +269,10 @@ final class HostModel {
         defer { isActing = false }
         do {
             try require(action)
-            switch await owner.confirm(String(localized: reason)) {
+            isAskingOwner = true
+            let answer = await owner.confirm(String(localized: reason))
+            isAskingOwner = false
+            switch answer {
             case .confirmed: break
             case .declined: return false
             case .impossible:

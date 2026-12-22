@@ -22,6 +22,12 @@ struct Right: Equatable {
     let allowed: Bool
     let asOf: Date
 
+    init(_ capability: CompanionCapability, allowed: Bool) {
+        self.capability = capability
+        self.allowed = allowed
+        asOf = .now
+    }
+
     init(_ capability: CompanionCapability, of computer: Computer, after actions: [CompanionActionRecord]) {
         self.capability = capability
         let last = actions.filter { $0.capability == capability }.max { $0.sequence < $1.sequence }

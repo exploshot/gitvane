@@ -41,18 +41,16 @@ private struct ReviewRow: View {
     let review: CompanionReview
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            HostLine(review.title).font(.body.weight(.medium)).lineLimit(2)
-            MetaRow(date: review.updatedAtSeconds.map { Date(timeIntervalSince1970: Double($0)) }) {
-                Text(verbatim: "#\(review.number)").font(.caption.monospaced()).foregroundStyle(Palette.muted)
-                Pill(text: review.state.label, tone: review.state.tone)
-                if review.state == .open, let decision = review.decision {
-                    Pill(text: decision.label, tone: decision.tone)
-                }
+        EntryRow(
+            context: "#\(review.number)",
+            date: review.updatedAtSeconds.map { Date(timeIntervalSince1970: Double($0)) },
+            title: HostText.line(review.title)
+        ) {
+            Pill(text: review.state.label, tone: review.state.tone)
+            if review.state == .open, let decision = review.decision {
+                Pill(text: decision.label, tone: decision.tone)
             }
         }
-        .padding(.vertical, Spacing.small)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -159,10 +157,10 @@ struct ReviewView: View {
                 .accessibilityElement(children: .combine)
             }
         } header: {
-            Text(.reviewFiles(Int(summary.fileCount)))
+            Text(.reviewFiles(Int(clamping: summary.fileCount)))
         } footer: {
             if summary.files.count < summary.fileCount {
-                Text(.listShortened(summary.files.count, Int(summary.fileCount)))
+                Text(.listShortened(summary.files.count, Int(clamping: summary.fileCount)))
             }
         }
         .surfaceRow()
@@ -177,10 +175,10 @@ struct ReviewView: View {
                 CommentRow(comment: comment)
             }
         } header: {
-            Text(.reviewComments(Int(summary.commentCount)))
+            Text(.reviewComments(Int(clamping: summary.commentCount)))
         } footer: {
             if summary.comments.count < summary.commentCount {
-                Text(.listShortened(summary.comments.count, Int(summary.commentCount)))
+                Text(.listShortened(summary.comments.count, Int(clamping: summary.commentCount)))
             }
         }
         .surfaceRow()
@@ -270,7 +268,7 @@ private struct ReviewDecisionView: View {
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(host.isActing)
-        .modifier(LockCover())
+        .modifier(LockCover(asksOwner: host.isAskingOwner))
         .onAppear { isTyping = !draft.approve }
     }
 

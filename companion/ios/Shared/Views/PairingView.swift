@@ -27,7 +27,7 @@ struct PairingView: View {
         }
         .tint(Palette.accent)
         .interactiveDismissDisabled()
-        .modifier(LockCover())
+        .modifier(LockCover(asksOwner: false))
         .onDisappear { pairing.cancel() }
     }
 

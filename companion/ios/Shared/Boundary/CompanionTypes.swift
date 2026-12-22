@@ -45,6 +45,7 @@ enum CompanionCapability: Hashable, Codable, Sendable, CaseIterable {
     case steerRuns
     case submitReviews
     case readToolOutput
+    case decideToolCalls
 }
 
 enum CompanionAction: Hashable, Codable, Sendable {
@@ -52,6 +53,7 @@ enum CompanionAction: Hashable, Codable, Sendable {
     case cancelRun(runId: String, revision: UInt64)
     case triggerAgentStep(runId: String, revision: UInt64, text: String)
     case submitReviewDecision(CompanionReviewDecision)
+    case decideToolCall(callId: String, argumentSha256: String, approve: Bool)
 }
 
 struct CompanionReviewDecision: Hashable, Codable, Sendable {
@@ -184,6 +186,21 @@ enum ApprovalState: Hashable, Codable, Sendable {
     case waitingReview
     case waitingDelivery
     case waitingGateRetry
+}
+
+struct CompanionToolCall: Hashable, Codable, Sendable {
+    var callId: String
+    var repository: String
+    var runId: String
+    var runTitle: String?
+    var fence: UInt64
+    var sequence: UInt64
+    var tool: String
+    var argumentSha256: String
+    var arguments: String
+    var hiddenCharacters: UInt64
+    var askedAtMs: Int64
+    var deadlineMs: Int64
 }
 
 struct CompanionReview: Hashable, Codable, Sendable {

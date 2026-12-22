@@ -6,7 +6,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if app.computers.isEmpty {
+            if app.isUnread {
+                UnreadView(app: app)
+            } else if app.computers.isEmpty {
                 WelcomeView(app: app)
             } else {
                 tabs
@@ -24,7 +26,7 @@ struct RootView: View {
         } message: {
             Text(verbatim: app.problem ?? "")
         }
-        .modifier(LockCover())
+        .modifier(LockCover(asksOwner: app.host?.isAskingOwner == true))
         .environment(app.lock)
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
@@ -42,7 +44,7 @@ struct RootView: View {
             } label: {
                 Label { Text(.tabOverview) } icon: { Image(systemName: "tray.full") }
             }
-            .badge(app.host?.snapshot.needsAnswer ?? 0)
+            .badge(app.host?.needsAnswer ?? 0)
             Tab(value: AppTab.repositories) {
                 stack(.repositories) { RepositoriesView(host: $0) }
             } label: {
@@ -90,6 +92,8 @@ struct RootView: View {
         case .computer(let id): ComputerView(app: app, id: id)
         case .approval(let approval):
             if let host = app.host { ApprovalView(host: host, approval: approval) }
+        case .toolCall(let call):
+            if let host = app.host { ToolCallView(host: host, call: call) }
         case .run(let reference):
             if let host = app.host { RunView(host: host, reference: reference) }
         case .repository(let repository):
@@ -197,11 +201,15 @@ struct NoticeBar: View {
 }
 
 struct LockCover: ViewModifier {
+    let asksOwner: Bool
     @Environment(AppLock.self) private var lock
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content.overlay {
-            if lock.isLocked { LockView(lock: lock) }
+            if lock.isLocked || (lock.isNeeded && scenePhase != .active && !asksOwner) {
+                LockView(lock: lock)
+            }
         }
     }
 }
@@ -220,10 +228,35 @@ private struct LockView: View {
             Spacer()
             WideButton(title: .lockOpen, role: .primary) { Task { await lock.uncover() } }
                 .padding(Spacing.page)
+                .opacity(lock.isLocked ? 1 : 0)
         }
         .frame(maxWidth: .infinity)
         .background(Palette.background)
         .accessibilityAddTraits(.isModal)
+    }
+}
+
+private struct UnreadView: View {
+    let app: AppModel
+    @State private var asksDiscard = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label { Text(.computersUnread) } icon: { Image(systemName: "key.slash") }
+        } description: {
+            Text(.computersUnreadDetail)
+        } actions: {
+            WideButton(title: .tryAgain, role: .primary) { app.readComputersAgain() }
+            WideButton(title: .discardComputers, role: .dangerous) { asksDiscard = true }
+                .confirmationDialog(
+                    Text(.discardComputersQuestion), isPresented: $asksDiscard, titleVisibility: .visible
+                ) {
+                    Button(role: .destructive) { app.discardUnreadComputers() } label: { Text(.discardComputers) }
+                } message: {
+                    Text(.discardComputersDetail)
+                }
+        }
+        .background(Palette.background)
     }
 }
 

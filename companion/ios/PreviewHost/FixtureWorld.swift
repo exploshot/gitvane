@@ -10,6 +10,7 @@ struct FixtureWorld: Sendable {
     var repositories: [CompanionRepository] = []
     var runs: [String: [CompanionRun]] = [:]
     var approvals: [CompanionApproval] = []
+    var toolCalls: [CompanionToolCall] = []
     var reviews: [String: [CompanionReview]] = [:]
     var actions: [CompanionActionRecord] = []
 
@@ -39,6 +40,14 @@ struct FixtureWorld: Sendable {
                 execution: "e2", revision: 2, state: .waitingDelivery, repository: "b",
                 flow: "Nightly dependency update", title: "Bump axum to 0.9",
                 targetBranch: "release/2027.1", updatedAtMs: ago(40)),
+        ],
+        toolCalls: [
+            CompanionToolCall(
+                callId: "t1", repository: "a", runId: "a1", runTitle: "Port the commit graph to indexed lanes",
+                fence: 1, sequence: 12, tool: "commit_proposal", argumentSha256: String(repeating: "5a", count: 32),
+                arguments: #"{"message":"refactor(git-engine): one lane table","files":["#
+                    + #"{"path":"crates/git-engine/src/lanes.rs","content":"pub struct Lanes {\n    rows: Vec<Lane>,\n}"}]}"#,
+                hiddenCharacters: 214, askedAtMs: ago(2), deadlineMs: ago(-8))
         ],
         reviews: [
             "a": [

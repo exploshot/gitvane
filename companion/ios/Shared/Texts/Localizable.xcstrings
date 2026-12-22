@@ -45,6 +45,39 @@
         }
       }
     },
+    "allowOnce" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow once"
+          }
+        }
+      }
+    },
+    "allowOnceMeaning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only this call is carried out. The next one asks again."
+          }
+        }
+      }
+    },
+    "allowOnceQuestion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow this one call?"
+          }
+        }
+      }
+    },
     "approvalConsequence" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -442,6 +475,28 @@
         }
       }
     },
+    "computersUnread" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The paired computers cannot be read"
+          }
+        }
+      }
+    },
+    "computersUnreadDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing was deleted. Unlock the phone and try again."
+          }
+        }
+      }
+    },
     "conflictCount" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -476,6 +531,39 @@
         }
       }
     },
+    "deny" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deny"
+          }
+        }
+      }
+    },
+    "denyMeaning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The call is not carried out. The agent run goes on."
+          }
+        }
+      }
+    },
+    "denyQuestion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deny this call?"
+          }
+        }
+      }
+    },
     "detachedHead" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -483,6 +571,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No branch"
+          }
+        }
+      }
+    },
+    "didAllowOnce" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow tool call once"
           }
         }
       }
@@ -520,6 +619,17 @@
         }
       }
     },
+    "didDeny" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deny tool call"
+          }
+        }
+      }
+    },
     "didInstruct" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -549,6 +659,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Request changes"
+          }
+        }
+      }
+    },
+    "discardComputers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start without them"
+          }
+        }
+      }
+    },
+    "discardComputersDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every computer has to be paired again. Also revoke this phone in GitVane on each of them."
+          }
+        }
+      }
+    },
+    "discardComputersQuestion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete the list of paired computers?"
+          }
+        }
+      }
+    },
+    "factAsked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asked"
           }
         }
       }
@@ -597,6 +751,17 @@
         }
       }
     },
+    "factDenied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denied automatically"
+          }
+        }
+      }
+    },
     "factFlow" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -630,6 +795,17 @@
         }
       }
     },
+    "factRun" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent run"
+          }
+        }
+      }
+    },
     "factStaged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -648,6 +824,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Target branch"
+          }
+        }
+      }
+    },
+    "factTool" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool"
           }
         }
       }
@@ -702,7 +889,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The key of this phone cannot be read from the keychain. Unlock the phone and open GitVane again."
+            "value" : "The secure storage of this phone cannot be used now. Unlock the phone and try again."
           }
         }
       }
@@ -725,6 +912,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not sent: the computer is not connected."
+          }
+        }
+      }
+    },
+    "failureOther" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This failed on the computer (%@)."
           }
         }
       }
@@ -890,6 +1088,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Forget this computer?"
+          }
+        }
+      }
+    },
+    "hiddenCharacters" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld character hidden"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld characters hidden"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "hiddenCharactersDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer removed private data or cut a long text. If you are not sure, look at the call there."
           }
         }
       }
@@ -1314,13 +1546,13 @@
         }
       }
     },
-    "outcomeRefused" : {
+    "outcomeFailed" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Refused"
+            "value" : "Failed"
           }
         }
       }
@@ -1391,6 +1623,17 @@
         }
       }
     },
+    "overviewToolCalls" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents ask to use a tool"
+          }
+        }
+      }
+    },
     "overviewWaiting" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1398,6 +1641,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Agents waiting for you"
+          }
+        }
+      }
+    },
+    "ownerAllowOnce" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow this one tool call"
           }
         }
       }
@@ -1431,6 +1685,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cancel the agent run"
+          }
+        }
+      }
+    },
+    "ownerDeny" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deny the tool call"
           }
         }
       }
@@ -1688,6 +1953,17 @@
         }
       }
     },
+    "refusedCallNotWaiting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This call no longer waits: it was answered, its time was over, or the run ended."
+          }
+        }
+      }
+    },
     "refusedCapabilityMissing" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1750,17 +2026,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This computer does not know this phone. Pair it again."
-          }
-        }
-      }
-    },
-    "refusedOther" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The computer refused this (%@)."
           }
         }
       }
@@ -2130,6 +2395,17 @@
         }
       }
     },
+    "rightDecideToolCalls" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow or deny single tool calls of agents and read their arguments"
+          }
+        }
+      }
+    },
     "rightDenied" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2368,6 +2644,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Running"
+          }
+        }
+      }
+    },
+    "runUntitled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run without a name"
           }
         }
       }
@@ -2709,6 +2996,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This text is too long to send. Shorten it."
+          }
+        }
+      }
+    },
+    "toolCallArguments" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arguments"
+          }
+        }
+      }
+    },
+    "toolCallTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool call"
+          }
+        }
+      }
+    },
+    "tryAgain" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
           }
         }
       }

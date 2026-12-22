@@ -9,6 +9,18 @@ struct OverviewView: View {
     var body: some View {
         let snapshot = host.snapshot
         List {
+            if !host.toolCalls.isEmpty {
+                Section {
+                    ForEach(host.toolCalls, id: \.callId) { call in
+                        NavigationLink(value: Destination.toolCall(call)) {
+                            ToolCallRow(call: call, repository: snapshot.repositoryName(call.repository))
+                        }
+                    }
+                    .surfaceRow()
+                } header: {
+                    Text(.overviewToolCalls)
+                }
+            }
             if !snapshot.approvals.isEmpty {
                 Section {
                     ForEach(snapshot.approvals, id: \.execution) { approval in
@@ -27,7 +39,7 @@ struct OverviewView: View {
         }
         .page()
         .overlay {
-            if snapshot.needsAnswer == 0, snapshot.activeRuns.isEmpty {
+            if host.needsAnswer == 0, snapshot.activeRuns.isEmpty {
                 if snapshot.takenAt != nil {
                     EmptyNote(title: .overviewClear, symbol: "checkmark.circle", detail: .overviewClearDetail)
                 } else if host.isConnected {
@@ -91,15 +103,12 @@ struct ApprovalRow: View {
     let repository: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            HostLine(approval.title).font(.body.weight(.medium)).lineLimit(2)
-            MetaRow(date: Date(milliseconds: approval.updatedAtMs)) {
-                Pill(text: approval.state.label, tone: Palette.warning)
-                Text(verbatim: repository).font(.caption).foregroundStyle(Palette.muted)
-            }
+        EntryRow(
+            context: repository, date: Date(milliseconds: approval.updatedAtMs),
+            title: HostText.line(approval.title)
+        ) {
+            Pill(text: approval.state.label, tone: Palette.warning)
         }
-        .padding(.vertical, Spacing.small)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -108,16 +117,11 @@ struct RunRow: View {
     var repository: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            Text(verbatim: run.name).font(.body.weight(.medium)).lineLimit(2)
-            MetaRow(date: Date(milliseconds: run.updatedAtMs)) {
-                Pill(text: run.state.label, tone: run.state.tone)
-                Text(verbatim: repository ?? String(localized: run.kind.label))
-                    .font(.caption)
-                    .foregroundStyle(Palette.muted)
-            }
+        EntryRow(
+            context: repository ?? String(localized: run.kind.label),
+            date: Date(milliseconds: run.updatedAtMs), title: run.name
+        ) {
+            Pill(text: run.state.label, tone: run.state.tone)
         }
-        .padding(.vertical, Spacing.small)
-        .accessibilityElement(children: .combine)
     }
 }

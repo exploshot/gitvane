@@ -1,3 +1,4 @@
+import Security
 import SwiftUI
 
 #if !DEBUG
@@ -15,9 +16,18 @@ struct PreviewHostApp: App {
 
 final class FixtureSecrets: SecretStore, @unchecked Sendable {
     private var items: [SecretItem: Data] = [:]
+    private var refusesReads = false
     private let lock = NSLock()
 
-    func read(_ item: SecretItem) throws -> Data? { lock.withLock { items[item] } }
+    func refuseReads(_ refuses: Bool) { lock.withLock { refusesReads = refuses } }
+
+    func read(_ item: SecretItem) throws -> Data? {
+        try lock.withLock {
+            if refusesReads { throw SecretStoreFailure(status: errSecInteractionNotAllowed) }
+            return items[item]
+        }
+    }
+
     func write(_ data: Data, to item: SecretItem) throws { lock.withLock { items[item] = data } }
 }
 
@@ -32,7 +42,7 @@ enum PreviewHost {
     static let computer = {
         Computer(
             address: ComputerAddress(node: FixtureWorld.node, relay: nil, addresses: ["192.168.1.20:49152"]),
-            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns]))
+            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns, .decideToolCalls]))
     }()
 
     static func model() -> AppModel {
@@ -45,6 +55,7 @@ enum PreviewHost {
             if screen != "welcome" { try secrets.store([computer], in: .computers) }
             if link != "connected", link != "missing" { try files.write(lastKnown, of: computer) }
         } catch { fatalError("\(error)") }
+        secrets.refuseReads(screen == "unread")
         let open: OpenConnection? = states[link].map { state in
             let isQuiet = settings.string(forKey: "world") == "quiet"
             let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
@@ -100,6 +111,7 @@ enum PreviewHost {
             var older = world.approvals[0]
             older.revision -= 1
             app.paths[.overview] = [.approval(older)]
+        case "toolcall": app.paths[.overview] = [.toolCall(world.toolCalls[0])]
         case "run": app.paths[.overview] = [.run(run(0))]
         case "computers": app.tab = .computers
         case "computer":

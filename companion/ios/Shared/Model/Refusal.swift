@@ -3,14 +3,14 @@ import Foundation
 enum Refusal {
     static let actionLimit = "companion_action_limit"
     static let capabilityMissing = "companion_capability_missing"
-    static let changed: Set = ["companion_state_changed", "companion_approval_settled"]
+    static let malformedRequest = "companion_malformed_request"
 
     static let texts: [String: LocalizedStringResource] = [
         "companion_not_paired": .refusedNotPaired,
         "companion_pairing_refused": .refusedPairing,
         "companion_device_limit": .refusedDeviceLimit,
         capabilityMissing: .refusedCapabilityMissing,
-        "companion_malformed_request": .refusedMalformedRequest,
+        malformedRequest: .refusedMalformedRequest,
         "companion_repository_unknown": .refusedRepositoryUnknown,
         "companion_review_unknown": .refusedReviewUnknown,
         "companion_approval_settled": .refusedApprovalSettled,
@@ -23,11 +23,12 @@ enum Refusal {
         "companion_review_unconfirmed": .refusedReviewUnconfirmed,
         "companion_no_address": .refusedNoAddress,
         "companion_code_unavailable": .refusedCodeUnavailable,
+        "agent_tooling_call_not_waiting": .refusedCallNotWaiting,
     ]
 
     static func text(for code: String) -> String {
         guard let known = texts[code] else {
-            return String(localized: .refusedOther(HostText.line(code, limit: 64)))
+            return String(localized: .failureOther(HostText.line(code, limit: 64)))
         }
         return String(localized: known)
     }

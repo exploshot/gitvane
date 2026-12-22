@@ -3,8 +3,6 @@ import SwiftUI
 struct ApprovalView: View {
     let host: HostModel
     @State var approval: CompanionApproval
-    @State private var asks = false
-    @State private var approves = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -27,8 +25,8 @@ struct ApprovalView: View {
             }
             .surfaceRow()
             Section {
-                meaning(.approve, "checkmark.circle", approval.state.approveMeaning)
-                meaning(.reject, "xmark.circle", approval.state.rejectMeaning)
+                ChoiceMeaning(choice: yes, symbol: "checkmark.circle")
+                ChoiceMeaning(choice: no, symbol: "xmark.circle")
             } header: {
                 Text(.approvalConsequence)
             }
@@ -40,21 +38,24 @@ struct ApprovalView: View {
         .refreshable { await host.refresh() }
         .toolbarVisibility(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ActionBar {
-                WideButton(title: .reject, role: .dangerous) { ask(approve: false) }
-                WideButton(title: .approve, role: .primary, isBusy: host.isActing) { ask(approve: true) }
-            }
-            .disabled(!host.isConnected || !isCurrent || host.isActing)
-            .confirmationDialog(
-                Text(approves ? .approveQuestion : .rejectQuestion), isPresented: $asks, titleVisibility: .visible
-            ) {
-                Button(role: approves ? nil : .destructive) { decide() } label: {
-                    Text(approves ? .approve : .reject)
-                }
-            } message: {
-                Text(approves ? approval.state.approveMeaning : approval.state.rejectMeaning)
+            DecisionBar(host: host, isCurrent: isCurrent, yes: yes, no: no) { approve in
+                .decide(execution: approval.execution, revision: approval.revision, approve: approve)
+            } done: {
+                dismiss()
             }
         }
+    }
+
+    private var yes: Choice {
+        Choice(
+            title: .approve, question: .approveQuestion,
+            meaning: String(localized: approval.state.approveMeaning), reason: .ownerApprove)
+    }
+
+    private var no: Choice {
+        Choice(
+            title: .reject, question: .rejectQuestion,
+            meaning: String(localized: approval.state.rejectMeaning), reason: .ownerReject)
     }
 
     private var current: CompanionApproval? {
@@ -62,49 +63,4 @@ struct ApprovalView: View {
     }
 
     private var isCurrent: Bool { current?.revision == approval.revision }
-
-    private func meaning(
-        _ title: LocalizedStringResource, _ symbol: String, _ text: LocalizedStringResource
-    ) -> some View {
-        Label {
-            VStack(alignment: .leading, spacing: Spacing.hairline) {
-                Text(title).font(.callout.weight(.medium))
-                Text(text).font(.footnote).foregroundStyle(Palette.muted)
-            }
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(Palette.muted)
-        }
-    }
-
-    private func ask(approve: Bool) {
-        approves = approve
-        asks = true
-    }
-
-    private func decide() {
-        let action = CompanionAction.decide(
-            execution: approval.execution, revision: approval.revision, approve: approves)
-        Task {
-            if await host.perform(action, reason: approves ? .ownerApprove : .ownerReject) { dismiss() }
-        }
-    }
-}
-
-struct StaleSection: View {
-    let current: Bool
-    let show: () -> Void
-
-    var body: some View {
-        Section {
-            Label {
-                Text(current ? .staleChanged : .staleGone).font(.callout)
-            } icon: {
-                Image(systemName: "clock.arrow.circlepath").foregroundStyle(Palette.warning)
-            }
-            if current {
-                Button(action: show) { Text(.staleShow) }
-            }
-        }
-        .surfaceRow()
-    }
 }

@@ -3,18 +3,21 @@ import Observation
 
 @MainActor @Observable
 final class AppLock {
-    private(set) var isLocked: Bool
-    var isNeeded: Bool
+    private(set) var isLocked = false
+    var isNeeded = false
     @ObservationIgnored private var isAsking = false
-    @ObservationIgnored private var coveredAt: Date?
+    @ObservationIgnored private var coveredAt: ContinuousClock.Instant?
     @ObservationIgnored private let owner: any OwnerCheck
 
-    private static let grace: TimeInterval = 60
+    private static let grace = Duration.seconds(60)
 
-    init(_ owner: any OwnerCheck, isNeeded: Bool) {
+    init(_ owner: any OwnerCheck) {
         self.owner = owner
-        self.isNeeded = isNeeded
-        isLocked = isNeeded
+    }
+
+    func close() {
+        isNeeded = true
+        isLocked = true
     }
 
     func cover() {
@@ -25,7 +28,7 @@ final class AppLock {
 
     func uncover() async {
         guard isLocked, !isAsking else { return }
-        if let coveredAt, Date.now.timeIntervalSince(coveredAt) < Self.grace {
+        if let coveredAt, coveredAt.duration(to: .now) < Self.grace {
             open()
             return
         }

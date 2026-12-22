@@ -169,6 +169,18 @@ extension FileChange {
     }
 }
 
+extension CompanionToolCall {
+    var name: String {
+        let words = HostText.line(tool).replacing("_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    var run: String {
+        guard let runTitle else { return String(localized: .runUntitled) }
+        return HostText.line(runTitle)
+    }
+}
+
 extension CompanionCapability {
     var label: LocalizedStringResource {
         switch self {
@@ -177,6 +189,7 @@ extension CompanionCapability {
         case .steerRuns: .rightSteerRuns
         case .submitReviews: .rightSubmitReviews
         case .readToolOutput: .rightReadToolOutput
+        case .decideToolCalls: .rightDecideToolCalls
         }
     }
 }
@@ -191,6 +204,8 @@ extension CompanionActionRecord {
         case (.submitReviews, false): .didRequestChanges
         case (.submitReviews, _): .didApproveReview
         case (.readToolOutput, _): .rightReadToolOutput
+        case (.decideToolCalls, false): .didDeny
+        case (.decideToolCalls, _): .didAllowOnce
         }
     }
 }
@@ -200,7 +215,7 @@ extension CompanionOutcome {
         switch self {
         case .started: .outcomeStarted
         case .done: .outcomeDone
-        case .failed: .outcomeRefused
+        case .failed: .outcomeFailed
         }
     }
 

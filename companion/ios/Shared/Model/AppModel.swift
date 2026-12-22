@@ -10,6 +10,7 @@ enum AppTab: Hashable {
 
 enum Destination: Hashable {
     case approval(CompanionApproval)
+    case toolCall(CompanionToolCall)
     case run(RunReference)
     case repository(CompanionRepository)
     case review(ReviewReference)
@@ -19,6 +20,7 @@ enum Destination: Hashable {
 @MainActor @Observable
 final class AppModel {
     private(set) var computers: [Computer] = []
+    private(set) var isUnread = false
     private(set) var host: HostModel?
     private(set) var problem: String?
     var tab = AppTab.overview
@@ -31,6 +33,7 @@ final class AppModel {
     @ObservationIgnored private let files: SnapshotFiles
     @ObservationIgnored private let open: OpenConnection?
     @ObservationIgnored private let sequences: SequenceBook
+    @ObservationIgnored private var isInBackground = true
 
     init(
         secrets: any SecretStore, files: SnapshotFiles, owner: any OwnerCheck,
@@ -41,17 +44,30 @@ final class AppModel {
         self.owner = owner
         self.open = open
         sequences = SequenceBook(secrets)
-        var problem: String?
-        var computers: [Computer] = []
+        lock = AppLock(owner)
+        readComputers()
+    }
+
+    private func readComputers() {
         do {
             computers = try secrets.value([Computer].self, in: .computers) ?? []
+            isUnread = false
         } catch {
-            problem = Refusal.text(of: error)
+            isUnread = true
         }
-        self.computers = computers
-        self.problem = problem
-        lock = AppLock(owner, isNeeded: !computers.isEmpty)
-        if let first = computers.first { use(first) }
+        guard let first = computers.first else { return }
+        lock.close()
+        use(first)
+    }
+
+    func readComputersAgain() {
+        readComputers()
+        Task { await lock.uncover() }
+    }
+
+    func discardUnreadComputers() {
+        isUnread = false
+        save()
     }
 
     func identity() throws -> PhoneIdentity {
@@ -81,7 +97,7 @@ final class AppModel {
     var canConnect: Bool { open != nil }
 
     func startPairing() {
-        guard let open else { return }
+        guard let open, !isUnread else { return }
         pairing = PairingModel(open: open, identity: identity) { [weak self] computer, connection in
             self?.adopt(computer, connection)
         }
@@ -151,12 +167,15 @@ final class AppModel {
     }
 
     func enterBackground() {
+        isInBackground = true
         lock.cover()
         host?.connection?.suspend()
     }
 
     func enterForeground() {
+        guard isInBackground else { return }
+        isInBackground = false
         host?.connection?.resume()
-        Task { await lock.uncover() }
+        if isUnread { readComputersAgain() } else { Task { await lock.uncover() } }
     }
 }

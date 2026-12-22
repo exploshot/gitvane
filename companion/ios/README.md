@@ -15,8 +15,8 @@ xcodebuild -project GitVaneCompanion.xcodeproj -scheme CompanionPreviewHost \
 xcrun simctl launch <udid> de.gitvane.companion.previewhost -screen run -link silent
 ```
 
-`-screen`: `overview approval stale run repositories repository reviews review computers computer scan
-confirm compare refused welcome lock`. `-link`: `connected connecting silent unreachable busy failed
+`-screen`: `overview toolcall approval stale run repositories repository reviews review computers computer scan
+confirm compare refused welcome unread lock`. `-link`: `connected connecting silent unreachable busy failed
 revoked missing`. `-world quiet` shows an empty overview.
 `-decide YES` approves the first flow; `-refusal <code>` makes the computer refuse it.
 
@@ -55,6 +55,7 @@ impl CompanionClient {
     pub async fn worktrees(&self, repository: String) -> Result<Vec<CompanionWorktree>, CompanionError>;
     pub async fn runs(&self, repository: String) -> Result<Vec<CompanionRun>, CompanionError>;
     pub async fn approvals(&self) -> Result<Vec<CompanionApproval>, CompanionError>;
+    pub async fn pending_tool_calls(&self) -> Result<Vec<CompanionToolCall>, CompanionError>;
     pub async fn reviews(&self, repository: String) -> Result<Vec<CompanionReview>, CompanionError>;
     pub async fn review_summary(&self, repository: String, number: u64) -> Result<CompanionReviewSummary, CompanionError>;
     pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>, CompanionError>;
@@ -99,6 +100,8 @@ Rules the Swift side relies on:
 - `next_run_event` gives `None` when the host ends the stream and after `end_watch`, also to a caller
   that waits already: Swift does not cancel Rust futures.
 - `Refused.code` is the code of the host, unchanged.
+- `pending_tool_calls` gives `argument_sha256`, `arguments` and `hidden_characters` unchanged: the app sends
+  the hash back as it came. `CompanionToolCall.tool` is the wire name (`commit_proposal`).
 
 The other records and enums are those of `Shared/Boundary/CompanionTypes.swift`, which mirror
 `companion.rs` with these differences: ids as hex `String`, `usize` as `u64`, sets as `Vec`,
@@ -112,32 +115,30 @@ To link it: add the framework and the generated Swift file, delete `CompanionTyp
 `extension CompanionClient: CompanionConnection {}`, and pass
 `open: { try CompanionClient(phoneKey: $0, address: $1) }`.
 
-## What `make companion-ios-lib` has to deliver
+## What `make companion-ios-lib` delivers
 
-Later step, on a build server with the iPhone SDK, not on a desk:
+`make companion-ios-lib COMPANION_IOS_PACKAGE=<crate>`, on a Mac with Xcode. Cargo and UniFFI run on the
+build engine, only `xcodebuild -create-xcframework` runs on the Mac. In `dist/companion-ios`:
 
-- `dist/companion-ios/GitVaneCompanionClient.xcframework`: static libraries for `aarch64-apple-ios` and
+- `GitVaneCompanionClient.xcframework`: static libraries for `aarch64-apple-ios` and
   `aarch64-apple-ios-sim`, minimum iOS 18.0, with the C header and `module.modulemap` of UniFFI.
-- `dist/companion-ios/companion_client.swift`: the generated bindings, Swift 6 language mode without
-  warnings (the project treats them as errors).
-- Both from one build, with the commit in `dist/companion-ios/VERSION`.
-- A check that the exported names equal the list above, and the licence texts of the linked crates.
+- `companion_client.swift`: the generated bindings, under this name for every crate name.
+- `VERSION`: the commit, with `-dirty` when the tree had changes. `THIRD_PARTY_NOTICES.txt`: the licences.
 
-## Next: one waiting tool call (NGG-4355)
+The crate needs `uniffi`, a feature `bindgen = ["uniffi/cli"]` and a binary `uniffi-bindgen-swift` with
+`required-features = ["bindgen"]` that calls `uniffi::uniffi_bindgen_swift()`. `crate-type` is not needed.
+That the exported names fit is checked by the compiler, at `extension CompanionClient: CompanionConnection {}`.
 
-Not built: the fields are not final, and a computer without it refuses the request. Plan:
+No Apple SDK leaves the Mac: the Xcode licence allows its SDKs on Apple computers only. A static library
+is not linked, and the C code of `ring` compiles with the open Darwin headers that Zig ships.
 
-- Boundary: `pending_tool_calls()`, action `DecideToolCall { call_id, argument_sha256, approve }`, right
-  `decideToolCalls`. Off by default, so a `companion_capability_missing` for the list is normal and shown
-  only as a right, not as an error.
-- Overview: first section, "Agents ask for permission", before the approvals, counted in the badge.
-  Card: tool, repository, run title, time left until the answer is no. A tap opens the call.
-- Call: the arguments in full as plain monospaced text, a warning when the computer shortened them, the
-  time left, and "Refuse" and "Allow this call once". Both ask for Face ID.
-- Run detail: the same card above the output while the run waits.
-- The decision carries `call_id` and `argument_sha256` of the card that was on screen. If either is gone
-  or changed, or the time is over, the app does not send (`HostModel.shows`).
-- The list is read every 2 s while one of these screens is open, the overview otherwise every 10 s.
+## One waiting tool call (NGG-4355)
+
+- The list is read with the overview every 10 s, and every 5 s while a run or a call is open. It is never
+  stored on the phone. `companion_capability_missing` for the list is normal: the right is off by default.
+- `HostModel.shows` compares `call_id` and `argument_sha256` with the list before and after Face ID.
+- Invisible characters in the arguments are shown as `\uXXXX`. What the phone cuts is added to the number
+  of hidden characters, which also stands in the question before "Allow once".
 
 ## Open in the protocol
 

@@ -407,10 +407,6 @@ pub fn palette() -> Palette {
     CURRENT.with(Cell::get)
 }
 
-pub fn palette_of(dark: bool) -> Palette {
-    if dark { DARK } else { LIGHT }
-}
-
 #[derive(Clone, Copy)]
 struct SyntaxTone {
     dark: u32,

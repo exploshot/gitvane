@@ -2764,10 +2764,6 @@ impl AppShell {
         self.tabs.active().and_then(OpenRepository::view)
     }
 
-    pub fn settings_view(&self) -> Option<&Entity<SettingsView>> {
-        self.settings.as_ref()
-    }
-
     pub fn footer(&self) -> &Entity<StatusFooter> {
         &self.footer
     }

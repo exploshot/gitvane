@@ -266,16 +266,6 @@ impl ManagedBackend {
         self
     }
 
-    pub fn with_agent_status_loader(mut self, loader: AgentStatusLoader) -> Self {
-        self.agent_status_loader = loader;
-        self
-    }
-
-    pub fn with_snapshot_usage_loader(mut self, loader: SnapshotUsageLoader) -> Self {
-        self.snapshot_usage_loader = loader;
-        self
-    }
-
     pub fn agent_status(&self) -> RuntimeFuture<AgentSettingsStatus> {
         run_on(
             &self.handle,

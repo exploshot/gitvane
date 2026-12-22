@@ -82,7 +82,7 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
                 "{language} {kind:?} {found:?}"
             );
             for dark in [true, false] {
-                let palette = theme::palette_of(dark);
+                let palette = theme::resolve(&shared_types::AppearanceSettings::default(), dark);
                 let color = theme::syntax_color(dark, Some(language), kind);
                 for background in [
                     palette.text,

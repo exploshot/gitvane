@@ -729,19 +729,6 @@ fn repository_link_discovery_from_remotes(
     Ok(RepositoryLinkDiscovery { canonical_git_dir, identities, failures })
 }
 
-pub fn checked_repository_link_discovery(
-    repo_path: &Path,
-    canonical_git_dir: &Path,
-    expected_git_dir: &Path,
-) -> shared_errors::Result<RepositoryLinkDiscovery> {
-    if canonical_git_dir != expected_git_dir {
-        return Err(Error::Validation {
-            reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
-        });
-    }
-    repository_link_discovery(repo_path, canonical_git_dir)
-}
-
 pub fn checked_admitted_repository_link_discovery(
     scope: &RepositoryScope,
     admission: &RepositoryAdmission,

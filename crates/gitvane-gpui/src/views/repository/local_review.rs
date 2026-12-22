@@ -20,9 +20,7 @@ use crate::model::{
     RepositoryPullRequestsBody, SplitSide,
 };
 use crate::molecules::RowContext;
-use crate::organisms::{
-    LocalReviewHandler, LocalReviewWorkspace, ReviewGutters, local_review_workspace,
-};
+use crate::organisms::{LocalReviewWorkspace, ReviewGutters, local_review_workspace};
 use crate::runtime::RuntimeFuture;
 use gpui_base::v_flex;
 
@@ -353,13 +351,9 @@ impl RepositoryView {
                 diff,
             },
             gutters,
-            &self.local_review_handler(cx),
+            &Self::bind(&cx.entity(), Self::local_review_action),
             &on_file_context,
         )
-    }
-
-    fn local_review_handler(&self, cx: &mut Context<Self>) -> LocalReviewHandler {
-        Self::bind(&cx.entity(), Self::local_review_action)
     }
 
     pub(super) fn pull_requests_surface(

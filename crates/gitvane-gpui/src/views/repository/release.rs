@@ -10,11 +10,6 @@ use crate::organisms::{ReleaseHandler, release_panel};
 use crate::picker::picked_save_path;
 
 impl RepositoryView {
-    pub(super) fn open_release(&mut self) {
-        self.close_panels();
-        self.release.open();
-    }
-
     pub(super) fn release_action(&mut self, action: ReleaseAction, cx: &mut Context<Self>) {
         match action {
             ReleaseAction::Close => self.release.close(),

@@ -17,7 +17,6 @@ use gpui::{
     MouseUpEvent, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
-use shared_types::CiInsights;
 use shared_types::ViewerTeams;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
@@ -57,7 +56,6 @@ use crate::organisms::{
     pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
-use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
@@ -750,11 +748,6 @@ impl PullRequestPanel {
         );
     }
 
-    fn ci_loading(&self, row: &PullRequestRowView) -> Result<RuntimeFuture<CiInsights>> {
-        let repository = ReviewTarget::from_row(row).repository()?;
-        Ok(self.runtime.repositories()?.repository_ci_insights(repository, row.number))
-    }
-
     fn report_ci_failure(&self, error: &Error, cx: &mut Context<Self>) {
         let key = MessageKey::bare(copy::PR_CI_GROUP, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
@@ -810,7 +803,9 @@ impl PullRequestPanel {
         };
         self.load_conversation(&row, cx);
         let key = row.key.clone();
-        let loading = self.ci_loading(&row);
+        let loading = ReviewTarget::from_row(&row).repository().and_then(|repository| {
+            Ok(self.runtime.repositories()?.repository_ci_insights(repository, row.number))
+        });
         let loading = match loading {
             Ok(loading) => loading,
             Err(error) => {

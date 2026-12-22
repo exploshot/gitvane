@@ -331,16 +331,24 @@ impl RepositoryView {
         let ConsequenceRequest { operation, worktree_path, generation } = request;
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
         self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
-            let read = match outcome {
-                Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
-                Err(error) => {
-                    view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
-                    ConsequenceRead::Failed
-                }
-            };
+            let read = view.read_destructive_consequence(outcome, cx);
             view.management.set_consequence(&worktree_path, generation, read);
             cx.notify();
         });
+    }
+
+    pub(super) fn read_destructive_consequence(
+        &mut self,
+        outcome: Result<shared_types::OperationConsequence>,
+        cx: &mut Context<Self>,
+    ) -> ConsequenceRead {
+        match outcome {
+            Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
+            Err(error) => {
+                self.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
+                ConsequenceRead::Failed
+            }
+        }
     }
 
     fn load_leases(&mut self, cx: &mut Context<Self>) {
@@ -607,19 +615,12 @@ impl RepositoryView {
             tab,
             &self.management.body(&data.stashes),
             form,
-            self.page_confirmation(&data.stashes),
+            self.management.confirmation(&data.stashes).filter(|_| {
+                !(self.submodule_modal_open() && self.management.submodule_confirming())
+            }),
             &self.management.consequence_view(),
             &handler,
         ))
-    }
-
-    pub(super) fn page_confirmation(
-        &self,
-        stashes: &[StashEntry],
-    ) -> Option<ManagementConfirmation> {
-        self.management
-            .confirmation(stashes)
-            .filter(|_| !(self.submodule_modal_open() && self.management.submodule_confirming()))
     }
 
     fn form_spec(&self) -> Option<ManagementInput> {

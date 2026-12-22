@@ -1257,17 +1257,31 @@ impl ReviewView {
         self.load_local_diff(cx);
     }
 
+    fn spawn_model_tracked<T: 'static>(
+        &self,
+        label: impl Into<Option<&'static str>>,
+        generation: u64,
+        work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
+            if !view.model.admits(generation) {
+                return;
+            }
+            apply(view, outcome, cx);
+        });
+    }
+
     fn load_linked_repository(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.review_repository_path(self.model.target().workspace_review());
-        self.spawn_tracked(
+        self.spawn_model_tracked(
             copy::JOB_LOADING_REVIEW_REPOSITORY,
+            generation,
             loading,
             cx,
             move |view, outcome, cx| {
-                if !view.model.admits(generation) {
-                    return;
-                }
                 match outcome {
                     Ok(Some(linked)) => {
                         let path = linked.path.clone();
@@ -1303,23 +1317,18 @@ impl ReviewView {
     fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.read_stack_listing(path);
-        self.spawn_tracked(
+        self.spawn_model_tracked(
             copy::JOB_LOADING_REVIEW_STACK,
+            generation,
             loading,
             cx,
-            move |view, outcome, cx| {
-                if !view.model.admits(generation) {
-                    return;
+            move |view, outcome, cx| match outcome {
+                Ok(listing) => {
+                    view.stack = ReviewStackNav::from_stacks(&listing.stacks, view.model.target());
                 }
-                match outcome {
-                    Ok(listing) => {
-                        view.stack =
-                            ReviewStackNav::from_stacks(&listing.stacks, view.model.target());
-                    }
-                    Err(error) => {
-                        view.stack = ReviewStackNav::Failed;
-                        view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
-                    }
+                Err(error) => {
+                    view.stack = ReviewStackNav::Failed;
+                    view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
                 }
             },
         );
@@ -1412,22 +1421,18 @@ impl ReviewView {
         self.issue_read += 1;
         let read = self.issue_read;
         let loading = self.runtime.pull_request_issues(self.model.target().clone());
-        self.spawn_tracked(
+        self.spawn_model_tracked(
             copy::JOB_LOADING_REVIEW_ISSUES,
+            generation,
             loading,
             cx,
-            move |view, outcome, cx| {
-                if !view.model.admits(generation) {
-                    return;
-                }
-                match outcome {
-                    Ok(keys) => {
-                        if view.issue_read == read && view.issue_writes_pending == 0 {
-                            view.model.apply_stored_issues(keys);
-                        }
+            move |view, outcome, cx| match outcome {
+                Ok(keys) => {
+                    if view.issue_read == read && view.issue_writes_pending == 0 {
+                        view.model.apply_stored_issues(keys);
                     }
-                    Err(error) => view.report(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx),
                 }
+                Err(error) => view.report(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx),
             },
         );
     }
@@ -1440,31 +1445,21 @@ impl ReviewView {
         };
         let generation = self.model.generation();
         let loading = self.runtime.issue_listing(path, IssueScope::default(), IssueCursor::new());
-        self.spawn_tracked(
+        self.spawn_model_tracked(
             copy::JOB_LOADING_REVIEW_ISSUE_OPTIONS,
+            generation,
             loading,
             cx,
-            move |view, outcome, cx| {
-                if !view.model.admits(generation) {
-                    return;
-                }
-                match outcome {
-                    Ok(listing) => {
-                        if let Some(detail) =
-                            failure_detail(&listing.failures, &listing.connections)
-                        {
-                            view.messages.update(cx, |messages, cx| {
-                                messages.push(
-                                    copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED,
-                                    Some(detail),
-                                    cx,
-                                )
-                            });
-                        }
-                        view.model.apply_issue_options(listing.issues);
+            move |view, outcome, cx| match outcome {
+                Ok(listing) => {
+                    if let Some(detail) = failure_detail(&listing.failures, &listing.connections) {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, Some(detail), cx)
+                        });
                     }
-                    Err(error) => view.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx),
+                    view.model.apply_issue_options(listing.issues);
                 }
+                Err(error) => view.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx),
             },
         );
     }

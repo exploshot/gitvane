@@ -45,6 +45,7 @@ mod diff_syntax;
 mod diff_threads;
 mod edge_router;
 mod engine;
+mod excalidraw;
 mod feedback;
 mod file_tree;
 mod find;
@@ -289,7 +290,7 @@ pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths,
     GapRow, ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache,
-    diff_read, flatten, image_change_line, image_preview, is_image_path,
+    diff_read, flatten, image_change_line, image_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -303,6 +304,7 @@ pub use diff_syntax::{
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
+pub use excalidraw::{Drawing, DrawingError, ImageLoad, drawing_preview, excalidraw_drawing};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
@@ -548,7 +550,9 @@ pub use reviewer_suggestions::{
     rank_reviewer_suggestions,
 };
 pub use revised::Revised;
-pub use revision_browser::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
+pub use revision_browser::{
+    BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel, RevisionFile,
+};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,

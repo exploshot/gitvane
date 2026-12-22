@@ -58,8 +58,7 @@ use crate::model::{
     LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
     PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor,
     ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
-    card_thread_block, is_image_path, issue_key_texts, parse_hunk, place, state_pill,
-    wrapping_step,
+    card_thread_block, issue_key_texts, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_emphases, syntax_language};
 use crate::theme;
@@ -1473,7 +1472,7 @@ impl ProviderReviewModel {
         let image = [Some(&file.path), file.previous_path.as_ref()]
             .into_iter()
             .flatten()
-            .any(|path| is_image_path(path));
+            .any(|path| git_engine::is_image_path(path.as_bytes()));
         (past_cap || image).then_some(())?;
         Some((
             request.base_oid.clone()?,

@@ -1,10 +1,9 @@
 use gpui::{Context, Entity};
-use shared_types::ImageBlobRead;
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
-use crate::model::{DiffEffect, DiffModel, ImageDimensions};
+use crate::model::{DiffEffect, DiffModel, ImageDimensions, ImageLoad};
 use crate::runtime::RuntimeFuture;
 
 const IMAGE_MESSAGE_GROUP: &str = "image-load:";
@@ -13,7 +12,7 @@ pub(super) fn load_diff_images<V: 'static>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     generation: u64,
-    loads: Vec<(String, RuntimeFuture<ImageBlobRead>)>,
+    loads: Vec<(String, RuntimeFuture<ImageLoad>)>,
     diff: impl Fn(&mut V) -> &mut DiffModel + Copy + 'static,
     cx: &mut Context<V>,
 ) {

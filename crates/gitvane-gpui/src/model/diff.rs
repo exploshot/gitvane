@@ -26,6 +26,7 @@ use crate::model::diff_syntax::{
     Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
 use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
+use crate::model::excalidraw::ImageLoad;
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::{
@@ -34,8 +35,6 @@ use crate::model::{
     anchored_lines, char_count,
 };
 use crate::theme;
-
-const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Anchoring {
@@ -261,14 +260,15 @@ impl ImageDimensions {
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ReadyImage {
     pub image: Arc<Image>,
     pub bytes: u64,
     pub dimensions: ImageDimensions,
+    pub undrawn: usize,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub enum ImagePreview {
     Ready(ReadyImage),
     Notice(ImageNotice),
@@ -285,7 +285,13 @@ fn image_info(dimensions: Option<ImageDimensions>, bytes: u64) -> String {
 impl ImagePreview {
     pub fn info(&self) -> Option<String> {
         match self {
-            Self::Ready(ready) => Some(image_info(Some(ready.dimensions), ready.bytes)),
+            Self::Ready(ready) => {
+                let info = image_info(Some(ready.dimensions), ready.bytes);
+                Some(match ready.undrawn {
+                    0 => info,
+                    count => format!("{info}, {}", copy::image_undrawn(count)),
+                })
+            }
             Self::Notice(notice) => notice.bytes().map(|bytes| image_info(None, bytes)),
         }
     }
@@ -345,7 +351,8 @@ pub fn image_preview(
                 let image = Arc::new(Image::from_bytes(format, bytes));
                 match measure(&image) {
                     Ok(dimensions) => {
-                        (ImagePreview::Ready(ReadyImage { image, bytes: size, dimensions }), None)
+                        let ready = ReadyImage { image, bytes: size, dimensions, undrawn: 0 };
+                        (ImagePreview::Ready(ready), None)
                     }
                     Err(error) => {
                         (ImagePreview::Notice(ImageNotice::Unreadable { bytes: size }), Some(error))
@@ -443,16 +450,13 @@ fn line_text(line: &DiffLine) -> &str {
     line.content.trim_end_matches(['\r', '\n'])
 }
 
-pub fn is_image_path(path: &str) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, extension)| {
-        IMAGE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
-    })
-}
-
 fn previewable(file: &DiffFile) -> bool {
+    let named = |known: fn(&[u8]) -> bool| {
+        [&file.old_path, &file.new_path].into_iter().flatten().any(|path| known(path.as_bytes()))
+    };
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    (file.binary || (moved && file.hunks.is_empty()))
-        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
+    named(git_engine::is_drawing_path)
+        || (file.binary || (moved && file.hunks.is_empty())) && named(git_engine::is_image_path)
 }
 
 fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
@@ -1056,15 +1060,18 @@ impl DiffModel {
         &mut self,
         generation: u64,
         oid: &str,
-        outcome: Result<ImageBlobRead>,
+        outcome: Result<ImageLoad>,
         measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
     ) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
         }
         match outcome {
-            Ok(read) => {
-                let (preview, unreadable) = image_preview(read, measure);
+            Ok(load) => {
+                let (preview, unreadable) = match load {
+                    ImageLoad::Blob(read) => image_preview(read, measure),
+                    ImageLoad::Drawn(preview) => (preview, None),
+                };
                 self.images.insert(oid.to_owned(), preview);
                 match (unreadable, self.images.get(oid)) {
                     (Some(error), _) => DiffEffect::Failed(error.to_string()),

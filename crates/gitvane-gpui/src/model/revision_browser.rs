@@ -1,7 +1,8 @@
 use git_engine::{GrepReport, TreeEntry};
 use shared_errors::{Error, Result};
 
-use crate::model::LoadGate;
+use crate::model::excalidraw::drawing_preview;
+use crate::model::{ImagePreview, LoadGate};
 
 const BLOB_KIND: &str = "blob";
 
@@ -14,11 +15,48 @@ pub enum RevisionBrowserAction {
     Close,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevisionFile {
+    Text(Vec<u8>),
+    Drawing(ImagePreview),
+}
+
+impl RevisionFile {
+    pub fn read(path: &str, bytes: Vec<u8>) -> Self {
+        match git_engine::is_drawing_path(path.as_bytes()) {
+            true => Self::Drawing(drawing_preview(&bytes)),
+            false => Self::Text(bytes),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 pub enum FileState {
+    #[default]
     Loading,
     Ready(String),
+    Drawing(ImagePreview),
     Unavailable,
+}
+
+impl FileState {
+    pub fn settle(&mut self, outcome: Result<RevisionFile>) -> Option<Error> {
+        let settled = outcome.and_then(|file| match file {
+            RevisionFile::Drawing(preview) => Ok(Self::Drawing(preview)),
+            RevisionFile::Text(bytes) => String::from_utf8(bytes)
+                .map(Self::Ready)
+                .map_err(|error| Error::Validation { reason: error.to_string() }),
+        });
+        match settled {
+            Ok(state) => {
+                *self = state;
+                None
+            }
+            Err(error) => {
+                *self = Self::Unavailable;
+                Some(error)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,24 +292,10 @@ impl RevisionBrowserModel {
         Some((open.path.as_str(), open.line, &open.state))
     }
 
-    pub fn apply_file(&mut self, generation: u64, outcome: Result<Vec<u8>>) -> Option<Error> {
+    pub fn apply_file(&mut self, generation: u64, outcome: Result<RevisionFile>) -> Option<Error> {
         if !self.file_gate.admits(generation) {
             return None;
         }
-        let open = self.file.as_mut()?;
-        let decoded = outcome.and_then(|bytes| {
-            String::from_utf8(bytes)
-                .map_err(|error| Error::Validation { reason: error.to_string() })
-        });
-        match decoded {
-            Ok(text) => {
-                open.state = FileState::Ready(text);
-                None
-            }
-            Err(error) => {
-                open.state = FileState::Unavailable;
-                Some(error)
-            }
-        }
+        self.file.as_mut()?.state.settle(outcome)
     }
 }

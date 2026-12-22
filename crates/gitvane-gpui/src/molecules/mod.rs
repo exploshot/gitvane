@@ -48,6 +48,7 @@ mod flow_port_chip;
 mod flow_rail_row;
 mod flow_run_row;
 mod flow_stepper_row;
+mod full_size_view;
 mod graph_column_header;
 mod head_chip;
 mod hovercard_frame;
@@ -187,6 +188,7 @@ pub use flow_port_chip::{FlowPortChip, flow_port_chip};
 pub use flow_rail_row::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
 pub use flow_run_row::{flow_run_header, flow_run_row};
 pub use flow_stepper_row::flow_stepper_row;
+pub use full_size_view::FullSizeView;
 pub use graph_column_header::{
     ColumnGesture, ColumnGestureHandler, InsightsToggle, InsightsToggleAction, graph_column_header,
 };
@@ -195,7 +197,7 @@ pub use hovercard_frame::{hovercard_field, hovercard_frame, hovercard_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
-pub use image_compare::image_compare;
+pub use image_compare::{image_compare, image_sheet};
 pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
 pub use insight_charts::{
     BarKind, InsightsHandler, bar_chart, churn_legend, commit_lines, heat_calendar, heat_legend,

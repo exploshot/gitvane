@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shlex
 from pathlib import Path
 import subprocess
@@ -137,7 +138,7 @@ class LeaseSizingTests(unittest.TestCase):
         gate = load('lease_slots_gate', 'tools/ci/gate.py')
         command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                    '--cache-slot=b', 'verify', '--source=.']
-        env = {'DAGGER_ENGINE_ID': 'lab', 'DAGGER_ENGINE_SLOTS': '4'}
+        env = {'DAGGER_ENGINE_ID': 'lab', 'DAGGER_ENGINE_SLOTS': '4', 'DAGGER_ENGINE_MEMORY_BYTES': '8947848533'}
         actual = gate.module_command_slots(command, env)
         self.assertEqual(actual[7], '--engine-slots=4')
         rewritten = gate.command_with_source(command, Path('/tmp/source'))
@@ -161,19 +162,79 @@ class LeaseSizingTests(unittest.TestCase):
                     if engine.startswith('unix:///') or ((not engine or engine.startswith('docker-')) and host in hosts[:2]):
                         self.assertEqual(gate.module_command_slots(command, environment)[7], '--engine-slots=1')
                     else:
-                        with self.assertRaisesRegex(ValueError, 'DAGGER_ENGINE_SLOTS'):
+                        with self.assertRaisesRegex(ValueError, r'DAGGER_ENGINE_SLOTS.*\.env\.dagger\.local.*\.env\.dagger'):
                             gate.module_command_slots(command, environment)
                     self.assertEqual(gate.module_command_slots(command, dict(environment, DAGGER_ENGINE_SLOTS='4'))[7],
                                      '--engine-slots=4')
+
+    def test_lease_memory_reaches_the_ci_module_and_the_capacity_probe(self):
+        client = load('lease_memory_client', 'ci/dagger-lease/dagger-lease')
+        gate = load('lease_memory_gate', 'tools/ci/gate.py')
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        broker = mock.Mock()
+        reply = {'lease_id': 'l1', 'engine': 'lab', 'engine_id': 'stable-lab', 'engine_url': 'tcp://lab:8080',
+                 'slot': 2, 'slots': 3, 'ttl': 3600, 'memory_bytes': 8947848533}
+        broker.call.return_value = (200, reply, {})
+        lease, error = client.acquire(broker, 'org/repo', 'job', 'runner', 10, None, ())
+        self.assertIsNone(error)
+        self.assertEqual(lease.lease_memory_bytes, 8947848533)
+        for memory in (None, 0, -1, True, 1.5, '4'):
+            broker.call.return_value = (200, dict(reply, memory_bytes=memory), {})
+            other, error = client.acquire(broker, 'org/repo', 'job', 'runner', 10, None, ())
+            self.assertIsNone(other.lease_memory_bytes)
+            other.release()
+        broker.call.return_value = (200, reply, {})
+        try:
+            with tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(client, 'cache_state_dir', return_value=directory), \
+                    mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                    mock.patch.object(client.subprocess, 'Popen') as child:
+                child.return_value.wait.return_value = 0
+                env = {'DAGGER_BROKER_URL': 'http://broker.invalid', 'DAGGER_BROKER_TOKEN': 'a' * 40,
+                       'DAGGER_REPO': 'org/repo', 'DAGGER_ENGINE_MEMORY_BYTES': '1'}
+                self.assertEqual(client.main(['--require', '--', 'true'], env=env), 0)
+            self.assertEqual(child.call_args.kwargs['env']['DAGGER_ENGINE_MEMORY_BYTES'], '8947848533')
+        finally:
+            lease.release()
+        command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.', '--run-id=fixture']
+        env = {'DAGGER_ENGINE_ID': 'lab', 'DAGGER_ENGINE_SLOTS': '3', 'DAGGER_ENGINE_MEMORY_BYTES': '8947848533'}
+        actual = gate.module_command_slots(command, env)
+        position = actual.index('--engine-slots=3')
+        self.assertEqual(actual[position:position + 2], ['--engine-slots=3', '--engine-memory-bytes=8947848533'])
+        gate.validate_verify_command(gate.argparse.Namespace(command=actual, stamp='.gate.sha'))
+        gate.canonical_verify_command(actual)
+        self.assertGreater(gate.verify_wall_seconds(actual), 0)
+        self.assertIn('--engine-leased=true', actual)
+        self.assertEqual(actual.index('--engine-leased=true'), position + 2)
+        gate.validate_verify_command(gate.argparse.Namespace(command=actual, stamp='.gate.sha'))
+        unleased = {key: value for key, value in env.items() if key != 'DAGGER_ENGINE_ID'}
+        self.assertEqual(len(gate.module_command_slots(command, dict(unleased, DAGGER_ENGINE_MEMORY_BYTES=''))), len(command) + 1)
+        for memory in ('0', '-1', 'x', '1.5'):
+            with self.assertRaises(ValueError):
+                gate.module_command_slots(command, dict(env, DAGGER_ENGINE_MEMORY_BYTES=memory))
+            with self.assertRaises(ValueError):
+                gate.validate_verify_command(gate.argparse.Namespace(
+                    command=[value.replace('=8947848533', '=' + memory) for value in actual], stamp='.gate.sha'))
+        self.assertIn('engineLeased', source)
+        self.assertIn('lease_memory_bytes: this.engineMemoryBytes', method_body(source, 'engineCapacity'))
+        self.assertIn('sizeTestWorkers(await this.engineCapacity(source))', method_body(source, 'ciTests'))
+
+    def test_ci_tool_tests_keep_at_least_four_workers_and_shards_are_not_compile_processes(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        workers = re.search(r'^const CI_TOOL_TEST_WORKERS = (\d+)$', source, re.MULTILINE)
+        self.assertIsNotNone(workers)
+        self.assertGreaterEqual(int(workers[1]), 4)
+        self.assertNotIn('MAX_CONCURRENT_TEST_SHARDS : Number(laneGates', source)
+        self.assertIn("const concurrentRustProcesses = new Map([[RUST_LANE, Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY]])", source)
 
     def test_rust_concurrency_counts_shards_workspace_and_ci_tools(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')
         self.assertIn('const packageTestJobs = sizing.cargoJobs', body)
         self.assertNotIn('PACKAGE_TEST_BUILD_JOB_FACTOR', source)
-        self.assertIn('(tests ? MAX_CONCURRENT_TEST_SHARDS : Number(laneGates.length > 0)) + CI_TOOL_TEST_CONCURRENCY', body)
+        self.assertIn('Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY', body)
         self.assertIn('laneNames, CARGO_LANE_NAMES, concurrentRustProcesses', body)
-        self.assertIn("'--jobs', String(CI_TOOL_TEST_CONCURRENCY)", body)
+        self.assertIn("'--jobs', String(CI_TOOL_TEST_WORKERS)", body)
         self.assertIn('activeCargo >= sizing.cargoConcurrency', body)
         self.assertIn('run: () => runCargo(ciToolTests)', body)
         self.assertIn('run: () => runCargo(run)', body)
@@ -197,3 +258,40 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertEqual(records[0]['lane'], 'fixture')
         self.assertGreater(records[0]['max_child_rss_bytes'], 0)
         self.assertIn('exec_cgroup_memory_peak', records[0])
+
+    def test_leased_engine_requires_memory_before_any_engine_call(self):
+        gate = load('lease_required_gate', 'tools/ci/gate.py')
+        command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.']
+        leased = {'DAGGER_ENGINE_ID': 'lab', 'DAGGER_ENGINE_SLOTS': '3'}
+        for memory in (None, '', '0', '-1', 'x', '1.5'):
+            environment = dict(leased) if memory is None else dict(leased, DAGGER_ENGINE_MEMORY_BYTES=memory)
+            with self.subTest(memory=memory):
+                with self.assertRaises(ValueError):
+                    gate.module_command_slots(command, environment)
+        with self.assertRaisesRegex(ValueError, r'DAGGER_ENGINE_MEMORY_BYTES.*memory_bytes.*per-engine memory'):
+            gate.module_command_slots(command, leased)
+        with mock.patch.object(gate.os, 'execvpe') as execute, \
+                mock.patch.dict(gate.os.environ, leased, clear=True):
+            self.assertEqual(gate.dagger_call(gate.argparse.Namespace(command=['--', *command])), 1)
+        execute.assert_not_called()
+        with mock.patch.object(gate, 'start_child') as start, \
+                mock.patch.dict(gate.os.environ, leased, clear=True):
+            with self.assertRaises(ValueError):
+                gate.module_command_slots(command, os.environ)
+        start.assert_not_called()
+
+    def test_leased_engine_with_memory_and_unleased_engine_without_memory_work(self):
+        gate = load('lease_optional_gate', 'tools/ci/gate.py')
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.']
+        actual = gate.module_command_slots(command, {'DAGGER_ENGINE_ID': 'lab', 'DAGGER_ENGINE_SLOTS': '3',
+                                                      'DAGGER_ENGINE_MEMORY_BYTES': '8947848533'})
+        self.assertIn('--engine-memory-bytes=8947848533', actual)
+        self.assertIn('--engine-leased=true', actual)
+        for environment in ({'DAGGER_ENGINE_SLOTS': '3'}, {'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'unix:///run/engine.sock'},
+                            {'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'tcp://engine-broker:1234', 'DAGGER_ENGINE_SLOTS': '2'}):
+            result = gate.module_command_slots(command, environment)
+            self.assertFalse([value for value in result if value.startswith(('--engine-memory-bytes', '--engine-leased'))])
+        with self.assertRaises(ValueError):
+            gate.module_command_slots([*command, '--engine-leased=false'], {'DAGGER_ENGINE_SLOTS': '3'})
+        self.assertIn('DAGGER_ENGINE_MEMORY_BYTES is required on a leased engine', source)

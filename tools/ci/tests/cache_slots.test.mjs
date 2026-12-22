@@ -61,7 +61,7 @@ test('all cargo target names retain their default and isolate each slot', () => 
   const volumeName = new Function('ENGINE_SHARED_VOLUMES', 'name', SOURCE.slice(bodyStart, end))
   const slotted = (cacheSlot, name) => volumeName.call({ cacheSlot }, new Set(ENGINE_SHARED_NAMES), name)
   assert.ok(SOURCE.includes('const ENGINE_SHARED_VOLUMES = new Set([CARGO_SHARDED_TEST_VOLUME])'))
-  assert.match(SOURCE, /@func\(\)\s+cacheSlot: string\s+@func\(\)\s+engineSlots: number\s+constructor\(cacheSlot: string = '', engineSlots: number = AUTO_SIZING\) \{\s+if \([^\n]+\) throw new Error\([^\n]+\)\s+this\.cacheSlot = cacheSlot\s+this\.engineSlots = engineSlots\s+\}/)
+  assert.match(SOURCE, /@func\(\)\s+cacheSlot: string\s+@func\(\)\s+engineSlots: number\s+@func\(\)\s+engineMemoryBytes: number\s+@func\(\)\s+engineLeased: boolean\s+constructor\(cacheSlot: string = '', engineSlots: number = AUTO_SIZING, engineMemoryBytes: number = AUTO_SIZING, engineLeased: boolean = false\) \{\s+if \([^\n]+\) throw new Error\([^\n]+\)\s+if \([^\n]+\) throw new Error\([^\n]+\)\s+if \([^\n]+\) throw new Error\([^\n]+\)\s+this\.cacheSlot = cacheSlot\s+this\.engineSlots = engineSlots\s+this\.engineMemoryBytes = engineMemoryBytes\s+this\.engineLeased = engineLeased\s+\}/)
   assert.equal(mountedTargets, EXPECTED_TARGET_MOUNTS)
   assert.ok(SOURCE.includes(CARGO_TARGET_MOUNT))
 

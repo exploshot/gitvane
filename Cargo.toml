@@ -53,6 +53,7 @@ gitvane-cli = { path = "crates/cli" }
 gitvane-core = { path = "crates/gitvane-core" }
 review-analysis = { path = "crates/review-analysis" }
 dependency-insights = { path = "crates/dependency-insights" }
+companion-client = { path = "crates/companion-client" }
 team-docs = { path = "crates/team-docs" }
 test-support = { path = "crates/test-support" }
 loro = "=1.20.0"

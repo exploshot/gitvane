@@ -26,8 +26,10 @@ SAFE_PGID = 424242
 
 @contextlib.contextmanager
 def exited_group():
-    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone."""
-    with mock.patch.object(lease_client.os, 'killpg', side_effect=ProcessLookupError) as killpg:
+    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone.
+    No watchdog is started: its Popen would be the mock too."""
+    with mock.patch.object(lease_client.os, 'killpg', side_effect=ProcessLookupError) as killpg, \
+            mock.patch.object(lease_client, 'start_watchdog', return_value=None):
         yield killpg
     assert killpg.call_args_list == [mock.call(SAFE_PGID, 0)], killpg.call_args_list
 
@@ -98,12 +100,16 @@ class ReleaseHeader(unittest.TestCase):
             url = 'tcp://203.0.113.9:8080'
             relay = None
             state_file = None
+            fenced = False
 
             def slots(self):
                 return 4
 
             def ok(self):
                 return None
+
+            def arm(self, callback):
+                pass
 
             def release(self):
                 captured['file'] = self.state_file

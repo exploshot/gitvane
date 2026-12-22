@@ -21,8 +21,10 @@ SAFE_PGID = 424242
 
 @contextlib.contextmanager
 def exited_group(client):
-    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone."""
-    with mock.patch.object(client.os, 'killpg', side_effect=ProcessLookupError) as killpg:
+    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone.
+    No watchdog is started: its Popen would be the mock too."""
+    with mock.patch.object(client.os, 'killpg', side_effect=ProcessLookupError) as killpg, \
+            mock.patch.object(client, 'start_watchdog', return_value=None):
         yield killpg
     assert killpg.call_args_list == [mock.call(SAFE_PGID, 0)], killpg.call_args_list
 
@@ -44,7 +46,7 @@ class LeaseSizingTests(unittest.TestCase):
         broker.call.return_value = (200, reply, {})
         lease, error = client.acquire(broker, 'org/repo', 'job', 'runner', 10, None, ())
         self.assertIsNone(error)
-        self.assertEqual(broker.call.call_args.args[:2], ('POST', '/lease'))
+        self.assertEqual([c.args[:2] for c in broker.call.call_args_list if c.args[:2] == ('POST', '/lease')], [('POST', '/lease')])
         broker.reset_mock()
         try:
             self.assertEqual(lease.slots(), 4)
@@ -67,6 +69,7 @@ class LeaseSizingTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     lease.slots()
                 with mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                        mock.patch.object(client, 'start_watchdog', return_value=None), \
                         mock.patch.object(client.subprocess, 'Popen') as child:
                     status = client.main(['--require', '--', 'true'], env={
                         'DAGGER_BROKER_URL': 'http://broker.invalid',

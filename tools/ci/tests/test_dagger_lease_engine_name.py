@@ -28,8 +28,10 @@ SAFE_PGID = 424242
 
 @contextlib.contextmanager
 def exited_group():
-    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone."""
-    with mock.patch.object(lease_client.os, 'killpg', side_effect=ProcessLookupError) as killpg:
+    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone.
+    No watchdog is started: its Popen would be the mock too."""
+    with mock.patch.object(lease_client.os, 'killpg', side_effect=ProcessLookupError) as killpg, \
+            mock.patch.object(lease_client, 'start_watchdog', return_value=None):
         yield killpg
     assert killpg.call_args_list == [mock.call(SAFE_PGID, 0)], killpg.call_args_list
 
@@ -44,6 +46,7 @@ class FakeLease:
         self.relay = None
         self.okayed = False
         self.released = False
+        self.fenced = False
 
     def slots(self):
         return 4
@@ -53,6 +56,9 @@ class FakeLease:
 
     def release(self):
         self.released = True
+
+    def arm(self, callback):
+        pass
 
 
 class FakeProcess:
@@ -160,8 +166,8 @@ class LeaseProfileHeader(unittest.TestCase):
 
     def acquire(self, statuses, profile):
         broker = RecordingBroker(statuses)
-        with mock.patch.object(lease_client.threading.Event, 'wait', return_value=False):
-            lease, _ = lease_client.acquire(broker, 'org/repo', 'job', 'runner', 1, None, (), profile=profile)
+        # wait=10 so the one-second Retry-After pause fits the deadline; Event.wait stays real (patched, the heartbeat thread would spin)
+        lease, _ = lease_client.acquire(broker, 'org/repo', 'job', 'runner', 10, None, (), profile=profile)
         if lease:
             lease.release()
         return broker, lease

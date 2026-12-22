@@ -103,7 +103,10 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefS
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
-use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
+use shared_types::preview::{
+    PreviewApproval, PreviewExportOutcome, PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
+    PreviewUnavailable,
+};
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
@@ -2253,9 +2256,20 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
         digest: String,
+        approval: PreviewApproval,
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
-            preview_host::approve(service, dashboard, path, identity, digest)
+            preview_host::approve(service, dashboard, path, identity, digest, approval)
+        })
+    }
+
+    pub fn preview_export(
+        &self,
+        path: PathBuf,
+        proposal: PreviewProposal,
+    ) -> RuntimeFuture<PreviewExportOutcome> {
+        self.preview_operation(PreviewExportOutcome::Unavailable, move |service, _| {
+            preview_host::export(service, path, proposal)
         })
     }
 

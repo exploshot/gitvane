@@ -11,18 +11,19 @@ pub use agents::microvm::preview::{
     PreviewGuest, PreviewGuestLauncher, PreviewGuestStop, PreviewLaunchRequest,
     UnavailablePreviewLauncher,
 };
+pub use agents::microvm::session::InstallGatewayFactory;
 use serde::Serialize;
 use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PREVIEW_DEFAULT_MEMORY_BYTES, PreviewAdapterSnapshot,
+    GuestLiveness, PREVIEW_DEFAULT_MEMORY_BYTES, PreviewAdapterSnapshot, PreviewApproval,
     PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome,
-    PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
-    PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome,
-    PreviewStopReason, PreviewUnavailable, StartPreviewRequest, preview_revision_is_current,
-    resolve_preview_proposal,
+    PreviewExportOutcome, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+    preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -392,6 +393,7 @@ impl PreviewService {
         app_data_dir: &Path,
         resource_dir: Option<&Path>,
         guest_layers: Arc<dyn PreviewGuestLayers>,
+        install_gateways: Arc<InstallGatewayFactory>,
     ) -> Self {
         let resource_dir = resource_dir.map(Path::to_path_buf);
         let launcher_data_dir = app_data_dir.to_path_buf();
@@ -402,7 +404,11 @@ impl PreviewService {
             })?;
             let bundle =
                 crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, &launcher_data_dir)?;
-            Ok(Arc::new(bundle.replaceable_preview_launcher()))
+            Ok(Arc::new(
+                bundle
+                    .replaceable_preview_launcher()
+                    .with_install_gateways(Arc::clone(&install_gateways)),
+            ))
         });
         let launcher: Arc<dyn PreviewGuestLauncher> =
             Arc::new(ReloadingPreviewLauncher { resolve });
@@ -851,6 +857,18 @@ impl PreviewService {
         .await
     }
 
+    pub async fn export_configuration(
+        &self,
+        repository_path: &str,
+        proposal: PreviewProposal,
+    ) -> Result<PreviewExportOutcome> {
+        let path = repository_path.to_owned();
+        self.scheduled_repository(repository_path, move || {
+            Ok(crate::preview_configuration::write_preview_configuration(&path, &proposal))
+        })
+        .await
+    }
+
     pub async fn configuration_context(
         &self,
         repository_path: &str,
@@ -926,8 +944,9 @@ impl PreviewService {
         &self,
         identity: PreviewIdentity,
         expected_proposal_digest: String,
+        approval: PreviewApproval,
     ) -> Result<()> {
-        self.store.approve_preview_proposal(identity, expected_proposal_digest)
+        self.store.approve_preview_proposal(identity, expected_proposal_digest, approval)
     }
 
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {
@@ -1575,11 +1594,9 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Configuration));
             }
         };
-        if !settings
-            .local_authorization
-            .as_ref()
-            .is_some_and(|authorization| authorization.validate(&proposal).is_ok())
-        {
+        if !settings.local_authorization.as_ref().is_some_and(|authorization| {
+            authorization.validate(&proposal).is_ok() && authorization.allows_hosts(&proposal)
+        }) {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
         }
         if agents::microvm::task_protocol::supported_preview_command(&proposal.install).is_err()
@@ -1769,6 +1786,7 @@ impl PreviewService {
                     install: &launch_proposal.install,
                     start: &launch_proposal.start,
                     readiness: &launch_proposal.readiness,
+                    egress_hosts: &launch_proposal.egress_hosts,
                     limits: PreviewGuestLimits::default(),
                 },
                 &|ownership| {

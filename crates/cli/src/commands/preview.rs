@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Subcommand, ValueEnum};
+use gitvane_core::agent_run_egress::install_gateways;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    PreviewComparison, PreviewComparisonIdentityOutcome, PreviewComparisonOutcome,
+    PreviewApproval, PreviewComparison, PreviewComparisonIdentityOutcome, PreviewComparisonOutcome,
     PreviewComparisonSide, PreviewConfigurationOutcome, PreviewExportOutcome, PreviewIdentity,
     PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewMappingOutcome,
     PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase, PreviewProposalLayer,
@@ -60,6 +61,7 @@ const ENDPOINT: &str = "preview.endpoint";
 const COMPARE: &str = "preview.compare";
 const ROUTE: &str = "preview.route";
 const INVALID_ROUTE: &str = "invalid preview route";
+const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts outside the known registries need their own approval (--hosts), because code from the pull request could send your source code there: ";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const COMPARE_TEARDOWN_FAILED: &str = "preview comparison teardown failed";
@@ -298,6 +300,7 @@ pub async fn run_foreground_start(
         &directory,
         Some(&resource_dir),
         guest_layers(&store, &directory)?,
+        install_gateways(Arc::clone(&store)),
     )
     .with_repository_scope(scoped_repository(&repository_path)?);
     let mut cancelled = false;
@@ -508,6 +511,11 @@ pub enum PreviewConfigCommand {
         pr: String,
         #[arg(help = "Digest of the proposal to approve")]
         expected_proposal_digest: String,
+        #[arg(
+            long,
+            help = "Allow the install hosts outside the known registries, after approving the proposal"
+        )]
+        hosts: bool,
     },
     #[command(about = "Save preview proposal layers")]
     Propose {
@@ -643,12 +651,12 @@ async fn run_pr_configuration(
     global: &GlobalArgs,
     pr: &str,
     detection_only: bool,
-    expected_proposal_digest: Option<&String>,
+    approval: Option<(&String, PreviewApproval)>,
     export: bool,
 ) -> Result<Output, Failure> {
     let name = if export {
         CONFIG_EXPORT
-    } else if expected_proposal_digest.is_some() {
+    } else if approval.is_some() {
         CONFIG_APPROVE
     } else if detection_only {
         CONFIG_DETECT
@@ -665,6 +673,7 @@ async fn run_pr_configuration(
         &directory,
         resource_dir().as_deref(),
         guest_layers(&sql, &directory)?,
+        install_gateways(Arc::clone(&sql)),
     )
     .with_repository_scope(scoped_repository(&path)?);
     let id =
@@ -681,18 +690,14 @@ async fn run_pr_configuration(
         return configuration_unavailable(name, export, reason);
     };
     if export && let Some(settings) = service.settings(identity.clone())? {
-        let outcome = with_scoped_repository(&path, || {
-            Ok(workspace_runtime::preview_configuration::write_preview_configuration(
-                &path,
-                &settings.proposal,
-            ))
-        })?;
+        let outcome = service.export_configuration(&path, settings.proposal).await?;
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
-    if !export && let Some(expected_proposal_digest) = expected_proposal_digest {
-        service.approve(identity.clone(), expected_proposal_digest.clone())?;
+    if !export && let Some((expected_proposal_digest, approval)) = approval {
+        service.approve(identity.clone(), expected_proposal_digest.clone(), approval)?;
         let settings = service.settings(identity)?;
-        return Output::new(name, &settings, format!("{settings:?}\n"));
+        let text = format!("{settings:?}\n{}", host_warning(settings.as_ref()));
+        return Output::new(name, &settings, text);
     }
     let source = service.read_configuration(&path, &identity, detection_only).await?;
     if let PreviewConfigurationOutcome::Unavailable(reason) = source {
@@ -703,12 +708,8 @@ async fn run_pr_configuration(
             PreviewConfigurationOutcome::Draft(draft) => {
                 let settings = service.settings(identity)?;
                 let proposal =
-                    settings.as_ref().map_or(&draft.proposal, |settings| &settings.proposal);
-                with_scoped_repository(&path, || {
-                    Ok(workspace_runtime::preview_configuration::write_preview_configuration(
-                        &path, proposal,
-                    ))
-                })?
+                    settings.map_or_else(|| draft.proposal.clone(), |settings| settings.proposal);
+                service.export_configuration(&path, proposal).await?
             }
             PreviewConfigurationOutcome::Rejected(reason) => {
                 PreviewExportOutcome::Rejected(*reason)
@@ -721,7 +722,16 @@ async fn run_pr_configuration(
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };
-    Output::new(name, &view, format!("{:?}\n", view.source))
+    let text = format!("{:?}\n{}", view.source, host_warning(view.settings.as_ref()));
+    Output::new(name, &view, text)
+}
+
+fn host_warning(settings: Option<&PreviewSettings>) -> String {
+    settings
+        .filter(|settings| settings.pending_approval() == Some(PreviewApproval::Hosts))
+        .map_or_else(String::new, |settings| {
+            format!("{HOSTS_NOT_ALLOWED}{}\n", settings.proposal.unlisted_hosts().join(", "))
+        })
 }
 
 fn configuration_unavailable(
@@ -777,10 +787,12 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             return run_pr_configuration(global, pr, true, None, false).await;
         }
         PreviewCommand::Config {
-            command: PreviewConfigCommand::Approve { pr, expected_proposal_digest },
+            command: PreviewConfigCommand::Approve { pr, expected_proposal_digest, hosts },
         } => {
-            return run_pr_configuration(global, pr, false, Some(expected_proposal_digest), false)
-                .await;
+            let approval =
+                if *hosts { PreviewApproval::Hosts } else { PreviewApproval::Configuration };
+            let approval = Some((expected_proposal_digest, approval));
+            return run_pr_configuration(global, pr, false, approval, false).await;
         }
         PreviewCommand::Config { command: PreviewConfigCommand::Show { identity } }
             if !identity.starts_with('{') =>
@@ -885,6 +897,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 &directory,
                 resource_dir.as_deref(),
                 guest_layers(&store, &directory)?,
+                install_gateways(Arc::clone(&store)),
             )
             .with_repository_scope(scoped_repository(&repository_path)?);
             let outcome = owner
@@ -1493,6 +1506,7 @@ async fn prepare_comparison(
                     &directory,
                     resource_dir.as_deref(),
                     guest_layers(&store, &directory)?,
+                    install_gateways(Arc::clone(&store)),
                 ),
             }
             .with_repository_scope(scoped_repository(&repository_path)?),

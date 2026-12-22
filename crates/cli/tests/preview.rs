@@ -53,6 +53,7 @@ fn proposal() -> PreviewProposal {
         readiness: PreviewReadiness { port: PORT, route: "/health".to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: false, interaction: false },
         requirements: Vec::new(),
+        egress_hosts: Vec::new(),
     }
 }
 
@@ -112,6 +113,7 @@ fn recorded_vm_with_id(
                 proposal_sha256: proposal.digest().expect("digest"),
                 secret_refs: Vec::new(),
                 allowed_requirements: Vec::new(),
+                allowed_hosts: Vec::new(),
             },
         )
         .expect("authorization");
@@ -356,6 +358,7 @@ fn preview_config_show_propose_and_authorize_use_ipc_outcomes() {
         proposal_sha256: proposal.digest().expect("digest"),
         secret_refs: Vec::new(),
         allowed_requirements: Vec::new(),
+        allowed_hosts: Vec::new(),
     };
     let (code, authorized) = run(
         data.path(),
@@ -566,6 +569,7 @@ fn authorize_preview_identity(sql: &store::SqlStore, identity: &PreviewIdentity)
             proposal_sha256: configuration.digest().expect("digest"),
             secret_refs: Vec::new(),
             allowed_requirements: Vec::new(),
+            allowed_hosts: Vec::new(),
         },
     )
     .expect("authorization");
@@ -597,6 +601,7 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
                 proposal_sha256: configuration.digest().expect("digest"),
                 secret_refs: Vec::new(),
                 allowed_requirements: Vec::new(),
+                allowed_hosts: Vec::new(),
             },
         )
         .expect("authorization");

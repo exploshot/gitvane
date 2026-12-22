@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use gpui::WebViewNavigation;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewCommand, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewSession,
-    PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
+    PreviewApproval, PreviewCommand, PreviewExportOutcome, PreviewFailure, PreviewIdentity,
+    PreviewPhase, PreviewProposal, PreviewRejection, PreviewSession, PreviewSessionOutcome,
+    PreviewSettings, PreviewUnavailable,
 };
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
@@ -33,7 +34,8 @@ pub enum PreviewSide {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewAction {
     Open(u64),
-    Approve,
+    Approve(PreviewApproval),
+    Export,
     Start,
     Stop,
     Refresh,
@@ -49,10 +51,12 @@ pub struct PreviewPanelView {
     pub phase: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
+    pub unlisted_hosts: Vec<String>,
     pub logs: Vec<String>,
     pub dropped_log_bytes: u64,
     pub can_open: bool,
-    pub can_approve: bool,
+    pub approval: Option<PreviewApproval>,
+    pub can_export: bool,
     pub can_start: bool,
     pub can_stop: bool,
     pub can_clean: bool,
@@ -123,15 +127,8 @@ fn command_line(prefix: &str, command: &PreviewCommand) -> String {
     format!("{prefix}{}", words.join(" "))
 }
 
-fn approved(settings: &PreviewSettings) -> bool {
-    settings
-        .local_authorization
-        .as_ref()
-        .is_some_and(|authorization| authorization.proposal_sha256 == settings.proposal_sha256)
-}
-
 fn launchable(settings: &PreviewSettings) -> bool {
-    approved(settings) && settings.proposal.capabilities.browser
+    settings.pending_approval().is_none() && settings.proposal.capabilities.browser
 }
 
 fn startable(session: &PreviewSessionOutcome) -> bool {
@@ -176,6 +173,18 @@ fn log_tail(session: &PreviewSession) -> Vec<String> {
         .collect();
     lines.reverse();
     lines
+}
+
+pub fn preview_export_result(outcome: PreviewExportOutcome) -> Result<()> {
+    let reason = match outcome {
+        PreviewExportOutcome::Exported => return Ok(()),
+        PreviewExportOutcome::Rejected(PreviewRejection::ExportExists) => {
+            copy::PREVIEW_EXPORT_EXISTS
+        }
+        PreviewExportOutcome::Rejected(_) => copy::PREVIEW_EXPORT_REJECTED,
+        PreviewExportOutcome::Unavailable(reason) => unavailable_line(reason),
+    };
+    Err(Error::Validation { reason: reason.to_owned() })
 }
 
 pub type PreviewInputs = (HashMap<u64, PreviewTarget>, HashMap<u64, String>);
@@ -315,12 +324,31 @@ impl PreviewModel {
         self.opened()
     }
 
-    pub fn begin_approve(&mut self) -> Option<(PreviewIdentity, String)> {
+    pub fn begin_approve(
+        &mut self,
+        approval: PreviewApproval,
+    ) -> Option<(PreviewIdentity, String)> {
         let opened = self.idle_opened()?;
-        let settings = opened.settings.as_ref().filter(|settings| !approved(settings))?;
+        let settings = opened
+            .settings
+            .as_ref()
+            .filter(|settings| settings.pending_approval() == Some(approval))?;
         let request = (opened.identity.clone(), settings.proposal_sha256.clone());
         self.busy = true;
         Some(request)
+    }
+
+    pub fn begin_export(&mut self) -> Option<PreviewProposal> {
+        let settings = self.idle_opened()?.settings.as_ref()?;
+        let proposal = settings.pending_approval().is_none().then(|| settings.proposal.clone())?;
+        self.busy = true;
+        Some(proposal)
+    }
+
+    pub fn apply_export(&mut self, sequence: u64, _exported: ()) {
+        if self.sequence == sequence {
+            self.busy = false;
+        }
     }
 
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
@@ -416,7 +444,9 @@ impl PreviewModel {
     }
 
     pub fn live_page(&self) -> Option<(PreviewIdentity, u64)> {
-        let session = session_of(&self.opened()?.session)?;
+        let opened = self.opened()?;
+        opened.settings.as_ref().filter(|settings| launchable(settings))?;
+        let session = session_of(&opened.session)?;
         matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
             .then(|| (session.identity.clone(), session.generation))
     }
@@ -468,21 +498,33 @@ impl PreviewModel {
                     format!("{}{}", copy::PREVIEW_PORT_PREFIX, proposal.readiness.port),
                     format!("{}{}", copy::PREVIEW_READY_PREFIX, proposal.readiness.route),
                 ];
+                let unlisted = proposal.unlisted_hosts();
+                view.commands.extend(
+                    proposal
+                        .egress_hosts
+                        .iter()
+                        .filter(|host| !unlisted.contains(host))
+                        .map(|host| format!("{}{host}", copy::PREVIEW_EGRESS_PREFIX)),
+                );
+                view.unlisted_hosts = unlisted
+                    .iter()
+                    .map(|host| format!("{}{host}", copy::PREVIEW_UNLISTED_HOST_PREFIX))
+                    .collect();
                 view.commands.extend(proposal.requirements.iter().map(|requirement| {
                     let seeded =
                         if requirement.seed_data { copy::PREVIEW_REQUIREMENT_SEEDED } else { "" };
                     format!("{}{}{seeded}", copy::PREVIEW_REQUIREMENTS_PREFIX, requirement.name)
                 }));
-                if approved(settings) {
-                    view.can_start =
-                        !self.busy && launchable(settings) && startable(&opened.session);
-                    if !launchable(settings) {
-                        view.notice = Some(copy::PREVIEW_BROWSER_REQUIRED);
-                    }
-                } else {
-                    view.notice = Some(copy::PREVIEW_APPROVAL_REQUIRED);
-                    view.can_approve = !self.busy;
-                }
+                let pending = settings.pending_approval();
+                view.approval = pending.filter(|_| !self.busy);
+                view.can_export = !self.busy && pending.is_none();
+                view.can_start = !self.busy && launchable(settings) && startable(&opened.session);
+                view.notice = match pending {
+                    Some(PreviewApproval::Configuration) => Some(copy::PREVIEW_APPROVAL_REQUIRED),
+                    Some(PreviewApproval::Hosts) => Some(copy::PREVIEW_HOSTS_REQUIRED),
+                    None if launchable(settings) => None,
+                    None => Some(copy::PREVIEW_BROWSER_REQUIRED),
+                };
             }
         }
         if let Some(session) = session_of(&opened.session) {

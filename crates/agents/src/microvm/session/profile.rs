@@ -127,7 +127,7 @@ pub fn guest_subscription_command(
     if cli == CODEX_CLI {
         guest
             .environment
-            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), CODEX_GUEST_CA_CERTIFICATE.to_owned()));
+            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), GUEST_CA_CERTIFICATE.to_owned()));
     }
     Ok(guest)
 }

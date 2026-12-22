@@ -5,8 +5,7 @@ use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
 use crate::jobs::{
-    JobOutcome, JobTracking, discard, is_cancelled, run_started, settle, spawn_tracked_with,
-    tracked_view,
+    JobOutcome, discard, is_cancelled, run_started, settle, settle_work, tracked_view,
 };
 use crate::model::ExploreKind;
 use crate::runtime::ReadStart;
@@ -42,14 +41,26 @@ tracked_view!(RepositoryView);
 
 impl RepositoryView {
     pub(super) fn spawn_loading<T: 'static>(
-        &self,
+        &mut self,
         label: &'static str,
         work: impl Future<Output = Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
     ) {
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        spawn_tracked_with(jobs, messages, Some(label), JobTracking::routine(), work, cx, apply);
+        let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
+        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                settle_work(&jobs, &messages, id, work, |_| JobOutcome::Finished, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.background_loads.remove(&id);
+                    apply(view, outcome, cx);
+                    cx.notify();
+                });
+            }
+        });
+        self.background_loads.insert(id, task);
     }
 
     pub(super) fn spawn_single_flight<T: 'static>(
@@ -150,6 +161,9 @@ impl RepositoryView {
     pub(super) fn cancel_all_flights(&mut self, cx: &mut Context<Self>) {
         self.cancel_flights(cx);
         self.cancel_flight(LoadKind::Repository, cx);
+        for (id, _task) in std::mem::take(&mut self.background_loads) {
+            self.finish_cancelled(id, cx);
+        }
         self.pending.clear();
     }
 

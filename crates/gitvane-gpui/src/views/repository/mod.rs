@@ -253,6 +253,7 @@ struct HistoryScopes {
     sidebar: Option<Entity<HistorySidebar>>,
     detail: Option<Entity<HistoryDetail>>,
     working: Entity<ScopedView<RepositoryView>>,
+    diff: Entity<ScopedView<RepositoryView>>,
     issues: Entity<ScopedView<RepositoryView>>,
     pull_requests: Entity<ScopedView<RepositoryView>>,
     pull_request_detail: Entity<ScopedView<RepositoryView>>,
@@ -270,6 +271,7 @@ impl HistoryScopes {
             sidebar: None,
             detail: None,
             working: ScopedView::new(parent, messages, RepositoryView::working_pane, cx),
+            diff: ScopedView::new(parent, messages, RepositoryView::diff_scope, cx),
             issues: ScopedView::probed(
                 parent,
                 messages,
@@ -419,6 +421,7 @@ pub struct RepositoryView {
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
+    background_loads: BTreeMap<u64, Task<()>>,
     pending: BTreeSet<LoadKind>,
     watch_settled: bool,
     worktree_queue: VecDeque<String>,
@@ -642,6 +645,7 @@ impl RepositoryView {
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             flights: BTreeMap::new(),
+            background_loads: BTreeMap::new(),
             pending: BTreeSet::new(),
             watch_settled: remote,
             worktree_queue: VecDeque::new(),
@@ -1151,9 +1155,9 @@ impl RepositoryView {
             self.reorder_due = true;
             if self.watch_settled {
                 self.refresh_working(cx);
+                self.load_listings(cx);
             }
             self.load_deferred_open(cx);
-            self.load_listings(cx);
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
@@ -1656,7 +1660,7 @@ impl RepositoryView {
         self.watch_settled = true;
         if !unchanged {
             self.refresh_impact(&RepositoryWatchImpact::everything(), cx);
-        } else if !self.open_deferred {
+        } else if !self.open_deferred && !matches!(self.state, RepositoryState::Unavailable(_)) {
             self.refresh_working(cx);
             self.load_listings(cx);
         }
@@ -4593,7 +4597,7 @@ impl RepositoryView {
             Rc::new(move |index: usize, entered: bool, cx: &mut App| {
                 entity.update(cx, |view, cx| {
                     if view.shown_mut().set_hover(index, entered) {
-                        cx.notify();
+                        view.history_scopes.working.update(cx, |_, working| working.notify());
                     }
                 });
             })
@@ -5826,7 +5830,12 @@ impl RepositoryView {
             .min_h_0()
             .children(code_panel)
             .children(compare_panel)
-            .child(self.history_scopes.rows.clone());
+            .child(
+                self.history_scopes
+                    .rows
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
+            );
         let bar = self.centre_bar(find_panel, cx);
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
@@ -6036,7 +6045,11 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        Some(rows.into_any_element())
+        Some(rows.size_full().into_any_element())
+    }
+
+    fn diff_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        Some(self.diff_surface(cx).size_full().into_any_element())
     }
 
     fn page_history(&mut self, cx: &mut Context<Self>) {
@@ -6187,16 +6200,19 @@ impl RepositoryView {
             .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
             .flex_1();
         match dock {
-            DiffDock::Focused => column.child(self.diff_surface(cx)),
+            DiffDock::Focused => column.child(
+                self.history_scopes
+                    .diff
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
+            ),
             DiffDock::Closed => column.child(bar).child(body),
             DiffDock::Docked(height) => {
-                let diff = self.diff_surface(cx);
                 let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
-                column
-                    .child(bar)
-                    .child(body)
-                    .child(handle)
-                    .child(diff.flex_initial().min_h_0().h(px(height)))
+                let diff = self.history_scopes.diff.clone().cached(
+                    StyleRefinement::default().flex_initial().min_h_0().w_full().h(px(height)),
+                );
+                column.child(bar).child(body).child(handle).child(diff)
             }
         }
     }
@@ -6249,9 +6265,7 @@ async fn open_and_follow(
             if let Some(entity) = view.upgrade() {
                 entity.update(cx, |view, cx| {
                     view.apply_watch_start_failure(generation, &effect, cx);
-                    if effect.unavailable.is_none() {
-                        view.settle_watch(true, cx);
-                    }
+                    view.settle_watch(true, cx);
                 });
             }
             return;

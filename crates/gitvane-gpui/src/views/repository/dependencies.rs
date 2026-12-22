@@ -300,6 +300,7 @@ impl RepositoryView {
             | DependencyAction::OpenLocation(_)
             | DependencyAction::OpenUsage(_)
             | DependencyAction::PlanBump
+            | DependencyAction::PlanWantedBump
             | DependencyAction::ConfirmBump
             | DependencyAction::DismissBump
             | DependencyAction::OpenOrigin => {}

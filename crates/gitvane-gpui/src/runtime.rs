@@ -4370,17 +4370,13 @@ impl RepositoryRuntime {
         path: PathBuf,
         head: String,
         identity: DependencyIdentity,
+        target: BumpTarget,
     ) -> RuntimeFuture<DependencyBumpPlan> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.load(path.clone(), operation);
-            fetch_dependency_bump_plan(
-                &read,
-                DependencyRevision::try_new(head)?,
-                identity,
-                BumpTarget::Latest,
-            )
-            .await
+            fetch_dependency_bump_plan(&read, DependencyRevision::try_new(head)?, identity, target)
+                .await
         })
     }
 

@@ -14,7 +14,9 @@ use gitvane_core::dependency_local::{
     summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
-use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
+use gitvane_core::dependency_policy::{
+    UpdateKind, UpdateStatus, compare_versions, is_wanted_update, severity_band,
+};
 use shared_errors::{Error, Result};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
@@ -32,7 +34,7 @@ use super::dependency_compare::{
     DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
     delta_detail,
 };
-use super::dependency_explore::{ExploreData, ExploreState, LocationKind};
+use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroup, FacetGroupView, FacetSubject, FacetValue,
     PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
@@ -118,6 +120,7 @@ pub enum DependencyAction {
     OpenLocation(LocationKind),
     OpenUsage(usize),
     PlanBump,
+    PlanWantedBump,
     ConfirmBump,
     DismissBump,
 }
@@ -986,7 +989,18 @@ pub(super) struct NodeFacts {
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
+    declared: Option<String>,
     pub(super) search: String,
+}
+
+fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts) -> ExploreView {
+    let mut view = state.explore.view(matches!(node.relation, DependencyRelation::Direct));
+    view.fix.wanted_offered =
+        facts.declared.as_deref().zip(facts.wanted()).is_some_and(|(declared, wanted)| {
+            Some(wanted) != facts.latest()
+                && is_wanted_update(declared, &node.resolved_version, wanted)
+        });
+    view
 }
 
 fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> {
@@ -1573,6 +1587,7 @@ fn node_facts(
         severity: insight.and_then(top_severity),
         release: None,
         findings,
+        declared: insight.map(|insight| insight.declared.raw.clone()),
         search: node.identity.name.to_lowercase(),
     }
 }
@@ -2484,7 +2499,7 @@ impl DependencyInsightsModel {
                 .form
                 .as_ref()
                 .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
-            explore: state.explore.view(matches!(node.relation, DependencyRelation::Direct)),
+            explore: explore_view(state, node, facts),
         })
     }
 

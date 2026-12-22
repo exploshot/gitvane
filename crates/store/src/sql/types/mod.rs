@@ -40,12 +40,6 @@ macro_rules! text_column {
     ($name:ident) => {
         $crate::sql::types::sql_text_column!($name);
 
-        impl $name {
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-
         impl serde::Serialize for $name {
             fn serialize<S: serde::Serializer>(
                 &self,
@@ -66,4 +60,16 @@ macro_rules! text_column {
     };
 }
 
-pub(crate) use {sql_text_column, text_column};
+macro_rules! text_newtype {
+    ($name:ident) => {
+        $crate::sql::types::text_column!($name);
+
+        impl $name {
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+    };
+}
+
+pub(crate) use {sql_text_column, text_column, text_newtype};

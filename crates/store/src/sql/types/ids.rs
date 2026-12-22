@@ -2,7 +2,7 @@ use shared_errors::{Error, Result};
 
 use crate::sql::error::{bounded_value, sql_err};
 use crate::sql::subjects::RECORD_SUBJECT;
-use crate::sql::types::text_column;
+use crate::sql::types::text_newtype;
 
 pub const RECORD_ID_BYTES: usize = 16;
 pub const RECORD_ID_LENGTH: usize = RECORD_ID_BYTES * 2;
@@ -46,4 +46,4 @@ impl RecordId {
     }
 }
 
-text_column!(RecordId);
+text_newtype!(RecordId);

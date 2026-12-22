@@ -2,7 +2,7 @@ use std::net::Ipv6Addr;
 
 use shared_errors::{Error, Result};
 
-use crate::sql::types::text_column;
+use crate::sql::types::text_newtype;
 
 pub const MAX_PROVIDER_HOST_BYTES: usize = 253;
 
@@ -69,4 +69,4 @@ fn refused() -> Error {
     Error::Validation { reason: MALFORMED_PROVIDER_HOST.to_string() }
 }
 
-text_column!(ProviderHost);
+text_newtype!(ProviderHost);

@@ -18,7 +18,7 @@ test('three concurrent leases on the 26 GiB engine get more than one cargo job p
   assert.ok(sizing.cargoJobs >= 3, `cargo jobs ${sizing.cargoJobs}`)
   assert.ok(sizing.cargoJobs * sizing.cargoConcurrency <= lab.cpu_count - 2)
   const single = sizeGate(lab, 0, 0, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES, new Map())
-  assert.equal(single.cargoJobs, 7)
+  assert.equal(single.cargoJobs, 3)
   for (const [names, processes] of [[FAST_VERIFY_LANE_NAMES, 2], [VERIFY_LANE_NAMES, 5]]) {
     const heavy = sizeGate(lab, 0, 0, names, CARGO_LANE_NAMES, new Map([['rust', processes]]))
     assert.ok(heavy.cargoJobs >= 1)
@@ -28,7 +28,7 @@ test('three concurrent leases on the 26 GiB engine get more than one cargo job p
 
 test('each lease stays inside its share of the engine memory cap', () => {
   const sizing = sizeGate(lab, 0, 0, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES, rustProcesses)
-  const leaseBytes = sizing.cargoConcurrency * (sizing.cargoJobs + 1) * GIB
+  const leaseBytes = sizing.cargoConcurrency * (2 * sizing.cargoJobs + 1) * GIB
   assert.ok(leaseBytes <= LEASE_MEMORY_BYTES, `lease ${leaseBytes} > ${LEASE_MEMORY_BYTES}`)
   assert.ok(LEASE_SLOTS * leaseBytes <= ENGINE_CAP_BYTES, `engine ${LEASE_SLOTS * leaseBytes} > ${ENGINE_CAP_BYTES}`)
 })

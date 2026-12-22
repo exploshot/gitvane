@@ -127,6 +127,7 @@ const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
 const CI_LANE_VARIABLE = 'NGG_CI_LANE'
 const CI_TOOL_TEST_CONCURRENCY = 1
+const CI_TOOL_TEST_WORKERS = 4
 const MAX_CONCURRENT_TEST_SHARDS = 4
 const SHARD_TEST_THREAD_JOB_FACTOR = 2
 const RUST_TEST_USER = 'rust-test'
@@ -1471,7 +1472,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ? baseLaneNames
       : [...baseLaneNames, MACOS_CLIPPY_LANE]
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
-    const concurrentRustProcesses = new Map([[RUST_LANE, (tests ? MAX_CONCURRENT_TEST_SHARDS : Number(laneGates.length > 0)) + CI_TOOL_TEST_CONCURRENCY]])
+    const concurrentRustProcesses = new Map([[RUST_LANE, Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY]])
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
     let activeCargo = 0
     const cargoQueue: Array<() => void> = []
@@ -1554,7 +1555,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
     const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
       .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
-      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(CI_TOOL_TEST_CONCURRENCY), '--changed-paths', CHANGED_PATHS_FILE])
+      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(CI_TOOL_TEST_WORKERS), '--changed-paths', CHANGED_PATHS_FILE])
       .stdout()
     const rustSubLanes = [
       { name: 'ciToolTests', run: () => runCargo(ciToolTests) },

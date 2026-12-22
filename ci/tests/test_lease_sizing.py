@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shlex
 from pathlib import Path
 import subprocess
@@ -161,7 +162,7 @@ class LeaseSizingTests(unittest.TestCase):
                     if engine.startswith('unix:///') or ((not engine or engine.startswith('docker-')) and host in hosts[:2]):
                         self.assertEqual(gate.module_command_slots(command, environment)[7], '--engine-slots=1')
                     else:
-                        with self.assertRaisesRegex(ValueError, 'DAGGER_ENGINE_SLOTS'):
+                        with self.assertRaisesRegex(ValueError, r'DAGGER_ENGINE_SLOTS.*\.env\.dagger\.local.*\.env\.dagger'):
                             gate.module_command_slots(command, environment)
                     self.assertEqual(gate.module_command_slots(command, dict(environment, DAGGER_ENGINE_SLOTS='4'))[7],
                                      '--engine-slots=4')
@@ -213,14 +214,22 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('lease_memory_bytes: this.engineMemoryBytes', method_body(source, 'engineCapacity'))
         self.assertIn('sizeTestWorkers(await this.engineCapacity(source))', method_body(source, 'ciTests'))
 
+    def test_ci_tool_tests_keep_at_least_four_workers_and_shards_are_not_compile_processes(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        workers = re.search(r'^const CI_TOOL_TEST_WORKERS = (\d+)$', source, re.MULTILINE)
+        self.assertIsNotNone(workers)
+        self.assertGreaterEqual(int(workers[1]), 4)
+        self.assertNotIn('MAX_CONCURRENT_TEST_SHARDS : Number(laneGates', source)
+        self.assertIn("const concurrentRustProcesses = new Map([[RUST_LANE, Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY]])", source)
+
     def test_rust_concurrency_counts_shards_workspace_and_ci_tools(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')
         self.assertIn('const packageTestJobs = sizing.cargoJobs', body)
         self.assertNotIn('PACKAGE_TEST_BUILD_JOB_FACTOR', source)
-        self.assertIn('(tests ? MAX_CONCURRENT_TEST_SHARDS : Number(laneGates.length > 0)) + CI_TOOL_TEST_CONCURRENCY', body)
+        self.assertIn('Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY', body)
         self.assertIn('laneNames, CARGO_LANE_NAMES, concurrentRustProcesses', body)
-        self.assertIn("'--jobs', String(CI_TOOL_TEST_CONCURRENCY)", body)
+        self.assertIn("'--jobs', String(CI_TOOL_TEST_WORKERS)", body)
         self.assertIn('activeCargo >= sizing.cargoConcurrency', body)
         self.assertIn('run: () => runCargo(ciToolTests)', body)
         self.assertIn('run: () => runCargo(run)', body)

@@ -1622,7 +1622,7 @@ def module_command_slots(command, environment):
                 and (not docker_host or docker_host.startswith('unix:///'))):
             slots = '1'
     if not ENGINE_SLOTS_PATTERN.fullmatch(slots):
-        raise ValueError('DAGGER_ENGINE_SLOTS must explicitly contain the capacity for an engine without a local Docker socket')
+        raise ValueError('DAGGER_ENGINE_SLOTS is missing or not a positive integer: an engine without a broker lease and without a local Docker socket needs its capacity; set DAGGER_ENGINE_SLOTS=<slots> in the environment or in .env.dagger.local (or .env.dagger)')
     if any(value.startswith(ENGINE_SLOTS_OPTION) for value in command):
         raise ValueError('Engine slots are derived from DAGGER_ENGINE_SLOTS')
     index = max(modules[0] + 2, command.index('call') + 1)

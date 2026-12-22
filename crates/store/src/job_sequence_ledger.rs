@@ -71,11 +71,7 @@ fn sequence_for_key(snapshot: &Snapshot, query_key: &str) -> Result<Option<u32>,
 impl JobSequenceLedger {
     pub fn new() -> Result<Self, Error> {
         let engine = Engine::open_on_backend(InMemoryBackend::new(), DEFAULT_COMMIT_LIMITS)?;
-        Ok(Self {
-            engine: ResilientEngine::permanent(Arc::new(engine)),
-            path: None,
-            issued_only: false,
-        })
+        Ok(Self { engine: ResilientEngine::new(Arc::new(engine)), path: None, issued_only: false })
     }
 
     pub fn open(app_data_dir: &Path) -> Result<Self, Error> {
@@ -94,12 +90,13 @@ impl JobSequenceLedger {
     }
 
     fn with_engine<T>(&self, work: impl FnOnce(&Engine) -> Result<T, Error>) -> Result<T, Error> {
-        match &self.path {
-            Some(path) => {
-                self.engine.run(|| Ok(Arc::new(Engine::open(path, DEFAULT_COMMIT_LIMITS)?)), work)
-            }
-            None => self.engine.run_permanent(work),
-        }
+        self.engine.run(
+            || match &self.path {
+                Some(path) => Ok(Arc::new(Engine::open(path, DEFAULT_COMMIT_LIMITS)?)),
+                None => Err(Error::StoreClosed),
+            },
+            work,
+        )
     }
 
     pub fn max_sequence(&self) -> Result<u32, Error> {

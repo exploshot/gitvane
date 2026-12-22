@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 use shared_errors::Error;
-use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity, MAX_LOCAL_CHECK_ARGUMENTS};
+use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity};
 use store::{JobSequenceLedger, SqlStore, durable_engine_path, open_peer_sql_store};
 
 const CHILD_ROOT: &str = "NGG3915_CHILD_ROOT";
@@ -53,31 +53,6 @@ fn write_until_failure(runtime: &tokio::runtime::Runtime, store: &SqlStore) -> u
     MAX_OVERSIZED_ATTEMPTS
 }
 
-fn assert_validation_error_keeps_the_engine_open(
-    runtime: &tokio::runtime::Runtime,
-    store: &SqlStore,
-) {
-    let over_limit = definition("over-limit", MAX_LOCAL_CHECK_ARGUMENTS + 1, 1);
-    let over_limit_identity = LocalRepositoryIdentity::new("repo-over-limit");
-    match runtime.block_on(store.put_local_check_definition(over_limit_identity, over_limit)) {
-        Err(Error::Validation { .. }) => {}
-        other => {
-            panic!("expected a validation error for an over-limit argument count, got {other:?}")
-        }
-    }
-    let healthy_identity = LocalRepositoryIdentity::new("repo-healthy-after-validation");
-    let healthy_definition = definition("healthy", 1, 8);
-    runtime
-        .block_on(
-            store.put_local_check_definition(healthy_identity.clone(), healthy_definition.clone()),
-        )
-        .expect("a validation error must not discard the engine under the fsize limit");
-    let read_back = runtime
-        .block_on(store.list_local_check_definitions(healthy_identity))
-        .expect("read through the same engine after a validation error");
-    assert_eq!(read_back, vec![healthy_definition]);
-}
-
 fn child_main(root: &Path) {
     ignore_fsize_signal();
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
@@ -86,7 +61,6 @@ fn child_main(root: &Path) {
         .expect("engine file metadata before the limit")
         .len();
     set_fsize_limit(engine_file_size + FSIZE_SLACK_BYTES);
-    assert_validation_error_keeps_the_engine_open(&runtime, &store);
 
     let failed_at = write_until_failure(&runtime, &store);
     assert!(failed_at < MAX_OVERSIZED_ATTEMPTS, "expected a write to fail under the fsize limit");

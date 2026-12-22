@@ -16,6 +16,7 @@ const WORKER_POISONED: &str = "profile change watcher worker lock is poisoned";
 const ACTIVATION_EXHAUSTED: &str = "profile change watcher activations exhausted";
 const ACTIVATION_UNDERFLOW: &str = "profile change watcher deactivated without an activation";
 const REVISION_EXHAUSTED: &str = "profile change revision exhausted";
+const ENGINE_CLOSED: &str = "profile change engine notifications closed";
 const CONTROL_CLOSED: &str = "profile change watcher control notifications closed";
 const WORKER_PANICKED: &str = "profile change watcher thread panicked";
 const INITIAL_REVISION: u64 = 0;
@@ -169,10 +170,7 @@ impl Observer {
     async fn follow(&self, wake: &mut watch::Receiver<Control>) -> Result<()> {
         let mut source = self.subscribe()?;
         loop {
-            if source.has_changed().is_err() {
-                source = self.subscribe()?;
-                continue;
-            }
+            source.has_changed().map_err(|_| failure(ENGINE_CLOSED))?;
             source.mark_unchanged();
             self.recover();
             bump(&self.changes)?;
@@ -182,9 +180,7 @@ impl Observer {
                     return changed.map_err(|_| failure(CONTROL_CLOSED));
                 }
                 changed = source.changed() => {
-                    if changed.is_err() {
-                        source = self.subscribe()?;
-                    }
+                    changed.map_err(|_| failure(ENGINE_CLOSED))?;
                 }
             }
         }

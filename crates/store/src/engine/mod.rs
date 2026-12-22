@@ -168,7 +168,7 @@ impl Engine {
     pub(crate) fn is_damaged(&self) -> bool {
         matches!(
             self.database.try_begin_write(),
-            Err(TransactionError::Storage(StorageError::PreviousIo))
+            Err(TransactionError::Storage(StorageError::PreviousIo | StorageError::Corrupted(_)))
         )
     }
 

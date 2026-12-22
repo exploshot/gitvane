@@ -115,6 +115,9 @@ pub mod managed_review {
     mod mutation_tests {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_review_mutations.rs"));
     }
+    mod recovery_tests {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_review_recovery.rs"));
+    }
     #[allow(dead_code)]
     mod managed_review_storage_implementation {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/managed_review/storage.rs"));

@@ -757,3 +757,84 @@ fn a_locked_worktree_with_a_deleted_directory_still_refuses_branch_removal() {
     );
     assert!(locked.repo.find_branch(LOCKED_BRANCH, git2::BranchType::Local).is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fresh_branch_cannot_advance_during_its_worktree_removal() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = init_repo("removal-fresh-concurrent-tip");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let advanced_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    for sequence in 0..BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH {
+        seed_backup_ref(&scratch.repo, FRESH_BRANCH, sequence as u128, root);
+    }
+    let hooks = scratch.repo.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    scratch.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    let ready = hooks.join("removal-ready");
+    let release = hooks.join("removal-release");
+    for path in [&ready, &release] {
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
+    common::script_fixture::write_executable(
+        &hooks.join("reference-transaction"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$1:$input" in
+    prepared:*refs/ngg/branch-removal/*)
+        hooks=${0%/*}
+        printf ready > "$hooks/removal-ready"
+        read release < "$hooks/removal-release"
+        ;;
+esac
+exit 0
+"#,
+    );
+    let repo_path = scratch.path().to_owned();
+    let worker = std::thread::spawn(move || {
+        remove_branch_and_worktree(
+            &repo_path,
+            BASE_BRANCH,
+            &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+    });
+    let event = std::fs::read_to_string(&ready).unwrap();
+    let worktree_present = Path::new(&state.worktree.path).is_dir();
+    let branch_ref = format!("refs/heads/{FRESH_BRANCH}");
+    let advance_result = scratch
+        .repo
+        .find_reference(&branch_ref)
+        .unwrap()
+        .set_target(advanced_tip, BASE_BRANCH_MESSAGE)
+        .map(|_| ())
+        .map_err(|error| error.code());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&release)
+        .unwrap()
+        .write_all(b"release\n")
+        .unwrap();
+    let outcome = worker.join().unwrap().unwrap();
+
+    assert_eq!(event, "ready");
+    assert!(worktree_present);
+    assert_eq!(advance_result, Err(git2::ErrorCode::Locked));
+    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
+    assert!(!Path::new(&state.worktree.path).exists());
+    assert!(scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).is_err());
+    assert_eq!(scratch.repo.find_reference(&outcome.backup_ref).unwrap().target(), Some(root));
+}

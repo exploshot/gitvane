@@ -741,3 +741,60 @@ fn cleanup_removes_a_landed_branch_while_another_worktree_has_a_paused_merge() {
         git2::RepositoryState::Merge
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn failed_branch_deletion_restores_registered_worktree_and_keeps_full_cause() {
+    const DELETE_LOCK_FILE: &str = "refs/heads/wip/linked.lock";
+    let scratch = init_repo("hygiene-cleanup-branch-delete-lock");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let lock = scratch.repo.path().join(DELETE_LOCK_FILE);
+    std::fs::write(&lock, b"held").unwrap();
+    let error = git_engine::cleanup_branch(
+        scratch.path(),
+        &git_engine::MergeCleanupCandidate {
+            branch_name: LINKED_BRANCH.to_owned(),
+            tip_oid: branch_tip.to_string(),
+        },
+        &git_engine::BranchCleanupCondition::Head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains(DELETE_LOCK_FILE), "{error}");
+    assert_eq!(scratch.repo.refname_to_id("refs/heads/wip/linked").unwrap(), branch_tip);
+    let path = std::path::Path::new(&linked.worktree.path);
+    assert_eq!(std::fs::read_to_string(path.join(FEATURE_FILE)).unwrap(), FEATURE_CONTENT);
+    let restored = Repository::open(path).unwrap();
+    assert_eq!(restored.head().unwrap().name(), Ok("refs/heads/wip/linked"));
+    let worktrees = git_engine::list_worktrees(scratch.path()).unwrap();
+    assert!(worktrees.len() >= 2);
+    assert!(worktrees.iter().any(|worktree| worktree.path == linked.worktree.path));
+    std::fs::remove_file(lock).unwrap();
+    let retry = git_engine::cleanup_branch(
+        scratch.path(),
+        &git_engine::MergeCleanupCandidate {
+            branch_name: LINKED_BRANCH.to_owned(),
+            tip_oid: branch_tip.to_string(),
+        },
+        &git_engine::BranchCleanupCondition::Head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(retry.branch_deleted);
+    assert!(!path.exists());
+}

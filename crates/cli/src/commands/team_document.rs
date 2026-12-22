@@ -201,7 +201,7 @@ async fn bind(
     let replica = Arc::new(PeerDocumentReplica(replica));
     let trusted = Arc::clone(&replica);
     let (endpoint, presence) =
-        bind_team_endpoint(replica.0.key(), move || trusted.0.trusted_devices()).await?;
+        bind_team_endpoint(replica.0.key(), move || trusted.0.trusted_devices(), None).await?;
     Ok((replica, presence, endpoint))
 }
 

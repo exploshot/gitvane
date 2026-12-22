@@ -3,9 +3,9 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
 use shared_types::OperationSpan;
 
-use super::envelope::{Draft, EntryKind, Envelope};
+use super::envelope::{Draft, ENTRY_DOMAIN, EntryKind, Envelope};
 use super::keys::SpaceKeys;
-use super::record::RecordId;
+use super::record::{KeyUse, RecordId};
 use super::secret::SpaceIdentity;
 use super::wire::{Reader, malformed, push_text, refuse, unsupported};
 use super::{MAX_PAYLOAD_BYTES, SpaceId};
@@ -211,7 +211,7 @@ pub struct SpaceEntry;
 
 impl SpaceEntry {
     pub fn header(bytes: &[u8], space: SpaceId) -> Result<EntryHeader> {
-        let envelope = Envelope::parse(bytes, space)?;
+        let envelope = Envelope::parse(bytes, space, ENTRY_DOMAIN)?;
         Ok(match envelope.kind {
             EntryKind::Update => EntryHeader::Update { author: envelope.author },
             EntryKind::Epoch => EntryHeader::Record { author: envelope.author },
@@ -239,23 +239,24 @@ impl SpaceEntry {
         plaintext.extend_from_slice(&length.to_be_bytes());
         plaintext.extend_from_slice(payload);
         Draft {
+            domain: ENTRY_DOMAIN,
             kind: EntryKind::Update,
             space: keys.space(),
             link: *keys.head().as_bytes(),
             clear: &[],
             plaintext: &plaintext,
         }
-        .seal(identity.signing(), &keys.update_key(keys.head())?)
+        .seal(identity.signing(), &keys.key_at(keys.head(), KeyUse::Update)?)
     }
 
     pub fn open(bytes: &[u8], keys: &SpaceKeys) -> Result<VerifiedUpdate> {
-        let envelope = Envelope::parse(bytes, keys.space())?;
+        let envelope = Envelope::parse(bytes, keys.space(), ENTRY_DOMAIN)?;
         if envelope.kind != EntryKind::Update {
             return Err(malformed());
         }
         let record = RecordId::from_bytes(envelope.link);
         let role = keys.role_at(record, envelope.author)?;
-        let plaintext = envelope.open(&keys.update_key(record)?)?;
+        let plaintext = envelope.open(&keys.key_at(record, KeyUse::Update)?)?;
         let mut reader = Reader::new(&plaintext);
         let root = reader.text(SHA256_HEX_BYTES)?;
         let kind = kind_of(reader.byte()?)?;

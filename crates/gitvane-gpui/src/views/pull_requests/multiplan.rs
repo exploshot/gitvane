@@ -17,7 +17,7 @@ use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::{track, tracked_view};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    AskAction, GraphKey, MultiplanAction, MultiplanLoad, MultiplanPopover, QuestionAction,
+    AskAction, GraphKey, MultiplanAction, MultiplanLoad, MultiplanPopover, Point2, QuestionAction,
     ShownAnalysis, available_stacks, ensure_build_started, ensure_pull_request_created,
 };
 use crate::organisms::{CanvasAction, pan_zoom_action, revision_scrubber};
@@ -69,7 +69,10 @@ impl PullRequestPanel {
             MultiplanAction::EditTitle(text) => self.multiplan.set_title(text),
             MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
             MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
-            MultiplanAction::EditGoal(text) => self.multiplan.set_goal(text),
+            MultiplanAction::EditGoal(text) => {
+                self.multiplan.set_goal(text);
+                self.share_typing(cx);
+            }
             MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
             MultiplanAction::DismissPopover => self.multiplan.set_popover(None),
             MultiplanAction::EditWindow(field, text) => {
@@ -1034,17 +1037,76 @@ impl PullRequestPanel {
                 let Some(panel) = this.upgrade() else {
                     break;
                 };
-                let (runtime, programme) = panel.update(cx, |panel, _| {
-                    (
-                        Arc::clone(&panel.runtime),
-                        panel.multiplan.held_programme().map(str::to_owned),
-                    )
+                let tick = panel.update(cx, |panel, cx| {
+                    panel.share_presence(cx);
+                    let tab = &panel.multiplan;
+                    let programme = tab.held_programme().map(str::to_owned);
+                    let shown = tab.current().filter(|_| tab.selected).map(str::to_owned);
+                    panel.runtime.team_documents().tick(programme, shown)
                 });
-                let tick = runtime.presence_tick(programme).await;
+                let tick = tick.await;
                 panel.update(cx, |panel, cx| panel.apply_presence(tick, cx));
             }
         })
         .detach();
+    }
+
+    pub(super) fn drive_members(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                let Some(panel) = this.upgrade() else {
+                    break;
+                };
+                let waiting =
+                    panel.update(cx, |panel, _| panel.runtime.team_documents().present_members());
+                drop(panel);
+                let members = waiting.await;
+                let Some(panel) = this.upgrade() else {
+                    break;
+                };
+                let listening = panel.update(cx, |panel, cx| match members {
+                    Ok(members) => {
+                        if panel.multiplan.presence.set_members(members) {
+                            cx.notify();
+                        }
+                        true
+                    }
+                    Err(error) => {
+                        panel.report_error(copy::MULTIPLAN_PRESENCE_FAILED, &error, cx);
+                        false
+                    }
+                });
+                if !listening {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn multiplan_point(&mut self, at: Option<Point2>, cx: &mut Context<Self>) {
+        self.multiplan.point_at(at);
+        self.share_presence(cx);
+    }
+
+    fn share_presence(&mut self, cx: &mut Context<Self>) {
+        let shown = self.runtime.team_documents().show(self.multiplan.own_presence());
+        self.report_unshared(shown, cx);
+    }
+
+    pub(super) fn share_typing(&mut self, cx: &mut Context<Self>) {
+        let typed = self.runtime.team_documents().typed();
+        self.report_unshared(typed, cx);
+    }
+
+    fn report_unshared(&mut self, shared: Result<()>, cx: &mut Context<Self>) {
+        if let Err(error) = shared {
+            let key = MessageKey::bare(PROGRAMME_SERVE_GROUP, MessageKind::PresenceFailed);
+            self.messages.update(cx, |messages, cx| {
+                let detail = Some(error.to_string());
+                messages.push_keyed(key, copy::MULTIPLAN_PRESENCE_FAILED, detail, cx)
+            });
+        }
     }
 
     pub(super) fn drive_sync(cx: &mut Context<Self>) {
@@ -1139,8 +1201,7 @@ impl PullRequestPanel {
             Ok(tick) => (tick.names, tick.serve_failure, tick.peer_failures),
             Err(error) => (Vec::new(), Some(error.into()), Vec::new()),
         };
-        if self.multiplan.present() != names {
-            self.multiplan.set_present(names);
+        if self.multiplan.presence.set_peers(names) {
             cx.notify();
         }
         self.messages.update(cx, |messages, cx| {

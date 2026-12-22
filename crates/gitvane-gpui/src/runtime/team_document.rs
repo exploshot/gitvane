@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use git_engine::Converged;
+use gitvane_core::space_presence::drive_presence;
 use gitvane_core::team_document_endpoint::{
     PeerDocumentReplica, TeamDocumentFailure, bind_team_endpoint, local_key_vault,
     skipped_entry_text,
@@ -19,6 +20,7 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceState, programme_document,
 };
+use workspace_runtime::space_presence::{PlanPresence, PresentMember, SpacePresence};
 use workspace_runtime::team_document_sync::{document_repository, peer_routes};
 use workspace_runtime::team_identity::{create_graph_document, local_device};
 
@@ -29,6 +31,8 @@ const TEAM_DOCUMENT_OPERATION: &str = "team_document";
 const PRESENCE_NAME_HEX_CHARS: usize = 8;
 const SERVE_ENDED: &str = "team document endpoint stopped serving";
 const PRESENCE_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
+const PRESENCE_REFRESH: Duration = Duration::from_secs(1);
+const PRESENCE_SETTLE: Duration = Duration::from_millis(33);
 const SERVE_RESTART_BACKOFF: Duration = Duration::from_secs(5);
 
 struct ServeState {
@@ -123,26 +127,43 @@ pub struct TeamDocumentRuntime {
     handle: Handle,
     store: Arc<SqlStore>,
     session: OnceCell<Session>,
+    room: Arc<SpacePresence>,
 }
 
 impl TeamDocumentRuntime {
     pub fn new(handle: Handle, store: Arc<SqlStore>) -> Self {
-        Self { handle, store, session: OnceCell::new() }
+        let room = SpacePresence::new(Arc::clone(&store), Arc::new(local_key_vault()));
+        Self { handle, store, session: OnceCell::new(), room: Arc::new(room) }
     }
 
     fn spawn_serve(&self, session: &Session) -> JoinHandle<Result<()>> {
         let endpoint = Arc::clone(&session.endpoint);
         let replica = Arc::clone(&session.replica);
         let host = Arc::clone(&session.host);
-        self.handle.spawn(async move { endpoint.serve(replica, host).await })
+        let presence = drive_presence(
+            Arc::clone(&endpoint),
+            Arc::clone(&host),
+            Arc::clone(&self.room),
+            Arc::clone(&self.store),
+        );
+        self.handle.spawn(async move {
+            tokio::select! {
+                served = endpoint.serve(replica, host) => served,
+                driven = presence => driven,
+            }
+        })
     }
 
     async fn open(&self) -> Result<Session> {
         let key =
             run_blocking(TEAM_DOCUMENT_OPERATION, move || local_device(&local_key_vault())).await?;
         let trusted = Arc::clone(&self.store);
-        let (endpoint, host) =
-            bind_team_endpoint(&key, move || store::list_all_trusted_devices(&trusted)).await?;
+        let (endpoint, host) = bind_team_endpoint(
+            &key,
+            move || store::list_all_trusted_devices(&trusted),
+            Some(Arc::clone(&self.room)),
+        )
+        .await?;
         let session = Session {
             endpoint: Arc::new(endpoint),
             host,
@@ -189,13 +210,22 @@ impl TeamDocumentRuntime {
         Ok(())
     }
 
-    async fn exchange(&self, programme: Option<String>) -> Result<PresenceTick> {
-        let session = match (self.session.get(), &programme) {
+    async fn exchange(
+        &self,
+        programme: Option<String>,
+        shown: Option<String>,
+    ) -> Result<PresenceTick> {
+        self.room.aim(shown.as_deref())?;
+        let session = match (self.session.get(), programme.as_ref().or(shown.as_ref())) {
             (Some(session), _) => session,
             (None, Some(_)) => self.session.get_or_try_init(|| self.open()).await?,
             (None, None) => return Ok(PresenceTick::default()),
         };
         let serve_failure = self.supervise_serve(session).await;
+        let serve_failure = match serve_failure {
+            Some(failure) => Some(failure),
+            None => self.room.failure()?.map(Into::into),
+        };
         let document = programme.as_deref().map(programme_document);
         session.replica.retain(document.as_deref()).await;
         if document.is_none() {
@@ -246,9 +276,32 @@ impl TeamDocumentRuntime {
         Ok(PresenceTick { names, serve_failure, peer_failures })
     }
 
-    pub fn tick(self: &Arc<Self>, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
+    pub fn tick(
+        self: &Arc<Self>,
+        programme: Option<String>,
+        shown: Option<String>,
+    ) -> RuntimeFuture<PresenceTick> {
         let runtime = Arc::clone(self);
-        run_on(&self.handle, async move { runtime.exchange(programme).await })
+        run_on(&self.handle, async move { runtime.exchange(programme, shown).await })
+    }
+
+    pub fn show(&self, shown: PlanPresence) -> Result<()> {
+        self.room.show(shown)
+    }
+
+    pub fn typed(&self) -> Result<()> {
+        self.room.typed()
+    }
+
+    pub fn present_members(&self) -> RuntimeFuture<Vec<PresentMember>> {
+        let room = Arc::clone(&self.room);
+        run_on(&self.handle, async move {
+            tokio::select! {
+                () = room.heard() => tokio::time::sleep(PRESENCE_SETTLE).await,
+                () = tokio::time::sleep(PRESENCE_REFRESH) => {}
+            }
+            room.present()
+        })
     }
 
     async fn activate_replica(

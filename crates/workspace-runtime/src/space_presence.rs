@@ -1,0 +1,381 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use shared_errors::{Error, RelaySpaceError, Result};
+use store::SqlStore;
+use team_docs::{
+    Anchor, AnchoredPoint, DeviceId, KeyVault, LivePresence, PresenceFrame, SpaceIdentity,
+    SpaceKeys, refuse,
+};
+use tokio::sync::{Notify, OnceCell};
+use tokio::time::{Instant, sleep_until};
+
+use crate::live_spaces::space_identity;
+use crate::multiplan::now_ms;
+use crate::presence::PRESENCE_LOCK_POISONED;
+use crate::space_programmes::{ProgrammeAuthor, ProgrammeChannel, programme_channels};
+
+const SEND_INTERVAL: Duration = Duration::from_millis(50);
+const HEARTBEAT: Duration = Duration::from_secs(2);
+const SILENT_AFTER: Duration = Duration::from_secs(10);
+const POINTER_IDLE: Duration = Duration::from_secs(30);
+const MOVED_AFTER: Duration = Duration::from_secs(5);
+const TYPING_HOLD: Duration = Duration::from_secs(3);
+const PLAN_REACH: i32 = 20 * PLAN_POINT_UNIT;
+pub const PLAN_POINT_UNIT: i32 = 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanPoint {
+    pub plan: String,
+    pub across: i32,
+    pub down: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlanPresence {
+    pub cursor: Option<PlanPoint>,
+    pub selection: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentMember {
+    pub author: ProgrammeAuthor,
+    pub shown: PlanPresence,
+    pub typing: bool,
+}
+
+pub struct PresenceDelivery {
+    pub devices: Vec<DeviceId>,
+    pub frame: Vec<u8>,
+}
+
+struct Channel {
+    identity: Arc<SpaceIdentity>,
+    keys: Arc<SpaceKeys>,
+    document: Anchor,
+    anchors: BTreeMap<String, Anchor>,
+    plans: BTreeMap<Anchor, String>,
+}
+
+impl Channel {
+    fn new(source: ProgrammeChannel, identity: Arc<SpaceIdentity>) -> Result<Self> {
+        let ProgrammeChannel { keys, document, plans: named, .. } = source;
+        let mut anchors = BTreeMap::new();
+        let mut plans = BTreeMap::new();
+        for (shown, plan) in named {
+            let anchor = Anchor::of(&plan)?;
+            plans.insert(anchor, shown.clone());
+            anchors.insert(shown, anchor);
+        }
+        Ok(Self { identity, keys, document: Anchor::of(&document)?, anchors, plans })
+    }
+
+    fn others(&self) -> impl Iterator<Item = (DeviceId, &str)> {
+        let own = self.identity.device_id();
+        self.keys.present_devices().filter(move |(device, _)| *device != own)
+    }
+
+    fn anchored(&self, shown: &PlanPresence, typing: bool) -> LivePresence {
+        let anchor = |plan: &String| self.anchors.get(plan).copied();
+        LivePresence {
+            cursor: shown.cursor.as_ref().and_then(|point| {
+                let PlanPoint { plan, across, down } = point;
+                Some(AnchoredPoint { anchor: anchor(plan)?, across: *across, down: *down })
+            }),
+            selection: shown.selection.as_ref().and_then(anchor),
+            typing,
+        }
+    }
+
+    fn named(&self, state: &LivePresence) -> PlanPresence {
+        let plan = |anchor: Anchor| self.plans.get(&anchor).cloned();
+        PlanPresence {
+            cursor: state.cursor.and_then(|AnchoredPoint { anchor, across, down }| {
+                let within = |offset: i32| offset.clamp(-PLAN_REACH, PLAN_REACH);
+                Some(PlanPoint { plan: plan(anchor)?, across: within(across), down: within(down) })
+            }),
+            selection: state.selection.and_then(plan),
+        }
+    }
+}
+
+struct Heard {
+    counter: u64,
+    at: Instant,
+    state: LivePresence,
+}
+
+#[derive(Default)]
+struct Room {
+    programme: Option<String>,
+    channels: Vec<Channel>,
+    failure: Option<Error>,
+    shown: PlanPresence,
+    pointed_at: Option<Instant>,
+    typed_at: Option<Instant>,
+    changed: bool,
+    sent_at: Option<Instant>,
+    counter: u64,
+    heard: HashMap<(Anchor, DeviceId), Heard>,
+}
+
+fn within(at: Option<Instant>, hold: Duration, now: Instant) -> bool {
+    at.is_some_and(|at| now.duration_since(at) < hold)
+}
+
+impl Room {
+    fn next_send(&self) -> Option<Instant> {
+        if self.channels.is_empty() {
+            return None;
+        }
+        let wait = if self.changed { SEND_INTERVAL } else { HEARTBEAT };
+        Some(self.sent_at.map_or_else(Instant::now, |sent| sent + wait))
+    }
+}
+
+pub struct SpacePresence {
+    store: Arc<SqlStore>,
+    vault: Arc<dyn KeyVault + Send + Sync>,
+    identity: OnceCell<Arc<SpaceIdentity>>,
+    room: Mutex<Room>,
+    aimed: Notify,
+    due: Notify,
+    heard: Notify,
+}
+
+impl SpacePresence {
+    pub fn new(store: Arc<SqlStore>, vault: Arc<dyn KeyVault + Send + Sync>) -> Self {
+        Self {
+            store,
+            vault,
+            identity: OnceCell::new(),
+            room: Mutex::default(),
+            aimed: Notify::new(),
+            due: Notify::new(),
+            heard: Notify::new(),
+        }
+    }
+
+    fn room(&self) -> Result<MutexGuard<'_, Room>> {
+        self.room
+            .lock()
+            .map_err(|_| Error::Validation { reason: PRESENCE_LOCK_POISONED.to_owned() })
+    }
+
+    pub fn aim(&self, programme: Option<&str>) -> Result<()> {
+        let mut room = self.room()?;
+        if room.programme.as_deref() == programme {
+            return Ok(());
+        }
+        *room = Room {
+            programme: programme.map(str::to_owned),
+            counter: room.counter,
+            ..Room::default()
+        };
+        drop(room);
+        self.aimed.notify_one();
+        self.heard.notify_one();
+        Ok(())
+    }
+
+    pub async fn aimed(&self) {
+        self.aimed.notified().await;
+    }
+
+    pub async fn resolve(&self) -> Result<()> {
+        let programme = self.room()?.programme.clone();
+        let resolved = match &programme {
+            Some(shown) => self.channels(shown.clone()).await,
+            None => Ok(Vec::new()),
+        };
+        let mut room = self.room()?;
+        if room.programme != programme {
+            return Ok(());
+        }
+        room.changed = true;
+        let outcome = match resolved {
+            Ok(channels) => {
+                (room.channels, room.failure) = (channels, None);
+                Ok(())
+            }
+            Err(error) => {
+                (room.channels, room.failure) = (Vec::new(), Some(error.clone()));
+                Err(error)
+            }
+        };
+        let Room { channels, heard, .. } = &mut *room;
+        heard.retain(|(document, author), _| {
+            channels.iter().any(|channel| {
+                channel.document == *document && channel.keys.role_of(*author).is_some()
+            })
+        });
+        drop(room);
+        self.due.notify_one();
+        self.heard.notify_one();
+        outcome
+    }
+
+    async fn channels(&self, shown: String) -> Result<Vec<Channel>> {
+        let identity =
+            self.identity.get_or_try_init(|| space_identity(Arc::clone(&self.vault))).await?;
+        let channels = programme_channels(&self.store, Arc::clone(identity), shown).await?;
+        channels.into_iter().map(|source| Channel::new(source, Arc::clone(identity))).collect()
+    }
+
+    pub fn failure(&self) -> Result<Option<Error>> {
+        Ok(self.room()?.failure.clone())
+    }
+
+    pub fn show(&self, shown: PlanPresence) -> Result<()> {
+        let mut room = self.room()?;
+        if room.programme.is_none() || room.shown == shown {
+            return Ok(());
+        }
+        if room.shown.cursor != shown.cursor {
+            room.pointed_at = Some(Instant::now());
+        }
+        room.shown = shown;
+        self.wake(room);
+        Ok(())
+    }
+
+    pub fn typed(&self) -> Result<()> {
+        let mut room = self.room()?;
+        let now = Instant::now();
+        let held = within(room.typed_at, TYPING_HOLD, now);
+        room.typed_at = Some(now);
+        if !held {
+            self.wake(room);
+        }
+        Ok(())
+    }
+
+    fn wake(&self, mut room: MutexGuard<'_, Room>) {
+        room.changed = true;
+        drop(room);
+        self.due.notify_one();
+    }
+
+    pub async fn due(&self) -> Result<()> {
+        loop {
+            let next = self.room()?.next_send();
+            match next {
+                Some(at) if at <= Instant::now() => return Ok(()),
+                Some(at) => tokio::select! {
+                    () = sleep_until(at) => {}
+                    () = self.due.notified() => {}
+                },
+                None => self.due.notified().await,
+            }
+        }
+    }
+
+    pub fn deliveries(&self) -> Result<Vec<PresenceDelivery>> {
+        let now = Instant::now();
+        let mut room = self.room()?;
+        (room.changed, room.sent_at) = (false, Some(now));
+        let clock = u64::try_from(now_ms()?).map_err(|_| refuse(RelaySpaceError::Malformed))?;
+        room.counter = clock.max(room.counter.saturating_add(1));
+        let mut shown = room.shown.clone();
+        if !within(room.pointed_at, POINTER_IDLE, now) {
+            shown.cursor = None;
+        }
+        let typing = within(room.typed_at, TYPING_HOLD, now);
+        room.channels
+            .iter()
+            .map(|channel| {
+                let state = channel.anchored(&shown, typing);
+                let (keys, document) = (&channel.keys, channel.document);
+                let frame =
+                    PresenceFrame::seal(keys, &channel.identity, room.counter, document, &state)?;
+                let devices = channel.others().map(|(device, _)| device).collect();
+                Ok(PresenceDelivery { devices, frame })
+            })
+            .collect()
+    }
+
+    pub fn devices(&self) -> Result<HashSet<DeviceId>> {
+        let room = self.room()?;
+        Ok(room.channels.iter().flat_map(Channel::others).map(|(device, _)| device).collect())
+    }
+
+    pub fn hear(&self, from: &DeviceId, bytes: &[u8]) -> Result<()> {
+        if self.accept(from, bytes)? {
+            self.heard.notify_one();
+        }
+        Ok(())
+    }
+
+    fn accept(&self, from: &DeviceId, bytes: &[u8]) -> Result<bool> {
+        let space = PresenceFrame::space(bytes)?;
+        let keys = {
+            let room = self.room()?;
+            let known = room.channels.iter().find(|channel| channel.keys.space() == space);
+            known.map(|channel| Arc::clone(&channel.keys))
+        };
+        let keys = keys.ok_or_else(|| refuse(RelaySpaceError::WrongSpace))?;
+        let frame = PresenceFrame::open(bytes, &keys)?;
+        if frame.author != *from {
+            return Err(refuse(RelaySpaceError::UnknownAuthor));
+        }
+        let now = Instant::now();
+        let mut room = self.room()?;
+        let shown = room.channels.iter().any(|channel| {
+            channel.document == frame.document
+                && channel.keys.space() == space
+                && channel.keys.role_of(frame.author).is_some()
+        });
+        if !shown {
+            let known = room.heard.len();
+            room.heard.retain(|(_, author), heard| {
+                *author != frame.author || now.duration_since(heard.at) < MOVED_AFTER
+            });
+            return Ok(known != room.heard.len());
+        }
+        let key = (frame.document, frame.author);
+        let held = room.heard.get(&key);
+        if held.is_some_and(|held| held.counter >= frame.counter) {
+            return Ok(false);
+        }
+        let changed = held.is_none_or(|held| held.state != frame.state);
+        room.heard.insert(key, Heard { counter: frame.counter, at: now, state: frame.state });
+        Ok(changed)
+    }
+
+    pub fn forget(&self, device: &DeviceId) -> Result<()> {
+        self.room()?.heard.retain(|(_, author), _| author != device);
+        self.heard.notify_one();
+        Ok(())
+    }
+
+    pub async fn heard(&self) {
+        self.heard.notified().await;
+    }
+
+    pub fn present(&self) -> Result<Vec<PresentMember>> {
+        let now = Instant::now();
+        let mut room = self.room()?;
+        room.heard.retain(|_, heard| now.duration_since(heard.at) < SILENT_AFTER);
+        let mut listed = HashSet::new();
+        let mut members = Vec::new();
+        for channel in &room.channels {
+            for (device, label) in channel.others() {
+                let Some(heard) = room.heard.get(&(channel.document, device)) else {
+                    continue;
+                };
+                if listed.insert(device) {
+                    members.push(PresentMember {
+                        author: ProgrammeAuthor {
+                            device_id: device.to_hex(),
+                            label: Some(label.to_owned()),
+                        },
+                        shown: channel.named(&heard.state),
+                        typing: heard.state.typing,
+                    });
+                }
+            }
+        }
+        Ok(members)
+    }
+}

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
@@ -8,13 +9,14 @@ use shared_types::multiplan::{
 use store::{LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceLink};
 use team_docs::KeyVault;
 use workspace_runtime::multiplan_actions::create;
+use workspace_runtime::space_presence::{PlanPoint, PlanPresence, PresenceDelivery, SpacePresence};
 use workspace_runtime::space_programmes::{
     SharedProgramme, is_shared_programme, shared_programmes,
 };
 use workspace_runtime::team_identity::trust_scope_at;
 
 use crate::memory_key_vault::memory_vault;
-use crate::space_sync::{Device, OWNER, READER, REMOVED, SPACE, Team};
+use crate::space_sync::{Device, OWNER, READER, REMOVED, SPACE, Team, identity};
 
 const GROUP: &str = "group";
 
@@ -43,7 +45,7 @@ fn plan(programme: &str, repository: &RecordId, branch: &str) -> MultiplanPr {
     }
 }
 
-async fn register(device: &Device, git_dir: &str) -> RecordId {
+async fn record(device: &Device, git_dir: &str) -> RecordId {
     let repository = RecordId::generate().expect("id");
     device
         .store
@@ -56,6 +58,11 @@ async fn register(device: &Device, git_dir: &str) -> RecordId {
         })
         .await
         .expect("repository");
+    repository
+}
+
+async fn register(device: &Device, git_dir: &str) -> RecordId {
+    let repository = record(device, git_dir).await;
     let link = StoredSpaceLink { root: "a".repeat(40), space: SPACE };
     let scope = trust_scope_at(git_dir).expect("trust scope");
     store::link_space_repository(&device.store, &scope, &link, None).expect("link");
@@ -205,4 +212,59 @@ async fn two_profiles_see_the_same_programme_after_editing_it_at_once() {
     assert_eq!(seen.len(), 1);
     assert!(is_shared_programme(seen[0].id()));
     assert_eq!(keys(&seen[0].analysis().expect("analysis")), ["one", "three", "two"]);
+}
+
+async fn present(device: &Device, seed: u8, programme: &str) -> SpacePresence {
+    let room = SpacePresence::new(Arc::clone(&device.store), vault(seed));
+    room.aim(Some(programme)).expect("aimed");
+    room.resolve().await.expect("resolved");
+    room
+}
+
+fn pointing(room: &SpacePresence, plan: &str) -> PresenceDelivery {
+    let cursor = Some(PlanPoint { plan: plan.to_owned(), across: 250, down: 500 });
+    room.show(PlanPresence { cursor, selection: Some(plan.to_owned()) }).expect("shown");
+    let mut deliveries = room.deliveries().expect("frames");
+    assert_eq!(deliveries.len(), 1);
+    deliveries.remove(0)
+}
+
+#[tokio::test]
+async fn a_member_is_seen_on_shared_plans_only_and_until_they_fall_silent() {
+    let ((_first, first), (_second, second)) = (bare_repository(), bare_repository());
+    let base = rollout();
+    let id = &base.multiplan.id;
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    hold(&owner, &first, &base, &["one"]).await;
+    let unlinked = record(&owner, &second).await;
+    revise(&owner, id, |snapshot| {
+        snapshot.multiplan.repository_ids.push(unlinked.as_str().to_owned());
+        snapshot.prs.push(plan(id, &unlinked, "private"));
+    });
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    let seen = shared(&reader, READER).await;
+    let shown = seen[0].snapshot.prs[0].id.as_str();
+    let pointer = present(&owner, OWNER, id).await;
+    let watcher = present(&reader, READER, seen[0].id()).await;
+    let (from, other) = (identity(OWNER).device_id(), identity(REMOVED).device_id());
+
+    let first = pointing(&pointer, &format!("{id}-one"));
+    assert!(first.devices.contains(&identity(READER).device_id()));
+    assert!(watcher.hear(&other, &first.frame).is_err());
+    watcher.hear(&from, &first.frame).expect("heard");
+    let members = watcher.present().expect("members");
+    let cursor = members[0].shown.cursor.as_ref().map(|at| (at.plan.as_str(), at.across, at.down));
+    assert_eq!((members.len(), cursor), (1, Some((shown, 250, 500))));
+
+    let private = pointing(&pointer, &format!("{id}-private"));
+    watcher.hear(&from, &private.frame).expect("heard");
+    watcher.hear(&from, &first.frame).expect("an old frame is dropped");
+    let members = watcher.present().expect("members");
+    assert_eq!((members.len(), &members[0].shown), (1, &PlanPresence::default()));
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    assert!(watcher.present().expect("members").is_empty());
 }

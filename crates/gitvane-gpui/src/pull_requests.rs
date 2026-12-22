@@ -87,9 +87,7 @@ use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
     ShownAnalysis,
 };
-use crate::runtime::{
-    PresenceTick, RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on,
-};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
@@ -298,8 +296,8 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { load_stored_viewer_teams(&environment).await })
     }
 
-    pub fn presence_tick(&self, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
-        self.team_documents.tick(programme)
+    pub fn team_documents(&self) -> &Arc<TeamDocumentRuntime> {
+        &self.team_documents
     }
 
     pub fn sync_wake(&self) -> Arc<Notify> {

@@ -14,8 +14,11 @@ pub use team_docs::{DeviceId, PresenceExchange};
 use team_docs::{DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
 
+use crate::presence_links::PresenceLinks;
+
 const ALPN: &[u8] = b"gitvane/team-document/2";
 const PRESENCE_ALPN: &[u8] = b"gitvane/team-presence/1";
+const LIVE_PRESENCE_ALPN: &[u8] = b"gitvane/space-presence/1";
 const LOCAL_HOST: &str = "local team document endpoint";
 const RELAY_URL_INVALID: &str = "team document relay url is invalid";
 pub const TEAM_RELAY_URL_ENV: &str = "GITVANE_TEAM_RELAY_URL";
@@ -73,6 +76,7 @@ pub struct TeamDocumentEndpoint {
     relay: Option<RelayUrl>,
     failures: mpsc::Sender<Error>,
     failed: Mutex<mpsc::Receiver<Error>>,
+    links: Arc<PresenceLinks>,
 }
 
 impl TeamDocumentEndpoint {
@@ -89,13 +93,14 @@ impl TeamDocumentEndpoint {
         };
         let endpoint = Endpoint::builder(Minimal)
             .secret_key(SecretKey::from_bytes(key.secret_bytes()))
-            .alpns(vec![ALPN.to_vec(), PRESENCE_ALPN.to_vec()])
+            .alpns([ALPN, PRESENCE_ALPN, LIVE_PRESENCE_ALPN].map(<[u8]>::to_vec).into())
             .relay_mode(relay_mode)
             .bind()
             .await
             .map_err(|_| transport(LOCAL_HOST, TransportCause::Other))?;
         let (failures, failed) = mpsc::channel(EXCHANGE_FAILURE_QUEUE);
-        Ok(Self { endpoint, relay, failures, failed: Mutex::new(failed) })
+        let links = Arc::new(PresenceLinks::new(key.device_id()));
+        Ok(Self { endpoint, relay, failures, failed: Mutex::new(failed), links })
     }
 
     pub fn id(&self) -> String {
@@ -119,6 +124,30 @@ impl TeamDocumentEndpoint {
             target = target.with_ip_addr(*address);
         }
         target
+    }
+
+    pub fn presence_links(&self) -> &PresenceLinks {
+        &self.links
+    }
+
+    pub async fn link_presence<P: PresenceExchange>(
+        &self,
+        presence: &P,
+        peer: DeviceId,
+        addresses: &[SocketAddr],
+    ) -> Result<()> {
+        let untrusted = || rejected(TeamDocumentRejection::UntrustedPeer);
+        if !presence.admits(&peer)? {
+            return Err(untrusted());
+        }
+        let endpoint = EndpointId::from_bytes(peer.as_bytes()).map_err(|_| untrusted())?;
+        let connecting =
+            self.endpoint.connect(self.target(endpoint, addresses), LIVE_PRESENCE_ALPN);
+        let connection = tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting)
+            .await
+            .map_err(|_| transport(&peer.to_hex(), TransportCause::TimedOut))?
+            .map_err(|_| transport(&peer.to_hex(), TransportCause::Unreachable))?;
+        self.links.hold(peer, connection, self.links.own(), presence).await
     }
 
     pub async fn exchange_presence<P: PresenceExchange>(
@@ -222,11 +251,24 @@ impl TeamDocumentEndpoint {
         replica: Arc<R>,
         presence: Arc<P>,
     ) -> Result<()> {
+        let links = Arc::clone(&self.links);
         self.accept_loop(move |incoming, permits, handshake| {
             let replica = Arc::clone(&replica);
             let presence = Arc::clone(&presence);
+            let links = Arc::clone(&links);
             async move {
-                answer(incoming, replica.as_ref(), presence.as_ref(), &permits, handshake).await
+                let (replica, presence) = (replica.as_ref(), presence.as_ref());
+                let admitted =
+                    tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica, presence))
+                        .await;
+                drop(handshake);
+                let connection =
+                    admitted.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
+                if connection.alpn() == LIVE_PRESENCE_ALPN {
+                    let peer = DeviceId::from_bytes(*connection.remote_id().as_bytes());
+                    return links.hold(peer, connection, peer, presence).await;
+                }
+                answer(connection, replica, presence, &permits).await
             }
         })
         .await
@@ -283,6 +325,9 @@ async fn admit<R: TeamDocumentReplica, P: PresenceExchange>(
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?
         .await
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?;
+    if connection.alpn() == LIVE_PRESENCE_ALPN {
+        return Ok(connection);
+    }
     let trusted = if connection.alpn() == PRESENCE_ALPN {
         require_trusted(std::future::ready(presence.trusted_devices()), &connection.remote_id())
             .await
@@ -297,16 +342,11 @@ async fn admit<R: TeamDocumentReplica, P: PresenceExchange>(
 }
 
 async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
-    incoming: Incoming,
+    connection: Connection,
     replica: &R,
     presence: &P,
     permits: &Semaphore,
-    handshake: OwnedSemaphorePermit,
 ) -> Result<()> {
-    let admitted =
-        tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica, presence)).await;
-    drop(handshake);
-    let connection = admitted.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
     let host = connection.remote_id().to_string();
     let presence_exchange = connection.alpn() == PRESENCE_ALPN;
     tokio::time::timeout(EXCHANGE_TIMEOUT, async {

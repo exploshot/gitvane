@@ -91,7 +91,7 @@ pub struct NodeCanvas<'a> {
     pub tickets: Option<TicketLinks<'a>>,
 }
 
-fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
+pub(super) fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
     let origin = bounds.get();
     (f32::from(position.x) - origin.x, f32::from(position.y) - origin.y)
 }

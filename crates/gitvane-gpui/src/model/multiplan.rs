@@ -14,6 +14,7 @@ use shared_types::multiplan::{
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use workspace_runtime::pull_request_offline::OfflineSelection;
+use workspace_runtime::space_presence::PlanPresence;
 use workspace_runtime::space_programmes::{ProgrammeAuthor, SharedProgramme, is_shared_programme};
 
 use gpui::Keystroke;
@@ -24,8 +25,8 @@ use super::multiplan_panel::pr_questions;
 use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
 use super::times::{epoch_seconds, relative_short};
 use super::{
-    MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene, PillView, invalid,
-    stack_label,
+    CanvasPresence, MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene,
+    PillView, invalid, stack_label,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -496,7 +497,7 @@ impl MultiplanGraphView {
         self.nodes.iter().position(|node| node.row.id == id)
     }
 
-    fn rect_of(&self, id: &str) -> Option<Rect> {
+    pub(super) fn rect_of(&self, id: &str) -> Option<Rect> {
         self.scene.scene.nodes.get(self.index_of(id)?).copied()
     }
 
@@ -781,7 +782,7 @@ pub struct MultiplanTab {
     wanted: Option<i64>,
     motion: Option<GraphMotion>,
     pub canvas: PanZoom,
-    present: Vec<String>,
+    pub presence: CanvasPresence,
 }
 
 impl Default for MultiplanTab {
@@ -827,7 +828,7 @@ impl Default for MultiplanTab {
             wanted: None,
             motion: None,
             canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
-            present: Vec::new(),
+            presence: CanvasPresence::default(),
         }
     }
 }
@@ -1067,12 +1068,14 @@ impl MultiplanTab {
         self.queue_collapsed
     }
 
-    pub fn present(&self) -> &[String] {
-        &self.present
+    pub fn point_at(&mut self, at: Option<Point2>) {
+        let world = at.map(|at| self.canvas.viewport().to_world(at));
+        let graph = shown_view(&self.past, &self.analysis).map(|view| &view.graph);
+        self.presence.point_at(graph, world);
     }
 
-    pub fn set_present(&mut self, names: Vec<String>) {
-        self.present = names;
+    pub fn own_presence(&self) -> PlanPresence {
+        self.presence.own(self.graph_focus())
     }
 
     pub fn deleting(&self) -> bool {
@@ -1699,7 +1702,7 @@ impl MultiplanTab {
     }
 }
 
-fn author_name(author: &ProgrammeAuthor) -> String {
+pub(super) fn author_name(author: &ProgrammeAuthor) -> String {
     copy::programme_author(author.label.as_deref(), &author.device_id)
 }
 

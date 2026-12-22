@@ -154,6 +154,11 @@ pub fn programme_author(label: Option<&str>, device_id: &str) -> String {
     }
 }
 
+pub fn multiplan_typing(names: &[String]) -> String {
+    let verb = if names.len() == 1 { "is" } else { "are" };
+    format!("{} {verb} typing", names.join(", "))
+}
+
 pub fn programme_shared_title(title: &str, authors: &[String]) -> String {
     multiplan_dotted(title, &authors.join(", "))
 }

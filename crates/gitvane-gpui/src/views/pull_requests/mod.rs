@@ -85,6 +85,7 @@ fn edit_multiplan(
     Box::new(move |text, _, cx| {
         entity.update(cx, |this, cx| {
             apply(&mut this.multiplan, text);
+            this.share_typing(cx);
             cx.notify();
         })
     })
@@ -257,6 +258,7 @@ impl PullRequestPanel {
             outbox: OutboxList::default(),
         };
         Self::drive_presence(cx);
+        Self::drive_members(cx);
         Self::drive_sync(cx);
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -1242,6 +1244,7 @@ impl Render for PullRequestPanel {
         let graph_area = self.graph_bounds.get();
         self.multiplan.settle_graph((graph_area.width, graph_area.height));
         let on_canvas: CanvasHandler = forward(cx.entity(), Self::multiplan_canvas_action);
+        let on_point = forward(cx.entity(), Self::multiplan_point);
         let on_multiplan: ActionHandler<MultiplanAction> =
             forward(cx.entity(), Self::multiplan_action);
         if self.multiplan.animating() {
@@ -1256,6 +1259,7 @@ impl Render for PullRequestPanel {
                     canvas_bounds: &self.graph_bounds,
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,
+                    on_point: &on_point,
                     revision,
                 },
             )

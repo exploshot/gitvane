@@ -1,0 +1,148 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use providers::team_document_iroh::{DeviceId, TeamDocumentEndpoint};
+use shared_errors::{Error, Result};
+use store::SqlStore;
+use tokio::task::{JoinError, JoinSet};
+use tokio::time::{Instant, sleep_until};
+use workspace_runtime::live_spaces::SPACE_COLLECT_DELAY;
+use workspace_runtime::presence::PresenceHost;
+use workspace_runtime::space_presence::SpacePresence;
+use workspace_runtime::team_document_sync::peer_routes;
+
+const LINK_INTERVAL: Duration = Duration::from_secs(1);
+const FIRST_REDIAL: Duration = Duration::from_secs(2);
+const SLOWEST_REDIAL: Duration = Duration::from_secs(15);
+const STEADY_LINK: Duration = Duration::from_secs(30);
+const NOT_RESOLVED: &str = "the presence of a programme could not be prepared";
+const NOT_LINKED: &str = "a space member was not reached for presence";
+
+struct Attempt {
+    since: Instant,
+    wait: Duration,
+    running: bool,
+}
+
+struct Links {
+    endpoint: Arc<TeamDocumentEndpoint>,
+    host: Arc<PresenceHost>,
+    room: Arc<SpacePresence>,
+    store: Arc<SqlStore>,
+    attempts: HashMap<DeviceId, Attempt>,
+    running: JoinSet<DeviceId>,
+}
+
+impl Links {
+    fn dial(&mut self) -> Result<()> {
+        let links = self.endpoint.presence_links();
+        let devices = self.room.devices()?;
+        links.retain(&devices)?;
+        let linked = links.linked()?;
+        self.attempts.retain(|device, attempt| attempt.running || devices.contains(device));
+        let wanted: Vec<String> = devices
+            .difference(&linked)
+            .filter(|device| {
+                self.attempts
+                    .get(*device)
+                    .is_none_or(|last| !last.running && last.since.elapsed() >= last.wait)
+            })
+            .map(DeviceId::to_hex)
+            .collect();
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        for (peer, addresses) in peer_routes(&self.store, wanted, self.host.hub().own())? {
+            let reachable = !addresses.is_empty() || self.endpoint.has_relay();
+            let wait = self
+                .attempts
+                .get(&peer)
+                .map_or(FIRST_REDIAL, |last| (last.wait * 2).min(SLOWEST_REDIAL));
+            self.attempts.insert(peer, Attempt { since: Instant::now(), wait, running: reachable });
+            if !reachable {
+                continue;
+            }
+            let (endpoint, host) = (Arc::clone(&self.endpoint), Arc::clone(&self.host));
+            self.running.spawn(async move {
+                if let Err(error) = endpoint.link_presence(host.as_ref(), peer, &addresses).await {
+                    tracing::debug!(peer = %peer.to_hex(), %error, "{NOT_LINKED}");
+                }
+                peer
+            });
+        }
+        Ok(())
+    }
+
+    fn ended(&mut self, peer: std::result::Result<DeviceId, JoinError>) -> Result<()> {
+        let peer = peer.map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        if let Some(attempt) = self.attempts.get_mut(&peer) {
+            if attempt.since.elapsed() >= STEADY_LINK {
+                attempt.wait = FIRST_REDIAL;
+            }
+            attempt.since = Instant::now();
+            attempt.running = false;
+        }
+        Ok(())
+    }
+
+    fn send(&self) -> Result<()> {
+        for delivery in self.room.deliveries()? {
+            self.endpoint.presence_links().send(&delivery.devices, &delivery.frame)?;
+        }
+        Ok(())
+    }
+}
+
+async fn resolve(room: &SpacePresence) -> Option<Instant> {
+    let error = room.resolve().await.err()?;
+    tracing::warn!(%error, "{NOT_RESOLVED}");
+    Some(Instant::now() + SLOWEST_REDIAL)
+}
+
+pub async fn drive_presence(
+    endpoint: Arc<TeamDocumentEndpoint>,
+    host: Arc<PresenceHost>,
+    room: Arc<SpacePresence>,
+    store: Arc<SqlStore>,
+) -> Result<()> {
+    endpoint.presence_links().retain(&HashSet::new())?;
+    let mut changes = store.follow_profile_changes();
+    let mut ticks = tokio::time::interval(LINK_INTERVAL);
+    let mut links = Links {
+        endpoint,
+        host,
+        room: Arc::clone(&room),
+        store,
+        attempts: HashMap::new(),
+        running: JoinSet::new(),
+    };
+    let mut stale_at = Some(Instant::now());
+    loop {
+        let collected = async {
+            match stale_at {
+                Some(at) => sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = room.aimed() => {
+                stale_at = resolve(&room).await;
+                links.dial()?;
+            }
+            changed = changes.changed(), if stale_at.is_none() => {
+                changed?;
+                stale_at = Some(Instant::now() + SPACE_COLLECT_DELAY);
+            }
+            () = collected => {
+                stale_at = resolve(&room).await;
+            }
+            due = room.due() => {
+                due?;
+                links.send()?;
+            }
+            Some(ended) = links.running.join_next() => links.ended(ended)?,
+            _ = ticks.tick() => links.dial()?,
+        }
+    }
+}

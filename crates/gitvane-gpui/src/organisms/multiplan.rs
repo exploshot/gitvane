@@ -37,14 +37,15 @@ use crate::element_ids::{
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover,
-    MultiplanQueueRow, MultiplanTab, Rect, WindowField, initials, stack_label,
+    MultiplanQueueRow, MultiplanTab, Point2, Rect, WindowField, initials, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
 use crate::organisms::{
-    CanvasHandler, LayerFocus, canvas_layers, discard_confirmation, framed_canvas, visible_cards,
+    CanvasHandler, LayerFocus, canvas_layers, discard_confirmation, framed_canvas,
+    presence_overlay, visible_cards,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -57,6 +58,7 @@ pub struct MultiplanHandlers<'a> {
     pub canvas_bounds: &'a CanvasBounds,
     pub canvas_focus: &'a FocusHandle,
     pub on_canvas: &'a CanvasHandler,
+    pub on_point: &'a ActionHandler<Option<Point2>>,
     pub revision: Option<AnyElement>,
 }
 
@@ -127,12 +129,12 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     ))
 }
 
-fn presence_avatars(names: &[String]) -> Div {
-    inline_row().gap_1().flex_none().children(names.iter().map(|name| {
+fn presence_avatars(names: Vec<String>) -> Div {
+    inline_row().gap_1().flex_none().children(names.into_iter().map(|name| {
         div()
-            .id(prefixed_id(MULTIPLAN_PRESENCE_PREFIX, name))
-            .child(avatar(initials(name), theme::MULTIPLAN_PRESENCE_AVATAR_PX))
-            .hint(name.clone())
+            .id(prefixed_id(MULTIPLAN_PRESENCE_PREFIX, &name))
+            .child(avatar(initials(&name), theme::MULTIPLAN_PRESENCE_AVATAR_PX))
+            .hint(name)
     }))
 }
 
@@ -169,7 +171,8 @@ fn programme_page(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .child(presence_avatars(tab.present()))
+        .child(presence_avatars(tab.presence.names()))
+        .children(tab.presence.typing_line().map(|line| meta_text(line).flex_none()))
         .child(
             div()
                 .flex_1()
@@ -242,13 +245,7 @@ fn programme_page(
             .child(lens_tabs(tab, on))
             .children(revision)
             .children(cycle_links(&view.graph.cycle, on))
-            .child(dependencies(
-                graph,
-                tab,
-                handlers.canvas_bounds,
-                handlers.canvas_focus,
-                handlers.on_canvas,
-            ));
+            .child(dependencies(graph, tab, handlers));
         div()
             .flex()
             .flex_1()
@@ -333,10 +330,9 @@ fn legend(path_line: Option<&str>) -> Div {
 fn dependencies(
     view: &MultiplanGraphView,
     tab: &MultiplanTab,
-    bounds: &CanvasBounds,
-    focus_handle: &FocusHandle,
-    on_canvas: &CanvasHandler,
+    handlers: &MultiplanHandlers<'_>,
 ) -> Div {
+    let MultiplanHandlers { canvas_bounds: bounds, on_canvas, .. } = *handlers;
     let scene = view.scene();
     let viewport = tab.canvas.viewport();
     let focus = tab.graph_focus();
@@ -365,6 +361,7 @@ fn dependencies(
         on_canvas,
         LayerFocus { fit_width: false, reset_zoom: true, chain: chain.as_ref() },
     )
+    .child(presence_overlay(&tab.presence.marks(view), viewport, bounds, handlers.on_point))
     .child(legend(view.path_line.as_deref()));
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
@@ -374,7 +371,7 @@ fn dependencies(
         .gap_3()
         .children(view.nodes().next().is_none().then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
         .child(
-            framed_canvas(focus_handle, bounds, body, on_canvas)
+            framed_canvas(handlers.canvas_focus, bounds, body, on_canvas)
                 .min_w_0()
                 .flex_1()
                 .min_h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX)),

@@ -889,6 +889,7 @@ fn temporary_rebase_abort_prunes_source_worktree() {
         &source_path,
         &request,
         pause.clone(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("abort integration rebase");
     assert!(!Path::new(&source_path).exists());
@@ -1061,8 +1062,14 @@ fn active_source_rebase_conflict_can_abort_without_pruning_checkout() {
     else {
         panic!("expected paused rebase")
     };
-    git_engine::abort_branch_integration_rebase(fixture.path(), &source_path, &request, pause)
-        .expect("abort active source rebase");
+    git_engine::abort_branch_integration_rebase(
+        fixture.path(),
+        &source_path,
+        &request,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("abort active source rebase");
     assert!(fixture.path.exists());
     assert_eq!(tip(&fixture.repository, FEATURE), fixture.feature);
 }

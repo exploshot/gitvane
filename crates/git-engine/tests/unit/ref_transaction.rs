@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use super::RefTransaction;
+use super::transaction;
 use crate::GitEnvironmentPolicy;
 use git2::{Repository, Signature};
 
@@ -29,7 +29,8 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
         "#!/bin/sh\ncat >> hook-input\nprintf '%s\\n' \"$1\" >> hook-states\nexit 1\n",
     )
     .unwrap();
-    let mut transaction = RefTransaction::new(&repo, GitEnvironmentPolicy::ScrubInherited).unwrap();
+    let mut transaction =
+        transaction(&repo, GitEnvironmentPolicy::ScrubInherited, "test_ref_transaction").unwrap();
     for name in names {
         transaction.lock_ref(name).unwrap();
     }
@@ -63,10 +64,20 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
     let live = "refs/heads/live";
     repo.reference(live, oid, false, "live seed").unwrap();
     let live_log = std::fs::read(repo.path().join(format!("logs/{live}"))).unwrap();
-    repo.reference_symbolic("refs/heads/unborn", "refs/heads/not-created", false, "seed").unwrap();
-    assert!(
-        super::create_branch(&repo, "unborn", oid, GitEnvironmentPolicy::ScrubInherited).is_err()
+    super::create_branch(&repo, "born", oid, GitEnvironmentPolicy::ScrubInherited).unwrap();
+    assert_eq!(
+        repo.reflog("refs/heads/born").unwrap().get(0).unwrap().message(),
+        Some(format!("branch: Created from {oid}").as_str())
     );
+    assert!(matches!(
+        super::create_branch(&repo, "born", oid, GitEnvironmentPolicy::ScrubInherited),
+        Err(shared_errors::Error::BranchMutationRefused { .. })
+    ));
+    repo.reference_symbolic("refs/heads/unborn", "refs/heads/not-created", false, "seed").unwrap();
+    assert!(matches!(
+        super::create_branch(&repo, "unborn", oid, GitEnvironmentPolicy::ScrubInherited),
+        Err(shared_errors::Error::BranchMutationRefused { .. })
+    ));
     assert_eq!(
         repo.find_reference("refs/heads/unborn").unwrap().symbolic_target().unwrap(),
         Some("refs/heads/not-created")
@@ -171,4 +182,51 @@ fn ref_deletes_and_raw_transactions_cannot_bypass_writer() {
     assert_eq!(writer_transactions, 1);
     assert_eq!(total.transactions, writer_transactions);
     assert_eq!(total.deletes, 0);
+}
+
+#[test]
+fn bare_relative_hook_lookup_shares_execution_access_check() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init_bare(directory.path()).unwrap();
+    repo.config().unwrap().set_str("core.hooksPath", "relative-hooks").unwrap();
+    let hooks = repo.path().join("relative-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    std::os::unix::fs::symlink(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh"),
+        &hook,
+    )
+    .unwrap();
+    std::fs::write(hook.with_file_name("reference-transaction.body"), "#!/bin/sh\nexit 1\n")
+        .unwrap();
+    assert!(
+        crate::pre_push_hook::hook_installed(
+            &repo,
+            GitEnvironmentPolicy::ScrubInherited,
+            "reference-transaction"
+        )
+        .unwrap()
+    );
+    let error = crate::pre_push_hook::run_hook(
+        &repo,
+        GitEnvironmentPolicy::ScrubInherited,
+        "reference-transaction",
+        &["prepared"],
+        "",
+        |stderr| shared_errors::Error::ReferenceTransactionHookRejected { stderr },
+    )
+    .unwrap_err();
+    assert!(matches!(error, shared_errors::Error::ReferenceTransactionHookRejected { .. }));
+    std::fs::remove_file(&hook).unwrap();
+    std::fs::write(&hook, "exit 1").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        !crate::pre_push_hook::hook_installed(
+            &repo,
+            GitEnvironmentPolicy::ScrubInherited,
+            "reference-transaction"
+        )
+        .unwrap()
+    );
 }

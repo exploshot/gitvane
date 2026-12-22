@@ -299,6 +299,7 @@ fn doc_revert_keeps_unrelated_layer() {
 
 fn context<'a>(fixture: &'a GraphFixture) -> StackRestackContext<'a> {
     StackRestackContext {
+        environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
         repo_path: fixture.path(),
         worktree_root: fixture.git.root(),
         now_unix_ms: NOW_UNIX_MS,

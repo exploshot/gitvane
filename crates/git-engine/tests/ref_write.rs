@@ -146,6 +146,20 @@ fn reference_transaction_reports_git_input_and_ignores_post_commit_exit() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
+    common::script_fixture::write_executable(
+        &hooks.join("reference-transaction"),
+        "#!/bin/sh\ncat > /dev/null\nif [ \"$1\" = committed ]; then echo committed-refused >&2; exit 1; fi\n",
+    );
+    let committed = set_ref(
+        directory.to_str().unwrap(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(
+        matches!(committed.warnings.as_slice(), [shared_types::RefTransactionWarning::CommittedHook { detail }] if detail.contains("committed-refused"))
+    );
+    std::fs::remove_file(hooks.join("reference-transaction")).unwrap();
     for prepared_success in [true, false] {
         let hook = hooks.join("reference-transaction");
         common::script_fixture::write_executable(
@@ -155,16 +169,19 @@ fn reference_transaction_reports_git_input_and_ignores_post_commit_exit() {
                 if prepared_success { 0 } else { 1 }
             ),
         );
-        let error = set_ref(
+        let result = set_ref(
             directory.to_str().unwrap(),
             &request,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err();
+        );
         if prepared_success {
-            assert!(matches!(error, Error::Git { operation: "reference-transaction", .. }));
+            let outcome = result.expect("committed refs return success");
+            assert!(
+                matches!(outcome.warnings.as_slice(), [shared_types::RefTransactionWarning::CommittedHook { detail }]
+                if detail.contains("reference-transaction"))
+            );
         } else {
-            assert!(matches!(error, Error::WorktreeRollbackFailed { original, .. }
+            assert!(matches!(result.unwrap_err(), Error::WorktreeRollbackFailed { original, .. }
                 if matches!(*original, Error::ReferenceTransactionHookRejected { .. })));
         }
         assert_eq!(repo.refname_to_id(TARGET_REF).unwrap(), oid);
@@ -285,5 +302,30 @@ fn reference_transaction_uses_linked_worktree_hooks_path_and_environment() {
         Err(Error::ReferenceTransactionHookRejected { .. })
     ));
     assert_eq!(repo.refname_to_id("refs/tags/caller-kept").unwrap(), oid);
+    let main_hooks = directory.join("caller-hooks");
+    std::fs::create_dir(&main_hooks).unwrap();
+    common::script_fixture::write_executable(
+        &main_hooks.join("reference-transaction"),
+        "#!/bin/sh\ncat > /dev/null\nexit 1\n",
+    );
+    assert!(matches!(
+        git_engine::create_local_check_worktree(
+            directory.to_str().unwrap(),
+            &oid.to_string(),
+            git_engine::GitEnvironmentPolicy::HonourCaller
+        ),
+        Err(Error::ReferenceTransactionHookRejected { .. })
+    ));
+    let restore_ref = "refs/ngg/stack-restore/caller/kept";
+    repo.reference(restore_ref, oid, false, "seed").unwrap();
+    assert!(matches!(
+        git_engine::delete_restore_points(
+            directory.to_str().unwrap(),
+            &std::collections::BTreeSet::from(["caller".to_owned()]),
+            git_engine::GitEnvironmentPolicy::HonourCaller
+        ),
+        Err(Error::ReferenceTransactionHookRejected { .. })
+    ));
+    assert_eq!(repo.refname_to_id(restore_ref).unwrap(), oid);
     assert_eq!(std::fs::read_to_string(linked_path.join("caller-environment")).unwrap(), ":1");
 }

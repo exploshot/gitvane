@@ -458,7 +458,7 @@ fn delete_refuses_a_branch_that_advanced_after_confirmation() {
 }
 
 #[test]
-fn delete_at_tip_refuses_unavailable_worktree_without_removing_branch() {
+fn delete_at_tip_skips_unrelated_unavailable_worktree_and_preserves_claimed_branch() {
     let fixture = BareRemoteFixture::new("branch-delete-unavailable-worktree");
     create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
     create(&fixture, RESERVED_BRANCH, MAIN_BRANCH).unwrap();
@@ -950,4 +950,27 @@ fn incomplete_administrative_record_is_not_silently_skipped() {
         Err(Error::Git { operation: "checkout_refused", .. })
     ));
     assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), before);
+}
+
+#[test]
+fn branch_delete_preserves_branch_rebasing_in_missing_detached_worktree() {
+    let fixture = BareRemoteFixture::new("branch-delete-missing-rebase");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let tip = fixture.local.refname_to_id(&format!("refs/heads/{TOPIC}")).unwrap();
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        RESERVED_BRANCH,
+        TOPIC,
+        TOPIC,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let isolated = git2::Repository::open(&linked.worktree.path).unwrap();
+    isolated.set_head_detached(tip).unwrap();
+    let rebase = isolated.path().join("rebase-merge");
+    std::fs::create_dir(&rebase).unwrap();
+    std::fs::write(rebase.join("head-name"), format!("refs/heads/{TOPIC}\n")).unwrap();
+    std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+    assert!(delete(&fixture, TOPIC, true).is_err());
+    assert_eq!(fixture.local.refname_to_id(&format!("refs/heads/{TOPIC}")).unwrap(), tip);
 }

@@ -1837,8 +1837,17 @@ pub struct BundleReport {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RefTransactionWarning {
+    CommittedHook { detail: String },
+    ReflogCleanup { detail: String },
+    IgnoredHook { warning: PushWarning },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefWriteOutcome {
+    pub warnings: Vec<RefTransactionWarning>,
     pub ref_name: String,
     pub old_oid: Option<String>,
     pub new_oid: Option<String>,

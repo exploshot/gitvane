@@ -182,7 +182,13 @@ impl LocalCheckMutationGate for CleanupUnavailableGate {
         repo_path: &'a str,
         head_oid: &'a str,
     ) -> LocalCheckMutationFuture<'a, git_engine::LocalCheckWorktree> {
-        Box::pin(async move { git_engine::create_local_check_worktree(repo_path, head_oid) })
+        Box::pin(async move {
+            git_engine::create_local_check_worktree(
+                repo_path,
+                head_oid,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+        })
     }
 
     fn remove(&self, worktree: git_engine::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()> {

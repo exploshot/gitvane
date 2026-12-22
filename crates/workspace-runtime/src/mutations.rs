@@ -1302,6 +1302,7 @@ fn dispatch_mutation(
             &source_worktree_path,
             &request,
             pause,
+            environment,
         )
         .map(MutationResult::AbortBranchIntegrationRebase),
         MutationOperation::UndoBranchIntegration {

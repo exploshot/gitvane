@@ -4071,3 +4071,25 @@ fn merge_cleanup_refuses_parent_traversal_in_journal_without_removing_paths() {
     assert!(fixture.staging.is_dir());
     assert!(!fixture.checkout.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn branch_delete_preserves_branch_claimed_by_pending_detached_cleanup() {
+    let fixture = detached_replay_fixture();
+    let path = fixture.repo.workdir().unwrap().to_str().unwrap();
+    let tip = fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    let error = git_engine::delete_branch(
+        path,
+        &shared_types::BranchDeleteRequest {
+            branch_name: "feature".to_owned(),
+            force: true,
+            expected_tip_oid: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Git { operation: "delete_branch", .. }));
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/feature").unwrap(), tip);
+    assert!(fixture.staged.join("tracked").is_file());
+    assert!(fixture.record.is_file());
+}

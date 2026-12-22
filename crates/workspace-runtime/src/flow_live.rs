@@ -448,7 +448,13 @@ impl LocalCheckMutationGate for ScopedFlowCheckGate {
                     path: Some(Path::new(repo_path).to_path_buf()),
                 });
             }
-            self.with_repository(|| git_engine::create_local_check_worktree(repo_path, head_oid))
+            self.with_repository(|| {
+                git_engine::create_local_check_worktree(
+                    repo_path,
+                    head_oid,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                )
+            })
         })
     }
 

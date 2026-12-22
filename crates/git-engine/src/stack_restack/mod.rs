@@ -1,3 +1,4 @@
+use refs::RestackRepository;
 #[cfg(target_os = "macos")]
 mod checkout;
 mod pause;
@@ -244,6 +245,7 @@ fn validate_stack_resolution_oid(value: &str) -> Result<(), Error> {
 
 #[derive(Debug, Clone, Copy)]
 pub struct StackRestackContext<'a> {
+    pub environment: crate::GitEnvironmentPolicy,
     pub repo_path: &'a str,
     pub worktree_root: &'a Path,
     pub now_unix_ms: i64,
@@ -271,7 +273,7 @@ struct PausedNode {
 
 struct Session<'a, J: StackOperationJournal + ?Sized> {
     context: StackRestackContext<'a>,
-    repository: Repository,
+    repository: RestackRepository,
     validated: &'a ValidatedStack,
     lines: Vec<RestackLine>,
     operation: StackOperation,
@@ -364,7 +366,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
     validate_operation_id(operation_id)?;
-    let repository = open_repository(context.repo_path)?;
+    let repository = RestackRepository::open(context.repo_path, context.environment)?;
     let lines = restack_lines(&repository, validated, &verified_tips(&repository, validated)?)?;
     let (Driven { outcomes, stops, suspended }, collapses) = drive_from_trunk(
         &repository,
@@ -653,7 +655,7 @@ fn clear_abort_residue(
     if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
         return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
     }
-    let repository = open_repository(context.repo_path)?;
+    let repository = RestackRepository::open(context.repo_path, context.environment)?;
     let branch_names: BTreeSet<String> = validated
         .ordered_nodes()
         .iter()
@@ -726,9 +728,10 @@ pub fn restore_stack_backup(
     validated: &ValidatedStack,
     operation: &StackOperation,
     in_flight: &dyn StackOperationsInFlight,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<StackBackupRestore, Error> {
     require_consumable_restore_point(validated, operation, in_flight)?;
-    let repository = open_repository(repo_path)?;
+    let repository = RestackRepository::open(repo_path, environment)?;
     let plan = restore_plan(&repository, validated, operation)?;
     let moves = restore_moves(&plan);
     // see NGG-426: only the branches this restore actually moves must be
@@ -792,8 +795,9 @@ pub fn list_restore_point_operations(repo_path: &str) -> Result<BTreeSet<String>
 pub fn delete_restore_points(
     repo_path: &str,
     operation_ids: &BTreeSet<String>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let repository = open_repository(repo_path)?;
+    let repository = RestackRepository::open(repo_path, environment)?;
     for raw_id in operation_ids {
         let operation_id = StackOperationId::new(raw_id.clone());
         validate_operation_id(&operation_id)?;
@@ -831,7 +835,7 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
     {
         return Ok(None);
     }
-    let repository = open_repository(context.repo_path)?;
+    let repository = RestackRepository::open(context.repo_path, context.environment)?;
     let recorded = restore_point(&repository, &operation.id)?;
     if recorded.len() != validated.ordered_nodes().len() {
         return Ok(None);
@@ -900,7 +904,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 operation_id: operation.id.as_str().to_string(),
             }));
         }
-        let repository = open_repository(context.repo_path)?;
+        let repository = RestackRepository::open(context.repo_path, context.environment)?;
         require_backups(&repository, operation, resumption)?;
         let mut originals = recorded_tips(validated)?;
         for (branch_name, tip) in originals.iter_mut() {

@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -380,14 +381,11 @@ fn update_merge_refs(
     environment: GitEnvironmentPolicy,
 ) -> Result<RefTransactionOutcome, Error> {
     let result = (|| {
-        let mut transaction = crate::ref_transaction::RefTransaction::new(repository, environment)
-            .map_err(|error| git_err(UPDATE_MERGE_REFS, error))?;
+        let mut transaction = transaction(repository, environment, UPDATE_MERGE_REFS)?;
         let mut updates = [target, metadata];
         updates.sort_by_key(|update| update.reference);
         for update in &updates {
-            transaction
-                .lock_ref(update.reference)
-                .map_err(|error| git_err(UPDATE_MERGE_REFS, error))?;
+            transaction.lock_ref(update.reference)?;
         }
         for update in updates {
             let reference = repository
@@ -399,11 +397,9 @@ fn update_merge_refs(
                     detail: REF_CHANGED.to_owned(),
                 });
             }
-            transaction
-                .set_target(update.reference, update.next, None, MERGE_REFLOG_MESSAGE)
-                .map_err(|error| git_err(UPDATE_MERGE_REFS, error))?;
+            transaction.set_target(update.reference, update.next, None, MERGE_REFLOG_MESSAGE)?;
         }
-        transaction.commit()
+        transaction.finish()
     })();
     Ok(match result {
         Ok(()) => RefTransactionOutcome::Updated,

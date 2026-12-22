@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
@@ -1626,8 +1627,7 @@ fn apply_ref_changes(
     undo: bool,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let mut transaction = crate::ref_transaction::RefTransaction::new(repo, environment)
-        .map_err(|error| git_err(OPERATION, error))?;
+    let mut transaction = transaction(repo, environment, OPERATION)?;
     let mut updates = BTreeMap::new();
     for change in changes {
         let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
@@ -1641,7 +1641,7 @@ fn apply_ref_changes(
         }
     }
     for name in updates.keys() {
-        transaction.lock_ref(name).map_err(|error| git_err(OPERATION, error))?;
+        transaction.lock_ref(name)?;
     }
     for (name, (expected, target)) in updates {
         let current = match repo.find_reference(name) {
@@ -1655,10 +1655,9 @@ fn apply_ref_changes(
         match target {
             Some(oid) => transaction.set_target(name, oid, None, OPERATION),
             None => transaction.remove(name),
-        }
-        .map_err(|error| git_err(OPERATION, error))?;
+        }?;
     }
-    transaction.commit()
+    transaction.finish()
 }
 
 fn run_git(

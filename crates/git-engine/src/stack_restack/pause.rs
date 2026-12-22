@@ -1,3 +1,4 @@
+use super::refs::RestackRepository;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -342,7 +343,7 @@ pub(super) fn cached_tree<J: StackOperationJournal + ?Sized>(
 }
 
 pub(super) fn materialize(
-    repository: &Repository,
+    repository: &RestackRepository,
     worktree_root: &Path,
     operation_id: &StackOperationId,
     line: &RestackLine,
@@ -367,7 +368,7 @@ pub(super) fn materialize(
 }
 
 fn create_site(
-    repository: &Repository,
+    repository: &RestackRepository,
     site: &PauseSite,
     operation_id: &StackOperationId,
     line: &RestackLine,
@@ -475,7 +476,7 @@ pub(super) struct PauseResolution<'a> {
 }
 
 pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
-    repository: &Repository,
+    repository: &RestackRepository,
     anchors: &mut Anchors<'_>,
     resolution: PauseResolution<'_>,
     journal: &mut J,
@@ -591,7 +592,7 @@ pub(super) fn recover_site(
 // was interrupted; finish it and re-pause. The caller journals this pause
 // and deletes the intent only once that write commits.
 fn recover_repause<J: StackOperationJournal + ?Sized>(
-    repository: &Repository,
+    repository: &RestackRepository,
     isolated: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
@@ -624,7 +625,7 @@ fn recover_repause<J: StackOperationJournal + ?Sized>(
 }
 
 fn repick<J: StackOperationJournal + ?Sized>(
-    repository: &Repository,
+    repository: &RestackRepository,
     isolated: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
@@ -652,7 +653,7 @@ fn repick<J: StackOperationJournal + ?Sized>(
 // see NGG-500: the intent stays armed here; the caller deletes it only
 // after journaling this pause, so a crash mid-journal can still recover.
 fn settle_repause(
-    repository: &Repository,
+    repository: &RestackRepository,
     operation_id: &StackOperationId,
     line: &RestackLine,
     intent: &PauseRefs,
@@ -670,7 +671,7 @@ fn pause_refs(halt: &Halt) -> PauseRefs {
 }
 
 pub(super) fn remove(
-    repository: &Repository,
+    repository: &RestackRepository,
     worktree_root: &Path,
     operation_id: &StackOperationId,
     branch_name: &str,

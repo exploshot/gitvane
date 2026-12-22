@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 use std::str;
 
 use git2::{Commit, ErrorCode, ObjectType, Oid, Reference, Repository, Signature, Time};
@@ -65,12 +66,11 @@ fn update_local_pull_request_ref(
     operation: &'static str,
     environment: GitEnvironmentPolicy,
 ) -> Result<RefUpdateOutcome, Error> {
-    let mut transaction = crate::ref_transaction::RefTransaction::new(repository, environment)
-        .map_err(|error| git_err(operation, error))?;
+    let mut transaction = transaction(repository, environment, operation)?;
     match transaction.lock_ref(name) {
         Ok(()) => {}
-        Err(error) if error.code() == ErrorCode::Locked => return Ok(RefUpdateOutcome::Busy),
-        Err(error) => return Err(git_err(operation, error)),
+        Err(Error::GitContention { .. }) => return Ok(RefUpdateOutcome::Busy),
+        Err(error) => return Err(error),
     }
     let observed = match repository.find_reference(name) {
         Ok(reference) if reference.symbolic_target().is_none() => reference.target(),
@@ -81,10 +81,8 @@ fn update_local_pull_request_ref(
     if observed != expected {
         return Ok(RefUpdateOutcome::Changed(observed.map(|oid| oid.to_string())));
     }
-    transaction
-        .set_target(name, new_oid, None, REFLOG_MESSAGE)
-        .map_err(|error| git_err(operation, error))?;
-    transaction.commit()?;
+    transaction.set_target(name, new_oid, None, REFLOG_MESSAGE)?;
+    transaction.finish()?;
     Ok(RefUpdateOutcome::Updated)
 }
 

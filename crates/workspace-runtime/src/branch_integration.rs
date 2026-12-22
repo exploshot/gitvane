@@ -142,8 +142,15 @@ pub fn abort_branch_integration_rebase_impl(
     source_worktree_path: &str,
     request: &BranchIntegrationRequest,
     pause: RebasePause,
+    environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    git_engine::abort_branch_integration_rebase(repo_path, source_worktree_path, request, pause)
+    git_engine::abort_branch_integration_rebase(
+        repo_path,
+        source_worktree_path,
+        request,
+        pause,
+        environment,
+    )
 }
 
 pub fn undo_branch_integration_impl(

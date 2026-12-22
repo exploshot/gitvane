@@ -30,7 +30,7 @@ const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete br
 const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
-const BRANCH_EXISTS: &str = "branch already exists";
+pub(crate) const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
@@ -116,7 +116,7 @@ pub fn checkout_branch(
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
     crate::checkout_reservations::require_available(&repo, repo_path, &full_name)?;
     let old_oid = checkout_head_oid(&repo)?;
-    let mut created = match remote {
+    let created = match remote {
         Some((local_name, upstream)) => {
             let mut local = crate::ref_transaction::create_branch(
                 &repo,
@@ -125,33 +125,27 @@ pub fn checkout_branch(
                 environment,
             )?;
             if let Err(err) = local.set_upstream(Some(&upstream)) {
-                return Err(crate::worktrees::with_rollback(
+                return Err(rollback_created_branch(
+                    &repo,
+                    Some(&local),
+                    environment,
                     git_err(CHECKOUT, err),
-                    crate::ref_transaction::delete_branch(&repo, &local, environment),
                 ));
             }
             Some(local)
         }
         None => None,
     };
-    if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target) {
-        if let Some(local) = created.as_mut() {
-            return Err(crate::worktrees::with_rollback(
-                err,
-                crate::ref_transaction::delete_branch(&repo, local, environment),
-            ));
-        }
-        return Err(err);
+    if let Err(error) = safe_checkout(&repo, commit.as_object(), &request.target) {
+        return Err(rollback_created_branch(&repo, created.as_ref(), environment, error));
     }
     if let Err(error) = repo.set_head(&full_name) {
-        let original = git_err(CHECKOUT, error);
-        return Err(match created.as_ref() {
-            Some(branch) => crate::worktrees::with_rollback(
-                original,
-                crate::ref_transaction::delete_branch(&repo, branch, environment),
-            ),
-            None => original,
-        });
+        return Err(rollback_created_branch(
+            &repo,
+            created.as_ref(),
+            environment,
+            git_err(CHECKOUT, error),
+        ));
     }
     drop(reservation_lock);
     run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
@@ -160,6 +154,21 @@ pub fn checkout_branch(
         branch_name: Some(branch_name),
         refusal_reason: None,
     })
+}
+
+fn rollback_created_branch(
+    repo: &Repository,
+    branch: Option<&git2::Branch<'_>>,
+    environment: crate::GitEnvironmentPolicy,
+    error: Error,
+) -> Error {
+    crate::worktrees::with_rollback(
+        error,
+        branch
+            .map(|branch| crate::ref_transaction::delete_branch(repo, branch, environment))
+            .transpose()
+            .map(drop),
+    )
 }
 
 fn checkout_head_oid(repo: &Repository) -> Result<git2::Oid, Error> {
@@ -217,16 +226,7 @@ pub(crate) fn create_branch_at_revision(
         return crate::ref_transaction::create_branch(repo, branch_name, oid, environment)
             .map(drop);
     }
-    repo.branch(branch_name, &commit, force).map_err(|err| {
-        if err.code() == ErrorCode::Exists {
-            Error::BranchMutationRefused {
-                branch_name: branch_name.to_owned(),
-                detail: BRANCH_EXISTS.to_owned(),
-            }
-        } else {
-            git_err(CREATE, err)
-        }
-    })?;
+    repo.branch(branch_name, &commit, force).map_err(|err| git_err(CREATE, err))?;
     Ok(())
 }
 
@@ -293,7 +293,15 @@ fn delete_branch_internal(
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     #[cfg(unix)]
-    let recovery = removal.as_ref().map(|context| context.recovery);
+    let inspected_recovery;
+    #[cfg(unix)]
+    let recovery = match &removal {
+        Some(context) => context.recovery,
+        None => {
+            inspected_recovery = crate::merge_cleanup::collect_merge_cleanup_recovery(repo, false)?;
+            &inspected_recovery
+        }
+    };
     let branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             Error::GitRefNotFound {
@@ -347,14 +355,11 @@ fn delete_branch_internal(
             {
                 continue;
             }
-            if worktree.branch_name.as_deref().is_some_and(|branch| branch != request.branch_name)
-                || worktree.branch_name.is_none() && worktree.head_oid.is_some()
-            {
+            if worktree.branch_name.as_deref().is_some_and(|branch| branch != request.branch_name) {
                 continue;
             }
             #[cfg(unix)]
             if *reason == WorktreeUnavailableReason::Missing
-                && let Some(recovery) = recovery
                 && let Some(branch_name) = &worktree.branch_name
                 && recovery.verifies_missing_checkout(
                     repo,
@@ -366,11 +371,13 @@ fn delete_branch_internal(
             }
             #[cfg(unix)]
             if *reason == WorktreeUnavailableReason::Missing
-                && let Some(recovery) = recovery
+                && worktree.branch_name.is_none()
                 && recovery.permits_unrelated_missing_detached_checkout(
+                    repo,
                     Path::new(&worktree.path),
                     &request.branch_name,
-                )
+                    worktree.head_oid.is_some(),
+                )?
             {
                 continue;
             }
@@ -389,8 +396,8 @@ fn delete_branch_internal(
             detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
         });
     }
-    let mut transaction = transaction(repo, environment).map_err(|err| git_err(DELETE, err))?;
-    transaction.lock_ref(&branch_ref).map_err(|err| git_err(DELETE, err))?;
+    let mut transaction = transaction(repo, environment, DELETE)?;
+    transaction.lock_ref(&branch_ref)?;
     let current = repo.find_reference(&branch_ref).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             Error::GitRefNotFound { operation: DELETE, git_ref: branch_ref.clone() }
@@ -405,8 +412,8 @@ fn delete_branch_internal(
             detail: STALE_BRANCH.into(),
         });
     }
-    transaction.remove(&branch_ref).map_err(|err| git_err(DELETE, err))?;
-    transaction.commit()?;
+    transaction.remove(&branch_ref)?;
+    transaction.finish()?;
     remove_branch_config(repo, &request.branch_name)?;
     Ok(())
 }

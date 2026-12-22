@@ -2729,14 +2729,9 @@ fn persist_rebase_result(
     if source_branch(source_repository)? != session.source_branch {
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL).into());
     }
-    let mut transaction = transaction(source_repository, environment)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
-    transaction
-        .lock_ref(DETACHED_HEAD_REF)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
-    transaction
-        .lock_ref(&session.source_branch)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    let mut transaction = transaction(source_repository, environment, REBASE_CAS_STEP)?;
+    transaction.lock_ref(DETACHED_HEAD_REF)?;
+    transaction.lock_ref(&session.source_branch)?;
     if source_branch(source_repository)? != session.source_branch {
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL).into());
     }
@@ -2795,9 +2790,12 @@ fn persist_rebase_result(
     let reflog_message = session.effective_reflog_message();
     std::ffi::CString::new(reflog_message)
         .map_err(|_| rebase_error(REBASE_CAS_STEP, INVALID_REFLOG_MESSAGE_DETAIL))?;
-    transaction
-        .set_target(&session.source_branch, head, Some(&result_commit.committer()), reflog_message)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    transaction.set_target(
+        &session.source_branch,
+        head,
+        Some(&result_commit.committer()),
+        reflog_message,
+    )?;
     if !already_checked_out {
         match fs::symlink_metadata(source_repository.path().join(SOURCE_INDEX_LOCK)) {
             Ok(_) => {
@@ -2853,7 +2851,7 @@ fn persist_rebase_result(
             );
         }
     }
-    transaction.commit()?;
+    transaction.finish()?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
     require_clean_source(source_repository).map_err(Into::into)
 }

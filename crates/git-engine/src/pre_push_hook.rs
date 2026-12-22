@@ -7,7 +7,7 @@ use std::{
 
 use git2::{ErrorCode, Oid, Repository};
 #[cfg(unix)]
-use rustix::{fs::Access, io::Errno};
+use rustix::fs::Access;
 use shared_errors::Error;
 use shared_types::PushWarning;
 
@@ -83,40 +83,11 @@ pub(crate) fn run_hook(
     input: &str,
     rejected: impl FnOnce(String) -> Error,
 ) -> Result<Option<PushWarning>, Error> {
-    let hook = hook_path(repo, environment, name)?;
-    #[cfg(unix)]
-    match rustix::fs::access(&hook, Access::EXEC_OK) {
-        Ok(()) => {}
-        Err(Errno::ACCESS) => return ignored_hook(repo, &hook),
-        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(None),
-        Err(error) => {
-            return Err(Error::Repo {
-                operation: OP_INSPECT,
-                path: Some(hook),
-                detail: error.to_string(),
-            });
-        }
-    }
-    #[cfg(not(unix))]
-    match fs::metadata(&hook) {
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-            return ignored_hook(repo, &hook);
-        }
-        Err(error)
-            if error.kind() == ErrorKind::NotFound
-                || error.raw_os_error() == Some(libc::ENOTDIR) =>
-        {
-            return Ok(None);
-        }
-        Err(error) => {
-            return Err(Error::Repo {
-                operation: OP_INSPECT,
-                path: Some(hook),
-                detail: error.to_string(),
-            });
-        }
-    }
+    let hook = match lookup_hook(repo, environment, name)? {
+        HookLocation::Missing => return Ok(None),
+        HookLocation::Ignored(hook) => return ignored_hook(repo, &hook),
+        HookLocation::Executable(hook) => hook,
+    };
     let directory = match repo.workdir() {
         Some(path) => path,
         None => repo.path(),
@@ -154,21 +125,25 @@ pub(crate) fn run_hook(
     Ok(None)
 }
 
-pub(crate) fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<PushWarning>, Error> {
-    let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
-    let enabled = match config.get_bool(ADVICE_KEY) {
-        Ok(enabled) => enabled,
-        Err(error) if error.code() == ErrorCode::NotFound => true,
-        Err(error) => return Err(git_err(OP_CONFIG, error)),
-    };
-    Ok(enabled.then(|| PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }))
+enum HookLocation {
+    Missing,
+    Ignored(PathBuf),
+    Executable(PathBuf),
 }
 
-fn hook_path(
+pub(crate) fn hook_installed(
     repo: &Repository,
     environment: crate::GitEnvironmentPolicy,
     name: &str,
-) -> Result<PathBuf, Error> {
+) -> Result<bool, Error> {
+    Ok(matches!(lookup_hook(repo, environment, name)?, HookLocation::Executable(_)))
+}
+
+fn lookup_hook(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+    name: &str,
+) -> Result<HookLocation, Error> {
     let directory = match crate::git_environment::configured_hooks_path(repo, environment)? {
         Some(path) => {
             if path.is_absolute() {
@@ -182,7 +157,38 @@ fn hook_path(
         }
         None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),
     };
-    Ok(directory.join(name))
+    let hook = directory.join(name);
+    #[cfg(unix)]
+    let access = rustix::fs::access(&hook, Access::EXEC_OK).map_err(std::io::Error::from);
+    #[cfg(not(unix))]
+    let access = fs::metadata(&hook).map(drop);
+    match access {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            return Ok(HookLocation::Ignored(hook));
+        }
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(HookLocation::Missing);
+        }
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: OP_INSPECT,
+                path: Some(hook),
+                detail: error.to_string(),
+            });
+        }
+    }
+    Ok(HookLocation::Executable(hook))
+}
+
+pub(crate) fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<PushWarning>, Error> {
+    let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
+    let enabled = match config.get_bool(ADVICE_KEY) {
+        Ok(enabled) => enabled,
+        Err(error) if error.code() == ErrorCode::NotFound => true,
+        Err(error) => return Err(git_err(OP_CONFIG, error)),
+    };
+    Ok(enabled.then(|| PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }))
 }
 
 fn hook_failed(name: &'static str) -> Error {

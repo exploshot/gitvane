@@ -135,9 +135,8 @@ pub fn remove_branch_and_worktree_with(
         }
     }
 
-    let mut transaction =
-        transaction(&repository, environment).map_err(|err| git_err(REMOVE_OPERATION, err))?;
-    transaction.lock_ref(&base_ref_name).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let mut transaction = transaction(&repository, environment, REMOVE_OPERATION)?;
+    transaction.lock_ref(&base_ref_name)?;
     let transaction = lock_branch_if_tip(&repository, branch_name, current_tip, transaction)?;
 
     // see NGG-444
@@ -221,8 +220,7 @@ pub fn delete_branch_if_tip(
         }));
     }
     let repository = open_repository(repo_path)?;
-    let transaction =
-        transaction(&repository, environment).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let transaction = transaction(&repository, environment, REMOVE_OPERATION)?;
     let transaction = lock_branch_if_tip(&repository, branch_name, backed_up_tip, transaction)?;
     delete_locked_branch(&repository, repo_path, branch_name, transaction)
 }
@@ -234,7 +232,7 @@ fn lock_branch_if_tip<'repo>(
     mut transaction: Transaction<'repo>,
 ) -> Result<Transaction<'repo>, Error> {
     let full_branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    transaction.lock_ref(&full_branch_ref).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    transaction.lock_ref(&full_branch_ref)?;
     let current = repository.find_reference(&full_branch_ref).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             rejected(BranchRemovalRejection::BranchNotFound {
@@ -291,8 +289,8 @@ fn delete_locked_branch(
         }));
     }
 
-    transaction.remove(&full_branch_ref).map_err(|err| git_err(REMOVE_OPERATION, err))?;
-    transaction.commit()
+    transaction.remove(&full_branch_ref)?;
+    transaction.finish()
 }
 
 pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchRemovalUndo, Error> {

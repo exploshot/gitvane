@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 use std::process::{Command, Output, Stdio};
 
 use git2::{ErrorCode, Object, Oid, Repository, Tag};
@@ -87,12 +88,11 @@ pub fn delete_tag(
     validated_tag_name(tag_name)?;
     let repo = open_repository(repo_path)?;
     let name = format!("{TAG_REFERENCE_PREFIX}{tag_name}");
-    let mut transaction = crate::ref_transaction::RefTransaction::new(&repo, environment)
-        .map_err(|err| git_err(DELETE_TAG, err))?;
-    transaction.lock_ref(&name).map_err(|err| git_err(DELETE_TAG, err))?;
+    let mut transaction = transaction(&repo, environment, DELETE_TAG)?;
+    transaction.lock_ref(&name)?;
     repo.find_reference(&name).map_err(|err| git_err(DELETE_TAG, err))?;
-    transaction.remove(&name).map_err(|err| git_err(DELETE_TAG, err))?;
-    transaction.commit()
+    transaction.remove(&name)?;
+    transaction.finish()
 }
 
 fn git_command(

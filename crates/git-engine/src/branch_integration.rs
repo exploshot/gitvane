@@ -1003,6 +1003,7 @@ pub fn abort_branch_integration_rebase(
     source_worktree_path: &str,
     request: &BranchIntegrationRequest,
     pause: RebasePause,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     if request.operation != BranchIntegrationOperation::Rebase {
         return Err(refusal(BranchIntegrationRejection::InvalidPair));
@@ -1014,11 +1015,7 @@ pub fn abort_branch_integration_rebase(
     let name =
         require_registered_integration_rebase(repo_path, source_worktree_path, request, &pause)?;
     abort_rebase(source_worktree_path, pause.clone())?;
-    cleanup_rebase_session(
-        source_worktree_path,
-        pause,
-        crate::GitEnvironmentPolicy::ScrubInherited,
-    )?;
+    cleanup_rebase_session(source_worktree_path, pause, environment)?;
     let source_repo = open_repository(source_worktree_path)?;
     remove_session(&source_repo)?;
     let repo = open_repository(repo_path)?;

@@ -31,15 +31,14 @@ pub fn set_ref(
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
-    let mut transaction = transaction(&repo, environment).map_err(|err| git_err(SET_REF, err))?;
-    transaction.lock_ref(&request.ref_name).map_err(|err| git_err(SET_REF, err))?;
+    let mut transaction = transaction(&repo, environment, SET_REF)?;
+    transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
-    transaction
-        .set_target(&request.ref_name, new_oid, None, SET_REFLOG)
-        .map_err(|err| git_err(SET_REF, err))?;
-    transaction.commit()?;
+    transaction.set_target(&request.ref_name, new_oid, None, SET_REFLOG)?;
+    let warnings = transaction.commit()?;
     Ok(RefWriteOutcome {
+        warnings,
         ref_name: request.ref_name.clone(),
         old_oid: current.map(|oid| oid.to_string()),
         new_oid: Some(new_oid.to_string()),
@@ -58,15 +57,15 @@ pub fn delete_ref(
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
-    let mut transaction =
-        transaction(&repo, environment).map_err(|err| git_err(DELETE_REF, err))?;
-    transaction.lock_ref(&request.ref_name).map_err(|err| git_err(DELETE_REF, err))?;
+    let mut transaction = transaction(&repo, environment, DELETE_REF)?;
+    transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
     let current = current.ok_or_else(|| Error::Validation { reason: MISSING_REF.to_owned() })?;
-    transaction.remove(&request.ref_name).map_err(|err| git_err(DELETE_REF, err))?;
-    transaction.commit()?;
+    transaction.remove(&request.ref_name)?;
+    let warnings = transaction.commit()?;
     Ok(RefWriteOutcome {
+        warnings,
         ref_name: request.ref_name.clone(),
         old_oid: Some(current.to_string()),
         new_oid: None,

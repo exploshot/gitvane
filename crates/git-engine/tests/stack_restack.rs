@@ -538,6 +538,7 @@ impl Scenario {
 
     fn context<'a>(&'a self, pause_root: &'a Path) -> StackRestackContext<'a> {
         StackRestackContext {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
             repo_path: self.repo_path(),
             worktree_root: pause_root,
             now_unix_ms: NOW_UNIX_MS,
@@ -1463,7 +1464,13 @@ fn restore_with(
     operation: &StackOperation,
     in_flight: &dyn StackOperationsInFlight,
 ) -> Result<StackBackupRestore, Error> {
-    restore_stack_backup(scenario.repo_path(), validated, operation, in_flight)
+    restore_stack_backup(
+        scenario.repo_path(),
+        validated,
+        operation,
+        in_flight,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
 }
 
 fn refresh(

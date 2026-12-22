@@ -572,12 +572,78 @@ fn invalid_ca_locations_are_explicit_errors() {
     assert_eq!(error.class(), git2::ErrorClass::Ssl, "{error}");
     config.remove("http.sslCAInfo").unwrap();
     config.set_bool("http.sslVerify", false).unwrap();
-    let error = fixture
-        .local
-        .find_remote("origin")
-        .unwrap()
-        .fetch(&["refs/heads/main"], None, None)
-        .unwrap_err();
-    assert_eq!(error.class(), git2::ErrorClass::Config, "{error}");
-    assert!(error.message().contains("http.sslVerify=false"), "{error}");
+    let (cert, key) = identity();
+    let server = Server::new(&cert, &key, vec![]);
+    fixture.local.remote_set_url("origin", &server.url()).unwrap();
+    assert!(matches!(fetch(&fixture, &Credentials::default()), Err(Error::Transport { .. })));
+    assert_eq!(server.connections.load(Ordering::SeqCst), 1);
+    assert!(server.observed().is_empty());
+}
+
+#[test]
+fn ca_environment_overrides_config() {
+    const MODE: &str = "GITVANE_TLS_CA_ENV_MODE";
+    if let Some(mode) = std::env::var_os(MODE) {
+        let repo =
+            git2::Repository::open(std::env::var_os("GITVANE_TLS_CA_REPO").unwrap()).unwrap();
+        let result = repo.find_remote("origin").unwrap().fetch(&["refs/heads/main"], None, None);
+        if mode == "trusted" {
+            result.unwrap();
+        } else {
+            assert_eq!(mode, "untrusted");
+            assert_eq!(result.unwrap_err().code(), git2::ErrorCode::Certificate);
+        }
+        return;
+    }
+    let trust = tempfile::tempdir().unwrap();
+    let fixture = BareRemoteFixture::new("ca-environment");
+    let oid = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let (ca, ca_key) = issued_identity("GitVane Environment CA", None);
+    let (cert, key) = issued_identity("localhost", Some((&ca, &ca_key)));
+    let (other_ca, _) = issued_identity("GitVane Wrong Environment CA", None);
+    let ca_file = trust.path().join("ca.pem");
+    let other_file = trust.path().join("other.pem");
+    let ca_dir = trust.path().join("certs");
+    let empty_dir = trust.path().join("empty");
+    std::fs::write(&ca_file, ca.to_pem().unwrap()).unwrap();
+    std::fs::write(&other_file, other_ca.to_pem().unwrap()).unwrap();
+    std::fs::create_dir(&ca_dir).unwrap();
+    std::fs::create_dir(&empty_dir).unwrap();
+    std::fs::write(ca_dir.join(format!("{:08x}.0", ca.subject_name_hash())), ca.to_pem().unwrap())
+        .unwrap();
+    let server = Server::new(&cert, &key, (0..2).map(|_| ca_fetch_reply(oid)).collect());
+    fixture.local.remote_set_url("origin", &server.url()).unwrap();
+    let mut config = fixture.local.config().unwrap();
+    let mut cases = 0;
+    for (variable, key, trusted, untrusted) in [
+        ("GIT_SSL_CAINFO", "sslCAInfo", &ca_file, &other_file),
+        ("GIT_SSL_CAPATH", "sslCAPath", &ca_dir, &empty_dir),
+    ] {
+        let specific = format!("http.{}.{key}", server.url());
+        for (mode, configured, environment) in
+            [("trusted", untrusted, trusted), ("untrusted", trusted, untrusted)]
+        {
+            config.set_str(&specific, configured.to_str().unwrap()).unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "transport_tls::ca_environment_overrides_config", "--nocapture"])
+                .env_remove("GIT_SSL_CAINFO")
+                .env_remove("GIT_SSL_CAPATH")
+                .env(variable, environment)
+                .env(MODE, mode)
+                .env("GITVANE_TLS_CA_REPO", fixture.local.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "CA environment child failed: {}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            cases += 1;
+        }
+        config.remove(&specific).unwrap();
+    }
+    assert_eq!(cases, 4);
+    assert_eq!(server.observed().len(), 2);
+    assert_eq!(server.connections.load(Ordering::SeqCst), cases);
 }

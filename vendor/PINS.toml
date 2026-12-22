@@ -270,7 +270,7 @@ repository = "https://github.com/rust-lang/git2-rs"
 rev = "01e6cc65017dbef34141004194b5a1b277d9a8c7"
 licence = "MIT OR Apache-2.0"
 registry_sha256 = "0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750"
-local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip redirect policy and negative refspec tip filtering (NGG-143, NGG-144, NGG-807); repository config context with onbranch and the matching FFI declarations; see vendor/TRANSPORT.md; loose ref deletion resolves per-worktree refs such as CHERRY_PICK_HEAD in the worktree gitdir (NGG-4257); per-connection http.sslCAInfo/http.sslCAPath trust and sslVerify=false rejection (NGG-4311)"
+local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip redirect policy and negative refspec tip filtering (NGG-143, NGG-144, NGG-807); repository config context with onbranch and the matching FFI declarations; see vendor/TRANSPORT.md; loose ref deletion resolves per-worktree refs such as CHERRY_PICK_HEAD in the worktree gitdir (NGG-4257); per-connection http.sslCAInfo/http.sslCAPath trust with request-path lookup and GIT_SSL_CAINFO/GIT_SSL_CAPATH precedence; sslVerify remains ignored (NGG-4311)"
 
 [crate.patched_files]
 "lib.rs" = "bfa64e070dd4e69926b40601553996997990a3e941bf63e904054d73e3ace67f"
@@ -291,5 +291,5 @@ local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip re
 "libgit2/src/libgit2/streams/openssl.h" = "e526a8530892be6e443f7b218772e6a89659fd034865664e7ec9d0eb548679cc"
 "libgit2/src/libgit2/streams/tls.c" = "0ba9d8edd782a44f166a07556a1c1ff33a416b28e281d04b550284bb41f9030e"
 "libgit2/src/libgit2/streams/tls.h" = "ba517e3b1fd420c8de55de206b13c86f7e1a81d8b0009880e918a4b88b6da599"
-"libgit2/src/libgit2/transports/httpclient.c" = "54a7e83c4c777800dc7826888dc37836f632d14afe88701d4774377ac54ba17b"
+"libgit2/src/libgit2/transports/httpclient.c" = "f9ab1ecffb6fcfc0af2815a06360af9da933d17649d942ae88907a63ecf374a3"
 "libgit2/src/libgit2/transports/httpclient.h" = "253dff781c48c8009cea999c06b88fd17245d119c2265337441871cd69a31616"

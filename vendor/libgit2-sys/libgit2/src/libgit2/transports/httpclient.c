@@ -11,6 +11,7 @@
 
 #include "git2.h"
 
+#include "buf.h"
 #include "vector.h"
 #include "trace.h"
 #include "httpclient.h"
@@ -1033,51 +1034,55 @@ done:
 	return error;
 }
 
-static int server_configure_trust(git_http_client *client)
+static int server_trust_location(
+	git_buf *out, git_remote *remote, git_net_url *url,
+	const char *environment, const char *key)
 {
-	char *file = NULL, *path = NULL, *verify = NULL;
-	git_buf parsed_file = GIT_BUF_INIT, parsed_path = GIT_BUF_INIT;
-	int error, enabled;
-	git_remote *remote = client->opts.remote;
-	git_net_url *url = &client->server.url;
+	git_str value = GIT_STR_INIT;
+	char *configured = NULL;
+	int error;
 
-	if (!remote || strcmp(url->scheme, "https"))
-		return 0;
-
-	if ((error = git_remote__http_config(&verify, remote, url, "sslVerify")) < 0 &&
-	    error != GIT_ENOTFOUND)
-		goto done;
-	if (verify) {
-		if ((error = git_config_parse_bool(&enabled, verify)) < 0)
-			goto done;
-		if (!enabled) {
-			git_error_set(GIT_ERROR_CONFIG, "http.sslVerify=false is unsupported; certificate verification is required");
-			error = GIT_EINVALID;
-			goto done;
-		}
+	error = git__getenv(&value, environment);
+	if (!error)
+		error = git_buf_fromstr(out, &value);
+	else if (error == GIT_ENOTFOUND && remote) {
+		error = git_remote__http_config(&configured, remote, url, key);
+		if (!error)
+			error = git_config_parse_path(out, configured);
 	}
-	if ((error = git_remote__http_config(&file, remote, url, "sslCAInfo")) < 0 &&
-	    error != GIT_ENOTFOUND)
-		goto done;
-	if ((error = git_remote__http_config(&path, remote, url, "sslCAPath")) < 0 &&
-	    error != GIT_ENOTFOUND)
-		goto done;
 
-	if ((file && (error = git_config_parse_path(&parsed_file, file)) < 0) ||
-	    (path && (error = git_config_parse_path(&parsed_path, path)) < 0))
-		goto done;
-	error = (file || path) ? git_tls_stream_set_cert_location(client->server.stream,
-		file ? parsed_file.ptr : NULL, path ? parsed_path.ptr : NULL) : 0;
-done:
-	git__free(file);
-	git__free(path);
-	git__free(verify);
-	git_buf_dispose(&parsed_file);
-	git_buf_dispose(&parsed_path);
+	git_str_dispose(&value);
+	git__free(configured);
 	return error;
 }
 
-static int server_connect(git_http_client *client)
+static int server_configure_trust(git_http_client *client, git_net_url *url)
+{
+	git_buf file = GIT_BUF_INIT, path = GIT_BUF_INIT;
+	int error, file_error, path_error;
+
+	if (strcmp(url->scheme, "https"))
+		return 0;
+
+	file_error = server_trust_location(&file, client->opts.remote, url,
+		"GIT_SSL_CAINFO", "sslCAInfo");
+	if ((error = file_error) < 0 && error != GIT_ENOTFOUND)
+		goto done;
+	path_error = server_trust_location(&path, client->opts.remote, url,
+		"GIT_SSL_CAPATH", "sslCAPath");
+	if ((error = path_error) < 0 && error != GIT_ENOTFOUND)
+		goto done;
+
+	error = (!file_error || !path_error) ?
+		git_tls_stream_set_cert_location(client->server.stream,
+			!file_error ? file.ptr : NULL, !path_error ? path.ptr : NULL) : 0;
+done:
+	git_buf_dispose(&file);
+	git_buf_dispose(&path);
+	return error;
+}
+
+static int server_connect(git_http_client *client, git_net_url *request_url)
 {
 	git_net_url *url = &client->server.url;
 	git_transport_certificate_check_cb cert_cb;
@@ -1094,7 +1099,7 @@ static int server_connect(git_http_client *client)
 	if (error < 0)
 		goto done;
 
-	if ((error = server_configure_trust(client)) < 0)
+	if ((error = server_configure_trust(client, request_url)) < 0)
 		goto done;
 
 	cert_cb = client->opts.server_certificate_check_cb;
@@ -1157,7 +1162,7 @@ static int http_client_connect(
 	git_trace(GIT_TRACE_DEBUG, "Connecting to remote %s port %s",
 	          client->server.url.host, client->server.url.port);
 
-	if ((error = server_connect(client)) < 0)
+	if ((error = server_connect(client, request->url)) < 0)
 		goto on_error;
 
 	client->connected = 1;

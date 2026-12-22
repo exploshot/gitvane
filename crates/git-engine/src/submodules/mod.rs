@@ -477,9 +477,12 @@ where
             submodule.reload(true).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
             let context = SshContext::new(&repository, GitEnvironmentPolicy::ScrubInherited);
             let session = RemoteSession::open(&url, credentials, RemoteIntent::Fetch, context)?;
-            let callbacks = session.callbacks(RemoteIntent::Fetch);
+            let remote = repository
+                .remote_anonymous(&url)
+                .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let (callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Fetch)?;
             let mut fetch = FetchOptions::new();
-            fetch.remote_callbacks(callbacks);
+            fetch.remote_callbacks(callbacks).proxy_options(proxy);
             let mut options = SubmoduleUpdateOptions::new();
             options.fetch(fetch);
             submodule.update(false, Some(&mut options)).map_err(|error| {
@@ -673,10 +676,11 @@ fn download_missing_recorded_objects(
     }
     let context = SshContext::new(child, GitEnvironmentPolicy::ScrubInherited);
     let session = RemoteSession::open(url, credentials, RemoteIntent::Fetch, context)?;
-    let mut fetch = FetchOptions::new();
-    fetch.remote_callbacks(session.callbacks(RemoteIntent::Fetch));
     let mut authenticated =
         child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let (callbacks, proxy) = session.connection_options(&authenticated, RemoteIntent::Fetch)?;
+    let mut fetch = FetchOptions::new();
+    fetch.remote_callbacks(callbacks).proxy_options(proxy);
     let (downloaded, closed) =
         download_and_disconnect(&mut authenticated, &SUBMODULE_FETCH_REFS, fetch);
     downloaded.map_err(|error| match session.error(SUBMODULE_UPDATE_OPERATION, error) {

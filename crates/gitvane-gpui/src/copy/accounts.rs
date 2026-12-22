@@ -81,6 +81,7 @@ pub const ACCOUNT_TRUSTED_ROOT: &str = "Trusted CA certificate (PEM)";
 pub const ACCOUNT_CONNECT: &str = "Connect account";
 pub const ACCOUNT_CONNECT_SUBMIT: &str = "Connect";
 pub const ACCOUNT_SAVE_EDIT: &str = "Save";
+pub const ACCOUNT_REPLACE_TOKEN_ACTION: &str = "Replace token";
 pub const ACCOUNT_REPLACE_TOKEN: &str = "Replace token and save";
 pub const ACCOUNT_REMOVE_REMAINING: &str = "Remove remaining credentials";
 pub const ACCOUNT_EDIT_TRACKER: &str = "Edit issue tracker";

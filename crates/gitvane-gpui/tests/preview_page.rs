@@ -51,7 +51,13 @@ fn opened(session: PreviewSessionOutcome) -> PreviewModel {
     };
     model.set_targets(HashMap::from([(NUMBER, target)]));
     model.begin_open(NUMBER).expect("the target is known");
-    let state = PreviewReviewState { identity: identity(), settings: None, session };
+    let state = PreviewReviewState {
+        identity: identity(),
+        settings: None,
+        session,
+        preconditions: Vec::new(),
+        preflight_error: None,
+    };
     model.apply_open(model.sequence(), PreviewReview::Opened(Box::new(state)));
     model
 }

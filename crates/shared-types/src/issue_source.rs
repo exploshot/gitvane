@@ -72,12 +72,8 @@ pub struct IssueDetails {
     pub comments: Option<Vec<IssueComment>>,
     pub linked_issues: Option<Vec<IssueRelation>>,
     pub linked_pull_requests: Option<Vec<IssueRelation>>,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
 }
 
 impl From<crate::provider::ProviderKind> for IssueSource {

@@ -810,6 +810,16 @@ impl ProviderReviewModel {
             }
             ThreadWrite::SubmitPending(action) => {
                 let pending = self.pending_review.as_ref().ok_or_else(thread_write_unavailable)?;
+                if self
+                    .request
+                    .as_ref()
+                    .is_none_or(|request| request.head_oid != pending.commit_oid)
+                    || head.as_deref() != Some(pending.commit_oid.as_str())
+                {
+                    return Err(Error::ReviewHeadChanged {
+                        reason: copy::REVIEW_PENDING_HEAD_MOVED.to_owned(),
+                    });
+                }
                 Ok(ProviderCommentWrite::SubmitPending(ProviderSubmitPendingRequest {
                     repository,
                     number,
@@ -975,7 +985,9 @@ impl ProviderReviewModel {
         let file = self
             .file_index(&path)
             .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
-        self.select(file)?;
+        if self.selected != Some(file) {
+            self.select(file)?;
+        }
         self.diff.expand_thread(index);
         self.diff.set_revealed(anchor);
         Ok(self.diff.thread_row(index))
@@ -1539,7 +1551,7 @@ impl ProviderReviewModel {
         })
     }
 
-    pub fn step_target(&self, delta: isize) -> Option<usize> {
+    pub fn file_step(&self, delta: isize) -> Option<usize> {
         std::iter::successors(self.selected?.checked_add_signed(delta), |index| {
             index.checked_add_signed(delta)
         })

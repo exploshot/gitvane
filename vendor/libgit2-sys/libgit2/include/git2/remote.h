@@ -1147,6 +1147,11 @@ GIT_EXTERN(int) git_remote_http_proxy_config(git_buf *out, git_remote *remote);
 
 typedef int GIT_CALLBACK(git_network_checkpoint_cb)(void *payload);
 
+GIT_EXTERN(int) git_remote_connect_with_checkpoint(
+        git_remote *remote, git_direction direction,
+        const git_remote_connect_options *options,
+        git_network_checkpoint_cb checkpoint, void *payload);
+
 GIT_EXTERN(int) git_remote_fetch_with_checkpoint(
         git_remote *remote, const git_strarray *refspecs,
         const git_fetch_options *opts, const char *reflog_message,

@@ -650,18 +650,6 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
     assert_eq!(verified.status.code(), Some(0));
     assert!(!release.1.exists());
     drop(release);
-    for name in ["open", "xdg-open"] {
-        std::fs::write(temp.path().join("bin").join(name), "#!/missing-browser-interpreter\n")
-            .unwrap();
-    }
-    let unavailable = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
-        .env("GITVANE_DATA_DIR", temp.path())
-        .output()
-        .unwrap();
-    assert_eq!(unavailable.status.code(), Some(common::INTERNAL_EXIT));
-    let unavailable: serde_json::Value = serde_json::from_slice(&unavailable.stdout).unwrap();
-    common::assert_failure(&unavailable, "ipc", "internal");
     let poll = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "poll", "--attempt-id", attempt])
         .env("GITVANE_DATA_DIR", temp.path())

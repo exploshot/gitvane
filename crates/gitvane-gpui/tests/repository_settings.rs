@@ -1,3 +1,4 @@
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CardTarget, PendingChange, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,
@@ -160,5 +161,46 @@ fn tracker_links_require_the_connected_origin_and_a_complete_issue_key() {
     for suffix in ["NGG-4288/../other", "NGG-4288/.", "NGG-4288/title/extra"] {
         let url = format!("https://tracker.example/jira/issue/{suffix}");
         assert_eq!(youtrack.markdown_link_target(&url), None, "{url}");
+    }
+}
+
+#[test]
+fn tracker_rows_offer_edit_replace_and_disconnect() {
+    use gitvane_gpui::model::{ManagedCommand, tracker_rows};
+
+    for source in [TrackerSource::YouTrack, TrackerSource::Jira] {
+        let tracker = TrackerConnection {
+            connection_id: "tracker".into(),
+            label: "Tracker".into(),
+            base_url: "https://tracker.example/".into(),
+            source,
+        };
+        let global = tracker_rows(std::slice::from_ref(&tracker));
+        assert_eq!(global.len(), 1);
+        assert_eq!(global[0].actions.len(), 3);
+        assert_eq!(global[0].actions[0].label, copy::REPO_SETTINGS_EDIT);
+        assert_eq!(global[0].actions[1].label, "Replace token");
+        assert_eq!(global[0].actions[2].label, copy::ACTION_DISCONNECT);
+        assert_eq!(global[0].actions[0].command, ManagedCommand::BeginEditTracker(tracker.clone()));
+        assert_eq!(global[0].actions[1].command, global[0].actions[0].command);
+        assert_eq!(
+            global[0].actions[2].command,
+            ManagedCommand::BeginRemoveTracker(tracker.clone())
+        );
+        let mut model = RepositorySettingsModel::default();
+        model.set_trackers(vec![tracker]);
+        let rows = model.tracker_rows();
+        assert_eq!(rows.len(), global.len());
+        assert_eq!(
+            rows[0].actions,
+            [
+                (RepositorySettingsAction::EditTracker("tracker".into()), copy::REPO_SETTINGS_EDIT),
+                (RepositorySettingsAction::EditTracker("tracker".into()), "Replace token"),
+                (
+                    RepositorySettingsAction::RemoveTracker("tracker".into()),
+                    copy::ACTION_DISCONNECT
+                ),
+            ]
+        );
     }
 }

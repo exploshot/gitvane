@@ -162,6 +162,9 @@ pub(crate) fn materialize(
                         copy_entry(&path, &saved).map_err(io_error)?;
                         backup.insert(relative.to_owned(), Some(saved));
                     }
+                    Ok(metadata) if metadata.is_dir() => {
+                        backup.insert(relative.to_owned(), None);
+                    }
                     Ok(_) => {}
                     Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {
                         backup.insert(relative.to_owned(), None);
@@ -174,14 +177,18 @@ pub(crate) fn materialize(
     let result = run_plumbing(repo, environment, &["read-tree", "-m", "-u", &previous, &target]);
     if let Err(error) = result {
         let mut failures = Vec::new();
-        for (relative, saved) in backup {
-            let restored = (|| {
+        let mut restore = Vec::new();
+        for (relative, saved) in backup.into_iter().rev() {
+            match recovery_path(repo, &relative)
+                .and_then(|path| remove_entry(&path).map_err(io_error))
+            {
+                Ok(()) => restore.push((relative, saved)),
+                Err(error) => failures.push(format!("{relative}: {error}")),
+            }
+        }
+        for (relative, saved) in restore.into_iter().rev() {
+            let restored = (|| -> Result<(), Error> {
                 let path = recovery_path(repo, &relative)?;
-                match fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {}
-                    Err(error) => return Err(io_error(error)),
-                }
                 if let Some(saved) = saved {
                     if let Some(parent) = path.parent() {
                         fs::create_dir_all(parent).map_err(io_error)?;
@@ -207,6 +214,23 @@ pub(crate) fn materialize(
         return Err(error);
     }
     Ok(())
+}
+
+fn remove_entry(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => {
+            for entry in fs::read_dir(path)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    remove_entry(&entry.path())?;
+                }
+            }
+            fs::remove_dir(path)
+        }
+        Ok(_) => fs::remove_file(path),
+        Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn recovery_path(repo: &Repository, relative: &str) -> Result<PathBuf, Error> {

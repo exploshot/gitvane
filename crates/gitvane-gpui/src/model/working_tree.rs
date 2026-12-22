@@ -60,6 +60,10 @@ impl WorkingGroup {
         matches!(self, Self::Unstaged | Self::Untracked)
     }
 
+    pub fn can_ignore(self) -> bool {
+        self != Self::Staged
+    }
+
     fn counterpart(self) -> Self {
         match self {
             Self::Staged => Self::Unstaged,
@@ -613,7 +617,7 @@ impl WorkingTreeModel {
 
     pub fn ignore(&self, index: usize) -> Option<WorkingMutation> {
         let row = self.rows.get(index)?;
-        row.group.edits_source().then(|| WorkingMutation {
+        row.group.can_ignore().then(|| WorkingMutation {
             job: copy::JOB_IGNORING,
             failure: copy::IGNORE_FAILED,
             operations: vec![MutationOperation::IgnoreFile { file: row.path.clone() }],

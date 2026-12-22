@@ -6,8 +6,10 @@ use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
 use crate::commit::signature_fields_are_valid;
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
-use crate::repository::{git_err, open_repository};
+use crate::git_environment::{
+    GitEnvironmentPolicy, optional_config, select_repository_location, spawn_error,
+};
+use crate::repository::git_err;
 use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
 
@@ -22,9 +24,6 @@ const MISSING_TAG_IDENTITY: &str =
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_TAG: &str = "tag";
-const GIT_CONFIG: &str = "config";
-const GIT_GET: &str = "--get";
-const GIT_BOOL: &str = "--bool";
 const GIT_SIGN: &str = "-s";
 const GIT_ANNOTATE: &str = "-a";
 const GIT_MESSAGE: &str = "-m";
@@ -35,10 +34,6 @@ const CREATE_TAG: &str = "create_tag";
 const SIGNED_TAG_REQUIRES_MESSAGE: &str = "signed tags require an annotation message";
 const TAG_REFERENCE_MISSING: &str = "Git did not create a direct tag reference";
 const TAG_GPG_SIGN: &str = "tag.gpgSign";
-const GIT_CONFIG_MISSING_EXIT_CODE: i32 = 1;
-const GIT_CONFIG_TRUE: &[u8] = b"true\n";
-const GIT_CONFIG_FALSE: &[u8] = b"false\n";
-const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
 const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
@@ -46,8 +41,8 @@ const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside
 const MAX_LIST_TAG_COUNT: usize = 100_000;
 const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 
-pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
-    let repo = open_repository(repo_path)?;
+pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let references =
         repo.references_glob(TAG_REFERENCE_GLOB).map_err(|err| git_err(LIST_TAGS, err))?;
     let mut tags = Vec::new();
@@ -75,7 +70,7 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
         }
         tags.push(name.to_owned());
     }
-    let config = repo.config().map_err(|err| git_err(LIST_TAGS, err))?;
+    let config = repo.config().map_err(|error| git_err(LIST_TAGS, error))?;
     TagSort::configured(&config)?.sort(&mut tags);
     Ok(tags)
 }
@@ -86,7 +81,7 @@ pub fn delete_tag(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let name = format!("{TAG_REFERENCE_PREFIX}{tag_name}");
     let mut transaction = transaction(&repo, environment, DELETE_TAG)?;
     transaction.lock_ref(&name)?;
@@ -125,14 +120,19 @@ pub fn create_tag(
     if request.sign && request.annotation.is_none() {
         return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_string() });
     }
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let target_oid = validated_oid(&request.target_oid)?;
     let target_object =
         resolve_tag_target(&repo, &request.tag_name, &request.target_oid, target_oid)?;
 
+    let sign = request.sign
+        || optional_config(
+            repo.config().map_err(|error| git_err(CREATE_TAG, error))?.get_bool(TAG_GPG_SIGN),
+            CREATE_TAG,
+        )? == Some(true);
     match &request.annotation {
         None => {
-            if configured_tag_signing(repo_path, &repo, environment)? {
+            if sign {
                 return create_tag_with_git(
                     repo_path,
                     &repo,
@@ -154,7 +154,7 @@ pub fn create_tag(
         }
         Some(annotation) => {
             let message = validated_tag_message(&annotation.message)?;
-            if request.sign || configured_tag_signing(repo_path, &repo, environment)? {
+            if sign {
                 return create_tag_with_git(
                     repo_path,
                     &repo,
@@ -185,32 +185,6 @@ pub fn create_tag(
                 annotated: true,
             })
         }
-    }
-}
-
-fn configured_tag_signing(
-    repo_path: &str,
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<bool, Error> {
-    let output = git_command(repo_path, repo, environment)?
-        .args([GIT_CONFIG, GIT_GET, GIT_BOOL, TAG_GPG_SIGN])
-        .output()
-        .map_err(|err| spawn_error(CREATE_TAG, &err))?;
-    if output.status.code() == Some(GIT_CONFIG_MISSING_EXIT_CODE)
-        && output.stdout.is_empty()
-        && output.stderr.is_empty()
-    {
-        return Ok(false);
-    }
-    successful_output(&output, CREATE_TAG)?;
-    match output.stdout.as_slice() {
-        GIT_CONFIG_TRUE => Ok(true),
-        GIT_CONFIG_FALSE => Ok(false),
-        _ => Err(Error::Git {
-            operation: CREATE_TAG,
-            detail: INVALID_TAG_SIGNING_CONFIG.to_string(),
-        }),
     }
 }
 

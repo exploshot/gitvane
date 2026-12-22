@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 const EXECUTABLE_NAME: &str = "gv";
 const HELPER_NAME: &str = "gitvane-structural-helper";
+const SCHEMA_FILE: &str = "schema";
 const RELEASES_NAME: &str = ".gv-releases";
 const OTHER_RELEASES_NAME: &str = "releases-on-another-volume";
 const CURRENT_NAME: &str = "current";
@@ -217,6 +218,7 @@ fn native_gv_keeps_its_helper_across_rotations_until_exit() {
     let destination = root.path().join("bin");
     fs::create_dir(&source).unwrap();
     fs::copy(env!("CARGO_BIN_EXE_gv"), source.join(EXECUTABLE_NAME)).unwrap();
+    fs::write(source.join(SCHEMA_FILE), format!("{}\n", store::engine::ENGINE_FORMAT)).unwrap();
     let releases = destination.join(RELEASES_NAME);
     let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci/install_cli.py");
     let mut builds = HashSet::new();

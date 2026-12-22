@@ -92,8 +92,19 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
         let destination_path = destination_dir.path().canonicalize().unwrap();
         let destination_url = destination_path.to_str().unwrap();
         if pull {
-            git_engine::add_subtree(destination_url, SUBTREE_PREFIX, &source_url, "HEAD", true)
-                .unwrap();
+            git_engine::add_subtree_with_remote(
+                destination_url,
+                &shared_types::SubtreeAddRequest {
+                    prefix: SUBTREE_PREFIX.to_owned(),
+                    remote_url: source_url.to_owned(),
+                    git_ref: "HEAD".to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &|| Ok(()),
+            )
+            .unwrap();
             subtree_commit(&source, SUBTREE_FILE, "second\n");
         }
         let original_head = destination.head().unwrap().target();

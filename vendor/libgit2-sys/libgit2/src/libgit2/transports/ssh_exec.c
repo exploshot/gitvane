@@ -230,6 +230,13 @@ static int ssh_exec_subtransport_stream_write(
 
 	transport = (ssh_exec_subtransport *)stream->parent.subtransport;
 
+#ifndef GIT_WIN32
+	if (transport->finished) {
+		git_error_set(GIT_ERROR_NET, "the remote closed the SSH connection");
+		return GIT_EEOF;
+	}
+#endif
+
 	while (len > 0) {
 #ifndef GIT_WIN32
 		if ((ret = git_process_write_some(transport->process, buffer, len)) < 0) {

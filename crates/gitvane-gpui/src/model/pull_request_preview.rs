@@ -85,8 +85,19 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Capacity => copy::PREVIEW_UNAVAILABLE_CAPACITY,
         PreviewUnavailable::Session => copy::PREVIEW_UNAVAILABLE_SESSION,
         PreviewUnavailable::Workspace => copy::PREVIEW_UNAVAILABLE_WORKSPACE,
-        PreviewUnavailable::Guest => copy::PREVIEW_UNAVAILABLE_GUEST,
+        PreviewUnavailable::GuestRuntime => copy::PREVIEW_UNAVAILABLE_GUEST_RUNTIME,
+        PreviewUnavailable::GuestCommand => copy::PREVIEW_UNAVAILABLE_GUEST_COMMAND,
         PreviewUnavailable::Storage => copy::PREVIEW_UNAVAILABLE_STORAGE,
+        PreviewUnavailable::Kvm => copy::PREVIEW_PREFLIGHT_KVM,
+        PreviewUnavailable::UserNamespaces => copy::PREVIEW_PREFLIGHT_USERNS,
+        PreviewUnavailable::AppArmor => copy::PREVIEW_PREFLIGHT_APPARMOR,
+        PreviewUnavailable::Entitlement => copy::PREVIEW_PREFLIGHT_ENTITLEMENT,
+        PreviewUnavailable::ScratchDisk => copy::PREVIEW_PREFLIGHT_SCRATCH,
+        PreviewUnavailable::GuestImage => copy::PREVIEW_PREFLIGHT_IMAGE,
+        PreviewUnavailable::GuestImageInvalid => copy::PREVIEW_PREFLIGHT_IMAGE_INVALID,
+        PreviewUnavailable::Sidecars => copy::PREVIEW_PREFLIGHT_SIDECARS,
+        PreviewUnavailable::Isolation => copy::PREVIEW_PREFLIGHT_ISOLATION,
+        PreviewUnavailable::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
     }
 }
 
@@ -368,6 +379,8 @@ impl PreviewModel {
     pub fn pairable_identity(&self) -> Option<&PreviewIdentity> {
         let opened = self.idle_opened()?;
         let admitted = opened.settings.as_ref().is_some_and(launchable)
+            && opened.preflight_error.is_none()
+            && opened.preconditions.iter().all(|reason| reason.is_image())
             && (startable(&opened.session) || live_session(&opened.session).is_some());
         admitted.then_some(&opened.identity)
     }
@@ -463,7 +476,9 @@ impl PreviewModel {
             PreviewBody::Open(opened) => match &opened.session {
                 PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
                 PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
-                PreviewSessionOutcome::Absent => None,
+                PreviewSessionOutcome::Absent => {
+                    opened.preconditions.first().copied().map(unavailable_line)
+                }
             },
             PreviewBody::Opening => None,
         }
@@ -520,7 +535,7 @@ impl PreviewModel {
                 let pending = settings.pending_approval();
                 view.approval = pending.filter(|_| !self.busy);
                 view.can_export = !self.busy && pending.is_none();
-                view.can_start = !self.busy && launchable(settings) && startable(&opened.session);
+                view.can_start = self.startable_identity().is_some();
                 view.notice = match pending {
                     Some(PreviewApproval::Configuration) => Some(copy::PREVIEW_APPROVAL_REQUIRED),
                     Some(PreviewApproval::Hosts) => Some(copy::PREVIEW_HOSTS_REQUIRED),
@@ -529,6 +544,14 @@ impl PreviewModel {
                 };
             }
         }
+        view.commands
+            .extend(opened.preconditions.iter().copied().map(unavailable_line).map(str::to_owned));
+        view.commands.extend(
+            opened
+                .preflight_error
+                .iter()
+                .flat_map(|error| [copy::PREVIEW_PREFLIGHT_FAILED.to_owned(), error.to_string()]),
+        );
         if let Some(session) = session_of(&opened.session) {
             view.can_stop = !self.busy && session_active(session);
             view.can_clean = !self.busy && !session_active(session) && cleanup_pending(session);

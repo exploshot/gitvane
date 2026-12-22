@@ -15,8 +15,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
 use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRun, FlowNodeRunRole, FlowNodeState,
-    FlowNodeType,
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
 };
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
@@ -1455,7 +1454,9 @@ impl LiveFlowRunner {
                     }
                     Err(error) => return Err(error),
                 };
-                if !was_recorded_before_dispatch_tracking(node_run, run.state) {
+                if node_run.role == FlowNodeRunRole::Author
+                    && node_run.local_pull_request_id.is_none()
+                {
                     continue;
                 }
                 if retain_local_tasks && run.kind == RunKind::LocalTask {
@@ -1555,13 +1556,5 @@ impl FlowNodeRunner for LiveFlowRunner {
         execution: &'a FlowExecution,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move { self.cleanup(execution, FlowCleanup::Stopped).await.map(|_| ()) })
-    }
-}
-
-fn was_recorded_before_dispatch_tracking(node_run: &FlowNodeRun, state: RunState) -> bool {
-    match node_run.role {
-        FlowNodeRunRole::Planner => true,
-        FlowNodeRunRole::Author => node_run.local_pull_request_id.is_some(),
-        FlowNodeRunRole::Reviewer => matches!(state, RunState::Completed | RunState::Idle),
     }
 }

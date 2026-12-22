@@ -902,7 +902,7 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         (ContextTarget::WorkingFile { group, .. }, C::RestoreFile) => {
             *group != WorkingGroup::Unstaged
         }
-        (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.edits_source(),
+        (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.can_ignore(),
         (_, C::PinToLeft) => viewed(target, |view| view.pinned),
         (_, C::UnpinFromLeft) => !viewed(target, |view| view.pinned),
         (_, C::HideRef) => viewed(target, |view| view.hidden),

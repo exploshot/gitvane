@@ -184,6 +184,7 @@ fn global_signing_configuration_is_written_at_global_level() {
         .env_remove("GIT_CONFIG_GLOBAL")
         .output()
         .expect("child");
+    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
     assert!(
         output.status.success(),
         "{}{}",
@@ -208,8 +209,11 @@ fn global_signing_configuration_child() {
     let (directory, repo) = fixture();
     let mut config = repo.config().expect("config");
     config.set_str("user.signingkey", "local-key").expect("local key");
-    let settings =
-        get_signing_settings(Some(directory.path().to_str().expect("path"))).expect("settings");
+    let settings = get_signing_settings(
+        Some(directory.path().to_str().expect("path")),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .expect("settings");
     assert_eq!(settings.global.key.as_deref(), Some("fixture-key"));
     assert!(settings.global.commit_sign);
     assert!(settings.global.tag_sign);
@@ -234,8 +238,11 @@ fn global_signing_configuration_child() {
         set_global_signing_value(key, "").expect("reset is idempotent");
     }
     assert_eq!(config.get_string("user.signingkey").expect("local key"), "local-key");
-    let settings = get_signing_settings(Some(directory.path().to_str().expect("path")))
-        .expect("reset settings");
+    let settings = get_signing_settings(
+        Some(directory.path().to_str().expect("path")),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .expect("reset settings");
     assert!(settings.global.key.is_none());
     assert!(settings.global.gpg_program.is_none());
     assert!(settings.global.ssh_program.is_none());

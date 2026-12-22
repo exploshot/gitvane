@@ -11,11 +11,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
-    'crates/git-engine': ('git-engine', 142),
+    'crates/git-engine': ('git-engine', 143),
     'crates/store': ('store', 106),
     'crates/providers': ('providers', 60),
     'crates/shared-types': ('shared-types', 58),
-    'crates/workspace-runtime': ('workspace-runtime', 126),
+    'crates/workspace-runtime': ('workspace-runtime', 127),
     'crates/cli': ('cli', 100),
     'crates/gitvane-gpui': ('gitvane-gpui', 88),
 }
@@ -24,7 +24,7 @@ MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 ACCOUNT_POOL_TEST_COUNT = 16
-AGENTS_INTEGRATION_MODULE_FILES = 20
+AGENTS_INTEGRATION_MODULE_FILES = 19
 EXPECTED_AGENT_ROOT_FILES = 13
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7
 POPULATION_SPEC = importlib.util.spec_from_file_location(

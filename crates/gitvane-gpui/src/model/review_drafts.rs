@@ -1,5 +1,5 @@
 use gpui::SharedString;
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::DiffSide;
 use shared_types::outbox::OutboxState;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
@@ -10,8 +10,8 @@ use shared_types::review_draft_ipc::{
 use crate::copy;
 use crate::model::review_actions::{MAX_REVIEW_BODY_BYTES, refused};
 use crate::model::{
-    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadComposeKind, draft_anchor,
-    draft_lines, suggestion_block,
+    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadComposeKind, draft_lines,
+    suggestion_block,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,12 +122,6 @@ pub enum ComposerSurface {
     Diff,
 }
 
-#[derive(Debug, Default)]
-pub struct DraftMarks {
-    pub anchors: Vec<ThreadAnchor>,
-    pub rejected: Vec<Error>,
-}
-
 #[derive(Debug)]
 pub struct DraftComposer {
     surface: ComposerSurface,
@@ -203,6 +197,7 @@ pub struct ReviewDrafts {
     generation: u64,
     binding: Option<DraftBinding>,
     draft: Option<ReviewDraftDto>,
+    locations: Vec<CommentTarget>,
     composer: Option<DraftComposer>,
     inline: Option<InlineEdit>,
     busy: bool,
@@ -231,20 +226,23 @@ impl ReviewDrafts {
         generation == self.generation
     }
 
-    pub fn apply(&mut self, generation: u64, snapshot: DraftSnapshot) {
+    pub fn apply(&mut self, generation: u64, snapshot: DraftSnapshot) -> Result<()> {
         if !self.admits(generation) {
-            return;
+            return Ok(());
         }
+        let locations = draft_locations(snapshot.draft.as_ref())?;
         self.loading = false;
         self.discard_armed = false;
         self.phase =
             if snapshot.binding.is_some() { DraftPhase::Ready } else { DraftPhase::Unlinked };
         self.binding = snapshot.binding;
         self.draft = snapshot.draft;
+        self.locations = locations;
         let draft = self.draft.as_ref();
         self.inline.take_if(|edit| {
             !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
         });
+        Ok(())
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {
@@ -269,32 +267,29 @@ impl ReviewDrafts {
     }
 
     pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
-        self.draft
-            .iter()
-            .flat_map(|draft| draft.comments.iter())
-            .filter(|comment| comment.path == path && comment.side == DiffSide::New)
-            .filter_map(|comment| match comment_lines(comment) {
-                Ok((_, line)) => Some((comment, line)),
-                Err(_) => None,
-            })
-            .filter(|(_, line)| line_in(range, i64::from(*line)))
-            .map(|(comment, line)| CardNote {
-                line: i64::from(line),
+        self.located_comments()
+            .filter(|(_, location)| location.path == path && location.side == DiffSide::New)
+            .filter(|(_, location)| line_in(range, i64::from(location.line)))
+            .map(|(comment, location)| CardNote {
+                line: i64::from(location.line),
                 author: SharedString::from(copy::CONSTELLATION_NOTE_PENDING),
                 body: SharedString::from(comment.body.clone()),
             })
             .collect()
     }
 
+    fn located_comments(&self) -> impl Iterator<Item = (&DraftCommentDto, &CommentTarget)> {
+        self.draft.iter().flat_map(|draft| &draft.comments).zip(&self.locations)
+    }
+
     pub fn rows(&self) -> Vec<PendingRow> {
-        self.draft
-            .iter()
-            .flat_map(|draft| draft.comments.iter())
-            .map(|comment| PendingRow {
-                location: match comment_lines(comment) {
-                    Ok((first, last)) => copy::review_pending_location(&comment.path, first, last),
-                    Err(_) => comment.path.clone(),
-                },
+        self.located_comments()
+            .map(|(comment, location)| PendingRow {
+                location: copy::review_pending_location(
+                    &location.path,
+                    location.first,
+                    location.line,
+                ),
                 body: comment.body.clone(),
                 stale: comment.anchor_state == AnchorStateDto::Stale,
             })
@@ -470,21 +465,13 @@ impl ReviewDrafts {
         self.composer().filter(|composer| composer.surface == ComposerSurface::Diff)
     }
 
-    pub fn draft_marks(&self) -> DraftMarks {
-        let mut marks = DraftMarks::default();
-        for comment in self.draft.iter().flat_map(|draft| draft.comments.iter()) {
-            match draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end) {
-                Ok(anchor) => {
-                    if comment.line_start != comment.line_end
-                        && comment.anchor_state != AnchorStateDto::Stale
-                    {
-                        marks.anchors.push(anchor);
-                    }
-                }
-                Err(error) => marks.rejected.push(error),
-            }
-        }
-        marks
+    pub fn draft_marks(&self) -> Vec<ThreadAnchor> {
+        self.located_comments()
+            .filter(|(comment, location)| {
+                location.first != location.line && comment.anchor_state != AnchorStateDto::Stale
+            })
+            .map(|(_, location)| location.anchor())
+            .collect()
     }
 
     pub fn composer_mut(&mut self) -> Option<&mut DraftComposer> {
@@ -533,6 +520,11 @@ impl ReviewDrafts {
                 .any(|comment| comment.id == edit.id && comment.body != edit.buffer)
         });
         self.draft = Some(draft);
+        self.locations.clear();
+        self.locations = draft_locations(self.draft.as_ref()).inspect_err(|_| {
+            self.phase = DraftPhase::Failed;
+            self.inline = None;
+        })?;
         Ok(())
     }
 
@@ -557,9 +549,14 @@ impl ReviewDrafts {
     pub fn finish_delete(&mut self, id: &str, outcome: Result<bool>) -> Result<()> {
         self.busy = false;
         outcome?;
-        if let Some(draft) = self.draft.as_mut() {
-            draft.comments.retain(|comment| comment.id != id);
-        }
+        let draft = self.draft.as_mut().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?;
+        let index = draft
+            .comments
+            .iter()
+            .position(|comment| comment.id == id)
+            .ok_or_else(|| refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?;
+        draft.comments.remove(index);
+        self.locations.remove(index);
         Ok(())
     }
 
@@ -626,6 +623,13 @@ pub fn line_in((start, end): (u32, u32), line: i64) -> bool {
     (i64::from(start)..=i64::from(end)).contains(&line)
 }
 
-fn comment_lines(comment: &DraftCommentDto) -> Result<(u32, u32)> {
-    draft_lines(comment.line_start, comment.line_end)
+fn draft_locations(draft: Option<&ReviewDraftDto>) -> Result<Vec<CommentTarget>> {
+    draft
+        .into_iter()
+        .flat_map(|draft| &draft.comments)
+        .map(|comment| {
+            let (first, line) = draft_lines(comment.line_start, comment.line_end)?;
+            Ok(CommentTarget { path: comment.path.clone(), side: comment.side, first, line })
+        })
+        .collect()
 }

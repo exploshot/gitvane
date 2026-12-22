@@ -74,10 +74,6 @@ pub struct IssuePrefixSources {
     pub summaries: Vec<String>,
 }
 
-fn is_false(value: &bool) -> bool {
-    !value
-}
-
 pub fn issue_prefix_sources(path: &str) -> Result<IssuePrefixSources, Error> {
     let branches = git_engine::list_branch_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
     let snapshot = git_engine::capture_commit_graph_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
@@ -363,13 +359,13 @@ pub enum ReadOperation {
     },
     DiffFiles {
         target: DiffTarget,
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tracked_only: bool,
     },
     DiffStats {
         target: DiffTarget,
         paths: Vec<String>,
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tracked_only: bool,
     },
     DiffFile {
@@ -392,7 +388,7 @@ pub enum ReadOperation {
     DiffPath {
         target: DiffTarget,
         path: String,
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ignore_whitespace: bool,
     },
     DiffContext {
@@ -1094,6 +1090,7 @@ impl ReadResult {
 
 #[derive(Clone, Default)]
 pub struct ReadServices {
+    pub remote_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     pub graph_cache: Option<Arc<GraphCacheService>>,
     pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
     pub history_index: Option<Arc<HistoryIndexService>>,
@@ -1694,7 +1691,11 @@ fn dispatch_read(
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }
         ReadOperation::RemoteShow { name } => {
-            git_engine::show_remote(path, &name, environment).map(ReadResult::RemoteShow)
+            let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
+                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+            })?;
+            git_engine::show_remote(path, &name, source, environment, checkpoint)
+                .map(ReadResult::RemoteShow)
         }
         ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
             git_engine::configured_fetch_refspecs(path, &remote_name, environment)
@@ -2083,7 +2084,7 @@ fn dispatch_read(
                 },
             )?))
         }
-        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveHeadCommit {} => {
             git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
         }

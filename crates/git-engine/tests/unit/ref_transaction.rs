@@ -200,14 +200,7 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
     .unwrap();
     std::fs::write(hook.with_file_name("reference-transaction.body"), "#!/bin/sh\nexit 1\n")
         .unwrap();
-    assert!(
-        crate::pre_push_hook::hook_installed(
-            &repo,
-            GitEnvironmentPolicy::ScrubInherited,
-            "reference-transaction"
-        )
-        .unwrap()
-    );
+    assert!(crate::pre_push_hook::hook_installed(&repo, "reference-transaction").unwrap());
     let error = crate::pre_push_hook::run_hook(
         &repo,
         GitEnvironmentPolicy::ScrubInherited,
@@ -221,18 +214,11 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
     std::fs::remove_file(&hook).unwrap();
     std::fs::write(&hook, "exit 1").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(
-        !crate::pre_push_hook::hook_installed(
-            &repo,
-            GitEnvironmentPolicy::ScrubInherited,
-            "reference-transaction"
-        )
-        .unwrap()
-    );
+    assert!(!crate::pre_push_hook::hook_installed(&repo, "reference-transaction").unwrap());
 }
 
 #[test]
-fn checked_out_refusal_names_the_checkout_and_skips_a_bare_main_repository() {
+fn checked_out_refusal_names_the_checkout_or_the_bare_repository() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let mut cases = 0;
@@ -268,9 +254,75 @@ fn checked_out_refusal_names_the_checkout_and_skips_a_bare_main_repository() {
             }
         };
         assert_eq!(refused("linked"), Some(checkout));
-        assert_eq!(refused("trunk"), (!bare).then_some(main));
-        assert_eq!(repo.find_reference("refs/heads/trunk").is_ok(), !bare);
+        assert_eq!(refused("trunk"), Some(main));
+        assert!(repo.find_reference("refs/heads/trunk").is_ok());
         cases += 1;
     }
     assert_eq!(cases, 2);
+}
+
+#[test]
+fn a_branch_held_by_a_rebase_or_bisect_in_a_linked_worktree_is_not_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let repo = Repository::init(base.join("main")).unwrap();
+    let signature = Signature::now("test", "test@example.test").unwrap();
+    let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let oid = repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    repo.branch("held", &repo.find_commit(oid).unwrap(), false).unwrap();
+    let checkout = base.join("linked");
+    repo.worktree("linked", &checkout, None).unwrap();
+    Repository::open(&checkout).unwrap().set_head_detached(oid).unwrap();
+    let admin = repo.path().join("worktrees/linked");
+    let delete = || {
+        let branch = repo.find_branch("held", git2::BranchType::Local).unwrap();
+        super::delete_branch(&repo, &branch, GitEnvironmentPolicy::ScrubInherited)
+    };
+    for (file, content) in [
+        ("rebase-merge/head-name", "refs/heads/held\n"),
+        ("rebase-apply/head-name", "refs/heads/held\n"),
+        ("rebase-merge/update-refs", "refs/heads/other\n0\n0\nrefs/heads/held\n0\n0\n"),
+        ("BISECT_START", "held\n"),
+    ] {
+        let state = admin.join(file);
+        std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+        std::fs::write(&state, content).unwrap();
+        assert!(
+            matches!(
+                delete(),
+                Err(shared_errors::Error::WorktreeBranchCheckedOut { worktree_path, .. })
+                    if std::path::Path::new(&worktree_path) == checkout
+            ),
+            "{file}"
+        );
+        std::fs::remove_file(&state).unwrap();
+    }
+    for path in ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"] {
+        let state = admin.join(path);
+        std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+        std::fs::write(&state, b"unrelated-\xff\n").unwrap();
+        super::refuse_checked_out_branch(&repo, "held").unwrap();
+        std::fs::remove_file(state).unwrap();
+    }
+    let state = admin.join("rebase-merge/update-refs");
+    let mut large = b"refs/heads/unrelated\n0\n0\n".repeat(4096);
+    assert!(large.len() > 64 * 1024);
+    std::fs::write(&state, &large).unwrap();
+    super::refuse_checked_out_branch(&repo, "held").unwrap();
+    large.extend_from_slice(b"refs/heads/held\n0\n0\n");
+    std::fs::write(&state, large).unwrap();
+    assert!(matches!(delete(), Err(shared_errors::Error::WorktreeBranchCheckedOut { .. })));
+    std::fs::remove_file(state).unwrap();
+    repo.refdb().unwrap().compress().unwrap();
+    assert!(!repo.path().join("refs/heads/held").exists());
+    let head = admin.join("HEAD");
+    let original_head = std::fs::read(&head).unwrap();
+    std::fs::remove_file(&head).unwrap();
+    std::os::unix::fs::symlink("refs/heads/held", &head).unwrap();
+    assert_eq!(std::fs::read(&head).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert!(matches!(delete(), Err(shared_errors::Error::WorktreeBranchCheckedOut { .. })));
+    std::fs::remove_file(&head).unwrap();
+    std::fs::write(head, original_head).unwrap();
+    delete().unwrap();
+    assert!(repo.find_branch("held", git2::BranchType::Local).is_err());
 }

@@ -113,7 +113,8 @@ pub fn load(repository: Option<&Path>) -> Result<Vec<SigningRow>> {
             path.to_str().ok_or_else(|| Error::Validation { reason: PATH_UNREADABLE.to_owned() })
         })
         .transpose()?;
-    git_engine::get_signing_settings(path).map(|settings| signing_rows(&settings))
+    git_engine::get_signing_settings(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .map(|settings| signing_rows(&settings))
 }
 
 pub fn save(key: SigningKey, value: SettingValue) -> Result<()> {

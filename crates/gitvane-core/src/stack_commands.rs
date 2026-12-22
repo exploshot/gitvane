@@ -171,7 +171,6 @@ fn stored_stack_operation_to_dto(
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_restack_clock";
-const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 pub(crate) const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
 const STACK_ADOPTION_TARGET_INVALID: &str = "stack candidate overlaps another saved stack";
@@ -221,14 +220,7 @@ pub fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {
 }
 
 fn now_unix_ms() -> shared_errors::Result<i64> {
-    workspace_runtime::unix_millis::now().map_err(|error| match error {
-        workspace_runtime::unix_millis::UnixMillisError::Clock(error) => {
-            Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") }
-        }
-        workspace_runtime::unix_millis::UnixMillisError::Overflow(_) => {
-            Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() }
-        }
-    })
+    crate::stack_submission::now_unix_ms_for(CLOCK_OPERATION)
 }
 
 fn generate_stack_operation_id() -> shared_errors::Result<StackOperationId> {

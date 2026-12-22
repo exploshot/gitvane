@@ -745,55 +745,53 @@ impl McpServerDefinition {
     }
 }
 
-fn validate_mcp_servers(servers: &[McpServerDefinition]) -> Result<()> {
-    if servers.len() > MAX_MCP_SERVERS {
-        return Err(Rejection::TooManyEntries {
-            field: FIELD_MCP_SERVERS,
-            count: servers.len(),
-            max: MAX_MCP_SERVERS,
-        });
+fn validate_bounded_collection<T>(
+    items: &[T],
+    max: usize,
+    field: &'static str,
+    validate_item: impl Fn(&T) -> Result<()>,
+    same_id: impl Fn(&T, &T) -> bool,
+) -> Result<()> {
+    if items.len() > max {
+        return Err(Rejection::TooManyEntries { field, count: items.len(), max });
     }
-    for (index, server) in servers.iter().enumerate() {
-        server.validate()?;
-        if servers[..index].iter().any(|earlier| earlier.id == server.id) {
-            return Err(Rejection::DuplicateEntry { field: FIELD_MCP_SERVERS });
+    for (index, item) in items.iter().enumerate() {
+        validate_item(item)?;
+        if items[..index].iter().any(|earlier| same_id(earlier, item)) {
+            return Err(Rejection::DuplicateEntry { field });
         }
     }
     Ok(())
+}
+
+fn validate_mcp_servers(servers: &[McpServerDefinition]) -> Result<()> {
+    validate_bounded_collection(
+        servers,
+        MAX_MCP_SERVERS,
+        FIELD_MCP_SERVERS,
+        McpServerDefinition::validate,
+        |a, b| a.id == b.id,
+    )
 }
 
 fn validate_rules(rules: &[ConfigurationRule]) -> Result<()> {
-    if rules.len() > MAX_RULES {
-        return Err(Rejection::TooManyEntries {
-            field: FIELD_RULES,
-            count: rules.len(),
-            max: MAX_RULES,
-        });
-    }
-    for (index, rule) in rules.iter().enumerate() {
-        rule.validate()?;
-        if rules[..index].iter().any(|earlier| earlier.id == rule.id) {
-            return Err(Rejection::DuplicateEntry { field: FIELD_RULES });
-        }
-    }
-    Ok(())
+    validate_bounded_collection(
+        rules,
+        MAX_RULES,
+        FIELD_RULES,
+        ConfigurationRule::validate,
+        |a, b| a.id == b.id,
+    )
 }
 
 fn validate_skills(skills: &[SkillReference]) -> Result<()> {
-    if skills.len() > MAX_SKILLS {
-        return Err(Rejection::TooManyEntries {
-            field: FIELD_SKILLS,
-            count: skills.len(),
-            max: MAX_SKILLS,
-        });
-    }
-    for (index, skill) in skills.iter().enumerate() {
-        skill.validate()?;
-        if skills[..index].iter().any(|earlier| earlier.id == skill.id) {
-            return Err(Rejection::DuplicateEntry { field: FIELD_SKILLS });
-        }
-    }
-    Ok(())
+    validate_bounded_collection(
+        skills,
+        MAX_SKILLS,
+        FIELD_SKILLS,
+        SkillReference::validate,
+        |a, b| a.id == b.id,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

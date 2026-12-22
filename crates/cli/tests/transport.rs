@@ -489,10 +489,7 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     add_remote(&fixture.repo, "origin", &bare_path);
     let seed = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
     assert_eq!(seed.0, 0, "{}", seed.1);
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
+    test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
 
     std::fs::write(fixture.path.join(common::TRACKED), "local change\n").unwrap();
     let mut index = fixture.repo.index().unwrap();

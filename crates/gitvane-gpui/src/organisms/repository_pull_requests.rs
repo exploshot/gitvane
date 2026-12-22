@@ -234,7 +234,7 @@ fn local_list(
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    v_flex().debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned()).flex_1().min_h_0().child(
+    v_flex().debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned()).min_h_0().child(
         v_flex()
             .gap_1()
             .child(section_title(copy::REPO_PR_LOCAL_TITLE))
@@ -247,7 +247,7 @@ fn local_list(
             })
             .child(local_form(form, branches, on_action))
             .min_h_0()
-            .scroll_y(REPO_PR_LOCAL_SELECTOR),
+            .scroll_y_fit(REPO_PR_LOCAL_SELECTOR),
     )
 }
 
@@ -335,7 +335,7 @@ fn body_content(
             .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => {
-            local_list(rows, view.local_form, &view.branches, on_action)
+            local_list(rows, view.local_form, &view.branches, on_action).flex_1()
         }
         RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }

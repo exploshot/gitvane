@@ -1342,11 +1342,6 @@ impl RunServices {
             }
             _ => None,
         };
-        if let agents::RunLaunch::HostProcess(host) = &mut launch {
-            host.profile = Arc::new(
-                host.profile.as_ref().clone().with_working_directory(directory.directory()),
-            );
-        }
         let common_directory = File::from(
             open(
                 admission.common(),

@@ -106,7 +106,7 @@ fn unix_only() {}
             repin.triple_platform('wasm32-unknown-unknown')
 
     def test_recomputed_empty_population_is_rejected(self):
-        with mock.patch.object(repin, 'source_tests', return_value=[]), mock.patch.object(repin, 'dev_features', return_value=set()):
+        with mock.patch.object(repin, 'source_tests', return_value=[]):
             with self.assertRaisesRegex(ValueError, 'empty population'):
                 lane = mock.Mock(CONSOLIDATED_TESTS={'sample': ('target', 1)})
                 repin.populate(lane, repin.run_names(lane))
@@ -130,19 +130,19 @@ fn unix_only() {}
             main = Path(directory) / 'main.rs'
             main.write_text('#[test]\nfn first() {}\n')
             pins = "AARCH64_LINUX_AGENT_TEST_COUNT = 0\nAARCH64_LINUX_AGENT_NAME_DIGEST = ''\n"
-            first = repin.aarch64_agent_pins(pins, repin.aarch64_names(main, set()))
+            first = repin.aarch64_agent_pins(pins, repin.aarch64_names(main))
             self.assertEqual(repin.assignment_value(first, 'AARCH64_LINUX_AGENT_TEST_COUNT'), 1)
             self.assertEqual(repin.assignment_value(first, 'AARCH64_LINUX_AGENT_NAME_DIGEST'),
                              repin.digest(['first'], 'agents'))
             main.write_text('#[test]\nfn first() {}\n#[test]\nfn second() {}\n')
-            second = repin.aarch64_agent_pins(first, repin.aarch64_names(main, set()))
+            second = repin.aarch64_agent_pins(first, repin.aarch64_names(main))
             self.assertEqual(repin.assignment_value(second, 'AARCH64_LINUX_AGENT_TEST_COUNT'), 2)
             self.assertEqual(repin.assignment_value(second, 'AARCH64_LINUX_AGENT_NAME_DIGEST'),
                              repin.digest(['first', 'second'], 'agents'))
             self.assertNotEqual(first, second)
             main.write_text('')
             with self.assertRaisesRegex(ValueError, 'empty aarch64 linux population'):
-                repin.aarch64_names(main, set())
+                repin.aarch64_names(main)
 
     def test_current_tree_pins_match_source(self):
         spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)

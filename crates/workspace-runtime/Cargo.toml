@@ -5,10 +5,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[features]
-lease-test-support = []
-test-support = ["store/test-support", "agents/test-support"]
-
 [dependencies]
 agents = { workspace = true }
 base64 = { workspace = true }
@@ -38,9 +34,7 @@ team-docs = { workspace = true }
 getrandom = { workspace = true }
 
 [dev-dependencies]
-workspace-runtime = { path = ".", features = ["test-support"] }
 git2 = { workspace = true }
-store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 tempfile = { workspace = true }
 git-fixtures = { package = "test-support", path = "../test-support" }
@@ -52,4 +46,3 @@ path = "tests/workspace-runtime/main.rs"
 [[test]]
 name = "status_cache"
 path = "tests/status_cache.rs"
-required-features = ["test-support"]

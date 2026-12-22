@@ -19,7 +19,6 @@ sha2 = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
 
 [dev-dependencies]
-store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 tempfile = { workspace = true }
 git2 = { workspace = true }

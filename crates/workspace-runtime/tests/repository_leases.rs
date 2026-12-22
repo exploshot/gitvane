@@ -7,7 +7,6 @@ use agents::RepositoryLeaseAcquire;
 use agents::RepositoryLeaseBackend;
 use agents::RepositoryLeaseHolder;
 use agents::RepositoryLeasePermit;
-#[cfg(feature = "lease-test-support")]
 use std::io::BufRead;
 use std::io::Read;
 use std::io::Write;
@@ -25,17 +24,12 @@ use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
-#[cfg(feature = "lease-test-support")]
 use crate::stored_devices::CONTROL_HEADER_SIZE;
-#[cfg(feature = "lease-test-support")]
 use crate::stored_devices::LOCK_SLOT_SIZE;
-#[cfg(feature = "lease-test-support")]
 use crate::stored_devices::rewrite_stored_devices;
 
-#[cfg(feature = "lease-test-support")]
 type LeaseTestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
-#[cfg(feature = "lease-test-support")]
 fn change_lease_device_records(path: &std::path::Path) -> LeaseTestResult<()> {
     let repository =
         path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
@@ -180,7 +174,6 @@ fn request(path: &std::path::Path) -> RepositoryLeaseAcquire {
     .unwrap()
 }
 
-#[cfg(feature = "lease-test-support")]
 fn current_status(
     backend: &RepositoryLocalLeaseBackend,
     path: &std::path::Path,
@@ -197,7 +190,6 @@ fn current_status(
     Ok(current)
 }
 
-#[cfg(feature = "lease-test-support")]
 #[test]
 fn stale_stored_device_is_foreign_and_auto_repairs() -> LeaseTestResult<()> {
     let (_root, scope, path) = setup();

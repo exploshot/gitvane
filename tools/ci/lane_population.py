@@ -157,16 +157,15 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 420),
     'shared-errors': ('shared_errors_integration', 15),
     'shared-types': ('shared_types_integration', 214),
-    'workspace-runtime': ('workspace_runtime_integration', 576),
+    'workspace-runtime': ('workspace_runtime_integration', 577),
     'gitvane-cli': ('gitvane_cli_integration', 569),
     'gitvane-gpui': ('gitvane_gpui_integration', 328),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
-    ('agents', 'agents_integration', None, None): 224,
+    ('agents', 'agents_integration', None): 224,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 223, 'git-engine': 978, 'shared-types': 215, 'workspace-runtime': 576, 'gitvane-cli': 567, 'providers': 419}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 577}
+MACOS_CONSOLIDATED_TESTS = {'agents': 223, 'git-engine': 978, 'shared-types': 215, 'workspace-runtime': 577, 'gitvane-cli': 567, 'providers': 419}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 7),
     ('gitvane-core', 'remote_consent', 7),
@@ -205,7 +204,6 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 577)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/team_document_replica_iroh': 'bea610bc647008e35a7957b8f11f6087e811f9f19794ab0484799e2d382a3c2a',
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
@@ -236,8 +234,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '74ce4443383c34859d8c3ec77ad2c2e39aeb5e97a1c440953403e95600c557fd',
     'gitvane-cli': '0082ae9000904d5452c7c5ab9345a07ff0d6e2bf248346f41302cce4bd35056b',
     'gitvane-gpui': 'a99e600075a39b1cde66ada974a23b5d8578d60837acb260771e64cd5672e3be',
-    'workspace-runtime': 'ffc08aeaf073bc2aaef879ad99f714de420b51243313d0942f88b47990761e59',
-    'workspace-runtime+lease-test-support': '8ce6bdcd556acc348c6c47aa51d113dc8a674af514b7239b6742cc4bb1b55040',
+    'workspace-runtime': '8ce6bdcd556acc348c6c47aa51d113dc8a674af514b7239b6742cc4bb1b55040',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -252,8 +249,7 @@ MACOS_NAME_DIGESTS = {
     'agents': 'e79c47d9c6822f7f4a1564ce76378b223f77012730c9307953c2a6314b8fb030',
     'shared-types': 'c77eb7a1aa47b7cd10bc3173d09057a78a7210c61c9358bada7a4396568cc959',
     'gitvane-cli': 'dfa74c042363d7d473df32b85ac1ee05892e9cc4c11a99bff2bd0c67d63ac09f',
-    'workspace-runtime': '27630f90dc84841bb4f3abdd23ee7cb7d4abfb7a760623f1f7418f0df7a5ed0c',
-    'workspace-runtime+lease-test-support': '9ca72048ed71a4e4f69c06a247cb0a58a8079bcb8bb6edcf81fc900135717b4e',
+    'workspace-runtime': '9ca72048ed71a4e4f69c06a247cb0a58a8079bcb8bb6edcf81fc900135717b4e',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 413),
@@ -523,29 +519,27 @@ def is_aarch64_linux():
     return sys.platform == 'linux' and platform.machine() in AARCH64_MACHINES
 
 
-def expected_discovered(package, target, expected, features=None, skip=None):
+def expected_discovered(package, target, expected, skip=None):
     if sys.platform == 'darwin':
-        if features is not None:
-            expected = MACOS_FEATURE_TESTS.get((package, features), expected)
-        elif package in MACOS_CONSOLIDATED_TESTS:
+        if package in MACOS_CONSOLIDATED_TESTS:
             expected = MACOS_CONSOLIDATED_TESTS[package]
             if skip is not None:
                 unfiltered = CONSOLIDATED_TESTS[package][1]
                 filtered = FILTERED_TESTS[package][1]
                 expected -= unfiltered - filtered
     elif is_aarch64_linux():
-        expected = AARCH64_LINUX_CONSOLIDATED_TESTS.get((package, target), expected)
+        expected = AARCH64_LINUX_CONSOLIDATED_TESTS.get((package, target, skip), expected)
     return expected
 
 
-def assert_discovered(package, target, expected, listing, features=None, skip=None):
+def assert_discovered(package, target, expected, listing, skip=None):
     if skip is not None:
         listing = skipped_listing(listing, skip)
-    expected = expected_discovered(package, target, expected, features, skip)
-    check_listing(package, target, expected, listing, features, skip)
+    expected = expected_discovered(package, target, expected, skip)
+    check_listing(package, target, expected, listing, skip)
 
 
-def check_listing(package, target, expected, output, features=None, skip=None):
+def check_listing(package, target, expected, output, skip=None):
     names = DISCOVERED_TEST.findall(output)
     summaries = DISCOVERED_SUMMARY.findall(output)
     if len(summaries) != 1 or len(names) != expected or int(summaries[0][0]) != expected:
@@ -570,16 +564,13 @@ def check_listing(package, target, expected, output, features=None, skip=None):
     if package == 'git-engine':
         assert_restored_commit_row_tests(names)
     if skip is None:
-        identity = inventory
-        if features is not None:
-            identity = f'{identity}+{features}'
-        expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
+        expected_digest = EXPECTED_NAME_DIGESTS.get(inventory)
         if sys.platform == 'darwin':
-            expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
+            expected_digest = MACOS_NAME_DIGESTS.get(inventory, expected_digest)
         elif is_aarch64_linux():
-            expected_digest = AARCH64_LINUX_NAME_DIGESTS.get(identity, expected_digest)
+            expected_digest = AARCH64_LINUX_NAME_DIGESTS.get(inventory, expected_digest)
         if expected_digest is None:
-            raise ValueError(f'{identity}: no approved test inventory')
+            raise ValueError(f'{inventory}: no approved test inventory')
         added = set(ADDED_TEST_NAMES.get(package, ())) if inventory == package else set()
         baseline_names = (
             name for name in names
@@ -590,7 +581,7 @@ def check_listing(package, target, expected, output, features=None, skip=None):
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:
             raise ValueError(
-                f'{identity}: discovered test names differ from approved inventory; '
+                f'{inventory}: discovered test names differ from approved inventory; '
                 f'expected digest {expected_digest}, actual digest {actual_digest}, '
                 f'discovered count {len(names)}'
             )
@@ -645,12 +636,8 @@ def consolidated(workspace_manifest):
     requests = consolidated_requests()
     if not requests:
         raise ValueError('no consolidated test population requested')
-    unified_package, unified_target, unified_features, unified_expected = FEATURE_TESTS
     for package, target, expected, skip in requests:
-        features = None
-        if (package, target) == (unified_package, unified_target):
-            features, expected = unified_features, unified_expected
-        assert_discovered(package, target, expected, prepared_listing(workspace, package, target), features, skip)
+        assert_discovered(package, target, expected, prepared_listing(workspace, package, target), skip)
 
 
 def main(argv, launcher=None):

@@ -1712,8 +1712,7 @@ async fn execute_in_worktree(
             definition.args.iter().map(OsString::from).collect(),
             Vec::new(),
         )
-        .map_err(worker_error)?
-        .with_working_directory(identity.directory());
+        .map_err(worker_error)?;
         let task = GuestTask::new(WorkerProcessLaunch {
             profile: Arc::new(profile),
             input: None,

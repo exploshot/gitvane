@@ -122,9 +122,10 @@ SERIAL_BUDGET_TESTS = {
         'version_rejects_extra_arguments_and_mixed_discovery_flags',
     ),
     'git-engine/git_engine': (
-        'subtrees::fetch_process::tests::stalled_http_server_has_a_deadline_and_its_socket_is_closed',
-        'subtrees::fetch_process::tests::authentication_refusal_never_prompts',
-        'subtrees::fetch_process::tests::deadline_closes_descendant_held_stderr_and_stops_descendant_work',
+        'subtrees::mutation::fetch_tests::stalled_http_checks_total_deadline_and_closes_socket',
+        'subtrees::mutation::fetch_tests::stalled_http_observes_cancellation_without_transfer_progress',
+        'subtrees::mutation::fetch_tests::trickled_http_headers_do_not_restart_the_total_deadline',
+        'subtrees::mutation::fetch_tests::dns::cancellation_interrupts_an_active_dns_lookup',
     ),
     'git-engine/git_engine_integration': (
         'clone_process::clone_process_cancel_terminates_the_child_and_removes_the_partial_destination',
@@ -197,6 +198,7 @@ SERIAL_BUDGET_TESTS = {
         'indexed_history_reads::revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget',
     ),
     'agents/agents_integration': (
+        'linux_backend::child_exit_wait_keeps_deadline_and_can_be_retried',
         'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
         'session::native_handshake_reader_rejects_silent_guest_within_deadline',
         'session::native_task_close_still_requires_peer_eof_before_deadline',

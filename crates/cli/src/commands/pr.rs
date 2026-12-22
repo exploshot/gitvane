@@ -1094,6 +1094,8 @@ pub async fn run(
     }
     let local = target.local()?;
     let sql = sql_store()?;
+    let run_action =
+        |write, action, names| pr_action::run_action(local, &sql, write, action, names);
     match command {
         PrCommand::List { state, page, limit } => {
             let linked = linked_account(&sql, local).await?;
@@ -1149,104 +1151,56 @@ pub async fn run(
         PrCommand::Link { command } => run_link(command, local, &sql).await,
         PrCommand::Merge { method, write } => {
             let action = ProviderPullRequestAction::Merge { method: method.into() };
-            pr_action::run_action(local, &sql, write, action, MERGE_NAMES).await
+            run_action(write, action, MERGE_NAMES).await
         }
         PrCommand::MergeOptions { read } => pr_action::run_merge_options(local, &sql, read).await,
         PrCommand::EnableAutoMerge { method, write } => {
             let action = ProviderPullRequestAction::EnableAutoMerge {
                 method: method.map(ProviderMergeMethod::from),
             };
-            pr_action::run_action(local, &sql, write, action, ENABLE_AUTO_MERGE_NAMES).await
+            run_action(write, action, ENABLE_AUTO_MERGE_NAMES).await
         }
         PrCommand::DisableAutoMerge { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::DisableAutoMerge,
-                DISABLE_AUTO_MERGE_NAMES,
-            )
-            .await
-        }
-        PrCommand::Enqueue { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::Enqueue,
-                ENQUEUE_NAMES,
-            )
-            .await
-        }
-        PrCommand::Dequeue { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::Dequeue,
-                DEQUEUE_NAMES,
-            )
-            .await
-        }
-        PrCommand::Close { write } => {
-            pr_action::run_action(local, &sql, write, ProviderPullRequestAction::Close, CLOSE_NAMES)
+            run_action(write, ProviderPullRequestAction::DisableAutoMerge, DISABLE_AUTO_MERGE_NAMES)
                 .await
         }
+        PrCommand::Enqueue { write } => {
+            run_action(write, ProviderPullRequestAction::Enqueue, ENQUEUE_NAMES).await
+        }
+        PrCommand::Dequeue { write } => {
+            run_action(write, ProviderPullRequestAction::Dequeue, DEQUEUE_NAMES).await
+        }
+        PrCommand::Close { write } => {
+            run_action(write, ProviderPullRequestAction::Close, CLOSE_NAMES).await
+        }
         PrCommand::Reopen { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::Reopen,
-                REOPEN_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::Reopen, REOPEN_NAMES).await
         }
         PrCommand::Ready { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::MarkReady,
-                READY_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::MarkReady, READY_NAMES).await
         }
         PrCommand::Draft { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::ConvertToDraft,
-                DRAFT_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::ConvertToDraft, DRAFT_NAMES).await
         }
         PrCommand::RerunChecks { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::RerunFailedChecks,
-                RERUN_CHECKS_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::RerunFailedChecks, RERUN_CHECKS_NAMES)
+                .await
         }
         PrCommand::RerunJob { job_id, write } => {
             let action = ProviderPullRequestAction::RerunJob { job_id };
-            pr_action::run_action(local, &sql, write, action, RERUN_JOB_NAMES).await
+            run_action(write, action, RERUN_JOB_NAMES).await
         }
         PrCommand::RequestReviewers { reviewers, write } => {
             let action = ProviderPullRequestAction::RequestReviewers { reviewers };
-            pr_action::run_action(local, &sql, write, action, REQUEST_REVIEWERS_NAMES).await
+            run_action(write, action, REQUEST_REVIEWERS_NAMES).await
         }
         PrCommand::RemoveReviewers { reviewers, write } => {
             let action = ProviderPullRequestAction::RemoveReviewers { reviewers };
-            pr_action::run_action(local, &sql, write, action, REMOVE_REVIEWERS_NAMES).await
+            run_action(write, action, REMOVE_REVIEWERS_NAMES).await
         }
         PrCommand::Labels { labels, write } => {
             let action = ProviderPullRequestAction::SetLabels { labels };
-            pr_action::run_action(local, &sql, write, action, LABELS_NAMES).await
+            run_action(write, action, LABELS_NAMES).await
         }
         PrCommand::Checkout { args } => pr_action::run_checkout(target, local, &sql, args).await,
         PrCommand::Create { args } => pr_create::run(target, local, &sql, args).await,

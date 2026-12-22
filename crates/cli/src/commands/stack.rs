@@ -523,24 +523,12 @@ enum StackResult {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct SubmissionConfirmation {
+struct Confirmation<T> {
     version: u32,
-    preview: StackSubmissionPreview,
+    preview: T,
 }
 
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct LandConfirmation {
-    version: u32,
-    preview: StackLandPreview,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct BindProviderConfirmation {
-    version: u32,
-    preview: StackProviderBindPreview,
-}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -616,10 +604,10 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::Restack { stack_id } => restack(local, stack_id).await,
         StackCommand::Continue { operation_id, branch_name } => {
-            continue_restack(local, operation_id, branch_name).await
+            continue_restack(local, operation_id, branch_name, false).await
         }
         StackCommand::Skip { operation_id, branch_name } => {
-            skip(local, operation_id, branch_name).await
+            continue_restack(local, operation_id, branch_name, true).await
         }
         StackCommand::Abort { operation_id } => abort(local, operation_id).await,
         StackCommand::RestorePoints { stack_id } => restore_points(local, stack_id).await,
@@ -690,10 +678,10 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::LandPreview { stack_id, token } => land_preview(local, stack_id, token).await,
         StackCommand::Land { stack_id, confirm, token } => {
-            land(local, stack_id, confirm, token).await
+            land(local, stack_id, confirm, token, false).await
         }
         StackCommand::LandRecover { stack_id, confirm, token } => {
-            land_recover(local, stack_id, confirm, token).await
+            land(local, stack_id, confirm, token, true).await
         }
     }
 }
@@ -1195,44 +1183,28 @@ async fn continue_restack(
     local: &Local,
     operation_id: String,
     branch_name: String,
+    skip_node: bool,
 ) -> Result<Output, Failure> {
     let store = open_store().await?;
     let job = stack_job_id();
+    let continue_operation = if skip_node {
+        stack_commands::skip_stack_restack_node_impl
+    } else {
+        stack_commands::continue_stack_restack_impl
+    };
     let operation = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
             let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-            stack_commands::continue_stack_restack_impl(
-                scope,
-                operation_id,
-                branch_name,
-                job,
-                &job_context,
-            )
+            continue_operation(scope, operation_id, branch_name, job, &job_context)
         })
         .await?;
     let text = views::stack::operation(&operation);
-    let result = StackResult::Continue(operation);
-    Output::new(CONTINUE_COMMAND, &result, text)
-}
-
-async fn skip(local: &Local, operation_id: String, branch_name: String) -> Result<Output, Failure> {
-    let store = open_store().await?;
-    let job = stack_job_id();
-    let operation = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-            stack_commands::skip_stack_restack_node_impl(
-                scope,
-                operation_id,
-                branch_name,
-                job,
-                &job_context,
-            )
-        })
-        .await?;
-    let text = views::stack::operation(&operation);
-    let result = StackResult::Skip(operation);
-    Output::new(SKIP_COMMAND, &result, text)
+    let (command, result) = if skip_node {
+        (SKIP_COMMAND, StackResult::Skip(operation))
+    } else {
+        (CONTINUE_COMMAND, StackResult::Continue(operation))
+    };
+    Output::new(command, &result, text)
 }
 
 async fn abort(local: &Local, operation_id: String) -> Result<Output, Failure> {
@@ -1309,26 +1281,30 @@ async fn submission_provider(
     Ok(LinkedSubmissionProvider::open(linked, store, provider_token, warnings).await?)
 }
 
-fn encode_submission_confirmation(preview: &StackSubmissionPreview) -> Result<String, Failure> {
-    let bytes = serde_json::to_vec(&SubmissionConfirmation {
+fn encode_confirmation<T: serde::Serialize + Clone>(
+    preview: &T,
+    invalid: &str,
+) -> Result<String, Failure> {
+    let bytes = serde_json::to_vec(&Confirmation {
         version: SUBMISSION_CONFIRMATION_VERSION,
         preview: preview.clone(),
     })
-    .map_err(|error| Error::Validation { reason: format!("{SUBMIT_TOKEN_INVALID}: {error}") })?;
+    .map_err(|error| Error::Validation { reason: format!("{invalid}: {error}") })?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn decode_submission_confirmation(token: &str) -> Result<StackSubmissionPreview, Failure> {
+fn decode_confirmation<T: serde::de::DeserializeOwned>(
+    token: &str,
+    invalid: &str,
+) -> Result<T, Failure> {
+    let invalid = || Error::Validation { reason: invalid.to_owned() };
     if token.len() > SUBMIT_TOKEN_MAX_BYTES {
-        return Err(Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() }.into());
+        return Err(invalid().into());
     }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(token)
-        .map_err(|_| Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() })?;
-    let confirmation: SubmissionConfirmation = serde_json::from_slice(&bytes)
-        .map_err(|_| Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() })?;
+    let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| invalid())?;
+    let confirmation: Confirmation<T> = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
-        return Err(Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() }.into());
+        return Err(invalid().into());
     }
     Ok(confirmation.preview)
 }
@@ -1384,7 +1360,7 @@ async fn submission_preview_with_token(
         )
     })
     .await?;
-    let confirmation_token = encode_submission_confirmation(&preview)?;
+    let confirmation_token = encode_confirmation(&preview, SUBMIT_TOKEN_INVALID)?;
     Ok((preview, confirmation_token))
 }
 
@@ -1394,7 +1370,7 @@ async fn submit(
     confirm: String,
     token: TokenArgs,
 ) -> Result<Output, Failure> {
-    let preview = decode_submission_confirmation(&confirm)?;
+    let preview: StackSubmissionPreview = decode_confirmation(&confirm, SUBMIT_TOKEN_INVALID)?;
     if preview.stack_id.as_str() != stack_id {
         return Err(Error::Validation { reason: SUBMIT_TOKEN_MISMATCH.to_owned() }.into());
     }
@@ -1477,38 +1453,16 @@ async fn submit_recover(
     Output::new(SUBMIT_RECOVER_COMMAND, &StackResult::SubmitRecover { operation, outcome }, text)
 }
 
-fn encode_bind_provider_confirmation(
-    preview: &StackProviderBindPreview,
-) -> Result<String, Failure> {
-    let bytes = serde_json::to_vec(&BindProviderConfirmation {
-        version: SUBMISSION_CONFIRMATION_VERSION,
-        preview: preview.clone(),
-    })
-    .map_err(|error| Error::Validation {
-        reason: format!("{BIND_PROVIDER_TOKEN_INVALID}: {error}"),
-    })?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
 fn decode_bind_provider_confirmation(
     token: &str,
     stack_id: &str,
 ) -> Result<StackProviderBindPreview, Failure> {
-    if token.len() > SUBMIT_TOKEN_MAX_BYTES {
-        return Err(Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() }.into());
-    }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(token)
-        .map_err(|_| Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() })?;
-    let confirmation: BindProviderConfirmation = serde_json::from_slice(&bytes)
-        .map_err(|_| Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() })?;
-    if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
-        return Err(Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() }.into());
-    }
-    if confirmation.preview.original.id.as_str() != stack_id {
+    let preview: StackProviderBindPreview =
+        decode_confirmation(token, BIND_PROVIDER_TOKEN_INVALID)?;
+    if preview.original.id.as_str() != stack_id {
         return Err(Error::Validation { reason: BIND_PROVIDER_TOKEN_MISMATCH.to_owned() }.into());
     }
-    Ok(confirmation.preview)
+    Ok(preview)
 }
 
 async fn bind_provider_preview(
@@ -1530,7 +1484,7 @@ async fn bind_provider_preview(
         )
     })
     .await?;
-    let confirmation_token = encode_bind_provider_confirmation(&preview)?;
+    let confirmation_token = encode_confirmation(&preview, BIND_PROVIDER_TOKEN_INVALID)?;
     let text = views::stack::bind_provider_preview(&preview, &confirmation_token);
     Output::new(
         BIND_PROVIDER_PREVIEW_COMMAND,
@@ -1566,31 +1520,12 @@ async fn bind_provider(
     Output::new(BIND_PROVIDER_COMMAND, &StackResult::BindProvider(Box::new(bound)), text)
 }
 
-fn encode_land_confirmation(preview: &StackLandPreview) -> Result<String, Failure> {
-    let bytes = serde_json::to_vec(&LandConfirmation {
-        version: SUBMISSION_CONFIRMATION_VERSION,
-        preview: preview.clone(),
-    })
-    .map_err(|error| Error::Validation { reason: format!("{LAND_TOKEN_INVALID}: {error}") })?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
 fn decode_land_confirmation(token: &str, stack_id: &str) -> Result<StackLandPreview, Failure> {
-    if token.len() > SUBMIT_TOKEN_MAX_BYTES {
-        return Err(Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() }.into());
-    }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(token)
-        .map_err(|_| Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() })?;
-    let confirmation: LandConfirmation = serde_json::from_slice(&bytes)
-        .map_err(|_| Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() })?;
-    if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
-        return Err(Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() }.into());
-    }
-    if confirmation.preview.stack_id.as_str() != stack_id {
+    let preview: StackLandPreview = decode_confirmation(token, LAND_TOKEN_INVALID)?;
+    if preview.stack_id.as_str() != stack_id {
         return Err(Error::Validation { reason: LAND_TOKEN_MISMATCH.to_owned() }.into());
     }
-    Ok(confirmation.preview)
+    Ok(preview)
 }
 
 async fn land_preview(
@@ -1622,7 +1557,7 @@ async fn land_preview(
         )
     })
     .await?;
-    let confirmation_token = encode_land_confirmation(&preview)?;
+    let confirmation_token = encode_confirmation(&preview, LAND_TOKEN_INVALID)?;
     let text = views::stack::land_preview(&preview, &confirmation_token);
     Output::new(
         LAND_PREVIEW_COMMAND,
@@ -1636,51 +1571,34 @@ async fn land(
     stack_id: String,
     confirm: String,
     token: TokenArgs,
+    recover: bool,
 ) -> Result<Output, Failure> {
     let preview = decode_land_confirmation(&confirm, &stack_id)?;
     let identity = identity_path(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
+    let interruption = if recover {
+        MutationInterruption::Unsupported
+    } else {
+        MutationInterruption::ResumableAtSafePoint
+    };
+    let land_operation = if recover {
+        gitvane_core::stack_land::recover_stack_land_impl
+    } else {
+        gitvane_core::stack_land::confirm_stack_land_impl
+    };
     let receipt = local
-        .stack_mutation(MutationInterruption::ResumableAtSafePoint, move |canonical, context| {
+        .stack_mutation(interruption, move |canonical, context| {
             context.checkpoint()?;
-            gitvane_core::stack_land::confirm_stack_land_impl(
-                store,
-                provider.as_ref(),
-                &identity,
-                &canonical,
-                preview,
-            )
+            land_operation(store, provider.as_ref(), &identity, &canonical, preview)
         })
         .await?;
     let recovery_token = receipt.recoverable.then_some(confirm);
     let text = views::stack::land_receipt(&receipt, recovery_token.as_deref());
-    Output::new(LAND_COMMAND, &StackResult::Land { receipt, recovery_token }, text)
-}
-
-async fn land_recover(
-    local: &Local,
-    stack_id: String,
-    confirm: String,
-    token: TokenArgs,
-) -> Result<Output, Failure> {
-    let preview = decode_land_confirmation(&confirm, &stack_id)?;
-    let identity = identity_path(local)?;
-    let store = open_store().await?;
-    let provider = submission_provider(local, &store, &token).await?;
-    let receipt = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
-            context.checkpoint()?;
-            gitvane_core::stack_land::recover_stack_land_impl(
-                store,
-                provider.as_ref(),
-                &identity,
-                &canonical,
-                preview,
-            )
-        })
-        .await?;
-    let recovery_token = receipt.recoverable.then_some(confirm);
-    let text = views::stack::land_receipt(&receipt, recovery_token.as_deref());
-    Output::new(LAND_RECOVER_COMMAND, &StackResult::LandRecover { receipt, recovery_token }, text)
+    let (command, result) = if recover {
+        (LAND_RECOVER_COMMAND, StackResult::LandRecover { receipt, recovery_token })
+    } else {
+        (LAND_COMMAND, StackResult::Land { receipt, recovery_token })
+    };
+    Output::new(command, &result, text)
 }

@@ -1,5 +1,5 @@
 use crate::commands::pr::linked_account;
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
@@ -44,20 +44,11 @@ const DEFAULT_GROUPING: GroupBy = GroupBy::Week;
 const ACTIVITY_PROGRESS_POLL: Duration = Duration::from_millis(100);
 const UNAVAILABLE: &str = "Repository activity is unavailable.\n";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum GroupBy {
-    Day,
-    Week,
-    Month,
-}
-
-impl From<GroupBy> for ActivityGrouping {
-    fn from(value: GroupBy) -> Self {
-        match value {
-            GroupBy::Day => Self::Day,
-            GroupBy::Week => Self::Week,
-            GroupBy::Month => Self::Month,
-        }
+crate::value_enum! {
+    pub enum GroupBy => ActivityGrouping {
+        Day,
+        Week,
+        Month,
     }
 }
 
@@ -184,10 +175,7 @@ pub fn settle_activity(
     output: Result<Output, Failure>,
     closed: Result<(), Error>,
 ) -> Result<Output, Failure> {
-    match Failure::settle(output, closed) {
-        Err(error) => activity_read_failure(error),
-        other => other,
-    }
+    Failure::settle(output, closed).or_else(activity_read_failure)
 }
 
 pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
@@ -529,13 +517,10 @@ impl InsightsCommand {
 pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         InsightsCommand::Messages => render(read(target, None).await?),
-        InsightsCommand::Hotspots { since } => {
-            run_history(InsightsCommand::Hotspots { since }, target).await
+        command @ (InsightsCommand::Hotspots { .. } | InsightsCommand::Owners { .. }) => {
+            run_history(command, target).await
         }
         InsightsCommand::Coupling { path } => coupling(path, target).await,
-        InsightsCommand::Owners { since } => {
-            run_history(InsightsCommand::Owners { since }, target).await
-        }
         InsightsCommand::Activity { from_day, through_day, group_by } => {
             activity(from_day, through_day, group_by, target).await
         }
@@ -546,7 +531,7 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             let result =
                 match target.read(ReadOperation::HistorySize { scope: refs.into_scope() }).await {
                     Ok(result) => result,
-                    Err(error) if unavailable_size_read(&error) => {
+                    Err(error) if unavailable_read(&error) => {
                         return unavailable(size_unavailable_reason(&error));
                     }
                     Err(error) => return Err(error),
@@ -562,11 +547,7 @@ pub fn unavailable_open(
     _global: &GlobalArgs,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
-    if !(if matches!(kind, InsightsKind::Size) {
-        unavailable_size_read(&error)
-    } else {
-        unavailable_read(&error)
-    }) {
+    if !unavailable_read(&error) {
         return Err(error);
     }
     if matches!(kind, InsightsKind::Size) {
@@ -580,22 +561,16 @@ pub fn settle_messages_size(
     closed: Result<(), shared_errors::Error>,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
-    match outcome {
-        Ok(output) => match closed {
-            Ok(()) => Ok(output),
-            Err(error) => unavailable_close(error, kind),
-        },
-        Err(error) => Failure::settle(Err(error), closed),
+    match (outcome, closed) {
+        (Ok(output), Ok(())) => Ok(output),
+        (Ok(_), Err(error)) => unavailable_close(error, kind),
+        (Err(error), closed) => Failure::settle(Err(error), closed),
     }
 }
 
 fn unavailable_close(error: shared_errors::Error, kind: InsightsKind) -> Result<Output, Failure> {
     let failure = Failure::Local(error);
-    if !(if matches!(kind, InsightsKind::Size | InsightsKind::Coupling) {
-        unavailable_size_read(&failure)
-    } else {
-        unavailable_read(&failure)
-    }) {
+    if !unavailable_read(&failure) {
         return Err(failure);
     }
     match kind {
@@ -691,10 +666,6 @@ fn coupling_loss(error: &Failure) -> Option<CouplingUnavailableReason> {
     } else {
         None
     }
-}
-
-fn unavailable_size_read(error: &Failure) -> bool {
-    repository_gone(error) || remote_session_gone(error)
 }
 
 pub fn unavailable(reason: HistorySizeUnavailable) -> Result<Output, Failure> {
@@ -835,10 +806,7 @@ pub fn settle(
     outcome: Result<Output, Failure>,
     released: Result<(), Error>,
 ) -> Result<Output, Failure> {
-    match Failure::settle(outcome, released) {
-        Err(error) => unavailable_for(command, error),
-        other => other,
-    }
+    Failure::settle(outcome, released).or_else(|error| unavailable_for(command, error))
 }
 
 fn window_start(since: Option<i64>) -> Result<i64, Error> {

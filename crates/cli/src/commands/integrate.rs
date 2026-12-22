@@ -2,7 +2,7 @@ use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::{BranchIntegrationRejection, Error, ErrorClass};
 use shared_types::{
@@ -38,20 +38,11 @@ const SESSION_READY: &str = " (ready to continue)";
 const SESSION_UNAVAILABLE: &str = " (unavailable)";
 const NO_RESOLVED_PATHS: &str = "none";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum IntegrationKind {
-    FastForward,
-    Merge,
-    Rebase,
-}
-
-impl From<IntegrationKind> for BranchIntegrationOperation {
-    fn from(value: IntegrationKind) -> Self {
-        match value {
-            IntegrationKind::FastForward => Self::FastForward,
-            IntegrationKind::Merge => Self::Merge,
-            IntegrationKind::Rebase => Self::Rebase,
-        }
+crate::value_enum! {
+    pub enum IntegrationKind => BranchIntegrationOperation {
+        FastForward,
+        Merge,
+        Rebase,
     }
 }
 

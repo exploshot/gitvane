@@ -3,7 +3,7 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views;
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use gitvane_core::agent_tooling::{
     SharedToolingService, redact_agent_tooling_error, tooling_service,
 };
@@ -85,20 +85,11 @@ pub enum ToolCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ScopeValue {
-    PerRun,
-    PerRepository,
-    Global,
-}
-
-impl From<ScopeValue> for ToolApprovalScope {
-    fn from(value: ScopeValue) -> Self {
-        match value {
-            ScopeValue::PerRun => Self::PerRun,
-            ScopeValue::PerRepository => Self::PerRepository,
-            ScopeValue::Global => Self::Global,
-        }
+crate::value_enum! {
+    pub enum ScopeValue => ToolApprovalScope {
+        PerRun,
+        PerRepository,
+        Global,
     }
 }
 

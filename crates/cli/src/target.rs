@@ -201,10 +201,25 @@ impl PathDisplay {
         for component in &target_components[common..] {
             relative.push(component.as_os_str());
         }
-        relative.to_str().map(str::to_owned).ok_or_else(|| {
-            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
-        })
+        owned_path_string(&relative)
     }
+}
+
+macro_rules! remote_operation {
+    ($name:ident($operation:ident: $operation_type:ty) -> $result_type:ty;
+        $variant:ident($request:expr); $command:expr;
+        |$remote:ident, $result:ident| $valid:expr
+    ) => {
+        pub async fn $name(&self, $operation: $operation_type) -> Result<$result_type, Failure> {
+            let Self::Remote($remote) = self else {
+                return Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into());
+            };
+            match $remote.request(RepositoryOperation::$variant($request)).await? {
+                RepositoryResult::$variant($result) if $valid => Ok($result),
+                _ => Err(result_mismatch($command)),
+            }
+        }
+    };
 }
 
 impl Target {
@@ -429,9 +444,7 @@ impl Target {
                     Err(error) if error.kind() == ErrorKind::PermissionDenied => path,
                     Err(_) => return Err(Error::RepositoryPathUnavailable { path }.into()),
                 };
-                canonical.to_str().map(str::to_owned).ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
-                })
+                owned_path_string(&canonical)
             }
             Self::Remote(_) => Ok(value.to_owned()),
         }
@@ -441,9 +454,7 @@ impl Target {
         match self {
             Self::Remote(_) => Ok(PathDisplay::RootRelative),
             Self::Local(local) => {
-                let path = local.path.to_str().ok_or_else(|| Error::Validation {
-                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-                })?;
+                let path = local.repository_path()?;
                 if local.display_directory.starts_with(&local.path)
                     && git_engine::status_relative_paths(path)?
                 {
@@ -526,7 +537,7 @@ impl Target {
         &self,
         operation: RepositorySettingsOperation,
     ) -> Result<RepositorySettings, Failure> {
-        match self {
+        let result = match self {
             Self::Local(local) => {
                 let remote =
                     Remote::discover_for_repository_at(&local.path, local.owner_runtime.as_deref())
@@ -534,18 +545,15 @@ impl Target {
                         .ok_or(Error::RemoteSessionUnavailable)?;
                 let output = remote.request(RepositoryOperation::Settings(operation)).await;
                 let closed = remote.close().await;
-                let result = Failure::settle(output, closed)?;
-                match result {
-                    RepositoryResult::Settings(settings) => Ok(settings),
-                    _ => Err(result_mismatch(SETTINGS_COMMAND)),
-                }
+                Failure::settle(output, closed)?
             }
             Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::Settings(operation)).await? {
-                    RepositoryResult::Settings(settings) => Ok(settings),
-                    _ => Err(result_mismatch(SETTINGS_COMMAND)),
-                }
+                remote.request(RepositoryOperation::Settings(operation)).await?
             }
+        };
+        match result {
+            RepositoryResult::Settings(settings) => Ok(settings),
+            _ => Err(result_mismatch(SETTINGS_COMMAND)),
         }
     }
 
@@ -563,69 +571,28 @@ impl Target {
         }
     }
 
-    pub async fn agent_run(&self, operation: AgentRunOperation) -> Result<AgentRunResult, Failure> {
-        match self {
-            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
-            Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::AgentRun(operation)).await? {
-                    RepositoryResult::AgentRun(result) => Ok(result),
-                    _ => Err(result_mismatch(AGENT_RUN_COMMAND)),
-                }
-            }
-        }
+    remote_operation! {
+        agent_run(operation: AgentRunOperation) -> AgentRunResult;
+        AgentRun(operation); AGENT_RUN_COMMAND;
+        |remote, result| true
     }
 
-    pub async fn flow(&self, operation: FlowOperation) -> Result<FlowResult, Failure> {
-        match self {
-            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
-            Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::Flow(operation.clone())).await? {
-                    RepositoryResult::Flow(result)
-                        if result.matches(&operation, &remote.repository_path) =>
-                    {
-                        Ok(result)
-                    }
-                    _ => Err(result_mismatch(FLOW_COMMAND)),
-                }
-            }
-        }
+    remote_operation! {
+        flow(operation: FlowOperation) -> FlowResult;
+        Flow(operation.clone()); FLOW_COMMAND;
+        |remote, result| result.matches(&operation, &remote.repository_path)
     }
 
-    pub async fn local_check(
-        &self,
-        operation: LocalCheckOperation,
-    ) -> Result<LocalCheckResult, Failure> {
-        match self {
-            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
-            Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::LocalCheck(operation.clone())).await? {
-                    RepositoryResult::LocalCheck(result) if result.matches(&operation) => {
-                        Ok(result)
-                    }
-                    _ => Err(result_mismatch(CHECKS_COMMAND)),
-                }
-            }
-        }
+    remote_operation! {
+        local_check(operation: LocalCheckOperation) -> LocalCheckResult;
+        LocalCheck(operation.clone()); CHECKS_COMMAND;
+        |remote, result| result.matches(&operation)
     }
 
-    pub async fn pull_request_snapshot(
-        &self,
-        operation: PullRequestSnapshotOperation,
-    ) -> Result<PullRequestSnapshotResult, Failure> {
-        match self {
-            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
-            Self::Remote(remote) => {
-                match remote
-                    .request(RepositoryOperation::PullRequestSnapshot(operation.clone()))
-                    .await?
-                {
-                    RepositoryResult::PullRequestSnapshot(result) if result.matches(&operation) => {
-                        Ok(result)
-                    }
-                    _ => Err(result_mismatch(PR_SNAPSHOT_COMMAND)),
-                }
-            }
-        }
+    remote_operation! {
+        pull_request_snapshot(operation: PullRequestSnapshotOperation) -> PullRequestSnapshotResult;
+        PullRequestSnapshot(operation.clone()); PR_SNAPSHOT_COMMAND;
+        |remote, result| result.matches(&operation)
     }
 
     pub async fn indexed_read(
@@ -698,7 +665,7 @@ impl Target {
     }
 
     pub async fn job_progress(&self, job: &JobId) -> Result<JobProgress, Failure> {
-        match self {
+        let result = match self {
             Self::Local(local) => {
                 match local.scope.with_valid_admission(&local.job_admission, || {
                     local.scheduler.poll_for_repository(job, local.job_admission.common())
@@ -708,17 +675,15 @@ impl Target {
                     Err(error) => return Err(error.into()),
                 }
                 let remote = local.job_owner(job).await?;
-                match remote.request(RepositoryOperation::JobProgress(job.clone())).await? {
-                    RepositoryResult::JobProgress(progress) if &progress.job == job => Ok(progress),
-                    _ => Err(result_mismatch(JOB_PROGRESS_COMMAND)),
-                }
+                remote.request(RepositoryOperation::JobProgress(job.clone())).await?
             }
             Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::JobProgress(job.clone())).await? {
-                    RepositoryResult::JobProgress(progress) if &progress.job == job => Ok(progress),
-                    _ => Err(result_mismatch(JOB_PROGRESS_COMMAND)),
-                }
+                remote.request(RepositoryOperation::JobProgress(job.clone())).await?
             }
+        };
+        match result {
+            RepositoryResult::JobProgress(progress) if &progress.job == job => Ok(progress),
+            _ => Err(result_mismatch(JOB_PROGRESS_COMMAND)),
         }
     }
 
@@ -727,7 +692,7 @@ impl Target {
         if !matches!(&current.phase, JobPhase::Queued | JobPhase::Running) {
             return Ok(current);
         }
-        match self {
+        let result = match self {
             Self::Local(local) => {
                 if !request.job.query_key.starts_with(REMOTE_JOB_KEY_PREFIX) {
                     return local
@@ -740,21 +705,15 @@ impl Target {
                         .map_err(Into::into);
                 }
                 let remote = local.job_owner(&request.job).await?;
-                match remote.request(RepositoryOperation::JobCancel(request.clone())).await? {
-                    RepositoryResult::JobCancel(progress) if progress.job == request.job => {
-                        Ok(progress)
-                    }
-                    _ => Err(result_mismatch(JOB_CANCEL_COMMAND)),
-                }
+                remote.request(RepositoryOperation::JobCancel(request.clone())).await?
             }
             Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::JobCancel(request.clone())).await? {
-                    RepositoryResult::JobCancel(progress) if progress.job == request.job => {
-                        Ok(progress)
-                    }
-                    _ => Err(result_mismatch(JOB_CANCEL_COMMAND)),
-                }
+                remote.request(RepositoryOperation::JobCancel(request.clone())).await?
             }
+        };
+        match result {
+            RepositoryResult::JobCancel(progress) if progress.job == request.job => Ok(progress),
+            _ => Err(result_mismatch(JOB_CANCEL_COMMAND)),
         }
     }
 
@@ -821,9 +780,7 @@ impl Target {
 
     fn local_path(&self, unsupported: &str) -> Result<&str, Failure> {
         match self {
-            Self::Local(local) => local.path.to_str().ok_or_else(|| {
-                Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
-            }),
+            Self::Local(local) => local.repository_path(),
             Self::Remote(_) => Err(Error::Validation { reason: unsupported.to_owned() }.into()),
         }
     }
@@ -964,6 +921,12 @@ fn agent_lease_host_error(error: HostDispatchError) -> Failure {
     }
 }
 
+fn owned_path_string(path: &Path) -> Result<String, Failure> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into())
+}
+
 fn normalized_remote_pathspec(value: &str) -> String {
     if value == CURRENT_DIRECTORY_PATHSPEC {
         return String::new();
@@ -997,9 +960,7 @@ fn lexical_repository_path(root: &Path, value: &str) -> Result<String, Failure> 
             }
         }
     }
-    normalized.to_str().map(str::to_owned).ok_or_else(|| {
-        Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
-    })
+    owned_path_string(&normalized)
 }
 
 fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBuf), Failure> {
@@ -1177,9 +1138,7 @@ impl Local {
         let relative = canonical
             .strip_prefix(&self.path)
             .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?;
-        relative.to_str().map(str::to_owned).ok_or_else(|| {
-            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
-        })
+        owned_path_string(relative)
     }
 
     fn repository_path_argument(&self, value: &str) -> Result<String, Failure> {
@@ -1194,9 +1153,7 @@ impl Local {
         let relative = canonical.strip_prefix(&self.path).map_err(|_| {
             Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
         })?;
-        relative.to_str().map(str::to_owned).ok_or_else(|| {
-            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
-        })
+        owned_path_string(relative)
     }
 
     fn subproject_path_argument(&self, value: &str) -> Result<String, Failure> {
@@ -1214,9 +1171,7 @@ impl Local {
         };
         let relative =
             workspace_runtime::subproject_path::validate_subproject_path(&self.path, &argument)?;
-        relative.to_str().map(str::to_owned).ok_or_else(|| {
-            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
-        })
+        owned_path_string(&relative)
     }
 
     fn worktree_path_argument(&self, value: &str) -> Result<String, Failure> {
@@ -1227,9 +1182,7 @@ impl Local {
             self.invocation_directory.join(supplied)
         };
         let canonical = canonicalize_argument_path(&absolute)?;
-        canonical.to_str().map(str::to_owned).ok_or_else(|| {
-            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
-        })
+        owned_path_string(&canonical)
     }
 
     pub fn scope(&self) -> Arc<RepositoryScope> {

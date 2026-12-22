@@ -355,11 +355,7 @@ impl FlowNodeRunner for UnavailableRunner {
         _progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
-            if self.repository_missing {
-                return Err(Error::RepositoryPathUnavailable {
-                    path: PathBuf::from(&execution.package.repository_path),
-                });
-            }
+            self.admit_repository(&execution.package.repository_path)?;
             Err(flow_error(FlowRejection::ExecutionUnavailable))
         })
     }
@@ -370,11 +366,7 @@ impl FlowNodeRunner for UnavailableRunner {
         _progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
-            if self.repository_missing {
-                return Err(Error::RepositoryPathUnavailable {
-                    path: PathBuf::from(&execution.package.repository_path),
-                });
-            }
+            self.admit_repository(&execution.package.repository_path)?;
             Err(flow_error(FlowRejection::ExecutionUnavailable))
         })
     }
@@ -384,11 +376,7 @@ impl FlowNodeRunner for UnavailableRunner {
         execution: &'a FlowExecution,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
-            if self.repository_missing {
-                return Err(Error::RepositoryPathUnavailable {
-                    path: PathBuf::from(&execution.package.repository_path),
-                });
-            }
+            self.admit_repository(&execution.package.repository_path)?;
             Err(flow_error(FlowRejection::ExecutionUnavailable))
         })
     }
@@ -503,6 +491,26 @@ async fn runner_for_execution_path(
     }
 }
 
+async fn service_for_execution(
+    store: Arc<store::SqlStore>,
+    id: &str,
+) -> Result<FlowService, Failure> {
+    let execution = store.get_flow_execution(id.to_owned()).await?;
+    let runner =
+        runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path).await?;
+    Ok(FlowService::new(store, runner))
+}
+
+fn execution_list_output(executions: Vec<FlowExecution>) -> Result<Output, Failure> {
+    let text = executions
+        .iter()
+        .map(|execution| {
+            format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision)
+        })
+        .collect::<String>();
+    Output::new(FLOW_RUN_LIST, &executions, text)
+}
+
 async fn run_execution(
     command: FlowRunCommand,
     store: Arc<store::SqlStore>,
@@ -511,13 +519,7 @@ async fn run_execution(
         FlowRunCommand::List { flow_id } => {
             let executions =
                 workspace_runtime::flow_service::list_flow_executions(&store, flow_id).await?;
-            let text = executions
-                .iter()
-                .map(|execution| {
-                    format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision)
-                })
-                .collect::<String>();
-            Output::new(FLOW_RUN_LIST, &executions, text)
+            execution_list_output(executions)
         }
         FlowRunCommand::ForRun { run_id } => {
             let execution =
@@ -545,38 +547,22 @@ async fn run_execution(
             execution_output(FLOW_RUN_STATUS, &execution)
         }
         FlowRunCommand::Approve { id, revision } => {
-            let execution = store.get_flow_execution(id.clone()).await?;
-            let runner =
-                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
-                    .await?;
-            let service = FlowService::new(store, runner);
+            let service = service_for_execution(store, &id).await?;
             let execution = service.approve(id, revision).await?;
             execution_output(FLOW_RUN_APPROVE, &execution)
         }
         FlowRunCommand::Reject { id, revision } => {
-            let execution = store.get_flow_execution(id.clone()).await?;
-            let runner =
-                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
-                    .await?;
-            let service = FlowService::new(store, runner);
+            let service = service_for_execution(store, &id).await?;
             let execution = service.reject(id, revision).await?;
             execution_output(FLOW_RUN_REJECT, &execution)
         }
         FlowRunCommand::Resume { id, revision } => {
-            let execution = store.get_flow_execution(id.clone()).await?;
-            let runner =
-                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
-                    .await?;
-            let service = FlowService::new(store, runner);
+            let service = service_for_execution(store, &id).await?;
             let execution = service.resume(id, revision).await?;
             execution_output(FLOW_RUN_RESUME, &execution)
         }
         FlowRunCommand::Stop { id, revision } => {
-            let execution = store.get_flow_execution(id.clone()).await?;
-            let runner =
-                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
-                    .await?;
-            let service = FlowService::new(store, runner);
+            let service = service_for_execution(store, &id).await?;
             let execution = service.stop(id, revision).await?;
             execution_output(FLOW_RUN_STOP, &execution)
         }
@@ -592,16 +578,7 @@ async fn run_remote_execution(
         let (operation, name) = match command {
             FlowRunCommand::List { flow_id } => {
                 let executions = remote_list_executions(&target, flow_id).await?;
-                let text = executions
-                    .iter()
-                    .map(|execution| {
-                        format!(
-                            "{}\t{:?}\tr{}\n",
-                            execution.id, execution.state, execution.revision
-                        )
-                    })
-                    .collect::<String>();
-                return Output::new(FLOW_RUN_LIST, &executions, text);
+                return execution_list_output(executions);
             }
             FlowRunCommand::ForRun { run_id } => {
                 (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)

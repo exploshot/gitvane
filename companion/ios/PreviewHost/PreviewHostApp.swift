@@ -1,0 +1,121 @@
+import SwiftUI
+
+#if !DEBUG
+    #error("CompanionPreviewHost shows made-up data and is built only for debugging")
+#endif
+
+@main
+struct PreviewHostApp: App {
+    @State private var app = PreviewHost.model()
+
+    var body: some Scene {
+        WindowGroup { RootView(app: app) }
+    }
+}
+
+final class FixtureSecrets: SecretStore, @unchecked Sendable {
+    private var items: [SecretItem: Data] = [:]
+    private let lock = NSLock()
+
+    func read(_ item: SecretItem) throws -> Data? { lock.withLock { items[item] } }
+    func write(_ data: Data, to item: SecretItem) throws { lock.withLock { items[item] = data } }
+}
+
+struct FixtureOwner: OwnerCheck {
+    var answer = OwnerAnswer.confirmed
+
+    func confirm(_ reason: String) async -> OwnerAnswer { answer }
+}
+
+@MainActor
+enum PreviewHost {
+    static let computer = {
+        Computer(
+            address: ComputerAddress(node: FixtureWorld.node, relay: nil, addresses: ["192.168.1.20:49152"]),
+            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns]))
+    }()
+
+    static func model() -> AppModel {
+        let settings = UserDefaults.standard
+        let screen = settings.string(forKey: "screen") ?? "overview"
+        let secrets = FixtureSecrets()
+        let link = settings.string(forKey: "link") ?? "connected"
+        let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: "preview-\(link)"))
+        do {
+            if screen != "welcome" { try secrets.store([computer], in: .computers) }
+            if link != "connected", link != "missing" { try files.write(lastKnown, of: computer) }
+        } catch { fatalError("\(error)") }
+        let open: OpenConnection? = states[link].map { state in
+            let isQuiet = settings.string(forKey: "world") == "quiet"
+            let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
+            return { _, _ in
+                FixtureConnection(state: state, world: isQuiet ? .quiet : .busy, answers: answers ?? [])
+            }
+        }
+        let app = AppModel(
+            secrets: secrets, files: files,
+            owner: FixtureOwner(answer: screen == "lock" ? .declined : .confirmed), open: open)
+        show(screen, in: app)
+        if settings.bool(forKey: "decide") { decide(in: app) }
+        return app
+    }
+
+    private static let states: [String: ConnectionState] = [
+        "connected": .connected, "connecting": .connecting, "silent": .silent,
+        "unreachable": .unreachable, "busy": .busy, "failed": .hostFailed,
+        "revoked": .notPaired,
+    ]
+
+    private static var lastKnown: HostSnapshot {
+        let world = FixtureWorld.busy
+        return HostSnapshot(
+            takenAt: .now.addingTimeInterval(-2_400), repositories: world.repositories,
+            approvals: world.approvals, runs: world.runs, reviews: world.reviews)
+    }
+
+    private static func decide(in app: AppModel) {
+        Task {
+            try await Task.sleep(for: .seconds(1))
+            let approval = FixtureWorld.busy.approvals[0]
+            let action = CompanionAction.decide(
+                execution: approval.execution, revision: approval.revision, approve: true)
+            _ = await app.host?.perform(action, reason: .ownerApprove)
+        }
+    }
+
+    private static func show(_ screen: String, in app: AppModel) {
+        let world = FixtureWorld.busy
+        let run = { RunReference(repository: "a", run: world.runs["a"]![$0]) }
+        switch screen {
+        case "repositories": app.tab = .repositories
+        case "repository":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0])]
+        case "reviews": app.tab = .reviews
+        case "review":
+            app.tab = .reviews
+            app.paths[.reviews] = [.review(ReviewReference(repository: "a", number: 412))]
+        case "approval": app.paths[.overview] = [.approval(world.approvals[1])]
+        case "stale":
+            var older = world.approvals[0]
+            older.revision -= 1
+            app.paths[.overview] = [.approval(older)]
+        case "run": app.paths[.overview] = [.run(run(0))]
+        case "computers": app.tab = .computers
+        case "computer":
+            app.tab = .computers
+            app.paths[.computers] = [.computer(computer.id)]
+        case "scan": app.startPairing()
+        case "confirm", "compare", "refused":
+            app.startPairing()
+            let used = String(repeating: "c", count: 64)
+            let link = screen == "refused"
+                ? FixtureWorld.link.replacing(used, with: FixtureWorld.usedSecret) : FixtureWorld.link
+            app.pairing?.read(link)
+            if screen != "confirm", let pairing = app.pairing, case .confirm(let code) = pairing.stage {
+                Task { _ = await pairing.pair(code) }
+            }
+        default: break
+        }
+    }
+}

@@ -1,0 +1,109 @@
+import Foundation
+
+actor FixtureConnection: CompanionConnection {
+    enum Answer {
+        case accepted
+        case refused(String)
+        case unanswered
+    }
+
+    private let state: ConnectionState
+    private let world: FixtureWorld
+    private var answers: [Answer]
+    private(set) var acted: [(sequence: UInt64, action: CompanionAction)] = []
+    private var statesGiven = 0
+    private var watches: [UInt64: [RunEvent]] = [:]
+    private var closed = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(state: ConnectionState = .connected, world: FixtureWorld = .busy, answers: [Answer] = []) {
+        self.state = state
+        self.world = world
+        self.answers = answers
+    }
+
+    func pair(secret: String, phoneName: String) async throws {
+        if secret == FixtureWorld.usedSecret {
+            throw CompanionError.Refused(code: "companion_pairing_refused")
+        }
+    }
+
+    func pairingAnswer() async throws -> PairedComputer {
+        await untilClosed()
+        throw CompanionError.Refused(code: "companion_pairing_refused")
+    }
+
+    nonisolated func start() {}
+    nonisolated func suspend() {}
+    nonisolated func resume() {}
+
+    nonisolated func close() {
+        Task { await end() }
+    }
+
+    func nextState() async -> ConnectionState? {
+        statesGiven += 1
+        if statesGiven == 1 { return state }
+        await untilClosed()
+        return nil
+    }
+
+    private func untilClosed() async {
+        guard !closed else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func end() {
+        closed = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+
+    func repositories() async throws -> [CompanionRepository] { world.repositories }
+    func status(repository: String) async throws -> CompanionStatus { world.status(repository) }
+    func worktrees(repository: String) async throws -> [CompanionWorktree] { world.worktrees(repository) }
+    func runs(repository: String) async throws -> [CompanionRun] { world.runs[repository] ?? [] }
+    func approvals() async throws -> [CompanionApproval] { world.approvals }
+    func reviews(repository: String) async throws -> [CompanionReview] { world.reviews[repository] ?? [] }
+    func actions() async throws -> [CompanionActionRecord] { world.actions }
+
+    func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary {
+        guard let review = world.reviews[repository]?.first(where: { $0.number == number }) else {
+            throw CompanionError.Refused(code: "companion_review_unknown")
+        }
+        return world.summary(review)
+    }
+
+    func act(sequence: UInt64, action: CompanionAction) async throws {
+        acted.append((sequence, action))
+        switch answers.isEmpty ? .accepted : answers.removeFirst() {
+        case .accepted: return
+        case .refused(let code): throw CompanionError.Refused(code: code)
+        case .unanswered: throw CompanionError.Unanswered
+        }
+    }
+
+    func watchRun(runId: String) async throws -> UInt64 {
+        let watch = UInt64(watches.count + 1)
+        watches[watch] = world.events(runId)
+        return watch
+    }
+
+    func nextRunEvent(watch: UInt64) async throws -> RunEvent? {
+        guard let next = watches[watch]?.first else {
+            if watches[watch] == nil { return nil }
+            await untilClosed()
+            return nil
+        }
+        watches[watch]?.removeFirst()
+        return next
+    }
+
+    nonisolated func endWatch(watch: UInt64) {
+        Task { await forget(watch) }
+    }
+
+    private func forget(_ watch: UInt64) {
+        watches[watch] = nil
+    }
+}

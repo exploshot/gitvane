@@ -1,0 +1,162 @@
+import Foundation
+import Observation
+
+enum AppTab: Hashable {
+    case overview
+    case repositories
+    case reviews
+    case computers
+}
+
+enum Destination: Hashable {
+    case approval(CompanionApproval)
+    case run(RunReference)
+    case repository(CompanionRepository)
+    case review(ReviewReference)
+    case computer(Computer.ID)
+}
+
+@MainActor @Observable
+final class AppModel {
+    private(set) var computers: [Computer] = []
+    private(set) var host: HostModel?
+    private(set) var problem: String?
+    var tab = AppTab.overview
+    var paths: [AppTab: [Destination]] = [:]
+    var pairing: PairingModel?
+    let lock: AppLock
+
+    @ObservationIgnored let owner: any OwnerCheck
+    @ObservationIgnored private let secrets: any SecretStore
+    @ObservationIgnored private let files: SnapshotFiles
+    @ObservationIgnored private let open: OpenConnection?
+    @ObservationIgnored private let sequences: SequenceBook
+
+    init(
+        secrets: any SecretStore, files: SnapshotFiles, owner: any OwnerCheck,
+        open: OpenConnection?
+    ) {
+        self.secrets = secrets
+        self.files = files
+        self.owner = owner
+        self.open = open
+        sequences = SequenceBook(secrets)
+        var problem: String?
+        var computers: [Computer] = []
+        do {
+            computers = try secrets.value([Computer].self, in: .computers) ?? []
+        } catch {
+            problem = Refusal.text(of: error)
+        }
+        self.computers = computers
+        self.problem = problem
+        lock = AppLock(owner, isNeeded: !computers.isEmpty)
+        if let first = computers.first { use(first) }
+    }
+
+    func identity() throws -> PhoneIdentity {
+        try PhoneIdentity(secrets)
+    }
+
+    func use(_ computer: Computer) {
+        if let host, host.computer.id == computer.id, host.reachability != .revoked { return }
+        do {
+            attach(computer, try open?(identity().key, computer.address))
+        } catch {
+            problem = Refusal.text(of: error)
+        }
+    }
+
+    private func attach(_ computer: Computer, _ connection: (any CompanionConnection)?) {
+        host?.stop()
+        paths = paths.filter { $0.key == .computers }
+        let next = HostModel(
+            computer, connection: connection, owner: owner, sequences: sequences, files: files)
+        next.onAnswer = { [weak self] accepts in self?.mark(computer.id, revoked: !accepts) }
+        host = next
+        next.start()
+        if computers.first?.id != computer.id { moveToFront(computer.id) }
+    }
+
+    var canConnect: Bool { open != nil }
+
+    func startPairing() {
+        guard let open else { return }
+        pairing = PairingModel(open: open, identity: identity) { [weak self] computer, connection in
+            self?.adopt(computer, connection)
+        }
+    }
+
+    private func adopt(_ computer: Computer, _ connection: any CompanionConnection) {
+        computers.removeAll { $0.id == computer.id }
+        computers.insert(computer, at: 0)
+        save()
+        lock.isNeeded = true
+        attach(computer, connection)
+        tab = .overview
+    }
+
+    func rename(_ id: Computer.ID, to name: String) {
+        change(id) { $0.name = HostText.line(name, limit: PairingModel.nameLimit) }
+    }
+
+    private func mark(_ id: Computer.ID, revoked: Bool) {
+        if computer(id)?.revoked != revoked { change(id) { $0.revoked = revoked } }
+    }
+
+    func forget(_ id: Computer.ID) {
+        if host?.computer.id == id {
+            host?.stop()
+            host = nil
+        }
+        discardSnapshot(id)
+        computers.removeAll { $0.id == id }
+        save()
+        paths = [:]
+        lock.isNeeded = !computers.isEmpty
+        if host == nil, let next = computers.first { use(next) }
+    }
+
+    var hostName: String {
+        host.flatMap { computer($0.computer.id)?.name } ?? ""
+    }
+
+    func computer(_ id: Computer.ID) -> Computer? {
+        computers.first { $0.id == id }
+    }
+
+    private func moveToFront(_ id: Computer.ID) {
+        guard let index = computers.firstIndex(where: { $0.id == id }) else { return }
+        computers.insert(computers.remove(at: index), at: 0)
+        save()
+    }
+
+    private func change(_ id: Computer.ID, _ edit: (inout Computer) -> Void) {
+        guard let index = computers.firstIndex(where: { $0.id == id }) else { return }
+        edit(&computers[index])
+        save()
+    }
+
+    private func save() {
+        do { try secrets.store(computers, in: .computers) } catch { problem = Refusal.text(of: error) }
+    }
+
+    private func discardSnapshot(_ id: Computer.ID) {
+        guard let computer = computer(id) else { return }
+        do { try files.remove(computer) } catch { problem = String(localized: .failureCacheKept) }
+    }
+
+    func clearProblem() {
+        problem = nil
+    }
+
+    func enterBackground() {
+        lock.cover()
+        host?.connection?.suspend()
+    }
+
+    func enterForeground() {
+        host?.connection?.resume()
+        Task { await lock.uncover() }
+    }
+}

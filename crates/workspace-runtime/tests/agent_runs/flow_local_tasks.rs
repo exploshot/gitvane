@@ -371,7 +371,7 @@ async fn cleanup_refuses_a_recorded_reviewer_resumed_after_review() {
     assert_eq!(resumed.run.disposition, WorktreeDisposition::Active);
     let live =
         LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
-    let error = live.cleanup_stopped(&execution).await.err().expect("resumed reviewer refused");
+    let error = live.cleanup_stopped(&execution).await.expect_err("resumed reviewer refused");
     assert!(matches!(
         error,
         Error::AgentRun { reason: AgentRunError::WorktreeChanged { run_id } }
@@ -414,7 +414,7 @@ async fn cleanup_refuses_a_failed_author_with_an_unreleased_worktree() {
     assert_eq!(failed.run.disposition, WorktreeDisposition::Active);
     let live =
         LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
-    let error = live.cleanup_stopped(&execution).await.err().expect("failed author refused");
+    let error = live.cleanup_stopped(&execution).await.expect_err("failed author refused");
     assert!(matches!(
         error,
         Error::AgentRun { reason: AgentRunError::WorktreeChanged { run_id } }

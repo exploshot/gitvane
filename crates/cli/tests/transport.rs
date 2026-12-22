@@ -140,22 +140,15 @@ fn add_remote(repo: &git2::Repository, name: &str, bare_path: &Path) {
 }
 
 fn commit_in_bare(bare: &git2::Repository, branch: &str, parent: git2::Oid) -> git2::Oid {
-    let parent_commit = bare.find_commit(parent).unwrap();
-    let parent_tree = parent_commit.tree().unwrap();
-    let mut builder = bare.treebuilder(Some(&parent_tree)).unwrap();
-    let blob = bare.blob(b"advanced\n").unwrap();
-    builder.insert("advance.txt", blob, 0o100644).unwrap();
-    let tree = bare.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now("Remote fixture", "remote@example.invalid").unwrap();
-    bare.commit(
+    let signature = test_support::signature("Remote fixture", "remote@example.invalid");
+    test_support::commit_child_tree(
+        bare,
         Some(&format!("refs/heads/{branch}")),
-        &signature,
-        &signature,
+        parent,
+        &[("advance.txt", "advanced\n")],
         "advance",
-        &tree,
-        &[&parent_commit],
+        &signature,
     )
-    .unwrap()
 }
 
 #[test]

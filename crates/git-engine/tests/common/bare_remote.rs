@@ -19,7 +19,6 @@ const INITIAL_MESSAGE: &str = "initial commit";
 const REMOTE_MESSAGE: &str = "remote commit";
 pub const BARE_DIRECTORY: &str = "remote.git";
 const CLONE_DIRECTORY: &str = "local";
-const FILE_MODE: i32 = 0o100644;
 
 struct ScratchDirectory {
     path: PathBuf,
@@ -54,17 +53,14 @@ impl BareRemoteFixture {
         let root = ScratchDirectory::new(name);
         let bare_path = root.path.join(BARE_DIRECTORY);
         let remote = Repository::init_bare(&bare_path).unwrap();
-        {
-            let blob = remote.blob(INITIAL_CONTENT.as_bytes()).unwrap();
-            let mut builder = remote.treebuilder(None).unwrap();
-            builder.insert(TRACKED_FILE, blob, FILE_MODE).unwrap();
-            let tree_oid = builder.write().unwrap();
-            let tree = remote.find_tree(tree_oid).unwrap();
-            let signature = test_signature();
-            remote
-                .commit(Some(MAIN_REF), &signature, &signature, INITIAL_MESSAGE, &tree, &[])
-                .unwrap();
-        }
+        test_support::commit_blob_tree(
+            &remote,
+            Some(MAIN_REF),
+            &[],
+            &[(TRACKED_FILE, INITIAL_CONTENT)],
+            INITIAL_MESSAGE,
+            &test_signature(),
+        );
         remote.set_head(MAIN_REF).unwrap();
         let local = Repository::clone(bare_path.to_str().unwrap(), root.path.join(CLONE_DIRECTORY))
             .unwrap();
@@ -83,16 +79,14 @@ impl BareRemoteFixture {
 
     pub fn advance_remote(&self) -> Oid {
         let parent = self.remote.find_reference(MAIN_REF).unwrap().peel_to_commit().unwrap();
-        let parent_tree = parent.tree().unwrap();
-        let blob = self.remote.blob(REMOTE_CONTENT.as_bytes()).unwrap();
-        let mut builder = self.remote.treebuilder(Some(&parent_tree)).unwrap();
-        builder.insert(TRACKED_FILE, blob, FILE_MODE).unwrap();
-        let tree_oid = builder.write().unwrap();
-        let tree = self.remote.find_tree(tree_oid).unwrap();
-        let signature = test_signature();
-        self.remote
-            .commit(Some(MAIN_REF), &signature, &signature, REMOTE_MESSAGE, &tree, &[&parent])
-            .unwrap()
+        test_support::commit_child_tree(
+            &self.remote,
+            Some(MAIN_REF),
+            parent.id(),
+            &[(TRACKED_FILE, REMOTE_CONTENT)],
+            REMOTE_MESSAGE,
+            &test_signature(),
+        )
     }
 
     pub fn diverge(&self) -> (Oid, Oid) {

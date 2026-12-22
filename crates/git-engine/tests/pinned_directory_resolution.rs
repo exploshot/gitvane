@@ -1,9 +1,9 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use test_support::{TEST_AUTHOR_EMAIL, TEST_AUTHOR_NAME, signature};
 
 use git2::{Repository, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
+use test_support::{commit_staged_to, test_signature, write_and_stage};
 
 const CONFLICT_FILE: &str = "conflict.txt";
 const BASE_CONTENT: &str = "shared\n";
@@ -25,20 +25,10 @@ struct Fixture {
 }
 
 fn commit_file(repo: &Repository, reference: &str, message: &str, content: &str) {
-    std::fs::write(repo.workdir().expect("workdir").join(CONFLICT_FILE), content)
-        .expect("write fixture file");
-    let mut index = repo.index().expect("index");
-    index.add_path(Path::new(CONFLICT_FILE)).expect("stage fixture file");
-    index.write().expect("write index");
-    let tree = repo.find_tree(index.write_tree().expect("write tree")).expect("tree");
-    let parents = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit().expect("head commit")],
-        Err(_) => Vec::new(),
-    };
-    let parent_refs = parents.iter().collect::<Vec<_>>();
-    let author = signature(TEST_AUTHOR_NAME, TEST_AUTHOR_EMAIL);
-    repo.commit(Some(reference), &author, &author, message, &tree, &parent_refs)
-        .expect("commit fixture");
+    write_and_stage(repo, CONFLICT_FILE, content);
+    let parents: Vec<_> =
+        repo.head().ok().map(|head| head.peel_to_commit().unwrap().id()).into_iter().collect();
+    commit_staged_to(repo, Some(reference), &parents, message, &test_signature());
 }
 
 fn conflicted_repository() -> Fixture {

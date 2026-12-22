@@ -65,8 +65,7 @@ async fn history_index_refuses_a_repository_that_no_longer_opens() {
 }
 
 fn revision_shas(path: &Path) -> BTreeSet<String> {
-    let output =
-        Command::new("git").arg("-C").arg(path).args(["rev-list", "HEAD"]).output().unwrap();
+    let output = git_fixtures::git_command(path).args(["rev-list", "HEAD"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let shas: BTreeSet<String> = String::from_utf8(output.stdout)
         .unwrap()
@@ -658,8 +657,7 @@ async fn revealing_an_absent_commit_over_a_complete_index_is_revision_not_found(
 }
 
 fn revision_at(path: &Path, revision: &str) -> String {
-    let output =
-        Command::new("git").arg("-C").arg(path).args(["rev-parse", revision]).output().unwrap();
+    let output = git_fixtures::git_command(path).args(["rev-parse", revision]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }

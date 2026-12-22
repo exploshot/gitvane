@@ -1,8 +1,10 @@
-use std::path::{Path, PathBuf};
+use crate::common::ScratchRepo as Fixture;
+
+use std::path::PathBuf;
 use std::process;
 
 use git2::{Oid, Repository};
-use test_support::test_signature;
+use test_support::{commit_staged_to, test_signature, write_and_stage};
 
 #[cfg(unix)]
 const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
@@ -55,25 +57,10 @@ const ANNOTATED_COMMIT_TAG: &str = "annotated-commit";
 const MINIMUM_FIXTURE_COMMIT_COUNT: usize = 1;
 const EXPECTED_EMPTY_REFERENCE_COUNT: usize = 0;
 
-struct Fixture {
-    path: PathBuf,
-    repo: Repository,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
 fn scratch_repo_path(name: &str) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-commit-graph-{name}-{}", process::id()));
     path
-}
-
-fn write_file(repo_path: &Path, content: &str) {
-    std::fs::write(repo_path.join(COMMIT_FILE), content).expect("fixture file must be writable");
 }
 
 fn commit(
@@ -83,15 +70,9 @@ fn commit(
     message: &str,
     parents: &[&git2::Commit<'_>],
 ) -> Oid {
-    write_file(repo.workdir().expect("repository workdir must exist"), content);
-    test_support::stage(repo, COMMIT_FILE);
-
-    let mut index = repo.index().expect("index must be readable");
-    let tree_oid = index.write_tree().expect("tree must be writable from index");
-    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-    let signature = test_signature();
-    repo.commit(update_ref, &signature, &signature, message, &tree, parents)
-        .expect("commit must succeed")
+    write_and_stage(repo, COMMIT_FILE, content);
+    let parents: Vec<_> = parents.iter().map(|parent| parent.id()).collect();
+    commit_staged_to(repo, update_ref, &parents, message, &test_signature())
 }
 
 fn build_fixture(name: &str) -> Fixture {

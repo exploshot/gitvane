@@ -1,4 +1,5 @@
 use crate::common::commit_path;
+use crate::common::configure_committer;
 use crate::common::{self, gv_in, json_in};
 use serde_json::{Value, json};
 use shared_types::{RebaseAction, RebasePlan};
@@ -25,12 +26,6 @@ fn json_from_directory(directory: &Path, arguments: &[&str]) -> (i32, Value) {
 
 fn commit(fixture: &common::Fixture, content: &str, message: &str) -> git2::Oid {
     commit_path(&fixture.repo, TRACKED, content, message)
-}
-
-fn configure_committer(fixture: &common::Fixture) {
-    test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
-    let mut config = fixture.repo.config().unwrap();
-    config.set_bool("commit.gpgsign", false).unwrap();
 }
 
 #[test]
@@ -184,7 +179,7 @@ fn diff_file_refuses_outside_path_and_reports_unavailable_change() {
 #[test]
 fn history_edit_apply_requires_confirmation_and_returns_rebase_execution() {
     let fixture = common::repository();
-    configure_committer(&fixture);
+    configure_committer(&fixture.repo);
     let commit_oid = commit(&fixture, CHANGED, "old message");
     let edit = json!({
         "kind": "reword",
@@ -204,7 +199,7 @@ fn history_edit_apply_requires_confirmation_and_returns_rebase_execution() {
 #[test]
 fn stale_rebase_plan_is_refused_without_changing_head() {
     let fixture = common::repository();
-    configure_committer(&fixture);
+    configure_committer(&fixture.repo);
     let second = commit(&fixture, CHANGED, "second");
     let plan = git_engine::build_rebase_plan(
         fixture.path.to_str().unwrap(),
@@ -227,7 +222,7 @@ fn stale_rebase_plan_is_refused_without_changing_head() {
 #[test]
 fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
     let fixture = common::repository();
-    configure_committer(&fixture);
+    configure_committer(&fixture.repo);
     commit(&fixture, "first\n", "first");
     let head = commit(&fixture, "second\n", "second");
     let mut plan: RebasePlan = git_engine::build_rebase_plan(

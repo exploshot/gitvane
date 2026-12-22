@@ -179,20 +179,15 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
 fn branch_with_new_commit(repo: &git2::Repository, branch_name: &str) {
     let base = repo.head().unwrap().peel_to_commit().unwrap();
     repo.branch(branch_name, &base, false).unwrap();
-    let mut builder = repo.treebuilder(Some(&base.tree().unwrap())).unwrap();
-    let blob = repo.blob(b"finished\n").unwrap();
-    builder.insert("finished.txt", blob, 0o100644).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repo.commit(
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    git_fixtures::commit_child_tree(
+        repo,
         Some(&format!("refs/heads/{branch_name}")),
-        &signature,
-        &signature,
+        base.id(),
+        &[("finished.txt", "finished\n")],
         "finished",
-        &tree,
-        &[&base],
-    )
-    .unwrap();
+        &signature,
+    );
 }
 
 #[tokio::test]

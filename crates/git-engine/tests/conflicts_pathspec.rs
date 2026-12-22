@@ -1,3 +1,5 @@
+use crate::common::ScratchRepo as Fixture;
+
 use std::path::{Path, PathBuf};
 use std::process;
 use test_support::commit_staged_to;
@@ -14,17 +16,6 @@ const BASE_UNTOUCHED_CONTENT: &str = "tracked\n";
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
 const USER_EDIT_CONTENT: &[u8] = b"user edits must survive\n";
-
-struct Fixture {
-    path: PathBuf,
-    repo: Repository,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
 
 fn scratch_repo_path() -> PathBuf {
     let mut path = std::env::temp_dir();

@@ -1,3 +1,5 @@
+use crate::common::ScratchRepo as Fixture;
+
 use std::{
     path::{Path, PathBuf},
     process,
@@ -27,7 +29,6 @@ const AHEAD_FILE: &str = "ahead.txt";
 const MAIN_AHEAD_FILE: &str = "main-ahead.txt";
 const DIVERGE_BRANCH: &str = "diverge";
 const DIVERGE_FILE: &str = "diverge.txt";
-const REGULAR_FILE_MODE: i32 = 0o100_644;
 const LOCK_REASON: &str = "held while the review sandbox is running";
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
@@ -36,17 +37,6 @@ const EXPECTED_DELETED_REF_COUNT: usize = 1;
 const EXPECTED_REMOVED_WORKTREE_COUNT: usize = 1;
 const MINIMUM_POPULATION: usize = 1;
 const LOCKED_MISSING_WORKTREE_COUNT: usize = 1;
-
-struct Fixture {
-    path: PathBuf,
-    repo: Repository,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
 
 struct ScratchDirectory {
     path: PathBuf,
@@ -136,18 +126,15 @@ fn commit_divergent_branch(
     file_name: &str,
     contents: &str,
 ) -> git2::Oid {
-    let blob_oid = repo.blob(contents.as_bytes()).expect("divergent blob must be writable");
-    let base_tree = base.tree().expect("base tree must be readable");
-    let mut builder = repo.treebuilder(Some(&base_tree)).expect("tree builder must be creatable");
-    builder
-        .insert(file_name, blob_oid, REGULAR_FILE_MODE)
-        .expect("divergent blob must be insertable");
-    let tree_oid = builder.write().expect("divergent tree must be writable");
-    let tree = repo.find_tree(tree_oid).expect("divergent tree must be findable");
-    let signature = test_signature();
     let full_ref = format!("refs/heads/{branch_name}");
-    repo.commit(Some(&full_ref), &signature, &signature, "divergent commit", &tree, &[base])
-        .expect("divergent commit must succeed")
+    test_support::commit_child_tree(
+        repo,
+        Some(&full_ref),
+        base.id(),
+        &[(file_name, contents)],
+        "divergent commit",
+        &test_signature(),
+    )
 }
 
 fn lock_request(worktree_path: &str, locked: bool, reason: Option<&str>) -> WorktreeLockRequest {

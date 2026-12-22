@@ -98,15 +98,7 @@ pub fn commit_with_files(
     message: &str,
     files: &[(&str, &str)],
 ) -> Oid {
-    let parent_commit = repo.find_commit(parent).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
-    for (path, content) in files {
-        let blob = repo.blob(content.as_bytes()).unwrap();
-        builder.insert(*path, blob, BLOB_FILE_MODE).unwrap();
-    }
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
+    test_support::commit_child_tree(repo, None, parent, files, message, &test_signature())
 }
 
 pub fn commit_file(

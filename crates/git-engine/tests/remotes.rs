@@ -217,9 +217,7 @@ fn assert_prune_matches_stock_git(name: &str) {
     let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     fixture.remote.reference(CALLER_SIDE, oid, true, "fixture").unwrap();
     for repo in [&fixture.local, &stock] {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(repo.workdir().unwrap())
+        let output = test_support::git_command(repo.workdir().unwrap())
             .args(["fetch", ORIGIN])
             .output()
             .unwrap();
@@ -228,7 +226,7 @@ fn assert_prune_matches_stock_git(name: &str) {
     }
     fixture.remote.find_reference(CALLER_SIDE).unwrap().delete().unwrap();
     let stock_output =
-        Command::new("git").arg("-C").arg(&stock_path).args(["fetch", ORIGIN]).output().unwrap();
+        test_support::git_command(&stock_path).args(["fetch", ORIGIN]).output().unwrap();
     assert!(stock_output.status.success(), "{stock_output:?}");
     let refspecs = git_engine::configured_fetch_refspecs(
         repo_path(&fixture),

@@ -163,9 +163,7 @@ fn commit_fixture(files: &[(&str, &[u8])]) -> (tempfile::TempDir, String) {
         std::fs::create_dir_all(parent).expect("fixture directory");
         std::fs::write(&full, bytes).expect("fixture file");
     }
-    let mut index = repo.index().expect("index");
-    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write index");
+    test_support::stage_all(&repo);
     let oid = commit_all(&repo, "fixture", None);
     (directory, oid.to_string())
 }

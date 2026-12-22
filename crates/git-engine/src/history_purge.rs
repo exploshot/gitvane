@@ -428,9 +428,9 @@ pub fn finalize_history_purge(
         file.write_all(id.as_bytes()).map_err(|error| refused(error.to_string()))?;
         file.sync_all().map_err(|error| refused(error.to_string()))?;
     }
-    let mut commands = String::from("start\n");
-    let mut delete_count = EMPTY;
+    let mut transaction = transaction(&repo, environment, OPERATION)?;
     for change in &manifest.refs {
+        transaction.lock_ref(&change.backup_ref)?;
         match repo.find_reference(&change.backup_ref) {
             Ok(reference) => {
                 if reference.target().map(|oid| oid.to_string()).as_deref()
@@ -438,17 +438,13 @@ pub fn finalize_history_purge(
                 {
                     return Err(refused(format!("backup ref changed: {}", change.backup_ref)));
                 }
-                commands.push_str(&format!("delete {} {}\n", change.backup_ref, change.old_oid));
-                delete_count += ONE;
+                transaction.remove(&change.backup_ref)?;
             }
             Err(error) if resuming && error.code() == git2::ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(OPERATION, error)),
         }
     }
-    if delete_count > EMPTY {
-        commands.push_str("prepare\ncommit\n");
-        update_refs(&repo, commands.as_bytes(), environment)?;
-    }
+    transaction.finish()?;
     let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
     let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
     for name in &expire_names {

@@ -1,5 +1,5 @@
 #[path = "../../src/microvm/preview_poll.rs"]
-mod preview_poll;
+mod poll;
 
 use std::io::Write;
 use std::net::Shutdown;
@@ -7,7 +7,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use preview_poll::wait_socket;
+use poll::wait_socket;
 
 const DEADLINE: Duration = Duration::from_secs(2);
 const WAIT: Duration = Duration::from_millis(20);

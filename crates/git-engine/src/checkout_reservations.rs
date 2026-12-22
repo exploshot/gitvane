@@ -41,7 +41,7 @@ pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|error| refusal(error.to_string()))?;
+    .map_err(|error| refusal(format!("{}: {error}", common.display())))?;
     let descriptor = openat(
         &directory,
         LOCK_FILE,

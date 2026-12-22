@@ -2,6 +2,7 @@ use std::fmt;
 use std::fs::File;
 use std::ops::Deref;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 use redb::{Database, ReadableDatabase, ReadableTable, TableHandle, WriteTransaction};
@@ -22,31 +23,43 @@ pub struct StoreHandle {
     opened: Database,
     compacted: OnceLock<Database>,
     writers: RwLock<()>,
+    begun: AtomicU64,
 }
 
 impl StoreHandle {
     pub fn begin_write(&self) -> Result<WriteTransaction, redb::TransactionError> {
+        self.begin_counted().map(|(write, _)| write)
+    }
+
+    pub fn writes_begun(&self) -> u64 {
+        self.begun.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn begin_counted(&self) -> Result<(WriteTransaction, u64), redb::TransactionError> {
         let _admitted = self.writers.read().map_err(|_| {
             redb::TransactionError::Storage(redb::StorageError::Io(std::io::Error::other(
                 WRITER_GATE_POISONED,
             )))
         })?;
-        self.current().begin_write()
+        let write = self.current().begin_write()?;
+        Ok((write, self.begun.fetch_add(1, Ordering::AcqRel) + 1))
     }
 
-    pub(crate) fn replace_once(
+    pub(crate) fn is_compacted(&self) -> bool {
+        self.compacted.get().is_some()
+    }
+
+    pub(crate) fn replace_unless_written(
         &self,
-        compact: impl FnOnce(&Database) -> Result<Option<Database>, Error>,
+        since: u64,
+        publish: impl FnOnce() -> Result<Database, Error>,
     ) -> Result<bool, Error> {
         let refused = |detail| store_failure(REPLACE_OPERATION, META_TABLE.name(), detail);
         let _writers_wait = self.writers.write().map_err(|_| refused(WRITER_GATE_POISONED))?;
-        if self.compacted.get().is_some() {
+        if self.writes_begun() != since {
             return Ok(false);
         }
-        let Some(compacted) = compact(&self.opened)? else {
-            return Ok(false);
-        };
-        self.compacted.set(compacted).map_err(|_| refused(ALREADY_REPLACED))?;
+        self.compacted.set(publish()?).map_err(|_| refused(ALREADY_REPLACED))?;
         Ok(true)
     }
 
@@ -60,7 +73,12 @@ impl StoreHandle {
 
 impl From<Database> for StoreHandle {
     fn from(opened: Database) -> Self {
-        Self { opened, compacted: OnceLock::new(), writers: RwLock::new(()) }
+        Self {
+            opened,
+            compacted: OnceLock::new(),
+            writers: RwLock::new(()),
+            begun: AtomicU64::new(0),
+        }
     }
 }
 
@@ -76,7 +94,7 @@ impl fmt::Debug for StoreHandle {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("StoreHandle")
-            .field("compacted", &self.compacted.get().is_some())
+            .field("compacted", &self.is_compacted())
             .finish_non_exhaustive()
     }
 }

@@ -250,7 +250,9 @@ pub use authorized_repository::{
     DurableGrantee, load_authorized_repositories, record_authorized_repository,
     rekey_authorized_repository, remove_authorized_repository, restore_authorized_repository,
 };
-pub use cache_compaction::{CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT};
+pub use cache_compaction::{
+    CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
+};
 pub use cache_engine::{
     CACHE_ENGINE_FILE_NAME, cache_engine_metrics, cache_engine_path, cache_engine_peer_metrics,
     compact_cache_engine, inspect_cache_engine, open_cache_engine, verify_cache_engine,

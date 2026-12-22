@@ -11,7 +11,7 @@ use rustix::fs::{
 use shared_errors::Result;
 
 use crate::StoreHandle;
-use crate::cache_compaction::{compact, remove_compacted, seal};
+use crate::cache_compaction::{CacheCompaction, compact, remove_compacted, seal};
 use crate::db::CacheFileStatus;
 use crate::error::{store_err, store_failure};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
@@ -225,7 +225,7 @@ pub fn compact_cache_store(
     app_data_dir: &Path,
     instance: &CacheInstance,
     cache: &StoreHandle,
-) -> Result<bool> {
+) -> Result<CacheCompaction> {
     let compacted = app_data_dir.join(COMPACTED_CACHE_FILE_NAME);
     remove_compacted(&compacted)?;
     compact(cache, &app_data_dir.join(instance.file_name()), &compacted)

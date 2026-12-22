@@ -232,10 +232,8 @@ fn compacting_a_drained_cache_shrinks_the_file_and_keeps_its_content() {
         "the fixture must exceed the compaction floor"
     );
 
-    assert!(
-        store::compact_cache_store(root.path(), &instance, &database).expect("compact"),
-        "a drained cache must be compacted"
-    );
+    let outcome = store::compact_cache_store(root.path(), &instance, &database);
+    assert_eq!(outcome.expect("compact"), store::CacheCompaction::Compacted);
     begin_commit_index(&database, FINISHED_REPOSITORIES[0], SNAPSHOT).expect("write afterwards");
     store::seal_cache_store(&database).expect("seal");
     assert!(!root.path().join("compacted-cache.redb").exists());

@@ -187,6 +187,7 @@ fn main() {
         PullRequestRuntime::new(handle.clone(), environment)
             .with_repositories(repository_runtime.clone()),
     );
+    let scheduler = session.scheduler();
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     let lifecycle = runtime.clone();
@@ -199,8 +200,17 @@ fn main() {
         let fallback_remote = Arc::clone(&remote);
         let fallback_gate = Rc::clone(&gate);
         let fallback_settler = settler.clone();
+        let (fallback_handle, fallback_scheduler) = (handle.clone(), scheduler.clone());
         let account_watch = managed_backend.clone();
         cx.on_app_quit(move |_| {
+            if !fallback_gate.settled() {
+                let mutations = fallback_scheduler.shutdown_and_drain();
+                let bounded = quit::bounded(quit::QUIT_DRAIN_BUDGET, mutations);
+                if let Err(error) = fallback_handle.block_on(bounded) {
+                    tracing::warn!(%error, "running changes did not finish before the quit");
+                }
+            }
+            std::thread::spawn(quit::exit_if_still_running);
             let stop_watch = account_watch.gitvane_stop_watch();
             let shutdown = (!fallback_gate.drained()).then(|| {
                 (fallback_remote.shutdown(), tokio::spawn(fallback_settler.clone().seal()))
@@ -331,9 +341,21 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
-            settler.clone().compact_after_start(handle.clone(), jobs.clone(), messages.clone(), cx);
+            settler.clone().compact_when_idle(
+                handle.clone(),
+                scheduler.clone(),
+                jobs.clone(),
+                messages.clone(),
+                cx,
+            );
             let drain = move || {
-                quit::drain(&quit_remote, &quit_runtime, settler.clone(), quit::QUIT_DRAIN_BUDGET)
+                quit::drain(
+                    &quit_remote,
+                    &quit_runtime,
+                    scheduler.clone(),
+                    settler.clone(),
+                    quit::QUIT_DRAIN_BUDGET,
+                )
             };
             let installed = quit::install(
                 quit::quit_keystroke(),

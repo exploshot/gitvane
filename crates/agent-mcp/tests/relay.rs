@@ -242,6 +242,28 @@ fn server(
     GitVaneToolServer::new(authority, executor, audit)
 }
 
+trait BoundedServer {
+    async fn serve_bounded_channel<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+    ) -> Result<()>;
+}
+
+impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static> BoundedServer
+    for GitVaneToolServer<A, E, U>
+{
+    async fn serve_bounded_channel<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+    ) -> Result<()> {
+        tokio::time::timeout(BRIDGE_TEST_TIMEOUT, self.serve_channel(channel, grant))
+            .await
+            .expect("bridge timed out")
+    }
+}
+
 struct WaitingChannel {
     base: FakeChannel,
     incoming: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,

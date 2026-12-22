@@ -326,6 +326,7 @@ impl SettingsView {
 
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
+        self.accounts.form.close();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -423,6 +424,7 @@ impl SettingsView {
         }
         self.outcome.clear();
         self.accounts.clear_tracker_removal();
+        self.accounts.form.close();
         self.engine.clear_revoke();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);

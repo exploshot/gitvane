@@ -258,10 +258,13 @@ pub fn account_dialog(
     let panel = dialog_panel(theme::palette().border)
         .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
         .w(px(theme::ACCOUNT_DIALOG_WIDTH_PX))
+        .max_h_full()
+        .overflow_hidden()
         .child(section_title(title))
         .child(
             v_flex()
                 .gap_3()
+                .min_h_0()
                 .max_h(px(theme::ACCOUNT_DIALOG_BODY_MAX_HEIGHT_PX))
                 .scroll_y_fit(ACCOUNT_BODY_ID)
                 .children(sign_in)

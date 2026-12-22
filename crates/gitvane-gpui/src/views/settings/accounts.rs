@@ -75,7 +75,7 @@ fn idle_when_failed(mut status: GitVaneAccountStatus) -> GitVaneAccountStatus {
 #[derive(Default)]
 pub(super) struct AccountsState {
     gitvane: GitVaneProgress,
-    form: AccountForm,
+    pub(super) form: AccountForm,
     sign_in: Option<SignInProgress>,
     beginning: bool,
     removing_tracker: Option<TrackerConnection>,
@@ -399,7 +399,12 @@ impl SettingsView {
         };
         self.finish_job(job, outcome, cx);
         match state {
-            ProviderSignInState::Connected => self.account_connected(cx),
+            ProviderSignInState::Connected => {
+                if !self.accounts.form.integration().is_tracker() {
+                    self.accounts.form.close();
+                }
+                self.account_connected(cx);
+            }
             ProviderSignInState::Cancelled => {}
             _ => self.report_account(
                 copy::ACCOUNT_SIGN_IN_GROUP,
@@ -418,7 +423,6 @@ impl SettingsView {
             messages.dismiss_group(copy::ACCOUNT_CONNECT_GROUP, cx);
             messages.dismiss_group(copy::ACCOUNT_FORM_GROUP, cx);
         });
-        self.accounts.form.close();
         cx.emit(ProviderAccountsChanged);
         if self.managed_page() == Some(ManagedPage::GitAccounts) {
             self.load_managed(ManagedPage::GitAccounts, cx);
@@ -507,6 +511,7 @@ impl SettingsView {
                 view.accounts.form.clear_token();
                 match outcome {
                     Ok(follow_ups) => {
+                        view.accounts.form.close();
                         view.account_connected(cx);
                         view.accounts.remaining = follow_ups.partial;
                         for (summary, error) in follow_ups.reports {

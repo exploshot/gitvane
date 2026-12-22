@@ -123,7 +123,7 @@ pub(crate) fn persist_scoped<S: Schema>(
     document: &TeamDocument<S>,
 ) -> Result<()> {
     let name = scoped_name::<S>(scope);
-    let trust_scope = trust_scope_at(path)?;
+    let trust_scope = trust_scope_at(store, path)?;
     store::claim_team_document(store, &name, &trust_scope, ForeignOwner::Contest)?;
     merge_team_snapshot(store, &name, |stored| {
         for update in stored {

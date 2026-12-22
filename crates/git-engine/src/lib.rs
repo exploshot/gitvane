@@ -79,6 +79,7 @@ mod remotes;
 mod repository;
 pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;
+mod repository_instance;
 mod repository_unavailable;
 mod reset;
 mod revert;
@@ -255,13 +256,13 @@ pub use merge::{
 pub use merge_cleanup::{
     BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, MergeCleanupMovePhase,
     abandon_merge_cleanup, cleanup_branch, cleanup_branch_with_recovery_move,
-    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
-    read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
+    clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
+    record_merge_cleanup, stage_branch_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
 pub use merge_cleanup::{
     merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
-    remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
+    stage_merge_cleanup_worktree_with,
 };
 pub use merge_discard::MERGE_DISCARD_WORKING_PATCH;
 pub use merge_recovery::{
@@ -330,6 +331,7 @@ pub use repository::{
 pub use repository_insights::{
     COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
+pub use repository_instance::repository_instance_id;
 pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
 pub use reset::{reset_branch, reset_hard_consequence, reset_holder};
 pub use revert::{

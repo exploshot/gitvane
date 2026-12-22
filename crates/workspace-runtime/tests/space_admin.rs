@@ -43,6 +43,7 @@ const INVITE: &str = "invite";
 const SECOND: u8 = 4;
 const NEW: u8 = 5;
 const DATA: &str = "data";
+const REPOSITORY_ID_FILE: &str = "gitvane-repository-id";
 const TEAM_REFS: &str = "refs/gitvane/team/*";
 
 #[derive(Clone)]
@@ -346,7 +347,7 @@ async fn a_peer_gets_a_linked_document_and_git_does_not() {
     let linked = Linked::new().await;
     let admission = Arc::new(linked.scope.admit(&linked.path).expect("admission"));
     let requester = identity(READER).device_id();
-    let repository = trust_scope(&admission).expect("trust scope");
+    let repository = trust_scope(&linked.store, admission.common()).expect("trust scope");
     store::trust_device(&linked.store, &repository, &requester.to_hex()).expect("trusted");
     let vault = memory_vault();
     vault.write(&[OWNER; 32]).expect("seed");
@@ -394,10 +395,45 @@ async fn a_repository_moves_to_another_space_only_after_unlinking_and_naming_the
     };
     assert_refused(None);
     assert_refused(Some(space()));
-    let repository = trust_scope_at(path).expect("trust scope");
+    let repository = trust_scope_at(&linked.store, path).expect("trust scope");
     assert!(store::unlink_space_repository(&linked.store, &repository).expect("unlinked"));
     assert_refused(None);
     assert!(relink(Some(space())).expect("moved").linked);
+}
+
+#[tokio::test]
+async fn a_repository_cloned_onto_a_reused_directory_number_inherits_no_team_trust() {
+    let linked = Linked::new().await;
+    let store = &linked.store;
+    let id_file = linked.local.commondir().join(REPOSITORY_ID_FILE);
+    let device = identity(READER).device_id().to_hex();
+    let recognised = || trust_scope(store, linked.local.commondir()).expect("trust scope");
+    let trusted = |repository: &str| {
+        store::list_trusted_devices(store, repository).expect("trusted").contains(&device)
+    };
+    let trusted_anywhere =
+        || store::list_all_trusted_devices(store).expect("devices").contains(&device);
+    let repository = recognised();
+    store::trust_device(store, &repository, &device).expect("trusted");
+    let id = std::fs::read(&id_file).expect("repository id");
+    assert_eq!(recognised(), repository);
+    assert_eq!(std::fs::read(&id_file).expect("repository id"), id);
+    assert!(trusted(&repository));
+    assert!(store::get_space_link(store, &repository).expect("link").is_some());
+
+    std::fs::remove_file(&id_file).expect("the deleted repository took its id with it");
+    assert_eq!(recognised(), repository);
+    assert_ne!(std::fs::read(&id_file).expect("new repository id"), id);
+    assert!(!trusted(&repository));
+    assert!(store::list_space_links(store).expect("links").is_empty());
+    assert!(trusted_anywhere(), "the documents of the deleted repository still need the device");
+    assert!(store::untrust_device(store, &repository, &device).expect("untrusted"));
+    assert!(!trusted_anywhere());
+
+    store::trust_device(store, &repository, &device).expect("trusted again");
+    std::fs::remove_file(&id_file).expect("a third repository");
+    assert_eq!(recognised(), repository);
+    assert!(!trusted_anywhere());
 }
 
 #[tokio::test]

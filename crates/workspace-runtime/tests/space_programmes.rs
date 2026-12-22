@@ -87,7 +87,7 @@ async fn record(device: &Device, git_dir: &str) -> RecordId {
 async fn register(device: &Device, git_dir: &str) -> RecordId {
     let repository = record(device, git_dir).await;
     let link = StoredSpaceLink { root: "a".repeat(40), space: SPACE };
-    let scope = trust_scope_at(git_dir).expect("trust scope");
+    let scope = trust_scope_at(&device.store, git_dir).expect("trust scope");
     store::link_space_repository(&device.store, &scope, &link, None).expect("link");
     repository
 }
@@ -661,7 +661,7 @@ async fn weekly_totals_leave_the_device_only_while_the_switch_is_on() {
     assert!(weekly_totals(&reader).is_empty());
     share(true);
     assert_eq!(owner.publish().await, 1);
-    let scope = trust_scope_at(&git_dir).expect("trust scope");
+    let scope = trust_scope_at(&owner.store, &git_dir).expect("trust scope");
     assert!(store::unlink_space_repository(&owner.store, &scope).expect("unlinked"));
     assert_eq!(owner.publish().await, 1);
     reader.pull().await;

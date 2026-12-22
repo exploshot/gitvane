@@ -152,7 +152,7 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 449),
     'shared-errors': ('shared_errors_integration', 15),
     'shared-types': ('shared_types_integration', 217),
-    'workspace-runtime': ('workspace_runtime_integration', 746),
+    'workspace-runtime': ('workspace_runtime_integration', 747),
     'gitvane-cli': ('gitvane_cli_integration', 618),
     'gitvane-gpui': ('gitvane_gpui_integration', 413),
 }
@@ -160,8 +160,8 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 240,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 231, 'git-engine': 1076, 'shared-types': 218, 'workspace-runtime': 747, 'gitvane-cli': 616, 'providers': 448}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 754}
+MACOS_CONSOLIDATED_TESTS = {'agents': 231, 'git-engine': 1076, 'shared-types': 218, 'workspace-runtime': 748, 'gitvane-cli': 616, 'providers': 448}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 755}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 9),
     ('gitvane-core', 'remote_consent', 9),
@@ -200,13 +200,13 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 753)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 754)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/team_document_replica_iroh': '3a7353ee80fac428ff30f96fda7ca22eacaad5e0fbcd249e444bffd873e163b0',
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',
     'agent-mcp': '0d487e6ea58233c9e1716d6ef4a9f9304fdbb088630ba600f76b07de8fae9c9f',
-    'git-engine': '0f6c2c5b9273d6f421d665f3062d696427d50be2cf1f51c1105bb0200c0ce7d7',
+    'git-engine': '0aba6f57d29f681a655cad079797146d93f6fe3f706aee6aef027dbca6fbf947',
     'agents': 'df54c5a187d139fa83e6c4905189e6f50a6ee190afed7ec14f42bd5a01c1d40f',
     'gitvane-core': '15beb86dc1526eadf4c42ade2aa8c74804d6d28845d66c142ac91f7327c72fee',
     'gitvane-core/remote_integrations': '11ba2ec06ce6b18ef5c35bfa6051d660d773f802a4bd10a9c8e5a21938dfaf54',
@@ -231,8 +231,8 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '5104ed2c40ba9379030ea0561b0c1e2b13c0234c9b3d3a16fe35e19d4bb6d4e0',
     'gitvane-cli': 'a7938589876d9c43c6f8ba6cc354ddd03a0f578bb91fdb014e2be425c5fc7af5',
     'gitvane-gpui': 'ebc55756ff0ad24a01498172184d55140eabc38d6bd693216710e03b0042af89',
-    'workspace-runtime': '7c48baa746cd998b34b64ff723976c92811685195a022a00be66a78adf52db5c',
-    'workspace-runtime+lease-test-support': 'c0c976db984bc37c7f0117c5372733c923899530d0183a52e38eb500e158ea47',
+    'workspace-runtime': 'ec8381f0f3ae5f148518fe12b22b4f6a0cbc11e6a4d55723bd43f9df999e5c44',
+    'workspace-runtime+lease-test-support': '5c1b32c15b0fbfa085eb5f60d0f09290797965ce30a09dbc8724823f0d7f7c42',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -243,12 +243,12 @@ AARCH64_LINUX_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'providers': '65bf316216e7d42c66abc952a7913ddff82aa3fecfde39c7e5dc294446e9f609',
-    'git-engine': '9b9790d13bd01ce41349031e184e96520b2516475590049f72078a2f330dc4e5',
+    'git-engine': 'b6999e2d7c993e63a9d7645fd2b8cd44dd72db26027c647deb959662f3b0596f',
     'agents': '4f2219abdb44d8b706d45a13635c04270410de0b5c106deae281da0b5a5643ba',
     'shared-types': '7f8c77095e2f9c82ed2584efda8c8b73b0661475e287ba0aeccbfd98050430b3',
     'gitvane-cli': '81fa181b33b2b42c9fd0f1732e68558f8d1eb649d6555e8ca9dbcf0bd4b73724',
-    'workspace-runtime': '5b2f876352df029eaa9604177091ef62c5299aa5c718fbf347893f6f3cf13d03',
-    'workspace-runtime+lease-test-support': '32639b9b67c27975443203cde20fc146be95524073bf6eb4751958aaa8266759',
+    'workspace-runtime': 'f428b37a9050321979e94fc2bdbfb2ca2cf1f526e204a8099df4fbea0787393d',
+    'workspace-runtime+lease-test-support': 'cfbe46ed95a987dcd9b48167187fa651e762d2653ebab46d88dcc4b5d7fe38af',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 428),

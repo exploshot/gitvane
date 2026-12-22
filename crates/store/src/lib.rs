@@ -224,8 +224,9 @@ pub use sql::team_docs::{
     append_team_change_after, claim_team_document, create_team_document, keep_team_document_copy,
     list_all_trusted_devices, list_team_changes, list_team_documents_of, list_trusted_devices,
     merge_team_snapshot, migrate_team_document, read_team_log, rebind_team_documents,
-    remember_team_peer_address, replace_team_changes, team_document_holding,
-    team_document_repository, team_peer_addresses, trust_device, untrust_device,
+    recognise_team_repository, remember_team_peer_address, replace_team_changes,
+    team_document_holding, team_document_repository, team_peer_addresses, trust_device,
+    untrust_device,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,

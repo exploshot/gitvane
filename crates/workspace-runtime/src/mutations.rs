@@ -1230,8 +1230,13 @@ fn dispatch_mutation(
                     outcome.status,
                     shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate
                 ) {
-                    outcome.cleanup =
-                        git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+                    outcome.cleanup = git_engine::stage_branch_cleanup(
+                        path,
+                        &candidate,
+                        &git_engine::BranchCleanupCondition::Head,
+                        environment,
+                        staged,
+                    )?;
                 } else if matches!(
                     outcome.status,
                     shared_types::MergeStatus::Conflicted | shared_types::MergeStatus::Paused
@@ -1258,8 +1263,13 @@ fn dispatch_mutation(
             )?;
             if let Some(candidate) = candidate {
                 if matches!(outcome.status, shared_types::MergeStatus::Merged) {
-                    outcome.cleanup =
-                        git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+                    outcome.cleanup = git_engine::stage_branch_cleanup(
+                        path,
+                        &candidate,
+                        &git_engine::BranchCleanupCondition::Head,
+                        environment,
+                        staged,
+                    )?;
                 } else {
                     git_engine::record_merge_cleanup(path, &candidate)?;
                     outcome.cleanup.skipped_reason = Some(MERGE_AWAITS_RESOLUTION.to_owned());
@@ -1351,7 +1361,7 @@ fn dispatch_mutation(
         )
         .map(MutationResult::UndoBranchIntegration),
         MutationOperation::CleanupBranch { candidate, condition } => {
-            git_engine::cleanup_branch(path, &candidate, &condition, environment)
+            git_engine::stage_branch_cleanup(path, &candidate, &condition, environment, staged)
                 .map(MutationResult::CleanupBranch)
         }
 

@@ -297,6 +297,80 @@ impl SnapshotEntry {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedCheckout {
+    entries: Vec<SnapshotEntry>,
+    discardable: std::collections::BTreeSet<std::path::PathBuf>,
+}
+
+impl VerifiedCheckout {
+    pub(crate) fn new(
+        mut entries: Vec<SnapshotEntry>,
+        discardable: std::collections::BTreeSet<std::path::PathBuf>,
+    ) -> Self {
+        entries.sort_by(|left, right| left.relative.cmp(&right.relative));
+        Self { entries, discardable }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn discard(&mut self, relative: impl Into<std::path::PathBuf>) {
+        self.discardable.insert(relative.into());
+    }
+
+    #[cfg(unix)]
+    fn discards(&self, relative: &Path) -> bool {
+        relative.ancestors().any(|path| self.discardable.contains(path))
+    }
+
+    #[cfg(unix)]
+    fn admit(&self, checkout: &Path, relative: &Path, metadata: &Stat) -> io::Result<()> {
+        let kind = FileType::from_raw_mode(metadata.st_mode);
+        if self.discards(relative)
+            || (kind.is_file() && relative.file_name() == Some(OsStr::new(FINDER_FILE)))
+        {
+            return Ok(());
+        }
+        let known = self
+            .entries
+            .binary_search_by(|entry| entry.relative.as_path().cmp(relative))
+            .ok()
+            .and_then(|index| self.entries.get(index));
+        let unchanged = match known {
+            Some(entry) => {
+                validate_snapshot_kind(entry.kind, kind).is_ok()
+                    && (kind.is_dir()
+                        || entry.metadata == Some(SnapshotMetadata::try_from(metadata)?))
+            }
+            None => false,
+        };
+        if unchanged {
+            return Ok(());
+        }
+        Err(crate::merge_cleanup::invalid_cleanup(
+            &checkout.join(relative),
+            shared_errors::MergeCleanupCheck::WrittenAfterVerification,
+        ))
+    }
+
+    #[cfg(unix)]
+    fn check_tree(&self, checkout: &Path) -> io::Result<()> {
+        let mut pending = vec![std::path::PathBuf::new()];
+        while let Some(prefix) = pending.pop() {
+            for entry in std::fs::read_dir(checkout.join(&prefix))? {
+                let relative = prefix.join(entry?.file_name());
+                let metadata = rustix::fs::lstat(checkout.join(&relative).as_path())
+                    .map_err(io::Error::from)?;
+                self.admit(checkout, &relative, &metadata)?;
+                if FileType::from_raw_mode(metadata.st_mode).is_dir() && !self.discards(&relative) {
+                    pending.push(relative);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn validate_snapshot_relative(relative: &Path) -> io::Result<()> {
     if relative.as_os_str().is_empty()
         || !relative
@@ -498,23 +572,6 @@ pub fn remove_snapshot_directory_with(
         before_move,
         record_quarantine,
         |_, _| Ok(()),
-    )
-}
-
-#[cfg(unix)]
-pub fn remove_snapshot_directory_recorded_with(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds { parent: None, root: None, protected: None },
-        |_| Ok(()),
-        record_quarantine,
-        after_phase,
     )
 }
 
@@ -887,37 +944,6 @@ fn restore_snapshot_entry(
             quarantine_path.display()
         ))
     })
-}
-
-#[cfg(not(unix))]
-pub fn record_snapshot_directory(root: &Path) -> io::Result<Vec<SnapshotEntry>> {
-    let mut pending = vec![root.to_path_buf()];
-    let mut entries = Vec::new();
-    while let Some(directory) = pending.pop() {
-        let metadata = std::fs::symlink_metadata(&directory)?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        for entry in std::fs::read_dir(&directory)? {
-            let path = entry?.path();
-            let relative = path.strip_prefix(root).map_err(|_| io::ErrorKind::InvalidData)?;
-            let metadata = std::fs::symlink_metadata(&path)?;
-            let kind = if metadata.file_type().is_symlink() {
-                SnapshotKind::Symlink
-            } else if metadata.is_dir() {
-                pending.push(path.clone());
-                SnapshotKind::Directory
-            } else if metadata.is_file() {
-                SnapshotKind::File
-            } else {
-                return Err(io::ErrorKind::InvalidData.into());
-            };
-            let mut entry = SnapshotEntry::new(relative.to_path_buf(), kind);
-            entry.record(root)?;
-            entries.push(entry);
-        }
-    }
-    Ok(entries)
 }
 
 fn recorded_snapshot_metadata(
@@ -2071,7 +2097,7 @@ pub fn reconcile_snapshot_quarantine(
             continue;
         }
         let removed = remove_staged_directory_until_done(|| {
-            match remove_bound_tree(&parent, name, identity) {
+            match remove_bound_tree(&parent, name, identity, Path::new(""), &|_, _| Ok(())) {
                 Ok(()) => Ok(true),
                 Err(error)
                     if matches!(
@@ -2449,24 +2475,45 @@ pub(crate) fn remove_staged_checkout(
     checkout_name: &str,
     expected_staging: (u64, u64),
     expected_checkout: (u64, u64),
+    verified: Option<&VerifiedCheckout>,
 ) -> io::Result<()> {
-    if let Some(deep_path) = path_at_staged_depth_cap(&staging.join(checkout_name))? {
+    let checkout = staging.join(checkout_name);
+    if let Some(deep_path) = path_at_staged_depth_cap(&checkout)? {
         return Err(crate::merge_cleanup::invalid_cleanup(
             &deep_path,
             shared_errors::MergeCleanupCheck::StagedTreeDepth,
         ));
     }
+    if let Some(verified) = verified {
+        verified.check_tree(&checkout)?;
+    }
+    let admit = |relative: &Path, metadata: &Stat| match verified {
+        Some(verified) => verified.admit(&checkout, relative, metadata),
+        None => Ok(()),
+    };
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let staging_directory = open(staging, flags, Mode::empty()).map_err(io::Error::from)?;
     if stat_identity(&fstat(&staging_directory).map_err(io::Error::from)?)? != expected_staging {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    remove_bound_tree(&staging_directory, OsStr::new(checkout_name), expected_checkout)?;
+    remove_bound_tree(
+        &staging_directory,
+        OsStr::new(checkout_name),
+        expected_checkout,
+        Path::new(""),
+        &admit,
+    )?;
     std::fs::File::from(staging_directory).sync_all()
 }
 
 #[cfg(unix)]
-fn remove_bound_tree(parent: &OwnedFd, name: &OsStr, expected: (u64, u64)) -> io::Result<()> {
+fn remove_bound_tree(
+    parent: &OwnedFd,
+    name: &OsStr,
+    expected: (u64, u64),
+    prefix: &Path,
+    admit: &dyn Fn(&Path, &Stat) -> io::Result<()>,
+) -> io::Result<()> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let directory = openat(parent, name, flags, Mode::empty()).map_err(io::Error::from)?;
     let metadata = fstat(&directory).map_err(io::Error::from)?;
@@ -2483,12 +2530,14 @@ fn remove_bound_tree(parent: &OwnedFd, name: &OsStr, expected: (u64, u64)) -> io
             continue;
         }
         let child = snapshot_stat(&directory, child_name)?;
+        let relative = prefix.join(child_name);
+        admit(&relative, &child)?;
         if FileType::from_raw_mode(child.st_mode).is_dir() {
             let child_identity = stat_identity(&child)?;
             if child_identity.0 != expected.0 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            remove_bound_tree(&directory, child_name, child_identity)?;
+            remove_bound_tree(&directory, child_name, child_identity, &relative, admit)?;
             continue;
         }
         unlinkat(&directory, child_name, AtFlags::empty()).map_err(io::Error::from)?;

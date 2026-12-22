@@ -416,6 +416,20 @@ impl GithubAdapter {
         parse_repository(&self.client.get(&["repos", owner, name]).await?, self.scope().instance())
     }
 
+    pub async fn repository_by_remote_id(
+        &self,
+        remote_id: &RemoteRepositoryId,
+    ) -> Result<RepositorySummary> {
+        let summary = parse_repository(
+            &self.client.get(&["repositories", remote_id.as_str()]).await?,
+            self.scope().instance(),
+        )?;
+        if summary.remote_id != *remote_id {
+            return Err(wire::rejected("repository identity changed"));
+        }
+        Ok(summary)
+    }
+
     pub(crate) async fn repository_path(
         &self,
         repository: &RepositoryIdentity,

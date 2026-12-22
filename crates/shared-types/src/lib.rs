@@ -5,7 +5,7 @@ pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 pub use account_registry::{
     ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
     AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind,
-    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
+    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection, canonical_forge_host,
 };
 
 pub mod agent_bus;

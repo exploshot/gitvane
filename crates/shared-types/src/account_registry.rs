@@ -34,6 +34,8 @@ const SSH_SCHEME: &str = "ssh";
 const USERINFO_SEPARATOR: char = '@';
 const PORT_SEPARATOR: char = ':';
 const GIT_SUFFIX: &str = ".git";
+const SSH_OVER_HTTPS_HOSTS: [(&str, &str); 2] =
+    [("ssh.github.com", "github.com"), ("altssh.gitlab.com", "gitlab.com")];
 const HOST_LABEL_SEPARATOR: &str = ".";
 const HOST_REPEATED_SEPARATOR: &str = "..";
 const HOST_DASH: &str = "-";
@@ -328,7 +330,7 @@ impl RemoteRepositoryKey {
             return Err(Rejection::RemoteUrlInvalidSegment);
         }
         let (authority, path) = split_authority_and_path(trimmed)?;
-        let host = normalized_host(authority)?;
+        let host = canonical_forge_host(&normalized_host(authority)?).to_owned();
         let (owner, repo) = split_owner_and_repo(path)?;
         Ok(Self { host, owner, repo })
     }
@@ -366,6 +368,13 @@ fn split_authority_and_path(value: &str) -> Result<(&str, &str)> {
             rest.split_once(REMOTE_KEY_SEPARATOR).ok_or(Rejection::RemoteUrlMissingRepository)
         }
         None => value.split_once(PORT_SEPARATOR).ok_or(Rejection::RemoteUrlUnsupportedScheme),
+    }
+}
+
+pub fn canonical_forge_host(host: &str) -> &str {
+    match SSH_OVER_HTTPS_HOSTS.iter().find(|(alias, _)| host.eq_ignore_ascii_case(alias)) {
+        Some((_, canonical)) => canonical,
+        None => host,
     }
 }
 

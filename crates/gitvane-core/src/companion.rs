@@ -898,7 +898,12 @@ impl CompanionHost {
             };
             let (current, comments) = tokio::try_join!(
                 get_provider_review_overview_impl(provider.as_ref(), repository.clone(), number),
-                load_provider_review_comments_impl(provider.as_ref(), repository.clone(), number),
+                load_provider_review_comments_impl(
+                    provider.as_ref(),
+                    repository.clone(),
+                    number,
+                    &|_| Ok(())
+                ),
             )?;
             if current.request.head_oid != head {
                 return Err(rejected(CompanionRejection::StateChanged));

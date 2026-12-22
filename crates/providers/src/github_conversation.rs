@@ -33,6 +33,8 @@ const PULL_REQUEST_UPDATED_FIELD: &str = "pullRequest.updatedAt";
 const MAX_SERVER_CLOCK_SKEW_SECONDS: i64 = 300;
 const SERVER_DATE_FIELD: &str = "Date";
 
+pub type ThreadPageReport<'a> = dyn Fn(&[GithubReviewThread]) -> Result<()> + Send + Sync + 'a;
+
 pub(crate) fn truncated(subject: &'static str, retrieved: usize) -> Error {
     Error::ProviderConversationTruncated { subject, retrieved }
 }
@@ -120,6 +122,15 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<GithubConversation> {
+        self.conversation_reporting(repository, number, &|_| Ok(())).await
+    }
+
+    pub async fn conversation_reporting(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        report: &ThreadPageReport<'_>,
+    ) -> Result<GithubConversation> {
         let base = self.repository_path(repository).await?;
         let number_segment = positive_number(number)?;
         let mut reviews_path = base.clone();
@@ -127,7 +138,7 @@ impl GithubAdapter {
         let mut issue_path = base.clone();
         issue_path.extend(["issues".into(), number_segment.clone(), "comments".into()]);
         let (threads, reviews, issue_comments) = tokio::try_join!(
-            self.graphql_review_threads(repository, number),
+            self.graphql_review_threads(repository, number, report),
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
@@ -145,6 +156,7 @@ impl GithubAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
+        report: &ThreadPageReport<'_>,
     ) -> Result<Vec<GithubReviewThread>> {
         let (owner, name) = repository.locator().require_flat()?;
         let mut threads = Vec::new();
@@ -169,6 +181,7 @@ impl GithubAdapter {
             }
             let connection = pull_request.review_threads;
             let nodes = connection.nodes.ok_or_else(|| wire::rejected("reviewThreads.nodes"))?;
+            let page_start = threads.len();
             for node in nodes {
                 let thread = node.ok_or_else(|| wire::rejected("reviewThreads.nodes"))?;
                 let comments = thread.comments;
@@ -221,6 +234,7 @@ impl GithubAdapter {
             if !seen.insert(next.clone()) {
                 return Err(wire::rejected("reviewThreads cursor"));
             }
+            report(&threads[page_start..])?;
             cursor = Some(next);
         }
         Err(truncated(THREADS_SUBJECT, threads.len()))

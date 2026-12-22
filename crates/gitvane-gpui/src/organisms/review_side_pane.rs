@@ -115,18 +115,26 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     CentreTabView { id, label, count, tone, selected: props.tab == tab }
 }
 
-fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSideTab) -> AnyElement {
+fn side_tab(
+    tab: &CentreTabView,
+    on_action: &ReviewHandler,
+    side_tab: ReviewSideTab,
+    more_loading: bool,
+) -> AnyElement {
     let id: ElementId = tab.id.into();
     let selector = tab.id;
-    let hint = match tab.count {
-        Some(count) => copy::group_count(tab.label, count),
+    let count = tab.count.map(|count| {
+        if more_loading { copy::review_count_loading_more(count) } else { count.to_string() }
+    });
+    let hint = match &count {
+        Some(count) => copy::review_tab_hint(tab.label, count),
         None => tab.label.to_owned(),
     };
     pressable(
         underline_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
             .child(SharedString::from(tab.label))
-            .children(tab.count.map(|count| {
-                count_pill(count.to_string(), tab.tone.map_or(CountStyle::Pill, CountStyle::Tone))
+            .children(count.map(|count| {
+                count_pill(count, tab.tone.map_or(CountStyle::Pill, CountStyle::Tone))
             })),
         id,
         press(action_click(on_action, ReviewAction::SelectSideTab(side_tab))),
@@ -150,11 +158,11 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElemen
         .scroll_x(REVIEW_SIDE_TABS_ID)
         .border_b_1()
         .border_color(rgb(theme::palette().panel_border))
-        .children(
-            ReviewSideTab::ORDERED
-                .iter()
-                .map(|tab| side_tab(&tab_view(*tab, props), on_action, *tab)),
-        )
+        .children(ReviewSideTab::ORDERED.iter().map(|tab| {
+            let more_loading = *tab == ReviewSideTab::Threads
+                && props.threads_status == ReviewThreadsStatus::Loading;
+            side_tab(&tab_view(*tab, props), on_action, *tab, more_loading)
+        }))
 }
 
 fn thread_group_header(state: ReviewThreadState, count: usize) -> Div {

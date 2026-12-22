@@ -181,11 +181,10 @@ impl ReleaseModel {
     }
 
     pub fn open(&mut self) {
-        self.gate.begin();
         self.open = true;
-        self.report = None;
-        self.building = false;
-        (self.from, self.to) = preselect(self.tags.as_deref());
+        if self.report.is_none() && !self.building {
+            (self.from, self.to) = preselect(self.tags.as_deref());
+        }
     }
 
     pub fn tags(&self) -> Option<&[String]> {
@@ -201,19 +200,14 @@ impl ReleaseModel {
             return;
         }
         self.tags = next;
-        if self.open {
-            self.gate.begin();
-            self.report = None;
-            self.building = false;
-            (self.from, self.to) = preselect(self.tags.as_deref());
-        }
+        self.gate.begin();
+        self.report = None;
+        self.building = false;
+        (self.from, self.to) = preselect(self.tags.as_deref());
     }
 
     pub fn close(&mut self) {
-        self.gate.begin();
         self.open = false;
-        self.report = None;
-        self.building = false;
     }
 
     pub fn building(&self) -> bool {

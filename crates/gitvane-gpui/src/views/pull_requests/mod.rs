@@ -1477,7 +1477,9 @@ impl Render for PullRequestPanel {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     this.saved.release_list();
-                    window.focus(&this.focus, cx);
+                    if !this.graph_focus.is_focused(window) {
+                        window.focus(&this.focus, cx);
+                    }
                     cx.notify();
                 }),
             )
@@ -1491,7 +1493,7 @@ impl Render for PullRequestPanel {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.search_key(event, window, cx)
                     || typing_in_field(window, cx)
-                    || this.multiplan_graph_key(event, cx)
+                    || this.multiplan_graph_key(event, window, cx)
                 {
                     this.list_keys.reset();
                     return;

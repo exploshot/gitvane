@@ -12,7 +12,7 @@ use shared_types::multiplan::{
     MultiplanSnapshot, MultiplanStanding, MultiplanStandingState, ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
-use workspace_runtime::multiplan::standings;
+use workspace_runtime::multiplan::{reached, standings};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use workspace_runtime::pull_request_offline::OfflineSelection;
 use workspace_runtime::space_presence::PlanPresence;
@@ -28,13 +28,11 @@ use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, 
 use super::times::{epoch_seconds, relative_short};
 use super::{
     CanvasPresence, MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene,
-    PillView, PlanAction, PlanInput, PresenceMark, invalid, stack_label,
+    PillView, PlanAction, PlanInput, PresenceMark, RepositoryPick, invalid, stack_label,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::element_ids::{
-    KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP,
-};
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use crate::theme;
 
 const MOTION: Duration = Duration::from_millis(theme::MULTIPLAN_MOTION_MS);
@@ -118,8 +116,7 @@ impl WindowDraft {
 #[derive(Debug, Clone, Default)]
 struct StackPick {
     open: bool,
-    repositories: Vec<String>,
-    repository: Option<String>,
+    repository: RepositoryPick,
     stacks: Option<Vec<Stack>>,
 }
 
@@ -218,7 +215,6 @@ pub enum GraphMove {
 pub enum GraphKey {
     Move(GraphMove),
     Open,
-    Remove,
     Clear,
 }
 
@@ -234,7 +230,6 @@ impl GraphKey {
             KEY_UP => Some(Self::Move(GraphMove::Up)),
             KEY_DOWN => Some(Self::Move(GraphMove::Down)),
             KEY_ENTER => Some(Self::Open),
-            KEY_DELETE | KEY_BACKSPACE => Some(Self::Remove),
             KEY_ESCAPE => Some(Self::Clear),
             _ => None,
         }
@@ -595,19 +590,15 @@ impl MultiplanGraphView {
 
     pub fn chain_of(&self, id: &str) -> Option<BTreeSet<usize>> {
         let start = self.index_of(id)?;
+        let edges = &self.scene.scene.edges;
         let reach = |forward: bool| {
-            let mut seen = BTreeSet::from([start]);
-            let mut frontier = vec![start];
-            while let Some(at) = frontier.pop() {
-                for edge in self.scene.scene.edges.iter().filter(|edge| edge.directed) {
+            reached(start, |at| {
+                edges.iter().filter(|edge| edge.directed).filter_map(move |edge| {
                     let (from, to) = (edge.from, edge.to);
                     let (here, there) = if forward { (from, to) } else { (to, from) };
-                    if here == at && seen.insert(there) {
-                        frontier.push(there);
-                    }
-                }
-            }
-            seen
+                    (here == at).then_some(there)
+                })
+            })
         };
         Some(&reach(true) | &reach(false))
     }
@@ -1467,29 +1458,30 @@ impl MultiplanTab {
         self.stack_pick.open
     }
 
-    pub fn open_stack_pick(&mut self, repositories: Vec<String>) {
-        self.stack_pick = StackPick { open: true, repositories, ..StackPick::default() };
+    pub fn open_stack_pick(&mut self, paths: Vec<String>) {
+        let repository = RepositoryPick { paths, chosen: None };
+        self.stack_pick = StackPick { open: true, repository, stacks: None };
     }
 
     pub fn close_stack_pick(&mut self) {
         self.stack_pick = StackPick::default();
     }
 
-    pub fn stack_repositories(&self) -> &[String] {
-        &self.stack_pick.repositories
+    pub fn stack_repository(&self) -> &RepositoryPick {
+        &self.stack_pick.repository
     }
 
     pub fn choose_stack_repository(&mut self, path: &str) -> Result<()> {
-        if !self.stack_pick.repositories.iter().any(|known| known == path) {
+        if !self.stack_pick.repository.paths.iter().any(|known| known == path) {
             return Err(invalid(copy::MULTIPLAN_STACKS_FAILED));
         }
-        self.stack_pick.repository = Some(path.to_owned());
+        self.stack_pick.repository.chosen = Some(path.to_owned());
         self.stack_pick.stacks = None;
         Ok(())
     }
 
     pub fn set_stack_choices(&mut self, path: &str, stacks: Vec<Stack>) {
-        if self.stack_pick.repository.as_deref() == Some(path) {
+        if self.stack_pick.repository.chosen.as_deref() == Some(path) {
             self.stack_pick.stacks = Some(stacks);
         }
     }
@@ -1502,6 +1494,7 @@ impl MultiplanTab {
         let path = self
             .stack_pick
             .repository
+            .chosen
             .clone()
             .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED))?;
         let stack = self
@@ -1875,6 +1868,7 @@ impl MultiplanTab {
         self.load = MultiplanLoad::Loaded;
         self.summary_load = MultiplanLoad::Loaded;
         self.prune_nearby();
+        self.hold_open_field();
         self.retain_open_drafts(current, advanced);
         self.rebuild_approval()
     }

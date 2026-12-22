@@ -8,27 +8,26 @@ use shared_types::multiplan::{MultiplanEdit, MultiplanPatchOp, MultiplanSize};
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, IconButtonKind, IconName, ScrollRegion, action_click,
     button, edit_action, icon_button, inline_row, meta_text, muted_text, press, press_if,
-    section_title, tab_reachable, text_input, toggle, typing_in_field,
+    section_title, tab_reachable, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_CHOICE_PREFIX, MULTIPLAN_CHOICES_ID, MULTIPLAN_EDITOR_SELECTOR,
-    MULTIPLAN_FIELD_CANCEL_ID, MULTIPLAN_FIELD_PREFIX, MULTIPLAN_FIELD_SAVE_ID,
-    MULTIPLAN_GROUP_LEAVE_ID, MULTIPLAN_GROUP_NEW_ID, MULTIPLAN_GROUP_REMOVE_ID,
-    MULTIPLAN_GROUP_RENAME_ID, MULTIPLAN_NEW_PR_ID, MULTIPLAN_NEW_PR_REPOSITORIES_ID,
-    MULTIPLAN_NEW_PR_REPOSITORY_PREFIX, MULTIPLAN_NEW_PR_TITLE_ID, MULTIPLAN_PR_ESTIMATE_PREFIX,
-    MULTIPLAN_PR_GROUP_PREFIX, MULTIPLAN_PR_LINK_PREFIX, MULTIPLAN_PR_ORDER_PREFIX,
-    MULTIPLAN_PR_REMOVE_PREFIX, MULTIPLAN_PR_RENAME_PREFIX, MULTIPLAN_PR_SIZE_PREFIX,
-    MULTIPLAN_PR_UNORDER_PREFIX, MULTIPLAN_RENAME_ID, MULTIPLAN_STEP_ADD_ID,
+    MULTIPLAN_CHOICES_ID, MULTIPLAN_EDITOR_SELECTOR, MULTIPLAN_FIELD_CANCEL_ID,
+    MULTIPLAN_FIELD_PREFIX, MULTIPLAN_FIELD_SAVE_ID, MULTIPLAN_GROUP_NEW_ID,
+    MULTIPLAN_GROUP_RENAME_ID, MULTIPLAN_NEW_PR_ID, MULTIPLAN_NEW_PR_TITLE_ID,
+    MULTIPLAN_PR_ESTIMATE_PREFIX, MULTIPLAN_PR_GROUP_PREFIX, MULTIPLAN_PR_LINK_PREFIX,
+    MULTIPLAN_PR_ORDER_PREFIX, MULTIPLAN_PR_REMOVE_PREFIX, MULTIPLAN_PR_RENAME_PREFIX,
+    MULTIPLAN_PR_SIZE_PREFIX, MULTIPLAN_PR_UNORDER_PREFIX, MULTIPLAN_RENAME_ID,
+    MULTIPLAN_REPOSITORIES_ID, MULTIPLAN_REPOSITORY_PREFIX, MULTIPLAN_STEP_ADD_ID,
     MULTIPLAN_STEP_DONE_PREFIX, MULTIPLAN_STEP_DOWN_PREFIX, MULTIPLAN_STEP_REMOVE_PREFIX,
     MULTIPLAN_STEP_RENAME_PREFIX, MULTIPLAN_STEP_UP_PREFIX, MULTIPLAN_UNDO_ID, prefixed_id,
 };
 use crate::model::{
-    GraphKey, MultiplanAction, MultiplanTab, PlanAction, PlanCardView, PlanChoice, PlanField,
-    PlanMenu, PlanOpen, repository_name, unorder,
+    MultiplanAction, MultiplanTab, PlanAction, PlanCardView, PlanChoice, PlanField, PlanMenu,
+    PlanOpen, RepositoryPick, repository_name, unorder,
 };
 use crate::molecules::{
-    DropdownAlign, content_layout as layout, dropdown_host, menu_row, option_row, radio_row,
+    DropdownAlign, choice_list, content_layout as layout, dropdown_host, option_row, radio_row,
     section_caption, selectable_tab,
 };
 use crate::theme;
@@ -73,16 +72,6 @@ fn small(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     icon_button(id, icon, label, IconButtonKind::Compact, on_click)
-}
-
-fn keeps_keys(area: Div) -> Div {
-    area.on_key_down(|event, window, cx| {
-        let used =
-            matches!(GraphKey::of(&event.keystroke), Some(GraphKey::Open | GraphKey::Remove));
-        if used && !typing_in_field(window, cx) {
-            cx.stop_propagation();
-        }
-    })
 }
 
 fn opened_by(field: &PlanField) -> (SharedString, &'static str) {
@@ -140,27 +129,13 @@ fn opener(
     labelled(id, label, idle(tab, on, PlanAction::Open(PlanOpen::Field(field))))
 }
 
-fn row(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    tab_reachable(menu_row(id.into(), label, false, on_click))
-}
-
-fn choice_rows(tab: &MultiplanTab, on: &Act, choices: &[PlanChoice]) -> Vec<Stateful<Div>> {
-    let pick = |(index, choice): (usize, &PlanChoice)| {
-        row(
-            prefixed_id(MULTIPLAN_CHOICE_PREFIX, &index.to_string()),
-            choice.label.clone(),
-            idle(tab, on, PlanAction::Pick(choice.edits.clone())),
-        )
-    };
-    choices.iter().enumerate().map(pick).collect()
-}
-
-fn or_note(rows: Vec<Stateful<Div>>, note: &'static str) -> Vec<Stateful<Div>> {
-    if rows.is_empty() { vec![menu_row(MULTIPLAN_CHOICE_PREFIX, note, false, None)] } else { rows }
+fn picks(choices: Vec<PlanChoice>) -> Vec<(SharedString, MultiplanAction)> {
+    choices
+        .into_iter()
+        .map(|PlanChoice { label, edits }| {
+            (label.into(), MultiplanAction::Plan(PlanAction::Pick(edits)))
+        })
+        .collect()
 }
 
 fn menu(
@@ -168,14 +143,16 @@ fn menu(
     on: &Act,
     menu: PlanMenu,
     (id, label): (SharedString, SharedString),
-    rows: impl FnOnce() -> Vec<Stateful<Div>>,
+    rows: impl FnOnce() -> Vec<(SharedString, MultiplanAction)>,
 ) -> Div {
-    let panel = tab.plan.shows(&menu).then(|| {
-        layout::column(layout::COMPACT)
-            .max_h(px(theme::MULTIPLAN_NEARBY_MAX_HEIGHT_PX))
-            .scroll_y(MULTIPLAN_CHOICES_ID)
-            .children(rows())
-            .into_any_element()
+    let empty = match &menu {
+        PlanMenu::Group(_) => copy::MULTIPLAN_GROUP_NONE,
+        PlanMenu::Order(_) => copy::MULTIPLAN_ORDER_EMPTY,
+        PlanMenu::Link(_) => copy::MULTIPLAN_LINK_EMPTY,
+    };
+    let panel = tab.plan.shows(&menu).then(|| match rows() {
+        rows if rows.is_empty() => muted_text(empty).into_any_element(),
+        rows => choice_list(MULTIPLAN_CHOICES_ID, rows, on),
     });
     let dismiss = Rc::clone(on);
     dropdown_host(
@@ -188,42 +165,25 @@ fn menu(
     )
 }
 
-fn group_rows(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> Vec<Stateful<Div>> {
+fn group_rows(card: &PlanCardView) -> Vec<(SharedString, MultiplanAction)> {
     let join = |label: Option<String>| MultiplanEdit::SetGroup { pr: card.id.clone(), label };
-    let choices: Vec<PlanChoice> = card
+    let pick = |edit| MultiplanAction::Plan(PlanAction::Pick(vec![edit]));
+    let field = |field| MultiplanAction::Plan(PlanAction::Open(PlanOpen::Field(field)));
+    let mut rows: Vec<(SharedString, MultiplanAction)> = card
         .groups
         .iter()
-        .map(|label| PlanChoice { label: label.clone(), edits: vec![join(Some(label.clone()))] })
+        .map(|label| (label.clone().into(), pick(join(Some(label.clone())))))
         .collect();
-    let mut rows = choice_rows(tab, on, &choices);
-    let field = |id: &'static str, label: &'static str, field: PlanField| {
-        row(id, label, idle(tab, on, PlanAction::Open(PlanOpen::Field(field))))
-    };
-    rows.push(field(
-        MULTIPLAN_GROUP_NEW_ID,
-        copy::MULTIPLAN_GROUP_NEW,
-        PlanField::NewGroup(card.id.clone()),
-    ));
+    rows.push((copy::MULTIPLAN_GROUP_NEW.into(), field(PlanField::NewGroup(card.id.clone()))));
     if let Some((group, _)) = &card.group {
-        rows.push(field(
-            MULTIPLAN_GROUP_RENAME_ID,
-            copy::MULTIPLAN_GROUP_RENAME,
-            PlanField::GroupName(group.clone()),
-        ));
-        rows.push(row(
-            MULTIPLAN_GROUP_LEAVE_ID,
-            copy::MULTIPLAN_GROUP_LEAVE,
-            idle(tab, on, PlanAction::Pick(vec![join(None)])),
-        ));
-        rows.push(row(
-            MULTIPLAN_GROUP_REMOVE_ID,
-            copy::MULTIPLAN_GROUP_REMOVE,
-            idle(
-                tab,
-                on,
-                PlanAction::Pick(vec![MultiplanEdit::RemoveGroup { group: group.clone() }]),
+        rows.extend([
+            (copy::MULTIPLAN_GROUP_RENAME.into(), field(PlanField::GroupName(group.clone()))),
+            (copy::MULTIPLAN_GROUP_LEAVE.into(), pick(join(None))),
+            (
+                copy::MULTIPLAN_GROUP_REMOVE.into(),
+                pick(MultiplanEdit::RemoveGroup { group: group.clone() }),
             ),
-        ));
+        ]);
     }
     rows
 }
@@ -241,7 +201,7 @@ fn group_row(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> Div {
                 on,
                 PlanMenu::Group(card.id.clone()),
                 (prefixed_id(MULTIPLAN_PR_GROUP_PREFIX, &card.id), label),
-                || group_rows(tab, card, on),
+                || group_rows(card),
             ),
         )
     };
@@ -294,7 +254,7 @@ fn order_rows(tab: &MultiplanTab, card: &PlanCardView, links: &WaitLinks, on: &A
         on,
         PlanMenu::Order(card.id.clone()),
         (prefixed_id(MULTIPLAN_PR_ORDER_PREFIX, &card.id), copy::MULTIPLAN_ORDER_ADD.into()),
-        || or_note(choice_rows(tab, on, &card.can_follow), copy::MULTIPLAN_ORDER_EMPTY),
+        || picks(tab.order_choices(&card.id)),
     );
     layout::column(layout::COMPACT)
         .child(section_caption(copy::MULTIPLAN_FOCUS_WAITS_ON, Some(card.after.len())))
@@ -316,14 +276,13 @@ fn card_actions(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> Div {
                         prefixed_id(MULTIPLAN_PR_LINK_PREFIX, &card.id),
                         copy::MULTIPLAN_LINK_PR.into(),
                     ),
-                    || or_note(choice_rows(tab, on, &card.can_link), copy::MULTIPLAN_LINK_EMPTY),
+                    || picks(tab.link_choices(&card.id)),
                 )
             }))
             .child(labelled(
                 prefixed_id(MULTIPLAN_PR_REMOVE_PREFIX, &card.id),
                 copy::MULTIPLAN_REMOVE_PR,
-                change(tab, on, MultiplanEdit::RemovePr { pr: card.id.clone() })
-                    .filter(|_| !card.building),
+                change(tab, on, MultiplanEdit::RemovePr { pr: card.id.clone() }),
             ))
     })
 }
@@ -334,7 +293,7 @@ pub(super) fn card_editor(
     links: &WaitLinks,
     on: &Act,
 ) -> Stateful<Div> {
-    keeps_keys(layout::column(layout::NORMAL))
+    layout::column(layout::NORMAL)
         .id(prefixed_id(MULTIPLAN_EDITOR_SELECTOR, &card.id))
         .debug_selector(|| MULTIPLAN_EDITOR_SELECTOR.to_owned())
         .child(group_row(tab, card, on))
@@ -404,7 +363,7 @@ pub(super) fn step_editor(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> 
             .children(step.evidence.clone().map(muted_text))
     });
     let new = PlanField::NewStep(card.id.clone());
-    keeps_keys(layout::column(layout::NORMAL))
+    layout::column(layout::NORMAL)
         .child(section_title(copy::MULTIPLAN_STEPS))
         .children(steps)
         .child(field_or(tab, on, &new, || {
@@ -414,7 +373,7 @@ pub(super) fn step_editor(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> 
 
 pub(super) fn programme_editor(tab: &MultiplanTab, on: &Act) -> Div {
     field_or(tab, on, &PlanField::Programme, || {
-        keeps_keys(inline_row())
+        inline_row()
             .child(small(
                 MULTIPLAN_RENAME_ID.into(),
                 IconName::Pencil,
@@ -433,9 +392,34 @@ pub(super) fn programme_editor(tab: &MultiplanTab, on: &Act) -> Div {
     })
 }
 
+pub(super) fn repository_chooser(
+    pick: &RepositoryPick,
+    choose: fn(String) -> MultiplanAction,
+    on: &Act,
+) -> Div {
+    let rows = pick.paths.iter().map(|path| {
+        let name = repository_name(Path::new(path)).map_or_else(|| path.clone(), str::to_owned);
+        tab_reachable(radio_row(
+            prefixed_id(MULTIPLAN_REPOSITORY_PREFIX, path),
+            name,
+            Some(path.clone().into()),
+            pick.chosen.as_ref() == Some(path),
+            Box::new(action_click(on, choose(path.clone()))),
+        ))
+    });
+    layout::column(layout::COMPACT)
+        .children(pick.paths.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)))
+        .child(
+            layout::column(layout::COMPACT)
+                .max_h(px(theme::MULTIPLAN_REPOSITORIES_MAX_HEIGHT_PX))
+                .scroll_y(MULTIPLAN_REPOSITORIES_ID)
+                .children(rows),
+        )
+}
+
 pub(super) fn new_pr_form(tab: &MultiplanTab, on: &Act) -> Div {
     let draft = &tab.plan;
-    let ready = !tab.busy() && !draft.title.trim().is_empty() && draft.repository.is_some();
+    let ready = !tab.busy() && !draft.title.trim().is_empty() && draft.repository.chosen.is_some();
     let submit = MultiplanAction::Plan(PlanAction::PlanPr);
     layout::column(layout::NORMAL)
         .child(section_title(copy::MULTIPLAN_NEW_PR))
@@ -449,29 +433,11 @@ pub(super) fn new_pr_form(tab: &MultiplanTab, on: &Act) -> Div {
             )
             .on_enter_action(on, submit.clone()),
         )
-        .children(
-            draft
-                .repositories
-                .is_empty()
-                .then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
-        )
-        .child(
-            layout::column(layout::COMPACT)
-                .max_h(px(theme::MULTIPLAN_REPOSITORIES_MAX_HEIGHT_PX))
-                .scroll_y(MULTIPLAN_NEW_PR_REPOSITORIES_ID)
-                .children(draft.repositories.iter().map(|path| {
-                    let name = repository_name(Path::new(path))
-                        .map_or_else(|| path.clone(), str::to_owned);
-                    let pick = MultiplanAction::Plan(PlanAction::NewRepository(path.clone()));
-                    tab_reachable(radio_row(
-                        prefixed_id(MULTIPLAN_NEW_PR_REPOSITORY_PREFIX, path),
-                        name,
-                        Some(path.clone().into()),
-                        draft.repository.as_ref() == Some(path),
-                        Box::new(action_click(on, pick)),
-                    ))
-                })),
-        )
+        .child(repository_chooser(
+            &draft.repository,
+            |path| MultiplanAction::Plan(PlanAction::NewRepository(path)),
+            on,
+        ))
         .child(tab_reachable(button(
             ButtonKind::Secondary,
             MULTIPLAN_NEW_PR_ID,

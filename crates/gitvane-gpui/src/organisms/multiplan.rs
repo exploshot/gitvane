@@ -30,11 +30,11 @@ use crate::element_ids::{
     MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
     MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
     MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
-    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
-    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
-    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_TAKE_OFFLINE_ID,
+    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
+    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
+    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
@@ -45,7 +45,9 @@ use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
-use crate::organisms::multiplan_edit::{WaitLinks, card_editor, new_pr_form, programme_editor};
+use crate::organisms::multiplan_edit::{
+    WaitLinks, card_editor, new_pr_form, programme_editor, repository_chooser,
+};
 use crate::organisms::{
     CanvasHandler, CanvasLight, LayerFocus, canvas_layers, discard_confirmation, framed_canvas,
     visible_cards,
@@ -416,6 +418,7 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
                 };
                 card_editor(tab, card, &links, on)
             }))
+            .children(tab.is_building(&node.id).then(|| muted_text(copy::MULTIPLAN_BUILDING)))
             .children(focus_links(
                 copy::MULTIPLAN_UNBLOCKS,
                 MULTIPLAN_FOCUS_UNBLOCKS_PREFIX,
@@ -687,19 +690,10 @@ fn guide() -> Div {
 }
 
 fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
-    let repositories = tab.stack_repositories();
+    let repository = tab.stack_repository();
     let choices = tab.stack_choices();
-    section(copy::MULTIPLAN_STACK_ACTION, Some(repositories.len().to_string()))
-        .children(
-            repositories.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
-        )
-        .children(repositories.iter().map(|path| {
-            secondary_button(
-                prefixed_id(MULTIPLAN_STACK_REPOSITORY_PREFIX, path),
-                path.clone(),
-                tap(on, MultiplanAction::StackRepository(path.clone())),
-            )
-        }))
+    section(copy::MULTIPLAN_STACK_ACTION, Some(repository.paths.len().to_string()))
+        .child(repository_chooser(repository, MultiplanAction::StackRepository, on))
         .children(
             choices
                 .is_some_and(|stacks| stacks.is_empty())

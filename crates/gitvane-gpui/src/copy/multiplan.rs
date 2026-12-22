@@ -330,6 +330,9 @@ pub const MULTIPLAN_CREATE_FAILED: &str = "Could not create the multiplan";
 
 pub const JOB_EDITING_MULTIPLAN: &str = "Changing the programme";
 pub const MULTIPLAN_EDIT_FAILED: &str = "Could not change the programme";
+pub const MULTIPLAN_EDIT_CONFLICT: &str = "Somebody changed the programme while you were editing. Your change is not saved; check it and save again";
+pub const MULTIPLAN_BUILDING: &str =
+    "This pull request is being built. Stop the build or wait until it has ended to change it";
 pub const JOB_PLANNING_MULTIPLAN_PR: &str = "Planning a pull request";
 pub const MULTIPLAN_PLAN_FAILED: &str = "Could not plan the pull request";
 pub const JOB_UNDOING_MULTIPLAN: &str = "Undoing the last programme change";

@@ -1224,25 +1224,31 @@ impl<'a> Graph<'a> {
     }
 
     fn descendants(&self, start: usize) -> Vec<usize> {
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![start];
-        while let Some(node) = pending.pop() {
-            for edge_index in &self.outgoing[node] {
-                let next = self.to(*edge_index);
-                if next != start && seen.insert(next) {
-                    pending.push(next);
-                }
-            }
-        }
-        seen.into_iter()
-            .filter(|index| {
-                !matches!(
+        reached(start, |node| {
+            self.outgoing[node].iter().map(move |edge_index| self.to(*edge_index))
+        })
+        .into_iter()
+        .filter(|index| {
+            *index != start
+                && !matches!(
                     self.prs[*index].status,
                     MultiplanPrStatus::Merged | MultiplanPrStatus::Closed
                 )
-            })
-            .collect()
+        })
+        .collect()
     }
+}
+
+pub fn reached<T: Copy + Ord, N: IntoIterator<Item = T>>(
+    start: T,
+    next: impl Fn(T) -> N,
+) -> BTreeSet<T> {
+    let mut seen = BTreeSet::from([start]);
+    let mut pending = vec![start];
+    while let Some(node) = pending.pop() {
+        pending.extend(next(node).into_iter().filter(|other| seen.insert(*other)));
+    }
+    seen
 }
 
 fn active_question(question: &MultiplanQuestion, pr: &MultiplanPr) -> bool {
@@ -1666,30 +1672,29 @@ pub fn multiplan_history(store: &store::SqlStore, multiplan_id: &str) -> Result<
     Ok(revisions)
 }
 
-pub(crate) async fn refuse_active_builds(
+pub(crate) async fn is_building(
     store: &store::SqlStore,
     multiplan_id: &str,
     pr_id: &str,
-) -> Result<()> {
+) -> Result<bool> {
     let executions =
         store.list_multiplan_flow_executions(multiplan_id.to_owned(), pr_id.to_owned()).await?;
-    if executions.iter().any(|execution| {
+    Ok(executions.iter().any(|execution| {
         matches!(
             execution.state,
             FlowExecutionState::Running
                 | FlowExecutionState::WaitingReview
                 | FlowExecutionState::WaitingGateRetry
         )
-    }) {
-        return Err(rejected(MultiplanRejection::BuildsActive));
-    }
-    Ok(())
+    }))
 }
 
 pub async fn delete_multiplan(store: &store::SqlStore, multiplan_id: &str) -> Result<()> {
     let snapshot = snapshot(store, multiplan_id)?;
     for pr in &snapshot.prs {
-        refuse_active_builds(store, multiplan_id, &pr.id).await?;
+        if is_building(store, multiplan_id, &pr.id).await? {
+            return Err(rejected(MultiplanRejection::BuildsActive));
+        }
     }
     if store::delete_multiplan(store, multiplan_id)? {
         Ok(())

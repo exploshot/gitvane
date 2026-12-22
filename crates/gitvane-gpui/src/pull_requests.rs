@@ -581,10 +581,9 @@ impl PullRequestRuntime {
 
     pub fn undo_multiplan(&self, id: String, revision: i64) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
-        run_on(
-            &self.handle,
-            async move { undo(environment.store(), &id, revision, now_ms()?).await },
-        )
+        run_on(&self.handle, async move {
+            undo(environment.store(), &id, Some(revision), now_ms()?).await
+        })
     }
 
     pub fn create_multiplan(&self, title: String) -> RuntimeFuture<MultiplanAnalysis> {

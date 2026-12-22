@@ -7,7 +7,7 @@ use store::{
     CommitOid, LocalDirectoryPath, RecordId, RepositoryRecord, StackEdgeRecord, StackNodeRecord,
     StackProvenanceRecord, StackRecord,
 };
-use workspace_runtime::multiplan_actions::{create, list};
+use workspace_runtime::multiplan_actions::{create, list, mark_read};
 use workspace_runtime::multiplan_edit::{edit, registered_repository, undo};
 use workspace_runtime::multiplan_imports::{create_from_stack, nearby};
 use workspace_runtime::repository_scope::{
@@ -546,10 +546,12 @@ async fn a_programme_is_planned_by_hand_and_the_last_edit_is_undone() {
         order("store", "app"),
         order("app", "app-2"),
         MultiplanEdit::SetGroup { pr: "app".to_owned(), label: Some("Screens".to_owned()) },
+        MultiplanEdit::RenameGroup { group: "Screens".to_owned(), label: "Screens".to_owned() },
     ];
     let planned = edit(&store, &id, edits, 1, 2).await.expect("plan").snapshot;
     assert_eq!(planned.multiplan.revision, 2);
     assert_eq!(planned.dependencies.len(), 2);
+    assert_eq!(planned.questions.len(), planned.prs.len());
     let cycle = edit(&store, &id, vec![order("app-2", "store")], 2, 3).await;
     assert!(matches!(cycle, Err(Error::Multiplan { reason: MultiplanRejection::DependencyCycle })));
 
@@ -557,15 +559,18 @@ async fn a_programme_is_planned_by_hand_and_the_last_edit_is_undone() {
     let removed = edit(&store, &id, removal, 2, 4).await.expect("remove").snapshot;
     assert_eq!(removed.prs.len(), 2);
     assert!(removed.dependencies.is_empty());
+    assert!(removed.groups.iter().all(|group| group.label != "Screens"));
 
-    let restored = undo(&store, &id, 3, 5).await.expect("undo").snapshot;
-    assert_eq!(restored.multiplan.revision, 4);
+    let read = &removed.prs[0];
+    mark_read(&store, &id, &read.id, 3, &read.content_hash, 5).await.expect("read mark");
+    let restored = undo(&store, &id, None, 6).await.expect("undo").snapshot;
+    assert_eq!(restored.multiplan.revision, 5);
     assert_eq!(restored.dependencies.len(), 2);
     let app = restored.prs.iter().find(|pr| pr.key == "app").expect("restored");
     let group = restored.groups.iter().find(|group| group.id == app.group_id).expect("group");
     assert_eq!(group.label, "Screens");
     assert!(matches!(
-        undo(&store, &id, 3, 6).await,
+        undo(&store, &id, Some(3), 7).await,
         Err(Error::Multiplan { reason: MultiplanRejection::UndoUnavailable })
     ));
 }

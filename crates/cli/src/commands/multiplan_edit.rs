@@ -19,7 +19,7 @@ use crate::reply::{Failure, Output};
 pub(super) const EDIT_ABOUT: &str = "Plan a multiplan: pull requests, order, groups, sizes, steps";
 const MULTIPLAN_EDIT: &str = "multiplan.edit";
 const REVISION_HELP: &str = "Refuse the edit when the multiplan is not at this revision";
-const UNDO_REVISION_HELP: &str = "Revision the edit created; the newest one when omitted";
+const UNDO_REVISION_HELP: &str = "Revision the edit created; the last edit when omitted";
 const TITLE_ABOUT: &str = "Rename the multiplan";
 const TITLE_HELP: &str = "New title";
 const PLAN_ABOUT: &str = "Plan a pull request in --repo that does not exist yet";
@@ -37,8 +37,8 @@ const GROUP_REMOVE_ABOUT: &str = "Remove a group; its pull requests stay in the 
 const ORDER_ABOUT: &str = "Make a pull request wait on another one";
 const UNORDER_ABOUT: &str = "Remove the order between two pull requests";
 const AFTER_HELP: &str = "Key of the pull request that comes first";
-const KIND_HELP: &str = "mergefirst, production, relates or stack";
-const DEFAULT_KIND: &str = "mergefirst";
+const KIND_HELP: &str = "merge-first, production, relates or stack";
+const DEFAULT_KIND: &str = "merge-first";
 const SIZE_ABOUT: &str = "Set the size of a pull request";
 const SIZE_HELP: &str = "S, M or L";
 const ESTIMATE_ABOUT: &str = "Set the estimate of a pull request, or clear it without minutes";
@@ -341,7 +341,6 @@ pub(super) async fn run_edit(
 ) -> Result<Output, Failure> {
     let analysis = match command {
         MultiplanEditCommand::Undo { multiplan_id, revision } => {
-            let revision = newest_revision(store, &multiplan_id, revision).await?;
             undo(store, &multiplan_id, revision, now_ms).await?
         }
         command => {

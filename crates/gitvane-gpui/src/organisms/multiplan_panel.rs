@@ -361,6 +361,11 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             )
         }))
         .children(card.as_ref().map(|card| card_editor(tab, card, &waits, on_action)))
+        .children(
+            tab.approval_plan()
+                .filter(|id| tab.is_building(id))
+                .map(|_| muted_text(copy::MULTIPLAN_BUILDING)),
+        )
         .child(match &card {
             Some(card) => step_editor(tab, card, on_action),
             None => div().children(group(copy::MULTIPLAN_STEPS, &panel.steps, check_row)),

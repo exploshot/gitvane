@@ -434,7 +434,8 @@ pub use multiplan_approval::{
     ensure_build_started, ensure_pull_request_created,
 };
 pub use multiplan_edit::{
-    PlanAction, PlanCardView, PlanChoice, PlanField, PlanInput, PlanMenu, PlanOpen, unorder,
+    EditRequest, PlanAction, PlanCardView, PlanChoice, PlanField, PlanInput, PlanMenu, PlanOpen,
+    RepositoryPick, unorder,
 };
 pub use multiplan_panel::{
     AskAction, AskDraft, AskField, MultiplanCheckView, MultiplanDetailState, MultiplanOptionView,

@@ -61,7 +61,7 @@ pub(crate) async fn add_pr(
     repository_id: String,
     branch: String,
     now_ms: i64,
-) -> Result<String> {
+) -> Result<()> {
     if !valid_branch_name(&branch) {
         return Err(rejected(MultiplanRejection::InvalidEdit));
     }
@@ -100,7 +100,7 @@ pub(crate) async fn add_pr(
         updated_at_ms: now_ms,
     };
     snapshot.prs.push(pr);
-    Ok(id)
+    add_scope_question(snapshot, &id)
 }
 
 fn add_dependency(
@@ -159,8 +159,7 @@ pub(crate) async fn apply(
 ) -> Result<()> {
     match op {
         MultiplanPatchOp::AddPr { key, title, repository_id, branch } => {
-            let id = add_pr(store, snapshot, key, title, repository_id, branch, now_ms).await?;
-            add_scope_question(snapshot, &id)
+            add_pr(store, snapshot, key, title, repository_id, branch, now_ms).await
         }
         MultiplanPatchOp::AddStep { pr_key, label, selector } => {
             let label = plan_text(&label)?;

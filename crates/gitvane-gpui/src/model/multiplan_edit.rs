@@ -6,6 +6,7 @@ use shared_types::multiplan::{
     MultiplanDependencyKind, MultiplanEdit, MultiplanPatchOp, MultiplanPr, MultiplanPrSource,
     MultiplanPrStatus, MultiplanSize, MultiplanSnapshot, MultiplanStep,
 };
+use workspace_runtime::multiplan::reached;
 use workspace_runtime::multiplan_imports::group_id;
 
 use super::multiplan::{find_pr, near_key};
@@ -53,12 +54,20 @@ pub enum PlanAction {
 #[derive(Debug, Clone, Default)]
 pub struct PlanInput {
     open: Option<PlanOpen>,
+    opened: Option<(i64, String)>,
     pub text: String,
     pub title: String,
-    pub repositories: Vec<String>,
-    pub repository: Option<String>,
+    pub repository: RepositoryPick,
     pub edited: Option<i64>,
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct RepositoryPick {
+    pub paths: Vec<String>,
+    pub chosen: Option<String>,
+}
+
+pub type EditRequest = (String, Vec<MultiplanEdit>, i64);
 
 pub struct PlanChoice {
     pub label: String,
@@ -72,11 +81,8 @@ pub struct PlanCardView {
     pub group: Option<(String, String)>,
     pub groups: Vec<String>,
     pub after: Vec<(String, String)>,
-    pub can_follow: Vec<PlanChoice>,
     pub planned: bool,
-    pub can_link: Vec<PlanChoice>,
     pub steps: Vec<MultiplanStep>,
-    pub building: bool,
 }
 
 pub(super) fn named_group<'a>(
@@ -91,6 +97,10 @@ pub(super) fn named_group<'a>(
         .map(|group| (group.id.as_str(), group.label.as_str()))
 }
 
+fn building(pr: &MultiplanPr) -> bool {
+    pr.status == MultiplanPrStatus::InProgress
+}
+
 fn blocking(snapshot: &MultiplanSnapshot) -> impl Iterator<Item = (&str, &str)> {
     snapshot
         .dependencies
@@ -99,17 +109,8 @@ fn blocking(snapshot: &MultiplanSnapshot) -> impl Iterator<Item = (&str, &str)> 
         .map(|edge| (edge.from_pr_id.as_str(), edge.to_pr_id.as_str()))
 }
 
-fn followers<'a>(snapshot: &'a MultiplanSnapshot, id: &'a str) -> HashSet<&'a str> {
-    let mut found = HashSet::from([id]);
-    let mut open = vec![id];
-    while let Some(from) = open.pop() {
-        for (_, to) in blocking(snapshot).filter(|(blocker, _)| *blocker == from) {
-            if found.insert(to) {
-                open.push(to);
-            }
-        }
-    }
-    found
+fn blockers<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> HashSet<&'a str> {
+    blocking(snapshot).filter(|(_, to)| *to == id).map(|(from, _)| from).collect()
 }
 
 pub fn unorder(blocker: &str, pr: &str) -> MultiplanEdit {
@@ -224,7 +225,12 @@ impl PlanInput {
 
     pub fn close(&mut self) {
         self.open = None;
+        self.opened = None;
         self.text.clear();
+    }
+
+    pub fn accept_change(&mut self) {
+        self.opened = None;
     }
 
     pub fn finish(&mut self) {
@@ -236,38 +242,53 @@ impl PlanInput {
 }
 
 impl MultiplanTab {
+    fn saved_field(&self, field: &PlanField) -> Result<(i64, String)> {
+        let snapshot = self.loaded_snapshot()?;
+        Ok((snapshot.multiplan.revision, field.saved(snapshot)?))
+    }
+
+    pub(super) fn hold_open_field(&mut self) {
+        if self.plan.opened.is_none() {
+            self.plan.opened = self.plan.field().and_then(|field| self.saved_field(field).ok());
+        }
+    }
+
     pub fn open_plan(&mut self, open: PlanOpen) -> Result<()> {
-        let text = match &open {
-            PlanOpen::Field(field) => field.saved(self.loaded_snapshot()?)?,
+        let opened = match &open {
+            PlanOpen::Field(field) => Some(self.saved_field(field)?),
             PlanOpen::Menu(menu) if self.plan.shows(menu) => {
                 self.plan.close();
                 return Ok(());
             }
-            PlanOpen::Menu(_) => String::new(),
+            PlanOpen::Menu(_) => None,
         };
+        self.plan.text = opened.as_ref().map_or_else(String::new, |(_, saved)| saved.clone());
+        self.plan.opened = opened;
         self.plan.open = Some(open);
-        self.plan.text = text;
         Ok(())
     }
 
     pub fn offer_repositories(&mut self, paths: Vec<String>) {
         let mut used = self.repositories().into_iter().filter_map(|repository| repository.path);
-        let kept = self.plan.repository.take().filter(|path| paths.contains(path));
-        self.plan.repository = kept
+        let kept = self.plan.repository.chosen.take().filter(|path| paths.contains(path));
+        let chosen = kept
             .or_else(|| used.find(|path| paths.contains(path)))
             .or_else(|| paths.first().cloned());
-        self.plan.repositories = paths;
+        self.plan.repository = RepositoryPick { paths, chosen };
     }
 
-    pub fn plan_edits(&self) -> Result<Vec<MultiplanEdit>> {
+    pub fn typed_request(&self) -> Result<EditRequest> {
         let field = self.plan.field().ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED))?;
-        Ok(vec![field.edit(&self.plan.text)?])
+        let (id, edits, current) = self.edit_request(vec![field.edit(&self.plan.text)?])?;
+        let changed = self
+            .plan
+            .opened
+            .as_ref()
+            .filter(|(_, saved)| !self.saved_field(field).is_ok_and(|(_, now)| now == *saved));
+        Ok((id, edits, changed.map_or(current, |(opened, _)| *opened)))
     }
 
-    pub fn edit_request(
-        &self,
-        edits: Vec<MultiplanEdit>,
-    ) -> Result<(String, Vec<MultiplanEdit>, i64)> {
+    pub fn edit_request(&self, edits: Vec<MultiplanEdit>) -> Result<EditRequest> {
         let multiplan = &self.loaded_snapshot()?.multiplan;
         Ok((multiplan.id.clone(), edits, multiplan.revision))
     }
@@ -278,6 +299,7 @@ impl MultiplanTab {
         let path = self
             .plan
             .repository
+            .chosen
             .as_ref()
             .filter(|_| !title.is_empty())
             .ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED))?;
@@ -289,13 +311,57 @@ impl MultiplanTab {
         Some(vec![MultiplanEdit::RemovePr { pr: id.to_owned() }])
     }
 
-    pub fn plan_card(&self, id: &str) -> Option<PlanCardView> {
+    fn own_pr(&self, id: &str) -> Option<(&MultiplanSnapshot, &MultiplanPr)> {
         let snapshot = self.snapshot.as_ref().filter(|_| self.can_open(id))?;
-        let pr = snapshot.prs.iter().find(|pr| pr.id == id)?;
-        let blockers: HashSet<&str> =
-            blocking(snapshot).filter(|(_, to)| *to == id).map(|(from, _)| from).collect();
-        let after = followers(snapshot, id);
-        let planned = matches!(pr.source, MultiplanPrSource::Local { .. });
+        snapshot.prs.iter().find(|pr| pr.id == id).map(|pr| (snapshot, pr))
+    }
+
+    pub fn is_building(&self, id: &str) -> bool {
+        self.own_pr(id).is_some_and(|(_, pr)| building(pr))
+    }
+
+    pub fn order_choices(&self, id: &str) -> Vec<PlanChoice> {
+        let Some((snapshot, pr)) = self.own_pr(id) else {
+            return Vec::new();
+        };
+        let blockers = blockers(snapshot, id);
+        let after = reached(id, |from| {
+            blocking(snapshot).filter(move |(blocker, _)| *blocker == from).map(|(_, to)| to)
+        });
+        snapshot
+            .prs
+            .iter()
+            .filter(|other| {
+                let known = other.id.as_str();
+                !building(other) && !after.contains(known) && !blockers.contains(known)
+            })
+            .map(|other| order(snapshot, other, pr))
+            .collect()
+    }
+
+    pub fn link_choices(&self, id: &str) -> Vec<PlanChoice> {
+        let Some((_, pr)) = self.own_pr(id) else {
+            return Vec::new();
+        };
+        self.nearby
+            .iter()
+            .filter(|other| other.repository_id == pr.repository_id)
+            .filter_map(|other| match &other.source {
+                MultiplanPrSource::Provider { identity } => Some(PlanChoice {
+                    label: copy::multiplan_dotted(&near_key(other, pr), &other.title),
+                    edits: vec![MultiplanEdit::LinkPr {
+                        pr: pr.id.clone(),
+                        identity: identity.clone(),
+                    }],
+                }),
+                MultiplanPrSource::Local { .. } => None,
+            })
+            .collect()
+    }
+
+    pub fn plan_card(&self, id: &str) -> Option<PlanCardView> {
+        let (snapshot, pr) = self.own_pr(id).filter(|(_, pr)| !building(pr))?;
+        let blockers = blockers(snapshot, id);
         let group = named_group(snapshot, pr);
         let default = group_id(snapshot);
         Some(PlanCardView {
@@ -315,32 +381,8 @@ impl MultiplanTab {
                 .filter(|other| blockers.contains(other.id.as_str()))
                 .map(|other| (other.id.clone(), near_key(other, pr)))
                 .collect(),
-            can_follow: snapshot
-                .prs
-                .iter()
-                .filter(|other| {
-                    !after.contains(other.id.as_str()) && !blockers.contains(other.id.as_str())
-                })
-                .map(|other| order(snapshot, other, pr))
-                .collect(),
-            planned,
-            can_link: self
-                .nearby
-                .iter()
-                .filter(|other| planned && other.repository_id == pr.repository_id)
-                .filter_map(|other| match &other.source {
-                    MultiplanPrSource::Provider { identity } => Some(PlanChoice {
-                        label: copy::multiplan_dotted(&near_key(other, pr), &other.title),
-                        edits: vec![MultiplanEdit::LinkPr {
-                            pr: pr.id.clone(),
-                            identity: identity.clone(),
-                        }],
-                    }),
-                    MultiplanPrSource::Local { .. } => None,
-                })
-                .collect(),
+            planned: matches!(pr.source, MultiplanPrSource::Local { .. }),
             steps: pr.steps.clone(),
-            building: pr.status == MultiplanPrStatus::InProgress,
         })
     }
 }

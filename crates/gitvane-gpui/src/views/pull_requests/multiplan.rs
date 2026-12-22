@@ -18,9 +18,10 @@ use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::{track, tracked_view};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
-    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover, PlanAction,
-    PlanField, Point2, PresenceChange, PullRequestCardState, QuestionAction, ShownAnalysis,
-    available_stacks, ensure_build_started, ensure_pull_request_created,
+    AskAction, EditRequest, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
+    MultiplanTab, PlanAction, PlanField, Point2, PresenceChange, PullRequestCardState,
+    QuestionAction, ShownAnalysis, available_stacks, ensure_build_started,
+    ensure_pull_request_created,
 };
 use crate::organisms::{CanvasAction, pan_zoom_action, presence_overlay, revision_scrubber};
 use crate::pull_requests::{
@@ -553,11 +554,20 @@ impl PullRequestPanel {
     }
 
     pub(super) fn open_multiplan_stack_pick(&mut self, cx: &mut Context<Self>) {
-        match self.runtime.recent_local_paths() {
-            Ok(paths) => self.multiplan.open_stack_pick(paths),
-            Err(error) => self.report_error(copy::MULTIPLAN_STACKS_FAILED, &error, cx),
-        }
+        self.offer_repositories(copy::MULTIPLAN_STACKS_FAILED, MultiplanTab::open_stack_pick, cx);
         cx.notify();
+    }
+
+    fn offer_repositories(
+        &mut self,
+        failure: &'static str,
+        offer: fn(&mut MultiplanTab, Vec<String>),
+        cx: &mut Context<Self>,
+    ) {
+        match self.runtime.recent_local_paths() {
+            Ok(paths) => offer(&mut self.multiplan, paths),
+            Err(error) => self.report_error(failure, &error, cx),
+        }
     }
 
     pub(super) fn choose_multiplan_stack_repository(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -750,6 +760,7 @@ impl PullRequestPanel {
     pub(super) fn multiplan_graph_key(
         &mut self,
         event: &KeyDownEvent,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.multiplan.selected {
@@ -765,9 +776,10 @@ impl PullRequestPanel {
                     return false;
                 }
             }
-            GraphKey::Remove => self.remove_focused_pr(cx),
             GraphKey::Open => {
-                if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
+                let held = self.focus.is_focused(window) || self.graph_focus.is_focused(window);
+                let focused = self.multiplan.graph_focus().filter(|_| held);
+                if let Some(id) = focused.map(str::to_owned) {
                     self.open_graph_card(&id, cx);
                 }
             }
@@ -777,12 +789,9 @@ impl PullRequestPanel {
     }
 
     fn offer_plan_repositories(&mut self, cx: &mut Context<Self>) {
-        if self.multiplan.popover != Some(MultiplanPopover::Add) {
-            return;
-        }
-        match self.runtime.recent_local_paths() {
-            Ok(paths) => self.multiplan.offer_repositories(paths),
-            Err(error) => self.report_error(copy::MULTIPLAN_PLAN_FAILED, &error, cx),
+        if self.multiplan.popover == Some(MultiplanPopover::Add) {
+            let failure = copy::MULTIPLAN_PLAN_FAILED;
+            self.offer_repositories(failure, MultiplanTab::offer_repositories, cx);
         }
     }
 
@@ -801,13 +810,19 @@ impl PullRequestPanel {
                 self.share_typing(plan.as_deref(), cx);
             }
             PlanAction::NewTitle(title) => self.multiplan.plan.title = title,
-            PlanAction::NewRepository(path) => self.multiplan.plan.repository = Some(path),
+            PlanAction::NewRepository(path) => self.multiplan.plan.repository.chosen = Some(path),
             PlanAction::Submit => {
-                let edits = self.multiplan.plan_edits();
-                return self.edit_multiplan(edits, true, cx);
+                let request = self.multiplan.typed_request();
+                return self.edit_multiplan(request, true, cx);
             }
-            PlanAction::Pick(edits) => return self.edit_multiplan(Ok(edits), true, cx),
-            PlanAction::Apply(edits) => return self.edit_multiplan(Ok(edits), false, cx),
+            PlanAction::Pick(edits) => {
+                let request = self.multiplan.edit_request(edits);
+                return self.edit_multiplan(request, true, cx);
+            }
+            PlanAction::Apply(edits) => {
+                let request = self.multiplan.edit_request(edits);
+                return self.edit_multiplan(request, false, cx);
+            }
             PlanAction::PlanPr => return self.plan_multiplan_pr(cx),
             PlanAction::Undo => {
                 let edited = self.multiplan.plan.edited;
@@ -822,7 +837,7 @@ impl PullRequestPanel {
 
     fn edit_multiplan(
         &mut self,
-        edits: Result<Vec<MultiplanEdit>>,
+        request: Result<EditRequest>,
         finishes: bool,
         cx: &mut Context<Self>,
     ) {
@@ -830,7 +845,6 @@ impl PullRequestPanel {
             return;
         }
         let failure = copy::MULTIPLAN_EDIT_FAILED;
-        let request = edits.and_then(|edits| self.multiplan.edit_request(edits));
         let (id, edits, revision) = match request {
             Ok(request) => request,
             Err(error) => return self.report_error(failure, &error, cx),
@@ -917,7 +931,7 @@ impl PullRequestPanel {
 
     fn remove_focused_pr(&mut self, cx: &mut Context<Self>) {
         if let Some(edits) = self.multiplan.focused_removal() {
-            self.edit_multiplan(Ok(edits), false, cx);
+            self.edit_multiplan(self.multiplan.edit_request(edits), false, cx);
         }
     }
 
@@ -1223,7 +1237,13 @@ impl PullRequestPanel {
                     panel.load_multiplan_target(cx);
                 }
                 Err(error) => {
-                    panel.report_error(failure, &error, cx);
+                    let conflict = failure == copy::MULTIPLAN_EDIT_FAILED
+                        && matches!(error, Error::MultiplanRevisionStale { .. });
+                    if conflict {
+                        panel.multiplan.plan.accept_change();
+                    }
+                    let summary = if conflict { copy::MULTIPLAN_EDIT_CONFLICT } else { failure };
+                    panel.report_error(summary, &error, cx);
                     if let Err(error) = panel.multiplan.set_busy(false) {
                         panel.report_error(failure, &error, cx);
                     }

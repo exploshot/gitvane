@@ -241,20 +241,33 @@ fn nearby_search_discards_hidden_selection_before_adding_visible_pull_requests()
 fn a_card_offers_only_an_order_without_a_cycle_and_submits_what_was_typed() {
     let mut analysis = analysis();
     analysis.snapshot.dependencies = analysis.graph.blocking_edges.clone();
+    let built = analysis.snapshot.prs.iter_mut().find(|pr| pr.id == "w1").unwrap();
+    built.status = MultiplanPrStatus::InProgress;
     let mut tab = opened(&analysis);
     let card = tab.plan_card("a2").unwrap();
     assert_eq!(card.after, [("a1".to_owned(), "a1".to_owned())]);
-    let offered: Vec<&str> = card.can_follow.iter().map(|choice| choice.label.as_str()).collect();
-    assert_eq!(offered, ["w1 · w1", "w2 · w2", "w3 · w3"]);
+    let offered: Vec<String> =
+        tab.order_choices("a2").into_iter().map(|choice| choice.label).collect();
+    assert_eq!(offered, ["w2 · w2", "w3 · w3"]);
+    assert!(tab.is_building("w1") && tab.plan_card("w1").is_none());
     assert_eq!(card.group, Some(("group".to_owned(), "Group".to_owned())));
 
     tab.open_plan(PlanOpen::Field(PlanField::Estimate("a2".to_owned()))).unwrap();
     assert_eq!(tab.plan.text, "10");
     tab.plan.text = "soon".to_owned();
-    assert!(tab.plan_edits().is_err());
+    assert!(tab.typed_request().is_err());
     tab.plan.text = " 45 ".to_owned();
-    assert_eq!(
-        tab.plan_edits().unwrap(),
-        [MultiplanEdit::SetEstimate { pr: "a2".to_owned(), minutes: Some(45) }]
-    );
+    let opened_at = analysis.snapshot.multiplan.revision;
+    analysis.snapshot.multiplan.revision += 1;
+    tab.set_analysis(&analysis.clone().into()).unwrap();
+    let edits = vec![MultiplanEdit::SetEstimate { pr: "a2".to_owned(), minutes: Some(45) }];
+    let expected = |revision: i64| (PLAN_ID.to_owned(), edits.clone(), revision);
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at + 1));
+
+    let changed = analysis.snapshot.prs.iter_mut().find(|pr| pr.id == "a2").unwrap();
+    changed.estimated_minutes = Some(20);
+    analysis.snapshot.multiplan.revision += 1;
+    tab.set_analysis(&analysis.into()).unwrap();
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at));
+    assert_eq!(tab.plan.text, " 45 ");
 }

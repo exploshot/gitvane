@@ -112,7 +112,11 @@ fn matching_candidates(
     candidates
 }
 
-pub(crate) fn attach(snapshot: &mut MultiplanSnapshot, pr_index: usize, identity: ProviderPrIdentity) {
+pub(crate) fn attach(
+    snapshot: &mut MultiplanSnapshot,
+    pr_index: usize,
+    identity: ProviderPrIdentity,
+) {
     let pr_id = snapshot.prs[pr_index].id.clone();
     snapshot.prs[pr_index].source = MultiplanPrSource::Provider { identity };
     withdraw_selector_proposals(snapshot, &pr_id);

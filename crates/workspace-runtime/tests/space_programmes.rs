@@ -43,7 +43,7 @@ fn plan(programme: &str, repository: &RecordId, branch: &str) -> MultiplanPr {
     }
 }
 
-async fn hold(device: &Device, git_dir: &str, base: &MultiplanSnapshot, branches: &[&str]) {
+async fn register(device: &Device, git_dir: &str) -> RecordId {
     let repository = RecordId::generate().expect("id");
     device
         .store
@@ -59,6 +59,11 @@ async fn hold(device: &Device, git_dir: &str, base: &MultiplanSnapshot, branches
     let link = StoredSpaceLink { root: "a".repeat(40), space: SPACE };
     let scope = trust_scope_at(git_dir).expect("trust scope");
     store::link_space_repository(&device.store, &scope, &link, None).expect("link");
+    repository
+}
+
+async fn hold(device: &Device, git_dir: &str, base: &MultiplanSnapshot, branches: &[&str]) {
+    let repository = register(device, git_dir).await;
     let mut snapshot = base.clone();
     let id = snapshot.multiplan.id.clone();
     snapshot.multiplan.repository_ids = vec![repository.as_str().to_owned()];
@@ -128,6 +133,42 @@ async fn an_unavailable_git_directory_never_withdraws_a_shared_programme() {
     assert_eq!(owner.publish().await, 0);
     reader.pull().await;
     assert_eq!(shared(&reader, READER).await[0].snapshot.prs[0].key, "one");
+}
+
+fn revise(device: &Device, id: &str, change: impl FnOnce(&mut MultiplanSnapshot)) {
+    let mut snapshot = store::load_multiplan(&device.store, id).expect("lookup").expect("held");
+    let revision = snapshot.multiplan.revision;
+    change(&mut snapshot);
+    snapshot.multiplan.revision += 1;
+    store::refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
+    store::save_multiplan_at_revision(&device.store, snapshot, revision).expect("saved");
+}
+
+#[tokio::test]
+async fn changes_are_sent_while_another_repository_is_unavailable() {
+    let ((_first, first), (second, second_dir)) = (bare_repository(), bare_repository());
+    let base = rollout();
+    let id = &base.multiplan.id;
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    hold(&owner, &first, &base, &["one"]).await;
+    let added = register(&owner, &second_dir).await;
+    revise(&owner, id, |snapshot| {
+        snapshot.multiplan.repository_ids.push(added.as_str().to_owned());
+        snapshot.prs.push(plan(id, &added, "two"));
+    });
+    assert_eq!(owner.publish().await, 1);
+    second.close().expect("removed");
+    revise(&owner, id, |snapshot| {
+        let one = snapshot.prs.iter_mut().find(|pr| pr.key == "one").expect("one");
+        one.title = "renamed".to_owned();
+    });
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    let seen = shared(&reader, READER).await;
+    let mut titles: Vec<&str> = seen[0].snapshot.prs.iter().map(|pr| pr.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["renamed", "two"]);
 }
 
 #[tokio::test]

@@ -22,6 +22,7 @@ pub struct PublishOutcome {
     pub published: usize,
     pub held: Vec<String>,
     pub facts_wait: bool,
+    pub unread: BTreeSet<String>,
 }
 
 fn malformed() -> Error {
@@ -51,7 +52,9 @@ pub(crate) async fn send(
         let store = replica.store()?;
         let programmes = local_programmes(&store, space, now_ms()?).await?;
         let stated = replica.run(move |open| state_programmes(open, programmes)).await?;
-        (outcome.held, outcome.facts_wait) = (stated.held, stated.facts_wait);
+        outcome.held = stated.held;
+        outcome.facts_wait = stated.facts_wait;
+        outcome.unread = stated.unread;
     }
     for document in replica.run(|open| open.owned_documents()).await? {
         let name = document.name();

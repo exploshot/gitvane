@@ -229,8 +229,8 @@ pub use sql::team_spaces::{
     StoredSpaceEntryState, StoredSpaceLink, StoredSpaceRecord, StoredSpaceSeat, adopt_space,
     allow_git_publishing, commit_space_page, get_space, get_space_link, git_publishing_refusal,
     link_space_repository, list_programme_links, list_space_documents, list_space_entries,
-    list_space_links, list_spaces, register_linked_document, remove_space, rewind_space_cursor,
-    share_space_programmes, unlink_space_repository, update_space,
+    list_space_links, list_spaces, programmes_undecided, register_linked_document, remove_space,
+    rewind_space_cursor, share_space_programmes, unlink_space_repository, update_space,
 };
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,

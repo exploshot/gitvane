@@ -14,6 +14,8 @@ pub const MULTIPLAN_SYNC_FAILED: &str = "Could not sync the programme with colla
 pub const MULTIPLAN_SYNC_SKIPPED: &str = "Some collaborator changes were skipped while syncing";
 pub const MULTIPLAN_PRESENCE_FAILED: &str = "Could not reach programme collaborators";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
+pub const MULTIPLAN_SHARED_CUT: &str =
+    "A member shares more plans than can be shown; the rest is left out";
 pub const MULTIPLAN_SHARED_FAILED: &str = "Could not load the multiplans of your spaces";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_CYCLE_FOUND: &str = "Multiplan has a blocking cycle";

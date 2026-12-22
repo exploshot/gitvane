@@ -26,7 +26,6 @@ pub const MAX_PROGRAMME_STEPS: usize = 128;
 pub const MAX_PROGRAMME_ID_BYTES: usize = 512;
 pub const MAX_PROGRAMME_TEXT_BYTES: usize = 4096;
 pub const MAX_PROGRAMME_PLANS: usize = 1024;
-pub const MAX_PROGRAMME_EDGES: usize = 4096;
 pub const PROGRAMME_FACTS_INTERVAL_MS: i64 = 5 * 60 * 1000;
 const MAX_PLAN_MINUTES: i64 = 365 * 24 * 60;
 
@@ -34,6 +33,8 @@ trait Record: Serialize + DeserializeOwned {
     const CONTAINER: &'static str;
 
     fn verify(&self) -> Result<()>;
+
+    fn subject(&self) -> String;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,12 +120,22 @@ pub struct ReportedPlan {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReportedDependency {
+    pub from: String,
+    pub to: String,
+    pub kind: MultiplanDependencyKind,
+    pub author: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Programme {
     pub outline: ProgrammeOutline,
     pub authors: Vec<String>,
     pub groups: Vec<ProgrammeGroup>,
     pub plans: Vec<ReportedPlan>,
-    pub dependencies: Vec<ProgrammeDependency>,
+    pub dependencies: Vec<ReportedDependency>,
+    pub cut: bool,
 }
 
 fn require(holds: bool, reason: TeamDocumentRejection) -> Result<()> {
@@ -175,6 +186,10 @@ impl Record for ProgrammeOutline {
             require(short, TeamDocumentRejection::TooLarge)
         })
     }
+
+    fn subject(&self) -> String {
+        String::new()
+    }
 }
 
 impl Record for ProgrammeGroup {
@@ -183,6 +198,10 @@ impl Record for ProgrammeGroup {
     fn verify(&self) -> Result<()> {
         require_id(&self.id)?;
         require_line(&self.label)
+    }
+
+    fn subject(&self) -> String {
+        self.id.clone()
     }
 }
 
@@ -203,6 +222,10 @@ impl Record for ProgrammePlan {
         require(self.steps.len() <= MAX_PROGRAMME_STEPS, TeamDocumentRejection::TooLarge)?;
         self.steps.iter().try_for_each(|step| require_line(&step.label))
     }
+
+    fn subject(&self) -> String {
+        self.id.clone()
+    }
 }
 
 impl Record for ProgrammeDependency {
@@ -213,6 +236,10 @@ impl Record for ProgrammeDependency {
         require_id(&self.to)?;
         require(self.from != self.to, TeamDocumentRejection::SelfEdge)
     }
+
+    fn subject(&self) -> String {
+        join(&[&self.from, &self.to])
+    }
 }
 
 impl Record for PlanFacts {
@@ -221,6 +248,10 @@ impl Record for PlanFacts {
     fn verify(&self) -> Result<()> {
         require_id(&self.plan)?;
         require_natural(self.reported_at_ms)
+    }
+
+    fn subject(&self) -> String {
+        self.plan.clone()
     }
 }
 
@@ -326,6 +357,28 @@ impl MultiplanDocument {
         key: &DeviceKey,
         statement: Option<&ProgrammeStatement>,
     ) -> Result<StateOutcome> {
+        self.restate(key, statement, false)
+    }
+
+    pub fn state_readable(
+        &self,
+        key: &DeviceKey,
+        statement: &ProgrammeStatement,
+    ) -> Result<StateOutcome> {
+        self.restate(key, Some(statement), true)
+    }
+
+    fn restate(
+        &self,
+        key: &DeviceKey,
+        statement: Option<&ProgrammeStatement>,
+        keeps_missing: bool,
+    ) -> Result<StateOutcome> {
+        let plans = statement.map(|stated| stated.plans.len());
+        require(
+            plans.is_none_or(|plans| plans <= MAX_PROGRAMME_PLANS),
+            TeamDocumentRejection::TooLarge,
+        )?;
         let author = key.device_id().to_hex();
         let (outlines, groups, plans, dependencies, facts) = match statement {
             Some(stated) => (
@@ -338,11 +391,11 @@ impl MultiplanDocument {
             None => (&[] as &[_], &[] as &[_], &[] as &[_], &[] as &[_], Vec::new()),
         };
         let changes = [
-            self.changes(&author, outlines)?,
-            self.changes(&author, groups)?,
-            self.changes(&author, plans)?,
-            self.changes(&author, dependencies)?,
-            self.changes(&author, &facts)?,
+            self.changes(&author, outlines, keeps_missing)?,
+            self.changes(&author, groups, keeps_missing)?,
+            self.changes(&author, plans, keeps_missing)?,
+            self.changes(&author, dependencies, keeps_missing)?,
+            self.changes(&author, &facts, keeps_missing)?,
         ];
         if changes.iter().all(Change::is_empty) {
             return Ok(StateOutcome::Unchanged);
@@ -396,13 +449,17 @@ impl MultiplanDocument {
             groups.insert(group.id.clone(), group);
         }
         let mut plans = BTreeMap::new();
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for Stated { author, record: plan, .. } in self.stated_by::<ProgrammePlan>(&authors)? {
             if groups.contains_key(&plan.group) {
-                plans.insert(plan.id.clone(), (author, plan));
+                let count = counts.entry(author.clone()).or_insert(0);
+                *count += 1;
+                if *count <= MAX_PROGRAMME_PLANS {
+                    plans.insert(plan.id.clone(), (author, plan));
+                }
             }
         }
-        let plans: BTreeMap<String, (String, ProgrammePlan)> =
-            plans.into_iter().take(MAX_PROGRAMME_PLANS).collect();
+        let cut = counts.values().any(|count| *count > MAX_PROGRAMME_PLANS);
         let mut facts: BTreeMap<String, ReportedFacts> = self
             .stated_by::<PlanFacts>(&authors)?
             .into_iter()
@@ -410,14 +467,21 @@ impl MultiplanDocument {
                 (record.plan.clone(), ReportedFacts { facts: record, reporter: author })
             })
             .collect();
-        let dependencies: BTreeSet<ProgrammeDependency> = self
+        let edges: BTreeMap<ProgrammeDependency, String> = self
             .stated_by::<ProgrammeDependency>(&authors)?
             .into_iter()
-            .map(|stated| stated.record)
-            .filter(|edge| plans.contains_key(&edge.from) && plans.contains_key(&edge.to))
+            .map(|stated| (stated.record, stated.author))
+            .filter(|(edge, _)| plans.contains_key(&edge.from) && plans.contains_key(&edge.to))
             .collect();
-        let dependencies: Vec<ProgrammeDependency> =
-            dependencies.into_iter().take(MAX_PROGRAMME_EDGES).collect();
+        let dependencies: Vec<ReportedDependency> = edges
+            .into_iter()
+            .map(|(ProgrammeDependency { from, to, kind }, author)| ReportedDependency {
+                from,
+                to,
+                kind,
+                author,
+            })
+            .collect();
         let slots: BTreeMap<&str, usize> =
             plans.keys().enumerate().map(|(slot, id)| (id.as_str(), slot)).collect();
         let edges: Vec<(usize, usize)> = dependencies
@@ -446,7 +510,7 @@ impl MultiplanDocument {
         });
         let mut groups: Vec<ProgrammeGroup> = groups.into_values().collect();
         groups.sort_by(|left, right| (left.order, &left.id).cmp(&(right.order, &right.id)));
-        Ok(Some(Programme { outline, authors, groups, plans, dependencies }))
+        Ok(Some(Programme { outline, authors, groups, plans, dependencies, cut }))
     }
 
     fn records<T: Record>(&self) -> Result<Vec<Stated<T>>> {
@@ -494,7 +558,12 @@ impl MultiplanDocument {
             .collect())
     }
 
-    fn changes<T: Record>(&self, author: &str, stated: &[T]) -> Result<Change> {
+    fn changes<T: Record>(
+        &self,
+        author: &str,
+        stated: &[T],
+        keeps_missing: bool,
+    ) -> Result<Change> {
         require(stated.len() <= MAX_PROGRAMME_RECORDS, TeamDocumentRejection::TooLarge)?;
         let own = join(&[author, ""]);
         let mut held: BTreeMap<String, String> = BTreeMap::new();
@@ -503,6 +572,7 @@ impl MultiplanDocument {
             let [.., text] = split::<AUTHORED_PARTS>(&key)?;
             removed.extend(held.insert(text.to_owned(), key));
         }
+        let subjects: BTreeSet<String> = stated.iter().map(Record::subject).collect();
         let stated = stated
             .iter()
             .map(|record| {
@@ -511,9 +581,11 @@ impl MultiplanDocument {
             })
             .collect::<Result<BTreeSet<String>>>()?;
         let added = stated.iter().filter(|text| !held.contains_key(*text)).cloned().collect();
-        removed.extend(
-            held.into_iter().filter(|(text, _)| !stated.contains(text)).map(|(_, key)| key),
-        );
+        for (_, key) in held.into_iter().filter(|(text, _)| !stated.contains(text)) {
+            if !keeps_missing || subjects.contains(&parse::<T>(&key)?.record.subject()) {
+                removed.push(key);
+            }
+        }
         Ok(Change { container: T::CONTAINER, removed, added })
     }
 }

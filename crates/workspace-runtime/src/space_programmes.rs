@@ -33,6 +33,7 @@ use crate::team_identity::local_device;
 const OPERATION: &str = "space_programmes";
 const SHARED_PROGRAMME_PREFIX: &str = "shared:";
 const REPOSITORY_SEPARATOR: char = '/';
+const BRANCH_SEPARATOR: char = ':';
 const SHARED_REVISION: i64 = 1;
 const UNDATED: i64 = 0;
 const UNREAD_PROGRAMME: &str = "a programme could not be read for its space";
@@ -42,18 +43,20 @@ struct LocalProgramme {
     id: String,
     roots: BTreeSet<String>,
     statement: ProgrammeStatement,
+    unavailable: Option<String>,
 }
 
 #[derive(Default)]
 pub(crate) struct LocalProgrammes {
     stated: Vec<LocalProgramme>,
-    unread: BTreeSet<String>,
+    unread: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
 pub(crate) struct StatedProgrammes {
     pub(crate) held: Vec<String>,
     pub(crate) facts_wait: bool,
+    pub(crate) unread: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -83,6 +86,7 @@ pub struct SharedProgramme {
     pub snapshot: MultiplanSnapshot,
     pub authors: Vec<ProgrammeAuthor>,
     pub plans: BTreeMap<String, PlanReport>,
+    pub cut: bool,
 }
 
 impl SharedProgramme {
@@ -97,19 +101,10 @@ impl SharedProgramme {
     pub fn beside(&self, local: &MultiplanSnapshot) -> Result<MultiplanAnalysis> {
         let mut merged = local.clone();
         for pr in &self.snapshot.prs {
-            let mut pr = pr.clone();
-            let same = |held: &&MultiplanPr| {
-                let owner = &pr.repository.owner;
-                held.repository.name == pr.repository.name
-                    && (owner.is_empty() || *owner == held.repository.owner)
-            };
-            if let Some(held) = local.prs.iter().find(same) {
-                pr.repository_id = held.repository_id.clone();
-            }
             if !merged.multiplan.repository_ids.contains(&pr.repository_id) {
                 merged.multiplan.repository_ids.push(pr.repository_id.clone());
             }
-            merged.prs.push(pr);
+            merged.prs.push(pr.clone());
         }
         let shown: BTreeSet<&str> = merged.prs.iter().map(|pr| pr.id.as_str()).collect();
         let known = |edge: &&MultiplanDependency| {
@@ -145,6 +140,7 @@ impl SharedProgramme {
         for (id, report) in other.plans {
             self.plans.entry(id).or_insert(report);
         }
+        self.cut |= other.cut;
     }
 }
 
@@ -156,11 +152,6 @@ fn linked_roots(links: SpaceLinks, space: SpaceId) -> BTreeMap<String, String> {
         .filter(|(_, link)| link.space == *space.as_bytes())
         .map(|(repository, link)| (repository, link.root))
         .collect()
-}
-
-pub fn holds_back_programmes(store: &SqlStore, space: SpaceId) -> Result<bool> {
-    let linked = linked_roots(store::list_space_links(store)?, space);
-    Ok(linked != linked_roots(store::list_programme_links(store)?, space))
 }
 
 pub(crate) async fn local_programmes(
@@ -178,7 +169,7 @@ pub(crate) async fn local_programmes(
             Ok(stated) => programmes.stated.extend(stated),
             Err(error) => {
                 tracing::warn!(programme = %multiplan.id, %error, "{UNREAD_PROGRAMME}");
-                programmes.unread.insert(multiplan.id);
+                programmes.unread.insert(multiplan.id, error.to_string());
             }
         }
     }
@@ -254,9 +245,6 @@ async fn stated_programme(
     refresh_provider_facts(store, &mut snapshot, &heads).await?;
     let LinkedRepositories { roots: linked, unavailable } =
         linked_repositories(store, &snapshot, roots).await?;
-    if let Some(error) = unavailable {
-        return Err(error);
-    }
     let mut shared: BTreeMap<&str, (String, &MultiplanPr)> = BTreeMap::new();
     let mut plans = Vec::new();
     for pr in &snapshot.prs {
@@ -267,7 +255,7 @@ async fn stated_programme(
         }
     }
     if shared.is_empty() {
-        return Ok(None);
+        return unavailable.map_or(Ok(None), Err);
     }
     let plan = |pr_id: &str| shared.get(pr_id).map(|(plan, _)| plan.clone());
     let statement = ProgrammeStatement {
@@ -307,15 +295,22 @@ async fn stated_programme(
             .collect(),
     };
     let roots = linked.into_values().collect();
-    Ok(Some(LocalProgramme { id: id.to_owned(), roots, statement }))
+    let unavailable = unavailable.map(|error| error.to_string());
+    Ok(Some(LocalProgramme { id: id.to_owned(), roots, statement, unavailable }))
+}
+
+fn plan_root(plan: &str) -> Option<&str> {
+    plan.split_once([REPOSITORY_SEPARATOR, BRANCH_SEPARATOR]).map(|(root, _)| root)
 }
 
 fn plan_id(root: &str, source: &MultiplanPrSource) -> String {
     match source {
         MultiplanPrSource::Provider { identity } => {
-            format!("{root}/{}/{}", identity.repository_remote_id, identity.remote_pull_request_id)
+            let (repository, request) =
+                (&identity.repository_remote_id, &identity.remote_pull_request_id);
+            format!("{root}{REPOSITORY_SEPARATOR}{repository}{REPOSITORY_SEPARATOR}{request}")
         }
-        MultiplanPrSource::Local { branch_ref } => format!("{root}:{branch_ref}"),
+        MultiplanPrSource::Local { branch_ref } => format!("{root}{BRANCH_SEPARATOR}{branch_ref}"),
     }
 }
 
@@ -398,24 +393,36 @@ pub(crate) fn state_programmes(
         }
     }
     let mut outcome = StatedProgrammes::default();
-    let mut settled = local.unread;
-    for LocalProgramme { id, roots, statement } in local.stated {
-        let known = registered
-            .iter()
-            .find(|(known, identity)| *known == id && roots.contains(identity.root()));
+    let mut settled = BTreeSet::new();
+    for (id, error) in local.unread {
+        if registered.iter().any(|(known, _)| *known == id) {
+            outcome.unread.insert(error);
+        }
+        settled.insert(id);
+    }
+    for LocalProgramme { id, roots, statement, unavailable } in local.stated {
+        let known = registered.iter().find(|(known, identity)| {
+            *known == id && (unavailable.is_some() || roots.contains(identity.root()))
+        });
         let identity = match (known, roots.first()) {
             (Some((_, identity)), _) => identity.clone(),
             (None, Some(root)) => DocumentIdentity::programme(open.space, root, &id)?,
             (None, None) => continue,
         };
-        match state(open, &identity, Some(&statement)) {
+        let kept = unavailable.is_some();
+        outcome.unread.extend(unavailable);
+        let stated = state(open, &identity, |document, key| match kept {
+            true => document.state_readable(key, &statement),
+            false => document.state(key, Some(&statement)),
+        });
+        match stated {
             Err(Error::TeamDocument { .. }) => outcome.held.push(identity.name()),
             stated => outcome.facts_wait |= stated? == StateOutcome::FactsWait,
         }
         settled.insert(id);
     }
     for (_, identity) in registered.iter().filter(|(id, _)| !settled.contains(id)) {
-        state(open, identity, None)?;
+        state(open, identity, |document, key| document.state(key, None))?;
     }
     Ok(outcome)
 }
@@ -423,14 +430,14 @@ pub(crate) fn state_programmes(
 fn state(
     open: &OpenSpace,
     identity: &DocumentIdentity,
-    statement: Option<&ProgrammeStatement>,
+    restate: impl FnOnce(&MultiplanDocument, &DeviceKey) -> Result<StateOutcome>,
 ) -> Result<StateOutcome> {
     let Some(owner) = open.owner(identity)? else {
         return Ok(StateOutcome::Unchanged);
     };
     let name = identity.name();
     let document = stored_programme(&open.store, &name)?;
-    let outcome = document.state(open.identity.signing(), statement)?;
+    let outcome = restate(&document, open.identity.signing())?;
     if !store::claim_team_document(&open.store, &name, &owner, ForeignOwner::Keep)? {
         return Ok(StateOutcome::Unchanged);
     }
@@ -476,6 +483,7 @@ struct ReadProgramme {
     own: String,
     labels: Arc<BTreeMap<String, String>>,
     held: Option<MultiplanSnapshot>,
+    repositories: BTreeMap<String, String>,
 }
 
 fn read_programmes(
@@ -523,6 +531,7 @@ fn read_programmes(
                 own: own.clone(),
                 labels: Arc::clone(&labels),
                 held,
+                repositories: BTreeMap::new(),
             });
         }
     }
@@ -571,6 +580,8 @@ async fn select_programmes(
                 tracing::warn!(programme = %programme.id, %error, "{UNREAD_REPOSITORY}");
             }
             keep_foreign_plans(&mut programme, &held, &linked.roots);
+            programme.repositories =
+                linked.roots.into_iter().map(|(repository, root)| (root, repository)).collect();
         }
         let programme = shared_programme(programme);
         match shared.iter_mut().find(|known| known.id() == programme.id()) {
@@ -628,7 +639,8 @@ fn device_labels(
 }
 
 fn shared_programme(read: ReadProgramme) -> SharedProgramme {
-    let ReadProgramme { id, document, programme, labels, .. } = read;
+    let ReadProgramme { id, document, programme, labels, repositories, .. } = read;
+    let cut = programme.cut;
     let author = |device: &String| ProgrammeAuthor {
         device_id: device.clone(),
         label: labels.get(device).cloned(),
@@ -645,7 +657,13 @@ fn shared_programme(read: ReadProgramme) -> SharedProgramme {
         })
         .collect();
     let authors = programme.authors.iter().map(author).collect();
-    SharedProgramme { snapshot: reported_snapshot(id, &document, programme), authors, plans }
+    let mut snapshot = reported_snapshot(id, &document, programme);
+    for pr in &mut snapshot.prs {
+        if let Some(repository) = plan_root(&pr.id).and_then(|root| repositories.get(root)) {
+            pr.repository_id = repository.clone();
+        }
+    }
+    SharedProgramme { snapshot, authors, plans, cut }
 }
 
 fn reported_snapshot(id: String, document: &str, programme: Programme) -> MultiplanSnapshot {

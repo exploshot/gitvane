@@ -226,10 +226,23 @@ impl PullRequestPanel {
     fn apply_shared(&mut self, shared: Result<Vec<Arc<SharedProgramme>>>, cx: &mut Context<Self>) {
         match shared {
             Ok(shared) => {
-                self.multiplan.set_shared(shared);
+                self.hold_shared(shared, cx);
             }
             Err(error) => self.report_error(copy::MULTIPLAN_SHARED_FAILED, &error, cx),
         }
+    }
+
+    fn hold_shared(&mut self, shared: Vec<Arc<SharedProgramme>>, cx: &mut Context<Self>) -> bool {
+        self.messages.update(cx, |messages, cx| {
+            for programme in shared.iter().filter(|programme| programme.cut) {
+                let key = MessageKey::bare(programme.id(), MessageKind::ProgrammeCut);
+                let title = programme.snapshot.multiplan.title.clone();
+                let severity = MessageSeverity::Warning;
+                let line = copy::MULTIPLAN_SHARED_CUT;
+                messages.push_keyed_severity(key, severity, line, Some(title), cx);
+            }
+        });
+        self.multiplan.set_shared(shared)
     }
 
     fn show_shared(&mut self, cx: &mut Context<Self>) {
@@ -261,7 +274,7 @@ impl PullRequestPanel {
             loading,
             cx,
             |panel, shared, cx| {
-                if !panel.multiplan.set_shared(shared) {
+                if !panel.hold_shared(shared, cx) {
                     return;
                 }
                 if panel.multiplan.is_shared() {

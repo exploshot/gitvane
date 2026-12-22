@@ -18,7 +18,6 @@ use crate::blocking::run_blocking;
 use crate::gitvane_account::RelayFuture;
 use crate::local_review_quality::timestamp;
 use crate::space_log::SpaceLog;
-use crate::space_programmes::holds_back_programmes;
 use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record};
 use crate::space_sync::{append_record, drain, list_log, send};
 
@@ -302,7 +301,7 @@ pub async fn notices(replica: &mut SpaceReplica) -> Result<Notices> {
             Ok(Notices {
                 changes,
                 replace_recovery_code: open.keys.recovery_spent(),
-                share_programmes: holds_back_programmes(&open.store, open.space)?,
+                share_programmes: store::programmes_undecided(&open.store, open.space.as_bytes())?,
             })
         })
         .await

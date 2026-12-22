@@ -56,6 +56,7 @@ const MULTIPLAN_LIST: &str = "multiplan.list";
 const MULTIPLAN_CREATE: &str = "multiplan.create";
 const MULTIPLAN_ADD: &str = "multiplan.add";
 const MULTIPLAN_SHOW: &str = "multiplan.show";
+const SHARED_CUT: &str = "a member shares more plans than can be shown; the rest is left out";
 const SHARED_UNREADABLE: &str = "the programmes of your spaces could not be read";
 const MULTIPLAN_PATCH: &str = "multiplan.patch";
 const MULTIPLAN_REFRESH: &str = "multiplan.refresh";
@@ -504,7 +505,11 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 Err(error) if !is_shared_programme(&multiplan_id) => {
                     (None, Some(unreadable(&error)))
                 }
-                found => (found?, None),
+                found => {
+                    let found = found?;
+                    let cut = found.as_ref().is_some_and(|shared| shared.cut);
+                    (found, cut.then(|| SHARED_CUT.to_owned()))
+                }
             };
             let analysis = match &reported {
                 Some(shared) if is_shared_programme(shared.id()) => shared.analysis()?,

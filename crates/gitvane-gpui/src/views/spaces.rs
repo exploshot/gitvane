@@ -158,11 +158,22 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) {
         let view = cx.weak_entity();
-        let action = ToastAction::new(label, move |_, cx| {
+        let declined = match action {
+            SpaceAction::ShareProgrammes(space, true) => {
+                Some(SpaceAction::DismissProgrammes(space))
+            }
+            _ => None,
+        };
+        let act = move |action: &SpaceAction, cx: &mut App| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.act(action.clone(), cx));
             }
-        });
+        };
+        let answer = act.clone();
+        let mut action = ToastAction::new(label, move |_, cx| act(&action, cx));
+        if let Some(declined) = declined {
+            action = action.when_dismissed(move |cx| answer(&declined, cx));
+        }
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(severity, summary, Some(detail), Some(action), cx)
         });
@@ -214,16 +225,17 @@ impl SpacesView {
                     }
                 });
             }
-            SpaceAction::ShareProgrammes(space) => {
-                let sharing = self
-                    .backend
-                    .call(move |service| async move { service.share_programmes(space).await });
-                self.spawn_tracked(copy::JOB_SPACE_WORK, sharing, cx, move |view, outcome, cx| {
-                    match outcome {
-                        Ok(()) => view.reload_links(space, cx),
-                        Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
-                    }
+            SpaceAction::ShareProgrammes(space, shared) => {
+                let answering = self.backend.call(move |service| async move {
+                    service.share_programmes(space, shared).await
                 });
+                self.settle_programmes(space, answering, cx);
+            }
+            SpaceAction::DismissProgrammes(space) => {
+                let answering = self.backend.call(move |service| async move {
+                    service.dismiss_programme_question(space).await
+                });
+                self.settle_programmes(space, answering, cx);
             }
             SpaceAction::Close => {
                 if !self.dialog().is_some_and(SpaceDialog::locked) {
@@ -328,6 +340,20 @@ impl SpacesView {
             overview.spaces.retain(|row| row.space != space);
         }
         self.reload_links(space, cx);
+    }
+
+    fn settle_programmes(
+        &self,
+        space: SpaceId,
+        answering: impl Future<Output = Result<()>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(copy::JOB_SPACE_WORK, answering, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(()) => view.reload_links(space, cx),
+                Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
+            }
+        });
     }
 
     fn reload_links(&mut self, space: SpaceId, cx: &mut Context<Self>) {
@@ -444,7 +470,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) -> SpaceState {
         let SpaceReport { outcome, access_refused, access_pending, dropped_cuts, notices } = report;
-        let PublishOutcome { pulled, published, held, .. } = outcome;
+        let PublishOutcome { pulled, published, held, unread, .. } = outcome;
         let outcome = AdminOutcome { access_refused, access_pending, dropped_cuts, held };
         if published + pulled.merged > 0 {
             let finished = self.jobs.update(cx, |jobs, cx| {
@@ -457,6 +483,7 @@ impl SpacesView {
         }
         let mut lines =
             copy::space_outcome_lines(&outcome, |device| self.model.device_name(device));
+        lines.extend(unread.iter().map(|error| copy::space_unread_line(error)));
         lines.extend(copy::space_pull_lines(&pulled));
         let mut news = vec![(
             copy::space_line(space, copy::SPACE_ATTENTION),
@@ -475,7 +502,7 @@ impl SpacesView {
         }
         if notices.share_programmes {
             let lines = vec![copy::SPACE_PROGRAMMES_QUESTION.to_owned()];
-            let share = (copy::SPACE_SHARE_PROGRAMMES, SpaceAction::ShareProgrammes(space));
+            let share = (copy::SPACE_SHARE_PROGRAMMES, SpaceAction::ShareProgrammes(space, true));
             news.push((copy::space_line(space, copy::SPACE_PROGRAMMES_HELD), lines, share));
         }
         let details = |lines: &[String]| lines.join(copy::DETAIL_SEPARATOR);

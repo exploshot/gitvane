@@ -186,6 +186,10 @@ impl<S: Schema> TeamDocument<S> {
         Self::begun(Some(name), peer)
     }
 
+    pub fn replica(name: &str, peer: u64) -> Result<Self> {
+        Self::bare(Some(name), peer)
+    }
+
     fn begun(name: Option<&str>, peer: u64) -> Result<Self> {
         let document = Self::bare(name, peer)?;
         document.put(META, &format!("{}{VERSION_MARK}{}", S::KIND.as_str(), S::VERSION))?;

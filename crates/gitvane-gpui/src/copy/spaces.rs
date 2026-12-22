@@ -42,6 +42,7 @@ pub const SPACE_LINK_NEEDS_SPACE: &str =
 pub const SPACE_UNLINKED: &str =
     "This repository was unlinked. Reviews that were shared stay out of Git until you allow it.";
 pub const SPACE_SHARE_PROGRAMMES: &str = "Share programmes";
+pub const SPACE_WITHDRAW_PROGRAMMES: &str = "Stop sharing programmes";
 pub const SPACE_LINKED_LINE: &str = "All branch reviews, local pull request reviews and programmes \
     (title, goal, groups, steps, pull request state) are shared with every member.";
 pub const SPACE_LINKED_REVIEWS_LINE: &str = "All branch reviews and local pull request reviews are \
@@ -49,7 +50,8 @@ pub const SPACE_LINKED_REVIEWS_LINE: &str = "All branch reviews and local pull r
 pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
 pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
     repositories you linked: title, goal, groups, pull request titles and links, steps, \
-    dependencies and pull request state. Nothing of them is sent until you share them.";
+    dependencies and pull request state. Nothing of them is sent until you share them. Dismissing this message means no; you can \
+    share them later in the settings of a linked repository.";
 
 pub const SPACE_COPY_CODE: &str = "Copy code";
 pub const SPACE_YOUR_FINGERPRINT: &str =
@@ -348,6 +350,10 @@ pub fn space_outcome_lines(
         lines.push(format!("Documents that could not be sent yet: {}", outcome.held.len()));
     }
     lines
+}
+
+pub fn space_unread_line(error: &str) -> String {
+    format!("A programme could not be sent completely: {error}")
 }
 
 pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {

@@ -136,11 +136,17 @@ enum LinkState {
     Ended,
     GitPublishingAllowed,
     ActiveWithProgrammes,
+    ActiveProgrammesDeclined,
 }
 
 impl LinkRecord {
     fn is_active(&self) -> bool {
-        matches!(self.state, LinkState::Active | LinkState::ActiveWithProgrammes)
+        matches!(
+            self.state,
+            LinkState::Active
+                | LinkState::ActiveWithProgrammes
+                | LinkState::ActiveProgrammesDeclined
+        )
     }
 
     fn active(self) -> Option<StoredSpaceLink> {
@@ -615,7 +621,9 @@ pub fn git_publishing_refusal(
     identifier(repository)?;
     let held = store.durable().get(&TEAM_SPACE_LINKS, &RecordKey::new().text(repository))?;
     Ok(held.and_then(|held| match held.value.state {
-        LinkState::Active | LinkState::ActiveWithProgrammes => Some(RelaySpaceError::LinkedToSpace),
+        LinkState::Active
+        | LinkState::ActiveWithProgrammes
+        | LinkState::ActiveProgrammesDeclined => Some(RelaySpaceError::LinkedToSpace),
         LinkState::Ended => Some(RelaySpaceError::UnlinkedFromSpace),
         LinkState::GitPublishingAllowed => None,
     }))
@@ -637,17 +645,24 @@ pub fn allow_git_publishing(store: &SqlStore, repository: &str) -> Result<()> {
     })
 }
 
-pub fn share_space_programmes(store: &SqlStore, space: &SpaceKey) -> Result<()> {
+pub fn share_space_programmes(store: &SqlStore, space: &SpaceKey, shared: bool) -> Result<()> {
+    let state =
+        if shared { LinkState::ActiveWithProgrammes } else { LinkState::ActiveProgrammesDeclined };
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         for (repository, held) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
-            if held.value.state == LinkState::Active && held.value.link.space == *space {
-                let shared = LinkRecord { state: LinkState::ActiveWithProgrammes, ..held.value };
-                writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &shared)?;
+            if held.value.is_active() && held.value.link.space == *space {
+                let answered = LinkRecord { state, ..held.value };
+                writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &answered)?;
             }
         }
         Ok((writes, ()))
     })
+}
+
+pub fn programmes_undecided(store: &SqlStore, space: &SpaceKey) -> Result<bool> {
+    let undecided = links_where(store, |held| held.state == LinkState::Active)?;
+    Ok(undecided.iter().any(|(_, link)| link.space == *space))
 }
 
 pub fn list_space_links(store: &SqlStore) -> Result<Vec<(String, StoredSpaceLink)>> {

@@ -114,7 +114,7 @@ async fn shared_in_spaces(store: &Arc<store::SqlStore>) -> Result<Vec<Arc<Shared
 }
 
 fn readable(mut programme: SharedProgramme) -> SharedProgramme {
-    let SharedProgramme { snapshot, authors, plans } = &mut programme;
+    let SharedProgramme { snapshot, authors, plans, .. } = &mut programme;
     let headings = [&mut snapshot.multiplan.title].into_iter().chain(&mut snapshot.multiplan.goal);
     let groups = snapshot.groups.iter_mut().map(|group| &mut group.label);
     let prs = snapshot.prs.iter_mut().flat_map(|pr| {

@@ -272,8 +272,19 @@ impl SpaceService {
         .await
     }
 
-    pub async fn share_programmes(&self, space: SpaceId) -> Result<()> {
-        self.stored(move |store| store::share_space_programmes(store, space.as_bytes())).await
+    pub async fn share_programmes(&self, space: SpaceId, shared: bool) -> Result<()> {
+        self.stored(move |store| store::share_space_programmes(store, space.as_bytes(), shared))
+            .await
+    }
+
+    pub async fn dismiss_programme_question(&self, space: SpaceId) -> Result<()> {
+        self.stored(move |store| {
+            if store::programmes_undecided(store, space.as_bytes())? {
+                store::share_space_programmes(store, space.as_bytes(), false)?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     pub async fn unlink(&self, path: String) -> Result<bool> {

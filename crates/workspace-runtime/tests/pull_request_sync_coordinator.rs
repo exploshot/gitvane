@@ -632,7 +632,11 @@ async fn hint_refreshes_unchanged_open_reviews_only_in_its_repository_without_du
         }
     }
     assert_eq!(queued, HashSet::from([keys[0].clone(), keys[1].clone()]));
+    assert!(!coordinator.list_refresh_due(OPENED_AT).expect("repository refresh"));
     assert_eq!(coordinator.refresh_open_reviews(None).expect("all repositories"), 1);
+    assert!(coordinator.list_refresh_due(OPENED_AT).expect("older list"));
+    let later = jiff::Timestamp::now().as_second() + 60;
+    assert!(!coordinator.list_refresh_due(later).expect("newer list"));
     assert!(matches!(events.try_recv().unwrap(), SyncEvent::DeltaQueued(key) if key == keys[2]));
     for key in &keys {
         coordinator.cancel(key).expect("cancel");

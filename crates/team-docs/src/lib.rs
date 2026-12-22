@@ -33,7 +33,8 @@ pub use review_threads::{
     ReviewThreadComment, ReviewThreadDocument, ThreadAnchor, Threads,
 };
 pub use threads::{
-    PostBackRequest, ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
+    MAX_PROVIDER_THREAD_BYTES, PostBackRequest, ProviderMirror, ProviderThread, ThreadComment,
+    ThreadDocument, ThreadOrigin, ThreadRecord,
 };
 
 pub const MAX_PRESENCE_PAYLOAD_BYTES: usize = 4096;

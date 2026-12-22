@@ -194,7 +194,9 @@ impl RepositoryView {
                             );
                             view.report_operation_error(summary, &error, cx);
                         }
-                        scan.absorb(*fetched);
+                        if let Some(error) = scan.absorb(*fetched) {
+                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
+                        }
                         view.history_deps_mut().apply_releases(generation, scan.snapshot());
                         view.fetch_dependency_release_batch(generation, scan, cx);
                     }

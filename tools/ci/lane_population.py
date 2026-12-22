@@ -238,12 +238,12 @@ SERIAL_BUDGET_TESTS = {
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'agent-mcp': ('agent_mcp_integration', 94),
+    'agent-mcp': ('agent_mcp_integration', 95),
     'git-engine': ('git_engine_integration', 2601),
     'agents': ('agents_integration', 628),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1045),
-    'providers': ('providers_integration', 1139),
+    'store': ('store_integration', 1046),
+    'providers': ('providers_integration', 1141),
     'shared-errors': ('shared_errors_integration', 67),
     'shared-types': ('shared_types_integration', 542),
     'workspace-runtime': ('workspace_runtime_integration', 1933),
@@ -254,7 +254,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 608,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 621, 'git-engine': 2596, 'shared-types': 543, 'workspace-runtime': 1936, 'gitvane-cli': 1604, 'providers': 1138}
+MACOS_CONSOLIDATED_TESTS = {'agents': 621, 'git-engine': 2596, 'shared-types': 543, 'workspace-runtime': 1936, 'gitvane-cli': 1604, 'providers': 1140}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1959}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
@@ -305,7 +305,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '97db40725f47f1b968ec09dbfeeacdc4382c8982f16350c14b62b4424af870c2',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
-    'agent-mcp': '92f2e61c16ff93311be0f28471807895cc0a72fe5287d477af9be1525b811917',
+    'agent-mcp': '3fb8af562c4680ab89007b7be57e6fc24871fabf18dd5f5e34b4ca41301917e0',
     'git-engine': 'e988ff3a1e1124c0003eb616f3391b85a3df8200f5ff94aa1a1a9e70c19edb1a',
     'agents': '0bf663957abfc5eeeb0d82402b84dee0913ad5006ec738eff2f968cc394cdbc3',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
@@ -325,8 +325,8 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '9f086eaf75ffc9d1fe0f0c26a8f594a70e05b0ec1145e1a0cfbdb2e95818c865',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
-    'store': 'f256302e7053b4273bf9ab2538d25c869a029c7dcd101af8e7a9a4a0717ec819',
-    'providers': 'f5a98efdf6be855d01ac9fbf7415f3a44b7f4143af7adb61f3187e9a40b1434a',
+    'store': 'baa84d4b12bb96a6df168fb05a67f1a8899b4bc342dd100d21b3a2c63637b05c',
+    'providers': 'b175773987d7f7ae778ca571ca7d30bc77594b409d382402d5dcf231592fd414',
     'shared-errors': '293eedb71fd27f8f15cd4abd29df5559c62020cb8cd94832b77a391df4297bbe',
     'shared-types': '18dfb3f5812a0cd7f517677526dac43056f33d94e01b199ae500a5f4a46c1411',
     'gitvane-cli': '46c1ef62223615693e65da774ccb087ed7e0d174fb5dc964fb66f448bc82601f',
@@ -344,7 +344,7 @@ AARCH64_LINUX_NAME_DIGESTS = {
     'agents': 'f85c696e12668cf0bbddc5f09e112deaeee23146f78585bbe4225fd7f2cee081',
 }
 MACOS_NAME_DIGESTS = {
-    'providers': '175b307559bc60ef25fa0bdea685c69b671dfd788158c2a0ee7ff2aa4251e035',
+    'providers': '1ca23eb151a1c5477239d638d56cdf089944bc2e1c481959a6bf068c145613f4',
     'git-engine': '1b88b3acab052f049c59b85b8d09484ee7ea41d854d23d50284d1cc3cc211dd8',
     'agents': '349bf8af28b7227aa5eb9a5c44821c7c113bea7a9ddc1c02a52b16877882a0de',
     'shared-types': 'e6e3292346c09865aeff38d51bcab372eb605f89769516b58dcadb768ad9c4c0',
@@ -353,7 +353,7 @@ MACOS_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': '6967712a99e1931a4e741f5328baf204dd68b43fe7e528383f9aeb4cfe1919b2',
 }
 FILTERED_TESTS = {
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1044),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1045),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

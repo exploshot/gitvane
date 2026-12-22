@@ -439,6 +439,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
 #[serde(rename_all = "camelCase")]
 pub enum IpcAgentToolingRefusal {
     Denied,
+    RetrievalWithDocumentEdge,
     StaleGrant,
     TimedOut,
     Cancelled,
@@ -459,6 +460,7 @@ impl IpcAgentToolingRefusal {
     pub fn code(self) -> &'static str {
         match self {
             Self::Denied => "agent_tooling_denied",
+            Self::RetrievalWithDocumentEdge => "agent_tooling_retrieval_with_document_edge",
             Self::StaleGrant => "agent_tooling_stale_grant",
             Self::TimedOut => "agent_tooling_timed_out",
             Self::Cancelled => "agent_tooling_cancelled",
@@ -481,6 +483,9 @@ impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
     fn from(reason: &shared_errors::AgentToolingRejection) -> Self {
         match reason {
             shared_errors::AgentToolingRejection::Denied => Self::Denied,
+            shared_errors::AgentToolingRejection::RetrievalWithDocumentEdge => {
+                Self::RetrievalWithDocumentEdge
+            }
             shared_errors::AgentToolingRejection::StaleGrant => Self::StaleGrant,
             shared_errors::AgentToolingRejection::TimedOut => Self::TimedOut,
             shared_errors::AgentToolingRejection::Cancelled => Self::Cancelled,

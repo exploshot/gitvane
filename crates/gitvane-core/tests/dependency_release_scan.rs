@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use gitvane_core::dependency_local::{
-    MAX_ONLINE_SCAN_ROWS, ONLINE_BATCH_ROWS, ReleaseFetch, ReleaseLookup, ReleaseScan,
-    fetch_release_rows,
+    FetchedReleases, MAX_ONLINE_SCAN_ROWS, ONLINE_BATCH_ROWS, ReleaseFetch, ReleaseLookup,
+    ReleaseScan, fetch_release_rows,
 };
 use shared_errors::Error;
 use shared_types::{DependencyInsightSettings, DependencyPolicyState, Ecosystem, ResolvedVersion};
@@ -57,4 +57,29 @@ async fn one_cache_pass_plans_capped_online_batches() {
     assert_eq!(batches.len(), MAX_ONLINE_SCAN_ROWS.div_ceil(ONLINE_BATCH_ROWS));
     assert_eq!(batches.iter().sum::<usize>(), MAX_ONLINE_SCAN_ROWS);
     assert!(batches.iter().all(|size| *size <= ONLINE_BATCH_ROWS));
+}
+
+#[test]
+fn an_online_batch_policy_failure_is_surfaced_once_per_scan() {
+    let empty = |policy_failure: Option<Error>| FetchedReleases {
+        rows: Vec::new(),
+        failed: BTreeMap::new(),
+        first_failure: None,
+        no_stable_release: 0,
+        unchecked: 0,
+        uncached: Vec::new(),
+        policy_failure,
+        today: 0,
+        fetched_at_millis: 0,
+    };
+    let batch = empty(Some(Error::Validation { reason: "policy".to_owned() }));
+    assert!(batch.incident().is_none());
+
+    let mut scan = ReleaseScan::begin(empty(None));
+    assert!(matches!(scan.absorb(batch.clone()), Some(Error::Validation { .. })));
+    assert!(scan.absorb(batch).is_none());
+    let ReleaseFetch::Fetched(aggregate) = scan.snapshot() else {
+        panic!("scan snapshot must be fetched");
+    };
+    assert!(matches!(aggregate.policy_failure, Some(Error::Validation { .. })));
 }

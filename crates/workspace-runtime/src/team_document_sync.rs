@@ -51,6 +51,7 @@ pub struct TeamDocumentReplica {
 struct ConvergeIdentity<'a> {
     document: &'a str,
     peer: u64,
+    requester: String,
     merges_remote: bool,
 }
 
@@ -58,11 +59,13 @@ impl TeamDocumentReplica {
     pub async fn converge(
         &self,
         document: String,
+        requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
         let identity = ConvergeIdentity {
             document: &document,
             peer: self.peer,
+            requester: requester.to_hex(),
             merges_remote: remote.is_some(),
         };
         let peer = self.peer;
@@ -82,11 +85,25 @@ impl TeamDocumentReplica {
                     &store::open_peer_sql_store(&data_dir)?,
                     &trust_scope,
                 )?;
+                if !trusted.contains(&requester) {
+                    return Err(Error::TeamDocument {
+                        reason: shared_errors::TeamDocumentRejection::UntrustedPeer,
+                    });
+                }
                 let merged = team_docs::open_document(&name, peer)?;
                 let mut skipped = Vec::new();
-                merge_local_updates(path, &name, peer, merged.as_ref(), &trusted, &mut skipped)?;
+                merge_local_updates(
+                    path,
+                    &name,
+                    peer,
+                    key.device_id(),
+                    merged.as_ref(),
+                    &trusted,
+                    &mut skipped,
+                )?;
                 if let Some(remote) = &remote {
-                    merged.merge(&SignedUpdate::open(remote, &name, &trusted)?)?;
+                    let (_, payload) = SignedUpdate::open(remote, &name, &trusted)?;
+                    merged.merge(&payload)?;
                 }
                 fold_local_store(&data_dir, &name, merged.as_ref())?;
                 let snapshot =
@@ -175,6 +192,7 @@ fn merge_local_updates(
     path: &str,
     document_name: &str,
     peer: u64,
+    own_device: DeviceId,
     document: &dyn ReplicaDocument,
     trusted: &HashSet<DeviceId>,
     skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
@@ -193,11 +211,16 @@ fn merge_local_updates(
     skipped.extend(reads.skipped);
     let mut merged = 0;
     for update in reads.updates {
-        let merge = SignedUpdate::open(&update.bytes, document_name, trusted)
-            .and_then(|payload| document.merge(&payload));
+        let mut own_signed = false;
+        let merge = SignedUpdate::open(&update.bytes, document_name, trusted).and_then(
+            |(signer, payload)| {
+                own_signed = signer == own_device;
+                if own_signed { document.merge_stored(&payload) } else { document.merge(&payload) }
+            },
+        );
         match merge {
             Ok(()) => merged += 1,
-            Err(Error::TeamDocument { reason }) if update.peer != own_peer => {
+            Err(Error::TeamDocument { reason }) if !own_signed => {
                 skipped.push(git_engine::SkippedTeamDocumentRef {
                     ref_name: update.ref_name,
                     peer: Some(update.peer),
@@ -219,7 +242,7 @@ fn fold_local_store(
     let store = store::open_peer_sql_store(data_dir)?;
     store::merge_team_snapshot(&store, name, |stored| {
         for update in stored {
-            document.merge(update)?;
+            document.merge_stored(update)?;
         }
         document.snapshot()
     })
@@ -254,6 +277,7 @@ pub(crate) fn synchronise(
         path,
         &request.document,
         peer_id,
+        key.device_id(),
         document.as_ref(),
         &trusted,
         &mut skipped,
@@ -346,10 +370,13 @@ impl PeerDocumentReplica {
     pub async fn converge(
         &self,
         document: String,
+        requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
         let peer = self.store.team_document_peer(self.repository.clone(), document.clone()).await?;
-        TeamDocumentReplica { peer, ..self.template.clone() }.converge(document, remote).await
+        TeamDocumentReplica { peer, ..self.template.clone() }
+            .converge(document, requester, remote)
+            .await
     }
 
     pub fn trusted_devices(&self) -> Result<Vec<String>, Error> {

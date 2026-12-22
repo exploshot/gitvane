@@ -195,5 +195,8 @@ fn retrieval_cannot_coexist_with_team_document_edge() {
         vec![GitVaneTool::CodeGrep, GitVaneTool::TeamDocumentEdge],
         i64::MAX,
     );
-    assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::RetrievalWithDocumentEdge })
+    ));
 }

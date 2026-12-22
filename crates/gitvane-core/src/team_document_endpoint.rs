@@ -43,9 +43,10 @@ impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica 
     async fn converge(
         &self,
         document: String,
+        requester: team_docs::DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<git_engine::Converged> {
-        self.0.converge(document, remote).await
+        self.0.converge(document, requester, remote).await
     }
 
     async fn trusted_devices(&self) -> Result<Vec<String>> {

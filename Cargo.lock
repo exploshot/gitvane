@@ -3134,6 +3134,7 @@ dependencies = [
  "git2",
  "keyring",
  "libc",
+ "loro",
  "open",
  "openssl",
  "providers",

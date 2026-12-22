@@ -2,8 +2,10 @@ use loro::{ExportMode, LoroDoc, VersionVector};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use team_docs::{
-    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS, ReadMarksDocument,
-    ReviewThreadDocument, ThreadAnchor,
+    DeviceKey, KeyVault, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD,
+    MAX_PROVIDER_THREAD_BYTES, MAX_REVIEW_THREADS, ProviderThread, ReadMarksDocument,
+    ReviewThreadDocument, SignedUpdate, ThreadAnchor, ThreadComment, ThreadDocument, ThreadOrigin,
+    ThreadRecord,
 };
 
 const LOCAL_PEER: u64 = 1;
@@ -12,6 +14,22 @@ const SEPARATOR: char = '\u{1f}';
 const POSITION_ONE: &str = "00000000000000000001";
 const OVERSIZE_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 8;
+const OVERSIZE_THREAD_BODY_BYTES: usize = 65_537;
+const SEALED_DOCUMENT: &str = "read-marks-verification";
+
+#[derive(Default)]
+struct MemoryVault(std::cell::RefCell<Option<Vec<u8>>>);
+
+impl KeyVault for MemoryVault {
+    fn read(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.borrow().clone())
+    }
+
+    fn write(&self, secret: &[u8]) -> Result<()> {
+        *self.0.borrow_mut() = Some(secret.to_vec());
+        Ok(())
+    }
+}
 
 fn join(parts: &[&str]) -> String {
     parts.join(&SEPARATOR.to_string())
@@ -195,5 +213,129 @@ fn update_that_takes_the_snapshot_over_the_cap_is_refused() -> Result<()> {
         TeamDocumentRejection::TooLarge,
     );
     assert!(local.snapshot()?.len() <= MAX_TEAM_DOCUMENT_BYTES);
+    let key = DeviceKey::load_or_create_marked(&MemoryVault::default())?.0;
+    SignedUpdate::seal(&key, SEALED_DOCUMENT, &local.snapshot()?)?;
+    Ok(())
+}
+
+#[test]
+fn oversize_thread_value_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ThreadDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let record = ThreadRecord {
+        origin: None,
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![ThreadComment {
+            external_id: None,
+            author: "ann".to_owned(),
+            body: "b".repeat(OVERSIZE_THREAD_BODY_BYTES),
+        }],
+    };
+    let encoded = serde_json::to_string(&record)
+        .map_err(|_| Error::Validation { reason: "encode".to_owned() })?;
+    let remote = remote_of(&before)?;
+    remote
+        .get_map("local_threads")
+        .insert("t1", encoded)
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::ThreadTooLarge);
+    assert_eq!(local.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn oversize_provider_thread_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ThreadDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let record = ThreadRecord {
+        origin: Some(ThreadOrigin { provider: "github".to_owned(), thread_id: "t1".to_owned() }),
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![ThreadComment {
+            external_id: None,
+            author: "ann".to_owned(),
+            body: "b".repeat(MAX_PROVIDER_THREAD_BYTES),
+        }],
+    };
+    let encoded = serde_json::to_string(&record)
+        .map_err(|_| Error::Validation { reason: "encode".to_owned() })?;
+    let remote = remote_of(&before)?;
+    remote
+        .get_map("provider_threads")
+        .insert("github:t1", encoded)
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::ThreadTooLarge);
+    assert_eq!(local.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn over_cap_stored_document_opens_and_heals_on_the_next_mirror() -> Result<()> {
+    let origin = ThreadOrigin { provider: "github".to_owned(), thread_id: "t1".to_owned() };
+    let comment =
+        |body: String| ThreadComment { external_id: None, author: "ann".to_owned(), body };
+    let record = ThreadRecord {
+        origin: Some(origin.clone()),
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![comment("b".repeat(MAX_PROVIDER_THREAD_BYTES))],
+    };
+    let encoded = serde_json::to_string(&record)
+        .map_err(|_| Error::Validation { reason: "encode".to_owned() })?;
+    let remote = remote_of(&ThreadDocument::new(LOCAL_PEER)?.snapshot()?)?;
+    remote
+        .get_map("provider_threads")
+        .insert("github:t1", encoded)
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    let stored = ThreadDocument::new(LOCAL_PEER)?;
+    stored.merge_stored(&update_of(&remote)?)?;
+    stored.mirror_provider(&[ProviderThread {
+        origin,
+        path: record.path,
+        line: record.line,
+        resolved: false,
+        comments: vec![comment("short".to_owned())],
+    }])?;
+    let peer = ThreadDocument::new(REMOTE_PEER + 1)?;
+    peer.merge(&stored.snapshot()?)?;
+    assert_eq!(peer.provider_threads()?[0].comments[0].body, "short");
+    Ok(())
+}
+
+#[test]
+fn update_with_missing_dependencies_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ReadMarksDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let remote = remote_of(&before)?;
+    insert(&remote, "marks", &join(&["ann", "p", POSITION_ONE]))?;
+    remote.commit();
+    let known = remote.oplog_vv();
+    insert(&remote, "marks", &join(&["bob", "p", POSITION_ONE]))?;
+    let update = delta_since(&remote, &known)?;
+    refused_with(local.merge(&update), TeamDocumentRejection::OutdatedUpdate);
+    assert_eq!(local.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn oversize_provider_thread_is_skipped_and_the_rest_is_mirrored() -> Result<()> {
+    let thread = |thread_id: &str, body: String| ProviderThread {
+        origin: ThreadOrigin { provider: "github".to_owned(), thread_id: thread_id.to_owned() },
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![ThreadComment { external_id: None, author: "ann".to_owned(), body }],
+    };
+    let large = thread("large", "b".repeat(MAX_PROVIDER_THREAD_BYTES));
+    let document = ThreadDocument::new(LOCAL_PEER)?;
+    let mirror = document.mirror_provider(&[large.clone(), thread("small", "ok".to_owned())])?;
+    assert_eq!(mirror.skipped, vec![large.origin]);
+    let kept = document.provider_threads()?;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].comments[0].body, "ok");
     Ok(())
 }

@@ -16,7 +16,6 @@ use team_docs::{
 use crate::branch_review::scoped_document_name;
 
 const LEGACY_NAME_SEPARATOR: char = '/';
-const MAX_THREAD_BYTES: usize = 1_048_576;
 const SNAPSHOT_HISTORY_DIVISOR: usize = 2;
 const MAX_SNAPSHOT_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
 
@@ -73,37 +72,6 @@ pub fn provider_threads(
         .collect()
 }
 
-fn require_bounded(threads: &[ProviderThread]) -> Result<()> {
-    let mut snapshot_bytes = 0usize;
-    for thread in threads {
-        let thread_bytes = thread_size(thread);
-        if thread_bytes > MAX_THREAD_BYTES {
-            return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
-        }
-        snapshot_bytes = snapshot_bytes.saturating_add(thread_bytes);
-    }
-    if snapshot_bytes > MAX_SNAPSHOT_BYTES {
-        return Err(rejected(TeamDocumentRejection::SnapshotTooLarge));
-    }
-    Ok(())
-}
-
-fn thread_size(thread: &ProviderThread) -> usize {
-    let comments: usize = thread
-        .comments
-        .iter()
-        .map(|comment| {
-            comment.author.len()
-                + comment.body.len()
-                + comment.external_id.as_ref().map_or(0, String::len)
-        })
-        .sum();
-    comments
-        + thread.path.as_ref().map_or(0, String::len)
-        + thread.origin.provider.len()
-        + thread.origin.thread_id.len()
-}
-
 fn blocking_failed(_: tokio::task::JoinError) -> Error {
     rejected(TeamDocumentRejection::BlockingTaskFailed)
 }
@@ -119,13 +87,13 @@ pub async fn load_thread_document(
         migrate_team_document(&store, &legacy, &name, |updates| {
             let migrated = ThreadDocument::new(fresh_team_document_peer()?)?;
             for update in updates {
-                migrated.merge(update)?;
+                migrated.merge_stored(update)?;
             }
             migrated.snapshot()
         })?;
         let document = ThreadDocument::new(fresh_team_document_peer()?)?;
         for update in list_team_changes(&store, &name)? {
-            document.merge(&update)?;
+            document.merge_stored(&update)?;
         }
         Ok(document)
     })
@@ -143,7 +111,7 @@ pub async fn persist_thread_document(
     tokio::task::spawn_blocking(move || {
         merge_team_snapshot(&store, &name, |stored| {
             for update in stored {
-                document.merge(update)?;
+                document.merge_stored(update)?;
             }
             document.snapshot()
         })
@@ -157,8 +125,17 @@ pub async fn mirror_pull_request_threads(
     key: &PullRequestSnapshotKey,
     threads: &[ProviderThread],
 ) -> Result<()> {
-    require_bounded(threads)?;
     let document = load_thread_document(store, key).await?;
-    document.mirror_provider(threads)?;
+    let mirror = document.mirror_provider(threads)?;
+    if mirror.mirrored_bytes > MAX_SNAPSHOT_BYTES {
+        return Err(rejected(TeamDocumentRejection::SnapshotTooLarge));
+    }
+    for origin in &mirror.skipped {
+        tracing::warn!(
+            provider = %origin.provider,
+            thread = %origin.thread_id,
+            "provider thread too large to mirror"
+        );
+    }
     persist_thread_document(store, key, document).await
 }

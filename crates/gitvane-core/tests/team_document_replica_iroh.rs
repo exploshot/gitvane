@@ -9,7 +9,10 @@ use git_engine::{publish_team_document, read_team_document_updates};
 use gitvane_core::team_document_endpoint::PeerDocumentReplica;
 use providers::team_document_iroh::TeamDocumentEndpoint;
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use team_docs::{DeviceId, DeviceKey, KeyVault, MultiplanDocument, SignedUpdate};
+use team_docs::{
+    DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, SignedUpdate,
+    ThreadComment, ThreadRecord,
+};
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::presence::PresenceHost;
@@ -18,6 +21,7 @@ use workspace_runtime::repository_scope::{
 };
 
 const DOCUMENT: &str = "multiplan-replica-e2e";
+const THREAD_DOCUMENT: &str = "pr-threads-replica-e2e";
 const SERVER_PLAN: &str = "server-plan";
 const CLIENT_PLAN: &str = "client-plan";
 const SERVER_TITLE: &str = "Server rollout";
@@ -102,7 +106,7 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
 fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
     let merged = MultiplanDocument::new(MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
-        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap()).unwrap();
+        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap().1).unwrap();
     }
     vec![merged.title(SERVER_PLAN).unwrap(), merged.title(CLIENT_PLAN).unwrap()]
 }
@@ -171,6 +175,12 @@ async fn a_device_trusted_for_one_repository_is_refused_the_documents_of_another
     assert!(trusted_hex.contains(&client_device.to_hex()));
     assert!(!untrusted_replica.0.trusted_devices().unwrap().contains(&client_device.to_hex()));
 
+    let converged = untrusted_replica.0.converge(DOCUMENT.to_owned(), client_device, None).await;
+    assert!(matches!(
+        converged,
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })
+    ));
+
     let outcomes = sync_against(&untrusted_replica, &client, server_device).await;
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].result.is_err());
@@ -226,4 +236,58 @@ fn sync_routes_distinguish_trust_from_missing_addresses_and_allow_relay() {
         side.replica.0.sync_routes(Some(other), &[], true),
         Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })
     ));
+}
+
+fn over_cap_provider_threads() -> Vec<u8> {
+    let record = ThreadRecord {
+        origin: None,
+        path: None,
+        line: None,
+        resolved: false,
+        comments: vec![ThreadComment {
+            external_id: None,
+            author: "ann".to_owned(),
+            body: "b".repeat(MAX_PROVIDER_THREAD_BYTES),
+        }],
+    };
+    let document = loro::LoroDoc::new();
+    document
+        .get_map("provider_threads")
+        .insert("github:t1", serde_json::to_string(&record).unwrap())
+        .unwrap();
+    document.commit();
+    document.export(loro::ExportMode::snapshot()).unwrap()
+}
+
+#[tokio::test]
+async fn own_peer_ref_signed_by_another_trusted_device_is_capped_and_skipped() {
+    let own_vault = MemoryVault::default();
+    let other_vault = MemoryVault::default();
+    let own = DeviceKey::load_or_create_marked(&own_vault).unwrap().0;
+    let other = DeviceKey::load_or_create_marked(&other_vault).unwrap().0;
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).unwrap();
+    let repository_text = repository.to_str().unwrap();
+    let data_dir = root.path().join("data");
+    trust_for(&data_dir, &repository, &[&own.device_id(), &other.device_id()]);
+    let replica = open_replica(data_dir, &repository, &own_vault);
+    let converge = || replica.0.converge(THREAD_DOCUMENT.to_owned(), other.device_id(), None);
+    converge().await.unwrap();
+    let updates = read_team_document_updates(repository_text, THREAD_DOCUMENT).unwrap().updates;
+    assert_eq!(updates.len(), 1);
+    let publish = |key: &DeviceKey| {
+        let payload = over_cap_provider_threads();
+        let sealed = SignedUpdate::seal(key, THREAD_DOCUMENT, &payload).unwrap();
+        publish_team_document(repository_text, THREAD_DOCUMENT, &updates[0].peer, &sealed).unwrap();
+    };
+
+    publish(&other);
+    let skipped = converge().await.unwrap().skipped;
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].reason, TeamDocumentRejection::ThreadTooLarge);
+    assert_eq!(skipped[0].peer.as_deref(), Some(updates[0].peer.as_str()));
+
+    publish(&own);
+    converge().await.unwrap();
 }

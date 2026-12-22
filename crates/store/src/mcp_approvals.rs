@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
-    GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, ToolApproval, ToolApprovalScope,
+    GitVaneTool, McpServerActivation, ToolApproval, ToolApprovalScope,
 };
 use shared_types::repository_configuration::MAX_MCP_SERVERS;
 
@@ -324,11 +324,11 @@ fn matching(
         .filter(|(_, record)| record.version.get() > boundary)
         .map(|(_, record)| record.value.tool)
         .collect();
-    if names.len() > MAX_ROLE_TOOLS {
+    if names.len() > GitVaneTool::ALL.len() {
         return Err(store_failure(
             MATCH_OPERATION,
             APPROVALS_SUBJECT,
-            &format!("list exceeds {MAX_ROLE_TOOLS} records"),
+            &format!("list exceeds {} records", GitVaneTool::ALL.len()),
         ));
     }
     names

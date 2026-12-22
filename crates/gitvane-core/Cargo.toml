@@ -36,6 +36,7 @@ workspace-runtime = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 git2 = { workspace = true }
 keyring = { workspace = true }
+loro = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }

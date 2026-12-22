@@ -4,12 +4,15 @@ use shared_errors::{
     ERROR_CODES, Error, ErrorClass,
 };
 
-const EXPECTED_TOOLING_REJECTIONS: usize = 15;
+const EXPECTED_TOOLING_REJECTIONS: usize = 16;
 const SENSITIVE_VALUES: [&str; 3] = ["token=secret", "cli-event-secret", "mcp-payload-secret"];
 
 fn expected(reason: AgentToolingRejection) -> (&'static str, ErrorClass) {
     match reason {
         AgentToolingRejection::Denied => ("agent_tooling_denied", ErrorClass::Refused),
+        AgentToolingRejection::RetrievalWithDocumentEdge => {
+            ("agent_tooling_retrieval_with_document_edge", ErrorClass::Refused)
+        }
         AgentToolingRejection::StaleGrant => ("agent_tooling_stale_grant", ErrorClass::Conflict),
         AgentToolingRejection::TimedOut => ("agent_tooling_timed_out", ErrorClass::Refused),
         AgentToolingRejection::Cancelled => ("agent_tooling_cancelled", ErrorClass::Refused),
@@ -53,6 +56,7 @@ fn expected(reason: AgentToolingRejection) -> (&'static str, ErrorClass) {
 fn every_agent_tooling_rejection_has_a_distinct_code_and_class() {
     let reasons = [
         AgentToolingRejection::Denied,
+        AgentToolingRejection::RetrievalWithDocumentEdge,
         AgentToolingRejection::StaleGrant,
         AgentToolingRejection::TimedOut,
         AgentToolingRejection::Cancelled,
@@ -87,6 +91,7 @@ fn every_agent_tooling_rejection_has_a_distinct_code_and_class() {
 fn agent_tooling_errors_expose_no_token_cli_event_or_mcp_payload() {
     let reasons = [
         AgentToolingRejection::Denied,
+        AgentToolingRejection::RetrievalWithDocumentEdge,
         AgentToolingRejection::StaleGrant,
         AgentToolingRejection::TimedOut,
         AgentToolingRejection::Cancelled,

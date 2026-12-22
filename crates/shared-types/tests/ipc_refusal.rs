@@ -241,6 +241,11 @@ fn expected(reason: AgentToolingRejection) -> (IpcAgentToolingRefusal, &'static 
         AgentToolingRejection::Denied => {
             (IpcAgentToolingRefusal::Denied, "agent_tooling_denied", "denied")
         }
+        AgentToolingRejection::RetrievalWithDocumentEdge => (
+            IpcAgentToolingRefusal::RetrievalWithDocumentEdge,
+            "agent_tooling_retrieval_with_document_edge",
+            "retrievalWithDocumentEdge",
+        ),
         AgentToolingRejection::StaleGrant => {
             (IpcAgentToolingRefusal::StaleGrant, "agent_tooling_stale_grant", "staleGrant")
         }
@@ -302,6 +307,7 @@ fn expected(reason: AgentToolingRejection) -> (IpcAgentToolingRefusal, &'static 
 fn agent_tooling_refusals_preserve_distinct_stable_codes_and_safe_wire_shape() {
     let reasons = [
         AgentToolingRejection::Denied,
+        AgentToolingRejection::RetrievalWithDocumentEdge,
         AgentToolingRejection::StaleGrant,
         AgentToolingRejection::TimedOut,
         AgentToolingRejection::Cancelled,

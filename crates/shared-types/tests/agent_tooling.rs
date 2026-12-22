@@ -190,7 +190,7 @@ fn credential_prefix_preserves_benign_prefixes() {
 }
 
 fn reviewer_template() -> Value {
-    json!({"role": "reviewer", "tools": ["repository_status", "commit_diff", "review_suggestion_draft"]})
+    json!({"role": "reviewer", "tools": ["repository_status", "commit_diff", "review_suggestion_draft", "code_grep", "code_tree", "blob_read"]})
 }
 
 fn preview() -> Value {
@@ -958,7 +958,8 @@ fn metadata_and_tool_lists_reject_oversized_wire_values() {
         "review_suggestion_draft",
         "commit_proposal",
         "conflict_proposal",
-        "repository_status"
+        "code_grep",
+        "code_tree"
     ]);
     assert_eq!(tools["approvedTools"].as_array().unwrap().len(), MAX_ROLE_TOOLS + 1);
     assert!(serde_json::from_str::<RunToolGrant>(&tools.to_string()).is_err());
@@ -1016,7 +1017,7 @@ fn model_limits_events_activation_and_preview_round_trip() {
 fn role_templates_require_exact_sets() {
     for (role, extras) in [
         ("author", &["commit_proposal", "team_document_edge"][..]),
-        ("reviewer", &["review_suggestion_draft"][..]),
+        ("reviewer", &["review_suggestion_draft", "code_grep", "code_tree", "blob_read"][..]),
         ("conflict", &["conflict_proposal"][..]),
     ] {
         let third = extras[0];

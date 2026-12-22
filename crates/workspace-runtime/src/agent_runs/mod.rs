@@ -959,7 +959,9 @@ fn is_inbox_recoverable_failure(failure: &RunFailure) -> bool {
 
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
     match reason {
-        AgentToolingRejection::Denied => RunFailure::ToolDenied,
+        AgentToolingRejection::Denied | AgentToolingRejection::RetrievalWithDocumentEdge => {
+            RunFailure::ToolDenied
+        }
         AgentToolingRejection::StaleGrant => RunFailure::ToolStaleGrant,
         AgentToolingRejection::TimedOut => RunFailure::ToolTimedOut,
         AgentToolingRejection::Cancelled => RunFailure::ToolCancelled,

@@ -33,7 +33,7 @@ fn snapshot() -> Result<Vec<u8>> {
     document.snapshot()
 }
 
-fn rejection(result: Result<Vec<u8>>) -> Option<TeamDocumentRejection> {
+fn rejection<T>(result: Result<T>) -> Option<TeamDocumentRejection> {
     match result {
         Err(Error::TeamDocument { reason }) => Some(reason),
         _ => None,

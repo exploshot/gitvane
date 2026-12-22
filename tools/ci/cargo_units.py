@@ -27,8 +27,8 @@ CUSTOM_BUILD = ['custom-build']
 KEY_ENVIRONMENT = re.compile(
     r'^(CARGO_(PROFILE|TARGET|BUILD|ENCODED|INCREMENTAL|UNSTABLE|HOME)|RUST|CC|CXX|AR|CFLAGS|'
     r'CXXFLAGS|CPPFLAGS|LDFLAGS|PKG_CONFIG|SDKROOT|MACOSX_DEPLOYMENT|ZIG|HOST_|TARGET_)')
-# Sized from the engine of each run; neither value reaches a compiled artifact.
-EXCLUDED_ENVIRONMENT = frozenset(('CARGO_BUILD_JOBS', 'RUST_TEST_THREADS'))
+# Set per engine or gate; no value reaches a compiled artifact.
+EXCLUDED_ENVIRONMENT = frozenset(('CARGO_BUILD_JOBS', 'RUST_TEST_THREADS', 'RUSTC_WRAPPER'))
 SHA256_HEX_LENGTH = hashlib.sha256().digest_size * 2
 LOWER_HEX_DIGITS = frozenset('0123456789abcdef')
 RERUN_PATH = re.compile(r'^cargo::?rerun-if-changed=(.+)$')

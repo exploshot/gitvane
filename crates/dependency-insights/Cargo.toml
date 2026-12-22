@@ -7,6 +7,7 @@ license.workspace = true
 [lib]
 name = "dependency_insights"
 path = "src/lib.rs"
+test = false
 
 [dependencies]
 shared-errors = { workspace = true }

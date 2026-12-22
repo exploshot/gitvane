@@ -60,7 +60,6 @@ use crate::organisms::{
     reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
-use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::theme;
 use crate::views::pane_persistence::PanePersistence;

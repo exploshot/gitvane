@@ -5,6 +5,7 @@ pub const CONSENT_DECLINE: &str = "Decline";
 pub const CONSENT_HOST: &str = "Host";
 pub const CONSENT_USER: &str = "User";
 pub const CONSENT_PORT: &str = "Port";
+pub const CONSENT_HOST_KEY: &str = "Host key";
 pub const CONSENT_PROXY_COMMAND: &str = "Proxy command";
 pub const CONSENT_PROXY_JUMP: &str = "Proxy jump";
 pub const CONSENT_ARTIFACT: &str = "Daemon";
@@ -36,6 +37,17 @@ pub fn consent_cleanup(removed_after_launch: bool, may_remain: bool) -> &'static
         (false, true) => CONSENT_CLEANUP_MAY_REMAIN,
         (false, false) => CONSENT_CLEANUP_NONE,
     }
+}
+
+const CONSENT_REMEMBERED: &str =
+    "GitVane asks again if its host key, the user or the daemon changes.";
+const CONSENT_ONE_CONNECTION: &str = "Its host key could not be read, so this approval is for this connection only and GitVane asks again next time.";
+
+pub fn consent_scope(destination: &str, host_key_read: bool) -> String {
+    let lifetime = if host_key_read { CONSENT_REMEMBERED } else { CONSENT_ONE_CONNECTION };
+    format!(
+        "Approving lets GitVane and the agents you start run commands on {destination}. {lifetime}"
+    )
 }
 
 pub fn consent_bytes(length: u64) -> String {

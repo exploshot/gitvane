@@ -4,20 +4,24 @@ use crate::data_dir;
 use crate::reply::{Failure, expect_read, expect_variant, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
+use gitvane_core::remote_consent::{ConsentEnvironment, DeploymentConsentService};
 use gitvane_core::remote_routing::settle_read;
 use gitvane_core::run_host::{self, RunHost, client_hello, read_token};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
-use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_errors::{Error, RemoteConnectError, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::endpoint::REMOTE_SCHEME;
 use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
+use shared_types::remote_connect::SSH_CONFIG_PORT;
+use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RequestId, RpcOperation, RpcRequest,
     RpcResponse,
 };
+use shared_types::remote_workers::WorkerControlOperation;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
@@ -70,6 +74,7 @@ const LEASE_CAPACITY: usize = 1;
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
+const FORWARDED_START_REFUSED: &str = "gv starts an agent over a forwarded --remote socket only with a consent for that computer: grant it with `gv remote-host consent grant` and pass --ssh-host HOST[:PORT]";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const SSH_HOST_REQUIRED: &str = "issue tracker commands on a remote repository require --ssh-host";
@@ -167,6 +172,12 @@ pub struct Remote {
     recovery_failed: AtomicBool,
     grant: RemoteGrantId,
     repository_path: String,
+    origin: Origin,
+}
+
+enum Origin {
+    ThisComputer,
+    Forwarded { ssh_host: Option<String> },
 }
 
 pub struct TransportResponse {
@@ -271,9 +282,9 @@ impl Target {
             (Some(_), Some(_), Some(_)) => {
                 Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into())
             }
-            (Some(runtime), Some(label), None) => {
-                Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
-            }
+            (Some(runtime), Some(label), None) => Ok(Self::Remote(Box::new(
+                Remote::open(runtime, label, global.ssh_host.as_deref()).await?,
+            ))),
             (_, _, lease) => {
                 let (repository, invocation_directory, display_directory) =
                     repository_directory(global)?;
@@ -2011,7 +2022,7 @@ impl Remote {
         Self::new(host.client, host.grant, host.repository_path)
     }
 
-    async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
+    async fn open(runtime: &Path, label: &str, ssh_host: Option<&str>) -> Result<Self, Failure> {
         let client = open_host_client(runtime, true).await?;
         let mut matches = client
             .repository_grants()
@@ -2022,7 +2033,14 @@ impl Remote {
         let (Some((grant, repository_path)), None) = (matches.next(), matches.next()) else {
             return Err(Error::RepositoryNotInSession { path: None }.into());
         };
-        Self::new(client, grant, repository_path)
+        let local =
+            daemon_runtime::held_by_local_daemon(runtime).map_err(RuntimeFault::into_error)?;
+        let origin = if local {
+            Origin::ThisComputer
+        } else {
+            Origin::Forwarded { ssh_host: ssh_host.map(str::to_owned) }
+        };
+        Ok(Self { origin, ..Self::new(client, grant, repository_path)? })
     }
 
     fn new(
@@ -2039,6 +2057,7 @@ impl Remote {
             recovery_failed: AtomicBool::new(false),
             grant,
             repository_path,
+            origin: Origin::ThisComputer,
         })
     }
 
@@ -2086,7 +2105,31 @@ impl Remote {
         }
     }
 
+    async fn authorize_start(&self, operation: &RepositoryOperation) -> Result<(), Failure> {
+        let Origin::Forwarded { ssh_host } = &self.origin else {
+            return Ok(());
+        };
+        if !starts_agent(operation) {
+            return Ok(());
+        }
+        let Some(ssh_host) = ssh_host else {
+            return Err(forwarded_start_refusal(&RemoteConnectError::ConsentMissing));
+        };
+        let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+        let consent =
+            DeploymentConsentService::new(database, Vec::new(), None, store::DurableGrantee::Cli);
+        consent
+            .standing_consent(
+                ssh_target(ssh_host)?,
+                self.client.welcome().daemon_version.as_str(),
+                &ConsentEnvironment::discover()?,
+            )
+            .await
+            .map_err(|refusal| forwarded_start_refusal(&refusal))
+    }
+
     async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
+        self.authorize_start(&operation).await?;
         let result =
             Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
         self.recover_after_response().await;
@@ -2098,6 +2141,7 @@ impl Remote {
         operation: RepositoryOperation,
         sender: tokio::sync::oneshot::Sender<RequestId>,
     ) -> Result<RepositoryResult, Failure> {
+        self.authorize_start(&operation).await?;
         let result = Self::settle_response(
             self.client.request_with_id(self.grant.clone(), operation, sender).await,
         )?;
@@ -2132,6 +2176,42 @@ impl Remote {
             RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
         }
     }
+}
+
+fn forwarded_start_refusal(refusal: &RemoteConnectError) -> Failure {
+    let (code, class) = refusal.typed_code_class();
+    Failure::Remote { code, class, message: format!("{refusal}; {FORWARDED_START_REFUSED}") }
+}
+
+fn ssh_target(ssh_host: &str) -> shared_errors::Result<RemoteDeploymentTarget> {
+    let endpoint = remote_tracker_repository(ssh_host, HOST_ONLY_PATH)?;
+    let RepositoryEndpoint::Remote { host, port, .. } = parse_repository_endpoint(&endpoint)?
+    else {
+        return Err(Error::Validation { reason: SSH_HOST_INVALID.to_owned() });
+    };
+    let port = match port {
+        Some(port) => port,
+        None => SSH_CONFIG_PORT,
+    };
+    RemoteDeploymentTarget::new(host, None, port)
+        .map_err(|error| Error::Validation { reason: error.to_string() })
+}
+
+fn starts_agent(operation: &RepositoryOperation) -> bool {
+    matches!(
+        operation,
+        RepositoryOperation::AgentRun(
+            AgentRunOperation::Start(_)
+                | AgentRunOperation::StartInjected { .. }
+                | AgentRunOperation::StartAuthor { .. }
+                | AgentRunOperation::Resume { .. }
+        ) | RepositoryOperation::Flow(
+            FlowOperation::Start { .. }
+                | FlowOperation::Approve { .. }
+                | FlowOperation::Resume { .. }
+        ) | RepositoryOperation::ConflictDispatch { .. }
+            | RepositoryOperation::WorkerControl(WorkerControlOperation::Launch { .. })
+    )
 }
 
 fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {

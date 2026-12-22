@@ -638,6 +638,8 @@ async fn daemon_refuses_to_control_gui_owned_run() {
 #[tokio::test]
 async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
     let fixture = fixture().await;
+    let token = std::fs::File::open(fixture.runtime.path().join("token")).unwrap();
+    rustix::fs::flock(&token, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     let foreign = common::repository();
     let request = AgentRunRequest::new(
         AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]),

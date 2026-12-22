@@ -219,9 +219,10 @@ async fn stage_deployment_resources(
             capabilities.uid(),
             capabilities.runtime_base(),
         )?
+        .with_host_keys(capabilities.host_keys().to_vec())?
         .with_resource_bundle_status(ResourceBundleStatus::Available)
         .with_resources(bundle.consent_resources())?;
-    let consent = ssh.consent.authorize(&request)?;
+    let consent = ssh.consent.authorize_again(&request)?;
     let deployment_intent = intent.with_destination(
         intent.host().to_owned(),
         connected_destination.user().ok_or(RemoteConnectError::ConsentUnreadable)?.to_owned(),
@@ -242,6 +243,7 @@ async fn stage_deployment_resources(
 pub struct HeadlessRemoteConnection {
     owned: OwnedRemoteConnection<RepositoryOperation, RepositoryResult>,
     resource_bundle_status: ResourceBundleStatus,
+    consent: Arc<dyn DaemonDeploymentConsent>,
 }
 
 impl HeadlessRemoteConnection {
@@ -309,6 +311,13 @@ impl HeadlessRemoteConnection {
         operation: RepositoryOperation,
         cancellation: Cancellation,
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+        if matches!(
+            operation,
+            RepositoryOperation::WorkerControl(WorkerControlOperation::Launch { .. })
+        ) {
+            self.still_granted()
+                .map_err(|refusal| Error::RemoteConnection { message: refusal.to_string() })?;
+        }
         let response = self
             .owned
             .client()
@@ -316,6 +325,10 @@ impl HeadlessRemoteConnection {
             .request_cancellable(grant, operation.clone(), cancellation)
             .await?;
         matched(response, &operation)
+    }
+
+    pub fn still_granted(&self) -> Result<(), RemoteConnectError> {
+        self.consent.still_granted(self.owned.consent_request())
     }
 
     pub fn admit_grant(&self, grant: RemoteGrantId) -> shared_errors::Result<()> {
@@ -465,6 +478,7 @@ pub async fn connect_headless_with_resources(
     intent: RemoteConnectIntent,
     resource_dir: Option<PathBuf>,
 ) -> Result<HeadlessRemoteConnection, RemoteConnectError> {
+    let consent = Arc::clone(&config.consent);
     let owned = match resource_dir {
         Some(directory) => {
             providers_remote::connect_owned_remote_with_resources::<
@@ -480,7 +494,11 @@ pub async fn connect_headless_with_resources(
             .await?
         }
     };
-    Ok(HeadlessRemoteConnection { owned, resource_bundle_status: ResourceBundleStatus::Unknown })
+    Ok(HeadlessRemoteConnection {
+        owned,
+        resource_bundle_status: ResourceBundleStatus::Unknown,
+        consent,
+    })
 }
 
 pub async fn connect_headless_staged(

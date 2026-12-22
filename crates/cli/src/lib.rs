@@ -32,7 +32,7 @@ const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response 
 const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
 const GRANT_HELP: &str = "Label of the daemon repository grant to target";
 const SSH_HOST_HELP: &str =
-    "SSH host and optional port of the --remote repository as the app names it, for issue bindings";
+    "SSH host and optional port of the --remote repository, for issue bindings and agent consent";
 const DAEMON_HELP: &str = "Private runtime directory of the live job controller";
 const LOG_COMMAND: &str = "log";
 const LIMIT_FLAG: &str = "--limit";

@@ -96,6 +96,9 @@ LEASE_TOKEN_FILE_NAME = 'token'
 CACHE_STATE_FILE_VARIABLE = 'DAGGER_LEASE_CACHE_STATE_FILE'
 CACHE_CONTENT_LINE = re.compile(rb'(?m)(?:^|\| )cargo content: checked=(\d+) changed=(\d+)\r?$')
 CACHE_WARM_CHANGED_DIVISOR = 10
+FAST_BUDGET_LINE = re.compile(rb'fast gate exceeded the \d+ minute wall clock budget')
+LEASE_STATE_LOST = 'lost'
+LEASE_STATE_TIME_LIMIT = 'time-limit'
 LEASE_UNSAFE_JOB_CHARACTERS = re.compile(r'[^a-z0-9]+')
 LEASE_FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 FLAKE = ROOT / 'flake.nix'
@@ -1814,16 +1817,31 @@ def clear_cache_state():
         target.write_text('')
 
 
-def record_cache_state(raw, status):
+def lost_records(raw, engine):
+    return bool(probe_command([sys.executable, str(GATE_SUMMARY), 'engine-cache', str(raw),
+                               '--engine', engine], check=True).stdout.strip())
+
+
+def record_lease_state(raw, status, engine, fast, timed_out):
     target = cache_state_target()
-    if not target or status:
+    if not target:
         return
+    states = []
     try:
-        state = cache_state(raw.read_bytes())
-        if state:
-            target.write_text(state)
+        output = raw.read_bytes()
+        if not status:
+            states.append(cache_state(output))
+        else:
+            if fast and (timed_out or FAST_BUDGET_LINE.search(output)):
+                states.append(LEASE_STATE_TIME_LIMIT)
+            if lost_records(raw, engine):
+                states.append(LEASE_STATE_LOST)
+    except (OSError, subprocess.SubprocessError, GateSilenceTimeout) as error:
+        print(f'verify: lease state incomplete ({error})', file=sys.stderr)
+    try:
+        target.write_text(' '.join(filter(None, states)))
     except OSError as error:
-        print(f'verify: cache state not recorded ({error})', file=sys.stderr)
+        print(f'verify: lease state not recorded ({error})', file=sys.stderr)
 
 
 def reject_git_above_temp_root():
@@ -1887,7 +1905,8 @@ def verify_revision(args, finish_preparation):
             clear_cache_state()
             finish_preparation()
             status = run(gated)
-            record_cache_state(raw, status)
+            record_lease_state(raw, status, args.engine, fast,
+                               getattr(gated, 'timed_out', False))
     except KeyboardInterrupt:
         if raw_cleared and raw.exists():
             summarize_failure(log, raw, args.engine, retain_raw=True)

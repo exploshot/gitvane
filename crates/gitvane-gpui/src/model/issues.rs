@@ -340,6 +340,10 @@ fn provider_transition_label(transition: ProviderIssueTransition) -> &'static st
     }
 }
 
+fn details_complete(issue: &TrackerIssuePreview) -> bool {
+    issue.details.as_ref().is_some_and(|details| details.linked_issues.is_some())
+}
+
 fn assignee(login: &str) -> TrackerAssignee {
     TrackerAssignee { login: login.to_owned(), name: None, avatar: None }
 }
@@ -716,7 +720,7 @@ impl IssuesModel {
         &mut self,
         index: usize,
     ) -> Option<(u64, ProviderRepository, u64)> {
-        if self.visible().get(index)?.details.is_some() {
+        if details_complete(self.visible().get(index)?) {
             return None;
         }
         let (repository, number) = self.provider_target(index)?;
@@ -729,6 +733,19 @@ impl IssuesModel {
         }
         if let Some(repository) = self.provider_repository() {
             self.include_provider_reference(repository, issue);
+        }
+    }
+
+    pub fn apply_provider_comment_page(&mut self, generation: u64, issue: &ProviderIssue) {
+        let complete = match &self.provider {
+            ProviderListing::Linked(linked) => linked
+                .entries
+                .iter()
+                .any(|entry| entry.number == issue.number && details_complete(&entry.preview)),
+            ProviderListing::Unloaded | ProviderListing::Unlinked => false,
+        };
+        if !complete {
+            self.apply_provider_detail(generation, issue);
         }
     }
 

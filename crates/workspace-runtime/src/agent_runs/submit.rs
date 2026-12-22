@@ -178,10 +178,19 @@ impl RunServices {
                 request.input = self.pin_run_cli(request.kind, request.input)?;
             }
         } else {
+            let pinned = self.pinned_account(&request.input)?;
+            if request.input.selected_cli().is_none()
+                && let Some(account) = &pinned
+            {
+                request.input = request.input.with_selected_cli(cli_for_tool(account.tool));
+            }
             if let Some(selected) = request.input.selected_cli() {
-                let configured = self.cli_for_run(request.kind, None)?;
+                let configured = match &pinned {
+                    Some(account) => cli_for_tool(account.tool),
+                    None if selected == AgentCli::Antigravity => selected,
+                    None => self.cli_for_run(request.kind, None)?,
+                };
                 if selected != configured
-                    && selected != AgentCli::Antigravity
                     && self
                         .store
                         .get_flow_execution_for_run(request.run_id.to_hex())
@@ -217,6 +226,11 @@ impl RunServices {
             request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
+        if request.required_isolation != IsolationClass::MicroVm
+            && self.pinned_account(&request.input)?.is_some_and(|account| account.paid_by_key())
+        {
+            return Err(run_error(AgentRunError::AccountCredentialUnavailable));
+        }
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool
@@ -391,22 +405,12 @@ impl RunServices {
             RunProvenance::ThirdParty
         };
         let required = require_isolation(request.kind, provenance)?;
-        if request.required_isolation == IsolationClass::DirectProcess
-            && required == IsolationClass::MicroVm
+        if request.required_isolation == IsolationClass::OsSandbox
+            || request.required_isolation == IsolationClass::DirectProcess
+                && required == IsolationClass::MicroVm
         {
             return Err(isolation_unavailable());
         }
-        let required = if self.select_runner(IsolationClass::OsSandbox).is_ok()
-            && request.required_isolation == IsolationClass::OsSandbox
-        {
-            let admission = self.scope.admit(Path::new(&request.repository_path))?;
-            self.require_os_sandbox_opt_in(admission.common())?;
-            IsolationClass::OsSandbox
-        } else if request.required_isolation == IsolationClass::OsSandbox {
-            return Err(isolation_unavailable());
-        } else {
-            required
-        };
         #[cfg(feature = "test-support")]
         let required = if request.required_isolation == IsolationClass::DirectProcess
             && self.runner_configured()
@@ -430,16 +434,6 @@ impl RunServices {
             request.input,
         )?
         .with_origin(request.display_name, request.provider, request.ticket_ref)
-    }
-
-    pub(super) fn require_os_sandbox_opt_in(&self, common_directory: &Path) -> Result<()> {
-        self.scope.require_granted_common_directory(common_directory)?;
-        if !crate::repository_settings::read(self.store.as_ref(), common_directory)?
-            .os_sandbox_agents()
-        {
-            return Err(isolation_unavailable());
-        }
-        Ok(())
     }
 
     pub(super) async fn try_dispatch_locked(

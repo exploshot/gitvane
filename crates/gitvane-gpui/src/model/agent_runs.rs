@@ -500,8 +500,8 @@ pub enum AgentRunAction {
     SetTaskBranchMenu(bool),
     PickTaskBranch(String),
     AnswerToolCall { call_id: String, approve: bool },
-    SetTaskAgentMenu(bool),
-    PickTaskAgent(Option<AccountId>),
+    SetTaskAccountMenu(bool),
+    PickTaskAccount(Option<AccountId>),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

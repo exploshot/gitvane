@@ -67,7 +67,7 @@ use crate::theme;
 use crate::views::repository::WriteQueue;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
-    RepositoryView, open_external, pull_request_command_work, spawn_ci_insights,
+    RepositoryView, load_when_settled, open_external, pull_request_command_work, spawn_ci_insights,
     spawn_conversation, spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
 };
 use gpui_base::v_flex;
@@ -196,6 +196,7 @@ pub struct PullRequestPanel {
     drag: Option<SplitDrag>,
     pane_save: Rc<RefCell<WriteQueue<SavedPaneWidths>>>,
     pane_restore: Option<Task<()>>,
+    selection_settle: Option<Task<()>>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
@@ -266,6 +267,7 @@ impl PullRequestPanel {
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
             pane_save: Rc::default(),
+            selection_settle: None,
             pane_restore: Some(Self::restore_panes(runtime.pane_widths(), messages.clone(), cx)),
             bar: PullRequestBarState::default(),
             ci: None,
@@ -762,12 +764,23 @@ impl PullRequestPanel {
     }
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.selection_settle = None;
+        self.show_selected(key, cx);
+        self.load_selected_details(cx);
+    }
+
+    fn show_selected(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
-        self.refresh_merge_options(false, cx);
+        self.ci = None;
+        self.conversation = None;
         self.load_outbox(cx);
-        self.load_ci(cx);
         cx.notify();
+    }
+
+    fn load_selected_details(&mut self, cx: &mut Context<Self>) {
+        self.refresh_merge_options(false, cx);
+        self.load_ci(cx);
     }
 
     fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -1054,7 +1067,13 @@ impl PullRequestPanel {
         else {
             return;
         };
-        self.select_row(&key, cx);
+        self.show_selected(&key, cx);
+        load_when_settled(
+            self,
+            |panel| &mut panel.selection_settle,
+            Self::load_selected_details,
+            cx,
+        );
         reveal_row(&self.visible_groups(), &key, &self.scroll);
     }
 

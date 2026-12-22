@@ -224,6 +224,7 @@ impl GithubAdapter {
                 };
                 threads.push(self.complete_thread_comments(raw).await?.into_thread()?);
             }
+            report(&threads[page_start..])?;
             if !connection.page_info.has_next_page {
                 return Ok(threads);
             }
@@ -234,7 +235,6 @@ impl GithubAdapter {
             if !seen.insert(next.clone()) {
                 return Err(wire::rejected("reviewThreads cursor"));
             }
-            report(&threads[page_start..])?;
             cursor = Some(next);
         }
         Err(truncated(THREADS_SUBJECT, threads.len()))

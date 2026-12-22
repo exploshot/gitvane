@@ -38,22 +38,3 @@ fn repository_settings_default_and_roundtrip_are_scoped_by_identity() {
         RepositorySettings::default()
     );
 }
-
-#[test]
-fn os_sandbox_opt_in_defaults_off_and_is_scoped_by_repository_identity() {
-    let directory = scratch();
-    let repositories = scratch();
-    let (repository_a, repository_b) =
-        (repository(&repositories, "a"), repository(&repositories, "b"));
-    let store = store::open_app_sql_store(directory.path()).expect("open store");
-    let opted_in =
-        RepositorySettings { os_sandbox_agents_enabled: Some(true), ..Default::default() };
-    assert!(!get_repository_settings(&store, &repository_a).expect("default").os_sandbox_agents());
-    put_repository_settings(&store, &repository_a, opted_in).expect("save opt-in");
-    assert_eq!(get_repository_settings(&store, &repository_a).expect("reload"), opted_in);
-    assert!(
-        !get_repository_settings(&store, &repository_b)
-            .expect("other repository")
-            .os_sandbox_agents()
-    );
-}

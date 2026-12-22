@@ -49,7 +49,7 @@ pub enum AgentRunOperation {
         title: String,
         instructions: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        antigravity_account: Option<AccountId>,
+        account: Option<AccountId>,
     },
     Show {
         run_id: AgentRunId,
@@ -307,16 +307,12 @@ pub async fn execute(
                 .await
                 .map(AgentRunResult::Run)
         }
-        AgentRunOperation::StartAuthor { head, title, instructions, antigravity_account } => {
+        AgentRunOperation::StartAuthor { head, title, instructions, account } => {
             let request = author_run_request(
                 services,
                 &repository_path(admission)?,
                 &head,
-                RunBrief {
-                    title: &title,
-                    instructions: &instructions,
-                    antigravity_account: antigravity_account.as_ref(),
-                },
+                RunBrief { title: &title, instructions: &instructions, account: account.as_ref() },
             )?;
             services.submit_external_admitted(request).await.map(AgentRunResult::Run)
         }

@@ -3950,10 +3950,16 @@ impl Render for ReviewView {
             )
         });
         let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
-        let dock = repository.as_ref().and_then(|repository| {
-            let dock = repository.read(cx).preview_dock(self.model.target().number)?;
-            Some((dock, RepositoryView::preview_handler(repository)))
-        });
+        let (dock, preview_form) = repository
+            .as_ref()
+            .and_then(|repository| {
+                let view = repository.read(cx);
+                let dock = view.preview_dock(self.model.target().number)?;
+                let on_preview = RepositoryView::preview_handler(repository);
+                let form = view.preview_form(&on_preview);
+                Some(((dock, on_preview), form))
+            })
+            .unzip();
         let on_bar: RepositoryPullRequestsHandler = {
             let entity = entity.clone();
             let messages = self.messages.clone();
@@ -4231,6 +4237,7 @@ impl Render for ReviewView {
         .children(blame_card)
         .children(ticket_card)
         .children(check_log_dialog)
+        .children(preview_form.flatten())
     }
 }
 

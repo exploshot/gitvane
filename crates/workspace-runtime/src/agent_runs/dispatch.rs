@@ -15,9 +15,6 @@ impl RunServices {
                 .runtime_seconds,
         );
         let backend = self.select_backend(run.required_isolation)?;
-        if run.required_isolation == IsolationClass::OsSandbox {
-            self.require_os_sandbox_opt_in(Path::new(&run.repository_id))?;
-        }
         let run_id = run.run_id;
         #[cfg(feature = "test-support")]
         if run.required_isolation == IsolationClass::DirectProcess {

@@ -373,6 +373,8 @@ pub struct RepositoryView {
     file_search_debounce: Option<Task<()>>,
     file_hits_scroll: ScrollHandle,
     repo_pr_search_debounce: Option<Task<()>>,
+    pr_selection_settle: Option<Task<()>>,
+    issue_selection_settle: Option<Task<()>>,
     reported_pr_search_refusal: Option<String>,
     compare_form: CompareForm,
     compare_ref_menu: Option<CompareField>,
@@ -509,6 +511,7 @@ pub struct RepositoryView {
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
     preview_pages: pull_request_preview::PreviewPages,
+    preview_form_focus: FocusHandle,
     outbox: OutboxList,
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
@@ -599,6 +602,8 @@ impl RepositoryView {
             file_search_debounce: None,
             file_hits_scroll: ScrollHandle::new(),
             repo_pr_search_debounce: None,
+            pr_selection_settle: None,
+            issue_selection_settle: None,
             reported_pr_search_refusal: None,
             compare_form: CompareForm::default(),
             compare_ref_menu: None,
@@ -735,6 +740,7 @@ impl RepositoryView {
             integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             preview_pages: pull_request_preview::PreviewPages::default(),
+            preview_form_focus: cx.focus_handle(),
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
@@ -6606,6 +6612,7 @@ impl Render for RepositoryView {
             .child(body)
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
+            .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
             .children(self.submodule_modal(cx))

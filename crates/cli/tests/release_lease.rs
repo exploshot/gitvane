@@ -1,6 +1,6 @@
 use git_engine::structural_helper::resolve_helper_path_for_executable;
 use gitvane_cli::release_lease::{
-    REPLACED_EXECUTABLE_SUFFIX, hold_release, launch_current, resolve_running_executable,
+    REPLACED_EXECUTABLE_SUFFIX, hold_release, resolve_running_executable,
 };
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
@@ -25,7 +25,6 @@ const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
-const ROLLBACK_LOCK_WINDOW: Duration = Duration::from_millis(100);
 
 #[cfg(target_os = "linux")]
 const FORKED_INSTALL_TEST_CHILD: &str = "GITVANE_FORKED_INSTALL_TEST_CHILD";
@@ -126,18 +125,26 @@ fn held_release_refuses_exclusive_lock_until_dropped() {
 }
 
 #[test]
-fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
+fn the_launcher_link_starts_a_release_that_reads_the_database_and_resolves_its_helper() {
     let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(OTHER_RELEASES_NAME);
     let release = releases.join("build");
     fs::create_dir_all(&release).unwrap();
-    let launcher = releases.join(LAUNCHER_NAME);
-    fs::copy(env!("CARGO_BIN_EXE_gv"), &launcher).unwrap();
     fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
     std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
+    let launcher = Path::new(CURRENT_NAME).join(EXECUTABLE_NAME);
+    std::os::unix::fs::symlink(launcher, releases.join(LAUNCHER_NAME)).unwrap();
     let executable = release.join(EXECUTABLE_NAME);
-    fs::write(&executable, format!("#!/bin/sh\nprintf {LAUNCH_MARKER}")).unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_gv"), &executable).unwrap();
+    fs::write(release.join(SCHEMA_FILE), "1\n").unwrap();
+    let data = root.path().join("data");
+    drop(store::open_peer_sql_store(&data).unwrap());
+    let newer = releases.join("newer");
+    fs::create_dir(&newer).unwrap();
+    fs::write(newer.join(SCHEMA_FILE), format!("{}\n", store::engine::ENGINE_FORMAT)).unwrap();
+    let compatible = newer.join(EXECUTABLE_NAME);
+    fs::write(&compatible, format!("#!/bin/sh\nprintf {LAUNCH_MARKER}")).unwrap();
+    fs::set_permissions(&compatible, fs::Permissions::from_mode(0o700)).unwrap();
     let helper = release.join(HELPER_NAME);
     fs::write(&helper, b"").unwrap();
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
@@ -157,59 +164,26 @@ fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
     assert_eq!(resolve_running_executable(&retired).unwrap(), vanished);
     assert!(!releases.join(HELPER_NAME).exists());
     let mut command = Command::new(alias.join(LAUNCHER_NAME));
-    command.env("GITVANE_DATA_DIR", root.path().join("data"));
+    command.env("GITVANE_DATA_DIR", &data);
     let output = retry_executable_file_busy(|| command.output()).unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
+    let notice = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(notice.lines().count(), 1, "{notice}");
+    assert!(notice.contains("newer") && notice.contains("cannot read"), "{notice}");
 }
 #[test]
-fn managed_launcher_without_current_fails_closed() {
+fn a_release_without_current_fails_closed() {
     let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(OTHER_RELEASES_NAME);
     let release = releases.join("build");
     fs::create_dir_all(&release).unwrap();
     fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
-    let launcher = releases.join(LAUNCHER_NAME);
-    fs::write(&launcher, b"").unwrap();
+    fs::write(releases.join(LAUNCHER_NAME), b"").unwrap();
     let executable = release.join(EXECUTABLE_NAME);
     fs::write(&executable, b"").unwrap();
 
-    assert!(launch_current(&launcher).is_err());
     assert!(hold_release(&executable).is_err());
-}
-#[test]
-fn launcher_waits_for_rollback_to_restore_current() {
-    let root = tempfile::tempdir().unwrap();
-    let releases = root.path().join(OTHER_RELEASES_NAME);
-    let release = releases.join("build");
-    fs::create_dir_all(&release).unwrap();
-    let launcher = releases.join(LAUNCHER_NAME);
-    fs::copy(env!("CARGO_BIN_EXE_gv"), &launcher).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
-    let executable = release.join(EXECUTABLE_NAME);
-    fs::write(&executable, format!("#!/bin/sh\nprintf {LAUNCH_MARKER}")).unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    let install_lock: OwnedFd =
-        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
-            .unwrap();
-    flock(&install_lock, FlockOperation::LockExclusive).unwrap();
-
-    let mut running = retry_executable_file_busy(|| {
-        Command::new(&launcher)
-            .arg("--help")
-            .env("GITVANE_DATA_DIR", root.path().join("data"))
-            .stdout(Stdio::piped())
-            .spawn()
-    })
-    .unwrap();
-    std::thread::sleep(ROLLBACK_LOCK_WINDOW);
-    assert!(running.try_wait().unwrap().is_none());
-    std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
-    drop(install_lock);
-
-    let output = running.wait_with_output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }
 #[test]
 fn native_gv_keeps_its_helper_across_rotations_until_exit() {

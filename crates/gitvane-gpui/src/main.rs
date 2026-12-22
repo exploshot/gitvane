@@ -24,7 +24,7 @@ use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, CacheSettler, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
-use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
@@ -209,9 +209,12 @@ fn main() {
         let fallback_gate = Rc::clone(&gate);
         let fallback_settler = settler.clone();
         let (fallback_handle, fallback_scheduler) = (handle.clone(), scheduler.clone());
+        let fallback_previews = repository_runtime.clone();
         let account_watch = managed_backend.clone();
         cx.on_app_quit(move |_| {
-            if !fallback_gate.settled() {
+            let previews =
+                (!fallback_gate.settled()).then(|| quit::stop_previews(&fallback_previews));
+            if previews.is_some() {
                 let mutations = fallback_scheduler.shutdown_and_drain();
                 let bounded = quit::bounded(quit::QUIT_DRAIN_BUDGET, mutations);
                 if let Err(error) = fallback_handle.block_on(bounded) {
@@ -234,6 +237,11 @@ fn main() {
                     if let Err(error) = settled.await {
                         tracing::warn!(%error);
                     }
+                }
+                if let Some(previews) = previews
+                    && let Err(error) = previews.await
+                {
+                    tracing::warn!(%error);
                 }
             }
         })
@@ -372,7 +380,8 @@ fn main() {
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
             let (quit_remote, quit_runtime) = (Arc::clone(&remote), runtime.clone());
-            let due_builds = repository_runtime.clone();
+            let (due_builds, quit_previews) =
+                (repository_runtime.clone(), repository_runtime.clone());
             let quit_gate = Rc::clone(&gate);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
@@ -389,13 +398,18 @@ fn main() {
                 cx,
             );
             let drain = move || {
-                quit::drain(
+                let previews = quit::stop_previews(&quit_previews);
+                let drained = quit::drain(
                     &quit_remote,
                     &quit_runtime,
                     scheduler.clone(),
                     settler.clone(),
                     quit::QUIT_DRAIN_BUDGET,
-                )
+                );
+                Box::pin(async move {
+                    previews.await?;
+                    drained.await
+                }) as RuntimeFuture<()>
             };
             let installed = quit::install(
                 quit::quit_keystroke(),

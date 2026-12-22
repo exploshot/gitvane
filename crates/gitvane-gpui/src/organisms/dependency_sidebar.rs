@@ -27,8 +27,8 @@ use crate::model::{
     DependencyRefsView, RefSide,
 };
 use crate::molecules::{
-    DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, labelled_row,
-    menu_row, open_on_arrows, settings_group, switcher_dropdown,
+    DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, disabled_reason,
+    labelled_row, menu_row, open_on_arrows, settings_group, switcher_dropdown,
 };
 use crate::theme;
 
@@ -38,7 +38,7 @@ pub struct DependencySidebar<'a> {
     pub group_by_risk: bool,
     pub refs: Option<DependencyRefsView>,
     pub ref_filter: Option<Entity<InputState>>,
-    pub config_available: bool,
+    pub config_refusal: Option<&'static str>,
 }
 
 fn section<E: IntoElement>(
@@ -378,7 +378,7 @@ fn overrides_rows(
 
 fn cooldown_section(
     view: &DependencyInventoryView,
-    config_available: bool,
+    config_refusal: Option<&'static str>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let hold = cooldown_stepper(
@@ -393,13 +393,18 @@ fn cooldown_section(
         ButtonKind::Ghost,
         DEPENDENCIES_CONFIG_OPEN_ID,
         copy::DEPENDENCY_CONFIG_OPEN,
-        press_if(config_available, action_click(on_action, DependencyAction::OpenConfig)),
+        press_if(config_refusal.is_none(), action_click(on_action, DependencyAction::OpenConfig)),
     );
     section(
         copy::DEPENDENCY_SECTION_COOLDOWN,
-        std::iter::once(hold.into_any_element())
-            .chain(overrides_rows(view, on_action))
-            .chain(std::iter::once(div().child(config).into_any_element())),
+        std::iter::once(hold.into_any_element()).chain(overrides_rows(view, on_action)).chain(
+            std::iter::once(
+                div()
+                    .child(config)
+                    .children(config_refusal.map(disabled_reason))
+                    .into_any_element(),
+            ),
+        ),
     )
 }
 
@@ -423,6 +428,6 @@ pub fn dependency_sidebar(
         )
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
-        .child(cooldown_section(props.view, props.config_available, on_action))
+        .child(cooldown_section(props.view, props.config_refusal, on_action))
         .child(data_section(&props, on_action))
 }

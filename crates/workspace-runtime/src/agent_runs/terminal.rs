@@ -157,6 +157,13 @@ impl RunServices {
         now: i64,
     ) -> Result<AgentRunRecord> {
         let stop = self.stop_terminal_guest(current, entry).await?;
+        if let Some(RunnerStopVerdict::Exited(
+            evidence @ RunnerExitEvidence::MicroVm(GuestExit::ModelKeyRefused { .. }),
+        )) = stop.as_ref().map(RunnerStopReport::verdict)
+        {
+            self.terminal_failure_transition(current, entry, evidence.run_failure()).await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let invalid_cause = {
             let output = entry.output_slot.value.lock().await;
             match output.as_ref() {
@@ -171,7 +178,7 @@ impl RunServices {
                 stop.as_ref().map(RunnerStopReport::verdict),
                 Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                     code
-                }))) if *code != SUCCESS_GUEST_EXIT_CODE
+                }))) if code != SUCCESS_GUEST_EXIT_CODE
             )
             && let Some(refusal) = *entry.output_slot.account_refusal.lock().await
         {
@@ -347,6 +354,9 @@ impl RunServices {
                 RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::HostRejected {
                     cause,
                 })) => RunFailure::RunnerHostRejected { cause },
+                RunnerLiveness::Exited(
+                    evidence @ RunnerExitEvidence::MicroVm(GuestExit::ModelKeyRefused { .. }),
+                ) => evidence.run_failure(),
                 _ => failure,
             }
         } else {
@@ -577,20 +587,13 @@ impl RunServices {
                 cursor = Some(run_id);
                 let record = self.store.get_agent_run(run_id).await?;
                 let runner = match record.run.required_isolation {
-                    IsolationClass::OsSandbox => {
-                        self.backend.borrow().runner_for(IsolationClass::OsSandbox)
-                    }
-                    IsolationClass::DirectProcess => {
+                    IsolationClass::OsSandbox | IsolationClass::DirectProcess => {
                         match self.backend.borrow().runner_for(IsolationClass::DirectProcess) {
-                            Some(runner) => Some(runner),
-                            None => Some(Arc::clone(&direct)),
+                            Some(runner) => runner,
+                            None => Arc::clone(&direct),
                         }
                     }
                     IsolationClass::MicroVm => return Err(persistence()),
-                };
-                let Some(runner) = runner else {
-                    pending = true;
-                    continue;
                 };
                 let fence = match RepositoryLeaseFence::new(value) {
                     Ok(fence) => fence,
@@ -727,6 +730,9 @@ impl RunServices {
                     None
                 };
                 if let Some(delivery_id) = pending_delivery {
+                    if run_paid_by_key(&self.store, &record).await? {
+                        return Ok(());
+                    }
                     if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
                         match self
                             .terminal_transition(

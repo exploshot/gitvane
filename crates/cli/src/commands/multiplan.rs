@@ -242,6 +242,12 @@ pub enum MultiplanCommand {
         #[arg(long, help = WINDOW_REVISION_HELP)]
         revision: Option<i64>,
     },
+    #[command(flatten)]
+    Question(MultiplanQuestionCommand),
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum MultiplanQuestionCommand {
     #[command(about = QUESTION_LIST_HELP)]
     Questions {
         #[arg(help = MULTIPLAN_ID_HELP)]
@@ -711,13 +717,22 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 format!("{}\n", analysis.snapshot.multiplan.revision),
             )
         }
-        MultiplanCommand::Questions { multiplan_id, pr_key } => {
-            let pr_id = scope_id(&store, &multiplan_id, pr_key.as_deref())?;
+        MultiplanCommand::Question(command) => run_question(command, &store),
+    }
+}
+
+fn run_question(
+    command: MultiplanQuestionCommand,
+    store: &store::SqlStore,
+) -> Result<Output, Failure> {
+    match command {
+        MultiplanQuestionCommand::Questions { multiplan_id, pr_key } => {
+            let pr_id = scope_id(store, &multiplan_id, pr_key.as_deref())?;
             let listed =
-                multiplan_questions::list_questions(&store, &multiplan_id, pr_id.as_deref())?;
+                multiplan_questions::list_questions(store, &multiplan_id, pr_id.as_deref())?;
             Output::new(QUESTION_LIST, &listed, format!("{} questions\n", listed.questions.len()))
         }
-        MultiplanCommand::Ask {
+        MultiplanQuestionCommand::Ask {
             multiplan_id,
             pr_key,
             prompt,
@@ -728,7 +743,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             agent,
             revision,
         } => {
-            let pr_id = scope_id(&store, &multiplan_id, pr_key.as_deref())?;
+            let pr_id = scope_id(store, &multiplan_id, pr_key.as_deref())?;
             let recommended_option_index = recommend
                 .map(|number| {
                     number.checked_sub(1).ok_or_else(|| rejected(MultiplanRejection::InvalidOption))
@@ -745,15 +760,15 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 expected_revision: revision,
             };
             let outcome = if agent {
-                multiplan_questions::propose_agent_question(&store, request, now_ms()?)?
+                multiplan_questions::propose_agent_question(store, request, now_ms()?)?
             } else {
-                multiplan_questions::ask_question(&store, request, now_ms()?)?
+                multiplan_questions::ask_question(store, request, now_ms()?)?
             };
             Output::new(QUESTION_ASK, &outcome, format!("{}\n", outcome.question.id))
         }
-        MultiplanCommand::AgentQuestions { multiplan_id, enable, disable: _, revision } => {
+        MultiplanQuestionCommand::AgentQuestions { multiplan_id, enable, disable: _, revision } => {
             let listed = multiplan_questions::set_agent_questions_enabled(
-                &store,
+                store,
                 MultiplanAgentQuestionsRequest {
                     multiplan_id,
                     enabled: enable,
@@ -767,7 +782,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 format!("{} questions\n", listed.questions.len()),
             )
         }
-        MultiplanCommand::Answer {
+        MultiplanQuestionCommand::Answer {
             multiplan_id,
             pr_key,
             question_id,
@@ -776,9 +791,9 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             revision,
             question_hash,
         } => {
-            let pr_id = Some(multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?);
+            let pr_id = Some(multiplan_questions::resolve_pr_key(store, &multiplan_id, &pr_key)?);
             let outcome = multiplan_questions::answer_question(
-                &store,
+                store,
                 MultiplanAnswerRequest {
                     multiplan_id,
                     pr_id,
@@ -793,10 +808,16 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             )?;
             Output::new(QUESTION_ANSWER, &outcome, format!("{}\n", outcome.question.id))
         }
-        MultiplanCommand::Reopen { multiplan_id, pr_key, question_id, revision, question_hash } => {
-            let pr_id = Some(multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?);
+        MultiplanQuestionCommand::Reopen {
+            multiplan_id,
+            pr_key,
+            question_id,
+            revision,
+            question_hash,
+        } => {
+            let pr_id = Some(multiplan_questions::resolve_pr_key(store, &multiplan_id, &pr_key)?);
             let outcome = multiplan_questions::reopen_question(
-                &store,
+                store,
                 MultiplanQuestionTransitionRequest {
                     multiplan_id,
                     pr_id,
@@ -808,7 +829,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             )?;
             Output::new(QUESTION_REOPEN, &outcome, format!("{}\n", outcome.question.id))
         }
-        MultiplanCommand::Suggestion {
+        MultiplanQuestionCommand::Suggestion {
             multiplan_id,
             pr_key,
             question_id,
@@ -820,9 +841,9 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             if accept == dismiss {
                 return Err(rejected(MultiplanRejection::InvalidState).into());
             }
-            let pr_id = Some(multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?);
+            let pr_id = Some(multiplan_questions::resolve_pr_key(store, &multiplan_id, &pr_key)?);
             let outcome = multiplan_questions::resolve_suggestion(
-                &store,
+                store,
                 MultiplanSuggestionResolutionRequest {
                     transition: MultiplanQuestionTransitionRequest {
                         multiplan_id,

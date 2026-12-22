@@ -12,7 +12,9 @@ use gitvane_core::model_providers::{
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL};
+use shared_types::account_registry::{
+    AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
+};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::companion::CompanionCapability;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
@@ -85,6 +87,8 @@ pub enum ManagedCommand {
     ReplaceModelKey { account: String, key: KeyText },
     TestModelKey(String),
     SetModelAutomatic { account: String, automatic_use: bool, revision: String },
+    BeginModelLimit { account: String, limit: RunSpendingLimit, revision: String },
+    SetModelLimit { account: String, limit: RunSpendingLimit, revision: String },
     ConnectModel(AccountToolKind),
     SignInModel { account: String, tool: AccountToolKind },
     CancelModelLogin(String),
@@ -148,6 +152,8 @@ impl ManagedCommand {
             | Self::BeginRemoveModel { account, .. }
             | Self::SetModelConcurrency { account, .. }
             | Self::SetModelAutomatic { account, .. }
+            | Self::BeginModelLimit { account, .. }
+            | Self::SetModelLimit { account, .. }
             | Self::ReplaceModelKey { account, .. }
             | Self::BeginReplaceModelKey(account)
             | Self::TestModelKey(account)
@@ -178,6 +184,7 @@ impl ManagedCommand {
             {
                 copy::MODEL_KEY_TEST_FAILED
             }
+            _ if matches!(error, Error::ModelKeyRemovalFailed) => copy::MODEL_KEY_KEPT,
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }
@@ -613,10 +620,6 @@ fn model_status(
     Ok(availability_label(account).to_owned())
 }
 
-fn holds_key(account: &ModelProviderAccount) -> bool {
-    matches!(account.lane, ModelProviderLane::ApiKey | ModelProviderLane::Service)
-}
-
 fn lane_label(account: &ModelProviderAccount) -> &str {
     match account.lane {
         ModelProviderLane::Service => match account.service_url.as_deref() {
@@ -661,10 +664,12 @@ fn account_actions(
                 unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
             }
         };
-        if matches!(account.availability, ModelProviderAvailability::SignedOut) {
-            actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+        if account.enabled || !personal {
+            if matches!(account.availability, ModelProviderAvailability::SignedOut) {
+                actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+            }
+            actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
         }
-        actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
         if personal && matches!(account.availability, ModelProviderAvailability::SignedIn) {
             actions.push(action(
                 copy::MODEL_ANTIGRAVITY_SIGN_OUT,
@@ -677,7 +682,7 @@ fn account_actions(
         }
     }
     actions.extend(copy_login_action(account));
-    if holds_key(account)
+    if account.paid_by_key()
         && !matches!(account.availability, ModelProviderAvailability::ExperimentalOff)
     {
         actions.extend([
@@ -699,6 +704,16 @@ fn account_actions(
                 },
             ),
         ]);
+        actions.extend(account.run_limit.map(|limit| {
+            action(
+                copy::MODEL_ACTION_LIMIT,
+                ManagedCommand::BeginModelLimit {
+                    account: id.clone(),
+                    limit,
+                    revision: revision.clone(),
+                },
+            )
+        }));
     }
     actions.push(action(
         copy::MODEL_ACTION_RENAME,
@@ -775,7 +790,8 @@ fn account_row(
         copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
     fields.extend(account.model.clone());
-    if holds_key(account) {
+    fields.extend(account.run_limit.map(copy::model_run_limit));
+    if account.paid_by_key() {
         fields.push(
             if account.automatic_use { copy::MODEL_AUTOMATIC } else { copy::MODEL_ONLY_CHOSEN }
                 .to_owned(),
@@ -824,7 +840,7 @@ pub fn model_provider_rows(
 
 fn availability_label(account: &ModelProviderAccount) -> &'static str {
     match account.availability {
-        ModelProviderAvailability::SignedOut if holds_key(account) => copy::MODEL_KEY_NOT_STORED,
+        ModelProviderAvailability::SignedOut if account.paid_by_key() => copy::MODEL_KEY_NOT_STORED,
         ModelProviderAvailability::ExperimentalOff => copy::MODEL_EXPERIMENTAL_OFF,
         ModelProviderAvailability::Ready => copy::MODEL_READY,
         ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
@@ -932,11 +948,12 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
 pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
     let mut rows = copy::GUEST_LAYER_LABELS
         .iter()
-        .map(|(name, label)| {
-            let layer = layers.iter().find(|layer| layer.name == *name).ok_or_else(|| {
-                Error::Validation { reason: copy::labelled(copy::GUEST_LAYER_MISSING, name) }
-            })?;
-            Ok(guest_layer_row(label, layer))
+        .filter_map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
+            Some(layer) => Some(Ok(guest_layer_row(label, layer))),
+            None if *name == guest_layers::ANTIGRAVITY_LAYER_NAME => None,
+            None => Some(Err(Error::Validation {
+                reason: copy::labelled(copy::GUEST_LAYER_MISSING, name),
+            })),
         })
         .collect::<Result<Vec<_>>>()?;
     rows.push(row(

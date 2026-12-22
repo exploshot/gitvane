@@ -81,7 +81,7 @@ impl ForgejoAdapter {
         let comment_segments = borrow_path(&comments_path);
         let (review_rows, issue_comments) = tokio::try_join!(
             self.review_rows(&pull),
-            comment_rows(self.client(), &comment_segments)
+            comment_rows(self.client(), &comment_segments, &|_| Ok(()))
         )?;
         let mut reviews = Vec::new();
         let mut commented = Vec::new();

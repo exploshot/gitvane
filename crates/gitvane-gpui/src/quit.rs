@@ -16,7 +16,7 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, track, track_routine};
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::remote::RemoteRuntime;
-use crate::runtime::{DashboardRuntime, RuntimeFuture, run_on};
+use crate::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture, run_on};
 use crate::shortcuts::Platform;
 
 actions!(gitvane, [QuitApplication]);
@@ -24,6 +24,9 @@ actions!(gitvane, [QuitApplication]);
 pub const QUIT_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 pub const QUIT_DRAIN_OPERATION: &str = "quit_drain";
 pub const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(1);
+pub const PREVIEW_STOP_BUDGET: Duration = Duration::from_secs(8);
+const PREVIEWS_NOT_STOPPED: &str =
+    "a running preview was not stopped before the quit; the next start cleans it up";
 const EXIT_BUDGET: Duration = Duration::from_secs(3);
 const EXIT_QUIT: i32 = 0;
 const CACHE_SEAL_BUDGET: Duration = Duration::from_secs(1);
@@ -183,6 +186,16 @@ pub fn drain(
         .await;
         cache.seal().await;
         drained
+    })
+}
+
+pub fn stop_previews(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
+    let host = runtime.preview_host();
+    run_on(&runtime.handle, async move {
+        if let Err(error) = bounded(PREVIEW_STOP_BUDGET, async { host?.stop_all().await }).await {
+            tracing::warn!(%error, "{PREVIEWS_NOT_STOPPED}");
+        }
+        Ok(())
     })
 }
 

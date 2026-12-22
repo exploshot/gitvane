@@ -29,8 +29,8 @@ use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
     LoadedRows, MatchedInventory, ReleaseFetch, ReleaseLookup, compare_inventories,
-    configured_settings, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    require_online, working_tree_summary,
+    configured_settings, diff_summary, fetch_release_rows, inventory_detail, listed_inventory,
+    matched_inventory, require_online, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
 use gitvane_core::flow_start;
@@ -107,8 +107,8 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{
-    PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
-    PreviewProposal, PreviewSessionOutcome,
+    PreviewAdapterSnapshot, PreviewApproval, PreviewConfigurationEdit, PreviewExportOutcome,
+    PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
@@ -1094,7 +1094,7 @@ pub struct SavedGraphView {
 
 #[derive(Clone)]
 pub struct RepositoryRuntime {
-    handle: Handle,
+    pub(crate) handle: Handle,
     pub(crate) session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
     issues: Option<Arc<IssueIntake>>,
@@ -1253,16 +1253,12 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn flow_isolation(
-        &self,
-        path: PathBuf,
-        definition: FlowDefinition,
-    ) -> RuntimeFuture<IsolationPreflight> {
+    pub fn flow_isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
             run_blocking(FLOW_ISOLATION_OPERATION, move || {
-                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&path, &definition)
+                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&definition)
             })
             .await
         })
@@ -1627,11 +1623,17 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
+        pages: mpsc::UnboundedSender<ProviderIssue>,
     ) -> RuntimeFuture<ProviderIssue> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            get_provider_issue_impl(providers?.environment.provider().as_ref(), repository, number)
-                .await
+            get_provider_issue_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+                &move |issue| pages.send(issue).map_err(|_| comment_pages_closed()),
+            )
+            .await
         })
     }
 
@@ -2298,7 +2300,7 @@ impl RepositoryRuntime {
         self
     }
 
-    fn preview_host(&self) -> Result<Arc<PreviewHost>> {
+    pub(crate) fn preview_host(&self) -> Result<Arc<PreviewHost>> {
         self.preview
             .clone()
             .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
@@ -2353,6 +2355,23 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(move |service, dashboard| {
             preview_host::approve(service, dashboard, path, identity, digest, approval)
+        })
+    }
+
+    pub fn preview_configuration_has_comments(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        self.preview_operation(move |service, _| {
+            preview_host::configuration_has_comments(service, path)
+        })
+    }
+
+    pub fn preview_edit(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        edit: PreviewConfigurationEdit,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            preview_host::edit(service, dashboard, path, identity, edit)
         })
     }
 
@@ -4187,14 +4206,24 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         head: String,
-    ) -> RuntimeFuture<MatchedInventory> {
+    ) -> RuntimeFuture<(MatchedInventory, MatchedInventory)> {
         let source = self.dependencies.clone();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(path.clone(), operation);
-            matched_inventory(&read, &source.store, &source.directory, head).await
+            let listed = listed_inventory(&read, &source.store, head).await?;
+            Ok((listed.clone(), listed))
+        })
+    }
+
+    pub fn dependency_matching(&self, listed: MatchedInventory) -> RuntimeFuture<MatchedInventory> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            matched_inventory(&source.store, &source.directory, listed).await
         })
     }
 

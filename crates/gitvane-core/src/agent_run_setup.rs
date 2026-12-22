@@ -10,7 +10,7 @@ use shared_errors::{
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunRequest, IsolationClass};
+use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -545,37 +545,22 @@ pub fn initialize_run_services(
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let RunServiceIntegrations { mcp_host, bus, isolation_probe } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
-    let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
+    initialize_model_pool(&store)?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
-    let mut services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    } else {
-        RunServices::new_isolated(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    }
+    let mut services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler.clone(),
+        leases,
+        shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
+        launch,
+    )?
+    .with_durable_account_lanes(profile_root.clone())
     .with_mcp_host(mcp_host)
     .with_history_root(app_data_dir.to_path_buf())
     .with_live_launch_config();
     if let Some(bus) = bus {
         services = services.with_bus(bus);
-    }
-    if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
-        services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
-    } else {
-        services = services.with_durable_account_lanes(profile_root.clone());
     }
 
     let injected_credentials = services.injected_credentials();
@@ -642,12 +627,6 @@ pub fn initialize_run_services(
     if let Ok(detector) = detector {
         services =
             services.with_micro_vm_redetector(Arc::new(move |digest| detector.detect(digest)));
-    }
-    if local_check_vm.is_none()
-        && agents::os_sandbox::available()
-        && services.select_runner(IsolationClass::DirectProcess).is_err()
-    {
-        services = services.with_os_sandbox_runner()?;
     }
     Ok((Arc::new(services), local_check_vm))
 }

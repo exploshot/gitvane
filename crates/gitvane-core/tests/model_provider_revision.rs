@@ -43,6 +43,7 @@ fn endpoint_profile(endpoint: &str) -> AccountProfile {
         enabled: true,
         concurrency_cap: ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     }

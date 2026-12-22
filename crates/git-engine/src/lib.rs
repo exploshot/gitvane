@@ -282,7 +282,10 @@ pub use overlap::{
 };
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
-pub use preview_configuration_export::export_preview_configuration_file;
+pub use preview_configuration_export::{
+    export_preview_configuration_file, read_preview_configuration_file,
+    save_preview_configuration_file,
+};
 pub use preview_snapshot::{
     PREVIEW_SNAPSHOT_ROOT, PreviewSnapshot, materialize_preview_revision,
     materialize_preview_revision_with_record, recover_preview_snapshot,

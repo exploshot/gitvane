@@ -8,6 +8,8 @@ pub enum AccountRegistryRejection {
     InvalidConcurrencyCap { field: &'static str },
     #[error("account registry schema {found} is not the supported schema {expected}")]
     UnsupportedSchemaVersion { found: u16, expected: u16 },
+    #[error("the spending limit of a run must be more than zero and at most {max}")]
+    InvalidRunLimit { max: String },
     #[error("account registry field '{field}' is not a canonical lowercase uuid")]
     InvalidAccountId { field: &'static str },
     #[error("account registry field '{field}' is not a valid display label")]

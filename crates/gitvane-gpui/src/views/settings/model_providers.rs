@@ -145,6 +145,9 @@ impl SettingsView {
             ManagedCommand::BeginRemoveModel { account, label, revision } => {
                 self.models.form.open_remove(account.clone(), label.clone(), revision.clone());
             }
+            ManagedCommand::BeginModelLimit { account, limit, revision } => {
+                self.models.form.open_limit(account.clone(), *limit, revision.clone());
+            }
             ManagedCommand::BeginReplaceModelKey(account) => {
                 self.models.form.open_replace_key(account.clone());
             }

@@ -315,15 +315,6 @@ impl RunServices {
         self
     }
 
-    pub fn with_os_sandbox_runner(self) -> Result<Self> {
-        let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
-            Arc::clone(&self.leases),
-            Arc::clone(&self.store),
-        )?);
-        self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, true));
-        Ok(self)
-    }
-
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
         self

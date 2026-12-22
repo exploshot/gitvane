@@ -428,26 +428,6 @@ impl AgentRunner for MicroVmRunner {
                     )?;
                 ScratchQuota::new(spec.physical_scratch_bytes)?;
             }
-            if environment.is_none()
-                && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
-            {
-                let fetch = layer_loader.as_ref().ok_or_else(|| {
-                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
-                })?;
-                let layer = fetch(guest_cli_layer).await.map_err(|error| match error {
-                    Error::MicroVmRefused {
-                        reason: MicroVmRefusal::GuestImageOutdated, ..
-                    } => error,
-                    _ => refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable),
-                })?;
-                if layer.name != guest_cli_layer {
-                    return Err(refused(
-                        MicroVmStage::Artifact,
-                        MicroVmRefusal::GuestLayerUnavailable,
-                    ));
-                }
-                spec.artifacts.layers.push(layer);
-            }
             let layer_path = if let Some(environment) = environment.as_ref() {
                 if let Some(prepared) = environment.prepared_key.as_ref() {
                     spec.artifacts.layers.retain(|layer| {
@@ -505,7 +485,12 @@ impl AgentRunner for MicroVmRunner {
                 }
                 if let Some(launch) = context.lane_launch.as_ref()
                     && (launch.command().program != guest_program
-                        || !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer))
+                        || antigravity.is_none()
+                            && !spec
+                                .artifacts
+                                .layers
+                                .iter()
+                                .any(|layer| layer.name == guest_cli_layer))
                 {
                     return Err(Error::AgentRun {
                         reason: AgentRunError::EnvironmentLayerUnavailable,
@@ -532,6 +517,26 @@ impl AgentRunner for MicroVmRunner {
                         &mounted,
                     )?);
                 }
+            }
+            if (environment.is_none() || antigravity.is_some())
+                && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
+            {
+                let fetch = layer_loader.as_ref().ok_or_else(|| {
+                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
+                })?;
+                let layer = fetch(guest_cli_layer).await.map_err(|error| match error {
+                    Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestImageOutdated, ..
+                    } => error,
+                    _ => refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable),
+                })?;
+                if layer.name != guest_cli_layer {
+                    return Err(refused(
+                        MicroVmStage::Artifact,
+                        MicroVmRefusal::GuestLayerUnavailable,
+                    ));
+                }
+                spec.artifacts.layers.push(layer);
             }
             if let Some(plan) = environment.as_ref() {
                 plan.ensure_setup_cache_capacity(limits.scratch_bytes)?;

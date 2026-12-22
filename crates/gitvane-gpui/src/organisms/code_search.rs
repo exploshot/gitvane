@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, div, px, rgb};
-use gpui_component::scroll::ScrollableElement;
+use gpui::{AnyElement, App, Div, ElementId, ScrollHandle, div, px, rgb};
 
-use crate::atoms::muted_text;
+use crate::atoms::{muted_text, scrollbar_frame};
 use crate::element_ids::{
     CODE_SEARCH_HITS_ID, CODE_SEARCH_PANEL_SELECTOR, CODE_SEARCH_STATUS_SELECTOR,
+    SCROLL_FRAME_SUFFIX,
 };
 use crate::model::CodeSearchModel;
 use crate::molecules::{code_file_header, code_line_hit, code_search_hit};
@@ -53,19 +53,12 @@ pub fn code_search_panel(
             div().debug_selector(|| CODE_SEARCH_STATUS_SELECTOR.to_owned()).child(muted_text(line))
         }))
         .child(
-            div()
-                .relative()
-                .child(
-                    div()
-                        .id(CODE_SEARCH_HITS_ID)
-                        .max_h(px(theme::CODE_SEARCH_PANEL_MAX_HEIGHT_PX))
-                        .overflow_y_scroll()
-                        .track_scroll(scroll)
-                        .flex()
-                        .flex_col()
-                        .children(hits)
-                        .children(lines),
-                )
-                .vertical_scrollbar(scroll),
+            scrollbar_frame(
+                (ElementId::from(CODE_SEARCH_HITS_ID), SCROLL_FRAME_SUFFIX),
+                scroll,
+                div().id(CODE_SEARCH_HITS_ID).flex().flex_col().children(hits).children(lines),
+            )
+            .max_h(px(theme::CODE_SEARCH_PANEL_MAX_HEIGHT_PX))
+            .flex_none(),
         )
 }

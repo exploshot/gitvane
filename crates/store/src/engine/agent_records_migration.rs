@@ -6,6 +6,7 @@ use shared_types::flow::{FlowNodeRun, FlowNodeRunRole};
 use super::{
     keyspace::{RecordKey, stored_record},
     registry::{AGENT_RUN_DELIVERIES, AGENT_RUNS, FLOW_EXECUTIONS},
+    repository_settings_migration::drop_sandbox_setting,
     table::{EngineTable, typed_record},
 };
 use crate::{agent_records::StoredAgentRunDelivery, error::store_err};
@@ -21,6 +22,7 @@ struct RecordedNode {
 }
 
 pub(super) fn upgrade_agent_records(table: &mut EngineTable<'_>) -> Result<(), Error> {
+    drop_sandbox_setting(table)?;
     for (run_id, local_pull_request_id) in delivered_flow_runs(table)? {
         let Some(run) = typed_record(&*table, &AGENT_RUNS, &RecordKey::new().text(&run_id))? else {
             continue;

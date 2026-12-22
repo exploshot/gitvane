@@ -1,4 +1,5 @@
 use shared_errors::{Error, SettingsEditRejection};
+use shared_types::repository_settings::PullRequestOverrides;
 use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingScope};
 use shared_types::{
@@ -21,7 +22,6 @@ fn effective() -> EffectiveSettings {
     EffectiveSettings {
         app: AppSettings::default(),
         structural_merge: Sourced { value: true, source: SettingScope::Global },
-        os_sandbox_agents: Sourced { value: true, source: SettingScope::Global },
     }
 }
 
@@ -132,7 +132,7 @@ fn repository_reset_clears_the_override_in_the_store() {
     git2::Repository::init_bare(&common).expect("repository");
     let seeded = RepositorySettings {
         structural_merge_enabled: Some(false),
-        os_sandbox_agents_enabled: Some(true),
+        pull_requests: PullRequestOverrides { automatic_sync: Some(false) },
         ..RepositorySettings::default()
     };
     repository_settings::update(&store, &common, |current| {
@@ -149,7 +149,7 @@ fn repository_reset_clears_the_override_in_the_store() {
     .expect("reset");
     let expected = RepositorySettings {
         structural_merge_enabled: None,
-        os_sandbox_agents_enabled: Some(true),
+        pull_requests: PullRequestOverrides { automatic_sync: Some(false) },
         ..RepositorySettings::default()
     };
     assert_eq!(repository_settings::read(&store, &common).expect("read"), expected);

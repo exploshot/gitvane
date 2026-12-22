@@ -6,10 +6,11 @@ use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
 };
+use shared_types::agent_runtime::AgentRunInput;
 use shared_types::durable::AgentCli;
 use std::path::Path;
 use std::sync::Arc;
-use store::SqlStore;
+use store::{AgentRunRecord, SqlStore};
 
 const ACCOUNT_POOL_INITIALIZATION_ATTEMPTS: usize = 8;
 const CLAUDE_MODEL_FAMILY: &str = "claude";
@@ -39,6 +40,14 @@ pub fn tool_for_cli(cli: AgentCli) -> AccountToolKind {
         AgentCli::Codex => AccountToolKind::Codex,
         AgentCli::ClaudeCode => AccountToolKind::ClaudeCode,
         AgentCli::Antigravity => AccountToolKind::Antigravity,
+    }
+}
+
+pub fn cli_for_tool(tool: AccountToolKind) -> AgentCli {
+    match tool {
+        AccountToolKind::Codex => AgentCli::Codex,
+        AccountToolKind::ClaudeCode => AgentCli::ClaudeCode,
+        AccountToolKind::Antigravity => AgentCli::Antigravity,
     }
 }
 
@@ -76,27 +85,16 @@ pub fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {
         .collect()
 }
 
-pub fn configured_pool(
-    store: &Arc<SqlStore>,
-    mut initialize: impl FnMut(&AccountRegistry, String) -> Result<Option<AccountPool>>,
-) -> Result<(AccountRegistry, Option<Arc<AccountPool>>)> {
-    for _ in 0..ACCOUNT_POOL_INITIALIZATION_ATTEMPTS {
-        let (registry, revision) = store.load_configured_account_registry_revision()?;
-        if registry.accounts().is_empty() {
-            let (_, current_revision) = store.load_configured_account_registry_revision()?;
-            if current_revision == revision {
-                return Ok((registry, None));
-            }
-            continue;
-        }
-        if let Some(pool) = initialize(&registry, revision)? {
-            return Ok((registry, Some(Arc::new(pool))));
-        }
+pub async fn run_paid_by_key(store: &SqlStore, record: &AgentRunRecord) -> Result<bool> {
+    if store.any_run_spending(vec![record.run.run_id.to_hex()]).await? {
+        return Ok(true);
     }
-    Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    let Some(pin) = record.input.as_ref().and_then(AgentRunInput::account_pin) else {
+        return Ok(false);
+    };
+    let registry = store.load_configured_account_registry()?;
+    Ok(registry.accounts().iter().any(|account| &account.id == pin && account.paid_by_key()))
 }
-
-pub type ModelPool = (AccountRegistry, Option<Arc<AccountPool>>, Option<Arc<LaneDispatcher>>);
 
 pub fn model_lane_dispatcher(
     pool: Arc<AccountPool>,
@@ -111,26 +109,26 @@ pub fn model_lane_dispatcher(
     )?))
 }
 
-pub fn initialize_model_pool(
-    store: &Arc<SqlStore>,
-    model_provider_profile_root: &Path,
-) -> Result<ModelPool> {
-    let (registry, pool) = configured_pool(store, |registry, revision| {
-        AccountPool::new_durable_at_revision(
-            registry,
-            model_accounts(registry),
+pub fn initialize_model_pool(store: &Arc<SqlStore>) -> Result<()> {
+    for _ in 0..ACCOUNT_POOL_INITIALIZATION_ATTEMPTS {
+        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        if registry.accounts().is_empty() {
+            let (_, current_revision) = store.load_configured_account_registry_revision()?;
+            if current_revision == revision {
+                return Ok(());
+            }
+            continue;
+        }
+        let pool = AccountPool::new_durable_at_revision(
+            &registry,
+            model_accounts(&registry),
             Arc::new(SystemAccountPoolClock),
             Arc::clone(store),
             revision,
-        )
-    })?;
-    let dispatcher = match &pool {
-        Some(pool) => Some(model_lane_dispatcher(
-            Arc::clone(pool),
-            registry.clone(),
-            model_provider_profile_root,
-        )?),
-        None => None,
-    };
-    Ok((registry, pool, dispatcher))
+        )?;
+        if pool.is_some() {
+            return Ok(());
+        }
+    }
+    Err(Error::AgentRun { reason: AgentRunError::Persistence })
 }

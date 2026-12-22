@@ -43,7 +43,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession, SettingsDestination,
@@ -632,6 +632,10 @@ impl SettingsView {
                 }
                 Err(error) => {
                     view.models.busy.end(&command);
+                    if matches!(error, Error::ModelKeyRemovalFailed) {
+                        view.offer_removal_again(command, &error, cx);
+                        return;
+                    }
                     report_to(
                         &view.messages,
                         copy::MANAGED_MUTATION_GROUP,
@@ -648,6 +652,24 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    fn offer_removal_again(
+        &mut self,
+        command: ManagedCommand,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        let summary = command.failure(error);
+        let view = cx.weak_entity();
+        let again = ToastAction::new(copy::MANAGED_RETRY, move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.run_managed(command.clone(), cx));
+            }
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_error_with_action(summary, error, Some(again), cx)
+        });
     }
 
     fn follow_companion_pairing(&mut self, cx: &mut Context<Self>) {

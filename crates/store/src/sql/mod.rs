@@ -2,6 +2,7 @@ pub mod agent_egress_host_approvals;
 pub mod agent_history;
 mod agent_run_metrics;
 mod agent_run_outcomes;
+pub(crate) mod agent_run_spending;
 mod agent_run_usage;
 pub mod agent_runs;
 pub mod agent_tooling;
@@ -108,9 +109,7 @@ pub use model_account_pool::{
     AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN,
     MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
-pub use open::{
-    GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX, durable_engine_path, sidecar_path,
-};
+pub use open::{durable_engine_path, sidecar_path};
 pub use pool_history_retention::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate as validate_pool_history_retention,

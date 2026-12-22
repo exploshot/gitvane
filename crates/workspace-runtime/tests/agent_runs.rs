@@ -284,6 +284,7 @@ fn model_account_pool_for_clock(
                 enabled: true,
                 concurrency_cap: MODEL_ACCOUNT_CAP,
                 automatic_use: false,
+                run_limit: None,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })
@@ -775,8 +776,6 @@ struct AdmissionProbeRunner {
     expected_tools: Vec<GitVaneTool>,
 }
 
-struct OsSandboxOptInRunner;
-
 struct SetupFailureRunner {
     reason: AgentRunError,
     cleanup_fails: bool,
@@ -798,32 +797,6 @@ impl AgentRunner for SetupFailureRunner {
             } else {
                 Err(primary)
             }
-        })
-    }
-
-    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        Box::pin(async { Ok(RunnerLiveness::Unknown) })
-    }
-
-    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
-    }
-
-    git_fixtures::recover_nothing!();
-}
-
-impl AgentRunner for OsSandboxOptInRunner {
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::OsSandbox
-    }
-
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        Box::pin(async move {
-            assert_eq!(context.required_isolation, IsolationClass::OsSandbox);
-            assert!(context.guest_mcp.is_none());
-            Err(Error::AgentRun {
-                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
-            })
         })
     }
 
@@ -1246,45 +1219,33 @@ async fn live_fixture() -> Fixture {
 }
 
 #[tokio::test]
-async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation() {
+async fn an_os_sandbox_run_is_refused() {
     let fixture = live_fixture().await;
-    let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
-    assert_eq!(
-        services.effective_isolation().expect("effective isolation"),
-        IsolationClass::OsSandbox
-    );
     let mut run_request = request(&fixture.path);
-    run_request.required_isolation = IsolationClass::MicroVm;
-    let denied = services.submit(run_request.clone()).await;
+    run_request.required_isolation = IsolationClass::OsSandbox;
     assert!(matches!(
-        denied,
+        fixture.services.submit(run_request).await,
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
-    let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
-        .expect("repository metadata");
-    workspace_runtime::repository_settings::execute(
-        fixture.store.as_ref(),
-        metadata.common(),
-        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
-            true,
-        ),
-    )
-    .expect("enable OS sandbox");
-    assert!(matches!(
-        services.submit(run_request.clone()).await,
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
-    ));
-    run_request.required_isolation = services.effective_isolation().expect("available isolation");
-    let _submitted = services.submit(run_request.clone()).await;
-    let stored = fixture.store.get_agent_run(run_request.run_id).await.expect("run admitted");
-    assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
-    assert_ne!(stored.run.actual_isolation, Some(IsolationClass::DirectProcess));
 }
 
 #[tokio::test]
-async fn a_refusing_microvm_runner_never_falls_back_to_the_os_sandbox() {
+async fn run_again_keeps_the_chosen_antigravity_account() {
+    let fixture = live_fixture().await;
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let mut chosen = request(&fixture.path);
+    chosen.input = chosen.input.with_selected_cli(AgentCli::Antigravity).with_account_pin(account);
+    let input = chosen.input.clone();
+    let started = fixture.services.submit(chosen).await.expect("start process");
+    fixture.services.cancel(started.run_id, started.revision).await.expect("cancel");
+    let again = fixture.services.rerun_request(started.run_id).await.expect("run again");
+    assert_eq!(again.input, input);
+}
+
+#[tokio::test]
+async fn a_refusing_microvm_runner_never_falls_back_to_the_host() {
     let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
-    let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    let services = &fixture.services;
     services.attach_micro_vm_runner_for_test(Arc::new(SetupFailureRunner {
         reason: AgentRunError::EnvironmentOverlayUnavailable,
         cleanup_fails: false,
@@ -1294,7 +1255,7 @@ async fn a_refusing_microvm_runner_never_falls_back_to_the_os_sandbox() {
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingModel, .. })
     ));
     let preflight = services
-        .flow_isolation_preflight(&fixture.path, &workspace_runtime::flows::built_in_definition())
+        .flow_isolation_preflight(&workspace_runtime::flows::built_in_definition())
         .expect("preflight");
     assert_eq!(preflight.backend, None);
     assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingModel));
@@ -2258,6 +2219,7 @@ async fn idle_claude_run() -> IdleWake {
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
@@ -2963,6 +2925,7 @@ async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
@@ -3080,6 +3043,7 @@ async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
             enabled: true,
             concurrency_cap: MODEL_ACCOUNT_CAP,
             automatic_use: false,
+            run_limit: None,
             created_at_unix_seconds: ACCOUNT_TIMESTAMP,
             updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
         }],
@@ -4393,6 +4357,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };

@@ -25,9 +25,12 @@ STAGED_PREFIX = '.staged-'
 RETIRED_PREFIX = '.retired-'
 RETIREMENT_BACKUP_PREFIX = '.gv-retirement-backup-'
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
+LAUNCHER_LINK = f'{CURRENT}/{CLI_BINARY}'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 SCHEMA_FILE = 'schema'
 SCHEMA_RECORD = re.compile(r'[0-9]+\n')
+FIRST_START_SECONDS = 900
+FIRST_START_NOTE = 'install_cli: starting the new gv once; on macOS the first start can take minutes'
 
 
 class RetirementCleanupError(ValueError):
@@ -76,7 +79,19 @@ def record_schema(release: Path, schema: int) -> None:
             raise
 
 
-def add_release(source: Path, releases: Path) -> str:
+def start_once(release: Path) -> None:
+    print(FIRST_START_NOTE, file=sys.stderr, flush=True)
+    refused = 'the new gv did not start, the installed gv is unchanged'
+    try:
+        started = subprocess.run([release / CLI_BINARY, '--version'], capture_output=True, text=True,
+                                 check=False, timeout=FIRST_START_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f'{refused}: {error}') from error
+    if started.returncode != 0:
+        raise ValueError(f'{refused}: exit code {started.returncode}: {started.stderr.strip()}')
+
+
+def add_release(source: Path, releases: Path, start: bool = False) -> str:
     digest = release_digest(source)
     target = releases / digest
     if target.exists():
@@ -94,6 +109,8 @@ def add_release(source: Path, releases: Path) -> str:
         if release_digest(staged) != digest:
             raise ValueError(f'{staged} does not match its source')
         record_schema(staged, binary_schema(source))
+        if start:
+            start_once(staged)
         os.replace(staged, target)
     finally:
         if staged.exists():
@@ -306,7 +323,7 @@ def prune_releases(releases: Path, *retained: Path):
 
 def validate_launcher(releases: Path) -> None:
     launcher = releases / LAUNCHER
-    if not os.path.lexists(launcher):
+    if not os.path.lexists(launcher) or link_target(launcher) == LAUNCHER_LINK:
         return
     if launcher.is_symlink() or not launcher.is_file():
         raise ValueError(f'{launcher} is not the gv launcher')
@@ -322,10 +339,12 @@ def validate_launcher(releases: Path) -> None:
         raise ValueError(f'{launcher} is not the gv launcher')
 
 
-def swap_launcher(staged: Path, launcher: Path, backup: Path) -> None:
+def link_launcher(launcher: Path, backup: Path) -> None:
+    if link_target(launcher) == LAUNCHER_LINK:
+        return
     if os.path.lexists(launcher):
         os.link(launcher, backup)
-    os.replace(staged, launcher)
+    replace_link(launcher, LAUNCHER_LINK)
 
 
 def restore_launcher(launcher: Path, backup: Path, existed: bool) -> None:
@@ -364,11 +383,13 @@ def safe_release_target(target: str, releases: Path) -> bool:
     return resolved != root and resolved.is_relative_to(root)
 
 
-def install(source: Path, destination: Path) -> None:
+def install(source: Path, destination: Path, start: bool = False) -> None:
     validate_pair(release_source(source))
     destination.mkdir(parents=True, exist_ok=True)
     releases = destination / RELEASES
     releases.mkdir(exist_ok=True)
+    if start:
+        add_release(release_source(source), releases, start)
     with installation_lock(releases):
         install_locked(source, destination, releases)
 
@@ -416,9 +437,7 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
     old_previous = link_target(previous)
     with (tempfile.TemporaryDirectory(prefix=STAGED_PREFIX, dir=releases.resolve()) as temporary,
           tempfile.TemporaryDirectory(dir=destination) as alias_temporary):
-        staged_launcher = Path(temporary) / f'{LAUNCHER}.staged'
         launcher_backup = Path(temporary) / f'{LAUNCHER}.backup'
-        shutil.copy2(source / CLI_BINARY, staged_launcher)
         backups = {}
         if not managed:
             for name, path in aliases.items():
@@ -446,7 +465,7 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
                     replace_link(current, new)
                 if old is not None and old != new:
                     replace_link(previous, old)
-                swap_launcher(staged_launcher, launcher, launcher_backup)
+                link_launcher(launcher, launcher_backup)
                 if not managed:
                     for name, path in aliases.items():
                         replace_link(path, links[name])
@@ -479,9 +498,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path)
+    parser.add_argument('--start', action='store_true')
     arguments = parser.parse_args()
     try:
-        install(arguments.source, arguments.destination)
+        install(arguments.source, arguments.destination, arguments.start)
     except ValueError as error:
         print(f'install_cli: {error}', file=sys.stderr)
         sys.exit(1)

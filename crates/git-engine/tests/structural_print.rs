@@ -156,3 +156,103 @@ fn syntax_regression_declines() {
         PrintOutcome::Declined(PrintDeclineReason::SyntaxRegression)
     );
 }
+
+fn resolve(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let parsed =
+        parse_structural_triplet(RUST_PATH, base.as_bytes(), ours.as_bytes(), theirs.as_bytes());
+    let StructuralParseOutcome::Parsed(triplet) = parsed.expect("parse operation") else {
+        panic!("parse declined: {base}");
+    };
+    let StructuralMergeOutcome::Merged(plan) =
+        merge_structural_triplet(RUST_PATH, &triplet).expect("merge operation")
+    else {
+        return None;
+    };
+    match print_merge_plan(&triplet, &plan).expect("print operation") {
+        PrintOutcome::Printed(text) => Some(String::from_utf8(text).expect("utf-8 text")),
+        PrintOutcome::Declined(_) => None,
+    }
+}
+
+#[test]
+fn neighbouring_changes_keep_blank_lines_comments_and_line_endings() {
+    let base = concat!(
+        "use std::fmt;\nuse crate::names::{ALPHA, OMEGA};\n\n",
+        "fn first() -> u8 {\n    1\n}\n\n",
+        "fn second() -> u8 {\n    1\n}\n\n\n",
+        "// Reads one value.\n#[inline]\nfn third() -> u8 {\n    1\n}\n"
+    );
+    let ours = base.replace("ALPHA, OMEGA", "ALPHA, LEFT, OMEGA");
+    let theirs = base.replace("ALPHA, OMEGA", "ALPHA, OMEGA, RIGHT").replace('1', "2");
+    let expected = theirs.replace("ALPHA, OMEGA", "ALPHA, LEFT, OMEGA");
+    for (line_ending, last) in [("\n", "\n"), ("\r\n", "\r\n"), ("\n", "")] {
+        let [base, ours, theirs, expected] =
+            [base, ours.as_str(), theirs.as_str(), expected.as_str()]
+                .map(|text| format!("{}{last}", text.trim_end().replace('\n', line_ending)));
+        assert_eq!(
+            print(RUST_PATH, base.as_bytes(), ours.as_bytes(), theirs.as_bytes()),
+            PrintOutcome::Printed(expected.into_bytes())
+        );
+    }
+    let functions = "fn a() {}\n\nfn b() {}\n\nfn c() {}\n";
+    let variants = "enum Kind {\n    // letters\n    A, B,\n    // digits\n    One, Two,\n}\n";
+    let constants = "const A: u8 = 1; // a\nconst B: u8 = 1;\nconst C: u8 = 1;\n";
+    let tests = "#[test]\nfn a() {}\n\n#[test]\nfn b() {}\n\nfn helper() {}\n";
+    let cases = [
+        (variants, variants.replace("One, ", ""), variants.replace("One, ", "One, Half, "), None),
+        (
+            tests,
+            tests.replace("#[test]\nfn a() {}\n\n", ""),
+            tests.replace("#[test]\nfn b() {}\n\n", ""),
+            None,
+        ),
+        (
+            constants,
+            constants.replace("const B: u8 = 1;\n", ""),
+            constants.replace("const B: u8 = 1;", "const B: u8 = 1; // b"),
+            None,
+        ),
+        (
+            functions,
+            functions.replace("fn b() {}\n\n", ""),
+            functions.replace("fn b", "#[cfg(test)]\nfn b"),
+            None,
+        ),
+        (
+            functions,
+            functions.replace("fn b() {}\n\n", ""),
+            functions.replace("\n\nfn b", "\n\n\nfn b"),
+            None,
+        ),
+        (
+            functions,
+            "fn a() {}\n\nfn c() {}\n\nfn b() {}\n".to_owned(),
+            functions.replace("fn b", "// Second.\nfn b"),
+            None,
+        ),
+        (
+            functions,
+            functions.replace("fn b", "fn left() {}\n\nfn b"),
+            functions.replace("fn b", "/// Right.\nfn right() {}\n\nfn b"),
+            Some(functions.replace("fn b", "fn left() {}\n\n/// Right.\nfn right() {}\n\nfn b")),
+        ),
+    ];
+    for (base, ours, theirs, expected) in cases {
+        if expected.is_none() {
+            assert_eq!(resolve(base, &theirs, &ours), None, "{theirs}{ours}");
+        }
+        assert_eq!(resolve(base, &ours, &theirs), expected, "{ours}{theirs}");
+    }
+    for glue in ["#[derive(Debug)]", "#[test]", "// Note."] {
+        let base = format!("{glue}\nfn a() {{}}\n\n{glue}\nfn b() {{}}\n");
+        let deleted = format!("{glue}\nfn b() {{}}\n");
+        let changed = base.replacen(glue, "#[derive(Debug, Clone)]", 1);
+        let removed = base.replacen(&format!("{glue}\n"), "", 1);
+        for other in [changed, removed] {
+            assert_eq!(resolve(&base, &deleted, &other), None, "{other}");
+            assert_eq!(resolve(&base, &other, &deleted), None, "{other}");
+        }
+        let edited = |text: &str| text.replace("fn b() {}", "fn b() -> u8 {\n    1\n}");
+        assert_eq!(resolve(&base, &deleted, &edited(&base)), Some(edited(&deleted)));
+    }
+}

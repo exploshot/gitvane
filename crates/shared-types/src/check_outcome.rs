@@ -23,14 +23,14 @@ impl CheckOutcome {
             "failure" | "failed" | "error" | "timed_out" | "timedout" | "action_required"
             | "actionrequired" | "startup_failure" => Self::Failed,
             "cancelled" | "canceled" => Self::Cancelled,
-            "neutral" | "skipped" | "stale" => Self::Neutral,
+            "neutral" | "skipped" => Self::Neutral,
             "running"
             | "in_progress"
             | "preparing"
             | "waiting_for_resource"
             | "expected"
             | "pending" => Self::Running,
-            "created" | "queued" | "scheduled" | STARTED_BY_HAND => Self::Pending,
+            "created" | "queued" | "scheduled" | "stale" | STARTED_BY_HAND => Self::Pending,
             _ => Self::Unknown,
         }
     }

@@ -4,6 +4,7 @@ use crate::team_membership::PrTeamMembershipStatus;
 pub const MAX_PULL_REQUEST_PAGE_SIZE: u32 = 100;
 pub const MIN_PULL_REQUEST_PAGE_SIZE: u32 = 1;
 pub const PULL_REQUEST_LIST_LIMIT: u32 = 2_000;
+pub const MAX_AVATAR_URL_BYTES: usize = 2_048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

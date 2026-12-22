@@ -133,9 +133,12 @@ fn local_row(
     )
 }
 
-fn local_rows(rows: &[LocalRowView], on_action: &RepositoryPullRequestsHandler) -> Div {
+fn local_rows<'a>(
+    rows: impl IntoIterator<Item = &'a LocalRowView>,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
     layout::column(layout::COMPACT)
-        .children(rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)))
+        .children(rows.into_iter().enumerate().map(|(index, row)| local_row(index, row, on_action)))
 }
 
 fn branch_select(
@@ -302,15 +305,14 @@ fn linked(
 ) -> Div {
     let filter = panel.filter;
     let visible = &panel.shown;
-    let local = matches!(filter.state, PullRequestStateFilter::Open | PullRequestStateFilter::All)
-        && !view.local.is_empty();
-    let local = local.then(|| {
+    let mut local = view.local.iter().filter(|row| filter.state.admits_local(row)).peekable();
+    let local = local.peek().is_some().then(|| {
         div()
             .debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned())
             .flex_none()
             .child(section_title(copy::REPO_PR_LOCAL_TITLE))
             .child(
-                local_rows(&view.local, on_action)
+                local_rows(local, on_action)
                     .max_h(px(theme::REPO_PR_LOCAL_MAX_HEIGHT_PX))
                     .scroll_y_fit(REPO_PR_LOCAL_SCROLL_ID),
             )

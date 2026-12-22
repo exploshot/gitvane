@@ -194,7 +194,7 @@ mod github_merge {
     #[test]
     fn only_the_confirmed_github_action_is_dispatched() {
         let mut row = row();
-        row.detail.failed_checks = Some(1);
+        row.detail.unsuccessful_checks = Some(1);
         for (mode, action, label) in [
             (Mode::Direct, Action::Merge { method: Method::Squash }, copy::PR_ACTION_BUTTON_SQUASH),
             (

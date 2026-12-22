@@ -354,13 +354,14 @@ pub fn stack_restack_alert(count: usize) -> String {
     }
 }
 
-pub fn stack_ci_count(passed: i64, failed: i64, cancelled: i64, pending: i64) -> String {
-    let total = passed + failed + cancelled + pending;
+pub fn stack_ci_count(passed: i64, failed: i64, cancelled: Option<i64>, pending: i64) -> String {
+    let settled = cancelled.into_iter().fold(passed + failed, i64::saturating_add);
+    let total = settled + pending;
     match (failed, cancelled, pending) {
-        (0, 0, 0) => format!("{passed}/{total} passed"),
-        (0, cancelled, 0) => format!("{cancelled}/{total} cancelled"),
+        (0, None | Some(0), 0) => format!("{passed}/{total} passed"),
+        (0, Some(cancelled), 0) => format!("{cancelled}/{total} cancelled"),
         (failed, _, 0) => format!("{failed}/{total} failed"),
-        _ => format!("{}/{total} running", passed + failed + cancelled),
+        _ => format!("{settled}/{total} running"),
     }
 }
 

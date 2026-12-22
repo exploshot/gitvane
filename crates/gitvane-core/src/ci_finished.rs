@@ -18,7 +18,7 @@ pub fn ci_finished<'a>(
     head_oid: &str,
 ) -> Result<Option<CiFinished>> {
     let mut latest: Option<Timestamp> = None;
-    let mut outcome = CheckOutcome::Passed;
+    let mut outcome = CheckOutcome::Neutral;
     for check in checks.filter(|check| check.head_oid.is_empty() || check.head_oid == head_oid) {
         if check.status != CHECK_COMPLETED_STATUS {
             return Ok(None);
@@ -29,9 +29,12 @@ pub fn ci_finished<'a>(
             .ok_or_else(|| Error::Validation { reason: CHECK_TIME_FIELD.to_owned() })?;
         latest = latest.max(Some(Timestamp::parse(completed, CHECK_TIME_FIELD)?));
         outcome = match (outcome, CheckOutcome::of_check(check)) {
+            (_, CheckOutcome::Running | CheckOutcome::Pending) => return Ok(None),
             (CheckOutcome::Failed, _) | (_, CheckOutcome::Failed) => CheckOutcome::Failed,
-            (_, CheckOutcome::Cancelled) => CheckOutcome::Cancelled,
-            (settled, _) => settled,
+            (CheckOutcome::Cancelled, _) | (_, CheckOutcome::Cancelled) => CheckOutcome::Cancelled,
+            (CheckOutcome::Unknown, _) | (_, CheckOutcome::Unknown) => CheckOutcome::Unknown,
+            (CheckOutcome::Passed, _) | (_, CheckOutcome::Passed) => CheckOutcome::Passed,
+            (_, CheckOutcome::Neutral) => CheckOutcome::Neutral,
         };
     }
     Ok(latest.map(|at| CiFinished { at: at.as_str().to_owned(), outcome }))

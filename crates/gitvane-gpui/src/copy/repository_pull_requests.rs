@@ -183,11 +183,14 @@ pub fn repo_pr_synced(ago: &str) -> String {
     format!("Synced {ago}")
 }
 
-pub fn cancelled_checks(count: i64) -> String {
-    if count > 0 { format!(", {count} cancelled") } else { String::new() }
+pub fn cancelled_checks(count: Option<i64>) -> String {
+    match count {
+        Some(count @ 1..) => format!(", {count} cancelled"),
+        Some(_) | None => String::new(),
+    }
 }
 
-pub fn repo_pr_checks(success: i64, failure: i64, cancelled: i64, pending: i64) -> String {
+pub fn repo_pr_checks(success: i64, failure: i64, cancelled: Option<i64>, pending: i64) -> String {
     let cancelled = cancelled_checks(cancelled);
     format!("{success} passed, {failure} failed{cancelled}, {pending} pending")
 }

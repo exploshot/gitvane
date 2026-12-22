@@ -87,7 +87,7 @@ impl PullRequestControl {
             Self::ConvertToDraft => row.is_open() && !row.detail.draft,
             Self::Checkout => row.is_open(),
             Self::Review => row.is_open() && !row.viewer.authored,
-            Self::RerunChecks => row.detail.failed_checks.is_some_and(|failed| failed > 0),
+            Self::RerunChecks => row.detail.unsuccessful_checks.is_some_and(|count| count > 0),
         }
     }
 }
@@ -314,7 +314,7 @@ pub fn control_block(
             } else if bar.mode != ProviderMergeMode::Direct {
                 None
             } else if row.provider_kind != Some(ProviderKind::GitHub)
-                && row.detail.failed_checks.is_some_and(|failed| failed > 0)
+                && row.detail.unsuccessful_checks.is_some_and(|count| count > 0)
             {
                 Some(copy::PR_ACTION_CHECKS_FAILING)
             } else if row.detail.checks_unknown {
@@ -362,7 +362,7 @@ pub fn control_block(
             }
         }),
         PullRequestControl::RerunChecks => write_block(row, bar).or_else(|| {
-            (!row.detail.failed_checks.is_some_and(|failed| failed > 0))
+            (!row.detail.unsuccessful_checks.is_some_and(|count| count > 0))
                 .then_some(copy::PR_ACTION_NO_FAILED_CHECKS)
         }),
     }

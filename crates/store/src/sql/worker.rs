@@ -3074,20 +3074,14 @@ impl SqlStore {
         .await
     }
 
-    pub async fn pull_request_inbox_scope_state(
+    pub async fn pull_request_inbox_scope_states(
         &self,
-        provider_account_id: RecordId,
-        bucket: PullRequestInboxBucket,
+        provider_account_ids: Vec<RecordId>,
         scope: PrInboxStateScope,
-    ) -> Result<Option<PullRequestInboxState>> {
+    ) -> Result<Vec<PullRequestInboxState>> {
         let durable = self.durable_handle();
         self.read(move || {
-            pull_request_inbox::find_state(
-                &durable.snapshot()?,
-                &provider_account_id,
-                bucket,
-                scope,
-            )
+            pull_request_inbox::scope_states(&durable.snapshot()?, &provider_account_ids, scope)
         })
         .await
     }

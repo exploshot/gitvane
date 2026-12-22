@@ -349,7 +349,11 @@ impl RepositoryView {
                 view: view.as_ref(),
                 availability: self.local_review.availability(),
                 tree_width: self.review_tree.width(),
-                side_width: self.review_side.fit_review_side(&self.review_tree, available_width),
+                side_width: self.review_side.fit(
+                    SplitSide::ReviewSide,
+                    self.review_tree.rendered_width(),
+                    available_width,
+                ),
                 diff,
             },
             gutters,

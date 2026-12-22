@@ -180,11 +180,11 @@ pub use pull_request_inbox::{
     SavedPrInboxFilterRejectionDto,
 };
 pub use pull_request_ipc::{
-    MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE, NormalizedPullRequest,
-    PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary, PullRequestDisplay, PullRequestLabelDisplay,
-    PullRequestMergeability, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
-    PullRequestReviewerDisplayState,
+    MAX_AVATAR_URL_BYTES, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,
+    NormalizedPullRequest, PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse,
+    PrReviewDecision, PrStaleReason, PrSyncStatus, PrSyncSummary, PullRequestDisplay,
+    PullRequestLabelDisplay, PullRequestMergeability, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,

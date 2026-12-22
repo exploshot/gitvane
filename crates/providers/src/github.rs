@@ -64,7 +64,8 @@ const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
 const GITHUB_COMMENTS_SEGMENT: &str = "comments";
 const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
-const GITHUB_NO_FAILED_RUNS: &str = "no failed workflow run exists for the pull request head";
+const GITHUB_NO_FAILED_RUNS: &str =
+    "no failed or cancelled workflow run exists for the pull request head";
 const MAX_RERUN_WORKFLOW_RUNS: usize = 20;
 const MAX_REQUESTED_REVIEWERS: usize = 15;
 const MAX_PULL_REQUEST_LABELS: usize = 100;
@@ -72,10 +73,11 @@ const MAX_GITHUB_LOGIN_BYTES: usize = 39;
 const MAX_GITHUB_LABEL_BYTES: usize = 50;
 const MERGE_STATE_CLOSED: &str = "closed";
 const MERGE_STATE_OPEN: &str = "open";
-const WORKFLOW_RUN_STATUS_FAILURE: &str = "failure";
 const GITHUB_ACTIONS_SEGMENT: &str = "actions";
 const GITHUB_JOBS_SEGMENT: &str = "jobs";
 const GITHUB_RERUN_SEGMENT: &str = "rerun";
+const RERUNNABLE_WORKFLOW_RUNS: [(&str, &str); 2] =
+    [("failure", "rerun-failed-jobs"), ("cancelled", GITHUB_RERUN_SEGMENT)];
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
 const MAX_RUN_JOB_PAGES: usize = 5;
@@ -1262,28 +1264,30 @@ impl GithubAdapter {
     ) -> Result<WriteOutcome<()>> {
         let mut runs_path = repository_path.clone();
         runs_path.extend(["actions".into(), "runs".into()]);
-        let response = pre_send(
-            self.client
-                .get_with_query(
-                    &borrow_path(&runs_path),
-                    &[
-                        ("head_sha", expected_head.to_owned()),
-                        ("status", WORKFLOW_RUN_STATUS_FAILURE.to_owned()),
-                        ("per_page", MAX_RERUN_WORKFLOW_RUNS.to_string()),
-                    ],
-                )
-                .await,
-        )?;
-        let run_ids = pre_send(parse_failed_run_ids(&response, expected_head))?;
+        let mut runs = Vec::new();
+        for (status, endpoint) in RERUNNABLE_WORKFLOW_RUNS {
+            let response = pre_send(
+                self.client
+                    .get_with_query(
+                        &borrow_path(&runs_path),
+                        &[
+                            ("head_sha", expected_head.to_owned()),
+                            ("status", status.to_owned()),
+                            ("per_page", MAX_RERUN_WORKFLOW_RUNS.to_string()),
+                        ],
+                    )
+                    .await,
+            )?;
+            let run_ids = pre_send(parse_run_ids(&response, expected_head))?;
+            runs.extend(run_ids.into_iter().map(|run_id| (run_id, endpoint)));
+        }
+        if runs.is_empty() {
+            return pre_send(Err(Error::Validation { reason: GITHUB_NO_FAILED_RUNS.to_owned() }));
+        }
         let mut fault = None;
-        for run_id in run_ids {
+        for (run_id, endpoint) in runs {
             let mut path = repository_path.clone();
-            path.extend([
-                "actions".into(),
-                "runs".into(),
-                run_id.to_string(),
-                "rerun-failed-jobs".into(),
-            ]);
+            path.extend(["actions".into(), "runs".into(), run_id.to_string(), endpoint.into()]);
             match self.client.post_empty(&borrow_path(&path)).await?.into_parts() {
                 Ok((_, run_fault)) => fault = fault.or(run_fault),
                 Err(uncertain) => return Ok(uncertain),
@@ -1669,13 +1673,12 @@ fn parse_pull_state(value: &Value, wanted: &str) -> Result<()> {
     Ok(())
 }
 
-fn parse_failed_run_ids(value: &Value, expected_head: &str) -> Result<Vec<u64>> {
+fn parse_run_ids(value: &Value, expected_head: &str) -> Result<Vec<u64>> {
     let runs = wire::list(value, "workflow_runs")?;
     if runs.len() > MAX_RERUN_WORKFLOW_RUNS {
         return Err(wire::rejected("workflow_runs"));
     }
-    let run_ids = runs
-        .iter()
+    runs.iter()
         .map(|run| {
             if wire::commit_oid_field(run, "head_sha")? != expected_head {
                 return Err(wire::rejected("workflow run head"));
@@ -1685,11 +1688,7 @@ fn parse_failed_run_ids(value: &Value, expected_head: &str) -> Result<Vec<u64>> 
                 id => Ok(id),
             }
         })
-        .collect::<Result<Vec<_>>>()?;
-    if run_ids.is_empty() {
-        return Err(Error::Validation { reason: GITHUB_NO_FAILED_RUNS.to_owned() });
-    }
-    Ok(run_ids)
+        .collect()
 }
 
 fn pre_send<T>(result: Result<T>) -> Result<T> {

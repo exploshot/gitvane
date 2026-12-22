@@ -46,6 +46,6 @@ impl ReviewPanes {
     }
 
     pub fn side_width(&self, available_width: f32) -> f32 {
-        self.side.fit_review_side(&self.tree, available_width)
+        self.side.fit(SplitSide::ReviewSide, self.tree.rendered_width(), available_width)
     }
 }

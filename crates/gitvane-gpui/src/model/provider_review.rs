@@ -44,7 +44,7 @@ use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::issue_ranges::{merged_issue_keys, referenced_issue_keys};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
-use crate::model::pull_requests::{CiCounts, checks_ci};
+use crate::model::pull_requests::{CiCounts, checks_ci, unsuccessful_checks};
 use crate::model::rebase::short_oid;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
@@ -557,7 +557,7 @@ pub struct ProviderReviewModel {
     threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
-    rerunning_jobs: HashMap<String, ReviewCheckState>,
+    rerunning_jobs: HashMap<String, Option<ReviewCheckState>>,
     confirming_rerun: Option<String>,
 }
 
@@ -910,9 +910,7 @@ impl ProviderReviewModel {
 
     pub fn start_rerun(&mut self, job_id: &str) {
         self.confirming_rerun = None;
-        let Some(state) = self.check_by_job(job_id).map(|check| check.state) else {
-            return;
-        };
+        let state = self.check_by_job(job_id).map(|check| check.state);
         self.rerunning_jobs.insert(job_id.to_owned(), state);
         self.checks
             .iter_mut()
@@ -921,10 +919,10 @@ impl ProviderReviewModel {
     }
 
     pub fn end_rerun(&mut self, job_id: &str, delivered: bool) {
-        let Some(state) = self.rerunning_jobs.remove(job_id) else {
+        let Some(before) = self.rerunning_jobs.remove(job_id) else {
             return;
         };
-        if !delivered {
+        if let (false, Some(state)) = (delivered, before) {
             self.checks
                 .iter_mut()
                 .filter(|check| check.job_id.as_deref() == Some(job_id))
@@ -1648,12 +1646,15 @@ impl ProviderReviewModel {
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
         row.detail.checks_unknown = self.checks_coverage != ChecksCoverage::Complete;
+        let cancelled = Some(cancelled);
+        let unsuccessful = unsuccessful_checks(failed, cancelled);
         if !row.detail.checks_unknown {
-            row.detail.failed_checks = Some(failed);
+            row.detail.unsuccessful_checks = Some(unsuccessful);
             row.detail.ci = checks_ci(CiCounts { passed, failed, cancelled, pending });
             row.detail.checks = Some(copy::repo_pr_checks(passed, failed, cancelled, pending));
         } else {
-            row.detail.failed_checks = row.detail.failed_checks.max((failed > 0).then_some(failed));
+            row.detail.unsuccessful_checks =
+                row.detail.unsuccessful_checks.max((unsuccessful > 0).then_some(unsuccessful));
         }
         if row.detail.conflicts.is_some() || row.detail.mergeability.is_some() {
             row.detail.refresh_mergeability();

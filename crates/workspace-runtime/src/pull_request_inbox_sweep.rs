@@ -259,9 +259,10 @@ async fn scope_sweep_due(
     if scope == PrInboxStateScope::Open {
         return Ok(true);
     }
-    let state = store.pull_request_inbox_scope_state(account.clone(), bucket.into(), scope).await?;
+    let states = store.pull_request_inbox_scope_states(vec![account.clone()], scope).await?;
+    let bucket = store::PullRequestInboxBucket::from(bucket);
     let now = now()?;
-    Ok(state.is_none_or(|state| {
+    Ok(states.iter().find(|state| state.bucket == bucket).is_none_or(|state| {
         !(0..PR_INBOX_RECENT_SWEEP_SECONDS).contains(&now.saturating_sub(state.last_attempt_at))
     }))
 }

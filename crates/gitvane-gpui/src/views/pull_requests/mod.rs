@@ -14,8 +14,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Empty, Entity, EventEmitter,
     FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
-    Window, div,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, StyleRefinement, Task,
+    WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -62,6 +62,7 @@ use crate::organisms::{
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
+use crate::theme;
 use crate::views::repository::WriteQueue;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
@@ -188,6 +189,7 @@ pub struct PullRequestPanel {
     nav: SplitLayout,
     drag: Option<SplitDrag>,
     pane_save: Rc<RefCell<WriteQueue<SavedPaneWidths>>>,
+    pane_restore: Option<Task<()>>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
@@ -256,6 +258,7 @@ impl PullRequestPanel {
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
             pane_save: Rc::default(),
+            pane_restore: Some(Self::restore_panes(runtime.pane_widths(), messages.clone(), cx)),
             bar: PullRequestBarState::default(),
             ci: None,
             conversation: None,
@@ -266,7 +269,6 @@ impl PullRequestPanel {
         };
         Self::drive_presence(cx);
         Self::drive_sync(cx);
-        Self::restore_panes(runtime.pane_widths(), messages.clone(), cx);
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1102,7 +1104,7 @@ impl PullRequestPanel {
         loading: RuntimeFuture<Option<SavedPaneWidths>>,
         messages: Entity<MessageCentre>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<()> {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let saved = match loading.await {
                 Ok(saved) => saved,
@@ -1120,7 +1122,15 @@ impl PullRequestPanel {
                 });
             }
         })
-        .detach();
+    }
+
+    fn shown_width(&self, side: SplitSide, window: &Window) -> f32 {
+        let available = f32::from(window.viewport_size().width) - theme::PANE_RAIL_PX;
+        let nav = self.nav.fit(SplitSide::Sidebar, theme::PANE_DETAIL_MIN_PX, available);
+        match side {
+            SplitSide::Sidebar => nav,
+            _ => self.detail.fit(SplitSide::PullRequest, nav, available),
+        }
     }
 
     fn save_panes(&self, cx: &mut Context<Self>) {
@@ -1142,13 +1152,21 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let width = self.layout(side).width();
+    fn begin_drag(
+        &mut self,
+        side: SplitSide,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pane_restore = None;
+        let width = self.shown_width(side, window);
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
         cx.notify();
     }
 
     fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
+        self.pane_restore = None;
         *self.layout(side) = SplitLayout::new(side);
         self.save_panes(cx);
         cx.notify();
@@ -1236,7 +1254,7 @@ impl PullRequestPanel {
         Some(v_flex().size_full().child(list).into_any_element())
     }
 
-    fn detail_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn detail_scope(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| Self::on_panel(action, cx);
         let on_tab = |apply: fn(&mut MultiplanTab)| tap_multiplan(cx.entity(), apply);
         let on_pick = |id: &str| Self::on_keyed(Self::pick_multiplan_pr, id, cx);
@@ -1305,7 +1323,10 @@ impl PullRequestPanel {
             (None, None) if loading => pull_request_detail_loading(),
             (None, None) => pull_request_detail_empty(),
         };
-        Some(pull_request_detail_pane(self.detail.width(), body).into_any_element())
+        Some(
+            pull_request_detail_pane(self.shown_width(SplitSide::PullRequest, window), body)
+                .into_any_element(),
+        )
     }
 }
 
@@ -1406,7 +1427,7 @@ impl Render for PullRequestPanel {
             let on_programme = |id: &str| on_keyed(Self::open_programme, id);
             pull_request_nav(
                 PullRequestNavView {
-                    width_px: self.nav.width(),
+                    width_px: self.shown_width(SplitSide::Sidebar, window),
                     multiplan_selected: self.multiplan.selected,
                     local_selected: self.local_selected,
                     local_count: local_pull_request_count(&self.local_groups),
@@ -1429,8 +1450,8 @@ impl Render for PullRequestPanel {
                 id,
                 self.drag.is_some_and(|drag| drag.side() == side),
                 side.axis(),
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.begin_drag(side, event, cx)
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.begin_drag(side, event, window, cx)
                 }),
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_split(side, cx)),
             )
@@ -1474,9 +1495,9 @@ impl Render for PullRequestPanel {
             .children(nav_gutter)
             .child(list)
             .child(split_gutter(Some(handle)))
-            .child(
-                self.detail_scope.clone().cached(RepositoryView::pane_style(self.detail.width())),
-            )
+            .child(self.detail_scope.clone().cached(RepositoryView::pane_style(
+                self.shown_width(SplitSide::PullRequest, window),
+            )))
             .children(saved_menu)
             .children(defer_modal)
     }

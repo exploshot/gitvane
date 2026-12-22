@@ -12,8 +12,8 @@ use crate::sql::types::{
 };
 
 use shared_types::LocalPullRequestRecord;
-use shared_types::PullRequestDisplay;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
+use shared_types::{MAX_AVATAR_URL_BYTES, PullRequestDisplay};
 
 pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
 pub const MAX_BODY_BYTES: usize = 65_536;
@@ -43,7 +43,6 @@ const MAX_PROVIDER_ORIGIN_BYTES: usize = 512;
 const MAX_PROVIDER_BASE_PATH_SEGMENTS: usize = 8;
 const INVALID_PROVIDER_ORIGIN: &str = "provider account origin is not canonical for its host";
 const MAX_PULL_REQUEST_DISPLAY_BYTES: usize = 524_288;
-const MAX_AVATAR_URL_BYTES: usize = 2_048;
 const LABEL_COLOR_BYTES: usize = 7;
 const INVALID_PULL_REQUEST_DISPLAY: &str = "pull request display payload is invalid";
 

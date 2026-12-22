@@ -172,12 +172,12 @@ macro_rules! scalar_conversions {
                     | State::STARTUP_FAILURE
                     | State::TIMED_OUT => Ok(CheckOutcome::Failed),
                     State::CANCELLED => Ok(CheckOutcome::Cancelled),
-                    State::PENDING | State::IN_PROGRESS | State::QUEUED | State::WAITING => {
-                        Ok(CheckOutcome::Pending)
-                    }
-                    State::COMPLETED | State::NEUTRAL | State::SKIPPED | State::STALE => {
-                        Ok(CheckOutcome::Neutral)
-                    }
+                    State::PENDING
+                    | State::IN_PROGRESS
+                    | State::QUEUED
+                    | State::WAITING
+                    | State::STALE => Ok(CheckOutcome::Pending),
+                    State::COMPLETED | State::NEUTRAL | State::SKIPPED => Ok(CheckOutcome::Neutral),
                     State::Other(_) => Err(wire::rejected("statusCheckRollup.contexts.state")),
                 }
             }

@@ -103,12 +103,10 @@ impl SplitLayout {
         self.width
     }
 
-    pub fn fit_review_side(&self, tree: &SplitLayout, available_width: f32) -> f32 {
-        let room = available_width
-            - tree.rendered_width()
-            - theme::REVIEW_DIFF_MIN_WIDTH_PX
-            - 2.0 * theme::SPLIT_HIT_PX;
-        self.width.min(room).max(theme::REVIEW_SIDE_MIN_WIDTH_PX)
+    pub fn fit(&self, side: SplitSide, other_pane: f32, available_width: f32) -> f32 {
+        let room =
+            available_width - other_pane - theme::PANE_CENTRE_MIN_PX - 2.0 * theme::SPLIT_HIT_PX;
+        self.width.min(room).max(side.bounds().0)
     }
 
     pub fn rendered_width(&self) -> f32 {

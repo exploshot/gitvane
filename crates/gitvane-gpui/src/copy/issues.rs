@@ -171,7 +171,7 @@ pub fn provider_card_checks(
     neutral: i64,
     pending: i64,
 ) -> String {
-    let cancelled = super::cancelled_checks(cancelled);
+    let cancelled = super::cancelled_checks(Some(cancelled));
     format!(
         "{success} passed, {failure} failed{cancelled}, {neutral} neutral or skipped, {pending} pending"
     )

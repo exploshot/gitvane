@@ -304,10 +304,9 @@ fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
             let settled = title
                 .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
                 .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string());
-            let settled = if cancelled > 0 {
-                settled.row(copy::REVIEW_CHECK_CANCELLED, cancelled.to_string())
-            } else {
-                settled
+            let settled = match cancelled {
+                Some(count @ 1..) => settled.row(copy::REVIEW_CHECK_CANCELLED, count.to_string()),
+                Some(_) | None => settled,
             };
             settled.row(copy::REPO_PR_CHECKS_PENDING, pending.to_string())
         }
@@ -327,7 +326,7 @@ pub(super) fn checks_ci(counts: CiCounts) -> Option<RowCi> {
         (copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
     } else if counts.pending > 0 {
         (copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
-    } else if counts.cancelled > 0 {
+    } else if counts.cancelled.is_some_and(|count| count > 0) {
         (copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
     } else if counts.passed > 0 {
         (copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
@@ -552,8 +551,12 @@ pub struct RowCi {
 pub struct CiCounts {
     pub passed: i64,
     pub failed: i64,
-    pub cancelled: i64,
+    pub cancelled: Option<i64>,
     pub pending: i64,
+}
+
+pub(super) fn unsuccessful_checks(failed: i64, cancelled: Option<i64>) -> i64 {
+    cancelled.into_iter().fold(failed, i64::saturating_add)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -578,7 +581,7 @@ pub struct PullRequestRowDetail {
     pub decision: Option<PillView>,
     pub description: Option<String>,
     pub draft: bool,
-    pub failed_checks: Option<i64>,
+    pub unsuccessful_checks: Option<i64>,
     pub checks_unknown: bool,
     pub stack_designation: Option<String>,
     pub stack_name: Option<String>,
@@ -773,7 +776,7 @@ pub(super) fn row_detail(
             |((passed, failed), pending)| CiCounts {
                 passed,
                 failed,
-                cancelled: display.ci_cancelled_count.into_iter().sum(),
+                cancelled: display.ci_cancelled_count,
                 pending,
             },
         );
@@ -822,7 +825,9 @@ pub(super) fn row_detail(
             .filter(|text| !text.trim().is_empty())
             .map(|text| link_references(text, reference_urls)),
         draft: display.draft == Some(true),
-        failed_checks: display.ci_failure_count,
+        unsuccessful_checks: display
+            .ci_failure_count
+            .map(|failed| unsuccessful_checks(failed, display.ci_cancelled_count)),
         checks_unknown: false,
         stack_designation: gitvane_core::pull_requests::stack_designation(
             display.stack_name.as_deref(),

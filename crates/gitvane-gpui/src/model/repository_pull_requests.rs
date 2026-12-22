@@ -257,6 +257,7 @@ pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
         LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,
     };
     LocalRowView {
+        merged: record.state == LocalPullRequestState::Merged,
         id: record.id.as_str().to_owned(),
         title: record.title.clone(),
         reference: format!("{}{}{}", record.id.as_str(), copy::REPO_PR_LOCAL_SEPARATOR, state),
@@ -266,6 +267,7 @@ pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalRowView {
+    pub merged: bool,
     pub id: String,
     pub title: String,
     pub reference: String,
@@ -329,6 +331,15 @@ impl PullRequestStateFilter {
         match self {
             Self::All => copy::REPO_PR_EMPTY_ALL.to_owned(),
             _ => copy::repo_pr_empty(self.label()),
+        }
+    }
+
+    pub fn admits_local(self, row: &LocalRowView) -> bool {
+        match self {
+            Self::Open => !row.merged,
+            Self::Merged => row.merged,
+            Self::Closed => false,
+            Self::All => true,
         }
     }
 

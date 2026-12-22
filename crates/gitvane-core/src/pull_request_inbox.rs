@@ -355,21 +355,18 @@ pub(crate) async fn account_statuses(
     let now = clock.unix_seconds()?;
     let mut statuses =
         Vec::with_capacity(connected.len() * PR_INBOX_BUCKETS.len() + reconnect.len());
+    let recent_states = store
+        .pull_request_inbox_scope_states(provider_account_ids(connected), PrInboxStateScope::Recent)
+        .await?;
     for account in connected {
         if reconnect.iter().any(|entry| entry.connection_id == account.connection_id) {
             continue;
         }
         for bucket in PR_INBOX_BUCKETS {
-            let recent = store
-                .pull_request_inbox_scope_state(
-                    account.provider_account_id.clone(),
-                    bucket.into(),
-                    PrInboxStateScope::Recent,
-                )
-                .await?
+            let recent = find_state(&recent_states, &account.provider_account_id, bucket)
                 .filter(|recent| recent.status == store::PullRequestInboxStatus::Failed);
             let open = find_state(connected_states, &account.provider_account_id, bucket);
-            let shown = match (open, &recent) {
+            let shown = match (open, recent) {
                 (Some(open), Some(recent)) if settled(open.status) => Some(recent),
                 _ => open,
             };

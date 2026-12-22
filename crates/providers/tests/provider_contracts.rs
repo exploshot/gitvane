@@ -227,6 +227,20 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
     assert_eq!(observed, expected_cases);
 }
 
+#[tokio::test]
+async fn a_reader_is_offered_assignable_users_not_the_refused_collaborators() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"data":{"repository":{"viewerPermission":"READ"}}})),
+        response(json!({"data":{"repository":{"assignableUsers":{
+            "nodes":[{"login":"octo","name":null}]}}}})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let offered = adapter.assignable_reviewers(&identity(&scope), "oc").await.unwrap();
+    assert_eq!(offered.iter().map(|user| user.login.as_str()).collect::<Vec<_>>(), ["octo"]);
+    transport.assert_exhausted(2);
+}
+
 fn github_issue_variables(transport: &ScriptedTransport, index: usize) -> Value {
     let requests = transport.requests.lock().unwrap();
     let body = requests[index].body().unwrap().as_bytes().unwrap();

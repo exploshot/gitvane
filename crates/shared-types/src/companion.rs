@@ -4,16 +4,46 @@ use std::net::SocketAddr;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{CompanionRejection, Error, Result};
-use url::Url;
+use url::{Url, form_urlencoded};
 
 use crate::agent_runtime::{AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
+use crate::daemon_artifact::valid_sha256_hex;
 use crate::flow::FlowExecutionState;
 use crate::pr_query::PrQueryState;
+use crate::text_safety::bounded_line;
 use crate::{DiffFileStatus, PrReviewDecision};
 
+pub const COMPANION_ALPN: &[u8] = b"gitvane/rpc/0";
+pub const MAX_COMPANION_REQUEST_BYTES: usize = 4 * 1024;
+pub const MAX_COMPANION_REPLY_BYTES: usize = 512 * 1024;
+pub const COMPANION_FRAME_LENGTH_BYTES: usize = size_of::<u32>();
+pub const COMPANION_CLOSE_REFUSED: u32 = 1;
+pub const COMPANION_CLOSE_BUSY: u32 = 2;
 pub const MAX_COMPANION_TEXT_CHARACTERS: usize = 200;
+pub const MAX_PAIRING_ADDRESSES: usize = 4;
+const MAX_PAIRING_LINK_BYTES: usize = 2 * 1024;
 const PAIRING_URL: &str = "gitvane://pair";
 const PAIRING_VERSION: &str = "1";
+const PAIRING_QUERY: char = '?';
+const PAIRING_FRAGMENT: char = '#';
+const PAIRING_RELAY_SCHEMES: [&str; 2] = ["http", "https"];
+
+pub fn companion_frame(message: &impl Serialize, limit: usize) -> Option<Vec<u8>> {
+    let mut frame = Vec::with_capacity(MAX_COMPANION_REQUEST_BYTES);
+    frame.extend_from_slice(&[0; COMPANION_FRAME_LENGTH_BYTES]);
+    serde_json::to_writer(&mut frame, message).ok()?;
+    let length = frame.len().checked_sub(COMPANION_FRAME_LENGTH_BYTES)?;
+    let prefix = u32::try_from(length).ok().filter(|_| length <= limit)?.to_be_bytes();
+    *frame.first_chunk_mut()? = prefix;
+    Some(frame)
+}
+
+pub fn companion_frame_length(
+    prefix: [u8; COMPANION_FRAME_LENGTH_BYTES],
+    limit: usize,
+) -> Option<usize> {
+    usize::try_from(u32::from_be_bytes(prefix)).ok().filter(|length| *length <= limit)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -289,5 +319,63 @@ impl PairingLink {
         Url::parse_with_params(PAIRING_URL, fields.into_iter().chain(routes).chain(direct))
             .map(Into::into)
             .map_err(|_| Error::Companion { reason: CompanionRejection::CodeUnavailable })
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        let invalid = || Error::Companion { reason: CompanionRejection::LinkInvalid };
+        let query = text
+            .trim()
+            .strip_prefix(PAIRING_URL)
+            .and_then(|rest| rest.strip_prefix(PAIRING_QUERY))
+            .filter(|_| text.len() <= MAX_PAIRING_LINK_BYTES)
+            .filter(|query| !query.contains(PAIRING_FRAGMENT))
+            .ok_or_else(invalid)?;
+        let fields = form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>();
+        let mut versions = fields.iter().filter(|(key, _)| key == "v");
+        match (versions.next(), versions.next()) {
+            (Some((_, version)), None) if version == PAIRING_VERSION => {}
+            (Some(_), None) => {
+                return Err(Error::Companion { reason: CompanionRejection::LinkUnsupported });
+            }
+            _ => return Err(invalid()),
+        }
+        let [mut node, mut secret, mut host, mut relay] = [const { None::<String> }; 4];
+        let mut addresses = Vec::new();
+        for (key, value) in fields {
+            let single = match key.as_ref() {
+                "v" => continue,
+                "addr" => {
+                    addresses.push(value.parse::<SocketAddr>().map_err(|_| invalid())?);
+                    continue;
+                }
+                "node" => &mut node,
+                "secret" => &mut secret,
+                "name" => &mut host,
+                "relay" => &mut relay,
+                _ => return Err(invalid()),
+            };
+            if single.replace(value.into_owned()).is_some() {
+                return Err(invalid());
+            }
+        }
+        let relayed = relay.as_deref().is_none_or(|relay| {
+            Url::parse(relay).is_ok_and(|relay| PAIRING_RELAY_SCHEMES.contains(&relay.scheme()))
+        });
+        if !relayed
+            || addresses.len() > MAX_PAIRING_ADDRESSES
+            || (relay.is_none() && addresses.is_empty())
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            node: node.filter(|node| valid_sha256_hex(node)).ok_or_else(invalid)?,
+            secret: secret.filter(|secret| valid_sha256_hex(secret)).ok_or_else(invalid)?,
+            host: host
+                .map(|host| bounded_line(&host, MAX_COMPANION_TEXT_CHARACTERS))
+                .filter(|host| !host.is_empty())
+                .ok_or_else(invalid)?,
+            relay,
+            addresses,
+        })
     }
 }

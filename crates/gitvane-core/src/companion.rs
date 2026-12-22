@@ -19,7 +19,7 @@ use shared_types::companion::{
     CompanionDevice, CompanionFile, CompanionOutcome, CompanionReply, CompanionRepository,
     CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewDecision,
     CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
-    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
+    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, MAX_PAIRING_ADDRESSES, PairingLink,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{
@@ -58,7 +58,6 @@ const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
 const PAIRING_SECRET_BYTES: usize = 32;
 const PAIRING_LIFETIME: Duration = Duration::from_secs(120);
-const MAX_PAIRING_ADDRESSES: usize = 4;
 const MAX_STATUS_PATH_BYTES: usize = 64 * 1024;
 const MAX_STATUS_FILES: usize = 1_000;
 const MAX_REVIEWS: usize = 50;

@@ -9,6 +9,7 @@ members = [
     "crates/review-analysis",
     "crates/dependency-insights",
     "crates/team-docs",
+    "crates/companion-client",
     "crates/test-support",
     "crates/store",
     "crates/workspace-runtime",

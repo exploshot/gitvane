@@ -1309,6 +1309,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion-client"
+version = "0.1.0"
+dependencies = [
+ "gitvane-core",
+ "iroh",
+ "providers",
+ "serde",
+ "serde_json",
+ "shared-errors",
+ "shared-types",
+ "store",
+ "team-docs",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "workspace-runtime",
+ "zeroize",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -203,6 +203,8 @@ unsafe extern "C" {
     pub fn wpe_buffer_dma_buf_get_modifier(buffer: *mut WPEBuffer) -> guint64;
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEBufferSHM.h
+    pub fn wpe_buffer_shm_get_type() -> GType;
+    pub fn wpe_buffer_shm_get_stride(buffer: *mut WPEBuffer) -> guint;
 
     // wpe-webkit-2.0: Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
     pub fn webkit_web_view_get_type() -> GType;

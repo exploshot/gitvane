@@ -1,7 +1,7 @@
 // see NGG-4180
 mod sys;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::os::raw::c_char;
@@ -28,7 +28,6 @@ pub enum Error {
     InvalidArgument(&'static str),
     Timeout(&'static str),
     WrongThread(&'static str),
-    Busy(&'static str),
     Os(&'static str, std::io::Error),
     Native(&'static str, String),
 }
@@ -43,7 +42,6 @@ impl fmt::Display for Error {
             Error::WrongThread(what) => {
                 write!(formatter, "{what} was called from a thread that does not own WebKit")
             }
-            Error::Busy(what) => write!(formatter, "{what} state was already borrowed"),
             Error::Os(what, source) => write!(formatter, "{what} failed: {source}"),
             Error::Native(what, message) => write!(formatter, "{what} failed: {message}"),
         }
@@ -96,14 +94,13 @@ pub struct DmaBufFrame {
 pub struct Frame {
     pub width: i32,
     pub height: i32,
-    pub stride: usize,
-    pub pixels: Vec<u8>,
+    pub stride: Result<u32, Error>,
+    pub pixels: Result<Vec<u8>, Error>,
     pub dmabuf: Option<DmaBufFrame>,
 }
 
 struct RenderedState {
     outcome: RefCell<Option<Result<Frame, Error>>>,
-    reentrant_conflict: Cell<bool>,
 }
 
 unsafe extern "C" fn on_buffer_rendered(
@@ -111,22 +108,26 @@ unsafe extern "C" fn on_buffer_rendered(
     buffer: *mut sys::WPEBuffer,
     user_data: sys::gpointer,
 ) {
-    if buffer.is_null() || user_data.is_null() {
+    if user_data.is_null() {
         return;
     }
     let state = unsafe { &*(user_data as *const RenderedState) };
-    let outcome = unsafe { build_frame(buffer) };
-    match state.outcome.try_borrow_mut() {
-        Ok(mut slot) => *slot = Some(outcome),
-        Err(_) => state.reentrant_conflict.set(true),
+    let outcome = if buffer.is_null() {
+        Err(Error::NullPointer("buffer-rendered"))
+    } else {
+        unsafe { build_frame(buffer) }
+    };
+    let mut slot = state.outcome.borrow_mut();
+    if !matches!(*slot, Some(Err(_))) {
+        *slot = Some(outcome);
     }
 }
 
 unsafe fn build_frame(buffer: *mut sys::WPEBuffer) -> Result<Frame, Error> {
     let width = unsafe { sys::wpe_buffer_get_width(buffer) };
     let height = unsafe { sys::wpe_buffer_get_height(buffer) };
-    let pixels = unsafe { import_pixels(buffer) }?;
-    let stride = row_stride(&pixels, height)?;
+    let stride = unsafe { buffer_stride(buffer, width) };
+    let pixels = unsafe { import_pixels(buffer) };
     let dmabuf = unsafe { dma_buf_frame(buffer) }?;
     Ok(Frame { width, height, stride, pixels, dmabuf })
 }
@@ -139,12 +140,21 @@ unsafe fn gerror_message(error: *const sys::GError) -> String {
     unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
 }
 
-fn row_stride(pixels: &[u8], height: i32) -> Result<usize, Error> {
-    let rows = usize::try_from(height).map_err(|_| Error::Rejected("wpe_buffer_get_height"))?;
-    if rows == 0 || !pixels.len().is_multiple_of(rows) {
-        return Err(Error::Rejected("wpe_buffer_import_to_pixels"));
+unsafe fn buffer_stride(buffer: *mut sys::WPEBuffer, width: i32) -> Result<u32, Error> {
+    if width <= 0 {
+        return Err(Error::InvalidArgument("wpe_buffer_get_width"));
     }
-    Ok(pixels.len() / rows)
+    let is_shm = unsafe {
+        sys::g_type_check_instance_is_a(buffer as sys::gpointer, sys::wpe_buffer_shm_get_type())
+    };
+    if is_shm == sys::FALSE {
+        return Err(Error::Rejected("wpe_buffer_shm_get_stride"));
+    }
+    let stride = unsafe { sys::wpe_buffer_shm_get_stride(buffer) };
+    if stride < (width as u32) * 4 {
+        return Err(Error::Rejected("wpe_buffer_shm_get_stride"));
+    }
+    Ok(stride)
 }
 
 unsafe fn import_pixels(buffer: *mut sys::WPEBuffer) -> Result<Vec<u8>, Error> {
@@ -223,10 +233,7 @@ impl View {
             unsafe { sys::g_object_unref(web_view as sys::gpointer) };
             return Err(Error::NullPointer("webkit_web_view_get_wpe_view"));
         }
-        let state = Box::new(RenderedState {
-            outcome: RefCell::new(None),
-            reentrant_conflict: Cell::new(false),
-        });
+        let state = Box::new(RenderedState { outcome: RefCell::new(None) });
         let user_data = (&*state) as *const RenderedState as sys::gpointer;
         let callback: unsafe extern "C" fn(*mut sys::WPEView, *mut sys::WPEBuffer, sys::gpointer) =
             on_buffer_rendered;
@@ -264,6 +271,7 @@ impl View {
 
     pub fn load_uri(&self, uri: &str) -> Result<(), Error> {
         let uri = CString::new(uri).map_err(|_| Error::InvalidArgument("uri"))?;
+        self.state.outcome.borrow_mut().take();
         unsafe { sys::webkit_web_view_load_uri(self.web_view, uri.as_ptr()) };
         Ok(())
     }
@@ -275,6 +283,7 @@ impl View {
             .transpose()
             .map_err(|_| Error::InvalidArgument("base_uri"))?;
         let base_ptr = base.as_ref().map_or(ptr::null(), |value| value.as_ptr());
+        self.state.outcome.borrow_mut().take();
         unsafe { sys::webkit_web_view_load_html(self.web_view, html.as_ptr(), base_ptr) };
         Ok(())
     }
@@ -391,21 +400,13 @@ impl View {
         let deadline = Instant::now() + timeout;
         let context = unsafe { sys::g_main_context_default() };
         loop {
-            if self.state.reentrant_conflict.take() {
-                return Err(Error::Busy("buffer-rendered"));
-            }
-            let ready = {
-                let mut slot = self
-                    .state
-                    .outcome
-                    .try_borrow_mut()
-                    .map_err(|_| Error::Busy("buffer-rendered"))?;
-                slot.take()
-            };
-            if let Some(outcome) = ready {
+            if let Some(outcome) = self.state.outcome.borrow_mut().take() {
                 return outcome;
             }
             unsafe { sys::g_main_context_iteration(context, sys::FALSE) };
+            if let Some(outcome) = self.state.outcome.borrow_mut().take() {
+                return outcome;
+            }
             if Instant::now() >= deadline {
                 return Err(Error::Timeout("buffer-rendered"));
             }

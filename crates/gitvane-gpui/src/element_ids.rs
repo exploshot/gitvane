@@ -2139,43 +2139,25 @@ pub fn diff_thread_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}"))
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum ThreadControl {
-    Expand,
-    Hide,
-    Edit,
-    Apply,
-    Reply,
-    Resolve,
-    Minimize,
-    Delete,
-    DismissReview,
-    Confirm,
-    Cancel,
-    React(usize),
-    AddReaction,
-    Classifier(usize),
-}
-
-impl ThreadControl {
-    fn suffix(self) -> String {
-        match self {
-            Self::Expand => THREAD_CONTROL_EXPAND.to_owned(),
-            Self::Hide => THREAD_CONTROL_HIDE.to_owned(),
-            Self::Edit => THREAD_CONTROL_EDIT.to_owned(),
-            Self::Apply => THREAD_CONTROL_APPLY.to_owned(),
-            Self::Reply => THREAD_CONTROL_REPLY.to_owned(),
-            Self::Resolve => THREAD_CONTROL_RESOLVE.to_owned(),
-            Self::Minimize => THREAD_CONTROL_MINIMIZE.to_owned(),
-            Self::Delete => THREAD_CONTROL_DELETE.to_owned(),
-            Self::DismissReview => THREAD_CONTROL_DISMISS_REVIEW.to_owned(),
-            Self::Confirm => THREAD_CONTROL_CONFIRM.to_owned(),
-            Self::Cancel => THREAD_CONTROL_CANCEL.to_owned(),
-            Self::React(slot) => format!("{THREAD_CONTROL_REACT}{slot}"),
-            Self::AddReaction => THREAD_CONTROL_ADD_REACTION.to_owned(),
-            Self::Classifier(slot) => format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),
-        }
+crate::model::enum_metadata! {
+    #[derive(Debug, Clone, Copy)]
+    pub enum ThreadControl {
+        Expand => (THREAD_CONTROL_EXPAND.to_owned(),),
+        Hide => (THREAD_CONTROL_HIDE.to_owned(),),
+        Edit => (THREAD_CONTROL_EDIT.to_owned(),),
+        Apply => (THREAD_CONTROL_APPLY.to_owned(),),
+        Reply => (THREAD_CONTROL_REPLY.to_owned(),),
+        Resolve => (THREAD_CONTROL_RESOLVE.to_owned(),),
+        Minimize => (THREAD_CONTROL_MINIMIZE.to_owned(),),
+        Delete => (THREAD_CONTROL_DELETE.to_owned(),),
+        DismissReview => (THREAD_CONTROL_DISMISS_REVIEW.to_owned(),),
+        Confirm => (THREAD_CONTROL_CONFIRM.to_owned(),),
+        Cancel => (THREAD_CONTROL_CANCEL.to_owned(),),
+        React(slot: usize) => (format!("{THREAD_CONTROL_REACT}{slot}"),),
+        AddReaction => (THREAD_CONTROL_ADD_REACTION.to_owned(),),
+        Classifier(slot: usize) => (format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),),
     }
+    suffix: String = 0;
 }
 
 pub fn thread_control_id(

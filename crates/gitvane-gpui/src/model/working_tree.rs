@@ -16,70 +16,72 @@ use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
 use crate::jobs::is_superseded;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum WorkingGroup {
-    #[default]
-    Staged,
-    Unstaged,
-    Conflicted,
-    Untracked,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WorkingGroup {
+        Staged => (
+            copy::GROUP_STAGED,
+            Self::Staged,
+            DiffTarget::IndexToHead,
+            true,
+            false,
+            Self::Unstaged,
+            copy::ACTION_UNSTAGE,
+        ),
+        Unstaged => (
+            copy::GROUP_UNSTAGED,
+            Self::Unstaged,
+            DiffTarget::WorkdirToIndex,
+            true,
+            true,
+            Self::Staged,
+            copy::ACTION_STAGE,
+        ),
+        Conflicted => (
+            copy::GROUP_UNSTAGED,
+            Self::Unstaged,
+            DiffTarget::WorkdirToIndex,
+            false,
+            false,
+            Self::Staged,
+            copy::ACTION_STAGE,
+        ),
+        Untracked => (
+            copy::GROUP_UNTRACKED,
+            Self::Untracked,
+            DiffTarget::WorkdirToIndex,
+            true,
+            true,
+            Self::Staged,
+            copy::ACTION_STAGE,
+        ),
+    }
+    label: &'static str = 0;
+    section: Self = 1;
+    diff_target: DiffTarget = 2;
+    selects_lines: bool = 3;
+    edits_source: bool = 4;
+    counterpart: Self = 5;
+    action_label: &'static str = 6;
 }
 
 pub const SECTION_COUNT: usize = 3;
 const SECTIONS: [WorkingGroup; SECTION_COUNT] =
     [WorkingGroup::Staged, WorkingGroup::Unstaged, WorkingGroup::Untracked];
 
+impl Default for WorkingGroup {
+    fn default() -> Self {
+        Self::Staged
+    }
+}
+
 impl WorkingGroup {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Staged => copy::GROUP_STAGED,
-            Self::Unstaged | Self::Conflicted => copy::GROUP_UNSTAGED,
-            Self::Untracked => copy::GROUP_UNTRACKED,
-        }
-    }
-
-    fn section(self) -> Self {
-        match self {
-            Self::Conflicted => Self::Unstaged,
-            other => other,
-        }
-    }
-
-    pub fn diff_target(self) -> DiffTarget {
-        match self {
-            Self::Staged => DiffTarget::IndexToHead,
-            Self::Conflicted | Self::Unstaged | Self::Untracked => DiffTarget::WorkdirToIndex,
-        }
-    }
-
-    pub fn selects_lines(self) -> bool {
-        self != Self::Conflicted
-    }
-
-    pub fn edits_source(self) -> bool {
-        matches!(self, Self::Unstaged | Self::Untracked)
-    }
-
-    fn counterpart(self) -> Self {
-        match self {
-            Self::Staged => Self::Unstaged,
-            Self::Unstaged | Self::Conflicted | Self::Untracked => Self::Staged,
-        }
-    }
-
     pub fn bulk_label(self, filtered: bool) -> &'static str {
         match (self, filtered) {
             (Self::Staged, false) => copy::ACTION_UNSTAGE_ALL,
             (Self::Staged, true) => copy::ACTION_UNSTAGE_FILTERED,
             (_, false) => copy::ACTION_STAGE_ALL,
             (_, true) => copy::ACTION_STAGE_FILTERED,
-        }
-    }
-
-    pub fn action_label(self) -> &'static str {
-        match self {
-            Self::Staged => copy::ACTION_UNSTAGE,
-            Self::Unstaged | Self::Conflicted | Self::Untracked => copy::ACTION_STAGE,
         }
     }
 }

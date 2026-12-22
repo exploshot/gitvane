@@ -260,41 +260,24 @@ pub enum SubtreeDraft {
     Existing { mode: SubtreeMode, prefix: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ManagementRefusal {
-    EmptyName,
-    InvalidName,
-    NoParent,
-    NoSubtreeRemote,
-    SubtreeIndex,
-    NoSplitCommit,
-    SubtreeSpec,
-    TeamDocumentSpec,
-    PushBranchRequired,
-    RemoteSpec,
-    RemoteName,
-    StaleDays,
-    NoRemovableSelection,
-}
-
-impl ManagementRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::EmptyName => copy::REFUSAL_NAME_EMPTY,
-            Self::InvalidName => copy::REFUSAL_NAME_INVALID,
-            Self::NoParent => copy::REFUSAL_NO_PARENT,
-            Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
-            Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
-            Self::NoSplitCommit => copy::REFUSAL_NO_SPLIT_COMMIT,
-            Self::SubtreeSpec => copy::REFUSAL_SUBTREE_SPEC,
-            Self::TeamDocumentSpec => copy::REFUSAL_TEAM_DOCUMENT_SPEC,
-            Self::PushBranchRequired => copy::REFUSAL_SUBTREE_PUSH_BRANCH,
-            Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
-            Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
-            Self::StaleDays => copy::REFUSAL_STALE_DAYS,
-            Self::NoRemovableSelection => copy::REFUSAL_NO_REMOVABLE_SELECTION,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ManagementRefusal {
+        EmptyName => (copy::REFUSAL_NAME_EMPTY,),
+        InvalidName => (copy::REFUSAL_NAME_INVALID,),
+        NoParent => (copy::REFUSAL_NO_PARENT,),
+        NoSubtreeRemote => (copy::REFUSAL_NO_SUBTREE_REMOTE,),
+        SubtreeIndex => (copy::REFUSAL_SUBTREE_INDEX,),
+        NoSplitCommit => (copy::REFUSAL_NO_SPLIT_COMMIT,),
+        SubtreeSpec => (copy::REFUSAL_SUBTREE_SPEC,),
+        TeamDocumentSpec => (copy::REFUSAL_TEAM_DOCUMENT_SPEC,),
+        PushBranchRequired => (copy::REFUSAL_SUBTREE_PUSH_BRANCH,),
+        RemoteSpec => (copy::REFUSAL_REMOTE_SPEC,),
+        RemoteName => (copy::REFUSAL_REMOTE_NAME,),
+        StaleDays => (copy::REFUSAL_STALE_DAYS,),
+        NoRemovableSelection => (copy::REFUSAL_NO_REMOVABLE_SELECTION,),
     }
+    line: &'static str = 0;
 }
 
 #[derive(Debug, Clone)]

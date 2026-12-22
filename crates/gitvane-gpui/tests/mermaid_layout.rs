@@ -72,6 +72,48 @@ fn flowchart_directions_preserve_bounds_and_edge_routing() {
     }
 }
 
+fn frame_holds(frame: &PlacedNode, node: &PlacedNode) -> bool {
+    let (outer, inner) = (node_rect(frame), node_rect(node));
+    outer.0 <= inner.0
+        && outer.1 <= inner.1
+        && outer.0 + outer.2 >= inner.0 + inner.2
+        && outer.1 + outer.3 >= inner.1 + inner.3
+}
+
+#[test]
+fn git67_subgraphs_frame_exactly_their_members() {
+    let source = include_str!("git67_diagram.mmd");
+    for direction in ["LR", "RL", "TD", "BT"] {
+        let source = source.replacen("LR", direction, 1);
+        let layout = Flowchart::parse(&source).expect("GIT-67 source").layout();
+        assert_nodes_are_sound(&layout.nodes, layout.size);
+        let titles: Vec<&str> = layout.groups.iter().map(|group| group.label.as_str()).collect();
+        assert_eq!(titles, ["envoy-gateway-system", "app namespace"]);
+        let members = [1..2, 2..7];
+        for (frame, members) in layout.groups.iter().zip(members) {
+            assert!(inside(node_rect(frame), layout.size));
+            for (index, node) in layout.nodes.iter().enumerate() {
+                assert_eq!(frame_holds(frame, node), members.contains(&index), "{}", node.label);
+                assert!(members.contains(&index) || !overlaps(node_rect(frame), node_rect(node)));
+            }
+        }
+        assert!(!overlaps(node_rect(&layout.groups[0]), node_rect(&layout.groups[1])));
+    }
+}
+
+#[test]
+fn edges_to_a_subgraph_end_at_its_frame() {
+    let source = "graph TD\n A --> work\n subgraph work [Work]\n B --> C\n end\n work --> D";
+    let layout = Flowchart::parse(source).expect("subgraph edges").layout();
+    assert_eq!(layout.nodes.len(), 4);
+    let frame = node_rect(&layout.groups[0]);
+    let touching = layout.edges.iter().filter(|edge| {
+        let reached = |at: f32, border: f32| (at - border).abs() < NODE_SHRINK_PX;
+        reached(edge.tip.1, frame.1) || reached(edge.tail.1, frame.1 + frame.3)
+    });
+    assert_eq!(touching.count(), 2);
+}
+
 #[test]
 fn flowchart_node_and_edge_caps_bound_large_graphs() {
     let mut source = String::from("graph LR\n");

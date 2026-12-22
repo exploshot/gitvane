@@ -87,9 +87,11 @@ mod menu_highlight;
 mod mermaid_class;
 mod mermaid_flowchart;
 mod mermaid_gantt;
+mod mermaid_groups;
 mod mermaid_pie;
 mod mermaid_sequence;
 mod mermaid_state;
+mod mermaid_style;
 mod message_rows;
 mod model_form;
 mod multiplan;
@@ -401,7 +403,7 @@ pub use management::{
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
-pub use mermaid_class::class_layout;
+pub use mermaid_class::parse_class_diagram;
 pub use mermaid_flowchart::{
     DiagramShape, Flowchart, FlowchartLayout, MermaidError, PlacedEdge, PlacedNode,
 };
@@ -409,6 +411,7 @@ pub use mermaid_gantt::gantt_layout;
 pub use mermaid_pie::pie_layout;
 pub use mermaid_sequence::{DiagramLayout, SequenceDiagram, label_size};
 pub use mermaid_state::parse_state_diagram;
+pub use mermaid_style::NodeStyle;
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{

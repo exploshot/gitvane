@@ -1,12 +1,12 @@
 use futures_util::future::BoxFuture;
-use iroh::endpoint::{Connection, RecvStream, presets::Minimal};
+use iroh::endpoint::{Connection, ConnectionError, RecvStream, VarInt, presets::Minimal};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode};
 use providers::companion_iroh::{
     COMPANION_ALPN, CompanionAdmission, CompanionService, MAX_COMPANION_REQUEST_BYTES,
 };
 use providers::team_document_iroh::TeamDocumentEndpoint;
 use shared_errors::Result;
-use shared_types::companion::{CompanionReply, CompanionRequest};
+use shared_types::companion::{COMPANION_CLOSE_REFUSED, CompanionReply, CompanionRequest};
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -102,8 +102,13 @@ async fn reply(recv: &mut RecvStream) -> CompanionReply {
     serde_json::from_slice(&body).unwrap()
 }
 
-async fn closed(connection: &Connection) {
-    tokio::time::timeout(CLOSE_WAIT, connection.closed()).await.unwrap();
+async fn refused(connection: &Connection) {
+    match tokio::time::timeout(CLOSE_WAIT, connection.closed()).await.unwrap() {
+        ConnectionError::ApplicationClosed(close) => {
+            assert_eq!(close.error_code, VarInt::from_u32(COMPANION_CLOSE_REFUSED));
+        }
+        other => panic!("the session was not refused: {other}"),
+    }
 }
 
 fn pair(secret: &str) -> CompanionRequest {
@@ -113,13 +118,13 @@ fn pair(secret: &str) -> CompanionRequest {
 #[tokio::test]
 async fn an_unpaired_phone_is_disconnected_without_an_offer_and_after_a_wrong_secret() {
     let (_phones, address) = serve(false).await;
-    closed(&phone().await.connect(address, COMPANION_ALPN).await.unwrap()).await;
+    refused(&phone().await.connect(address, COMPANION_ALPN).await.unwrap()).await;
 
     let (phones, address) = serve(true).await;
     let client = phone().await;
     let connection = client.connect(address, COMPANION_ALPN).await.unwrap();
     assert_eq!(reply(&mut ask(&connection, &pair("wrong")).await).await, CompanionReply::Accepted);
-    closed(&connection).await;
+    refused(&connection).await;
     assert!(phones.paired.lock().unwrap().is_empty());
 }
 
@@ -142,6 +147,6 @@ async fn a_paired_phone_is_cut_off_mid_stream_once_it_is_revoked_and_cannot_send
     assert_eq!(reply(&mut stream).await, CompanionReply::Accepted);
     *phones.offered.lock().unwrap() = false;
     phones.paired.lock().unwrap().clear();
-    closed(&connection).await;
+    refused(&connection).await;
     assert!(stream.read_exact(&mut [0; 1]).await.is_err());
 }

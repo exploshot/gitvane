@@ -55,8 +55,9 @@ super::enum_metadata! {
 }
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum LocalReviewTab {
+        #[default]
         Comments => (copy::LOCAL_REVIEW_TAB_COMMENTS,),
         Agent => (copy::LOCAL_REVIEW_TAB_AGENT,),
         Checks => (copy::LOCAL_REVIEW_TAB_CHECKS,),
@@ -66,12 +67,6 @@ super::enum_metadata! {
 
 impl LocalReviewTab {
     pub const ORDERED: [Self; 3] = [Self::Comments, Self::Agent, Self::Checks];
-}
-
-impl Default for LocalReviewTab {
-    fn default() -> Self {
-        Self::Comments
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -24,19 +24,14 @@ super::enum_metadata! {
 }
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StashPart {
+        #[default]
         Tracked => (STASH_PART_TRACKED_ID, copy::STASH_PART_TRACKED),
         Untracked => (STASH_PART_UNTRACKED_ID, copy::STASH_PART_UNTRACKED),
     }
     id: &'static str = 0;
     label: &'static str = 1;
-}
-
-impl Default for StashPart {
-    fn default() -> Self {
-        Self::Tracked
-    }
 }
 
 #[derive(Debug, Clone)]

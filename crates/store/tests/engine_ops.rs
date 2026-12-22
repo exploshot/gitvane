@@ -70,17 +70,17 @@ fn fallible_existence_query_stops_on_a_match_and_propagates_errors() {
     let directory = tempfile::tempdir().unwrap();
     let engine = open(&directory);
     for index in 0..PROBE_COUNT {
-        put(&engine, &PROBE_SYNCED, &probe_key(index), "value");
+        put(&engine, &STACK_PLAN_TITLES, &probe_key(index), "value");
     }
     let snapshot = engine.snapshot().unwrap();
     assert_eq!(
-        snapshot.scan_prefix(&PROBE_SYNCED, &RecordKey::new()).unwrap().len(),
+        snapshot.scan_prefix(&STACK_PLAN_TITLES, &RecordKey::new()).unwrap().len(),
         PROBE_COUNT as usize
     );
     let mut visited = 0;
     assert!(
         snapshot
-            .try_any_in_prefix(&PROBE_SYNCED, &RecordKey::new(), |_| {
+            .try_any_in_prefix(&STACK_PLAN_TITLES, &RecordKey::new(), |_| {
                 visited += 1;
                 Ok(true)
             })
@@ -88,7 +88,7 @@ fn fallible_existence_query_stops_on_a_match_and_propagates_errors() {
     );
     assert_eq!(visited, 1);
     assert!(matches!(
-        snapshot.try_any_in_prefix(&PROBE_SYNCED, &RecordKey::new(), |_| Err(
+        snapshot.try_any_in_prefix(&STACK_PLAN_TITLES, &RecordKey::new(), |_| Err(
             Error::HistoryIndexCancelled
         )),
         Err(Error::HistoryIndexCancelled)

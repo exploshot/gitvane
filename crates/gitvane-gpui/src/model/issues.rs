@@ -74,8 +74,9 @@ impl IssueOrigin {
 }
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueFilter {
+        #[default]
         Open => (copy::ISSUES_SCOPE_OPEN, IssueScope::Open),
         Assigned => (copy::ISSUES_SCOPE_ASSIGNED, IssueScope::Assigned),
         Mentioned => (copy::ISSUES_SCOPE_MENTIONED, IssueScope::Open),
@@ -88,15 +89,10 @@ impl IssueFilter {
     pub const CHOICES: [Self; 3] = [Self::Open, Self::Assigned, Self::Mentioned];
 }
 
-impl Default for IssueFilter {
-    fn default() -> Self {
-        Self::Open
-    }
-}
-
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueStateFilter {
+        #[default]
         Open => (copy::ISSUES_FILTER_OPEN, ProviderIssueState::Open),
         InProgress => (copy::ISSUES_FILTER_IN_PROGRESS, ProviderIssueState::Open),
         Closed => (copy::ISSUES_FILTER_CLOSED, ProviderIssueState::Closed),
@@ -118,15 +114,10 @@ impl IssueStateFilter {
     }
 }
 
-impl Default for IssueStateFilter {
-    fn default() -> Self {
-        Self::Open
-    }
-}
-
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueSort {
+        #[default]
         Updated => (copy::ISSUES_SORT_UPDATED,),
         Title => (copy::ISSUES_SORT_TITLE,),
         Id => (copy::ISSUES_SORT_LABEL,),
@@ -136,12 +127,6 @@ super::enum_metadata! {
 
 impl IssueSort {
     pub const CHOICES: [Self; 3] = [Self::Updated, Self::Title, Self::Id];
-}
-
-impl Default for IssueSort {
-    fn default() -> Self {
-        Self::Updated
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

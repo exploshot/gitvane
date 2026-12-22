@@ -291,20 +291,15 @@ pub fn failure_line(failure: &RunFailure) -> String {
 }
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ConsoleTab {
+        #[default]
         Output => (copy::AGENT_RUN_TAB_OUTPUT, "output"),
         Artifacts => (copy::AGENT_RUN_TAB_ARTIFACTS, "artifacts"),
         Egress => (copy::AGENT_RUN_TAB_EGRESS, "egress"),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
-}
-
-impl Default for ConsoleTab {
-    fn default() -> Self {
-        Self::Output
-    }
 }
 
 impl ConsoleTab {

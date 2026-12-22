@@ -15,7 +15,7 @@ use shared_types::flow::{
 use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
 use store::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, SqlStore, durable_engine_path};
 
-use crate::sql_support::scratch;
+use crate::{engine_format, sql_support::scratch};
 
 const _: [(); 1] =
     [(); (FLOW_EXECUTION_PAGE_SIZE * MAX_EXECUTION_JSON_BYTES <= MAX_RESPONSE_BYTES / 2) as usize];
@@ -459,16 +459,12 @@ fn released_flow_locks_are_free_while_a_child_holds_inherited_descriptors() {
 
 fn legacy_run_migration(json: &str) -> (tempfile::TempDir, PathBuf) {
     use redb::{Database, TableDefinition};
-    use store::engine::{
-        DEFAULT_COMMIT_LIMITS, Engine, FLOW_EXECUTIONS, MigrationBackup, RecordKey,
-    };
+    use store::engine::{FLOW_EXECUTIONS, RecordKey};
+    const LEGACY_FORMAT: u32 = 13;
     const RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
     let directory = scratch();
     let path = durable_engine_path(directory.path());
-    Engine::open_at(&path, DEFAULT_COMMIT_LIMITS, 13, &[], MigrationBackup::Retain)
-        .expect("legacy engine")
-        .close()
-        .expect("close");
+    engine_format::set_format(&path, LEGACY_FORMAT);
     let payload =
         postcard::to_allocvec(&("execution", "flow", 1_i64, 0_u64, json)).expect("legacy record");
     let stored = [1_u64.to_be_bytes().as_slice(), &[1], payload.as_slice()].concat();

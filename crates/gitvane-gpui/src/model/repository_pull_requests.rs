@@ -284,8 +284,9 @@ impl PrDensity {
 }
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum PullRequestStateFilter {
+        #[default]
         Open => (copy::REPO_PR_STATE_OPEN, Some(PrQueryState::Open)),
         Closed => (copy::REPO_PR_STATE_CLOSED, Some(PrQueryState::Closed)),
         Merged => (copy::REPO_PR_STATE_MERGED, Some(PrQueryState::Merged)),
@@ -293,12 +294,6 @@ super::enum_metadata! {
     }
     label: &'static str = 0;
     query_state: Option<PrQueryState> = 1;
-}
-
-impl Default for PullRequestStateFilter {
-    fn default() -> Self {
-        Self::Open
-    }
 }
 
 pub const STATE_FILTER_COUNT: usize = 4;

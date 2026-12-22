@@ -17,8 +17,9 @@ use crate::copy;
 use crate::jobs::is_superseded;
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum WorkingGroup {
+        #[default]
         Staged => (
             copy::GROUP_STAGED,
             Self::Staged,
@@ -68,12 +69,6 @@ super::enum_metadata! {
 pub const SECTION_COUNT: usize = 3;
 const SECTIONS: [WorkingGroup; SECTION_COUNT] =
     [WorkingGroup::Staged, WorkingGroup::Unstaged, WorkingGroup::Untracked];
-
-impl Default for WorkingGroup {
-    fn default() -> Self {
-        Self::Staged
-    }
-}
 
 impl WorkingGroup {
     pub fn can_ignore(self) -> bool {

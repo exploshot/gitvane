@@ -50,20 +50,15 @@ pub fn allowed_flow_decisions(state: FlowExecutionState) -> Vec<FlowDecision> {
 }
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RunFilter {
+        #[default]
         All => (copy::FLOW_RUNS_FILTER_ALL,),
         Running => (copy::FLOW_RUNS_FILTER_RUNNING,),
         Completed => (copy::FLOW_RUNS_FILTER_COMPLETED,),
         Failed => (copy::FLOW_RUNS_FILTER_FAILED,),
     }
     label: &'static str = 0;
-}
-
-impl Default for RunFilter {
-    fn default() -> Self {
-        Self::All
-    }
 }
 
 impl RunFilter {

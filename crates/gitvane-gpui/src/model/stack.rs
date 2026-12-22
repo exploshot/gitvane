@@ -103,8 +103,9 @@ pub enum StackAction {
 }
 
 super::enum_metadata! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StackMode {
+        #[default]
         Native => (copy::STACK_MODE_NATIVE,),
         Tree => (copy::STACK_MODE_TREE,),
         Overview => (copy::STACK_MODE_OVERVIEW,),
@@ -114,12 +115,6 @@ super::enum_metadata! {
 
 impl StackMode {
     pub const ALL: [StackMode; 3] = [Self::Native, Self::Tree, Self::Overview];
-}
-
-impl Default for StackMode {
-    fn default() -> Self {
-        Self::Native
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

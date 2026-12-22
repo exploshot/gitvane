@@ -1,13 +1,13 @@
 macro_rules! enum_metadata {
     (
         $(#[$attribute:meta])* $vis:vis enum $name:ident {
-            $($variant:ident $(($binding:ident: $field:ty))? => $values:expr),* $(,)?
+            $($(#[$variant_attribute:meta])* $variant:ident $(($binding:ident: $field:ty))? => $values:expr),* $(,)?
         }
         $($method:ident: $result:ty = $index:tt;)*
     ) => {
         $(#[$attribute])*
         $vis enum $name {
-            $($variant $(($field))?),*
+            $($(#[$variant_attribute])* $variant $(($field))?),*
         }
 
         impl $name {

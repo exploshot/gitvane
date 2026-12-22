@@ -2157,6 +2157,7 @@ const THREAD_CONTROL_CANCEL: &str = "cancel";
 const THREAD_CONTROL_REACT: &str = "react-";
 const THREAD_CONTROL_ADD_REACTION: &str = "add-reaction";
 const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
+const THREAD_CONTROL_SEND_TO_AGENT: &str = "send-to-agent";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
 const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
@@ -2191,6 +2192,7 @@ pub enum ThreadControl {
     React(usize),
     AddReaction,
     Classifier(usize),
+    SendToAgent,
 }
 
 impl ThreadControl {
@@ -2210,6 +2212,7 @@ impl ThreadControl {
             Self::React(slot) => format!("{THREAD_CONTROL_REACT}{slot}"),
             Self::AddReaction => THREAD_CONTROL_ADD_REACTION.to_owned(),
             Self::Classifier(slot) => format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),
+            Self::SendToAgent => THREAD_CONTROL_SEND_TO_AGENT.to_owned(),
         }
     }
 }

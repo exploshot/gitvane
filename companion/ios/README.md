@@ -132,6 +132,9 @@ That the exported names fit is checked by the compiler, at `extension CompanionC
 No Apple SDK leaves the Mac: the Xcode licence allows its SDKs on Apple computers only. A static library
 is not linked, and the C code of `ring` compiles with the open Darwin headers that Zig ships.
 
+State: no run has finished yet. Seen on the engine: `ring`, `blake3` and `netwatch` compile for the iPhone.
+Not seen: the simulator target, the bindings, the framework, and a Swift build against them.
+
 ## One waiting tool call (NGG-4355)
 
 - The list is read with the overview every 10 s, and every 5 s while a run or a call is open. It is never

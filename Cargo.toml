@@ -20,7 +20,6 @@ members = [
     "crates/daemon",
     "crates/cli",
     "crates/gitvane-gpui",
-    "crates/companion-probe",
 ]
 
 [workspace.package]

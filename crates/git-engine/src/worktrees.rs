@@ -2028,7 +2028,7 @@ fn remove_checkout_with_retry(
 ) -> std::io::Result<()> {
     let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
     let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
-        let mut attempt = || -> std::io::Result<()> {
+        let attempt = || -> std::io::Result<()> {
             let recorded = match read_removal_record(marker) {
                 RemovalRecordRead::Checkout(record) => record.quarantine,
                 RemovalRecordRead::Provenance(provenance) => provenance.quarantine,

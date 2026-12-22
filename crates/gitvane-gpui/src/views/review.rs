@@ -18,6 +18,7 @@ use gpui::{
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
@@ -49,7 +50,7 @@ use crate::model::{
     OwnershipGapsModel, PreviewFile, PreviewRuntimeState, ProviderReviewModel,
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups,
-    ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab, ReviewStackNav, ReviewTarget,
     ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
     files_failure_reportable, node_file, ownership_window_start, patch_download_name,
@@ -94,7 +95,8 @@ use shared_types::provider::{
     ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
-    DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
+    AgentRunId, DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId,
+    ReviewRepositoryProgress,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -133,6 +135,7 @@ pub enum ReviewEvent {
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
+    OpenAgentRun { repository: PathBuf, run: AgentRunId },
     Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
     ShowRepository(Entity<RepositoryView>),
@@ -192,6 +195,7 @@ pub struct ReviewView {
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
     stack_open: bool,
+    agent_runs: ReviewRuns,
     ownership: OwnershipGapsModel,
     ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     saving_marks: bool,
@@ -321,6 +325,7 @@ impl ReviewView {
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
             stack_open: false,
+            agent_runs: ReviewRuns::default(),
             ownership: OwnershipGapsModel::default(),
             ownership_subscription: None,
             saving_marks: false,
@@ -1318,6 +1323,7 @@ impl ReviewView {
                         view.linked = Some(linked);
                         view.load_review_hotspots(path.clone(), cx);
                         view.load_review_stack(path.clone(), cx);
+                        view.load_agent_runs(path.clone(), cx);
                         view.load_ownership_gaps(path, cx);
                         view.load_dependencies(cx);
                     }
@@ -1325,12 +1331,14 @@ impl ReviewView {
                         view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Unlinked;
+                        view.agent_runs.clear();
                         view.ownership.reset();
                     }
                     Err(error) => {
                         view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Failed;
+                        view.agent_runs.clear();
                         view.ownership.reset();
                         view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
                     }
@@ -1368,6 +1376,27 @@ impl ReviewView {
                 }
             },
         );
+    }
+
+    fn load_agent_runs(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(head) = self.current_head() else {
+            return;
+        };
+        let generation = self.model.generation();
+        let loading = self.runtime.pull_request_runs(path, PullRequestRef::Head(head));
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_RUNS, loading, cx, move |view, outcome, cx| {
+            if !view.model.admits(generation) {
+                return;
+            }
+            match outcome {
+                Ok(runs) => view.agent_runs.set(&runs),
+                Err(error) => {
+                    view.agent_runs.clear();
+                    view.report(copy::REVIEW_RUNS_LOAD_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn load_join_gate(&self, cx: &mut Context<Self>) {
@@ -3299,6 +3328,14 @@ impl ReviewView {
         }
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
+            ReviewAction::Runs(intent) => {
+                if let Some(run) = self.agent_runs.apply(intent)
+                    && let Some(linked) = &self.linked
+                {
+                    cx.emit(ReviewEvent::OpenAgentRun { repository: linked.path.clone(), run });
+                }
+                cx.notify();
+            }
             ReviewAction::Refresh => {
                 self.refresh(cx);
             }
@@ -4109,6 +4146,7 @@ impl Render for ReviewView {
                     selected_file: self.model.selected(),
                     analysis_state: self.constellation.state(),
                     ownership: self.ownership.rows(),
+                    runs: &self.agent_runs,
                 },
             },
             diff,

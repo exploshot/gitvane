@@ -8,6 +8,7 @@ use shared_errors::{Error, ErrorClass, LocalReviewRefusal};
 use shared_types::review_draft_ipc::{
     SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
+use workspace_runtime::agent_author::{PullRequestRef, runs_behind_pull_request};
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_review_threads::ReviewThreads;
 
@@ -108,6 +109,8 @@ struct LocalReviewDetail {
     #[serde(flatten)]
     record: LocalReviewRecord,
     threads: Vec<git_engine::LocalReviewThread>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    agent_runs: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -145,7 +148,7 @@ fn open_review(
         }
     };
     let threads = ReviewThreads::open(store, path, id)?.engine_threads()?;
-    Ok(LocalReviewDetail { record, threads })
+    Ok(LocalReviewDetail { record, threads, agent_runs: Vec::new() })
 }
 
 fn detail_text(detail: &LocalReviewDetail) -> String {
@@ -159,6 +162,7 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
         format!("head\t{}", views::sanitize(&detail.record.head_oid)),
         format!("revision\t{}", views::sanitize(&detail.record.revision_oid)),
     ];
+    lines.extend(detail.agent_runs.iter().map(|run_id| format!("run\t{run_id}")));
     for thread in &detail.threads {
         lines.push(format!("thread\t{}", views::sanitize(&thread.id)));
         for comment in &thread.comments {
@@ -339,7 +343,17 @@ pub async fn run(
         ReviewCommand::Show { id } => {
             let id = git_engine::LocalPullRequestId::parse(&id)?;
             let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
-            let detail = open_review(&sql, review_path(local.path())?, &id)?;
+            let path = review_path(local.path())?;
+            let mut detail = open_review(&sql, path, &id)?;
+            detail.agent_runs = runs_behind_pull_request(
+                &sql,
+                path.to_owned(),
+                PullRequestRef::Local(id.as_str().to_owned()),
+            )
+            .await?
+            .into_iter()
+            .map(|run| run.run_id.to_hex())
+            .collect();
             let text = detail_text(&detail);
             Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
         }

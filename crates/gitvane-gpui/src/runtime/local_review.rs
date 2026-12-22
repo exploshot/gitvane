@@ -4,21 +4,23 @@ use std::sync::Arc;
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::stack_journal::block_on;
 use shared_errors::{Error, Result};
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
     LocalAgentReviewReport, LocalAgentSuggestionOutcome, LocalAgentSuggestionState,
     SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, DiffFile, DiffSide, GetLatestLocalCheckRunRequest,
-    LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestAdvanceOutcome,
-    LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal, LocalPullRequestId,
-    LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
+    AdvanceLocalPullRequestHeadRequest, AgentRun, DiffFile, DiffSide,
+    GetLatestLocalCheckRunRequest, LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy,
+    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal,
+    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
     LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
     ReadLocalPullRequestDiffOutcome, ReplyLocalReviewThreadRequest,
     ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
+use workspace_runtime::agent_author::{PullRequestRef, runs_behind_pull_request};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
@@ -201,6 +203,21 @@ fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<S
 }
 
 impl RepositoryRuntime {
+    pub fn pull_request_runs(
+        &self,
+        path: PathBuf,
+        pull_request: PullRequestRef,
+    ) -> RuntimeFuture<Vec<AgentRun>> {
+        let store = self.session.store();
+        run_on(&self.handle, async move {
+            let repository = repository_text(&path)?.to_owned();
+            if is_remote_endpoint(&repository) {
+                return Ok(Vec::new());
+            }
+            runs_behind_pull_request(&store, repository, pull_request).await
+        })
+    }
+
     pub fn open_local_review(
         &self,
         path: PathBuf,

@@ -87,7 +87,7 @@ use shared_types::remote_connect::{
 };
 use shared_types::remote_events::InvalidationKind;
 use shared_types::settings_schema::SettingCategory;
-use shared_types::{AfterReviewSubmit, AppSettings, DiffScope};
+use shared_types::{AfterReviewSubmit, AgentRunId, AppSettings, DiffScope};
 use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
 };
@@ -378,13 +378,7 @@ impl AppShell {
                 this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))
             }
             DashboardEvent::ShowReview(target) => this.open_review((**target).clone(), cx),
-            DashboardEvent::ShowAgents(run) => {
-                if let Some(agents) = &this.agents {
-                    let run = *run;
-                    agents.update(cx, |view, cx| view.show_run(run, cx));
-                }
-                this.select_page(ShellPage::Agents, cx);
-            }
+            DashboardEvent::ShowAgents(run) => this.show_agent_run(*run, cx),
             DashboardEvent::ReopenFailed { path, detail } => {
                 let failure = detail.clone().map(SharedString::from);
                 this.return_to_clone &= detail.is_none();
@@ -766,6 +760,23 @@ impl AppShell {
         }
     }
 
+    fn show_agent_run(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+        if let Some(agents) = &self.agents {
+            agents.update(cx, |view, cx| view.show_run(run, cx));
+        }
+        self.select_page(ShellPage::Agents, cx);
+    }
+
+    fn open_agent_run(&mut self, repository: &Path, run: AgentRunId, cx: &mut Context<Self>) {
+        if self.tabs.index_of_path(repository).is_none() {
+            let error = Error::Validation { reason: copy::REVIEW_RUN_REPOSITORY_CLOSED.to_owned() };
+            return self.report(copy::REVIEW_RUN_OPEN_FAILED, error, cx);
+        }
+        self.last_repository = Some(repository.to_path_buf());
+        self.sync_agent_repositories(cx);
+        self.show_agent_run(run, cx);
+    }
+
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
         self.close_tab_for(key, cx);
         match self.review_origins.remove(key) {
@@ -964,6 +975,9 @@ impl AppShell {
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::StepReview(target) => this.step_review(&key, target.clone(), cx),
+            ReviewEvent::OpenAgentRun { repository, run } => {
+                this.open_agent_run(repository, *run, cx)
+            }
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
             }
@@ -2301,6 +2315,7 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
             }

@@ -6,15 +6,19 @@ use git_engine::{
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, Result};
+use shared_errors::{
+    AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, LocalReviewRefusal, Result,
+};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState,
+    WorktreeDisposition,
 };
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore};
 
 use crate::agent_runs::RunServices;
+use crate::blocking::run_blocking;
 use crate::dashboard_session::DashboardSession;
 use crate::local_review_quality;
 use crate::reads::ReadOperation;
@@ -27,6 +31,7 @@ pub const REVIEW_TARGET_INSTRUCTION: &str = "Review the commits in this range:";
 pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
+const PULL_REQUEST_LOOKUP_OPERATION: &str = "agent_run_pull_request_lookup";
 const PROJECTION_ATTEMPTS: usize = 3;
 const PROJECTION_OPERATION: &str = "author_projection_compare_and_swap";
 const PROJECTION_TABLE: &str = "local_pull_request_projection";
@@ -469,6 +474,79 @@ pub fn author_artifact(
 
 pub(crate) fn local_pr_id_for_run(run_id: shared_types::agent_runtime::AgentRunId) -> String {
     format!("{LOCAL_PR_ID_PREFIX}{run_id}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestRef {
+    Local(String),
+    Head(String),
+}
+
+pub fn authored_pull_request(record: &AgentRunRecord) -> Result<Option<String>> {
+    if record.run.kind != RunKind::Author {
+        return Ok(None);
+    }
+    Ok(parse_author_task(&record.task_ref)?.map(|task| match task {
+        AuthorTask::New { id: Some(id), .. } | AuthorTask::Revision { id, .. } => {
+            id.as_str().to_owned()
+        }
+        AuthorTask::New { id: None, .. } => local_pr_id_for_run(record.run.run_id),
+    }))
+}
+
+fn pull_request_ids(repo_path: &str, pull_request: PullRequestRef) -> Result<Vec<String>> {
+    let head = match pull_request {
+        PullRequestRef::Local(id) => return Ok(vec![id]),
+        PullRequestRef::Head(head) => head,
+    };
+    match git_engine::list_local_pull_requests(repo_path)? {
+        git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records
+            .into_iter()
+            .filter(|record| record.head_oid == head)
+            .map(|record| record.id.as_str().to_owned())
+            .collect()),
+        git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
+            Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&refusal) })
+        }
+    }
+}
+
+pub async fn runs_behind_pull_request(
+    store: &SqlStore,
+    repo_path: String,
+    pull_request: PullRequestRef,
+) -> Result<Vec<AgentRun>> {
+    let (repository_id, wanted) = run_blocking(PULL_REQUEST_LOOKUP_OPERATION, move || {
+        let repository_id = git_engine::repository_identity(&repo_path)?
+            .to_str()
+            .map(str::to_owned)
+            .ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
+        Ok((repository_id, pull_request_ids(&repo_path, pull_request)?))
+    })
+    .await?;
+    let mut runs = Vec::new();
+    if wanted.is_empty() {
+        return Ok(runs);
+    }
+    let mut cursor = None;
+    loop {
+        let (page, next) = store
+            .list_agent_runs(repository_id.clone(), cursor, store::AGENT_RUN_PAGE_LIMIT)
+            .await?
+            .into_parts();
+        for run in page.into_iter().filter(|run| run.kind == RunKind::Author) {
+            let record = store.get_agent_run(run.run_id).await?;
+            if authored_pull_request(&record)?.is_some_and(|id| wanted.contains(&id)) {
+                runs.push(record.run);
+            }
+        }
+        if next.is_none() {
+            break;
+        }
+        cursor = next;
+    }
+    runs.sort_by_key(|run| std::cmp::Reverse(run.created_at_ms));
+    Ok(runs)
 }
 
 pub async fn publish_author_run(

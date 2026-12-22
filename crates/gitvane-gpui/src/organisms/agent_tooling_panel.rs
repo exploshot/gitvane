@@ -221,7 +221,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         .child(titled_section(
             copy::AGENT_TOOLING_PROPOSALS,
             [],
-            [muted_text(copy::AGENT_TOOLING_PROPOSALS_DETAIL)],
+            [],
             copy::AGENT_TOOLING_PROPOSALS_DETAIL,
         ))
         .into_any_element()

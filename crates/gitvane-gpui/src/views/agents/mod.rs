@@ -384,14 +384,15 @@ impl AgentsView {
     }
 
     fn load_history(&mut self, cx: &mut Context<Self>) {
-        let Some((run_id, after_step, after_artifact)) = self.runs.history_request() else {
+        let Some(request) = self.runs.history_request() else {
             return;
         };
+        let (run_id, after_step, after_artifact) = request.clone();
         let work = self.runs_backend.detail(run_id, after_step, after_artifact);
         self.runs_job(
             RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_DETAIL)),
             work,
-            |view, page, _| view.runs.apply_history(page),
+            move |view, page, _| view.runs.apply_history(&request, page),
             cx,
         );
     }
@@ -496,6 +497,7 @@ impl AgentsView {
             work,
             |view, replay, cx| {
                 view.poll_in_flight = false;
+                view.channels.model.retire_grants(&replay);
                 match view.runs.apply_replay(&replay) {
                     ReplayOutcome::Reload => view.reload_runs(cx),
                     ReplayOutcome::Refresh(ids) => {
@@ -515,6 +517,7 @@ impl AgentsView {
     }
 
     fn run_control(&mut self, (run_id, revision, control): ControlRequest, cx: &mut Context<Self>) {
+        self.channels.model.drop_grant(run_id);
         let work = match control {
             RunControl::Pause => self.runs_backend.pause(run_id, revision),
             RunControl::Resume | RunControl::CheckInbox => {
@@ -625,6 +628,7 @@ impl AgentsView {
             }
             AgentRunAction::NewTask => {
                 if !self.runs.unavailable() && !self.task_pending() {
+                    self.runs.set_mode(AgentsMode::Runs);
                     self.task = Some(AgentTaskDraft::default());
                     self.load_task_branches(cx);
                 }
@@ -1206,7 +1210,7 @@ impl Render for AgentsView {
             copy::AGENT_RUNS_LOG_FILTER_PLACEHOLDER,
             window,
             cx,
-            |view, query| view.runs.set_log_filter(query),
+            |view, query| view.runs.set_log_filter(&query),
         );
         if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();

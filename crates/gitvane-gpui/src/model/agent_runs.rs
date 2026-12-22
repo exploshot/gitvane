@@ -347,15 +347,23 @@ impl ConsoleTab {
 pub struct LineBuffer {
     lines: VecDeque<SharedString>,
     dropped: usize,
+    needle: String,
+    matched: VecDeque<SharedString>,
 }
 
 impl LineBuffer {
     pub fn push_text(&mut self, text: &str) {
         for line in text.lines() {
-            self.lines.push_back(escape_control(line).into());
+            let line = SharedString::from(escape_control(line));
+            if !self.needle.is_empty() && line_matches(&line, &self.needle) {
+                self.matched.push_back(line.clone());
+            }
+            self.lines.push_back(line);
         }
         while self.lines.len() > CONSOLE_MAX_LINES {
-            self.lines.pop_front();
+            if self.lines.pop_front().as_ref() == self.matched.front() {
+                self.matched.pop_front();
+            }
             self.dropped += 1;
         }
     }
@@ -364,12 +372,29 @@ impl LineBuffer {
         &self.lines
     }
 
+    pub fn visible(&self) -> &VecDeque<SharedString> {
+        if self.needle.is_empty() { &self.lines } else { &self.matched }
+    }
+
     pub fn dropped(&self) -> usize {
         self.dropped
     }
 
+    fn set_needle(&mut self, needle: &str) {
+        if self.needle == needle {
+            return;
+        }
+        self.needle = needle.to_owned();
+        self.matched = if needle.is_empty() {
+            VecDeque::new()
+        } else {
+            self.lines.iter().filter(|line| line_matches(line, needle)).cloned().collect()
+        };
+    }
+
     fn clear(&mut self) {
         self.lines.clear();
+        self.matched.clear();
         self.dropped = 0;
     }
 }
@@ -389,7 +414,7 @@ pub struct ConsoleState {
     pub artifact_text: LineBuffer,
     pub output_loaded_for: Option<AgentRunId>,
     pub artifact: Option<ArtifactCursor>,
-    pub filter: String,
+    pub needle: String,
 }
 
 impl Default for ConsoleState {
@@ -401,7 +426,7 @@ impl Default for ConsoleState {
             artifact_text: LineBuffer::default(),
             output_loaded_for: None,
             artifact: None,
-            filter: String::new(),
+            needle: String::new(),
         }
     }
 }
@@ -469,6 +494,24 @@ fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
         EgressDenyReason::CredentialUnavailable => copy::AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE,
         EgressDenyReason::TransportFailed => copy::AGENT_RUN_EGRESS_TRANSPORT_FAILED,
     }
+}
+
+pub fn line_matches(line: &str, needle: &str) -> bool {
+    needle.is_empty() || line.to_lowercase().contains(needle)
+}
+
+fn keep_loaded(fresh: &mut AgentRunDetail, held: AgentRunDetail) {
+    let last_step = fresh.steps.last().map(|step| step.sequence);
+    let steps = held.steps.into_iter().filter(|step| Some(step.sequence) > last_step);
+    fresh.steps.extend(steps.take_while(|step| step.state != RunStepState::Started));
+    let last_step = fresh.steps.last().map(|step| step.sequence);
+    fresh.next_step_sequence = fresh.next_step_sequence.and(last_step);
+    let last_artifact = fresh.artifacts.last().map(|artifact| artifact.id.clone());
+    fresh.artifacts.extend(
+        held.artifacts.into_iter().filter(|artifact| Some(&artifact.id) > last_artifact.as_ref()),
+    );
+    let last_artifact = fresh.artifacts.last().map(|artifact| artifact.id.clone());
+    fresh.next_artifact_id = fresh.next_artifact_id.take().and(last_artifact);
 }
 
 pub type ControlRequest = (AgentRunId, u64, RunControl);
@@ -643,9 +686,9 @@ impl AgentRunsModel {
     pub fn reset(&mut self) {
         let mode = self.mode;
         let query = std::mem::take(&mut self.query);
-        let filter = std::mem::take(&mut self.console.filter);
+        let needle = std::mem::take(&mut self.console.needle);
         *self = Self::default();
-        self.console.filter = filter;
+        self.set_log_filter(&needle);
         self.mode = mode;
         self.query = query;
     }
@@ -862,12 +905,15 @@ impl AgentRunsModel {
         self.selected.map(|run_id| self.progress_of(run_id))
     }
 
-    pub fn apply_detail(&mut self, detail: AgentRunDetail) {
+    pub fn apply_detail(&mut self, mut detail: AgentRunDetail) {
         if self.selected != Some(detail.run.run_id) {
             return;
         }
         self.metrics.insert(detail.run.run_id, (self.metrics_ticket, detail.metrics));
         self.apply_run(detail.run.clone());
+        if let Some(held) = self.detail.take().filter(|held| held.run.run_id == detail.run.run_id) {
+            keep_loaded(&mut detail, held);
+        }
         self.detail = Some(detail);
     }
 
@@ -916,8 +962,11 @@ impl AgentRunsModel {
         self.console.tab = tab;
     }
 
-    pub fn set_log_filter(&mut self, filter: String) {
-        self.console.filter = filter;
+    pub fn set_log_filter(&mut self, filter: &str) {
+        let console = &mut self.console;
+        console.needle = filter.trim().to_lowercase();
+        console.output.set_needle(&console.needle);
+        console.artifact_text.set_needle(&console.needle);
     }
 
     pub fn history_loaded(&self) -> bool {
@@ -948,19 +997,15 @@ impl AgentRunsModel {
         })
     }
 
-    pub fn apply_history(&mut self, page: AgentRunDetail) {
-        let Some(held) = self.detail.as_mut().filter(|held| held.run.run_id == page.run.run_id)
-        else {
+    pub fn apply_history(&mut self, request: &HistoryRequest, page: AgentRunDetail) {
+        if self.history_request().as_ref() != Some(request) {
+            return;
+        }
+        let Some(held) = self.detail.as_mut() else {
             return;
         };
-        let last_step = held.steps.last().map(|step| step.sequence);
-        held.steps.extend(page.steps.into_iter().filter(|step| Some(step.sequence) > last_step));
-        let last_artifact = held.artifacts.last().map(|artifact| artifact.id.clone());
-        held.artifacts.extend(
-            page.artifacts
-                .into_iter()
-                .filter(|artifact| Some(&artifact.id) > last_artifact.as_ref()),
-        );
+        held.steps.extend(page.steps);
+        held.artifacts.extend(page.artifacts);
         held.next_step_sequence = page.next_step_sequence;
         held.next_artifact_id = page.next_artifact_id;
     }

@@ -191,17 +191,24 @@ impl AgentsView {
                     act_job(copy::JOB_APPROVING_AGENT_GRANT),
                     work,
                     |view, grant, cx| {
-                        view.channels.model.apply_grant(grant);
+                        let running = view.runs.runs().iter().any(|run| {
+                            run.run_id == grant.run_id() && run.state == RunState::Running
+                        });
+                        if running {
+                            view.channels.model.apply_grant(grant);
+                        }
                         view.channel_tab_opened(cx);
                     },
                     cx,
                 );
             }
             ChannelAction::SetScope(scope) => {
+                self.channels.model.drop_grants();
                 let work = self.runs_backend.tool_scope(scope);
                 self.channel_mutation(copy::JOB_SETTING_AGENT_SCOPE, work, cx);
             }
             ChannelAction::SetActivation { server_id, digest, active } => {
+                self.channels.model.drop_grants();
                 let work = self.runs_backend.tool_activation(path, server_id, digest, active);
                 self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION, work, cx);
             }

@@ -21,7 +21,8 @@ use crate::element_ids::{
 use crate::messages::escape_control;
 use crate::model::{
     AgentRunAction, AgentRunsModel, ConsoleTab, DETAIL_TAB_CONSOLE, DETAIL_TAB_OVERVIEW,
-    RunControl, run_controls, run_started_label, run_state_label, run_state_tone, run_title,
+    RunControl, line_matches, run_controls, run_started_label, run_state_label, run_state_tone,
+    run_title,
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
@@ -150,9 +151,12 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
     let buffered = |buffer: &crate::model::LineBuffer| {
         let dropped = (buffer.dropped() > 0)
             .then(|| plain(&copy::agent_runs_dropped_lines(buffer.dropped()), palette.text_muted));
-        dropped.into_iter().chain(buffer.lines().iter().map(shared)).collect::<Vec<_>>()
+        let unmatched = (!buffer.lines().is_empty() && buffer.visible().is_empty())
+            .then(|| plain(copy::AGENT_RUNS_LOG_NO_MATCHES, palette.text_muted));
+        let visible = buffer.visible().iter().map(shared);
+        dropped.into_iter().chain(visible).chain(unmatched).collect::<Vec<_>>()
     };
-    let lines = match console.tab {
+    match console.tab {
         ConsoleTab::Output if model.output_pending() => {
             vec![plain(copy::AGENT_RUNS_OUTPUT_PENDING, palette.text_muted)]
         }
@@ -165,22 +169,20 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
         ConsoleTab::Egress => {
             let lines = model.egress_lines();
             if lines.is_empty() {
-                vec![plain(copy::AGENT_RUNS_EGRESS_EMPTY, palette.text_muted)]
+                return vec![plain(copy::AGENT_RUNS_EGRESS_EMPTY, palette.text_muted)];
+            }
+            let matched: Vec<LogLine> = lines
+                .iter()
+                .filter(|line| line_matches(line, &console.needle))
+                .map(|line| plain(line, palette.text))
+                .collect();
+            if matched.is_empty() {
+                vec![plain(copy::AGENT_RUNS_LOG_NO_MATCHES, palette.text_muted)]
             } else {
-                lines.iter().map(|line| plain(line, palette.text)).collect()
+                matched
             }
         }
-    };
-    let needle = console.filter.trim().to_lowercase();
-    if needle.is_empty() {
-        return lines;
     }
-    let matched: Vec<LogLine> =
-        lines.into_iter().filter(|line| line.text.to_lowercase().contains(&needle)).collect();
-    if matched.is_empty() {
-        return vec![plain(copy::AGENT_RUNS_LOG_NO_MATCHES, palette.text_muted)];
-    }
-    matched
 }
 
 pub fn sync_console(model: &AgentRunsModel, list: &ListState) {

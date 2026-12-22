@@ -188,7 +188,8 @@ pub use agent_metrics::{
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
-    publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
+    line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
+    run_title,
 };
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
 pub use agent_task_draft::{
@@ -349,7 +350,7 @@ pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
     InsightsModel, InsightsPick, InsightsPreset, InsightsReady, PUNCH_HOURS, PunchCell, StatTile,
     StatTone, day_label, epoch_day, group_thousands, grouping_label, grouping_slug, heat_level,
-    parse_day, period_through, weekshare_row,
+    parse_day, period_through, weekday_row,
 };
 pub use insights_axis::{Axis, AxisTick, SPARK_BUCKETS, axis_fraction, nice_axis, sparkline};
 pub use inspection::{

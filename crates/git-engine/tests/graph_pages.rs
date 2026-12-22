@@ -818,6 +818,7 @@ fn paged_log_of_interleaved_octopus_history_equals_the_unpaged_log() {
 fn log_of_a_linked_worktree_ends_at_the_shallow_boundary() {
     let main = Fixture::new();
     let commits = main.chain(5);
+    main.repo.set_head("refs/heads/main").unwrap();
     let cut = commits[0].to_string();
     std::fs::remove_file(main.repo.path().join("objects").join(&cut[..2]).join(&cut[2..])).unwrap();
     std::fs::write(main.repo.path().join("shallow"), format!("{}\n", commits[1])).unwrap();

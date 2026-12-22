@@ -1813,8 +1813,16 @@ fn add_pinned_config_file_with_repository(
     let path = pinned_config_file_path(file, expected_path)?;
     config
         .add_file_with_repo(&path, level, true, repository)
-        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+        .map_err(|error| config_file_unreadable(&path, error))?;
     confirm_pinned_config_file_path(file, &path)
+}
+
+#[cfg(target_os = "macos")]
+fn config_file_unreadable(path: &Path, error: git2::Error) -> Error {
+    if error.code() == ErrorCode::Locked {
+        return Error::GitConfigurationUnreadable { path: path.to_path_buf() };
+    }
+    git_err(REPOSITORY_METADATA_OPERATION, error)
 }
 
 #[cfg(target_os = "macos")]
@@ -1853,7 +1861,7 @@ fn add_config_file_with_repository(
     match path {
         Ok(path) => config
             .add_file_with_repo(&path, level, true, repository)
-            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error)),
+            .map_err(|error| config_file_unreadable(&path, error)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
         Err(error) => Err(git_err(REPOSITORY_METADATA_OPERATION, error)),
     }

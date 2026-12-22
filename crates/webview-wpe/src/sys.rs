@@ -8,7 +8,6 @@ pub type gint = c_int;
 pub type guint = u32;
 pub type guint32 = u32;
 pub type guint64 = u64;
-pub type gint64 = i64;
 pub type gdouble = f64;
 pub type gsize = usize;
 pub type gulong = c_ulong;
@@ -72,12 +71,9 @@ pub struct GError {
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WPEEventType {
-    None = 0,
     PointerDown = 1,
     PointerUp = 2,
     PointerMove = 3,
-    PointerEnter = 4,
-    PointerLeave = 5,
     Scroll = 6,
     KeyboardKeyDown = 7,
     KeyboardKeyUp = 8,
@@ -91,12 +87,7 @@ pub enum WPEEventType {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WPEInputSource {
     Mouse = 0,
-    Pen = 1,
     Keyboard = 2,
-    Touchscreen = 3,
-    Touchpad = 4,
-    Trackpoint = 5,
-    TabletPad = 6,
 }
 
 pub type WPEModifiers = guint32;
@@ -107,7 +98,6 @@ pub type GClosureNotify = Option<unsafe extern "C" fn(data: gpointer, closure: *
 
 unsafe extern "C" {
     // glib-2.0 / gobject-2.0
-    pub fn g_object_ref(object: gpointer) -> gpointer;
     pub fn g_object_unref(object: gpointer);
     pub fn g_object_new(object_type: GType, first_property_name: *const c_char, ...) -> gpointer;
     pub fn g_signal_connect_data(
@@ -130,14 +120,11 @@ unsafe extern "C" {
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEView.h
     pub fn wpe_view_get_toplevel(view: *mut WPEView) -> *mut WPEToplevel;
-    pub fn wpe_view_get_width(view: *mut WPEView) -> c_int;
-    pub fn wpe_view_get_height(view: *mut WPEView) -> c_int;
     pub fn wpe_view_event(view: *mut WPEView, event: *mut WPEEvent);
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEToplevel.h
     pub fn wpe_toplevel_resize(toplevel: *mut WPEToplevel, width: c_int, height: c_int)
     -> gboolean;
-    pub fn wpe_toplevel_get_size(toplevel: *mut WPEToplevel, width: *mut c_int, height: *mut c_int);
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEEvent.h
     pub fn wpe_event_unref(event: *mut WPEEvent);

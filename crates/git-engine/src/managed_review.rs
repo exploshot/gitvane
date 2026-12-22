@@ -278,7 +278,6 @@ pub struct ManagedReviewTransferProgress {
 pub struct ManagedReviewControl {
     cancelled: Arc<AtomicBool>,
     deadline: Instant,
-    checkpoint: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
     progress: Arc<Mutex<ManagedReviewTransferProgress>>,
     protected: Arc<BTreeSet<ManagedReviewKey>>,
     sandbox_bytes: u64,
@@ -291,16 +290,12 @@ impl Default for ManagedReviewControl {
 impl ManagedReviewControl {
     pub fn new() -> Self {
         Self {
-            checkpoint: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Instant::now() + FETCH_DEADLINE,
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
             protected: Arc::default(),
             sandbox_bytes: MAX_SANDBOX_BYTES,
         }
-    }
-    pub fn with_checkpoint(checkpoint: Arc<dyn Fn() -> Result<()> + Send + Sync>) -> Self {
-        Self { checkpoint: Some(checkpoint), ..Self::new() }
     }
     pub fn with_protected(self, protected: BTreeSet<ManagedReviewKey>) -> Self {
         Self { protected: Arc::new(protected), ..self }
@@ -312,9 +307,6 @@ impl ManagedReviewControl {
         self.cancelled.store(true, Ordering::Release);
     }
     pub fn check(&self) -> Result<()> {
-        if let Some(checkpoint) = &self.checkpoint {
-            checkpoint()?;
-        }
         if self.cancelled.load(Ordering::Acquire) {
             return Err(refused(Rejection::Interrupted));
         }

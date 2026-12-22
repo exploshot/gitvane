@@ -1854,7 +1854,6 @@ impl RepositoryRuntime {
                 provider,
                 session.repository_scope(),
                 ReviewObservers { progress: sink, pages: Some(tap) },
-                None,
             )
             .await?;
             if forwarded.load(Ordering::SeqCst) < manifest.stack_ids.len() {

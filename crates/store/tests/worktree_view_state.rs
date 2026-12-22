@@ -113,19 +113,14 @@ fn sql_store(root: &Path) -> store::SqlStore {
     store::open_app_sql_store(root).unwrap()
 }
 
-#[test]
-fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
-    let root = tempfile::tempdir().unwrap();
-    let worktree = root.path().join("checkout");
-    std::fs::create_dir(&worktree).unwrap();
-    let sql = sql_store(root.path());
+fn patch_full_state(sql: &store::SqlStore, state: &WorktreeViewState) {
     store::patch_worktree_view_state(
-        &sql,
+        sql,
         &WorktreeViewPatch {
-            worktree_path: worktree.to_string_lossy().into_owned(),
+            worktree_path: state.worktree_path.clone(),
             changes:
                 serde_json::from_value::<std::collections::BTreeMap<String, serde_json::Value>>(
-                    serde_json::to_value(&view_state(&worktree)).unwrap(),
+                    serde_json::to_value(state).unwrap(),
                 )
                 .unwrap()
                 .into_iter()
@@ -134,6 +129,15 @@ fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    patch_full_state(&sql, &view_state(&worktree));
     let patch = WorktreeViewPatch {
         worktree_path: worktree.to_string_lossy().into_owned(),
         changes: [
@@ -206,22 +210,7 @@ fn sqlite_round_trip_keeps_the_canonical_worktree_identity() {
     std::fs::create_dir(&worktree).unwrap();
     let store = sql_store(root.path());
     let saved = view_state(&worktree);
-
-    store::patch_worktree_view_state(
-        &store,
-        &WorktreeViewPatch {
-            worktree_path: saved.worktree_path.clone(),
-            changes:
-                serde_json::from_value::<std::collections::BTreeMap<String, serde_json::Value>>(
-                    serde_json::to_value(&saved).unwrap(),
-                )
-                .unwrap()
-                .into_iter()
-                .filter(|(key, _)| key != "worktreePath")
-                .collect(),
-        },
-    )
-    .unwrap();
+    patch_full_state(&store, &saved);
     let read = store::get_worktree_view_state(&store, &worktree).unwrap();
 
     assert!(read.recovery.is_none());
@@ -286,20 +275,7 @@ fn sqlite_view_state_evicts_oldest_entries_at_the_durable_limit() {
     for index in 0..=store::WORKTREE_VIEW_STATE_ROW_LIMIT {
         let path = root.path().join(format!("checkout-{index}"));
         std::fs::create_dir(&path).unwrap();
-        store::patch_worktree_view_state(
-            &store,
-            &WorktreeViewPatch {
-                worktree_path: path.to_string_lossy().into_owned(),
-                changes: serde_json::from_value::<
-                    std::collections::BTreeMap<String, serde_json::Value>,
-                >(serde_json::to_value(&view_state(&path)).unwrap())
-                .unwrap()
-                .into_iter()
-                .filter(|(key, _)| key != "worktreePath")
-                .collect(),
-            },
-        )
-        .unwrap();
+        patch_full_state(&store, &view_state(&path));
         paths.push(path);
     }
 
@@ -327,20 +303,7 @@ fn graph_reveal_pin_and_filter_variants_survive_reopen() {
             hidden_refs: vec!["refs/heads/topic".into()],
             solo_ref: Some("refs/heads/main".into()),
         });
-        store::patch_worktree_view_state(
-            &sql,
-            &WorktreeViewPatch {
-                worktree_path: state.worktree_path.clone(),
-                changes: serde_json::from_value::<
-                    std::collections::BTreeMap<String, serde_json::Value>,
-                >(serde_json::to_value(&state).unwrap())
-                .unwrap()
-                .into_iter()
-                .filter(|(key, _)| key != "worktreePath")
-                .collect(),
-            },
-        )
-        .unwrap();
+        patch_full_state(&sql, &state);
         let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
         assert_eq!(restored.graph_reveal, reveal);
         assert_eq!(restored.pinned_ref, state.pinned_ref);
@@ -431,20 +394,7 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
 
         let mut saved = view_state(&case_worktree);
         saved.search = "later save".into();
-        store::patch_worktree_view_state(
-            &sql,
-            &WorktreeViewPatch {
-                worktree_path: saved.worktree_path.clone(),
-                changes: serde_json::from_value::<
-                    std::collections::BTreeMap<String, serde_json::Value>,
-                >(serde_json::to_value(&saved).unwrap())
-                .unwrap()
-                .into_iter()
-                .filter(|(key, _)| key != "worktreePath")
-                .collect(),
-            },
-        )
-        .unwrap();
+        patch_full_state(&sql, &saved);
         drop(sql);
         let reopened = sql_store(case_root.path());
         let read = store::get_worktree_view_state(&reopened, &case_worktree).unwrap();
@@ -461,21 +411,7 @@ fn patch_rejects_oversized_merged_state_without_replacing_saved_record() {
     std::fs::create_dir(&worktree).unwrap();
     let sql = sql_store(root.path());
     let saved = view_state(&worktree);
-    store::patch_worktree_view_state(
-        &sql,
-        &WorktreeViewPatch {
-            worktree_path: saved.worktree_path.clone(),
-            changes:
-                serde_json::from_value::<std::collections::BTreeMap<String, serde_json::Value>>(
-                    serde_json::to_value(&saved).unwrap(),
-                )
-                .unwrap()
-                .into_iter()
-                .filter(|(key, _)| key != "worktreePath")
-                .collect(),
-        },
-    )
-    .unwrap();
+    patch_full_state(&sql, &saved);
     let mut oversized_sections: std::collections::BTreeMap<String, bool> = (0..10)
         .map(|index| (format!("remote:origin:{index}:{}", "x".repeat(900)), false))
         .collect();
@@ -510,21 +446,7 @@ fn missing_and_replaced_worktrees_have_distinct_recovery_behavior() {
     let detached = root.path().join("detached");
     std::fs::create_dir(&worktree).unwrap();
     let sql = sql_store(root.path());
-    store::patch_worktree_view_state(
-        &sql,
-        &WorktreeViewPatch {
-            worktree_path: worktree.to_string_lossy().into_owned(),
-            changes:
-                serde_json::from_value::<std::collections::BTreeMap<String, serde_json::Value>>(
-                    serde_json::to_value(&view_state(&worktree)).unwrap(),
-                )
-                .unwrap()
-                .into_iter()
-                .filter(|(key, _)| key != "worktreePath")
-                .collect(),
-        },
-    )
-    .unwrap();
+    patch_full_state(&sql, &view_state(&worktree));
     std::fs::rename(&worktree, &detached).unwrap();
     let unavailable = store::load_worktree_view_states(&sql).unwrap();
     assert!(unavailable.states.is_empty());

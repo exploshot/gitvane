@@ -102,9 +102,6 @@ mod live_client;
 mod local_clone;
 #[path = "../local_review_quality.rs"]
 mod local_review_quality;
-#[cfg(unix)]
-#[path = "../unit/review_local.rs"]
-mod review_local_binding;
 #[path = "../local_review_workflows.rs"]
 mod local_review_workflows;
 #[path = "../log.rs"]
@@ -125,6 +122,9 @@ mod merge_recovery;
 mod multiplan;
 #[path = "../network_startup.rs"]
 mod network_startup;
+#[cfg(unix)]
+#[path = "../unit/review_local.rs"]
+mod review_local_binding;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gv");
 #[path = "../parity_1859.rs"]
 mod parity_1859;

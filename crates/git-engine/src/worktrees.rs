@@ -19,8 +19,9 @@ use rustix::{fs::Access, io::Errno};
 use shared_errors::{Error, NestedReason, StagedDeletionCause, WorktreePathState};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
-    OperationConsequence, RepositoryStatus, WorkingTreeStatus, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
+    OperationConsequence, RepositoryStatus, StatusEntry, WorkingTreeStatus, Worktree,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    WorktreeUnavailableReason,
 };
 
 pub use shared_types::{
@@ -90,7 +91,7 @@ const PRUNE_OPERATION: &str = "prune";
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_REFUSAL: &str = "staged tree reaches the maximum depth";
 pub(crate) const REMOVE_OPERATION: &str = "remove";
-const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+pub(crate) const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 pub(crate) const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
@@ -1520,8 +1521,21 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, None)
-        .map(|removed| removed.state)
+    let mut staged = None;
+    let removed = stage_worktree_removal(repo_path, worktree_path, force, &mut staged);
+    finish_staged_worktree_removal(removed, staged)
+}
+
+pub fn stage_worktree_removal(
+    repo_path: &str,
+    worktree_path: &str,
+    force: u8,
+    staged: &mut Option<StagedWorktreeRemoval>,
+) -> Result<WorktreeState, Error> {
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, None).map(|removed| {
+        *staged = removed.staged;
+        removed.state
+    })
 }
 
 pub(crate) fn remove_named_worktree(
@@ -1530,8 +1544,10 @@ pub(crate) fn remove_named_worktree(
     name: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None)
-        .map(|removed| removed.state)
+    let RemovedWorktree { state, lease, staged, .. } =
+        remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None)?;
+    drop(lease);
+    finish_staged_worktree_removal(Ok(state), staged)
 }
 
 pub fn remove_worktree_registration(
@@ -1539,14 +1555,6 @@ pub fn remove_worktree_registration(
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
     remove_worktree_internal(repo_path, worktree_path, 0, true, None, None)
-        .map(|removed| removed.state)
-}
-
-pub(crate) fn remove_ignored_only_worktree(
-    repo_path: &str,
-    worktree_path: &str,
-) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false, None, None)
         .map(|removed| removed.state)
 }
 
@@ -1617,11 +1625,20 @@ fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
 fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
+    scanned: Option<&[StatusEntry]>,
 ) -> Result<(Option<NestedBlock>, usize, usize), Error> {
+    let read;
+    let entries = match scanned {
+        Some(entries) => entries,
+        None => {
+            read = crate::status::worktree_status_entries(repo)?;
+            read.as_slice()
+        }
+    };
     let mut nested = None;
     let mut modified = 0;
     let mut untracked = 0;
-    for entry in crate::status::worktree_status_entries(repo)? {
+    for entry in entries {
         if matches!(entry.worktree_status, WorkingTreeStatus::Untracked) {
             untracked += 1;
             let path = crate::path_identity::decode(&entry.path)?;
@@ -1680,8 +1697,81 @@ fn worktree_removal_status(
 struct RemovedWorktree {
     state: WorktreeState,
     lease: std::fs::File,
+    staged: Option<StagedWorktreeRemoval>,
     #[cfg(unix)]
     recovery: crate::merge_cleanup::MergeCleanupRecovery,
+}
+
+pub struct StagedWorktreeRemoval {
+    record: RemovalRecord,
+    record_path: PathBuf,
+    common: PathBuf,
+    in_progress: std::fs::File,
+}
+
+impl Drop for StagedWorktreeRemoval {
+    fn drop(&mut self) {
+        if let Err(error) = self.in_progress.unlock() {
+            tracing::warn!(%error, "worktree staging folder was not unlocked");
+        }
+    }
+}
+
+impl StagedWorktreeRemoval {
+    pub fn delete(self) -> Result<(), Error> {
+        let staged = self.record.staging.join(STAGED_CHECKOUT_DIRECTORY);
+        remove_recorded_checkout(&self.record, &self.record_path)
+            .map_err(|error| staged_deletion_failure(&staged, &error))?;
+        let _reservation = match crate::checkout_reservations::lock_common(&self.common) {
+            Ok(reservation) => reservation,
+            Err(error @ Error::RepositoryLeaseBusy { .. }) => {
+                tracing::info!(%error, "the next prune removes the empty worktree staging folder");
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        if !remove_recorded_staging_directory(&self.record, &self.record_path)? {
+            return Err(Error::WorktreeStagedDeletionFailed {
+                staging_path: self.record.staging.clone(),
+                detail: INVALID_REMOVAL_STAGING_DIRECTORY.to_owned(),
+                cause: StagedDeletionCause::Other,
+            });
+        }
+        remove_removal_record(&self.record_path, REMOVE_OPERATION)
+    }
+}
+
+pub(crate) fn finish_staged_worktree_removal<T>(
+    removed: Result<T, Error>,
+    staged: Option<StagedWorktreeRemoval>,
+) -> Result<T, Error> {
+    let deleted = staged.map_or(Ok(()), StagedWorktreeRemoval::delete);
+    settle_staged_worktree_removal(removed, deleted)
+}
+
+pub fn settle_staged_worktree_removal<T>(
+    removed: Result<T, Error>,
+    deleted: Result<(), Error>,
+) -> Result<T, Error> {
+    match (removed, deleted) {
+        (Err(primary), Err(error)) => {
+            tracing::warn!(%error, "staged worktree files were not deleted");
+            Err(primary)
+        }
+        (Err(primary), Ok(())) => Err(primary),
+        (Ok(value), deleted) => deleted.map(|()| value),
+    }
+}
+
+fn staged_removal_in_progress(staging: &Path) -> Result<bool, Error> {
+    if !matches!(observe_removal_directory(staging)?, RemovalObservation::Directory(_)) {
+        return Ok(false);
+    }
+    match std::fs::File::open(staging).map_err(prune_error)?.try_lock() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(error)) => Err(prune_error(error)),
+    }
 }
 
 fn remove_worktree_internal(
@@ -1765,14 +1855,19 @@ fn remove_worktree_internal(
         }
     }
     let depth_capped = checkout_exists
-        && crate::staged_directory_removal::checkout_reaches_staged_depth_cap(checkout)
-            .map_err(remove_error)?;
+        && crate::staged_directory_removal::path_at_staged_depth_cap(checkout)
+            .map_err(remove_error)?
+            .is_some();
+    let status_checked = checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY;
+    let mut scanned = false;
     let state = if depth_capped {
         let is_current = match repo.workdir() {
             Some(current_path) => paths_match(checkout, current_path)?,
             None => false,
         };
         unavailable_state(Worktree { is_current, ..record.clone() })
+    } else if status_checked {
+        removal_state(&repo, &worktree, &mut scanned)?
     } else {
         worktree_state(&repo, &worktree)?
     };
@@ -1791,14 +1886,17 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    let status_checked = checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY;
     if force < FORCE_OVERRIDE_DIRTY && !status_checked && admin_modules_present(&admin)? {
         return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
     }
 
     if status_checked {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
-        let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
+        let (nested, modified, untracked) = worktree_removal_status(
+            &linked,
+            checkout,
+            scanned.then_some(state.status.entries.as_slice()),
+        )?;
         if let Some(block) = nested {
             return Err(worktree_err(
                 REMOVE_OPERATION,
@@ -1866,6 +1964,7 @@ fn remove_worktree_internal(
         return Ok(RemovedWorktree {
             state,
             lease,
+            staged: None,
             #[cfg(unix)]
             recovery,
         });
@@ -1879,7 +1978,12 @@ fn remove_worktree_internal(
         .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let agent_root = common.join(crate::agent_worktrees::AGENT_WORKTREE_DIRECTORY);
     let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
-    let staging = if checkout_parent.parent() == Some(agent_root.as_path()) {
+    let canonical_parent = checkout_parent.canonicalize().map_err(remove_error)?;
+    let inside_repository = common.file_name() == Some(std::ffi::OsStr::new(GITLINK_FILE))
+        && common.parent().is_some_and(|main| canonical_parent.starts_with(main))
+        && removal_identity(&canonical_parent, REMOVE_OPERATION)?.device
+            == removal_identity(&common, REMOVE_OPERATION)?.device;
+    let staging = if inside_repository || checkout_parent.parent() == Some(agent_root.as_path()) {
         common.join(&name)
     } else {
         checkout_parent.join(&name)
@@ -1887,7 +1991,7 @@ fn remove_worktree_internal(
     let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
     let staged_admin = common.join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?);
     let setup = RemovalProvenance {
-        repository_identity: common,
+        repository_identity: common.clone(),
         original_checkout: checkout.to_path_buf(),
         admin: admin.clone(),
         staging_directory: staging.clone(),
@@ -1905,6 +2009,8 @@ fn remove_worktree_internal(
         remove_removal_record(&record_path, REMOVE_OPERATION)?;
         return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
     }
+    let in_progress = std::fs::File::open(&staging).map_err(remove_error)?;
+    in_progress.try_lock().map_err(remove_error)?;
     #[cfg(unix)]
     std::fs::File::open(
         staging
@@ -1989,19 +2095,10 @@ fn remove_worktree_internal(
             cause: StagedDeletionCause::Other,
         }
     })?;
-    remove_recorded_checkout(&record, &record_path)
-        .map_err(|error| staged_deletion_failure(&staged, &error))?;
-    if !remove_recorded_staging_directory(&record, &record_path)? {
-        return Err(Error::WorktreeStagedDeletionFailed {
-            staging_path: staging_dir,
-            detail: INVALID_REMOVAL_STAGING_DIRECTORY.to_owned(),
-            cause: StagedDeletionCause::Other,
-        });
-    }
-    remove_removal_record(&record_path, REMOVE_OPERATION)?;
     Ok(RemovedWorktree {
         state,
         lease,
+        staged: Some(StagedWorktreeRemoval { record, record_path, common, in_progress }),
         #[cfg(unix)]
         recovery,
     })
@@ -2093,23 +2190,11 @@ fn remove_checkout_with_retry(
                     |path, identity| record_snapshot_quarantine(marker, path, identity, true),
                 )
             } else {
-                let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
+                crate::staged_directory_removal::remove_staged_checkout(
                     staging,
                     STAGED_CHECKOUT_DIRECTORY,
                     staging_identity,
                     checkout_identity,
-                )?;
-                let protected = entries
-                    .iter()
-                    .any(|entry| entry.relative == Path::new(GITLINK_FILE))
-                    .then_some(GITLINK_FILE);
-                crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
-                    &staged,
-                    &entries,
-                    staging_identity,
-                    checkout_identity,
-                    protected,
-                    |path, identity| record_snapshot_quarantine(marker, path, identity, true),
                 )
             }
         };
@@ -2642,6 +2727,19 @@ pub fn remove_worktree_with_branch(
     force: u8,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
+    let mut staged = None;
+    let removed =
+        stage_worktree_removal_with_branch(repo_path, request, force, environment, &mut staged);
+    finish_staged_worktree_removal(removed, staged)
+}
+
+pub fn stage_worktree_removal_with_branch(
+    repo_path: &str,
+    request: &WorktreeRemoveWithBranchRequest,
+    force: u8,
+    environment: crate::GitEnvironmentPolicy,
+    staged: &mut Option<StagedWorktreeRemoval>,
+) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     #[cfg(unix)]
     let initial_recovery = {
@@ -2675,7 +2773,7 @@ pub fn remove_worktree_with_branch(
         });
     }
 
-    let removed = remove_worktree_internal(
+    let mut removed = remove_worktree_internal(
         repo_path,
         &state.worktree.path,
         force,
@@ -2683,16 +2781,13 @@ pub fn remove_worktree_with_branch(
         None,
         Some(&request.branch_name),
     )?;
+    *staged = removed.staged.take();
     #[cfg(unix)]
-    let removed = {
-        let mut removed = removed;
-        for outcome in preflight_recovery.outcomes.into_iter().chain(initial_recovery.outcomes) {
-            if !removed.state.cleanup_recovery.iter().any(|later| later.path == outcome.path) {
-                removed.state.cleanup_recovery.push(outcome);
-            }
+    for outcome in preflight_recovery.outcomes.into_iter().chain(initial_recovery.outcomes) {
+        if !removed.state.cleanup_recovery.iter().any(|later| later.path == outcome.path) {
+            removed.state.cleanup_recovery.push(outcome);
         }
-        removed
-    };
+    }
     let delete_request = BranchDeleteRequest {
         branch_name: request.branch_name.clone(),
         force: true,
@@ -2886,6 +2981,7 @@ fn prune_worktrees_inner(
         recovered: mut recovered_staged_paths,
         unrecovered: mut unrecovered_staged_paths,
         depth_capped,
+        in_progress,
     } = recover_staged_removals(
         &common,
         &mut checkout_parents,
@@ -2978,6 +3074,8 @@ fn prune_worktrees_inner(
         &checkout_parents,
         &unproved_listing_parents,
     )?);
+    unrecovered_staged_paths
+        .retain(|path| Path::new(path).file_name().is_none_or(|name| !in_progress.contains(name)));
     unrecovered_staged_paths.sort();
     unrecovered_staged_paths.dedup();
     let mut staged_path_outcomes = recovered_staged_paths
@@ -3035,6 +3133,7 @@ fn recover_staged_removals(
     let mut recovered = Vec::new();
     let mut unrecovered = Vec::new();
     let mut depth_capped = Vec::new();
+    let mut in_progress = HashSet::new();
     for entry in entries {
         let entry = entry.map_err(prune_error)?;
         let name = entry.file_name();
@@ -3054,6 +3153,10 @@ fn recover_staged_removals(
             RemovalRecordRead::Checkout(record)
                 if removal_record_matches(common, &marker, &record) =>
             {
+                if staged_removal_in_progress(&record.staging)? {
+                    in_progress.insert(entry.file_name());
+                    continue;
+                }
                 let parent = record.checkout.parent().ok_or_else(|| {
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                 })?;
@@ -3121,7 +3224,7 @@ fn recover_staged_removals(
     }
     recovered.sort();
     unrecovered.sort();
-    Ok(StagedRemovalRecovery { recovered, unrecovered, depth_capped })
+    Ok(StagedRemovalRecovery { recovered, unrecovered, depth_capped, in_progress })
 }
 
 #[derive(Default)]
@@ -3129,6 +3232,7 @@ struct StagedRemovalRecovery {
     recovered: Vec<String>,
     unrecovered: Vec<String>,
     depth_capped: Vec<String>,
+    in_progress: HashSet<std::ffi::OsString>,
 }
 
 fn read_removal_record(path: &Path) -> RemovalRecordRead {
@@ -3362,11 +3466,22 @@ fn recover_staged_removal(
         }
     }
     let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
-    let checkout = match_removal_directory(&record.checkout, &record.checkout_identity)?;
+    let mut checkout = match_removal_directory(&record.checkout, &record.checkout_identity)?;
     let staging = match_removal_directory(&record.staging, &record.staging_identity)?;
     let staged_checkout = match_removal_directory(&staged, &record.checkout_identity)?;
-    let admin = match_removal_directory(&record.admin, &record.admin_identity)?;
+    let mut admin = match_removal_directory(&record.admin, &record.admin_identity)?;
     let staged_admin = match_removal_directory(&record.staged_admin, &record.admin_identity)?;
+    let gitlink = format!("{GITDIR_PREFIX}{}", record.admin.display());
+    if staged_admin == RemovalMatch::Missing {
+        let added_again = checkout == RemovalMatch::Mismatch
+            && removal_link_matches(&record.checkout.join(GITLINK_FILE), &gitlink, false);
+        if admin == RemovalMatch::Mismatch || added_again {
+            admin = RemovalMatch::Missing;
+        }
+        if admin == RemovalMatch::Missing && checkout == RemovalMatch::Mismatch {
+            checkout = RemovalMatch::Missing;
+        }
+    }
     if [&checkout, &staging, &staged_checkout, &admin, &staged_admin]
         .iter()
         .any(|state| **state == RemovalMatch::Mismatch)
@@ -3393,7 +3508,7 @@ fn recover_staged_removal(
     if staged_checkout == RemovalMatch::Present
         && !removal_link_matches(
             &staged.join(GITLINK_FILE),
-            &format!("{GITDIR_PREFIX}{}", record.admin.display()),
+            &gitlink,
             admin == RemovalMatch::Missing,
         )
     {
@@ -4706,6 +4821,25 @@ pub(crate) fn worktree_state(
     repo: &Repository,
     worktree: &GitWorktree,
 ) -> Result<WorktreeState, Error> {
+    worktree_state_with(repo, worktree, get_repository_status)
+}
+
+fn removal_state(
+    repo: &Repository,
+    worktree: &GitWorktree,
+    scanned: &mut bool,
+) -> Result<WorktreeState, Error> {
+    worktree_state_with(repo, worktree, |path| {
+        *scanned = true;
+        crate::status::get_worktree_status(path)
+    })
+}
+
+fn worktree_state_with(
+    repo: &Repository,
+    worktree: &GitWorktree,
+    read_status: impl FnOnce(&str) -> Result<RepositoryStatus, Error>,
+) -> Result<WorktreeState, Error> {
     let worktree_path = worktree.path();
     let mut record = worktree_record(repo, worktree)?;
     record.is_current = match repo.workdir() {
@@ -4722,8 +4856,7 @@ pub(crate) fn worktree_state(
         return Ok(unavailable_state(record));
     }
     let path = record.path.clone();
-    let status =
-        with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
+    let status = with_admitted_worktree(Path::new(&path), STATE_OPERATION, || read_status(&path))?;
 
     Ok(WorktreeState { cleanup_recovery: Vec::new(), worktree: record, status })
 }
@@ -5411,10 +5544,13 @@ fn inspect_worktree_removal(
     }
     let worktree =
         require_linked_worktree(repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
-    let state = worktree_state(repo, &worktree)?;
+    let mut scanned = false;
+    let state = removal_state(repo, &worktree, &mut scanned)?;
     let branch = require_local_branch(repo, &request.branch_name, operation)?;
     let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?.id();
-    let blockers = worktree_removal_blockers(repo, &state, &branch, &request.branch_name, force)?;
+    let entries = scanned.then_some(state.status.entries.as_slice());
+    let blockers =
+        worktree_removal_blockers(repo, &state, entries, &branch, &request.branch_name, force)?;
 
     Ok((state, blockers, tip))
 }
@@ -5422,6 +5558,7 @@ fn inspect_worktree_removal(
 fn worktree_removal_blockers(
     repo: &Repository,
     state: &WorktreeState,
+    scanned: Option<&[StatusEntry]>,
     branch: &Branch<'_>,
     branch_name: &str,
     force: u8,
@@ -5438,7 +5575,7 @@ fn worktree_removal_blockers(
         let linked =
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
         let (nested, modified, untracked) =
-            worktree_removal_status(&linked, Path::new(&state.worktree.path))?;
+            worktree_removal_status(&linked, Path::new(&state.worktree.path), scanned)?;
         if let Some(block) = nested {
             blockers.push(ConsequenceBlocker::NestedRepository {
                 path: block.path.display().to_string(),

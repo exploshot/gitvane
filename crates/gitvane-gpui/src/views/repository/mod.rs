@@ -5549,6 +5549,16 @@ impl RepositoryView {
         self.graph_selected.is_none() && self.shown_stash.is_none()
     }
 
+    pub fn right_controls_width_px(&self) -> f32 {
+        if self.management.tab().is_some() {
+            theme::MANAGEMENT_OVERLAY_WIDTH_PX
+        } else if self.subview == RepositorySubview::History && self.shows_working_column() {
+            self.inspector.rendered_width()
+        } else {
+            0.0
+        }
+    }
+
     fn toggle_focus(&mut self, cx: &mut Context<Self>) {
         self.diff_pane.toggle_expanded();
         self.drag = None;

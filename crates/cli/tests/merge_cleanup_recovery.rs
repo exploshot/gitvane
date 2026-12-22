@@ -396,6 +396,14 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_worktree_holds_a_deta
     });
 }
 
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_origin_no_longer_exists() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        let missing = submodule.join(NESTED_WORKTREE);
+        git_in(submodule, &["remote", "set-url", "origin", missing.to_str().unwrap()]);
+    });
+}
+
 fn assert_cleanup_keeps_submodule_work(leave_work: fn(&Path)) {
     let fixture = common::repository();
     let worktree = submodule_worktree(&fixture);

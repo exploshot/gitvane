@@ -7,7 +7,10 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::copy::{HISTORY_LOAD_FAILED, IDENTITY_LOAD_FAILED};
-use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
+use gitvane_gpui::element_ids::{
+    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_SELECTOR, GRAPH_LIST_SELECTOR,
+    TOAST_HOST_ID, commit_row_selector,
+};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
@@ -321,6 +324,32 @@ pub(crate) fn mount<'a>(
         "repository never became ready",
     );
     mounted
+}
+
+#[test]
+fn a_toast_leaves_the_commit_composer_visible_and_clickable() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.wait_until(
+        |mounted| mounted.present(COMPOSER_OPTIONS_ID.to_owned()),
+        "commit composer never appeared",
+    );
+    mounted.messages.update(mounted.cx, |messages, cx| {
+        messages.push(HISTORY_LOAD_FAILED, None, cx);
+    });
+    mounted.redraw();
+    let toast = support::bounds(mounted.cx, TOAST_HOST_ID.to_owned()).expect("toast");
+    let composer = support::bounds(mounted.cx, COMPOSER_SELECTOR.to_owned()).expect("composer");
+    assert!(toast.size.height > px(0.0));
+    assert!(!toast.intersects(&composer), "{toast:?} {composer:?}");
+    click_support::click(mounted.cx, COMPOSER_OPTIONS_ID.to_owned());
+    mounted.wait_until(
+        |mounted| mounted.present(COMPOSER_PUSH_AFTER_ID.to_owned()),
+        "commit options never opened",
+    );
 }
 
 #[test]

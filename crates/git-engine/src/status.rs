@@ -140,7 +140,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = repository_status_in(&repo, checkpoint)?;
+    let status = repository_status_in(&repo, None, checkpoint)?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -283,26 +283,32 @@ fn hash_workdir_file(
 }
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, &|| Ok(()))
+    repository_status(repo_path, None, &|| Ok(()))
+}
+
+pub(crate) fn get_worktree_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
+    repository_status(repo_path, Some(UntrackedFilesMode::Normal), &|| Ok(()))
 }
 
 pub fn get_repository_status_with_checkpoint(
     repo_path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, checkpoint)
+    repository_status(repo_path, None, checkpoint)
 }
 
 fn repository_status(
     repo_path: &str,
+    untracked_mode: Option<UntrackedFilesMode>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     let bounded = with_deadline(checkpoint, STATUS_RUN_DEADLINE, STATUSES_OPERATION);
-    with_read_repository(repo_path, |repo| repository_status_in(repo, &bounded))
+    with_read_repository(repo_path, |repo| repository_status_in(repo, untracked_mode, &bounded))
 }
 
 fn repository_status_in(
     repo: &Repository,
+    untracked_mode: Option<UntrackedFilesMode>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     if repo.workdir().is_none() {
@@ -310,7 +316,10 @@ fn repository_status_in(
     }
     let (head, head_sha, detached) = head_info(repo)?;
     let merge_state = merge_state(repo)?;
-    let untracked_mode = untracked_files_mode(repo)?;
+    let untracked_mode = match untracked_mode {
+        Some(mode) => mode,
+        None => untracked_files_mode(repo)?,
+    };
     let entries = cli_status_entries(repo, &untracked_mode, checkpoint)?;
     Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }

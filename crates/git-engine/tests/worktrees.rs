@@ -1252,6 +1252,77 @@ fn prune_replays_recorded_removal_across_checkout_admin_and_partial_deletion_cra
 
 #[cfg(unix)]
 #[test]
+fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_interrupted_one() {
+    for interrupted in [false, true] {
+        let fixture = build_fixture(&format!("staged-removal-{interrupted}"));
+        let added = git_engine::add_worktree(
+            repo_path(&fixture),
+            FEATURE_WORKTREE_NAME,
+            FEATURE_WORKTREE_PATH,
+            FEATURE_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("worktree must be created");
+        let checkout = PathBuf::from(&added.worktree.path);
+        let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+        let mut staged = None;
+        git_engine::stage_worktree_removal(
+            repo_path(&fixture),
+            &added.worktree.path,
+            0,
+            &mut staged,
+        )
+        .expect("removal must be staged");
+        let staged = staged.expect("files must still wait for deletion");
+        assert!(!checkout.exists());
+        let records: Vec<_> = std::fs::read_dir(&recovery)
+            .expect("recovery directory")
+            .map(|entry| entry.expect("record").file_name())
+            .collect();
+        assert_eq!(records.len(), 1);
+        let staging = fixture.repo.commondir().join(&records[0]);
+        let waiting = staging.join(STAGED_CHECKOUT_DIRECTORY).join(README_FILE);
+        assert!(waiting.is_file());
+
+        git_engine::add_worktree(
+            repo_path(&fixture),
+            HEALTHY_WORKTREE_NAME,
+            HEALTHY_WORKTREE_PATH,
+            HEALTHY_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("the repository must accept changes while files wait for deletion");
+        git_engine::add_worktree(
+            repo_path(&fixture),
+            FEATURE_WORKTREE_NAME,
+            FEATURE_WORKTREE_PATH,
+            PRUNABLE_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("the removed path must be free again");
+        let during = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must run");
+        assert!(during.recovered_staged_paths.is_empty());
+        assert!(during.unrecovered_staged_paths.is_empty());
+        assert!(waiting.is_file());
+
+        if interrupted {
+            drop(staged);
+            let recovered =
+                git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must recover");
+            assert_eq!(recovered.recovered_staged_paths.len(), 1);
+            assert!(recovered.unrecovered_staged_paths.is_empty());
+        } else {
+            staged.delete().expect("files must be deleted");
+        }
+        assert!(!staging.exists());
+        assert!(!recovery.exists());
+        assert!(checkout.join(README_FILE).is_file());
+        assert_eq!(fixture.repo.worktrees().expect("worktrees").len(), 2);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn prune_reports_a_record_whose_staged_checkout_identity_was_replaced() {
     let fixture = build_fixture("recorded-removal-replaced");
     let removal = recorded_removal(&fixture);

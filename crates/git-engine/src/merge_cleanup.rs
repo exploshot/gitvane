@@ -16,7 +16,6 @@ use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 #[cfg(unix)]
 use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
-use crate::reset::REMOTE_REFS_GLOB;
 use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
@@ -29,6 +28,7 @@ use crate::staged_directory_removal::{
 #[cfg(not(unix))]
 use crate::staged_directory_removal::{record_snapshot_directory, remove_snapshot_directory};
 use crate::status::worktree_ignored_path_count;
+use crate::submodule_removal::submodule_history_block;
 use crate::worktrees::{get_worktree_state, list_worktrees};
 
 const OPERATION: &str = "merge_cleanup";
@@ -995,46 +995,6 @@ fn submodule_output(
     Ok(output.stdout)
 }
 
-struct SubmoduleHistory {
-    head: Option<Oid>,
-    unpushed: bool,
-}
-
-fn submodule_history(git_dir: &Path) -> Result<SubmoduleHistory, Error> {
-    let history_error = |error| git_err(OPERATION, error);
-    let target = |repository: &Repository, name: &str| match repository.refname_to_id(name) {
-        Ok(oid) => Ok(Some(oid)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(history_error(error)),
-    };
-    let repository = Repository::open_bare(git_dir).map_err(history_error)?;
-    let head = target(&repository, HEAD_REFERENCE)?;
-    let mut walk = repository.revwalk().map_err(history_error)?;
-    if let Some(head) = head {
-        walk.push(head).map_err(history_error)?;
-    }
-    for reference in repository.references().map_err(history_error)? {
-        let reference = reference.map_err(history_error)?;
-        if reference.is_tag() || reference.is_remote() {
-            continue;
-        }
-        if let Some(tip) = target(&repository, reference.name().map_err(history_error)?)? {
-            walk.push(tip).map_err(history_error)?;
-        }
-    }
-    for name in repository.worktrees().map_err(history_error)?.iter() {
-        let name = name.map_err(history_error)?;
-        let admin = repository.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
-        let linked = Repository::open_bare(admin).map_err(history_error)?;
-        if let Some(tip) = target(&linked, HEAD_REFERENCE)? {
-            walk.push(tip).map_err(history_error)?;
-        }
-    }
-    walk.hide_glob(REMOTE_REFS_GLOB).map_err(history_error)?;
-    let unpushed = walk.next().transpose().map_err(history_error)?.is_some();
-    Ok(SubmoduleHistory { head, unpushed })
-}
-
 fn check_submodule_work(
     linked: &Repository,
     original_path: &str,
@@ -1044,6 +1004,11 @@ fn check_submodule_work(
     let checkout = linked
         .workdir()
         .ok_or_else(|| Error::Validation { reason: CHECKOUT_REQUIRED.to_owned() })?;
+    let open =
+        |git_dir: &Path| Repository::open_bare(git_dir).map_err(|error| git_err(OPERATION, error));
+    let unsaved = |module: &Repository| {
+        submodule_history_block(module, linked.path(), checkout).map(|block| block.is_some())
+    };
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
     for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE) {
         let relative = std::str::from_utf8(&entry.path).map_err(cleanup_git_error)?;
@@ -1052,14 +1017,19 @@ fn check_submodule_work(
         let Some(git_dir) = submodule_git_dir(&work_tree, &original)? else {
             let admin = linked.path().join(MODULES_DIRECTORY).join(relative);
             let present = std::fs::exists(&admin).map_err(cleanup_git_error)?;
-            if present && submodule_history(&admin)?.unpushed {
+            if present && unsaved(&open(&admin)?)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
             }
             continue;
         };
         let status = submodule_output(&git_dir, &work_tree, environment, status_arguments)?;
-        let history = submodule_history(&git_dir)?;
-        if !status.is_empty() || history.head != Some(entry.id) || history.unpushed {
+        let module = open(&git_dir)?;
+        let head = match module.refname_to_id(HEAD_REFERENCE) {
+            Ok(head) => Some(head),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if !status.is_empty() || head != Some(entry.id) || unsaved(&module)? {
             return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
         }
     }

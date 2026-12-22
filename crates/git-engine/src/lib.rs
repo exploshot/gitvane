@@ -409,13 +409,14 @@ pub use working_file::{
 pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
     BranchStart, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathReason, StagedPathStatus,
-    WorktreeBranch, WorktreePlacement, WorktreePruneResult, WorktreeStatusReader,
-    add_detached_worktree, add_worktree, add_worktree_at_revision,
+    StagedWorktreeRemoval, WorktreeBranch, WorktreePlacement, WorktreePruneResult,
+    WorktreeStatusReader, add_detached_worktree, add_worktree, add_worktree_at_revision,
     add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states_with_hook, list_worktrees,
     preview_worktree_removal_with_branch, prune_worktrees, prune_worktrees_with, remove_worktree,
     remove_worktree_registration, remove_worktree_with_branch, set_worktree_lock,
+    settle_staged_worktree_removal, stage_worktree_removal, stage_worktree_removal_with_branch,
     validate_worktree_state_paths,
 };
 
@@ -513,7 +514,7 @@ mod branch_removal;
 pub use branch_removal::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
     delete_branch_if_tip, remove_branch_and_worktree, remove_branch_and_worktree_with,
-    undo_branch_removal,
+    stage_branch_and_worktree_removal, undo_branch_removal,
 };
 mod stack_merge_detection;
 pub use stack_merge_detection::{

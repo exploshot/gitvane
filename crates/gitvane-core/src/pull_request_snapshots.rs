@@ -17,8 +17,7 @@ use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
-    PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotDelta, SnapshotMark,
-    SnapshotResource, SnapshotUpsert,
+    PullRequestSnapshotKey, SnapshotDelta, SnapshotMark, SnapshotResource, SnapshotUpsert,
 };
 use tokio::sync::Mutex;
 use workspace_runtime::jobs::GitScheduler;
@@ -71,12 +70,7 @@ pub async fn snapshot_key(
     Ok(PullRequestSnapshotKey { provider_repository_id: repository.id.as_str().to_owned(), number })
 }
 
-pub struct SyncedSnapshot {
-    pub status: PullRequestSnapshotStatus,
-    pub budget_failure: Option<Error>,
-    pub fallback_reason: Option<Error>,
-    pub mirror_failure: Option<Error>,
-}
+pub type SyncedSnapshot = OfflineSync;
 
 fn not_cached(table: &'static str) -> Error {
     Error::RecordNotFound { table, detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned() }
@@ -479,7 +473,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
         let provider_account_id = provider_account_id.to_owned();
         Box::pin(async move {
             let connection = self.provider.connection_for_account(&provider_account_id).await?;
-            let synced = sync_pull_request_impl(
+            sync_pull_request_impl(
                 &self.scheduler,
                 &self.app_data_dir,
                 &self.store,
@@ -487,13 +481,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
                 &self.open_reviews,
             )
-            .await?;
-            Ok(OfflineSync {
-                status: synced.status,
-                budget_failure: synced.budget_failure,
-                fallback_reason: synced.fallback_reason,
-                mirror_failure: synced.mirror_failure,
-            })
+            .await
         })
     }
 }
@@ -794,31 +782,20 @@ impl DeltaSource for AdapterSnapshotSource {
                     replace: false,
                 }),
                 ConditionalFetch::Fresh { value, validator, server_at } => {
-                    let request = &request;
-                    let mut checks = collect_pages(
-                        (value.runs.items, value.runs.next_cursor),
-                        |cursor| async move {
-                            let page = self
-                                .adapter()
-                                .checks(&self.repository_identity, request, cursor, false)
-                                .await?;
-                            Ok((page.items, page.next_cursor))
-                        },
-                    )
-                    .await?;
-                    checks.extend(
-                        collect_pages(
-                            (value.statuses.items, value.statuses.next_cursor),
-                            |cursor| async move {
+                    let mut checks = Vec::new();
+                    for (page, statuses) in [(value.runs, false), (value.statuses, true)] {
+                        let request = &request;
+                        checks.extend(
+                            collect_pages((page.items, page.next_cursor), |cursor| async move {
                                 let page = self
                                     .adapter()
-                                    .checks(&self.repository_identity, request, cursor, true)
+                                    .checks(&self.repository_identity, request, cursor, statuses)
                                     .await?;
                                 Ok((page.items, page.next_cursor))
-                            },
-                        )
-                        .await?,
-                    );
+                            })
+                            .await?,
+                        );
+                    }
                     let mark = server_mark(validator, None, server_at)?;
                     Ok(snapshot_delta(&head_oid, checks, mark, true))
                 }

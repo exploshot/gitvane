@@ -758,36 +758,24 @@ pub async fn get_provider_reference_impl(
         connection.review_decision(&identity, number),
     );
     let mut diagnostics = Vec::new();
-    let checks = match checks {
-        Ok(page) => Some(page),
-        Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic {
-                kind: ProviderReviewDiagnosticKind::Checks,
-                message: error.to_string(),
-            });
-            None
-        }
-    };
-    let statuses = match statuses {
-        Ok(page) => Some(page),
-        Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic {
-                kind: ProviderReviewDiagnosticKind::Statuses,
-                message: error.to_string(),
-            });
-            None
-        }
-    };
-    let review_decision = match review_decision {
-        Ok(decision) => decision,
-        Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic {
-                kind: ProviderReviewDiagnosticKind::Approvals,
-                message: error.to_string(),
-            });
-            None
-        }
-    };
+    let checks = page_or_diagnostic(
+        checks.map(Some),
+        ProviderReviewDiagnosticKind::Checks,
+        None,
+        &mut diagnostics,
+    );
+    let statuses = page_or_diagnostic(
+        statuses.map(Some),
+        ProviderReviewDiagnosticKind::Statuses,
+        None,
+        &mut diagnostics,
+    );
+    let review_decision = page_or_diagnostic(
+        review_decision,
+        ProviderReviewDiagnosticKind::Approvals,
+        None,
+        &mut diagnostics,
+    );
     Ok(ProviderReferenceOutcome::PullRequest {
         request: request_dto(request),
         checks,

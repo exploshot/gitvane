@@ -88,135 +88,101 @@ impl FactRefreshConnection for Connection {
     }
 }
 
+macro_rules! forward_provider_command_methods {
+    ($(fn $name:ident<$lifetime:lifetime>($($argument:ident: $argument_type:ty),* $(,)?)
+        -> $result:ty => $method:ident;)+) => {
+        $(fn $name<$lifetime>(&$lifetime self, $($argument: $argument_type),*) -> $result {
+            Box::pin(self.adapter.$method($($argument),*))
+        })+
+    };
+}
+
 impl ProviderCommandConnection for Connection {
+    forward_provider_command_methods! {
+        fn token_write_access<'a>() -> ProviderFuture<'a, TokenWriteAccess> => token_write_access;
+
+        fn repository<'a>(
+            locator: &'a identity::RepositoryLocator,
+        ) -> ProviderFuture<'a, domain::RepositorySummary> => repository_within_token_scope;
+
+        fn repository_by_remote_id<'a>(
+            remote_id: &'a identity::RemoteRepositoryId,
+        ) -> ProviderFuture<'a, domain::RepositorySummary> => repository_by_remote_id_within_token_scope;
+
+        fn issues<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            cursor: PageCursor,
+            state: ProviderIssueState,
+        ) -> ProviderFuture<'a, providers::transport::pagination::Page<ProviderIssue>> => list_issues;
+
+        fn issue<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, ProviderIssue> => issue;
+
+        fn reference_issue<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, Option<ProviderIssue>> => reference_issue;
+
+        fn transition_issue<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+            transition: shared_types::provider::ProviderIssueTransition,
+        ) -> ProviderFuture<'a, ProviderIssue> => transition_issue;
+
+        fn request<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, domain::ChangeRequest> => request;
+
+        fn review_decision<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> => review_decision;
+
+        fn pull_request_events<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>> => pull_request_events;
+
+        fn files<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+            cursor: PageCursor,
+        ) -> ProviderFuture<'a, ProviderFilePage> => files;
+
+        fn comments<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+            cursor: PageCursor,
+        ) -> ProviderFuture<'a, ProviderCommentPage> => comments;
+
+        fn checks<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            request: &'a domain::ChangeRequest,
+            cursor: PageCursor,
+            statuses: bool,
+        ) -> ProviderFuture<'a, ProviderCheckPage> => checks;
+
+        fn approvals<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, CapabilityOutcome<()>> => approvals;
+
+        fn job_log<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            check_id: &'a str,
+            search_query: Option<&'a str>,
+        ) -> ProviderFuture<'a, domain::JobLog> => job_log;
+    }
+
     fn scope(&self) -> &identity::AccountScope {
         self.adapter.scope()
     }
 
     fn can_review(&self) -> bool {
         Connection::can_review(self)
-    }
-
-    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
-        Box::pin(self.adapter.token_write_access())
-    }
-
-    fn repository<'a>(
-        &'a self,
-        locator: &'a identity::RepositoryLocator,
-    ) -> ProviderFuture<'a, domain::RepositorySummary> {
-        Box::pin(self.adapter.repository_within_token_scope(locator))
-    }
-
-    fn repository_by_remote_id<'a>(
-        &'a self,
-        remote_id: &'a identity::RemoteRepositoryId,
-    ) -> ProviderFuture<'a, domain::RepositorySummary> {
-        Box::pin(self.adapter.repository_by_remote_id_within_token_scope(remote_id))
-    }
-
-    fn issues<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        cursor: PageCursor,
-        state: ProviderIssueState,
-    ) -> ProviderFuture<'a, providers::transport::pagination::Page<ProviderIssue>> {
-        Box::pin(self.adapter.list_issues(repository, cursor, state))
-    }
-
-    fn issue<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, ProviderIssue> {
-        Box::pin(self.adapter.issue(repository, number))
-    }
-
-    fn reference_issue<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, Option<ProviderIssue>> {
-        Box::pin(self.adapter.reference_issue(repository, number))
-    }
-
-    fn transition_issue<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-        transition: shared_types::provider::ProviderIssueTransition,
-    ) -> ProviderFuture<'a, ProviderIssue> {
-        Box::pin(self.adapter.transition_issue(repository, number, transition))
-    }
-
-    fn request<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, domain::ChangeRequest> {
-        Box::pin(self.adapter.request(repository, number))
-    }
-
-    fn review_decision<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
-        Box::pin(self.adapter.review_decision(repository, number))
-    }
-
-    fn pull_request_events<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>>
-    {
-        Box::pin(self.adapter.pull_request_events(repository, number))
-    }
-
-    fn files<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'a, ProviderFilePage> {
-        Box::pin(self.adapter.files(repository, number, cursor))
-    }
-
-    fn comments<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'a, ProviderCommentPage> {
-        Box::pin(self.adapter.comments(repository, number, cursor))
-    }
-
-    fn checks<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        request: &'a domain::ChangeRequest,
-        cursor: PageCursor,
-        statuses: bool,
-    ) -> ProviderFuture<'a, ProviderCheckPage> {
-        Box::pin(self.adapter.checks(repository, request, cursor, statuses))
-    }
-
-    fn approvals<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, CapabilityOutcome<()>> {
-        Box::pin(self.adapter.approvals(repository, number))
-    }
-
-    fn job_log<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        check_id: &'a str,
-        search_query: Option<&'a str>,
-    ) -> ProviderFuture<'a, domain::JobLog> {
-        Box::pin(self.adapter.job_log(repository, check_id, search_query))
     }
 
     fn write_review_comment<'a>(

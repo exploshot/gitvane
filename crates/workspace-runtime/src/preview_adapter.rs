@@ -145,6 +145,15 @@ struct SnapshotRoot {
     inode: u64,
 }
 
+fn root_matches_expected(root: &Path, expected: &SnapshotRoot) -> Result<bool> {
+    let current = root.canonicalize().map_err(|error| source_io_error(root, error))?;
+    let metadata = current.metadata().map_err(|error| source_io_error(&current, error))?;
+    Ok(current == expected.path
+        && metadata.is_dir()
+        && metadata.dev() == expected.device
+        && metadata.ino() == expected.inode)
+}
+
 pub struct PreviewAdapterState {
     root: PathBuf,
     expected_root: Option<SnapshotRoot>,
@@ -312,18 +321,10 @@ impl PreviewAdapterState {
     }
 
     fn ensure_root(&mut self) -> bool {
-        let checked = (|| {
-            let Some(expected) = &self.expected_root else {
-                return Ok(false);
-            };
-            let current =
-                self.root.canonicalize().map_err(|error| source_io_error(&self.root, error))?;
-            let metadata = current.metadata().map_err(|error| source_io_error(&current, error))?;
-            Ok(current == expected.path
-                && metadata.is_dir()
-                && metadata.dev() == expected.device
-                && metadata.ino() == expected.inode)
-        })();
+        let checked = match &self.expected_root {
+            Some(expected) => root_matches_expected(&self.root, expected),
+            None => Ok(false),
+        };
         let valid = match checked {
             Ok(valid) => valid,
             Err(error) => {

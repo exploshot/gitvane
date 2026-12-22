@@ -31,7 +31,7 @@ use crate::repository_scope::{RepositoryScope, repository_identity_from_director
 
 const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
-const PREVIEW_LIVENESS_UNKNOWN: &str =
+pub const PREVIEW_LIVENESS_UNKNOWN: &str =
     "preview guest liveness cannot be proven; resources were retained";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
 const PREVIEW_PROJECT_ROOT_UNAVAILABLE: &str = "preview project root is unavailable";
@@ -472,22 +472,20 @@ impl PreviewService {
         for record in sessions {
             if record.owner_process_identity.is_some()
                 && !unavailable.contains_key(&record.session.identity)
-            {
-                if let Err(error) = Self::claim_for_recovery(
+                && let Err(error) = Self::claim_for_recovery(
                     store,
                     &mut claims,
                     &record.session.identity,
                     record.session.generation,
                     owner_process_identity,
-                ) {
-                    tracing::error!(
-                        identity = ?record.session.identity,
-                        %error,
-                        "preview recovery could not claim a session"
-                    );
-                    unavailable
-                        .insert(record.session.identity.clone(), PreviewUnavailable::Workspace);
-                }
+                )
+            {
+                tracing::error!(
+                    identity = ?record.session.identity,
+                    %error,
+                    "preview recovery could not claim a session"
+                );
+                unavailable.insert(record.session.identity.clone(), PreviewUnavailable::Workspace);
             }
         }
         for (identity, claimed) in claims {
@@ -601,13 +599,12 @@ impl PreviewService {
         if record.session.generation != generation {
             return Err(state_error());
         }
-        if let Some(owner) = &record.owner_process_identity {
-            if agents::process_identity_live_json(owner)
+        if let Some(owner) = &record.owner_process_identity
+            && agents::process_identity_live_json(owner)
                 .map_err(|error| Error::Ipc { detail: error.to_string() })?
-            {
-                claims.insert(identity.clone(), false);
-                return Ok(false);
-            }
+        {
+            claims.insert(identity.clone(), false);
+            return Ok(false);
         }
         let claimed = store.claim_preview_session_owner(
             identity.clone(),
@@ -948,7 +945,9 @@ impl PreviewService {
         pull_request_id: &str,
         revision: &str,
     ) -> Result<PreviewIdentityOutcome> {
-        let id = RecordId::parse(pull_request_id)?;
+        let Ok(id) = RecordId::parse(pull_request_id) else {
+            return Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest));
+        };
         let repository_identity = repository_identity_from_directory(common)?;
         let common_path = LocalDirectoryPath::parse(common.to_str().ok_or_else(invalid)?)?;
         let Some(repository) = self.store.find_repository_by_canonical_git_dir(common_path).await?
@@ -988,7 +987,11 @@ impl PreviewService {
         common: &Path,
         pull_request_id: &str,
     ) -> Result<PreviewComparisonIdentityOutcome> {
-        let id = RecordId::parse(pull_request_id)?;
+        let Ok(id) = RecordId::parse(pull_request_id) else {
+            return Ok(PreviewComparisonIdentityOutcome::Unavailable(
+                PreviewUnavailable::PullRequest,
+            ));
+        };
         let Some(pull_request) = self.store.find_pull_request(id).await? else {
             return Ok(PreviewComparisonIdentityOutcome::Unavailable(
                 PreviewUnavailable::PullRequest,
@@ -1159,9 +1162,9 @@ impl PreviewService {
         if let Some(PreviewWorkspace::Live { guest, guest_running, last_activity, .. }) =
             live.get_mut(&identity)
         {
-            let chunks = guest.logs()?;
+            let logs_result = guest.logs();
             let exit = if *guest_running { guest.wait() } else { Ok(None) };
-            {
+            if let Ok(chunks) = &logs_result {
                 let mut logs = self.logs.lock().map_err(|_| state_error())?;
                 if logs.is_empty() {
                     return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
@@ -1170,27 +1173,31 @@ impl PreviewService {
                 let Some(buffer) = logs.get_mut(&identity) else {
                     return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
                 };
-                for chunk in &chunks {
+                for chunk in chunks {
                     buffer.push(chunk, capacity)?;
                 }
             }
-            match exit {
-                Ok(None)
+            match (logs_result, exit) {
+                (Err(error), _) => {
+                    terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
+                    guest_failure = Some(error);
+                }
+                (Ok(_), Ok(None))
                     if *guest_running
                         && self.clock.now().saturating_duration_since(*last_activity)
                             >= PREVIEW_IDLE_TIMEOUT =>
                 {
                     terminal = Some((PreviewStopReason::Completed, None));
                 }
-                Ok(None) => {
+                (Ok(_), Ok(None)) => {
                     if activity {
                         *last_activity = self.clock.now();
                     }
                 }
-                Ok(Some(())) => {
+                (Ok(_), Ok(Some(()))) => {
                     terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
                 }
-                Err(error) => {
+                (Ok(_), Err(error)) => {
                     terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
                     guest_failure = Some(error);
                 }
@@ -1893,30 +1900,40 @@ impl PreviewService {
         generation: u64,
         error: &Error,
     ) -> Result<()> {
-        let mut logs = self.logs.lock().map_err(|_| state_error())?;
-        if let std::collections::btree_map::Entry::Vacant(entry) = logs.entry(identity.clone()) {
-            let session =
-                self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
-            entry.insert(PreviewLogs {
-                bytes: session.logs.into(),
-                dropped: session.dropped_log_bytes,
-            });
-        }
-        let capacity =
-            PREVIEW_LOG_CAPACITY_BYTES.checked_div(logs.len()).ok_or_else(state_error)?;
-        let buffer = logs.get_mut(identity).ok_or_else(state_error)?;
+        let present = self.logs.lock().map_err(|_| state_error())?.contains_key(identity);
+        let recovered_session = if present {
+            None
+        } else {
+            Some(self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?)
+        };
         let line = format!("{error}\n");
-        if buffer.ends_with(line.as_bytes()) {
-            return Ok(());
+        let persisted = {
+            let mut logs = self.logs.lock().map_err(|_| state_error())?;
+            if let std::collections::btree_map::Entry::Vacant(entry) = logs.entry(identity.clone())
+            {
+                let session = recovered_session.ok_or_else(state_error)?;
+                entry.insert(PreviewLogs {
+                    bytes: session.logs.into(),
+                    dropped: session.dropped_log_bytes,
+                });
+            }
+            let capacity =
+                PREVIEW_LOG_CAPACITY_BYTES.checked_div(logs.len()).ok_or_else(state_error)?;
+            let buffer = logs.get_mut(identity).ok_or_else(state_error)?;
+            if buffer.ends_with(line.as_bytes()) {
+                None
+            } else {
+                buffer.trim_to(capacity)?;
+                buffer.push(line.as_bytes(), capacity)?;
+                Some((buffer.bytes.iter().copied().collect::<Vec<u8>>(), buffer.dropped))
+            }
+        };
+        match persisted {
+            Some((bytes, dropped)) => {
+                self.store.put_preview_logs(identity.clone(), generation, bytes, dropped)
+            }
+            None => Ok(()),
         }
-        buffer.trim_to(capacity)?;
-        buffer.push(line.as_bytes(), capacity)?;
-        self.store.put_preview_logs(
-            identity.clone(),
-            generation,
-            buffer.bytes.iter().copied().collect(),
-            buffer.dropped,
-        )
     }
 
     fn attach_logs(&self, identity: &PreviewIdentity, session: &mut PreviewSession) -> Result<()> {

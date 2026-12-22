@@ -2472,7 +2472,10 @@ async fn admission_wait_checks_cancel_without_a_worker_notification() {
             completed
                 .send(service.wait_for_admission(
                     Instant::now() + RETIREMENT_WAIT,
-                    || ensure_live(&cancel),
+                    || {
+                        assert!(service.admission_ready.lock.try_lock().is_ok());
+                        ensure_live(&cancel)
+                    },
                     || {
                         attempted.send(()).unwrap();
                         Err::<(), _>(Error::HistoryIndexRetry {
@@ -2531,12 +2534,33 @@ async fn admission_notifications_do_not_extend_the_deadline() {
         || Ok(()),
         || {
             attempts += 1;
-            *service.admission_ready.0.lock().unwrap() += 1;
-            service.admission_ready.1.notify_all();
+            service.admission_ready.generation.fetch_add(1, Ordering::AcqRel);
+            service.admission_ready.changed.notify_all();
             Err::<(), _>(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
         },
     );
     assert!(matches!(result, Err(Error::HistoryIndexRetry { .. })));
     assert!(attempts > 1);
     assert!(started.elapsed() < RETIREMENT_WAIT);
+}
+
+#[tokio::test]
+async fn admission_reference_changes_wait_before_retrying() {
+    let service =
+        FixtureService::with_progress(Arc::new(store::open_in_memory().unwrap()), Arc::new(|_| {}));
+    let mut attempts = 0;
+    let result = service.wait_for_admission(
+        Instant::now() + ADMISSION_PROMPT_WAIT,
+        || Ok(()),
+        || {
+            attempts += 1;
+            Err::<(), _>(Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged })
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged })
+    ));
+    assert!(attempts > 0);
+    assert!(attempts <= 2, "references changed retried {attempts} times");
 }

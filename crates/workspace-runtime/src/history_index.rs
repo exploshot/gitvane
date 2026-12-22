@@ -36,6 +36,7 @@ const POPULATION_READY_EVENT: &str = "history_population_ready";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 const MAX_INDEXERS: usize = 1;
 const HISTORY_ADMISSION_DEADLINE: Duration = Duration::from_secs(30);
+const HISTORY_REFERENCE_RETRY_DELAY: Duration = Duration::from_millis(250);
 const HISTORY_CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(25);
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
@@ -193,20 +194,24 @@ struct Entry {
     pin_guard: Arc<Mutex<()>>,
 }
 
+#[derive(Default)]
+struct AdmissionReady {
+    generation: AtomicU64,
+    lock: Mutex<()>,
+    changed: Condvar,
+}
+
 struct WorkerRelease {
     finished: Arc<AtomicBool>,
-    ready: Arc<(Mutex<u64>, Condvar)>,
+    ready: Arc<AdmissionReady>,
 }
 
 impl Drop for WorkerRelease {
     fn drop(&mut self) {
-        let mut generation = match self.ready.0.lock() {
-            Ok(generation) => generation,
-            Err(poisoned) => poisoned.into_inner(),
-        };
         self.finished.store(true, Ordering::Release);
-        *generation = generation.wrapping_add(1);
-        self.ready.1.notify_all();
+        self.ready.generation.fetch_add(1, Ordering::AcqRel);
+        drop(self.ready.lock.lock());
+        self.ready.changed.notify_all();
     }
 }
 
@@ -274,7 +279,7 @@ pub struct HistoryIndexService {
     retiring: Mutex<HashMap<String, usize>>,
     retiring_pin_workers: AtomicUsize,
     retirement_ready: Condvar,
-    admission_ready: Arc<(Mutex<u64>, Condvar)>,
+    admission_ready: Arc<AdmissionReady>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -1748,7 +1753,7 @@ impl HistoryIndexService {
             retiring: Mutex::new(HashMap::new()),
             retiring_pin_workers: AtomicUsize::new(0),
             retirement_ready: Condvar::new(),
-            admission_ready: Arc::new((Mutex::new(0), Condvar::new())),
+            admission_ready: Arc::new(AdmissionReady::default()),
             stopped: AtomicBool::new(false),
             scope,
             scheduler,
@@ -1841,32 +1846,34 @@ impl HistoryIndexService {
         checkpoint: impl Fn() -> Result<()>,
         mut attempt: impl FnMut() -> Result<T>,
     ) -> Result<T> {
-        let (generation, ready) = &*self.admission_ready;
-        let lock = || generation.lock().map_err(|_| invalid("history admission lock poisoned"));
+        let ready = &self.admission_ready;
         loop {
             checkpoint()?;
-            let observed = *lock()?;
+            let observed = ready.generation.load(Ordering::Acquire);
             let error = match attempt() {
                 Err(error @ Error::HistoryIndexRetry { .. }) => error,
                 outcome => return outcome,
             };
-            let mut current = lock()?;
+            let retry_at = match error {
+                Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => {
+                    deadline.min(Instant::now() + HISTORY_REFERENCE_RETRY_DELAY)
+                }
+                _ => deadline,
+            };
             loop {
                 checkpoint()?;
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
+                let current =
+                    ready.lock.lock().map_err(|_| invalid("history admission lock poisoned"))?;
+                let now = Instant::now();
+                if now >= deadline {
                     return Err(error);
                 }
-                if *current != observed
-                    || matches!(
-                        error,
-                        Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged }
-                    )
-                {
+                if ready.generation.load(Ordering::Acquire) != observed || now >= retry_at {
                     break;
                 }
-                (current, _) = ready
-                    .wait_timeout(current, HISTORY_CANCEL_CHECK_INTERVAL.min(remaining))
+                let _wait = ready
+                    .changed
+                    .wait_timeout(current, HISTORY_CANCEL_CHECK_INTERVAL.min(retry_at - now))
                     .map_err(|_| invalid("history admission lock poisoned"))?;
             }
         }
@@ -2239,10 +2246,9 @@ impl HistoryIndexService {
         if entry.cancel.load(Ordering::Acquire) {
             return Err(self.cancellation());
         }
-        let running = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
         let status = match store::get_commit_index_status(&self.db, &entry.store_key)? {
             Some(status) if status.snapshot == snapshot => status,
-            _ if running => CommitIndexStatus {
+            _ if !entry.finished.load(Ordering::Acquire) => CommitIndexStatus {
                 snapshot: snapshot.to_owned(),
                 indexed_count: 0,
                 is_complete: false,
@@ -2265,7 +2271,7 @@ impl HistoryIndexService {
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         let entry = owned_entry(&entries, admission, admission.repository_key(), snapshot)?;
         entry.authority.checkpoint()?;
-        let building = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
+        let building = !entry.finished.load(Ordering::Acquire);
         let cached = store::get_repository_activity_days(
             &self.db,
             &entry.store_key,
@@ -2459,7 +2465,7 @@ impl HistoryIndexService {
                 }
                 if covered < status.indexed_count || pin_changed {
                     let head_running = entry.preferred_pin.as_deref() == Some(pin)
-                        && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
+                        && !entry.finished.load(Ordering::Acquire);
                     if !shared_pin_worker && !entry.pin_workers.contains_key(pin) {
                         if live_pin_workers >= MAX_PIN_LAYOUT_WORKERS {
                             return Err(invalid(PIN_LAYOUT_WORKER_CAPACITY));

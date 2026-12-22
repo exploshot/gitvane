@@ -13,6 +13,7 @@ use shared_errors::{
     error_class_for_code,
 };
 use shared_types::ViewerTeams;
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxStateCounts};
@@ -31,12 +32,10 @@ use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, ReviewBucket, RowFacts, has_reviewed};
 use crate::model::pull_request_defer::Deferrals;
 use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
-use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
     clock_label,
 };
-use crate::theme;
 use gitvane_core::pull_request_deferrals::{
     format_defer_minutes, pull_request_key, remaining_minutes,
 };
@@ -265,8 +264,10 @@ pub(super) fn author_text(author: Option<&str>) -> String {
 }
 
 pub(super) fn ci_pill(label: String) -> PillView {
-    let tone =
-        if ci_tone(&label) == BadgeTone::Danger { BadgeTone::Danger } else { BadgeTone::Neutral };
+    let tone = match ci_tone(&label) {
+        alert @ (BadgeTone::Danger | BadgeTone::Warning) => alert,
+        _ => BadgeTone::Neutral,
+    };
     PillView::new(label, tone)
 }
 
@@ -275,31 +276,39 @@ pub(super) fn change_pill(additions: i64, deletions: i64) -> PillView {
 }
 
 pub(super) fn ci_tone(rollup: &str) -> BadgeTone {
-    match ci_state(&rollup.to_lowercase()) {
-        CiState::Success => BadgeTone::Success,
-        CiState::Failure => BadgeTone::Danger,
-        CiState::Running => BadgeTone::Info,
-        CiState::Neutral | CiState::Pending | CiState::Unknown => BadgeTone::Neutral,
+    match CheckOutcome::of(rollup) {
+        CheckOutcome::Passed => BadgeTone::Success,
+        CheckOutcome::Failed => BadgeTone::Danger,
+        CheckOutcome::Cancelled => BadgeTone::Warning,
+        CheckOutcome::Running => BadgeTone::Info,
+        CheckOutcome::Neutral | CheckOutcome::Pending | CheckOutcome::Unknown => BadgeTone::Neutral,
     }
 }
 
 pub fn ci_status_kind(rollup: &str) -> StatusKind {
-    match ci_state(&rollup.to_lowercase()) {
-        CiState::Success => StatusKind::Success,
-        CiState::Failure => StatusKind::Failure,
-        CiState::Running => StatusKind::Running,
-        CiState::Pending => StatusKind::Pending,
-        CiState::Neutral | CiState::Unknown => StatusKind::Neutral,
+    match CheckOutcome::of(rollup) {
+        CheckOutcome::Passed => StatusKind::Success,
+        CheckOutcome::Failed => StatusKind::Failure,
+        CheckOutcome::Cancelled => StatusKind::Attention,
+        CheckOutcome::Running => StatusKind::Running,
+        CheckOutcome::Pending => StatusKind::Pending,
+        CheckOutcome::Neutral | CheckOutcome::Unknown => StatusKind::Neutral,
     }
 }
 
 fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     let title = TooltipCard::titled(rollup.clone());
     let card = match counts {
-        Some(CiCounts { passed, failed, pending, .. }) => title
-            .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
-            .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
-            .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string()),
+        Some(CiCounts { passed, failed, cancelled, pending }) => {
+            let settled = title
+                .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
+                .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string());
+            let settled = match cancelled {
+                Some(count @ 1..) => settled.row(copy::REVIEW_CHECK_CANCELLED, count.to_string()),
+                Some(_) | None => settled,
+            };
+            settled.row(copy::REPO_PR_CHECKS_PENDING, pending.to_string())
+        }
         None => title,
     };
     RowCi {
@@ -311,18 +320,19 @@ fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     }
 }
 
-pub(super) fn checks_ci(passed: i64, failed: i64, pending: i64) -> Option<RowCi> {
-    let (rollup, tone) = if failed > 0 {
+pub(super) fn checks_ci(counts: CiCounts) -> Option<RowCi> {
+    let (rollup, tone) = if counts.failed > 0 {
         (copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
-    } else if pending > 0 {
+    } else if counts.pending > 0 {
         (copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
-    } else if passed > 0 {
+    } else if counts.cancelled.is_some_and(|count| count > 0) {
+        (copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
+    } else if counts.passed > 0 {
         (copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
     } else {
         return None;
     };
-    let counts = Some(CiCounts::new(passed, failed, pending));
-    Some(RowCi { tone, ..row_ci(rollup.to_owned(), counts) })
+    Some(RowCi { tone, ..row_ci(rollup.to_owned(), Some(counts)) })
 }
 
 fn label_color(color: &str) -> Option<u32> {
@@ -580,32 +590,12 @@ pub struct RowCi {
 pub struct CiCounts {
     pub passed: i64,
     pub failed: i64,
+    pub cancelled: Option<i64>,
     pub pending: i64,
-    pub cells: [usize; 3],
 }
 
-impl CiCounts {
-    fn new(passed: i64, failed: i64, pending: i64) -> Self {
-        let parts = [passed, failed, pending].map(|part| u128::from(part.max(0).unsigned_abs()));
-        Self { passed, failed, pending, cells: bar_cells(parts) }
-    }
-}
-
-fn bar_cells(parts: [u128; 3]) -> [usize; 3] {
-    let total: u128 = parts.iter().sum();
-    let cells = theme::STAT_BAR_CELLS;
-    if total == 0 {
-        return [0; 3];
-    }
-    let mut out = parts.map(|part| match part {
-        0 => 0,
-        _ => (((part * cells as u128 + total / 2) / total) as usize).max(1),
-    });
-    if let Some(largest) = (0..parts.len()).max_by_key(|index| parts[*index]) {
-        let others = out.iter().sum::<usize>() - out[largest];
-        out[largest] = cells.saturating_sub(others).max(1);
-    }
-    out
+pub(super) fn unsuccessful_checks(failed: i64, cancelled: Option<i64>) -> i64 {
+    cancelled.into_iter().fold(failed, i64::saturating_add)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -630,7 +620,7 @@ pub struct PullRequestRowDetail {
     pub decision: Option<PillView>,
     pub description: Option<String>,
     pub draft: bool,
-    pub failed_checks: Option<i64>,
+    pub unsuccessful_checks: Option<i64>,
     pub checks_unknown: bool,
     pub stack_designation: Option<String>,
     pub stack_name: Option<String>,
@@ -644,7 +634,10 @@ impl PullRequestRowDetail {
     pub fn refresh_mergeability(&mut self) {
         let blocked = self.draft
             || self.checks_unknown
-            || self.ci.as_ref().is_some_and(|ci| ci.tone == BadgeTone::Danger)
+            || self
+                .ci
+                .as_ref()
+                .is_some_and(|ci| matches!(ci.tone, BadgeTone::Danger | BadgeTone::Warning))
             || self.decision.as_ref().is_some_and(|decision| decision.tone == BadgeTone::Danger);
         self.mergeability = (self.state == Some(PrQueryState::Open))
             .then(|| mergeability_pill(self.conflicts, blocked));
@@ -827,7 +820,12 @@ pub(super) fn row_detail(
         .ci_success_count
         .zip(display.ci_failure_count)
         .zip(display.ci_pending_count)
-        .map(|((passed, failed), pending)| CiCounts::new(passed, failed, pending))
+        .map(|((passed, failed), pending)| CiCounts {
+            passed,
+            failed,
+            cancelled: display.ci_cancelled_count,
+            pending,
+        })
         .filter(|counts| {
             counts.failed > 0
                 || !display
@@ -835,8 +833,9 @@ pub(super) fn row_detail(
                     .as_deref()
                     .is_some_and(|rollup| ci_tone(rollup) == BadgeTone::Danger)
         });
-    let checks =
-        counts.map(|counts| copy::repo_pr_checks(counts.passed, counts.failed, counts.pending));
+    let checks = counts.map(|CiCounts { passed, failed, cancelled, pending }| {
+        copy::repo_pr_checks(passed, failed, cancelled, pending)
+    });
     let branches = display
         .head_branch
         .as_ref()
@@ -879,7 +878,9 @@ pub(super) fn row_detail(
             .filter(|text| !text.trim().is_empty())
             .map(str::to_owned),
         draft: display.draft == Some(true),
-        failed_checks: display.ci_failure_count,
+        unsuccessful_checks: display
+            .ci_failure_count
+            .map(|failed| unsuccessful_checks(failed, display.ci_cancelled_count)),
         checks_unknown: false,
         stack_designation: gitvane_core::pull_requests::stack_designation(
             display.stack_name.as_deref(),
@@ -956,6 +957,9 @@ pub(super) fn author_picture(
     origin: &AvatarOrigin,
 ) -> Option<AvatarSource> {
     let author = pull_request.author.as_deref()?;
+    if let Some(url) = &pull_request.display.author_avatar_url {
+        return Some(AvatarSource { url: url.clone(), origin: origin.clone() });
+    }
     let listed = pull_request
         .display
         .reviewers

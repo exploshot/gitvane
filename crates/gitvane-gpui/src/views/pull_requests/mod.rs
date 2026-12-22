@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -14,14 +14,15 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Empty, Entity,
     EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
-    Window, div,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString,
+    StyleRefinement, Task, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
 use shared_types::ViewerTeams;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
+use store::SavedPaneWidths;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::{
@@ -37,17 +38,18 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
-    DeferPrompt, Deferrals, EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction,
-    MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListSort,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
-    PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView,
-    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
-    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    DeferPrompt, Deferrals, EscapeStep, LinkedIssueKeys, LocalPullRequestGroup, MergeShortcutKind,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
+    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
+    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
+    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
     StackKey, check_items, cursor_target, escape_step, filter_chips, has_review_targets,
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
     stack_lead_of, sync_failure_detail, unix_millis,
 };
+use crate::molecules::{IssueClick, IssueOpen};
 use crate::organisms::{
     BrowserGroup, CanvasHandler, ContextHost, MultiplanDetailHandlers, MultiplanHandlers,
     OutboxConflicts, PanelHandlers, PullRequestCentreHandlers, PullRequestDetail,
@@ -61,6 +63,8 @@ use crate::organisms::{
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
+use crate::theme;
+use crate::views::repository::WriteQueue;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
     RepositoryView, open_external, pull_request_command_work, spawn_ci_insights,
@@ -190,9 +194,12 @@ pub struct PullRequestPanel {
     detail: SplitLayout,
     nav: SplitLayout,
     drag: Option<SplitDrag>,
+    pane_save: Rc<RefCell<WriteQueue<SavedPaneWidths>>>,
+    pane_restore: Option<Task<()>>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
+    linked_issues: LinkedIssueKeys,
     offline: RepositoryOfflineMarks,
     offline_generation: u64,
     outbox: OutboxList,
@@ -258,9 +265,12 @@ impl PullRequestPanel {
             detail: SplitLayout::new(SplitSide::PullRequest),
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
+            pane_save: Rc::default(),
+            pane_restore: Some(Self::restore_panes(runtime.pane_widths(), messages.clone(), cx)),
             bar: PullRequestBarState::default(),
             ci: None,
             conversation: None,
+            linked_issues: LinkedIssueKeys::default(),
             offline: RepositoryOfflineMarks::new(),
             offline_generation: 0,
             outbox: OutboxList::default(),
@@ -801,6 +811,43 @@ impl PullRequestPanel {
         );
     }
 
+    fn load_linked_issues(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
+        self.linked_issues = LinkedIssueKeys::of(row);
+        let loading = match self.runtime.repositories() {
+            Ok(runtime) => runtime.pull_request_issues(ReviewTarget::from_row(row)),
+            Err(error) => return self.report_linked_issues_failure(&error, cx),
+        };
+        let key = row.key.clone();
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_ISSUES,
+            loading,
+            cx,
+            move |panel, outcome, cx| match outcome {
+                Ok(stored) => panel.linked_issues.add_stored(&key, stored),
+                Err(error) => panel.report_linked_issues_failure(&error, cx),
+            },
+        );
+    }
+
+    fn report_linked_issues_failure(&self, error: &Error, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(copy::PR_ISSUES_GROUP, MessageKind::PullRequestNotice);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(
+                key,
+                copy::REVIEW_ISSUES_LOAD_FAILED,
+                Some(failure_detail(error)),
+                cx,
+            )
+        });
+    }
+
+    fn issue_open(entity: Entity<Self>, target: ReviewTarget) -> IssueOpen {
+        Rc::new(move |key: &str, _: IssueClick, _: Point<Pixels>, cx: &mut App| {
+            let requested = IssueRequested { target: target.clone(), key: key.to_owned() };
+            entity.update(cx, |_, cx| cx.emit(requested));
+        })
+    }
+
     fn load_ci(&mut self, cx: &mut Context<Self>) {
         self.ci = None;
         self.conversation = None;
@@ -808,6 +855,7 @@ impl PullRequestPanel {
             return;
         };
         self.load_conversation(&row, cx);
+        self.load_linked_issues(&row, cx);
         let key = row.key.clone();
         let loading = self.ci_loading(&row);
         let loading = match loading {
@@ -1045,14 +1093,75 @@ impl PullRequestPanel {
         }
     }
 
-    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let width = self.layout(side).width();
+    fn restore_panes(
+        loading: RuntimeFuture<Option<SavedPaneWidths>>,
+        messages: Entity<MessageCentre>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let saved = match loading.await {
+                Ok(saved) => saved,
+                Err(error) => {
+                    let detail = Some(failure_detail(&error));
+                    deliver_from_task(&messages, copy::PR_PANES_RESTORE_FAILED, detail, cx);
+                    return;
+                }
+            };
+            if let (Some(panel), Some(saved)) = (this.upgrade(), saved) {
+                panel.update(cx, |panel, cx| {
+                    panel.nav = SplitLayout::restored(SplitSide::Sidebar, saved.nav);
+                    panel.detail = SplitLayout::restored(SplitSide::PullRequest, saved.detail);
+                    cx.notify();
+                });
+            }
+        })
+    }
+
+    fn shown_width(&self, side: SplitSide, window: &Window) -> f32 {
+        let available = f32::from(window.viewport_size().width) - theme::PANE_RAIL_PX;
+        let nav = self.nav.fit(SplitSide::Sidebar, theme::PANE_DETAIL_MIN_PX, available);
+        match side {
+            SplitSide::Sidebar => nav,
+            _ => self.detail.fit(SplitSide::PullRequest, nav, available),
+        }
+    }
+
+    fn save_panes(&self, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        WriteQueue::spawn(
+            &self.pane_save,
+            SavedPaneWidths { nav: self.nav.width(), detail: self.detail.width() },
+            copy::PR_PANES_SAVE_FAILED,
+            self.messages.clone(),
+            move |widths| runtime.save_pane_widths(widths),
+            cx,
+        );
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            self.save_panes(cx);
+        }
+        cx.notify();
+    }
+
+    fn begin_drag(
+        &mut self,
+        side: SplitSide,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pane_restore = None;
+        let width = self.shown_width(side, window);
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
         cx.notify();
     }
 
     fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
+        self.pane_restore = None;
         *self.layout(side) = SplitLayout::new(side);
+        self.save_panes(cx);
         cx.notify();
     }
 
@@ -1070,10 +1179,10 @@ impl PullRequestPanel {
         if event.pressed_button == Some(MouseButton::Left) {
             let side = drag.side();
             self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
+            cx.notify();
         } else {
-            self.drag = None;
+            self.end_drag(cx);
         }
-        cx.notify();
     }
 }
 
@@ -1083,6 +1192,13 @@ impl EventEmitter<OfflineStateChanged> for PullRequestPanel {}
 pub struct ReviewRequested(pub ReviewTarget);
 
 impl EventEmitter<ReviewRequested> for PullRequestPanel {}
+
+pub struct IssueRequested {
+    pub target: ReviewTarget,
+    pub key: String,
+}
+
+impl EventEmitter<IssueRequested> for PullRequestPanel {}
 
 pub struct MultiplanReviewRequested(pub ReviewTarget);
 
@@ -1132,7 +1248,7 @@ impl PullRequestPanel {
         Some(v_flex().size_full().child(list).into_any_element())
     }
 
-    fn detail_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn detail_scope(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| Self::on_panel(action, cx);
         let on_tab = |apply: fn(&mut MultiplanTab)| tap_multiplan(cx.entity(), apply);
         let on_pick = |id: &str| Self::on_keyed(Self::pick_multiplan_pr, id, cx);
@@ -1175,6 +1291,8 @@ impl PullRequestPanel {
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
             forward(cx.entity(), Self::resolve_outbox);
         let selected = self.selected_row();
+        let on_issue =
+            selected.as_ref().map(|row| Self::issue_open(cx.entity(), ReviewTarget::from_row(row)));
         let loading = matches!(self.state, PullRequestCardState::Loading);
         let body = match (multiplan_detail_body, &selected) {
             (Some(body), _) => body,
@@ -1185,6 +1303,8 @@ impl PullRequestPanel {
                     preview: None,
                     comparison: None,
                     conversation: self.conversation.as_deref(),
+                    issues: self.linked_issues.keys_of(row),
+                    on_issue: on_issue.as_ref(),
                     bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),
                     outbox: Some(OutboxConflicts {
@@ -1197,7 +1317,10 @@ impl PullRequestPanel {
             (None, None) if loading => pull_request_detail_loading(),
             (None, None) => pull_request_detail_empty(),
         };
-        Some(pull_request_detail_pane(self.detail.width(), body).into_any_element())
+        Some(
+            pull_request_detail_pane(self.shown_width(SplitSide::PullRequest, window), body)
+                .into_any_element(),
+        )
     }
 }
 
@@ -1298,7 +1421,7 @@ impl Render for PullRequestPanel {
             let on_programme = |id: &str| on_keyed(Self::open_programme, id);
             pull_request_nav(
                 PullRequestNavView {
-                    width_px: self.nav.width(),
+                    width_px: self.shown_width(SplitSide::Sidebar, window),
                     multiplan_selected: self.multiplan.selected,
                     local_selected: self.local_selected,
                     local_count: local_pull_request_count(&self.local_groups),
@@ -1321,8 +1444,8 @@ impl Render for PullRequestPanel {
                 id,
                 self.drag.is_some_and(|drag| drag.side() == side),
                 side.axis(),
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.begin_drag(side, event, cx)
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.begin_drag(side, event, window, cx)
                 }),
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_split(side, cx)),
             )
@@ -1345,10 +1468,7 @@ impl Render for PullRequestPanel {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.drag = None;
-                    cx.notify()
-                }),
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.search_key(event, window, cx)
@@ -1369,9 +1489,9 @@ impl Render for PullRequestPanel {
             .children(nav_gutter)
             .child(list)
             .child(split_gutter(Some(handle)))
-            .child(
-                self.detail_scope.clone().cached(RepositoryView::pane_style(self.detail.width())),
-            )
+            .child(self.detail_scope.clone().cached(RepositoryView::pane_style(
+                self.shown_width(SplitSide::PullRequest, window),
+            )))
             .children(saved_menu)
             .children(defer_modal)
     }

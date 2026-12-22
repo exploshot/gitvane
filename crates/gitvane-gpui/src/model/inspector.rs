@@ -104,12 +104,19 @@ impl SplitLayout {
         Self { width: side.default_size(), collapsed: false }
     }
 
+    pub fn restored(side: SplitSide, width: f32) -> Self {
+        let (min, max) = side.bounds();
+        Self { width: width.clamp(min, max), collapsed: false }
+    }
+
     pub fn width(&self) -> f32 {
         self.width
     }
 
-    pub fn fit(&self, room: f32, min_width: f32) -> f32 {
-        self.width.min(room).max(min_width)
+    pub fn fit(&self, side: SplitSide, other_pane: f32, available_width: f32) -> f32 {
+        let room =
+            available_width - other_pane - theme::PANE_CENTRE_MIN_PX - 2.0 * theme::SPLIT_HIT_PX;
+        self.width.min(room).max(side.bounds().0)
     }
 
     pub fn rendered_width(&self) -> f32 {

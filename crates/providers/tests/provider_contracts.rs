@@ -228,6 +228,20 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
     assert_eq!(observed, expected_cases);
 }
 
+#[tokio::test]
+async fn a_reader_is_offered_assignable_users_not_the_refused_collaborators() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"data":{"repository":{"viewerPermission":"READ"}}})),
+        response(json!({"data":{"repository":{"assignableUsers":{
+            "nodes":[{"login":"octo","name":null}]}}}})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let offered = adapter.assignable_reviewers(&identity(&scope), "oc").await.unwrap();
+    assert_eq!(offered.iter().map(|user| user.login.as_str()).collect::<Vec<_>>(), ["octo"]);
+    transport.assert_exhausted(2);
+}
+
 fn github_issue_variables(transport: &ScriptedTransport, index: usize) -> Value {
     let requests = transport.requests.lock().unwrap();
     let body = requests[index].body().unwrap().as_bytes().unwrap();
@@ -1889,6 +1903,57 @@ mod github_merge_controls {
             .unwrap();
         assert!(matches!(result, WriteOutcome::Uncertain { .. }));
         transport.assert_exhausted(2);
+    }
+
+    #[tokio::test]
+    async fn a_rerun_restarts_only_the_newest_ended_run_of_each_workflow() {
+        let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+        let run = |id: u64, workflow: u64, conclusion: Option<&str>| {
+            json!({"id":id,"workflow_id":workflow,"event":"pull_request","head_sha":HEAD,
+                "conclusion":conclusion})
+        };
+        let target = || vec![github_repository(scope.instance()), github_pull(scope.instance())];
+        let replaced = [
+            run(12, 1, Some("success")),
+            run(11, 1, Some("cancelled")),
+            run(22, 2, None),
+            run(21, 2, Some("failure")),
+        ];
+        let ended = [
+            run(32, 3, Some("cancelled")),
+            run(31, 3, Some("failure")),
+            run(41, 4, Some("failure")),
+            run(51, 5, Some("timed_out")),
+        ];
+
+        let mut replies = target();
+        replies.push(json!({"workflow_runs":[replaced.as_slice(), ended.as_slice()].concat()}));
+        replies.extend([json!({}), json!({}), json!({})]);
+        let (github, repo, transport) = adapter(replies);
+        let action = Action::RerunFailedChecks;
+        let outcome = github.pull_request_action(&repo, 7, HEAD, &action).await.unwrap();
+        assert!(matches!(outcome, WriteOutcome::Confirmed(())));
+        transport.assert_exhausted(6);
+        let restarted: Vec<_> = transport.requests.lock().unwrap()[3..]
+            .iter()
+            .map(|request| request.url().path().to_owned())
+            .collect();
+        let runs = "/repositories/42/actions/runs";
+        assert_eq!(
+            restarted,
+            [
+                format!("{runs}/41/rerun-failed-jobs"),
+                format!("{runs}/32/rerun"),
+                format!("{runs}/51/rerun"),
+            ]
+        );
+
+        let mut replies = target();
+        replies.push(json!({"workflow_runs":replaced}));
+        let (github, repo, transport) = adapter(replies);
+        let refused = github.pull_request_action(&repo, 7, HEAD, &action).await;
+        assert!(matches!(refused, Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })));
+        transport.assert_exhausted(3);
     }
 
     #[tokio::test]

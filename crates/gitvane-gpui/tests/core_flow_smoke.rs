@@ -309,6 +309,7 @@ fn long_pull_request_list() -> RepositoryPullRequestsModel {
             items,
             page: 0,
             limit: LIST_PAGE_SIZE,
+            has_more: false,
             truncated: false,
             freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
             provider_account_id: LIST_PROVIDER_ACCOUNT_ID.to_owned(),

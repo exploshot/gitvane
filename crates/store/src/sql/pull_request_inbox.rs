@@ -195,6 +195,20 @@ pub(crate) fn find_state(
         .map(|record| record.value))
 }
 
+pub(crate) fn scope_states(
+    snapshot: &Snapshot,
+    provider_account_ids: &[RecordId],
+    scope: PrInboxStateScope,
+) -> Result<Vec<PullRequestInboxState>> {
+    let mut states = Vec::new();
+    for account in provider_account_ids {
+        for bucket in BUCKETS {
+            states.extend(find_state(snapshot, account, bucket, scope)?);
+        }
+    }
+    Ok(states)
+}
+
 const SEVERITY_SETTLED: u8 = 0;
 const SEVERITY_PARTIAL: u8 = 1;
 const SEVERITY_FAILED: u8 = 2;

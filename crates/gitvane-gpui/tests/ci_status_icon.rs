@@ -10,7 +10,7 @@ fn every_ci_rollup_maps_to_its_status_kind() {
         ("failure", StatusKind::Failure),
         ("running", StatusKind::Running),
         ("created", StatusKind::Pending),
-        ("cancelled", StatusKind::Neutral),
+        ("cancelled", StatusKind::Attention),
         ("skipped", StatusKind::Neutral),
     ];
     assert!(rows.len() >= MIN_ROLLUP_ROWS);

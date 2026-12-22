@@ -172,7 +172,7 @@ mod schema;
 mod secure_fs;
 mod store_busy;
 mod window_bounds;
-pub use window_bounds::{SavedWindowBounds, WindowMode, WindowRect};
+pub use window_bounds::{SavedPaneWidths, SavedWindowBounds, WindowMode, WindowRect};
 mod tracker_preview_version;
 pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
 pub use tracker_preview_version::{
@@ -274,9 +274,9 @@ pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
-    get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,
-    put_app_settings, put_window_bounds, put_workspace_session, store_identity,
-    update_app_settings,
+    get_pull_request_panes, get_scheduled_advisory_corpus_snapshot, get_window_bounds,
+    get_workspace_session, put_app_settings, put_pull_request_panes, put_window_bounds,
+    put_workspace_session, store_identity, update_app_settings,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};

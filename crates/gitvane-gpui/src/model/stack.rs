@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
 use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::owned_branches;
 use shared_types::agent_runtime::AgentRunId;
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::{
     ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal, ForeignStackTool, PrQueryState,
     PrReviewDecision, RepositoryUnavailableReason, Stack, StackAffectedRef, StackBranchPullRequest,
@@ -24,6 +24,7 @@ use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::pull_requests::CiCounts;
 use crate::model::stack_operation::{
     AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause,
     step_entries, tier_label,
@@ -37,9 +38,6 @@ use crate::model::{
 const MILLIS_PER_SECOND: i64 = 1000;
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
 const CANDIDATE_VISIBLE_LIMIT: usize = 3;
-const PIPELINE_RUNNING_STATES: [&str; 5] =
-    ["running", "preparing", "waiting_for_resource", "expected", "pending"];
-const PIPELINE_PENDING_STATES: [&str; 3] = ["created", "manual", "scheduled"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -837,47 +835,23 @@ fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> 
 }
 
 fn table_pull_request_tone(request: &StackBranchPullRequest) -> BadgeTone {
-    let ci_passed = request.ci_status.as_deref().map(ci_state) == Some(CiState::Success);
+    let ci_passed =
+        request.ci_status.as_deref().map(CheckOutcome::of) == Some(CheckOutcome::Passed);
     match request.state {
         PrQueryState::Open if !ci_passed => BadgeTone::Neutral,
         _ => pull_request_tone(&request.state),
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CiState {
-    Success,
-    Failure,
-    Neutral,
-    Running,
-    Pending,
-    Unknown,
-}
-
-pub(super) fn ci_state(status: &str) -> CiState {
-    if CHECK_SUCCESS_STATES.contains(&status) {
-        CiState::Success
-    } else if CHECK_FAILURE_STATES.contains(&status) {
-        CiState::Failure
-    } else if CHECK_NEUTRAL_STATES.contains(&status) {
-        CiState::Neutral
-    } else if PIPELINE_RUNNING_STATES.contains(&status) {
-        CiState::Running
-    } else if PIPELINE_PENDING_STATES.contains(&status) {
-        CiState::Pending
-    } else {
-        CiState::Unknown
-    }
-}
-
 fn ci_chip(status: &str) -> StackChip {
-    match ci_state(status) {
-        CiState::Success => chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success),
-        CiState::Failure => chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger),
-        CiState::Neutral => chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral),
-        CiState::Running => chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info),
-        CiState::Pending => chip(copy::STACK_CI_PENDING, BadgeTone::Neutral),
-        CiState::Unknown => chip(copy::STACK_CI_UNKNOWN, BadgeTone::Neutral),
+    match CheckOutcome::of(status) {
+        CheckOutcome::Passed => chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success),
+        CheckOutcome::Failed => chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger),
+        CheckOutcome::Cancelled => chip(copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning),
+        CheckOutcome::Neutral => chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral),
+        CheckOutcome::Running => chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info),
+        CheckOutcome::Pending => chip(copy::STACK_CI_PENDING, BadgeTone::Neutral),
+        CheckOutcome::Unknown => chip(copy::STACK_CI_UNKNOWN, BadgeTone::Neutral),
     }
 }
 
@@ -903,8 +877,8 @@ fn linked_pull_request<'a>(
 
 fn linked_ci(row: &PullRequestRowView) -> Option<StackChip> {
     let ci = row.detail.ci.as_ref()?;
-    let counts = ci.counts?;
-    Some(chip(copy::stack_ci_count(counts.passed, counts.failed, counts.pending), ci.tone))
+    let CiCounts { passed, failed, cancelled, pending } = ci.counts?;
+    Some(chip(copy::stack_ci_count(passed, failed, cancelled, pending), ci.tone))
 }
 
 fn aggregate_ci(rows: &[&PullRequestRowView]) -> Option<StackChip> {
@@ -915,6 +889,8 @@ fn aggregate_ci(rows: &[&PullRequestRowView]) -> Option<StackChip> {
     }
     Some(if tones.iter().any(|tone| matches!(tone, BadgeTone::Danger | BadgeTone::Critical)) {
         chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+    } else if tones.contains(&BadgeTone::Warning) {
+        chip(copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
     } else if tones.iter().all(|tone| matches!(tone, BadgeTone::Success)) {
         chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
     } else {
@@ -1191,8 +1167,16 @@ fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
         .collect()
 }
 
-fn join_gate(stack: &Stack, branch: &str, outcome: Option<&StackNodeOutcome>) -> Option<StackChip> {
-    if !stack.edges.iter().any(|edge| edge.child_branch == branch && !edge.primary) {
+pub(super) fn is_join(stack: &Stack, branch: &str) -> bool {
+    stack.edges.iter().any(|edge| edge.child_branch == branch && !edge.primary)
+}
+
+pub(super) fn join_gate(
+    stack: &Stack,
+    branch: &str,
+    outcome: Option<&StackNodeOutcome>,
+) -> Option<StackChip> {
+    if !is_join(stack, branch) {
         return None;
     }
     match outcome? {

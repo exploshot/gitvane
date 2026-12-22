@@ -257,7 +257,7 @@ const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
-const GITHUB_LIST_FIELDS: [&str; 3] = ["check_runs", "jobs", "items"];
+const GITHUB_LIST_FIELDS: [&str; 4] = ["check_runs", "jobs", "workflow_runs", "items"];
 const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =

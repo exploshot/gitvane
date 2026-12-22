@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use shared_errors::{Error, Result};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::pr_query::PrQueryRangeField;
 use shared_types::pr_query::repository_matches_pattern;
 use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery, PrQueryReview};
@@ -174,10 +175,13 @@ impl<'a> QueryEvaluator<'a> {
             PrQuery::Involves(login) => Ok(self.authored_by(repository, pull_request, login)?
                 || self.assigned_to(repository, pull_request, login)?
                 || self.reviewer_in(repository, pull_request, login, &ANY_REVIEW_STATES)?),
-            PrQuery::CiStatus(status) => Ok(pull_request
-                .ci_status
-                .as_ref()
-                .is_some_and(|stored| *stored == status.to_ascii_lowercase())),
+            PrQuery::CiStatus(status) => {
+                Ok(pull_request.ci_status.as_ref().is_some_and(|stored| {
+                    *stored == status.to_ascii_lowercase()
+                        || (CheckOutcome::of(status) == CheckOutcome::Failed
+                            && CheckOutcome::of(stored) == CheckOutcome::Cancelled)
+                }))
+            }
             PrQuery::HasConflict(value) => Ok(pull_request.has_conflict == Some(*value)),
             PrQuery::IsStacked(value) => Ok(pull_request.is_stacked == Some(*value)),
             PrQuery::IsDraft(value) => {

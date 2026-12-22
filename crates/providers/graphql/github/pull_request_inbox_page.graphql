@@ -24,7 +24,8 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!,
         additions
         deletions
         mergeable
-        statusCheckRollup { state }
+        statusCheckRollup { state contexts {
+          checkRunCountsByState { state count } statusContextCountsByState { state count } } }
         stackEntry { __typename }
         reviewDecision
         updatedAt

@@ -14,7 +14,7 @@ use crate::contract::{
 };
 use crate::github::page_query;
 use crate::github_inbox::state_in_scope;
-use crate::gitlab::{GITLAB_QUERY_STATE_OPENED, GitlabAdapter};
+use crate::gitlab::{GITLAB_QUERY_STATE_ALL, GITLAB_QUERY_STATE_OPENED, GitlabAdapter};
 use crate::gitlab_sync::{
     extract_page_number, parse_gitlab_item_for_project, reject_duplicate_items,
 };
@@ -33,7 +33,6 @@ const NON_ARCHIVED_ONLY: &str = "true";
 pub(crate) const ORDER_BY_KEY: &str = "order_by";
 const ORDER_BY_CREATED_AT: &str = "created_at";
 pub(crate) const ORDER_BY_UPDATED_AT: &str = "updated_at";
-const GITLAB_QUERY_STATE_ALL: &str = "all";
 const UPDATED_AFTER_KEY: &str = "updated_after";
 pub(crate) const SORT_KEY: &str = "sort";
 pub(crate) const SORT_DESCENDING: &str = "desc";

@@ -215,8 +215,8 @@ pub use issue_row::{
     state_pill,
 };
 pub use issue_text::{
-    IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_links,
-    issue_text,
+    IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_key_links,
+    issue_links, issue_text,
 };
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};

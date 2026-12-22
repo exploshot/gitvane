@@ -51,20 +51,12 @@ impl ReviewPanes {
     }
 
     pub fn side_width(&self, available_width: f32) -> f32 {
-        self.side.fit(self.beside_diff(available_width), theme::REVIEW_SIDE_MIN_WIDTH_PX)
+        self.side.fit(SplitSide::ReviewSide, self.tree.rendered_width(), available_width)
     }
 
     pub fn preview_width(&self, available_width: f32) -> f32 {
-        let room = self.beside_diff(available_width)
-            - theme::REVIEW_SIDE_MIN_WIDTH_PX
-            - theme::SPLIT_HIT_PX;
-        self.preview.fit(room, theme::REVIEW_PREVIEW_MIN_WIDTH_PX)
-    }
-
-    fn beside_diff(&self, available_width: f32) -> f32 {
-        available_width
-            - self.tree.rendered_width()
-            - theme::REVIEW_DIFF_MIN_WIDTH_PX
-            - 2.0 * theme::SPLIT_HIT_PX
+        let others =
+            self.tree.rendered_width() + theme::REVIEW_SIDE_MIN_WIDTH_PX + theme::SPLIT_HIT_PX;
+        self.preview.fit(SplitSide::ReviewPreview, others, available_width)
     }
 }

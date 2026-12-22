@@ -6,15 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset};
-use gitvane_core::ci_finished::{
-    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
-};
-use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::ReferenceUrls;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
@@ -44,9 +41,10 @@ use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
+use crate::model::issue_ranges::{merged_issue_keys, referenced_issue_keys};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
-use crate::model::pull_requests::checks_ci;
+use crate::model::pull_requests::{CiCounts, checks_ci, unsuccessful_checks};
 use crate::model::rebase::short_oid;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
@@ -58,7 +56,7 @@ use crate::model::{
     LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
     PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor,
     ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
-    card_thread_block, issue_key_texts, parse_hunk, place, state_pill, wrapping_step,
+    card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_emphases, syntax_language};
 use crate::theme;
@@ -68,7 +66,6 @@ fn thread_write_unavailable() -> Error {
 }
 
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
-const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
 const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -273,6 +270,7 @@ impl ReviewThread {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReviewCheckState {
     Failed,
+    Cancelled,
     Running,
     Passed,
     Skipped,
@@ -559,7 +557,7 @@ pub struct ProviderReviewModel {
     threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
-    rerunning_jobs: HashSet<String>,
+    rerunning_jobs: HashMap<String, Option<ReviewCheckState>>,
     confirming_rerun: Option<String>,
 }
 
@@ -611,7 +609,7 @@ impl ProviderReviewModel {
             threads_status: ReviewThreadsStatus::default(),
             checks: Vec::new(),
             check_runs: Vec::new(),
-            rerunning_jobs: HashSet::new(),
+            rerunning_jobs: HashMap::new(),
             confirming_rerun: None,
         }
     }
@@ -893,7 +891,7 @@ impl ProviderReviewModel {
     }
 
     pub fn rerun_in_flight(&self, job_id: &str) -> bool {
-        self.rerunning_jobs.contains(job_id)
+        self.rerunning_jobs.contains_key(job_id)
     }
 
     pub fn rerun_confirming(&self) -> Option<&str> {
@@ -901,7 +899,7 @@ impl ProviderReviewModel {
     }
 
     pub fn ask_rerun(&mut self, job_id: String) {
-        if !self.rerunning_jobs.contains(&job_id) {
+        if !self.rerunning_jobs.contains_key(&job_id) {
             self.confirming_rerun = Some(job_id);
         }
     }
@@ -912,7 +910,8 @@ impl ProviderReviewModel {
 
     pub fn start_rerun(&mut self, job_id: &str) {
         self.confirming_rerun = None;
-        self.rerunning_jobs.insert(job_id.to_owned());
+        let state = self.check_by_job(job_id).map(|check| check.state);
+        self.rerunning_jobs.insert(job_id.to_owned(), state);
         self.checks
             .iter_mut()
             .filter(|check| check.job_id.as_deref() == Some(job_id))
@@ -920,15 +919,15 @@ impl ProviderReviewModel {
     }
 
     pub fn end_rerun(&mut self, job_id: &str, delivered: bool) {
-        if !self.rerunning_jobs.remove(job_id) {
+        let Some(before) = self.rerunning_jobs.remove(job_id) else {
             return;
-        }
-        if !delivered {
+        };
+        if let (false, Some(state)) = (delivered, before) {
             self.checks
                 .iter_mut()
                 .filter(|check| check.job_id.as_deref() == Some(job_id))
                 .filter(|check| check.state == ReviewCheckState::Running)
-                .for_each(|check| check.state = ReviewCheckState::Failed);
+                .for_each(|check| check.state = state);
         }
         self.row = self.build_pull_request_row();
     }
@@ -1001,14 +1000,7 @@ impl ProviderReviewModel {
     }
 
     pub fn issue_keys(&self) -> Vec<SharedString> {
-        let mut keys = self.stored_issue_keys.clone();
-        for key in &self.parsed_issue_keys {
-            if !keys.contains(key) {
-                keys.push(key.clone());
-            }
-        }
-        keys.truncate(REVIEW_ISSUE_KEY_LIMIT);
-        keys
+        merged_issue_keys(self.stored_issue_keys.clone(), &self.parsed_issue_keys)
     }
 
     pub fn issue_menu_entries(&self) -> Vec<IssueMenuEntry> {
@@ -1037,20 +1029,6 @@ impl ProviderReviewModel {
                 linked: false,
             });
         linked.chain(offered).take(REVIEW_ISSUE_MENU_LIMIT).collect()
-    }
-
-    fn collect_issue_keys(&self, body: &str) -> Vec<SharedString> {
-        let binding =
-            ReferenceBinding { prefixes: &[], provider_path: Some(self.target.full_path.as_str()) };
-        let mut keys: Vec<SharedString> = Vec::new();
-        for text in [self.target.title.as_str(), body] {
-            for key in issue_key_texts(text, binding) {
-                if !keys.iter().any(|known| known.as_str() == key) {
-                    keys.push(SharedString::from(key.to_owned()));
-                }
-            }
-        }
-        keys
     }
 
     pub fn target(&self) -> &ReviewTarget {
@@ -1455,7 +1433,10 @@ impl ProviderReviewModel {
         self.local_from = None;
         self.files = detail.files.items;
         self.offered = None;
-        self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
+        self.parsed_issue_keys = referenced_issue_keys(
+            &self.target.full_path,
+            [self.target.title.as_str(), detail.request.body.as_str()],
+        );
         self.request = Some(detail.request);
         self.row = self.build_pull_request_row();
         self.collapsed = collapsed;
@@ -1686,11 +1667,12 @@ impl ProviderReviewModel {
             }
             None => self.unlisted_row(request),
         };
-        let (mut passed, mut failed, mut pending) = (0, 0, 0);
+        let (mut passed, mut failed, mut cancelled, mut pending) = (0, 0, 0, 0);
         for check in self.checks.iter().filter(|check| !check.outdated) {
             match check.state {
                 ReviewCheckState::Passed => passed += 1,
                 ReviewCheckState::Failed => failed += 1,
+                ReviewCheckState::Cancelled => cancelled += 1,
                 ReviewCheckState::Running => pending += 1,
                 ReviewCheckState::Skipped => {}
             }
@@ -1699,12 +1681,15 @@ impl ProviderReviewModel {
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
         row.detail.checks_unknown = self.checks_coverage != ChecksCoverage::Complete;
+        let cancelled = Some(cancelled);
+        let unsuccessful = unsuccessful_checks(failed, cancelled);
         if !row.detail.checks_unknown {
-            row.detail.failed_checks = Some(failed);
-            row.detail.ci = checks_ci(passed, failed, pending);
-            row.detail.checks = Some(copy::repo_pr_checks(passed, failed, pending));
+            row.detail.unsuccessful_checks = Some(unsuccessful);
+            row.detail.ci = checks_ci(CiCounts { passed, failed, cancelled, pending });
+            row.detail.checks = Some(copy::repo_pr_checks(passed, failed, cancelled, pending));
         } else {
-            row.detail.failed_checks = row.detail.failed_checks.max((failed > 0).then_some(failed));
+            row.detail.unsuccessful_checks =
+                row.detail.unsuccessful_checks.max((unsuccessful > 0).then_some(unsuccessful));
         }
         if row.detail.conflicts.is_some() || row.detail.mergeability.is_some() {
             row.detail.refresh_mergeability();
@@ -2011,15 +1996,14 @@ fn unresolved_by_path(threads: &[Arc<ReviewThread>]) -> HashMap<String, usize> {
 }
 
 fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
-    let state = check_state(check);
-    if CHECK_FAILURE_STATES.contains(&state) {
-        ReviewCheckState::Failed
-    } else if CHECK_SUCCESS_STATES.contains(&state) {
-        ReviewCheckState::Passed
-    } else if CHECK_NEUTRAL_STATES.contains(&state) {
-        ReviewCheckState::Skipped
-    } else {
-        ReviewCheckState::Running
+    match CheckOutcome::of_check(check) {
+        CheckOutcome::Failed => ReviewCheckState::Failed,
+        CheckOutcome::Cancelled => ReviewCheckState::Cancelled,
+        CheckOutcome::Passed => ReviewCheckState::Passed,
+        CheckOutcome::Neutral => ReviewCheckState::Skipped,
+        CheckOutcome::Running | CheckOutcome::Pending | CheckOutcome::Unknown => {
+            ReviewCheckState::Running
+        }
     }
 }
 
@@ -2163,7 +2147,7 @@ fn review_rows(
         .collect()
 }
 
-fn query_state(state: ProviderRequestState) -> PrQueryState {
+pub(super) fn query_state(state: ProviderRequestState) -> PrQueryState {
     match state {
         ProviderRequestState::Open => PrQueryState::Open,
         ProviderRequestState::Closed => PrQueryState::Closed,

@@ -32,7 +32,7 @@ use crate::model::{
     ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
 };
 use crate::molecules::{
-    DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
+    DropdownAlign, IssueOpen, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
     disabled_reason, dropdown_host, empty_state, keyed_hover, menu_highlight, menu_row, mode_pill,
     review_header_controls, untitled_panel_header,
 };
@@ -59,6 +59,7 @@ pub enum ReviewAction {
     AutoMerge,
     SetVerdictMenu(bool),
     SetStackModal(bool),
+    ChooseStack(usize),
     ToggleIssue { key: String, link: bool },
     SelectFile(usize),
     ToggleDirectory(String),
@@ -163,6 +164,7 @@ pub struct ReviewWorkspace<'a> {
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
     pub issues: &'a [SharedString],
+    pub on_issue: Option<&'a IssueOpen>,
     pub verdict_menu_open: bool,
     pub stack: &'a [ReviewStackLayer],
     pub stack_designation: Option<&'a str>,
@@ -454,7 +456,7 @@ fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn stack_position(props: &ReviewWorkspace<'_>) -> Option<(usize, usize)> {
-    let index = props.stack.iter().position(|layer| layer.current)?;
+    let index = props.stack.iter().position(ReviewStackLayer::is_current)?;
     Some((index + 1, props.stack.len()))
 }
 
@@ -503,6 +505,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             .child(review_header_controls(&ReviewHeaderControls {
                 credential_pending: props.credential_pending,
                 issues: props.issues,
+                on_issue: props.on_issue,
             }))
             .children(
                 (props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty())

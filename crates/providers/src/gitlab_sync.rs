@@ -5,7 +5,7 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::{
-    PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
+    MAX_AVATAR_URL_BYTES, PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
@@ -801,11 +801,16 @@ fn parse_gitlab_record(
         updated_at,
         display: PullRequestDisplay {
             draft: wire::optional_flag(value, "draft")?,
+            author_avatar_url: wire::optional_object(value, "author")?
+                .map(usable_picture)
+                .transpose()?
+                .flatten(),
             head_branch,
             base_branch: target_branch,
             ci_rollup: facts.ci_status.clone(),
             ci_success_count: None,
             ci_failure_count: None,
+            ci_cancelled_count: None,
             ci_pending_count: None,
             reviewers: reviewer_display,
             assignees: assignee_display,
@@ -865,6 +870,16 @@ fn parse_gitlab_labels(
     }
 }
 
+fn usable_picture(person: &Value) -> Result<Option<String>> {
+    let address = wire::optional_raw(person, "avatar_url")?.map(Url::parse);
+    Ok(match address {
+        Some(Ok(url)) if url.scheme() == "https" && url.as_str().len() <= MAX_AVATAR_URL_BYTES => {
+            Some(url.into())
+        }
+        Some(Ok(_) | Err(_)) | None => None,
+    })
+}
+
 fn parse_gitlab_actor_display(
     value: &Value,
     key: &'static str,
@@ -878,7 +893,7 @@ fn parse_gitlab_actor_display(
                 Ok(PullRequestReviewerDisplay {
                     kind: Some(PullRequestReviewerDisplayKind::User),
                     login: wire::text(node, "username")?,
-                    avatar_url: wire::optional_text(node, "avatar_url")?,
+                    avatar_url: usable_picture(node)?,
                     state: state.map(Into::into),
                 })
             })

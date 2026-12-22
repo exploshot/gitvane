@@ -81,7 +81,7 @@ fn a_paged_reload_without_the_selected_row_keeps_the_selection_and_its_detail() 
     };
     reloaded.page.items = vec![pull_request(NUMBER_SECOND, false)];
     reloaded.page.returned = reloaded.page.items.len();
-    reloaded.page.limit = u32::try_from(reloaded.page.returned).expect("one-row page");
+    reloaded.page.has_more = true;
     let generation = model.begin_reload();
     model
         .apply_loaded(generation, &RepositoryPullRequests::Linked(reloaded), NOW)
@@ -96,7 +96,7 @@ fn load_more_rejects_a_page_that_is_not_the_next_one() {
     let RepositoryPullRequests::Linked(mut full) = linked(false, false) else {
         panic!("linked fixture");
     };
-    full.page.limit = EXPECTED_ROWS as u32;
+    full.page.has_more = true;
     load(&mut model, &RepositoryPullRequests::Linked(full.clone()));
     let (generation, _, next) = model.begin_load_more().expect("more pages");
     assert_eq!(next, 1);
@@ -201,7 +201,7 @@ mod github_merge {
     #[test]
     fn only_the_confirmed_github_action_is_dispatched() {
         let mut row = row();
-        row.detail.failed_checks = Some(1);
+        row.detail.unsuccessful_checks = Some(1);
         for (mode, action, label) in [
             (Mode::Direct, Action::Merge { method: Method::Squash }, copy::PR_ACTION_BUTTON_SQUASH),
             (
@@ -671,7 +671,7 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         let row = &rows[0];
         assert_eq!(
             row.detail.checks,
-            shows_counts.then(|| copy::repo_pr_checks(passed, failed, pending)),
+            shows_counts.then(|| copy::repo_pr_checks(passed, failed, None, pending)),
         );
         let ci = row.detail.ci.as_ref().expect("provider CI verdict");
         assert_eq!(ci.status, status);

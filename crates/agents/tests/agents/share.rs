@@ -792,7 +792,7 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
     assert!(source.join(".git").exists());
     let fixture = Fixture::new();
     live_guest::install_fixture(&fixture.identity.canonical_path);
-    let manifest = copy_repository_files(&fixture, &source, || {}, || {}, || {});
+    let manifest = copy_repository_files(&fixture, &source);
     let files = manifest.files.len();
     let bytes = manifest.bytes;
     assert!(files > 0);

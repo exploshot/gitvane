@@ -27,6 +27,7 @@ const RANGE_COMMENT_UNSUPPORTED: &str = "Before version 16, Forgejo review comme
 const FILE_COMMENT_UNSUPPORTED: &str =
     "Forgejo review comments need a line. Select a line in the file.";
 const PENDING_REVIEW_ELSEWHERE: &str = "You have an unsent review on the Forgejo page, and Forgejo would publish it with this one. Submit or delete it there, then try again.";
+const COMMENT_ID_UNREAD: &str = "the comment id could not be read";
 const REVIEW_REQUESTS: usize = 4;
 const MAX_COMMENTED_REVIEWS: usize = 500;
 const COMMENTED_REVIEWS_SUBJECT: &str = "commented reviews";
@@ -262,19 +263,15 @@ impl ForgejoAdapter {
             pre_send(self.checked_review(repository, number, expected_head, review).await)?;
         let outcome =
             map_write(self.client().post(&borrow_path(&reviews), payload).await?, created_node)?;
-        let (created, fault) = match outcome.into_parts() {
-            Ok(parts) => parts,
-            Err(uncertain) => return Ok(uncertain),
+        let WriteOutcome::Confirmed(created) = outcome else {
+            return Ok(outcome);
         };
         Ok(match self.created_review_comment_id(&reviews, &created.id).await {
-            Ok(id) => {
-                let value = MutatedNode { id };
-                match fault {
-                    Some(fault) => WriteOutcome::ConfirmedWithFault { value, fault },
-                    None => WriteOutcome::Confirmed(value),
-                }
-            }
-            Err(error) => WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") },
+            Ok(id) => WriteOutcome::Confirmed(MutatedNode { id }),
+            Err(error) => WriteOutcome::ConfirmedWithFault {
+                value: created,
+                fault: format!("{COMMENT_ID_UNREAD}: {error}"),
+            },
         })
     }
 

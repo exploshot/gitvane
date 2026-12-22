@@ -190,10 +190,10 @@ pub async fn collect(
         }
         Err(error) => return Err(error),
     };
-    let branch = request.source.branch_name().filter(|name| !name.is_empty());
-    let Some(branch) = branch.filter(|_| request.number == number).map(str::to_owned) else {
+    if request.number != number || request.source.ref_name.is_empty() {
         return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
-    };
+    }
+    let branch = request.source.ref_name.clone();
     let concrete = service.connection(&repository.connection_id).await?;
     let heads = match commit_heads(&concrete.adapter, &identity, number, &request.head_oid).await {
         Ok(heads) => heads,

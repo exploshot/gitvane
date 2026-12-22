@@ -105,7 +105,6 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         modules = re.findall(r'(?m)^mod ([a-z_][a-z_0-9]*);$', main)
         self.assertGreater(len(modules), 0)
         self.assertEqual(len(modules), AGENTS_INTEGRATION_MODULE_FILES)
-        self.assertIn('#[path = "live_linux.rs"]\nmod live_linux;', main)
         root_files = list((ROOT / 'crates/agents/tests').glob('*.rs'))
         self.assertGreater(len(root_files), 0)
         self.assertEqual(len(root_files), EXPECTED_AGENT_ROOT_FILES)

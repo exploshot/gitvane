@@ -334,11 +334,6 @@ impl RepositoryLocalLeaseBackend {
         self.hook = Some(hook);
         self
     }
-    pub fn diagnose(&self) -> LeaseResult<RepositoryLeaseDiagnosis> {
-        self.validate()?;
-        let _arbiter = arbiter(self)?;
-        diagnose_under_arbiter(self)
-    }
     pub fn repair(&self, dry_run: bool) -> LeaseResult<RepositoryLeaseRepair> {
         self.validate()?;
         let _arbiter = arbiter(self)?;

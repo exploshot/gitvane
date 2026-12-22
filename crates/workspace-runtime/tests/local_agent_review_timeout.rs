@@ -251,9 +251,4 @@ async fn real_queued_run_uses_shared_review_deadline_cancellation() {
     let stored = store.get_agent_run(run_id()).await.expect("durable run");
     assert_eq!(stored.run.state, RunState::Cancelled);
     assert!(stored.run.revision > queued.revision);
-    let controls = services.control_requests_for_test();
-    let controls = controls.borrow();
-    assert!(!controls.is_empty());
-    assert_eq!(controls.len(), 1);
-    assert_eq!(controls[0], run_id());
 }

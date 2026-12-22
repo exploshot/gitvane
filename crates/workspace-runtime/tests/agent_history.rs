@@ -10,7 +10,7 @@ use store::{AGENT_RETENTION_BATCH_MAX, BusFixture, StoredAgentRun, StoredModelPo
 use tokio::sync::watch;
 use workspace_runtime::agent_history::{
     AGENT_HISTORY_RETENTION_INTERVAL, AGENT_HISTORY_SWEEP_BATCHES_PER_TICK, AgentHistoryService,
-    configure_pool_history_retention,
+    configure_pool_history_retention_and_wait,
 };
 
 const SWEEP_INTERVAL: Duration = Duration::from_millis(10);
@@ -42,7 +42,8 @@ async fn retention_setting_does_not_save_when_app_data_path_is_unavailable() {
         PoolHistoryRetentionSettings { max_terminal_runs: CHANGED_MAX_TERMINAL_RUNS, ..previous };
     let unavailable: shared_errors::Result<PathBuf> =
         Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
-    let result = configure_pool_history_retention(Arc::clone(&store), unavailable, proposed).await;
+    let result =
+        configure_pool_history_retention_and_wait(Arc::clone(&store), unavailable, proposed).await;
     assert!(matches!(
         result,
         Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })

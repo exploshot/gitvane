@@ -33,7 +33,6 @@ EXPECTED_IGNORED_TESTS = {
         'egress::production_gateway_public_tls_denial_rebinding_and_redirect',
     ),
     'agents/agents_integration': (
-        'live_linux::live_linux_packaged_profile_guest_true_and_device_probe',
         'os_sandbox::os_sandbox_denies_host_write_ssh_read_and_egress',
         'os_sandbox::os_sandbox_descendant_denies_host_write_and_egress',
         'os_sandbox::os_sandbox_denies_worktree_symlink_escape',

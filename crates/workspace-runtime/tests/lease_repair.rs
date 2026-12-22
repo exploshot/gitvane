@@ -157,7 +157,7 @@ fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
     change_header_lock_identity(&control);
     let original = std::fs::read(&control).unwrap();
 
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(
         backend.try_acquire(request(&path)),
         Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
@@ -199,7 +199,10 @@ fn hardlinked_early_stage_copies_never_change_source_files() {
             None
         };
         let copied_backend = backend(&copy);
-        assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+        assert_eq!(
+            copied_backend.repair(true).unwrap().diagnosis,
+            RepositoryLeaseDiagnosis::Malformed
+        );
         assert!(matches!(
             copied_backend.try_acquire(request(&copy)),
             Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
@@ -226,14 +229,14 @@ fn copied_repository_with_live_record_recovers_and_keeps_backup() {
     holder.release().unwrap();
 
     let copied_backend = backend(&copy);
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    assert_eq!(copied_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Foreign);
     assert!(matches!(
         copied_backend.current_record(),
         Err(LeaseError::RepositoryLeaseForeignControlRecord)
     ));
     let new_holder = copied_backend.try_acquire(request(&copy)).unwrap();
     assert_eq!(new_holder.grant().record().worktree_path(), copy.as_path());
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(copied_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Healthy);
     let backups = backups(&copy);
     assert_eq!(backups.len(), 1);
     assert_eq!(std::fs::read(&backups[0]).unwrap(), old_control);
@@ -248,7 +251,7 @@ fn malformed_lock_without_control_repairs_and_preserves_original_bytes() {
     std::fs::write(&lock, original).unwrap();
     let backend = backend(&path);
 
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     let repaired = backend.repair(false).unwrap();
     assert_eq!(repaired.diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(repaired.repaired);
@@ -256,7 +259,7 @@ fn malformed_lock_without_control_repairs_and_preserves_original_bytes() {
     assert_eq!(saved.len(), 1);
     assert_eq!(std::fs::read(&saved[0]).unwrap(), original);
     assert_eq!(repaired.backup, Some(saved[0].clone()));
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Healthy);
 }
 
 #[test]
@@ -278,7 +281,7 @@ fn missing_lock_and_live_hardlinked_control_leave_files_unchanged() {
     let original_control = std::fs::read(&source_control).unwrap();
     let copied_backend = backend(&copy);
 
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(copied_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(copied_backend.repair(false), Err(LeaseError::Occupied)));
     assert!(!copied_lock.exists());
     assert_eq!(std::fs::read(&source_lock).unwrap(), original_lock);
@@ -298,7 +301,7 @@ fn invalid_checksum_requires_explicit_repair() {
     corrupt_frame_checksums(&control);
     let old_control = std::fs::read(&control).unwrap();
 
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(
         backend.try_acquire(request(&path)),
         Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
@@ -351,7 +354,7 @@ fn repair_refuses_live_holder() {
     corrupt_frame_checksums(&control);
     let old_control = std::fs::read(&control).unwrap();
     let backend = backend(&path);
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(matches!(backend.repair(false), Err(LeaseError::Occupied)));
     assert_eq!(std::fs::read(&control).unwrap(), old_control);
     assert!(backups(&path).is_empty());
@@ -397,7 +400,7 @@ fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
     std::fs::remove_dir_all(&linked).unwrap();
     std::fs::remove_dir_all(main.join(".git").join("worktrees").join("lane")).unwrap();
 
-    assert_eq!(main_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(main_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Healthy);
     assert!(main.join(".git").join(CONTROL).is_file());
     main_backend.try_acquire(request(&main)).unwrap().release().unwrap();
     assert!(backups(&main).is_empty());
@@ -406,7 +409,7 @@ fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
     let mut newest = Vec::new();
     for _ in 0..BACKUP_RETENTION + 2 {
         newest = plant_foreign_record(&main);
-        assert_eq!(main_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+        assert_eq!(main_backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Foreign);
         main_backend.try_acquire(request(&main)).unwrap().release().unwrap();
     }
     assert_eq!(backups(&main).len(), BACKUP_RETENTION);

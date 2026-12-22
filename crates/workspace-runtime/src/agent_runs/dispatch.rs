@@ -1276,27 +1276,6 @@ impl RunServices {
         Ok(Some(GuestMcpAdmission { effective, activations, grant }))
     }
 
-    #[cfg(feature = "test-support")]
-    pub async fn guest_mcp_admission_for_test(
-        &self,
-        run: GuestMcpRun,
-        repository_identity: &str,
-        source_path: &str,
-        run_worktree_path: &Path,
-        fence: u64,
-        max_runtime: std::time::Duration,
-    ) -> Result<Option<GuestMcpAdmission>> {
-        self.guest_mcp_admission(
-            run,
-            repository_identity,
-            source_path,
-            run_worktree_path,
-            fence,
-            max_runtime,
-        )
-        .await
-    }
-
     pub(super) async fn start_prepared(
         &self,
         lifecycle: Arc<RunLifecycle>,

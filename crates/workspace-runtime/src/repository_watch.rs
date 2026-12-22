@@ -825,16 +825,6 @@ impl RepositoryWatchService {
             .is_some_and(|started| !started.exited.load(Ordering::Acquire));
         if running { attach() } else { Ok(false) }
     }
-
-    pub fn active_subscription_count(&self) -> Result<usize, Error> {
-        let state = lock(&self.state)?;
-        Ok(state.subscriptions.len())
-    }
-
-    pub fn owner_count(&self) -> Result<usize, Error> {
-        let state = lock(&self.state)?;
-        Ok(state.owners.len())
-    }
 }
 
 fn evict_idle_owner(state: &mut WatchState) -> Result<(), Error> {

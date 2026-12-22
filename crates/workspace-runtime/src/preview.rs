@@ -16,12 +16,12 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewAdapterSnapshot, PreviewComparisonIdentities,
-    PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity,
-    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
+    GuestLiveness, PreviewComparisonIdentities, PreviewComparisonIdentityOutcome,
+    PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+    preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -143,14 +143,6 @@ pub fn active_preview_session_count(store: &SqlStore) -> Result<usize> {
         .count())
 }
 
-pub fn prepare_preview_workspace(
-    authorization: &PreviewStartAuthorization,
-    repository_path: &str,
-    proposal: &PreviewProposal,
-) -> Result<git_engine::PreviewSnapshot> {
-    prepare_preview_workspace_recorded(authorization, repository_path, proposal, |_| Ok(()))
-}
-
 pub fn prepare_preview_workspace_recorded(
     authorization: &PreviewStartAuthorization,
     repository_path: &str,
@@ -206,12 +198,6 @@ pub struct PreviewService {
     guest_layers: Arc<dyn PreviewGuestLayers>,
 }
 
-pub struct PreviewAdapterSource {
-    pub root: PathBuf,
-    pub source_prefix: String,
-    pub revision_files: Vec<String>,
-}
-
 enum PreviewWorkspace {
     Preparing {
         cancelled: bool,
@@ -221,7 +207,6 @@ enum PreviewWorkspace {
     },
     Live {
         snapshot: git_engine::PreviewSnapshot,
-        project_root: String,
         guest: Arc<dyn PreviewGuest>,
         guest_running: bool,
         last_activity: Instant,
@@ -1033,63 +1018,6 @@ impl PreviewService {
         self.poll_session(identity, true)
     }
 
-    pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
-        crate::preview_mapping::invalidate(&self.store, identity, generation)
-    }
-
-    pub fn publish_adapter(
-        &self,
-        identity: PreviewIdentity,
-        generation: u64,
-        adapter: PreviewAdapterSnapshot,
-        changed_paths: Option<Vec<String>>,
-    ) -> Result<Option<PreviewAdapterSnapshot>> {
-        let Some(source) = self.live_adapter_source(&identity, generation)? else {
-            return Ok(None);
-        };
-        if !crate::preview_mapping::publish(
-            &self.store,
-            identity.clone(),
-            generation,
-            source.source_prefix,
-            adapter,
-            changed_paths,
-        )? {
-            return Ok(None);
-        }
-        crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
-    }
-
-    pub fn live_adapter_source(
-        &self,
-        identity: &PreviewIdentity,
-        generation: u64,
-    ) -> Result<Option<PreviewAdapterSource>> {
-        let live = self.live.lock().map_err(|_| state_error())?;
-        let Some(PreviewWorkspace::Live { snapshot, project_root, .. }) = live.get(identity) else {
-            return Ok(None);
-        };
-        let Some(session) = self.store.get_preview_session(identity.clone())? else {
-            return Ok(None);
-        };
-        if session.generation != generation {
-            return Ok(None);
-        }
-        let source_prefix =
-            if project_root == "." { String::new() } else { format!("{project_root}/") };
-        let revision_files = snapshot
-            .vue_sources()
-            .iter()
-            .filter(|path| path.starts_with(&source_prefix))
-            .cloned()
-            .collect();
-        Ok(Some(PreviewAdapterSource {
-            root: snapshot.path().to_path_buf(),
-            source_prefix,
-            revision_files,
-        }))
-    }
-
     pub fn bootstrap_url(
         &self,
         identity: &PreviewIdentity,
@@ -1652,7 +1580,6 @@ impl PreviewService {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
         }
         let directory = workspace.path().join(&launch_proposal.project_root);
-        let launch_project_root = launch_proposal.project_root.clone();
         let launcher = Arc::clone(&self.launcher);
         let store = Arc::clone(&self.store);
         let launch_identity = session.identity.clone();
@@ -1777,7 +1704,6 @@ impl PreviewService {
             session.identity.clone(),
             PreviewWorkspace::Live {
                 snapshot: workspace,
-                project_root: launch_project_root,
                 guest,
                 guest_running: true,
                 last_activity: self.clock.now(),
@@ -1885,10 +1811,8 @@ impl PreviewService {
             )?;
         }
         let entry = live.remove(&identity).ok_or_else(state_error)?;
-        let (snapshot, project_root, guest) = match entry {
-            PreviewWorkspace::Live { snapshot, project_root, guest, .. } => {
-                (snapshot, project_root, guest)
-            }
+        let (snapshot, guest) = match entry {
+            PreviewWorkspace::Live { snapshot, guest, .. } => (snapshot, guest),
             _ => return Err(state_error()),
         };
         let first_log_failed = self.drain_guest_logs(&identity, &guest);
@@ -1913,7 +1837,6 @@ impl PreviewService {
                 identity.clone(),
                 PreviewWorkspace::Live {
                     snapshot,
-                    project_root,
                     guest,
                     guest_running,
                     last_activity: self.clock.now(),

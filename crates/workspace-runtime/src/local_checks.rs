@@ -87,7 +87,6 @@ const NPM_LOCK_FILE: &str = "package-lock.json";
 const NPM_SHRINKWRAP_FILE: &str = "npm-shrinkwrap.json";
 const NPM_LOCAL_SOURCE_PREFIX: &str = "file:";
 const NPM_REGISTRY_SOURCE_PREFIX: &str = "https://registry.npmjs.org/";
-const NPM_CACHE_ENVIRONMENT: &str = "NPM_CONFIG_CACHE";
 const NPM_CACHE_DIRECTORY: &str = "npm-cache";
 const NPM_CONTENT_DIRECTORY: &str = "_cacache/content-v2";
 const NPM_INDEX_DIRECTORY: &str = "_cacache/index-v5";
@@ -104,8 +103,6 @@ const NPM_CACHE_COPY_CHUNK_BYTES: usize = 8192;
 const NPM_LOCK_VERSION_MIN: u64 = 2;
 const NPM_LOCK_VERSION_MAX: u64 = 3;
 const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
-const CARGO_HOME_ENVIRONMENT: &str = "CARGO_HOME";
-const HOME_ENVIRONMENT: &str = "HOME";
 const MAX_DEPENDENCY_COPY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_DEPENDENCY_COPY_ENTRIES: usize = 200_000;
 const MAX_DEPENDENCY_COPY_DEPTH: usize = 64;
@@ -179,17 +176,6 @@ impl ReviewDependencySources {
     pub fn with_npm_cache(mut self, npm_cache: PathBuf) -> Self {
         self.npm_cache = Some(npm_cache);
         self
-    }
-
-    fn from_environment() -> Self {
-        let cargo_home =
-            std::env::var_os(CARGO_HOME_ENVIRONMENT).map(PathBuf::from).or_else(|| {
-                std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".cargo"))
-            });
-        let npm_cache = std::env::var_os(NPM_CACHE_ENVIRONMENT).map(PathBuf::from).or_else(|| {
-            std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".npm"))
-        });
-        Self { cargo_home, npm_cache }
     }
 }
 
@@ -381,28 +367,6 @@ impl WorktreeAuthority for CheckAuthority {
     }
 }
 
-pub async fn run_local_check_suite(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    run_local_check_suite_with_backend(repo_path, pr_id, head_oid, definitions, None).await
-}
-
-pub async fn run_local_check_suite_with_backend(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    backend: Option<Arc<dyn ContainedWorkerBackend>>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    let guest = backend.map(|backend| BackendGuest { backend });
-    let guest = guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest);
-    let checks = resolve_local_check_programs(definitions, guest);
-    run_local_check_suite_contained(repo_path, pr_id, head_oid, checks, guest).await
-}
-
 pub async fn run_local_check_suite_contained(
     repo_path: &str,
     pr_id: &str,
@@ -503,65 +467,6 @@ async fn run_local_check_suite_contained_inner(
         );
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
-}
-
-pub async fn run_review_check_suite_contained(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    guest: Option<&dyn LocalCheckGuest>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    run_review_check_suite_contained_with_checkpoint(
-        repo_path,
-        pr_id,
-        head_oid,
-        definitions,
-        guest,
-        &|| Ok(()),
-    )
-    .await
-}
-
-pub async fn run_review_check_suite_contained_with_checkpoint(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    guest: Option<&dyn LocalCheckGuest>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    let sources = ReviewDependencySources::from_environment();
-    run_review_check_suite_with_sources_and_gate(
-        ReviewCheckTarget { repo_path, pr_id, head_oid },
-        definitions,
-        guest,
-        &sources,
-        checkpoint,
-        None,
-    )
-    .await
-}
-
-pub async fn run_review_check_suite_contained_with_gate(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    guest: Option<&dyn LocalCheckGuest>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-    gate: &dyn LocalCheckMutationGate,
-) -> Result<RunLocalChecksOutcome, Error> {
-    let sources = ReviewDependencySources::from_environment();
-    run_review_check_suite_with_sources_and_gate(
-        ReviewCheckTarget { repo_path, pr_id, head_oid },
-        definitions,
-        guest,
-        &sources,
-        checkpoint,
-        Some(gate),
-    )
-    .await
 }
 
 pub async fn run_review_check_suite_with_sources(

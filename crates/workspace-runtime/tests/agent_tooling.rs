@@ -9,8 +9,8 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    AgentRole, CommitDiffRequest, GitVaneTool, McpServerActivation, RepositoryStatusRequest,
-    ToolApproval, ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource, ToolPath,
+    AgentRole, GitVaneTool, McpServerActivation, ToolApproval, ToolApprovalScope, ToolDecision,
+    ToolDecisionSource,
 };
 use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
@@ -37,7 +37,6 @@ const NEXT_REPOSITORY: &str = "directory:33:44";
 const STATUS_NAME: &str = "repository_status";
 const DIFF_NAME: &str = "commit_diff";
 const PROPOSAL_NAME: &str = "commit_proposal";
-const DIFF_PATH: &str = "README.md";
 const MAIN_DIRECTORY: &str = "a_main";
 const LINKED_DIRECTORY: &str = "z_linked";
 const WORKTREE_NAME: &str = "linked";
@@ -455,16 +454,6 @@ fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([RUN_SEED; 16])
 }
 
-fn status_call() -> ToolCallInput {
-    ToolCallInput::RepositoryStatus(RepositoryStatusRequest {})
-}
-
-fn diff_call() -> ToolCallInput {
-    ToolCallInput::CommitDiff(CommitDiffRequest {
-        path: ToolPath::new(DIFF_PATH.to_owned()).expect("path"),
-    })
-}
-
 fn current_effective(source: &FakeSource) -> EffectiveConfiguration {
     source.0.lock().expect("state").effective.clone()
 }
@@ -479,11 +468,11 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
     let server_tooling = RunTooling::new(source.clone());
     let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
     let before = server_tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             fence,
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms() - 1,
         )
         .await
@@ -499,11 +488,11 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
         .await
         .expect("register launch grant");
     let after = server_tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             fence,
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms() - 1,
         )
         .await
@@ -511,11 +500,11 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
     assert_eq!(after, ToolDecision::Allowed);
     source.0.lock().expect("state").effective = effective(&[STATUS_NAME, DIFF_NAME]);
     let widened = server_tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             fence,
             &effective(&[STATUS_NAME]),
-            &diff_call(),
+            GitVaneTool::CommitDiff,
             grant.expires_at_ms() - 1,
         )
         .await
@@ -559,11 +548,11 @@ async fn broken_live_lease_refuses_running_record_grants_and_calls() {
     let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
     assert!(matches!(
         tooling
-            .authorize_tool_call(
+            .authorize_tool_name(
                 &grant,
                 fence,
                 &effective(&[STATUS_NAME]),
-                &status_call(),
+                GitVaneTool::RepositoryStatus,
                 grant.expires_at_ms() - 1,
             )
             .await,
@@ -624,11 +613,11 @@ async fn stale_fence_and_expired_grant_are_denied() {
         .expect("grant");
     source.0.lock().expect("state").fence = NEXT_FENCE;
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms() - 1,
         )
         .await
@@ -636,11 +625,11 @@ async fn stale_fence_and_expired_grant_are_denied() {
     assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::RunFence });
     source.0.lock().expect("state").fence = INITIAL_FENCE;
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms(),
         )
         .await
@@ -657,11 +646,11 @@ async fn policy_change_and_revoked_approval_deny() {
         .expect("grant");
     source.0.lock().expect("state").effective = effective(&[DIFF_NAME]);
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms() - 1,
         )
         .await
@@ -674,11 +663,11 @@ async fn policy_change_and_revoked_approval_deny() {
         state.approvals.clear();
     }
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms() - 1,
         )
         .await
@@ -701,33 +690,33 @@ async fn global_approval_does_not_expand_the_run_catalog() {
     assert_eq!(second.approved_tools(), &[GitVaneTool::RepositoryStatus]);
     assert_eq!(source.0.lock().expect("state").approvals.len(), 2);
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &second,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             second.expires_at_ms() - 1,
         )
         .await
         .expect("decision");
     assert_eq!(decision, ToolDecision::Allowed);
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &second,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &diff_call(),
+            GitVaneTool::CommitDiff,
             second.expires_at_ms() - 1,
         )
         .await
         .expect("decision");
     assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::UserApproval });
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &first,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             first.expires_at_ms() - 1,
         )
         .await
@@ -744,11 +733,11 @@ async fn repository_approval_is_bound_to_the_admitted_identity() {
         .expect("grant");
     source.0.lock().expect("state").repository = NEXT_REPOSITORY.to_owned();
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms() - 1,
         )
         .await
@@ -765,11 +754,11 @@ async fn role_change_invalidates_grant_for_a_shared_tool() {
         .expect("grant");
     source.0.lock().expect("state").role = AgentRole::Reviewer;
     let decision = tooling
-        .authorize_tool_call(
+        .authorize_tool_name(
             &grant,
             RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
             &current_effective(&source),
-            &status_call(),
+            GitVaneTool::RepositoryStatus,
             grant.expires_at_ms() - 1,
         )
         .await

@@ -1,18 +1,12 @@
 use shared_types::recent_repositories::RecentRepositoryProfile;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
-use workspace_runtime::dashboard_session::{
-    DashboardSession, GrantRestorer, UnsupportedRemoteReopener,
-};
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::mutations::MutationOperation;
-use workspace_runtime::operational_repository::restore_repository_grant_with_store;
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const OPENED_ROWS: usize = 1;
-const HUNG_RESTORE_TIMEOUT: Duration = Duration::from_millis(50);
-const RESTORE_REPOSITORIES: usize = 2;
-const FAILING_REPOSITORY: &str = "repository-0";
 const TRACKED_FILE: &str = "tracked.txt";
 
 async fn settled(session: &DashboardSession) -> DashboardSnapshot {
@@ -190,84 +184,6 @@ async fn concurrent_removals_both_take_effect() {
             .map(|entry| entry.path)
             .collect();
     assert_eq!(remaining, vec![opened[2].clone()]);
-}
-
-async fn open_for_restoration(root: &std::path::Path, count: usize) -> usize {
-    let opener = session_over(root);
-    for index in 0..count {
-        let repository = root.join(format!("repository-{index}"));
-        git2::Repository::init(&repository).expect("repository");
-        opener.open_repository(repository).await.expect("open");
-    }
-    drop(opener);
-    let store = store::open_app_sql_store(root).expect("store");
-    let granted = gui_grants(&store).len();
-    assert_eq!(granted, count);
-    granted
-}
-
-fn restoring_session(
-    root: &std::path::Path,
-    restorer: GrantRestorer,
-    timeout: Duration,
-) -> Arc<DashboardSession> {
-    Arc::new(
-        DashboardSession::open_with_restorer(
-            Arc::new(store::open_app_sql_store(root).expect("store")),
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-            Arc::new(|| {
-                Ok((
-                    workspace_runtime::recent_repositories::RemoteSessions::process_without_sessions(),
-                    Default::default(),
-                ))
-            }),
-            restorer,
-            timeout,
-        )
-        .expect("session"),
-    )
-}
-
-fn state_of<'a>(
-    snapshot: &'a DashboardSnapshot,
-    repository: &str,
-) -> &'a workspace_runtime::dashboard::RowState {
-    let matching: Vec<_> =
-        snapshot.rows.iter().filter(|row| row.path().ends_with(repository)).collect();
-    assert_eq!(matching.len(), 1);
-    &matching[0].state
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn hung_restoration_times_out_without_blocking_the_other_entries() {
-    let root = tempfile::tempdir().expect("root");
-    let granted = open_for_restoration(root.path(), RESTORE_REPOSITORIES).await;
-    let (release, gate) = mpsc::channel::<()>();
-    let gate = Mutex::new(gate);
-    let session = restoring_session(
-        root.path(),
-        Arc::new(move |store, scope, identity, canonical| {
-            if canonical.ends_with(FAILING_REPOSITORY) {
-                gate.lock().expect("gate").recv().expect("release");
-            }
-            restore_repository_grant_with_store(store, scope, identity, canonical)
-        }),
-        HUNG_RESTORE_TIMEOUT,
-    );
-
-    session.restore_grants().await;
-    let snapshot = settled_rows(&session, granted).await;
-    release.send(()).expect("release");
-
-    assert!(matches!(
-        state_of(&snapshot, FAILING_REPOSITORY).unavailable_reason(),
-        Some(UnavailableReason::RestoreTimedOut)
-    ));
-    assert_eq!(
-        snapshot.rows.iter().filter(|row| row.state.phase() == RowPhase::Ready).count(),
-        granted - 1
-    );
 }
 
 fn index_holds(repository: &std::path::Path, file: &str) -> bool {

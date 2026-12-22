@@ -452,50 +452,6 @@ impl DashboardRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttentionAction {
-    ResolveConflicts { files: usize },
-    ReviewChanges { files: usize },
-    InspectDetachedHead,
-    ReopenUnavailable(UnavailableReason),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttentionItem {
-    pub path: String,
-    pub action: AttentionAction,
-    pub stale: bool,
-    pub checking: bool,
-}
-
-pub fn attention_item(row: &DashboardRow) -> Option<AttentionItem> {
-    if let RowState::Unavailable(reason) = &row.state {
-        return Some(AttentionItem {
-            path: row.entry.path.clone(),
-            action: AttentionAction::ReopenUnavailable(reason.clone()),
-            stale: false,
-            checking: false,
-        });
-    }
-    let phase = row.state.phase();
-    let summary = row.summary()?;
-    let action = if summary.conflicts > 0 {
-        AttentionAction::ResolveConflicts { files: summary.conflicts }
-    } else if summary.changed > 0 {
-        AttentionAction::ReviewChanges { files: summary.changed }
-    } else if summary.detached {
-        AttentionAction::InspectDetachedHead
-    } else {
-        return None;
-    };
-    Some(AttentionItem {
-        path: row.entry.path.clone(),
-        action,
-        stale: matches!(phase, RowPhase::Stale | RowPhase::Loading),
-        checking: matches!(phase, RowPhase::Loading),
-    })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowFailureSource {
     Open,

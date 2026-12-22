@@ -180,25 +180,6 @@ impl DashboardSession {
         )
     }
 
-    pub fn open_with_restorer(
-        store: Arc<store::SqlStore>,
-        profile: RecentRepositoryProfile,
-        reopener: Arc<dyn RemoteReopener>,
-        sessions: RemoteSessionsProvider,
-        restorer: GrantRestorer,
-        restore_timeout: Duration,
-    ) -> Result<Self> {
-        Self::build(
-            store,
-            profile,
-            reopener,
-            sessions,
-            (restorer, restore_timeout),
-            (Arc::new(store::open_in_memory()?), None),
-            None,
-        )
-    }
-
     fn build(
         store: Arc<store::SqlStore>,
         profile: RecentRepositoryProfile,

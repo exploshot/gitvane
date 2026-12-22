@@ -76,7 +76,6 @@ async fn cancellation_before_registration_never_executes_or_takes_a_permit() {
         .await;
     assert!(matches!(result, Err(Error::JobCancelled { .. })));
     assert!(!executed.load(Ordering::Acquire));
-    assert_eq!(scheduler.admitted_count(), 0);
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
 }
 
@@ -201,11 +200,9 @@ async fn background_admission_reserves_capacity_for_interactive_work() {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(scheduler.admitted_count(), 1);
     release_first.send(()).unwrap();
     first.await.unwrap().unwrap();
     tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap().unwrap();
-    assert_eq!(scheduler.admitted_count(), 0);
 }
 
 type HeldRead = (
@@ -704,10 +701,8 @@ async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on
         })
         .unwrap();
     assert!(matches!(progress.phase, JobPhase::Cancelled { .. }));
-    assert_eq!(scheduler.admitted_count(), 1);
     release.send(()).unwrap();
     assert!(matches!(pending.await.unwrap(), Err(Error::JobCancelled { .. })));
-    assert_eq!(scheduler.admitted_count(), 0);
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
 }
 

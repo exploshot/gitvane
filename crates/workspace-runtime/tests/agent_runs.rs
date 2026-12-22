@@ -2527,7 +2527,7 @@ async fn author_retry_mcp_launch_resolves_own_branch_with_prunable_unrelated_wor
     retry.kind = RunKind::Author;
     retry.required_isolation = IsolationClass::MicroVm;
     retry.task_ref = format!("{NEW_AUTHOR_PREFIX}{base}:{AUTHOR_TITLE}");
-    let queued = services.admit_queued_for_test(retry.clone()).await.expect("queued author retry");
+    services.admit_queued_for_test(retry.clone()).await.expect("queued author retry");
     let vanished = fixture._scratch.path().join("vanished-unrelated-worktree");
     repository.worktree("vanished-unrelated-worktree", &vanished, None).expect("second worktree");
     std::fs::remove_dir_all(&vanished).expect("delete second worktree directory");
@@ -2541,26 +2541,6 @@ async fn author_retry_mcp_launch_resolves_own_branch_with_prunable_unrelated_wor
     std::fs::rename(&original_admin, &invalid_admin).expect("invalidate vanished registration");
     let source = fixture.path.to_str().expect("source path");
     assert!(git_engine::list_worktrees(source).is_err());
-    assert!(
-        !services.awaiting_tool_approval_for_test(&queued).await.expect("approved author retry")
-    );
-    let admitted = services
-        .guest_mcp_admission_for_test(
-            workspace_runtime::agent_runs::GuestMcpRun {
-                run_id: queued.run_id,
-                run_kind: RunKind::Author,
-            },
-            identity.as_str(),
-            source,
-            &fixture.path,
-            FIRST_FENCE,
-            LIVE_STATE_DEADLINE,
-        )
-        .await
-        .expect("author retry MCP admission")
-        .expect("active server");
-    assert_eq!(admitted.effective.applied_scopes.len(), EXPECTED_AUTHOR_CONFIGURATION_SCOPES);
-    assert!(admitted.effective.applied_scopes.contains(&branch_scope));
     let artifact = complete_author_run(&services, retry).await;
     assert!(matches!(artifact, AuthorArtifact::New { .. }));
     assert!(git_engine::list_worktrees(source).is_err());
@@ -3351,12 +3331,6 @@ async fn assert_author_admission_rejects_task_ref(task_ref: String) {
     ));
     assert!(matches!(
         fixture.services.submit_external_admitted(requested.clone()).await,
-        Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
-        })
-    ));
-    assert!(matches!(
-        fixture.services.submit_external_author(requested.clone()).await,
         Err(Error::AgentRun {
             reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
         })

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use store::open_app_sql_store;
 use workspace_runtime::preview::{
     PreviewClock, PreviewGuest, PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop,
-    PreviewLaunchRequest, PreviewService, prepare_preview_workspace,
+    PreviewLaunchRequest, PreviewService, prepare_preview_workspace_recorded,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
 use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
@@ -628,10 +628,11 @@ fn preview_workspace_uses_exact_detached_revision_without_switching_active_check
         revision: reviewed.to_string(),
     })
     .expect("authorization");
-    let workspace = prepare_preview_workspace(
+    let workspace = prepare_preview_workspace_recorded(
         &authorization,
         directory.path().to_str().expect("path"),
         &proposal(),
+        |_| Ok(()),
     )
     .expect("workspace");
     assert!(!workspace.path().join(".git").exists());
@@ -665,10 +666,11 @@ fn preview_snapshot_rejects_lfs_pointer_without_fetching_host_credentials() {
     })
     .expect("authorization");
     assert!(
-        prepare_preview_workspace(
+        prepare_preview_workspace_recorded(
             &authorization,
             directory.path().to_str().expect("path"),
             &proposal(),
+            |_| Ok(()),
         )
         .is_err()
     );
@@ -697,10 +699,11 @@ fn preview_snapshot_rejects_symlink_to_host_path() {
     })
     .expect("authorization");
     assert!(
-        prepare_preview_workspace(
+        prepare_preview_workspace_recorded(
             &authorization,
             directory.path().to_str().expect("path"),
             &proposal(),
+            |_| Ok(()),
         )
         .is_err()
     );
@@ -783,10 +786,11 @@ fn startup_recovers_the_registered_preview_snapshot() {
     let session = store.begin_preview_session(identity.clone()).expect("begin");
     let authorization =
         PreviewStartAuthorization::reviewer_action(identity.clone()).expect("action");
-    let workspace = prepare_preview_workspace(
+    let workspace = prepare_preview_workspace_recorded(
         &authorization,
         directory.path().to_str().expect("path"),
         &proposal,
+        |_| Ok(()),
     )
     .expect("workspace");
     let path = workspace.path().to_path_buf();

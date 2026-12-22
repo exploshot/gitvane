@@ -197,8 +197,6 @@ impl RunServices {
         revision: u64,
         action: Control,
     ) -> Result<AgentRun> {
-        #[cfg(feature = "test-support")]
-        self.control_requests.send_modify(|requests| requests.push(run_id));
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
         self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;

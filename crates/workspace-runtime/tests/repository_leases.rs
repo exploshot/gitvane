@@ -362,7 +362,7 @@ fn stale_stored_device_is_foreign_and_auto_repairs() -> LeaseTestResult<()> {
 
     let backend = lease_backend(scope, &path);
     assert_eq!(
-        backend.diagnose()?,
+        backend.repair(true)?.diagnosis,
         workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Foreign
     );
     let permit = backend.try_acquire(request(&path))?;
@@ -444,7 +444,7 @@ fn separate_scope_recognizes_released_lease_from_another_worktree_without_repair
     let control = common.join("gitvane-lease-control");
     let before = std::fs::metadata(&control).unwrap();
     assert_eq!(
-        backend_b.diagnose().unwrap(),
+        backend_b.repair(true).unwrap().diagnosis,
         workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Healthy
     );
     let repair = backend_b.repair(false).unwrap();

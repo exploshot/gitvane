@@ -519,8 +519,6 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     author_settlement_waits: tokio::sync::watch::Sender<Vec<AgentRunId>>,
     #[cfg(feature = "test-support")]
-    control_requests: tokio::sync::watch::Sender<Vec<AgentRunId>>,
-    #[cfg(feature = "test-support")]
     author_transition_count: Arc<AtomicUsize>,
     #[cfg(feature = "test-support")]
     after_author_transition: Option<(usize, Arc<RunGate>)>,

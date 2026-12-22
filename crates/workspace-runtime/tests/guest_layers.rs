@@ -164,7 +164,7 @@ fn rebuilding_migrates_a_legacy_active_name_without_inventing_its_revision() {
     assert_eq!(active.sha256, digest(USER_LAYER_BYTES));
     assert_eq!(active.nixpkgs_revision, None);
     assert!(matches!(
-        user_layers::verified_disk(root.path(), TEST_REVISION),
+        user_layers::verified_attachment(root.path(), TEST_REVISION),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::UserLayerBaseIncompatible,
@@ -194,13 +194,15 @@ fn user_layer_revision_is_persisted_and_mismatched_base_is_refused() {
     let active = reopened.active_user_layer().expect("active").expect("selection");
     assert_eq!(active.nixpkgs_revision.as_deref(), Some(TEST_REVISION));
     assert!(matches!(
-        user_layers::verified_disk(root.path(), OTHER_REVISION),
+        user_layers::verified_attachment(root.path(), OTHER_REVISION),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::UserLayerBaseIncompatible,
         })
     ));
-    assert!(user_layers::verified_disk(root.path(), TEST_REVISION).expect("compatible").is_some());
+    assert!(
+        user_layers::verified_attachment(root.path(), TEST_REVISION).expect("compatible").is_some()
+    );
 }
 
 #[test]

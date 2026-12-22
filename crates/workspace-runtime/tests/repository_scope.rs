@@ -327,7 +327,7 @@ fn restoration_reports_a_repository_that_can_no_longer_be_opened_as_unavailable(
     assert!(git2::Repository::open(&broken).is_err());
     let scope = RepositoryScope::default();
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &broken).unwrap(),
+        scope.restore_authorized_repository_grant(recorded.as_str(), &broken, || Ok(())).unwrap(),
         RestoredGrant::Unavailable(shared_types::RepositoryUnavailableReason::InvalidRepository)
     );
     assert_eq!(scope.list().unwrap().len(), 0);
@@ -351,16 +351,24 @@ fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance()
     let recorded = repository_identity_from_directory(&original).unwrap();
     let scope = RepositoryScope::default();
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &replacement).unwrap(),
+        scope
+            .restore_authorized_repository_grant(recorded.as_str(), &replacement, || Ok(()))
+            .unwrap(),
         RestoredGrant::IdentityMismatch
     );
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &root.path().join("missing")).unwrap(),
+        scope
+            .restore_authorized_repository_grant(
+                recorded.as_str(),
+                &root.path().join("missing"),
+                || Ok(())
+            )
+            .unwrap(),
         RestoredGrant::Unavailable(shared_types::RepositoryUnavailableReason::Missing)
     );
     assert_eq!(scope.list().unwrap().len(), 0);
     assert_eq!(
-        scope.restore_repository_grant(recorded.as_str(), &original).unwrap(),
+        scope.restore_authorized_repository_grant(recorded.as_str(), &original, || Ok(())).unwrap(),
         RestoredGrant::Granted
     );
     assert_eq!(scope.list().unwrap().len(), 1);
@@ -385,7 +393,7 @@ fn linux_rejects_a_device_change_even_when_the_inode_matches() {
         format!("directory:{}:{}", metadata.dev() ^ DIFFERENT_DEVICE_MASK, metadata.ino());
     let scope = RepositoryScope::default();
     assert_eq!(
-        scope.restore_repository_grant(&recorded, &canonical).unwrap(),
+        scope.restore_authorized_repository_grant(&recorded, &canonical, || Ok(())).unwrap(),
         RestoredGrant::IdentityMismatch
     );
     assert!(scope.granted_repository_identities().unwrap().is_empty());

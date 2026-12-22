@@ -120,22 +120,7 @@ const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 const OWNED_CANCEL_POLL: Duration = Duration::from_millis(25);
 pub const READ_QUEUE_DEADLINE: Duration = Duration::from_secs(90);
-pub const ASYNC_READ_RUN_DEADLINE: Duration = Duration::from_secs(120);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadRunPolicy {
-    Bounded,
-    Unbounded,
-}
-
-impl ReadRunPolicy {
-    fn deadline(self) -> Option<Duration> {
-        match self {
-            Self::Bounded => Some(ASYNC_READ_RUN_DEADLINE),
-            Self::Unbounded => None,
-        }
-    }
-}
 pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
@@ -553,16 +538,6 @@ impl GitScheduler {
         self.inner.submitted_jobs.load(Ordering::Acquire)
     }
 
-    pub fn admitted_count(&self) -> usize {
-        self.inner.limits.admitted - self.inner.admission.available_permits()
-            + background_admission_capacity(self.inner.limits.admitted)
-            - self.inner.background_admission.available_permits()
-            + DIFF_FILES_SLOT_CAPACITY
-            - self.inner.diff_files_admission.available_permits()
-            + INDEXED_READ_SLOT_CAPACITY
-            - self.inner.indexed_read_admission.available_permits()
-    }
-
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
         validate_job(job)?;
         let state = lock(&self.inner.state)?;
@@ -879,20 +854,6 @@ impl GitScheduler {
         .await
     }
 
-    pub async fn run_read_async<T, F, Fut>(&self, job: JobId, operation: F) -> Result<T, Error>
-    where
-        T: Serialize + Clone + Send + 'static,
-        F: FnOnce(JobContext) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
-    {
-        let kind = if crate::review_precompute::background_lane_active() {
-            GitOperationKind::BackgroundRead
-        } else {
-            GitOperationKind::Read
-        };
-        self.run_read_async_kind(job, kind, None, ReadRunPolicy::Bounded, operation).await
-    }
-
     pub async fn run_background_async<T, F, Fut>(
         &self,
         job: JobId,
@@ -903,14 +864,7 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        self.run_read_async_kind(
-            job,
-            GitOperationKind::BackgroundRead,
-            None,
-            ReadRunPolicy::Unbounded,
-            operation,
-        )
-        .await
+        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, None, operation).await
     }
 
     async fn run_read_async_kind<T, F, Fut>(
@@ -918,7 +872,6 @@ impl GitScheduler {
         job: JobId,
         kind: GitOperationKind,
         repository: Option<PathBuf>,
-        policy: ReadRunPolicy,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -949,13 +902,7 @@ impl GitScheduler {
         let waiter_job = submitted_job.clone();
         tokio::spawn(async move {
             let result = scheduler
-                .execute_async_read(
-                    Arc::clone(&worker_record),
-                    kind,
-                    policy,
-                    submitted_job,
-                    operation,
-                )
+                .execute_async_read(Arc::clone(&worker_record), kind, submitted_job, operation)
                 .await;
             finish_if_pending(&scheduler.inner, &worker_record, &result);
         });
@@ -966,7 +913,6 @@ impl GitScheduler {
         &self,
         record: Arc<Record>,
         kind: GitOperationKind,
-        policy: ReadRunPolicy,
         submitted_job: JobId,
         operation: F,
     ) -> Result<T, Error>
@@ -1005,7 +951,7 @@ impl GitScheduler {
                 context.checkpoint()?;
                 Err(invalid("read notification without cancellation"))
             }
-            result = bounded_run(&record, policy, operation(context.clone())) => result.and_then(|value| {
+            result = operation(context.clone()) => result.and_then(|value| {
                 context.checkpoint()?;
                 check_job_result(&record, &value, self.inner.limits.result_bytes)?;
                 Ok(value)
@@ -2036,29 +1982,6 @@ where
     match tokio::time::timeout(READ_QUEUE_DEADLINE, queued).await {
         Ok(result) => result,
         Err(_) => Err(fail_with(record, queue_deadline_exceeded(&record_query_key(record)?))?),
-    }
-}
-
-async fn bounded_run<T, Fut>(
-    record: &Record,
-    policy: ReadRunPolicy,
-    running: Fut,
-) -> Result<T, Error>
-where
-    Fut: std::future::Future<Output = Result<T, Error>>,
-{
-    let Some(deadline) = policy.deadline() else {
-        return running.await;
-    };
-    match tokio::time::timeout(deadline, running).await {
-        Ok(result) => result,
-        Err(_) => Err(fail_with(
-            record,
-            Error::JobRunDeadlineExceeded {
-                query_key: record_query_key(record)?,
-                seconds: deadline.as_secs(),
-            },
-        )?),
     }
 }
 

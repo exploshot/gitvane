@@ -132,10 +132,6 @@ pub async fn remove(data_dir: &Path, name: &str) -> Result<()> {
         .map_err(|_| unavailable())?
 }
 
-pub fn verified_disk(data_dir: &Path, revision: &str) -> Result<Option<GuestLayerDisk>> {
-    Ok(verified_attachment(data_dir, revision)?.map(|(disk, _)| disk))
-}
-
 pub fn verified_attachment(
     data_dir: &Path,
     revision: &str,

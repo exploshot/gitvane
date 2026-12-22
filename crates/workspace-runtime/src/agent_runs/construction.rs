@@ -202,8 +202,6 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             author_settlement_waits: tokio::sync::watch::channel(Vec::new()).0,
             #[cfg(feature = "test-support")]
-            control_requests: tokio::sync::watch::channel(Vec::new()).0,
-            #[cfg(feature = "test-support")]
             author_transition_count: Arc::new(AtomicUsize::new(0)),
             #[cfg(feature = "test-support")]
             after_author_transition: None,
@@ -253,11 +251,6 @@ impl RunServices {
         &self,
     ) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
         self.author_settlement_waits.subscribe()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn control_requests_for_test(&self) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
-        self.control_requests.subscribe()
     }
 
     #[cfg(feature = "test-support")]

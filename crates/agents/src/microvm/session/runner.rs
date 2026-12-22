@@ -311,12 +311,6 @@ impl AgentRunner for MicroVmRunner {
             if context.account_lease.as_ref().is_some_and(|lease| lease.run_id != context.run_id) {
                 return Err(Error::invalid_agent_run(InvalidRequestSite::AccountLeaseRunMismatch));
             }
-            if context.required_isolation != IsolationClass::MicroVm {
-                return Err(refused(
-                    MicroVmStage::Preflight,
-                    MicroVmRefusal::InsufficientIsolation,
-                ));
-            }
             let description = SessionDescription::new(
                 context.run_id,
                 IsolationClass::MicroVm,

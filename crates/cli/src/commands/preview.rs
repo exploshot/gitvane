@@ -105,11 +105,6 @@ struct ComparisonSource {
     causes: Vec<String>,
 }
 
-pub struct ForegroundCompareOptions<'a> {
-    pub capacity: usize,
-    pub data_directory: Option<&'a Path>,
-}
-
 fn guest_layers(
     store: &Arc<store::SqlStore>,
     directory: &Path,
@@ -1454,7 +1449,7 @@ fn comparison_side_unavailable(side: &PreviewComparisonSide) -> bool {
 
 pub async fn run_compare(global: &GlobalArgs, pull_request_id: &str) -> Result<Output, Failure> {
     let capacity = comparison_session_capacity()?;
-    match read_comparison(global, pull_request_id, capacity, None).await? {
+    match read_comparison(global, pull_request_id, capacity).await? {
         Ok(source) => comparison_output(&source.comparison, &source.causes),
         Err((reason, cause)) => Ok(unavailable_for(COMPARE, reason)?.with_warning(cause)),
     }
@@ -1464,35 +1459,15 @@ pub async fn run_foreground_compare(
     global: &GlobalArgs,
     pull_request_id: &str,
     side: ComparisonSide,
-    emit: impl FnMut(Output) -> Result<(), Failure>,
-) -> Result<u8, Failure> {
-    run_foreground_compare_with_capacity(
-        global,
-        pull_request_id,
-        side,
-        ForegroundCompareOptions { capacity: comparison_session_capacity()?, data_directory: None },
-        preview_signals,
-        emit,
-    )
-    .await
-}
-
-pub async fn run_foreground_compare_with_capacity(
-    global: &GlobalArgs,
-    pull_request_id: &str,
-    side: ComparisonSide,
-    options: ForegroundCompareOptions<'_>,
-    setup_signals: impl FnOnce() -> Result<PreviewSignals, Error>,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
-    let ForegroundCompareOptions { capacity, data_directory } = options;
-    let mut source =
-        match read_comparison(global, pull_request_id, capacity, data_directory).await? {
-            Ok(source) => source,
-            Err((reason, cause)) => {
-                return emitted(unavailable_for(COMPARE, reason)?.with_warning(cause), &mut emit);
-            }
-        };
+    let capacity = comparison_session_capacity()?;
+    let mut source = match read_comparison(global, pull_request_id, capacity).await? {
+        Ok(source) => source,
+        Err((reason, cause)) => {
+            return emitted(unavailable_for(COMPARE, reason)?.with_warning(cause), &mut emit);
+        }
+    };
     let active = match location_or_unavailable(
         active_preview_session_count(&source.store).map(Some),
         COMPARE,
@@ -1517,7 +1492,7 @@ pub async fn run_foreground_compare_with_capacity(
         return emitted(comparison_output(&source.comparison, &source.causes)?, &mut emit);
     }
     let service = comparison_service(&source)?;
-    let mut signals = setup_signals()?;
+    let mut signals = preview_signals()?;
     let identities: Vec<_> = launches.iter().map(|(_, identity)| identity.clone()).collect();
     let start = service.start_pair(&source.repository_path, identities.clone(), capacity);
     let (started, cancelled) = start_or_cancel(&service, start, &mut signals).await;
@@ -1643,7 +1618,6 @@ async fn read_comparison(
     global: &GlobalArgs,
     pull_request_id: &str,
     capacity: usize,
-    data_directory: Option<&Path>,
 ) -> Result<Result<ComparisonSource, (PreviewUnavailable, Option<String>)>, Failure> {
     let (location, cause) = location_result(repository_location(global));
     let Some((repository_path, common)) = location else {
@@ -1658,10 +1632,7 @@ async fn read_comparison(
     if scoped.is_none() {
         return Ok(Err((PreviewUnavailable::Repository, cause)));
     }
-    let directory = match data_directory {
-        Some(directory) => directory.to_path_buf(),
-        None => crate::data_dir::app_data_dir()?,
-    };
+    let directory = crate::data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let peer = PreviewService::peer(Arc::clone(&store));
     let (comparison_identities, comparison_cause) = recover_preview(

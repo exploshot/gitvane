@@ -199,11 +199,6 @@ impl RunServices {
             request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
-        if request.required_isolation != IsolationClass::MicroVm
-            && self.pinned_account(&request.input)?.is_some_and(|account| account.paid_by_key())
-        {
-            return Err(run_error(AgentRunError::AccountCredentialUnavailable));
-        }
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.resolve_run_launch(cli)?;
         if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {

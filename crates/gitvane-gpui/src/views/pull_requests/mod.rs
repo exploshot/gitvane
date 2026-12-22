@@ -12,9 +12,10 @@ use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Empty, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, div,
+    AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Empty, Entity,
+    EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
+    Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -85,7 +86,9 @@ fn edit_multiplan(
     Box::new(move |text, _, cx| {
         entity.update(cx, |this, cx| {
             apply(&mut this.multiplan, text);
-            this.share_typing(cx);
+            if let Some(plan) = this.multiplan.approval_plan().map(str::to_owned) {
+                this.share_typing(Some(&plan), cx);
+            }
             cx.notify();
         })
     })
@@ -172,6 +175,7 @@ pub struct PullRequestPanel {
     graph_bounds: CanvasBounds,
     rows_scope: Entity<ScopedView<Self>>,
     detail_scope: Entity<ScopedView<Self>>,
+    presence_scope: Entity<ScopedView<Self>>,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
     review_open_generation: u64,
@@ -237,6 +241,7 @@ impl PullRequestPanel {
             graph_bounds: Rc::new(Cell::new(Rect::default())),
             rows_scope: ScopedView::new(&cx.entity(), &messages, Self::rows_scope, cx),
             detail_scope: ScopedView::new(&cx.entity(), &messages, Self::detail_scope, cx),
+            presence_scope: ScopedView::new(&cx.entity(), &messages, Self::presence_scope, cx),
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             review_open_generation: 0,
@@ -335,6 +340,10 @@ impl PullRequestPanel {
         })
         .detach();
         panel
+    }
+
+    pub fn presence_layer(&self) -> AnyView {
+        self.presence_scope.clone().into()
     }
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
@@ -1244,7 +1253,6 @@ impl Render for PullRequestPanel {
         let graph_area = self.graph_bounds.get();
         self.multiplan.settle_graph((graph_area.width, graph_area.height));
         let on_canvas: CanvasHandler = forward(cx.entity(), Self::multiplan_canvas_action);
-        let on_point = forward(cx.entity(), Self::multiplan_point);
         let on_multiplan: ActionHandler<MultiplanAction> =
             forward(cx.entity(), Self::multiplan_action);
         if self.multiplan.animating() {
@@ -1259,7 +1267,6 @@ impl Render for PullRequestPanel {
                     canvas_bounds: &self.graph_bounds,
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,
-                    on_point: &on_point,
                     revision,
                 },
             )

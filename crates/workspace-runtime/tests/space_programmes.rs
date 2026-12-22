@@ -9,7 +9,10 @@ use shared_types::multiplan::{
 use store::{LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceLink};
 use team_docs::KeyVault;
 use workspace_runtime::multiplan_actions::create;
-use workspace_runtime::space_presence::{PlanPoint, PlanPresence, PresenceDelivery, SpacePresence};
+use workspace_runtime::operational_settings::answer_pointer_question;
+use workspace_runtime::space_presence::{
+    Followed, PlanPoint, PlanPresence, PresenceDelivery, SpacePresence,
+};
 use workspace_runtime::space_programmes::{
     SharedProgramme, is_shared_programme, shared_programmes,
 };
@@ -265,6 +268,24 @@ async fn a_member_is_seen_on_shared_plans_only_and_until_they_fall_silent() {
     assert_eq!((members.len(), &members[0].shown), (1, &PlanPresence::default()));
 
     tokio::time::pause();
+    let private = format!("{id}-private");
+    pointer.deliveries().expect("frames");
+    let cursor = Some(PlanPoint { plan: private.clone(), across: 900, down: 100 });
+    pointer.show(PlanPresence { cursor, selection: None }).expect("shown");
+    pointer.typed(Some(&private)).expect("typed");
+    assert!(tokio::time::timeout(Duration::from_secs(1), pointer.due()).await.is_err());
+    pointer.typed(None).expect("typed");
+    tokio::time::timeout(Duration::from_secs(1), pointer.due()).await.expect("due").expect("sent");
+    let answers = [None, Some(true), Some(false)].map(|answer| {
+        if let Some(show) = answer {
+            answer_pointer_question(&owner.store, show).expect("answered");
+        }
+        let followed = pointer.follow(Some(id)).expect("followed");
+        assert!(pointer.devices().expect("devices").is_empty());
+        followed
+    });
+    assert_eq!(answers, [Followed::Unanswered, Followed::Joined, Followed::Apart]);
+
     tokio::time::advance(Duration::from_secs(11)).await;
     assert!(watcher.present().expect("members").is_empty());
 }

@@ -583,16 +583,32 @@ pub(crate) async fn programme_channels(
     Ok(channels)
 }
 
+fn shown_links(store: &SqlStore, shown: &str) -> Result<SpaceLinks> {
+    if is_shared_programme(shown) {
+        store::list_space_links(store)
+    } else {
+        store::list_programme_links(store)
+    }
+}
+
+pub(crate) fn is_in_a_space(store: &SqlStore, shown: &str) -> Result<bool> {
+    let links = shown_links(store, shown)?;
+    for (space, _) in store::list_spaces(store)? {
+        let space = SpaceId::from_bytes(space);
+        let roots = linked_roots(links.clone(), space).into_values().collect();
+        if !programme_documents(store, space, &roots, Some(shown))?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn read_channels(
     store: &Arc<SqlStore>,
     identity: &Arc<SpaceIdentity>,
     shown: &str,
 ) -> Result<Vec<ProgrammeChannel>> {
-    let links = if is_shared_programme(shown) {
-        store::list_space_links(store)?
-    } else {
-        store::list_programme_links(store)?
-    };
+    let links = shown_links(store, shown)?;
     let mut channels = Vec::new();
     for (space, _) in store::list_spaces(store)? {
         let space = SpaceId::from_bytes(space);

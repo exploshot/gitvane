@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use shared_errors::{Error, RelaySpaceError, Result};
+use shared_types::PointerSharing;
 use store::SqlStore;
 use team_docs::{
     Anchor, AnchoredPoint, DeviceId, KeyVault, LivePresence, PresenceFrame, SpaceIdentity,
@@ -13,8 +14,11 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::live_spaces::space_identity;
 use crate::multiplan::now_ms;
+use crate::operational_settings::app_settings;
 use crate::presence::PRESENCE_LOCK_POISONED;
-use crate::space_programmes::{ProgrammeAuthor, ProgrammeChannel, programme_channels};
+use crate::space_programmes::{
+    ProgrammeAuthor, ProgrammeChannel, is_in_a_space, programme_channels,
+};
 
 const SEND_INTERVAL: Duration = Duration::from_millis(50);
 const HEARTBEAT: Duration = Duration::from_secs(2);
@@ -43,6 +47,13 @@ pub struct PresentMember {
     pub author: ProgrammeAuthor,
     pub shown: PlanPresence,
     pub typing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Followed {
+    Joined,
+    Unanswered,
+    Apart,
 }
 
 pub struct PresenceDelivery {
@@ -88,6 +99,10 @@ impl Channel {
         }
     }
 
+    fn covers(&self, plan: Option<&str>) -> bool {
+        plan.is_none_or(|plan| self.anchors.contains_key(plan))
+    }
+
     fn named(&self, state: &LivePresence) -> PlanPresence {
         let plan = |anchor: Anchor| self.plans.get(&anchor).cloned();
         PlanPresence {
@@ -98,6 +113,11 @@ impl Channel {
             selection: state.selection.and_then(plan),
         }
     }
+}
+
+struct Typed {
+    plan: Option<String>,
+    at: Instant,
 }
 
 struct Heard {
@@ -113,7 +133,7 @@ struct Room {
     failure: Option<Error>,
     shown: PlanPresence,
     pointed_at: Option<Instant>,
-    typed_at: Option<Instant>,
+    typed: Option<Typed>,
     changed: bool,
     sent_at: Option<Instant>,
     counter: u64,
@@ -125,6 +145,10 @@ fn within(at: Option<Instant>, hold: Duration, now: Instant) -> bool {
 }
 
 impl Room {
+    fn typing(&self, now: Instant) -> Option<&Typed> {
+        self.typed.as_ref().filter(|typed| within(Some(typed.at), TYPING_HOLD, now))
+    }
+
     fn next_send(&self) -> Option<Instant> {
         if self.channels.is_empty() {
             return None;
@@ -161,6 +185,21 @@ impl SpacePresence {
         self.room
             .lock()
             .map_err(|_| Error::Validation { reason: PRESENCE_LOCK_POISONED.to_owned() })
+    }
+
+    pub fn follow(&self, programme: Option<&str>) -> Result<Followed> {
+        let sharing = match programme {
+            Some(_) => app_settings(&self.store).map(|settings| settings.presence.show_pointer),
+            None => Ok(PointerSharing::Off),
+        };
+        self.aim(programme.filter(|_| matches!(sharing, Ok(PointerSharing::On))))?;
+        Ok(match (sharing?, programme) {
+            (PointerSharing::On, _) => Followed::Joined,
+            (PointerSharing::Ask, Some(shown)) if is_in_a_space(&self.store, shown)? => {
+                Followed::Unanswered
+            }
+            (PointerSharing::Ask | PointerSharing::Off, _) => Followed::Apart,
+        })
     }
 
     pub fn aim(&self, programme: Option<&str>) -> Result<()> {
@@ -229,22 +268,31 @@ impl SpacePresence {
 
     pub fn show(&self, shown: PlanPresence) -> Result<()> {
         let mut room = self.room()?;
-        if room.programme.is_none() || room.shown == shown {
-            return Ok(());
-        }
-        if room.shown.cursor != shown.cursor {
-            room.pointed_at = Some(Instant::now());
+        let (mut changed, mut moved) = (false, false);
+        for channel in &room.channels {
+            let (before, after) =
+                (channel.anchored(&room.shown, false), channel.anchored(&shown, false));
+            changed |= before != after;
+            moved |= before.cursor != after.cursor;
         }
         room.shown = shown;
-        self.wake(room);
+        if moved {
+            room.pointed_at = Some(Instant::now());
+        }
+        if changed {
+            self.wake(room);
+        }
         Ok(())
     }
 
-    pub fn typed(&self) -> Result<()> {
+    pub fn typed(&self, plan: Option<&str>) -> Result<()> {
         let mut room = self.room()?;
+        if !room.channels.iter().any(|channel| channel.covers(plan)) {
+            return Ok(());
+        }
         let now = Instant::now();
-        let held = within(room.typed_at, TYPING_HOLD, now);
-        room.typed_at = Some(now);
+        let held = room.typing(now).is_some_and(|typed| typed.plan.as_deref() == plan);
+        room.typed = Some(Typed { plan: plan.map(str::to_owned), at: now });
         if !held {
             self.wake(room);
         }
@@ -281,11 +329,12 @@ impl SpacePresence {
         if !within(room.pointed_at, POINTER_IDLE, now) {
             shown.cursor = None;
         }
-        let typing = within(room.typed_at, TYPING_HOLD, now);
+        let typing = room.typing(now);
         room.channels
             .iter()
             .map(|channel| {
-                let state = channel.anchored(&shown, typing);
+                let typed = typing.is_some_and(|typed| channel.covers(typed.plan.as_deref()));
+                let state = channel.anchored(&shown, typed);
                 let (keys, document) = (&channel.keys, channel.document);
                 let frame =
                     PresenceFrame::seal(keys, &channel.identity, room.counter, document, &state)?;

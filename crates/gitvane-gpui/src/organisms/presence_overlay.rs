@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, MouseMoveEvent, Stateful, div, px, rgb};
+use gpui::{Bounds, ContentMask, Div, MouseMoveEvent, Pixels, canvas, div, point, px, rgb, size};
 
 use super::node_canvas::local;
 use crate::atoms::ActionHandler;
@@ -50,32 +50,49 @@ fn outline(rect: &Rect, tone: u32) -> Div {
 pub fn presence_overlay(
     marks: &[PresenceMark],
     viewport: &Viewport,
-    bounds: &CanvasBounds,
+    canvas_bounds: &CanvasBounds,
+    clip: Bounds<Pixels>,
     on_point: &ActionHandler<Option<Point2>>,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let tones = [palette.teal, palette.pink, palette.blue, palette.warning, palette.success];
     let toned = |mark: &PresenceMark| tones.get(mark.tone % tones.len()).copied();
-    let bounds = bounds.clone();
+    let bounds = canvas_bounds.clone();
     let (moved, left) = (Rc::clone(on_point), Rc::clone(on_point));
-    div()
-        .id(MULTIPLAN_OVERLAY_ID)
-        .absolute()
-        .size_full()
-        .children(marks.iter().filter_map(|mark| {
-            Some(outline(&viewport.screen_rect(&mark.selection?), toned(mark)?))
-        }))
-        .children(
-            marks.iter().filter_map(|mark| {
+    let Rect { x, y, width, height } = canvas_bounds.get();
+    let area = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+    let mask = ContentMask { bounds: area.intersect(&clip) };
+    let layer =
+        div()
+            .id(MULTIPLAN_OVERLAY_ID)
+            .w(area.size.width)
+            .h(area.size.height)
+            .children(marks.iter().filter_map(|mark| {
+                Some(outline(&viewport.screen_rect(&mark.selection?), toned(mark)?))
+            }))
+            .children(marks.iter().filter_map(|mark| {
                 Some(cursor(mark, viewport.to_screen(mark.cursor?), toned(mark)?))
-            }),
-        )
-        .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-            moved(Some(local(&bounds, event.position)), cx)
-        })
-        .on_hover(move |hovered, _, cx| {
-            if !*hovered {
-                left(None, cx)
-            }
-        })
+            }))
+            .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+                moved(Some(local(&bounds, event.position)), cx)
+            })
+            .on_hover(move |hovered, _, cx| {
+                if !*hovered {
+                    left(None, cx)
+                }
+            });
+    canvas(
+        move |_, window, cx| {
+            window.with_content_mask(Some(mask), |window| {
+                let mut layer = layer.into_any_element();
+                layer.prepaint_as_root(area.origin, area.size.into(), window, cx);
+                layer
+            })
+        },
+        move |_, mut layer, window, cx| {
+            window.with_content_mask(Some(mask), |window| layer.paint(window, cx))
+        },
+    )
+    .absolute()
+    .size_0()
 }

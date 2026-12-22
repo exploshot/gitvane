@@ -23,29 +23,28 @@ use crate::element_ids::{
     MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR,
     MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX, MULTIPLAN_LENS_ROW_ID,
     MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX,
-    MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID,
-    MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR,
-    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
-    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID,
-    MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID,
-    MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID,
-    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID,
-    MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_POINTER_HIDE_ID, MULTIPLAN_POINTER_SHOW_ID,
+    MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
+    MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
+    MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
+    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
+    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
+    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover,
-    MultiplanQueueRow, MultiplanTab, Point2, Rect, WindowField, initials, stack_label,
+    MultiplanQueueRow, MultiplanTab, Rect, WindowField, initials, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
 use crate::organisms::{
-    CanvasHandler, LayerFocus, canvas_layers, discard_confirmation, framed_canvas,
-    presence_overlay, visible_cards,
+    CanvasHandler, LayerFocus, canvas_layers, discard_confirmation, framed_canvas, visible_cards,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -58,7 +57,6 @@ pub struct MultiplanHandlers<'a> {
     pub canvas_bounds: &'a CanvasBounds,
     pub canvas_focus: &'a FocusHandle,
     pub on_canvas: &'a CanvasHandler,
-    pub on_point: &'a ActionHandler<Option<Point2>>,
     pub revision: Option<AnyElement>,
 }
 
@@ -127,6 +125,29 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
         copy::CANCEL,
         press(tap(on, MultiplanAction::ToggleGoal)),
     ))
+}
+
+fn pointer_question(on: &Act) -> Div {
+    let answer = |kind, id: &'static str, label: &'static str, show| {
+        button(kind, id, label, press(tap(on, MultiplanAction::ShowPointer(show))))
+    };
+    section(copy::MULTIPLAN_POINTER_TITLE, None)
+        .child(muted_text(copy::MULTIPLAN_POINTER_DETAIL))
+        .child(
+            inline_row()
+                .child(answer(
+                    ButtonKind::Primary,
+                    MULTIPLAN_POINTER_SHOW_ID,
+                    copy::MULTIPLAN_POINTER_SHOW,
+                    true,
+                ))
+                .child(answer(
+                    ButtonKind::Secondary,
+                    MULTIPLAN_POINTER_HIDE_ID,
+                    copy::MULTIPLAN_POINTER_HIDE,
+                    false,
+                )),
+        )
 }
 
 fn presence_avatars(names: Vec<String>) -> Div {
@@ -245,7 +266,13 @@ fn programme_page(
             .child(lens_tabs(tab, on))
             .children(revision)
             .children(cycle_links(&view.graph.cycle, on))
-            .child(dependencies(graph, tab, handlers));
+            .child(dependencies(
+                graph,
+                tab,
+                handlers.canvas_bounds,
+                handlers.canvas_focus,
+                handlers.on_canvas,
+            ));
         div()
             .flex()
             .flex_1()
@@ -253,7 +280,8 @@ fn programme_page(
             .child(page)
             .children((!tab.is_shared()).then(|| work_queue(view, tab, on)))
     };
-    v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
+    let question = tab.presence.unanswered().then(|| pointer_question(on));
+    v_flex().flex_1().gap_3().child(header).children(question).children(confirmation).child(body)
 }
 
 fn graph_node(
@@ -330,9 +358,10 @@ fn legend(path_line: Option<&str>) -> Div {
 fn dependencies(
     view: &MultiplanGraphView,
     tab: &MultiplanTab,
-    handlers: &MultiplanHandlers<'_>,
+    bounds: &CanvasBounds,
+    focus_handle: &FocusHandle,
+    on_canvas: &CanvasHandler,
 ) -> Div {
-    let MultiplanHandlers { canvas_bounds: bounds, on_canvas, .. } = *handlers;
     let scene = view.scene();
     let viewport = tab.canvas.viewport();
     let focus = tab.graph_focus();
@@ -361,7 +390,6 @@ fn dependencies(
         on_canvas,
         LayerFocus { fit_width: false, reset_zoom: true, chain: chain.as_ref() },
     )
-    .child(presence_overlay(&tab.presence.marks(view), viewport, bounds, handlers.on_point))
     .child(legend(view.path_line.as_deref()));
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
@@ -371,7 +399,7 @@ fn dependencies(
         .gap_3()
         .children(view.nodes().next().is_none().then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
         .child(
-            framed_canvas(handlers.canvas_focus, bounds, body, on_canvas)
+            framed_canvas(focus_handle, bounds, body, on_canvas)
                 .min_w_0()
                 .flex_1()
                 .min_h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX)),

@@ -26,7 +26,7 @@ use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, 
 use super::times::{epoch_seconds, relative_short};
 use super::{
     CanvasPresence, MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene,
-    PillView, invalid, stack_label,
+    PillView, PresenceMark, invalid, stack_label,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -148,6 +148,7 @@ pub enum MultiplanAction {
     ToggleGoal,
     EditGoal(String),
     ApplyGoal,
+    ShowPointer(bool),
     Popover(MultiplanPopover),
     DismissPopover,
     EditWindow(WindowField, String),
@@ -449,6 +450,10 @@ impl MultiplanGraphView {
         &self.scene.scene
     }
 
+    pub(super) fn plans(&self) -> impl Iterator<Item = (&str, &Rect)> {
+        self.scene.cards.iter().map(|card| card.pr_id.as_str()).zip(&self.scene.scene.nodes)
+    }
+
     pub fn nodes(&self) -> impl Iterator<Item = &MultiplanGraphNodeView> {
         self.nodes.iter()
     }
@@ -497,7 +502,7 @@ impl MultiplanGraphView {
         self.nodes.iter().position(|node| node.row.id == id)
     }
 
-    pub(super) fn rect_of(&self, id: &str) -> Option<Rect> {
+    fn rect_of(&self, id: &str) -> Option<Rect> {
         self.scene.scene.nodes.get(self.index_of(id)?).copied()
     }
 
@@ -1072,6 +1077,20 @@ impl MultiplanTab {
         let world = at.map(|at| self.canvas.viewport().to_world(at));
         let graph = shown_view(&self.past, &self.analysis).map(|view| &view.graph);
         self.presence.point_at(graph, world);
+    }
+
+    pub fn presence_marks(&self) -> Option<Vec<PresenceMark>> {
+        let drawn = self.selected && self.load == MultiplanLoad::Loaded;
+        let graph = &self.shown().filter(|_| drawn)?.graph;
+        graph.plans().next()?;
+        Some(match self.motion_frame() {
+            Some(frame) => self.presence.marks(&frame),
+            None => self.presence.marks(graph),
+        })
+    }
+
+    pub fn approval_plan(&self) -> Option<&str> {
+        self.approval_pr.as_deref()
     }
 
     pub fn own_presence(&self) -> PlanPresence {

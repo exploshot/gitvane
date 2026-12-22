@@ -18,6 +18,14 @@ pub struct CanvasPresence {
     peers: Vec<String>,
     members: Vec<PresentMember>,
     pointer: Option<PlanPoint>,
+    unanswered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresenceChange {
+    Unchanged,
+    Moved,
+    Listed,
 }
 
 fn replaced<T: PartialEq>(held: &mut T, next: T) -> bool {
@@ -27,19 +35,22 @@ fn replaced<T: PartialEq>(held: &mut T, next: T) -> bool {
 }
 
 fn plan_point(graph: &MultiplanGraphView, (x, y): Point2) -> Option<PlanPoint> {
-    let rects = &graph.scene().nodes;
-    let slot = Anchor::at(rects, (x, y))?.node;
-    let rect = rects.get(slot)?;
+    let slot = Anchor::at(&graph.scene().nodes, (x, y))?.node;
+    let (plan, rect) = graph.plans().nth(slot)?;
     let unit = PLAN_POINT_UNIT as f32;
     Some(PlanPoint {
-        plan: graph.nodes().nth(slot)?.row.id.clone(),
+        plan: plan.to_owned(),
         across: ((x - rect.x) / rect.width * unit).round() as i32,
         down: ((y - rect.y) / rect.height * unit).round() as i32,
     })
 }
 
+fn rect_of(graph: &MultiplanGraphView, plan: &str) -> Option<Rect> {
+    graph.plans().find(|(id, _)| *id == plan).map(|(_, rect)| *rect)
+}
+
 fn placed(graph: &MultiplanGraphView, point: &PlanPoint) -> Option<Point2> {
-    let rect = graph.rect_of(&point.plan)?;
+    let rect = rect_of(graph, &point.plan)?;
     let part = |offset: i32| offset as f32 / PLAN_POINT_UNIT as f32;
     Some((rect.x + part(point.across) * rect.width, rect.y + part(point.down) * rect.height))
 }
@@ -49,8 +60,27 @@ impl CanvasPresence {
         replaced(&mut self.peers, peers)
     }
 
-    pub fn set_members(&mut self, members: Vec<PresentMember>) -> bool {
-        replaced(&mut self.members, members)
+    pub fn set_members(&mut self, members: Vec<PresentMember>) -> PresenceChange {
+        let listed = (self.names(), self.typing_line());
+        if !replaced(&mut self.members, members) {
+            PresenceChange::Unchanged
+        } else if listed == (self.names(), self.typing_line()) {
+            PresenceChange::Moved
+        } else {
+            PresenceChange::Listed
+        }
+    }
+
+    pub fn set_unanswered(&mut self, unanswered: bool) -> bool {
+        replaced(&mut self.unanswered, unanswered)
+    }
+
+    pub fn unanswered(&self) -> bool {
+        self.unanswered
+    }
+
+    pub fn occupied(&self) -> bool {
+        !self.members.is_empty()
     }
 
     pub fn point_at(&mut self, graph: Option<&MultiplanGraphView>, world: Option<Point2>) {
@@ -82,7 +112,7 @@ impl CanvasPresence {
                 name: author_name(author),
                 tone: author.device_id.bytes().map(usize::from).sum(),
                 cursor: shown.cursor.as_ref().and_then(|point| placed(graph, point)),
-                selection: shown.selection.as_ref().and_then(|plan| graph.rect_of(plan)),
+                selection: shown.selection.as_ref().and_then(|plan| rect_of(graph, plan)),
             })
             .collect()
     }

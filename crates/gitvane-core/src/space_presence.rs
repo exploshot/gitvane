@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,7 +7,7 @@ use providers::team_document_iroh::{DeviceId, TeamDocumentEndpoint};
 use shared_errors::{Error, Result};
 use store::SqlStore;
 use tokio::task::{JoinError, JoinSet};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, MissedTickBehavior, sleep_until};
 use workspace_runtime::live_spaces::SPACE_COLLECT_DELAY;
 use workspace_runtime::presence::PresenceHost;
 use workspace_runtime::space_presence::SpacePresence;
@@ -17,6 +18,8 @@ const FIRST_REDIAL: Duration = Duration::from_secs(2);
 const SLOWEST_REDIAL: Duration = Duration::from_secs(15);
 const STEADY_LINK: Duration = Duration::from_secs(30);
 const NOT_RESOLVED: &str = "the presence of a programme could not be prepared";
+const NOT_DRIVEN: &str = "a step of live presence failed";
+const NO_ROUTE: &str = "the addresses of a space member could not be read";
 const NOT_LINKED: &str = "a space member was not reached for presence";
 
 struct Attempt {
@@ -32,28 +35,43 @@ struct Links {
     store: Arc<SqlStore>,
     attempts: HashMap<DeviceId, Attempt>,
     running: JoinSet<DeviceId>,
+    linking: bool,
+}
+
+fn logged<T>(outcome: Result<T>) -> Option<T> {
+    outcome.inspect_err(|error| tracing::warn!(%error, "{NOT_DRIVEN}")).ok()
 }
 
 impl Links {
+    fn addresses(&self, peer: &DeviceId) -> Vec<SocketAddr> {
+        peer_routes(&self.store, vec![peer.to_hex()], self.host.hub().own())
+            .inspect_err(|error| {
+                tracing::warn!(peer = %peer.to_hex(), %error, "{NO_ROUTE}");
+            })
+            .into_iter()
+            .flatten()
+            .flat_map(|(_, addresses)| addresses)
+            .collect()
+    }
+
     fn dial(&mut self) -> Result<()> {
         let links = self.endpoint.presence_links();
         let devices = self.room.devices()?;
+        self.linking = !devices.is_empty();
         links.retain(&devices)?;
         let linked = links.linked()?;
         self.attempts.retain(|device, attempt| attempt.running || devices.contains(device));
-        let wanted: Vec<String> = devices
+        let wanted: Vec<DeviceId> = devices
             .difference(&linked)
             .filter(|device| {
                 self.attempts
                     .get(*device)
                     .is_none_or(|last| !last.running && last.since.elapsed() >= last.wait)
             })
-            .map(DeviceId::to_hex)
+            .copied()
             .collect();
-        if wanted.is_empty() {
-            return Ok(());
-        }
-        for (peer, addresses) in peer_routes(&self.store, wanted, self.host.hub().own())? {
+        for peer in wanted {
+            let addresses = self.addresses(&peer);
             let reachable = !addresses.is_empty() || self.endpoint.has_relay();
             let wait = self
                 .attempts
@@ -105,10 +123,12 @@ pub async fn drive_presence(
     host: Arc<PresenceHost>,
     room: Arc<SpacePresence>,
     store: Arc<SqlStore>,
-) -> Result<()> {
-    endpoint.presence_links().retain(&HashSet::new())?;
+) {
+    logged(endpoint.presence_links().retain(&HashSet::new()));
     let mut changes = store.follow_profile_changes();
     let mut ticks = tokio::time::interval(LINK_INTERVAL);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let (mut following, mut sending) = (true, true);
     let mut links = Links {
         endpoint,
         host,
@@ -116,6 +136,7 @@ pub async fn drive_presence(
         store,
         attempts: HashMap::new(),
         running: JoinSet::new(),
+        linking: false,
     };
     let mut stale_at = Some(Instant::now());
     loop {
@@ -128,21 +149,28 @@ pub async fn drive_presence(
         tokio::select! {
             () = room.aimed() => {
                 stale_at = resolve(&room).await;
-                links.dial()?;
+                logged(links.dial());
             }
-            changed = changes.changed(), if stale_at.is_none() => {
-                changed?;
-                stale_at = Some(Instant::now() + SPACE_COLLECT_DELAY);
+            changed = changes.changed(), if following && stale_at.is_none() => {
+                following = logged(changed).is_some();
+                stale_at = following.then(|| Instant::now() + SPACE_COLLECT_DELAY);
             }
             () = collected => {
                 stale_at = resolve(&room).await;
+                logged(links.dial());
             }
-            due = room.due() => {
-                due?;
-                links.send()?;
+            due = room.due(), if sending => {
+                sending = logged(due).is_some();
+                if sending {
+                    logged(links.send());
+                }
             }
-            Some(ended) = links.running.join_next() => links.ended(ended)?,
-            _ = ticks.tick() => links.dial()?,
+            Some(ended) = links.running.join_next() => {
+                logged(links.ended(ended));
+            }
+            _ = ticks.tick(), if links.linking => {
+                logged(links.dial());
+            }
         }
     }
 }

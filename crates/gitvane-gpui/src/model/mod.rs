@@ -453,7 +453,7 @@ pub use pr_list_query::{
 };
 pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
-pub use presence::{CanvasPresence, PresenceMark};
+pub use presence::{CanvasPresence, PresenceChange, PresenceMark};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{

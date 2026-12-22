@@ -11,8 +11,8 @@ use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Render, ScrollHandle, SharedString, Subscription,
-    WeakEntity, Window, deferred, div, px, rgb,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Render, ScrollHandle, SharedString,
+    StyleRefinement, Subscription, WeakEntity, Window, deferred, div, px, rgb,
 };
 use providers::avatar::AvatarFetcher;
 
@@ -2807,7 +2807,11 @@ impl Render for AppShell {
                 (ShellPage::Agents, _, Some(agents), _) => agents.clone().into_any_element(),
                 (ShellPage::PullRequests, _, _, _) => {
                     match self.dashboard.read(cx).pull_request_panel() {
-                        Some(panel) => panel.clone().into_any_element(),
+                        Some(panel) => div()
+                            .size_full()
+                            .child(panel.clone().cached(StyleRefinement::default().size_full()))
+                            .child(panel.read(cx).presence_layer())
+                            .into_any_element(),
                         None => self.dashboard.clone().into_any_element(),
                     }
                 }

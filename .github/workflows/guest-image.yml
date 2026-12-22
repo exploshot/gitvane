@@ -176,6 +176,7 @@ jobs:
       COSIGN_VERSION: 2.6.2
       COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
       SHORT_SHA_LENGTH: 12
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -264,7 +265,6 @@ jobs:
               python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" "$(stat -c%s "$image/manifest.json")" >> "$pins"
             done
           done
-          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
           "$RUNNER_TEMP/oras" manifest index create --oci-layout "$layout:$short_sha" "${tags[@]}"
           "$RUNNER_TEMP/oras" manifest fetch --oci-layout "$layout:$short_sha" > "$RUNNER_TEMP/guest-image-release-index.json"
           python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"
@@ -274,11 +274,15 @@ jobs:
             *) exit 1 ;;
           esac
           "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:$short_sha" "$repository"
+          references+=("$repository@$release_digest")
+          identity="https://github.com/$GITHUB_WORKFLOW_REF"
           for reference in "${references[@]}"; do
             "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
             "$RUNNER_TEMP/cosign" sign --yes "$reference"
+            "$RUNNER_TEMP/cosign" verify --certificate-identity "$identity" \
+              --certificate-oidc-issuer "$OIDC_ISSUER" "$reference" > /dev/null
           done
-          "$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"
+          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
           printf '%s\n' "$release_digest" > "$RUNNER_TEMP/guest-image-release-digest"
 
       - name: Commit signed guest image release

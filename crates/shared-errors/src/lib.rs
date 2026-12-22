@@ -1047,6 +1047,13 @@ pub enum Error {
     )]
     ProviderAccountInUse { connection_id: String },
 
+    #[error(
+        "guest layer fetch failed: the guest image is missing or no connected GitHub account may \
+         read it (tried {accounts}); connect an account with package access (read:packages) or \
+         ask the package owner for access, then retry"
+    )]
+    GuestImageAccessDenied { accounts: String },
+
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
 

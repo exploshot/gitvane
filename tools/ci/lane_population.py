@@ -232,7 +232,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'c6f3352e1f0145a12d8db1888eb924a67cabf8174af1b3acf036c843cac8728e',
     'gitvane-daemon/owned_process': 'c339df8a305dcb9dd0342a987d1e803a3a77549d162252d11bba63dac2ff052a',
     'store': 'c0a76c382250b406351ae980c1ce9b45c40342db182ccb56aecfc2a2e5bc20bf',
-    'providers': 'e896fe0fce5a9c2e8d6bf1cad0b5d3faf5ac946b82370153997f077db15ea7e6',
+    'providers': '2bdaca3cc136ca2e5624dec3ace3b9163f275d3e2cc5f46b0725454c242d86ec',
     'shared-errors': '5f9425d82c163ee366a7051b28ddf4b00bd4928acb0ead41fd811a5671a7fcd0',
     'shared-types': '8f88be8272141979da93051df066198a7764cd119bab3cd438ac4ed26e7c69a4',
     'gitvane-cli': 'd4ddd847966b3634a1ce784a74d99c76ab2fdef03774aa346efbd9919cc2c805',
@@ -248,7 +248,7 @@ AARCH64_LINUX_NAME_DIGESTS = {
     'agents': '7bce87bbba82ca94fd0a74b2bebcfb150211e162908bfe66d6f9f9f33913da5b',
 }
 MACOS_NAME_DIGESTS = {
-    'providers': '74fb962d395c006f1c46bbafeafc20c74329765f42e11a1d9317340331864bca',
+    'providers': 'bc78ca6e2953ab1bb96de69e64957420d7806432314cae10b3ca4930ba797c6b',
     'git-engine': '99e89928c57942d380ad4cc10247043583c5ba9b920dd331b450d0cfa2d57d48',
     'agents': '9f83e953615dd8e8e4c3d36765b469ecc1c20fa5633a3a30ac59fbee5ae92d3a',
     'shared-types': 'fa1f3566c75b120c62ea18f080654a3eac7bc758ffd6a46dcf3ce52105b8c4da',

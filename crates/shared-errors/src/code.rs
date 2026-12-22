@@ -264,7 +264,7 @@ define_error_codes! {
     Error::OwnedRemoteDataBusy => "owned_remote_data_busy", Busy,
     Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerUnavailable, .. } => "microvm_guest_layer_unavailable", Unavailable,
-    Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerFetchFailed(_), .. } => "microvm_guest_layer_fetch_failed", Unavailable,
+    Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerFetchFailed(_), .. } | Error::GuestImageAccessDenied { .. } => "microvm_guest_layer_fetch_failed", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::MissingGuestImage, .. } => "microvm_guest_image_missing", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::UserLayerBaseIncompatible, .. } => "microvm_user_layer_base_incompatible", Conflict,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerInUse, .. } => "microvm_guest_layer_in_use", Busy,

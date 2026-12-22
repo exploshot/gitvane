@@ -37,7 +37,9 @@ enum Stop {
 #[derive(Default)]
 pub(crate) struct Relay {
     pub(crate) entries: Vec<(u64, SpaceHash)>,
-    blobs: BTreeMap<SpaceHash, Vec<u8>>,
+    pub(crate) blobs: BTreeMap<SpaceHash, Vec<u8>>,
+    pub(crate) reads: usize,
+    pub(crate) flood: usize,
     pub(crate) claims: Vec<QuotaClaim>,
     stop: Option<Stop>,
     pub(crate) full: bool,
@@ -48,6 +50,12 @@ pub(crate) struct Relay {
 
 #[derive(Clone, Default)]
 pub(crate) struct MemoryLog(Arc<Mutex<Relay>>);
+
+fn blob_name(bytes: &[u8]) -> SpaceHash {
+    let mut name = *RecordId::of(bytes).as_bytes();
+    name.reverse();
+    name
+}
 
 pub(crate) fn cut() -> Error {
     Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Internal) }
@@ -72,7 +80,7 @@ impl MemoryLog {
 
     pub(crate) fn add(&self, bytes: &[u8]) -> SpaceHash {
         self.with(|relay| {
-            let hash = *RecordId::of(bytes).as_bytes();
+            let hash = blob_name(bytes);
             relay.blobs.insert(hash, bytes.to_vec());
             let next = relay.entries.last().map_or(1, |(seq, _)| seq + 1);
             relay.entries.push((next, hash));
@@ -102,7 +110,17 @@ impl SpaceLog for MemoryLog {
     }
 
     fn get(&mut self, _: SpaceId, hash: SpaceHash) -> RelayFuture<'_, Vec<u8>> {
-        let bytes = self.answer(|relay| relay.blobs.get(&hash).cloned().ok_or_else(cut));
+        let bytes = self.answer(|relay| {
+            relay.reads += 1;
+            if let Some(left) = relay.flood.checked_sub(1) {
+                relay.flood = left;
+                let next = relay.entries.last().map_or(1, |(seq, _)| seq + 1);
+                let noise = next.to_be_bytes();
+                relay.blobs.insert(blob_name(&noise), noise.to_vec());
+                relay.entries.push((next, blob_name(&noise)));
+            }
+            relay.blobs.get(&hash).cloned().ok_or_else(cut)
+        });
         Box::pin(async move { bytes })
     }
 
@@ -115,7 +133,7 @@ impl SpaceLog for MemoryLog {
         if let Some(meanwhile) = self.with(|relay| relay.on_put.take()) {
             meanwhile();
         }
-        let hash = *RecordId::of(bytes).as_bytes();
+        let hash = blob_name(bytes);
         let stored = self.answer(|relay| {
             if relay.full && claim == QuotaClaim::Normal {
                 return Err(cut());
@@ -191,7 +209,7 @@ impl Team {
         let directory = tempfile::tempdir().expect("directory");
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         let row = |record: &Vec<u8>| StoredSpaceEntry {
-            hash: *RecordId::of(record).as_bytes(),
+            hash: blob_name(record),
             size: 1,
             kind: StoredSpaceEntryKind::Epoch { record: record.clone() },
             document: None,
@@ -225,7 +243,7 @@ pub(crate) struct Device {
 impl Device {
     fn link(&self, root: char, repository: &str) {
         let link = StoredSpaceLink { root: root.to_string().repeat(40), space: SPACE };
-        store::link_space_repository(&self.store, repository, &link).expect("link");
+        store::link_space_repository(&self.store, repository, &link, None).expect("link");
     }
 
     fn replica(&self, document: &DocumentIdentity) -> TeamDocument<Threads> {

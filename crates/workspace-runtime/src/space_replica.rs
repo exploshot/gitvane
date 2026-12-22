@@ -264,9 +264,9 @@ impl OpenSpace {
     }
 
     pub(crate) fn recorded(&self, record: RecordId) -> Result<bool> {
-        Ok(self.rows()?.iter().any(|(_, row)| {
-            row.hash == *record.as_bytes() && row.state == StoredSpaceEntryState::Merged
-        }))
+        let rows = self.rows()?;
+        let mut accepted = rows.iter().filter_map(|(_, row)| accepted_record(row));
+        Ok(accepted.any(|bytes| RecordId::of(bytes) == record))
     }
 
     pub(crate) fn owned_documents(&self) -> Result<Vec<DocumentIdentity>> {
@@ -311,12 +311,12 @@ impl OpenSpace {
                 continue;
             }
             let role = role(&row.author);
+            let export = row.kind == StoredSpaceEntryKind::FullExport;
+            let admin = role.is_some_and(SpaceRole::is_admin);
             if counted.insert(row.hash) {
-                let covers = row.kind == StoredSpaceEntryKind::FullExport
-                    && role.is_some_and(SpaceRole::is_admin);
-                removed_author = role.is_none() || (removed_author && !covers);
+                removed_author = role.is_none() || (removed_author && !(export && admin));
             }
-            if role.is_some() {
+            if role.is_some() && (admin || !export) {
                 logged.extend(row.spans);
             }
         }

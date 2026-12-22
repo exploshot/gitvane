@@ -230,13 +230,19 @@ impl RelaySession {
 
     pub async fn get(&mut self, space: SpaceId, hash: &BlobHash) -> Result<Vec<u8>> {
         let request = Request::Get { space: space_uuid(space), hash: hash.as_str() };
-        self.request(&request, space_refusal, |answer| match answer {
-            Wire::Blob { hash: answered, data } if answered == *hash => {
-                STANDARD.decode(data).ok().filter(|bytes| bytes.len() <= MAX_ENTRY_BYTES)
-            }
-            _ => None,
-        })
-        .await
+        let bytes = self
+            .request(&request, space_refusal, |answer| match answer {
+                Wire::Blob { hash: answered, data } if answered == *hash => {
+                    STANDARD.decode(data).ok().filter(|bytes| bytes.len() <= MAX_ENTRY_BYTES)
+                }
+                _ => None,
+            })
+            .await?;
+        if blake3::hash(&bytes).to_hex().as_str() != hash.as_str() {
+            self.socket = None;
+            return Err(Error::RelaySpace { reason: RelaySpaceError::WrongContent });
+        }
+        Ok(bytes)
     }
 
     pub async fn entries_after(&mut self, space: SpaceId, after: i64) -> Result<Vec<LogEntry>> {

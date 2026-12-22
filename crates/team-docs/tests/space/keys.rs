@@ -62,15 +62,17 @@ fn the_fixed_epoch_record_is_opened_by_both_devices() {
 #[test]
 fn a_recovery_code_has_a_version_a_checksum_and_its_own_keys() {
     let checksum = vectors::RECOVERY_CHECKSUM;
-    let code = format!("gvr-01{}{checksum}", "88".repeat(32));
+    let genesis = "99".repeat(32);
+    let code = format!("gvr-01{}{genesis}{checksum}", "88".repeat(32));
     let key = RecoveryKey::from_code(&code).unwrap();
     assert_eq!(key.to_code().as_str(), code);
+    assert_eq!(key.genesis(), RecordId::from_bytes([0x99; 32]));
     let identity = SpaceIdentity::of_recovery(&key).unwrap();
     assert_eq!(identity.device_id().as_bytes().as_slice(), hex(vectors::RECOVERY_DEVICE));
     assert_eq!(identity.kem_public().as_slice(), hex(vectors::RECOVERY_KEM_PUBLIC));
-    let mistyped = format!("gvr-01{}{checksum}", "89".repeat(32));
+    let mistyped = format!("gvr-01{}{genesis}{checksum}", "89".repeat(32));
     assert_eq!(reason(RecoveryKey::from_code(&mistyped)), RelaySpaceError::Malformed);
-    let newer = format!("gvr-02{}{checksum}", "88".repeat(32));
+    let newer = format!("gvr-02{}{genesis}{checksum}", "88".repeat(32));
     assert_eq!(reason(RecoveryKey::from_code(&newer)), RelaySpaceError::UnsupportedVersion);
 }
 
@@ -177,7 +179,7 @@ fn a_change_that_lost_a_race_is_applied_to_the_winners_list() {
 fn a_recovery_device_can_admit_a_replacement_and_rotate_itself() {
     let owner = identity(OWNER);
     let mut keys = keys_of(OWNER);
-    let first = RecoveryKey::generate().unwrap();
+    let first = RecoveryKey::generate(keys.genesis()).unwrap();
     let recovery = SpaceIdentity::of_recovery(&first).unwrap();
     let code = DeviceCode::new(&recovery, "recovery").unwrap();
     let record =
@@ -187,7 +189,7 @@ fn a_recovery_device_can_admit_a_replacement_and_rotate_itself() {
     let log = [genesis.as_slice(), record.as_slice()];
     let unlocked = SpaceKeys::pinned(space(), keys.head(), &recovery, log).unwrap();
     let replacement = code_of(NEWCOMER);
-    let next = SpaceIdentity::of_recovery(&RecoveryKey::generate().unwrap()).unwrap();
+    let next = SpaceIdentity::of_recovery(&RecoveryKey::generate(keys.genesis()).unwrap()).unwrap();
     let next = DeviceCode::new(&next, "recovery").unwrap();
     let rotated = unlocked
         .propose(
@@ -348,7 +350,8 @@ fn a_stored_seat_under_another_member_is_refused() {
 fn a_recovery_code_pasted_before_a_removal_does_not_bring_it_back() {
     let owner = identity(OWNER);
     let mut keys = keys_of(OWNER);
-    let recovery = SpaceIdentity::of_recovery(&RecoveryKey::generate().unwrap()).unwrap();
+    let recovery =
+        SpaceIdentity::of_recovery(&RecoveryKey::generate(keys.genesis()).unwrap()).unwrap();
     let used = DeviceCode::new(&recovery, "recovery").unwrap();
     let spare = DeviceCode::new(&recovery, "recovery").unwrap();
     let stored = SpaceChange::Recovery(Some((&spare, keys.head())));

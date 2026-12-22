@@ -48,7 +48,7 @@ fn space() -> SpaceId {
 }
 
 fn hash_text() -> String {
-    "ab".repeat(32)
+    blake3::hash(BLOB).to_hex().to_string()
 }
 
 fn hash() -> BlobHash {
@@ -207,18 +207,17 @@ async fn events_that_arrive_during_a_get_are_kept() {
 async fn an_unexpected_answer_ends_the_session() {
     let hash = hash_text();
     let other = "cd".repeat(32);
-    for reply in [
-        r#"{"ev":"appended","seq":1}"#.to_owned(),
-        format!(r#"{{"ev":"blob","hash":"{other}","data":"{BLOB_BASE64}"}}"#),
-        format!(r#"{{"ev":"blob","hash":"{hash}","data":"!"}}"#),
-        r#"{"ev":"watching"}"#.to_owned(),
-        "not json".to_owned(),
+    let malformed = RelaySpaceError::Malformed;
+    for (reply, reason) in [
+        (r#"{"ev":"appended","seq":1}"#.to_owned(), malformed),
+        (format!(r#"{{"ev":"blob","hash":"{other}","data":"{BLOB_BASE64}"}}"#), malformed),
+        (format!(r#"{{"ev":"blob","hash":"{hash}","data":"!"}}"#), malformed),
+        (format!(r#"{{"ev":"blob","hash":"{hash}","data":""}}"#), RelaySpaceError::WrongContent),
+        (r#"{"ev":"watching"}"#.to_owned(), malformed),
+        ("not json".to_owned(), malformed),
     ] {
         let (mut session, server) = fixture(vec![read(&get_request()), say(reply)]).await;
-        assert_eq!(
-            space_error(session.get(space(), &self::hash()).await),
-            RelaySpaceError::Malformed
-        );
+        assert_eq!(space_error(session.get(space(), &self::hash()).await), reason);
         assert_ended(session.get(space(), &self::hash()).await);
         server.abort();
     }

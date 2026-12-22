@@ -261,12 +261,17 @@ impl SpaceKeys {
         Ok(Self { space, genesis: record.id, earlier, spent, head })
     }
 
-    pub fn followed(space: SpaceId, identity: &SpaceIdentity, log: &[&[u8]]) -> Result<Self> {
+    pub fn followed(
+        space: SpaceId,
+        identity: &SpaceIdentity,
+        genesis: RecordId,
+        log: &[&[u8]],
+    ) -> Result<Self> {
         let known: Vec<Record<'_>> =
             log.iter().flat_map(|bytes| Record::parse(bytes, space)).collect();
         let mut head = known
             .iter()
-            .find(|record| record.require_genesis().is_ok())
+            .find(|record| record.id == genesis)
             .ok_or_else(|| refuse(RelaySpaceError::UnknownEpoch))?;
         while let Some(child) = known.iter().find(|child| {
             child.envelope.link == *head.id.as_bytes()

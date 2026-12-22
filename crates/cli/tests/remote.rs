@@ -526,7 +526,7 @@ fn remote_show_rebase_and_mirror_match_git() {
     config.set_str("branch.main.remote", "origin").unwrap();
     config.set_str("branch.main.merge", "refs/heads/main").unwrap();
     let mut cases = 0;
-    for rebase in ["true", "false", "interactive", "i", "merges", "m", "preserve", "invalid"] {
+    for rebase in ["true", "false", "interactive", "i", "merges", "m", "preserve", "p", "invalid"] {
         config.set_str("branch.main.rebase", rebase).unwrap();
         for mirror in [false, true] {
             config.set_bool("remote.origin.mirror", mirror).unwrap();
@@ -540,7 +540,49 @@ fn remote_show_rebase_and_mirror_match_git() {
             cases += 1;
         }
     }
-    assert_eq!(cases, 16);
+    assert_eq!(cases, 18);
+}
+
+#[test]
+fn remote_show_warns_for_all_branches_before_connecting() {
+    let fixture = common::repository();
+    let remote_path = fixture.temp.path().join("remote.git");
+    git2::Repository::init_bare(&remote_path).unwrap();
+    fixture.repo.remote("origin", remote_path.to_str().unwrap()).unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("branch.unattached.rebase", "bogus").unwrap();
+    config.set_str("branch.other.remote", "upstream").unwrap();
+    config.set_str("branch.other.merge", "refs/heads/main").unwrap();
+    config.set_str("branch.other.rebase", "invalid").unwrap();
+    config.set_str("branch.no-merge.remote", "origin").unwrap();
+    config.set_str("branch.no-merge.rebase", "bogus").unwrap();
+    assert_eq!(config.entries(Some("^branch\\..*\\.rebase$")).unwrap().count(), 3);
+    let warnings = "warning: unhandled branch.unattached.rebase=bogus; assuming 'true'\nwarning: unhandled branch.other.rebase=invalid; assuming 'true'\nwarning: unhandled branch.no-merge.rebase=bogus; assuming 'true'\n";
+    let mut cases = 0;
+    for (target, connected) in [
+        (remote_path, true),
+        (fixture.temp.path().to_path_buf(), false),
+        (fixture.temp.path().join("missing.git"), false),
+    ] {
+        fixture.repo.remote_set_url("origin", target.to_str().unwrap()).unwrap();
+        let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
+        let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
+        assert_eq!(expected.status.success(), connected, "{expected:?}");
+        assert_eq!(observed.status.success(), connected, "{observed:?}");
+        let expected_stderr = String::from_utf8(expected.stderr).unwrap();
+        let observed_stderr = String::from_utf8(observed.stderr).unwrap();
+        assert!(expected_stderr.starts_with(warnings), "{expected_stderr}");
+        assert!(observed_stderr.starts_with(warnings), "{observed_stderr}");
+        assert_eq!(observed.stdout, expected.stdout);
+        if connected {
+            assert_eq!(observed_stderr, expected_stderr);
+        } else {
+            assert!(expected_stderr.len() > warnings.len());
+            assert!(observed_stderr.len() > warnings.len());
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 3);
 }
 
 #[test]

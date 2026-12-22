@@ -49,6 +49,13 @@ const BRANCH_CONFIG_PREFIX: &str = "branch.";
 const BRANCH_REMOTE_SUFFIX: &str = ".remote";
 const BRANCH_MERGE_SUFFIX: &str = ".merge";
 const BRANCH_REBASE_SUFFIX: &str = ".rebase";
+const BRANCH_REBASE_PATTERN: &str = "^branch\\..*\\.rebase$";
+const REBASE_INTERACTIVE: &str = "interactive";
+const REBASE_INTERACTIVE_SHORT: &str = "i";
+const REBASE_MERGES: &str = "merges";
+const REBASE_MERGES_SHORT: &str = "m";
+const REBASE_PRESERVE: &str = "preserve";
+const REBASE_PRESERVE_SHORT: &str = "p";
 const BRANCH_REMOTE_PATTERN: &str = "^branch\\..*\\.remote$";
 const HEAD_REF_BYTES: &[u8] = b"HEAD";
 const MIRROR_SUFFIX: &str = ".mirror";
@@ -269,14 +276,37 @@ pub fn show_remote(
     bounded()?;
     let check = || continue_transport(&bounded, &failure);
     let repo = open_repository(repo_path)?;
+    let config = repo.config().map_err(|error| git_err(REMOTE_SHOW_OPERATION, error))?;
+    let mut entries = config
+        .entries(Some(BRANCH_REBASE_PATTERN))
+        .map_err(|error| git_err(REMOTE_SHOW_OPERATION, error))?;
+    let mut stderr = String::new();
+    while let Some(entry) = entries.next() {
+        bounded()?;
+        let entry = entry.map_err(|error| git_err(REMOTE_SHOW_OPERATION, error))?;
+        let value = entry.value().map_err(|error| git_err(REMOTE_SHOW_OPERATION, error))?;
+        if !matches!(
+            value,
+            REBASE_INTERACTIVE | REBASE_INTERACTIVE_SHORT | REBASE_MERGES | REBASE_MERGES_SHORT
+        ) && git2::Config::parse_bool(value).is_err()
+        {
+            let key = entry.name().map_err(|error| git_err(REMOTE_SHOW_OPERATION, error))?;
+            let branch = key
+                .strip_prefix(BRANCH_CONFIG_PREFIX)
+                .and_then(|key| key.strip_suffix(BRANCH_REBASE_SUFFIX))
+                .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() })?;
+            stderr.push_str(&copy::unhandled_rebase(branch, value));
+        }
+    }
+    let unavailable = |detail| RemoteShowOutcome {
+        stdout: String::new(),
+        stderr: scrub_userinfo(&format!("{stderr}{detail}")),
+        exit_code: REMOTE_UNAVAILABLE_EXIT,
+    };
     let mut remote = match repo.find_remote(name) {
         Ok(remote) => remote,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(RemoteShowOutcome {
-                stdout: String::new(),
-                stderr: copy::missing(&scrub_userinfo(name)),
-                exit_code: REMOTE_UNAVAILABLE_EXIT,
-            });
+            return Ok(unavailable(copy::missing(&scrub_userinfo(name))));
         }
         Err(error) => return Err(git_err(REMOTE_SHOW_OPERATION, error)),
     };
@@ -289,22 +319,21 @@ pub fn show_remote(
         checkpoint: Some(&phase_checkpoint),
         ..SshContext::new(&repo, environment)
     };
-    let session = RemoteSession::open(fetch_url(&remote)?, source, RemoteIntent::Fetch, context)?;
+    let session =
+        match RemoteSession::open(fetch_url(&remote)?, source, RemoteIntent::Fetch, context) {
+            Ok(session) => session,
+            Err(error) => return Ok(unavailable(format!("{error}\n"))),
+        };
     let mut connection = match session.connect(&mut remote, RemoteIntent::Fetch, check) {
         Ok(connection) => connection,
         Err(error) => {
             if let Some(abort) = failure.take() {
                 return Err(abort);
             }
-            return Ok(RemoteShowOutcome {
-                stdout: String::new(),
-                stderr: format!("{error}\n"),
-                exit_code: REMOTE_UNAVAILABLE_EXIT,
-            });
+            return Ok(unavailable(format!("{error}\n")));
         }
     };
-    let mut stderr = String::new();
-    let stdout = format_remote_show(&repo, connection.remote(), name, &bounded, &mut stderr);
+    let stdout = format_remote_show(&repo, connection.remote(), name, &bounded);
     drop(connection);
     session.authenticated()?;
     bounded()?;
@@ -356,7 +385,6 @@ fn format_remote_show(
     remote: &Remote<'_>,
     name: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-    stderr: &mut String,
 ) -> Result<String, Error> {
     let fault = |error| git_err(REMOTE_SHOW_OPERATION, error);
     let config = repo.config().map_err(fault)?;
@@ -457,18 +485,12 @@ fn format_remote_show(
             Ok(merge) => {
                 let rebase = format!("{BRANCH_CONFIG_PREFIX}{branch}{BRANCH_REBASE_SUFFIX}");
                 let verb = match config.get_string(&rebase) {
-                    Ok(value) if matches!(value.as_str(), "interactive" | "i") => {
-                        REBASE_INTERACTIVELY
-                    }
-                    Ok(value) if matches!(value.as_str(), "merges" | "m") => REBASE_WITH_MERGES,
-                    Ok(value) if git2::Config::parse_bool(&value).is_ok_and(|value| value) => {
-                        REBASE
-                    }
-                    Ok(value) if git2::Config::parse_bool(&value).is_err() => {
-                        stderr.push_str(&copy::unhandled_rebase(branch, &value));
-                        MERGE
-                    }
-                    Ok(_) => MERGE,
+                    Ok(value) => match value.as_str() {
+                        REBASE_INTERACTIVE | REBASE_INTERACTIVE_SHORT => REBASE_INTERACTIVELY,
+                        REBASE_MERGES | REBASE_MERGES_SHORT => REBASE_WITH_MERGES,
+                        _ if git2::Config::parse_bool(&value).is_ok_and(|value| value) => REBASE,
+                        _ => MERGE,
+                    },
                     Err(error) if error.code() == ErrorCode::NotFound => MERGE,
                     Err(error) => return Err(fault(error)),
                 };

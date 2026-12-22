@@ -37,8 +37,8 @@ pub const MIRROR: &str = "  Local refs will be mirrored by 'git push'\n";
 pub const CREDENTIALS_REQUIRED: &str = "remote show credential service is unavailable";
 pub fn unhandled_rebase(branch: &str, value: &str) -> String {
     let mut warning = String::new();
-    if value == "preserve" {
-        warning.push_str("error: preserve: 'preserve' superseded by 'merges'\n");
+    if matches!(value, super::REBASE_PRESERVE | super::REBASE_PRESERVE_SHORT) {
+        warning.push_str(&format!("error: {value}: 'preserve' superseded by 'merges'\n"));
     }
     warning
         .push_str(&format!("warning: unhandled branch.{branch}.rebase={value}; assuming 'true'\n"));

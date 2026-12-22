@@ -1630,6 +1630,7 @@ impl RepositoryView {
             self.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx);
         } else if !self.open_deferred {
             self.refresh_working(cx);
+            self.load_listings(cx);
         }
     }
 
@@ -1667,14 +1668,14 @@ impl RepositoryView {
 
     fn refresh_impact(&mut self, cx: &mut Context<Self>) {
         let impact = std::mem::take(&mut self.watch_impact);
-        let (operating, submodules) = match &self.state {
+        let (stale, submodules) = match &self.state {
             RepositoryState::Ready(data) => (
-                data.operation().is_some(),
+                impact.repository || (impact.current && data.operation().is_some()),
                 data.submodules.listed().is_some_and(|listing| !listing.entries.is_empty()),
             ),
-            _ => (false, false),
+            _ => (true, false),
         };
-        if impact.repository || (impact.current && operating) {
+        if stale {
             self.reload(cx);
         } else {
             if impact.current && self.inspected.is_some() {
@@ -6185,7 +6186,7 @@ async fn open_and_follow(
         return;
     };
     let current = reading.await;
-    let unchanged = matches!((&baseline, &current), (Ok(before), Ok(now)) if before == now);
+    let unchanged = matches!((&baseline, &current), (Ok(before), Ok(now)) if before.holds(now));
     let Some(entity) = view.upgrade() else {
         return;
     };

@@ -1049,6 +1049,12 @@ pub struct WatchBaseline {
     token: String,
 }
 
+impl WatchBaseline {
+    pub fn holds(&self, current: &Self) -> bool {
+        !self.refs.truncated && self == current
+    }
+}
+
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
     pub seed_filter: Option<GraphSeedFilter>,

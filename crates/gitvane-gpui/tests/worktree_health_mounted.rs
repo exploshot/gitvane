@@ -176,10 +176,11 @@ impl Mounted<'_> {
         });
     }
 
-    fn refresh_watch(&mut self, main: &Path) -> u64 {
+    fn refresh_watch(&mut self, checkout: &Path) -> u64 {
         let before = self.started();
         for round in 0..REFRESHES {
-            fs::write(main.join(format!("refresh-{round}.txt")), "tick\n").expect("refresh file");
+            fs::write(checkout.join(format!("refresh-{round}.txt")), "tick\n")
+                .expect("refresh file");
             let settled = Instant::now() + WATCH_SETTLE;
             while Instant::now() < settled {
                 self.redraw();
@@ -326,7 +327,7 @@ fn an_entry_left_by_an_inspection_failure_is_removed_by_the_next_successful_read
     });
     assert_eq!(mounted.entries(), 1);
 
-    let reads = mounted.refresh_watch(&fixture.main);
+    let reads = mounted.refresh_watch(&fixture.linked);
     assert!(reads > 0);
     mounted.wait_for_entries(0);
     assert!(mounted.present(&uncommitted_counts_selector(&key)));

@@ -606,6 +606,10 @@ class Group:
     """The command's process group (it leads its own session). Signals go to the whole group whether or not the leader still runs."""
 
     def __init__(self, pgid):
+        # CL-844: killpg(1, sig) is kill(-1, sig) and killpg(0, sig) signals our own group: a pgid that is not a real
+        # process group id (a mock, a bool, 0, 1, a negative number) must fail here, before any signal can be sent.
+        if type(pgid) is not int or pgid <= 1:
+            raise ValueError(f"refusing to signal a process group: pgid is not an int greater than 1 (got {type(pgid).__name__})")
         self.pgid = pgid
         self.gone = False
         self.lock = threading.Lock()
@@ -1013,7 +1017,13 @@ def main(argv, env=os.environ):
         except OSError as e:
             log(f"cannot run {cmd[0]}: {e.strerror}")
             return 127
-        group = Group(proc.pid)
+        try:
+            group = Group(proc.pid)
+        except ValueError:
+            # The command runs but cannot be signalled. Nothing is sent. `group` stays None, so the finally below releases the
+            # lease with hold (the broker keeps the slot) and the watchdog is not disarmed; the error then propagates.
+            log("the command started with an invalid process id; it cannot be signalled, the slot stays held")
+            raise
         if lease:
             # B2: if this process is killed without a chance to release, the watchdog kills the command, so the slot is not used twice
             if wd is not None:
@@ -1038,7 +1048,7 @@ def main(argv, env=os.environ):
     finally:
         for s in old:  # N-C6: a follow-up signal must not kill us before the DELETE
             signal.signal(s, signal.SIG_IGN)
-        empty = group.settle() if group else True  # B4: the slot is released when nothing of the command runs any more
+        empty = group.settle() if group else proc is None  # B4; a started command without a Group is not known to be gone: the slot is released when nothing of the command runs any more
         if not empty:
             log("the command's process group could not be emptied; the broker keeps the slot held")
         for l in list(LIVE):

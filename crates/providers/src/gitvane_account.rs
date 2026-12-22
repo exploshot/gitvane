@@ -207,6 +207,14 @@ impl RelayClient {
         Self { transport, origin }
     }
 
+    pub async fn watch(
+        &self,
+        token: &OAuthSecret,
+        limits: &git_engine::network_timeouts::NetworkTimeouts,
+    ) -> Result<crate::relay_watch::RelayWatch> {
+        crate::relay_watch::RelayWatch::connect(&self.origin, token, limits).await
+    }
+
     async fn send(
         &self,
         method: Method,

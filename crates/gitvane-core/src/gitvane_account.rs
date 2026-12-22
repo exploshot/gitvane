@@ -17,7 +17,8 @@ use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
 };
 use workspace_runtime::gitvane_account::{
-    AccountRelay, AttemptCredential, EnrolledAttempt, GitVaneAccountService, RelayFuture,
+    AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
+    RelayFuture, account_status,
 };
 
 const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
@@ -84,13 +85,6 @@ pub fn account_service(baked: Option<&'static str>) -> Result<GitVaneAccountServ
     Ok(GitVaneAccountService::new(Arc::new(GitVaneAccountRelay::from_environment(baked)?)))
 }
 
-fn account_status(
-    state: GitVaneConnectionState,
-    device_id: Option<String>,
-) -> GitVaneAccountStatus {
-    GitVaneAccountStatus { state, device_id, enrollment: None, endpoint: None }
-}
-
 fn is_unauthorized(error: &Error) -> bool {
     matches!(error, Error::GitVaneRelayRejected { status_code, .. } if *status_code == UNAUTHORIZED_STATUS)
 }
@@ -133,6 +127,18 @@ impl AccountRelay for GitVaneAccountRelay {
                     GitVaneEnrollmentPoll::Approved { device_id }
                 }
             })
+        })
+    }
+
+    fn local_status(&self) -> Result<GitVaneAccountStatus> {
+        let Some(relay) = self.configured.as_ref() else {
+            return Ok(account_status(GitVaneConnectionState::Unconfigured, None));
+        };
+        Ok(match relay.store.load()? {
+            Some(credential) => {
+                account_status(GitVaneConnectionState::Connected, Some(credential.device_id))
+            }
+            None => account_status(GitVaneConnectionState::Disconnected, None),
         })
     }
 
@@ -188,6 +194,16 @@ impl AccountRelay for GitVaneAccountRelay {
         })
     }
 
+    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>> {
+        Box::pin(async move {
+            let relay = self.configured()?;
+            let credential = relay.store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
+            let limits = git_engine::network_timeouts::NetworkTimeouts::from_overrides(None, None)?;
+            let session = relay.client.watch(&credential.token, &limits).await?;
+            Ok(Box::new(WatchTransport(session)) as Box<dyn AccountWatch>)
+        })
+    }
+
     fn disconnect(&self) -> RelayFuture<'_, ()> {
         Box::pin(async move {
             let relay = self.configured()?;
@@ -205,5 +221,15 @@ impl AccountRelay for GitVaneAccountRelay {
             *relay.bound.lock().await = None;
             Ok(())
         })
+    }
+}
+
+struct WatchTransport(providers::relay_watch::RelayWatch);
+
+impl AccountWatch for WatchTransport {
+    fn next_event(
+        &mut self,
+    ) -> RelayFuture<'_, Option<shared_types::gitvane_account::RelayWatchEvent>> {
+        Box::pin(self.0.next_event())
     }
 }

@@ -117,6 +117,7 @@ impl QueuedSync {
 struct RunningSync {
     generation: u64,
     handle: AbortHandle,
+    rerun: bool,
 }
 
 struct CoordinatorState {
@@ -312,6 +313,27 @@ impl PullRequestSyncCoordinator {
         Ok(())
     }
 
+    pub fn refresh_open_reviews(self: &Arc<Self>, repository: &str) -> Result<usize, Error> {
+        let mut state = self.locked()?;
+        let keys: Vec<_> = state
+            .external_watches
+            .keys()
+            .filter(|key| key.provider_repository_id == repository)
+            .cloned()
+            .collect();
+        let mut queued = 0;
+        for key in keys {
+            if let Some(running) = state.running.get_mut(&key) {
+                running.rerun = true;
+            } else {
+                queued += usize::from(self.enqueue_locked(&mut state, key));
+            }
+        }
+        drop(state);
+        self.pump()?;
+        Ok(queued)
+    }
+
     pub fn report_saas(&self, next: SaasState) -> Result<(), Error> {
         let mut state = self.locked()?;
         if std::mem::replace(&mut state.saas, next) != next {
@@ -330,17 +352,21 @@ impl PullRequestSyncCoordinator {
 
     fn enqueue(&self, key: PullRequestSnapshotKey) -> Result<bool, Error> {
         let mut state = self.locked()?;
+        Ok(self.enqueue_locked(&mut state, key))
+    }
+
+    fn enqueue_locked(&self, state: &mut CoordinatorState, key: PullRequestSnapshotKey) -> bool {
         let priority = if state.visible.as_ref() == Some(&key) {
             SyncPriority::Visible
         } else {
             SyncPriority::Background
         };
         if state.running.contains_key(&key) {
-            return Ok(false);
+            return false;
         }
         let newly_queued = state.queued.insert(key.clone());
         if !newly_queued && priority == SyncPriority::Background {
-            return Ok(false);
+            return false;
         }
         state.sequence += 1;
         let sequence = std::cmp::Reverse(state.sequence);
@@ -353,7 +379,7 @@ impl PullRequestSyncCoordinator {
         if newly_queued {
             self.emit(SyncEvent::DeltaQueued(key));
         }
-        Ok(newly_queued)
+        newly_queued
     }
 
     fn pump(self: &Arc<Self>) -> Result<(), Error> {
@@ -374,7 +400,10 @@ impl PullRequestSyncCoordinator {
             let task_key = key.clone();
             let handle =
                 self.runtime.spawn(async move { coordinator.run(task_key, generation).await });
-            state.running.insert(key, RunningSync { generation, handle: handle.abort_handle() });
+            state.running.insert(
+                key,
+                RunningSync { generation, handle: handle.abort_handle(), rerun: false },
+            );
         }
         Ok(())
     }
@@ -399,8 +428,11 @@ impl PullRequestSyncCoordinator {
         let outcome = self.sync(&key).await;
         let current = self.locked().map(|mut state| {
             let owned = state.running.get(&key).is_some_and(|run| run.generation == generation);
-            if owned {
-                state.running.remove(&key);
+            if owned
+                && let Some(running) = state.running.remove(&key)
+                && running.rerun
+            {
+                self.enqueue_locked(&mut state, key.clone());
             }
             owned
         });

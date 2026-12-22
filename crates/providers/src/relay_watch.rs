@@ -211,6 +211,9 @@ impl RelayWatch {
                         .map_err(socket_failure)?;
                     return Ok(None);
                 }
+                Some(Err(SocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake))) => {
+                    return Ok(None);
+                }
                 Some(Err(error)) => return Err(socket_failure(error)),
                 Some(Ok(Message::Text(text))) => {
                     let decoded = WireEvent::decode(&text, self.watching);

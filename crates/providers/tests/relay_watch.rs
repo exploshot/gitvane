@@ -331,10 +331,10 @@ async fn error_after_watching_is_a_rejection_not_unsupported() {
 }
 
 #[tokio::test]
-async fn abrupt_disconnect_is_transport_failure() {
+async fn abrupt_disconnect_is_normal_end() {
     let (mut watch, server) = disconnect_fixture(None).await;
     tokio::time::timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
-    assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::Transport);
+    assert_eq!(watch.next_event().await.unwrap(), None);
     assert_eq!(watch.next_event().await.unwrap(), None);
 }
 

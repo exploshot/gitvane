@@ -8,10 +8,10 @@ mod bus_receipts;
 mod busy_store;
 #[path = "process/merge_recovery.rs"]
 mod merge_recovery;
-#[path = "../../store/tests/support/record_seed.rs"]
-mod record_seed;
 #[path = "process/profile_writers.rs"]
 mod profile_writers;
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
 use clap::Parser;
 use daemon_binding::RepositoryOperation;
 use daemon_binding::RepositoryResult;

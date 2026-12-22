@@ -665,7 +665,7 @@ fn require_clean_operation(
     prefix: &str,
     repo: &Repository,
 ) -> Result<(), Error> {
-    if crate::validation::repository_operation_in_progress(repo)? {
+    if crate::sequence_state::repository_operation_in_progress(repo)? {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::OperationInProgress));
     }
     Ok(())

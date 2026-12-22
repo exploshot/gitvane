@@ -277,6 +277,7 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
         inner: blocked.clone(),
         lifecycle: Arc::clone(&binding.lifecycle),
         operation,
+        _running: Arc::clone(&binding.lifecycle.flow_runners),
     });
     let service = FlowService::new(Arc::clone(&store), runner);
     let execution = service
@@ -336,6 +337,7 @@ async fn closing_the_client_session_keeps_an_admitted_flow_running() {
         inner: blocked.clone(),
         lifecycle: Arc::clone(&binding.lifecycle),
         operation,
+        _running: Arc::clone(&binding.lifecycle.flow_runners),
     });
     let service = FlowService::new(Arc::clone(&store), runner);
     let execution = service

@@ -25,7 +25,8 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
-    validation::{parse_repository_oid, repository_oid_hex_len, repository_operation_in_progress},
+    sequence_state::repository_operation_in_progress,
+    validation::{parse_repository_oid, repository_oid_hex_len},
     worktrees::with_rollback,
 };
 

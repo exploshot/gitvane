@@ -16,8 +16,9 @@ use shared_types::{
 use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
+    sequence_state::repository_operation_in_progress,
     status::worktree_has_tracked_changes,
-    validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
+    validation::{local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 

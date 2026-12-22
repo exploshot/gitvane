@@ -16,7 +16,7 @@ use crate::{
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
-    validation::{
+    sequence_state::{
         PendingSequence, pending_sequence, repository_operation_in_progress, sequence_head_moved,
     },
 };

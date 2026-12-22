@@ -64,22 +64,24 @@ fn unknown_node() -> Error {
     Error::Flow { reason: FlowRejection::UnknownNode }
 }
 
-fn clamp_position(value: f32) -> i32 {
-    value.round().clamp(0.0, MAX_FLOW_POSITION as f32) as i32
+fn snapped_position(value: f32) -> i32 {
+    let snapped = (value / theme::FLOW_GRID_PX).round() * theme::FLOW_GRID_PX;
+    snapped.clamp(0.0, MAX_FLOW_POSITION as f32) as i32
+}
+
+fn shifted_position(origin: i32, delta: f32) -> i32 {
+    if delta == 0.0 { origin } else { snapped_position(origin as f32 + delta) }
 }
 
 pub fn placed_position(center: Point2) -> FlowPosition {
     FlowPosition {
-        x: clamp_position(center.0 - theme::FLOW_NODE_WIDTH_PX * HALF),
-        y: clamp_position(center.1),
+        x: snapped_position(center.0 - theme::FLOW_NODE_WIDTH_PX * HALF),
+        y: snapped_position(center.1),
     }
 }
 
 pub fn moved_position(origin: &FlowPosition, delta: Point2) -> FlowPosition {
-    FlowPosition {
-        x: clamp_position(origin.x as f32 + delta.0),
-        y: clamp_position(origin.y as f32 + delta.1),
-    }
+    FlowPosition { x: shifted_position(origin.x, delta.0), y: shifted_position(origin.y, delta.1) }
 }
 
 fn node_id(definition: &FlowDefinition, slot: usize) -> Result<String> {
@@ -96,6 +98,14 @@ pub fn add_at(
     center: Point2,
 ) -> Result<String> {
     flow_edit::add_node(definition, kind, flow_kind_label(kind), placed_position(center))
+}
+
+pub fn insert_copy(definition: &mut FlowDefinition, source: &FlowNode) -> Result<String> {
+    let offset = (theme::FLOW_COPY_OFFSET_PX, theme::FLOW_COPY_OFFSET_PX);
+    let position = moved_position(&source.position, offset);
+    let id = flow_edit::add_node(definition, source.kind, &source.label, position)?;
+    flow_edit::set_settings(definition, &id, source.settings.clone())?;
+    Ok(id)
 }
 
 pub fn move_slot(

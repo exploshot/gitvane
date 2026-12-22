@@ -51,14 +51,14 @@ impl Fixture {
         let directory = scratch_repo_path(name);
         std::fs::create_dir_all(directory.join(NESTED_DIRECTORY)).unwrap();
         let repo = Repository::init(&directory).unwrap();
-        write_file(&directory, EXISTING_FILE, &text(false));
+        write_file(&directory, EXISTING_FILE, text(false));
         stage(&repo, EXISTING_FILE);
         let base = commit_all(&repo, "base", None);
 
-        write_file(&directory, EXISTING_FILE, &text(true));
+        write_file(&directory, EXISTING_FILE, text(true));
         stage(&repo, EXISTING_FILE);
         std::fs::create_dir_all(directory.join(ADDED_DIRECTORY)).unwrap();
-        write_file(&directory, ADDED_FILE, &text(false));
+        write_file(&directory, ADDED_FILE, text(false));
         stage(&repo, ADDED_FILE);
         let head = commit_all(&repo, "modify nested and add a new subtree", Some(base));
         drop(repo);

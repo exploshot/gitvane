@@ -6,8 +6,13 @@ use agents::microvm::session::{
 use providers::egress::{
     AllowedHost, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressDecision,
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
-    EgressRequest, EgressService, Gateway, GatewayCapability, HostScopedCredentials, HttpTransport,
-    NoCredentials, PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
+    EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
+    HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
+    Resolver, SystemResolver,
+};
+use providers::subscription_auth::{
+    GuestCodexRefresh, begin_guest_codex_refresh, settle_guest_codex_refresh,
+    settle_guest_codex_refresh_stream,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
@@ -23,6 +28,8 @@ use workspace_runtime::agent_run_credential::InjectedCredentials;
 const SESSION_NONCE_BYTES: usize = 32;
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
+const REFRESH_REPLY_STATUS: u16 = 200;
+const REFRESH_SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const EGRESS_GATEWAY_REPLY_GRACE: Duration = Duration::from_secs(1);
 
 struct SessionCapability {
@@ -332,7 +339,7 @@ impl SessionGateway for ProviderSessionGateway {
                 Ok(Err(error)) => Ok(gateway_error_outcome(host, error)),
                 Err(_) => {
                     let error = if refresh {
-                        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }
+                        Error::SubscriptionRefreshInterrupted
                     } else {
                         Error::MicroVmFailed {
                             stage: MicroVmStage::Egress,
@@ -490,102 +497,67 @@ impl ProviderSessionGateway {
                 return Err(denied());
             }
             let root = self.profile_root.as_ref().ok_or_else(denied)?;
-            let pending = providers::subscription_auth::begin_guest_codex_refresh(
-                root,
-                &directory,
-                &request.body,
-            )
-            .await?;
-            Some((directory, pending))
+            let pending = begin_guest_codex_refresh(root, &directory, &request.body).await?;
+            if let Some(body) = pending.refreshed_elsewhere() {
+                return Ok(GatewayEgressOutcome {
+                    decisions: Vec::new(),
+                    response: Ok(GatewayEgressResponse {
+                        status: REFRESH_REPLY_STATUS,
+                        body: GatewayEgressBody::Complete(body.to_vec()),
+                    }),
+                });
+            }
+            Some(pending)
         } else {
             None
         };
-        let outbound_body = match &pending_refresh {
-            Some((_, pending)) => pending.outbound_body().to_vec(),
-            None => request.body,
+        let guest_request = EgressRequest {
+            url: request.url,
+            method,
+            account_id: request.account_id,
+            headers: request.headers,
         };
-        let exchange = egress
-            .service
-            .execute_until(
-                EgressExchangeContext { session: session.clone(), first_reply_deadline: deadline },
-                EgressRequest {
-                    url: request.url,
-                    method,
-                    account_id: request.account_id,
-                    headers: request.headers,
-                },
-                &outbound_body,
-                self.resolver.as_ref(),
-                self.transport.as_ref(),
-                egress.credentials.as_ref(),
-            )
-            .await;
-        let exchange = match exchange {
-            Ok(exchange) => exchange,
-            Err(_) if pending_refresh.is_some() => {
-                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
+        let EgressExchange { decisions, response } = match pending_refresh {
+            Some(pending) => tokio::spawn(exchange_codex_refresh(
+                egress,
+                Arc::clone(&self.resolver),
+                Arc::clone(&self.transport),
+                session,
+                guest_request,
+                pending,
+            ))
+            .await
+            .map_err(|_| Error::SubscriptionRefreshInterrupted)??,
+            None => {
+                let EgressExchange { decisions, response } = egress
+                    .service
+                    .execute_until(
+                        EgressExchangeContext {
+                            session: session.clone(),
+                            first_reply_deadline: deadline,
+                        },
+                        guest_request,
+                        &request.body,
+                        self.resolver.as_ref(),
+                        self.transport.as_ref(),
+                        egress.credentials.as_ref(),
+                    )
+                    .await?;
+                let connect_failed = response.is_err()
+                    && decisions
+                        .iter()
+                        .any(|event| event.decision == EgressDecision::ConnectFailed);
+                let response = if connect_failed {
+                    Err(Error::MicroVmFailed {
+                        stage: MicroVmStage::Egress,
+                        session_id: session,
+                        cause: None,
+                    })
+                } else {
+                    response
+                };
+                EgressExchange { decisions, response }
             }
-            Err(error) => return Err(error),
-        };
-        let EgressExchange { decisions, response } = exchange;
-        let response = if response.is_err()
-            && decisions.iter().any(|event| event.decision == EgressDecision::ConnectFailed)
-        {
-            Err(Error::MicroVmFailed {
-                stage: MicroVmStage::Egress,
-                session_id: session.clone(),
-                cause: None,
-            })
-        } else {
-            response
-        };
-        let response = match (pending_refresh, response) {
-            (Some((directory, pending)), Ok(response)) => {
-                let root = self.profile_root.as_ref().ok_or_else(denied)?;
-                match response.body {
-                    EgressBody::WebSocket { .. } => {
-                        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-                    }
-                    EgressBody::Complete(body) => {
-                        providers::subscription_auth::settle_guest_codex_refresh(
-                            root,
-                            &directory,
-                            pending,
-                            response.status,
-                            &body,
-                        )
-                        .map(|body| providers::egress::EgressResponse {
-                            status: response.status,
-                            body: EgressBody::Complete(body),
-                        })
-                    }
-                    EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => {
-                        tokio::time::timeout_at(
-                            deadline,
-                            providers::subscription_auth::settle_guest_codex_refresh_stream(
-                                root,
-                                &directory,
-                                pending,
-                                response.status,
-                                receiver,
-                            ),
-                        )
-                        .await
-                        .map_err(|_| Error::AgentRun {
-                            reason: AgentRunError::SubscriptionRefreshFailed,
-                        })
-                        .and_then(|result| result)
-                        .map(|body| providers::egress::EgressResponse {
-                            status: response.status,
-                            body: EgressBody::Complete(body),
-                        })
-                    }
-                }
-            }
-            (Some(_), Err(_)) => {
-                Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-            }
-            (None, response) => response,
         };
         let mut decisions =
             decisions.into_iter().map(gateway_decision).collect::<Result<Vec<_>>>()?;
@@ -610,6 +582,50 @@ impl ProviderSessionGateway {
             }),
         })
     }
+}
+
+async fn exchange_codex_refresh(
+    egress: Arc<SessionEgress>,
+    resolver: Arc<dyn Resolver + Send + Sync>,
+    transport: Arc<dyn HttpTransport>,
+    session: MicroVmSessionId,
+    request: EgressRequest,
+    pending: GuestCodexRefresh,
+) -> Result<EgressExchange> {
+    let deadline = tokio::time::Instant::now() + REFRESH_SETTLE_TIMEOUT;
+    let outbound_body = pending.outbound_body().to_vec();
+    let EgressExchange { decisions, response } = egress
+        .service
+        .execute_until(
+            EgressExchangeContext { session, first_reply_deadline: deadline },
+            request,
+            &outbound_body,
+            resolver.as_ref(),
+            transport.as_ref(),
+            egress.credentials.as_ref(),
+        )
+        .await
+        .map_err(|_| Error::SubscriptionRefreshInterrupted)?;
+    let response = match response {
+        Ok(EgressResponse { status, body }) => {
+            let settled = match body {
+                EgressBody::Complete(body) => settle_guest_codex_refresh(pending, status, &body),
+                EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => {
+                    tokio::time::timeout_at(
+                        deadline,
+                        settle_guest_codex_refresh_stream(pending, status, receiver),
+                    )
+                    .await
+                    .map_err(|_| Error::SubscriptionRefreshInterrupted)
+                    .and_then(|settled| settled)
+                }
+                EgressBody::WebSocket { .. } => Err(Error::SubscriptionRefreshInterrupted),
+            };
+            settled.map(|body| EgressResponse { status, body: EgressBody::Complete(body) })
+        }
+        Err(_) => Err(Error::SubscriptionRefreshInterrupted),
+    };
+    Ok(EgressExchange { decisions, response })
 }
 
 fn gateway_error_outcome(host: EgressHost, error: Error) -> GatewayEgressOutcome {

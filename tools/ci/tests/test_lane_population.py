@@ -639,7 +639,7 @@ pub(crate) fn conditional() {}
     def test_shared_errors_and_providers_inventories_match_sources(self):
         root = Path(__file__).resolve().parents[3]
         cases = (
-            ('shared-errors', 'crates/shared-errors/tests/main.rs', 12),
+            ('shared-errors', 'crates/shared-errors/tests/main.rs', 13),
             ('providers', 'crates/providers/tests/providers/main.rs', 65),
         )
         for package, main_path, expected_modules in cases:

@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::cmp::Ordering as Compare;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -2429,6 +2429,8 @@ impl DependencyInsightsModel {
             why.push(copy::dependency_used_by(dependents));
         }
         why.extend(state.explore.path_lines());
+        let mut shown = HashSet::new();
+        why.retain(|line| shown.insert(line.clone()));
         let cards = state
             .policies
             .iter()

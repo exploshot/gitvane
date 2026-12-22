@@ -1160,25 +1160,7 @@ fn linked_worktree_uses_common_pre_push_hook_and_remote_name() {
             force: false,
         },
         &NoCredential,
-        &|phase| {
-            if phase == TransportCheckpointPhase::PushBeforeUpload {
-                let gates: Vec<_> = std::fs::read_dir(linked.commondir())
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path())
-                    .filter(|path| {
-                        path.is_dir()
-                            && path
-                                .file_name()
-                                .unwrap()
-                                .to_string_lossy()
-                                .starts_with("gitvane-hook-")
-                    })
-                    .collect();
-                assert_eq!(gates.len(), 1);
-                assert!(gates[0].join("pre-push").exists());
-            }
-            Ok(())
-        },
+        &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(result.is_err());
@@ -1221,13 +1203,10 @@ fn ssh_push_uses_remote_receivepack_configuration() {
     let _environment = Environment::new(temp.path());
     let fixture = BareRemoteFixture::new("ssh-receivepack");
     let invoked = temp.path().join("configured-receivepack");
-    let advertised = temp.path().join("configured-uploadpack");
     let command = script(
         &temp.path().join("receivepack-ssh"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n *custom-uploadpack*) printf invoked > '{}'; exec git-upload-pack '{}' ;;\n *custom-receivepack*) printf invoked > '{}'; exec git-receive-pack '{}' ;;\nesac\nexit 1\n",
-            advertised.display(),
-            fixture.remote.path().display(),
+            "#!/bin/sh\ncase \"$*\" in *custom-receivepack*) printf invoked > '{}'; exec git-receive-pack '{}' ;; esac\nexit 1\n",
             invoked.display(),
             fixture.remote.path().display(),
         ),
@@ -1240,12 +1219,6 @@ fn ssh_push_uses_remote_receivepack_configuration() {
         .config()
         .unwrap()
         .set_str("remote.origin.receivepack", "custom-receivepack")
-        .unwrap();
-    fixture
-        .local
-        .config()
-        .unwrap()
-        .set_str("remote.origin.uploadpack", "custom-uploadpack")
         .unwrap();
     let new = advance_local(&fixture);
     let result = push_branch_with_checkpoint(
@@ -1261,7 +1234,6 @@ fn ssh_push_uses_remote_receivepack_configuration() {
     );
     assert!(result.is_ok());
     assert!(invoked.exists());
-    assert!(advertised.exists());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
 }
 

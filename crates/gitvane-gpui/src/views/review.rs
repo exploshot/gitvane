@@ -7,12 +7,13 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
-    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, WeakEntity,
-    Window, canvas, point, px,
+    EventEmitter, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle,
+    SharedString, Subscription, WeakEntity, Window, canvas, point, px,
 };
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
@@ -22,7 +23,7 @@ use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
     ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
-    keep_top, muted_text, press_if, scrolled_rows, split_pane_handle,
+    keep_top, muted_text, press_if, resize_list, scrolled_rows, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,31 +34,33 @@ use crate::element_ids::{
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, track_routine, tracked_view};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
-    BlameCommit, BlameModel, CanvasBounds, CheckDetail, CheckLog, CiInsightsBody, CommentRef,
-    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
-    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction,
-    InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel,
-    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
-    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
-    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
+    BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckDetail, CheckLog, CiInsightsBody,
+    CommentRef, CommentTarget, CommitCard, ComposerSurface, ConstellationSession,
+    DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DraftComposer,
+    DraftRecoveryAction, InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
+    RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
+    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
+    thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
 };
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, ThreadAction, ThreadIntent,
-    draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
+    ThreadAction, ThreadIntent, TicketLinks, draft_editor, hovercard_host, keyed_hover,
+    preview_runtime_hovercard,
 };
 use crate::organisms::{
     BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
@@ -133,6 +136,7 @@ pub enum ReviewEvent {
     OpenPreview { common: PathBuf, number: u64 },
     Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
+    ShowRepository(Entity<RepositoryView>),
 }
 
 struct UnsentReview {
@@ -158,8 +162,9 @@ pub struct ReviewView {
     confirming_pending_delete: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
+    pending_jump: Option<(String, u32)>,
     tree_scroll: ScrollHandle,
-    side_scroll: ScrollHandle,
+    side_list: ListState,
     close_focus: FocusHandle,
     diff_focused: bool,
     submit_focus: FocusHandle,
@@ -284,8 +289,10 @@ impl ReviewView {
             confirming_pending_delete: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
+            pending_jump: None,
             tree_scroll: ScrollHandle::new(),
-            side_scroll: ScrollHandle::new(),
+            side_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))
+                .measure_all(),
             close_focus: cx.focus_handle(),
             diff_focused: false,
             submit_focus: cx.focus_handle(),
@@ -1775,6 +1782,7 @@ impl ReviewView {
             return;
         }
         self.discard_draft_composer(cx);
+        self.dismiss_ticket(cx);
         self.mode = mode;
         cx.notify();
     }
@@ -1799,6 +1807,19 @@ impl ReviewView {
     }
 
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        if matches!(
+            action,
+            CanvasAction::Wheel { .. }
+                | CanvasAction::Pinch { .. }
+                | CanvasAction::Zoom { .. }
+                | CanvasAction::DragBegin(_)
+                | CanvasAction::Jump(_)
+                | CanvasAction::Fit
+                | CanvasAction::FitWidth
+                | CanvasAction::Step(_)
+        ) {
+            self.dismiss_ticket(cx);
+        }
         match action {
             CanvasAction::Wheel { delta_x, delta_y } => self.constellation.pan((delta_x, delta_y)),
             CanvasAction::Pinch { delta, at, phase } => self.constellation.pinch(delta, at, phase),
@@ -1823,6 +1844,7 @@ impl ReviewView {
                 self.constellation.begin_resize(unit, edge, at)
             }
             CanvasAction::ResetSize(unit) => self.constellation.reset_card_size(unit),
+            CanvasAction::OpenFile(unit) => self.open_unit_file(unit, cx),
             CanvasAction::Delete => {}
         }
         cx.notify();
@@ -2000,6 +2022,8 @@ impl ReviewView {
             return;
         }
         self.discard_draft_composer(cx);
+        self.dismiss_ticket(cx);
+        self.pending_jump = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
@@ -2120,6 +2144,7 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
             match view.model.apply_local_diff(generation, outcome) {
                 Ok(DiffEffect::Applied) => {
+                    view.apply_pending_jump();
                     let loads = view
                         .model
                         .diff()
@@ -2135,6 +2160,7 @@ impl ReviewView {
                         |view: &mut Self| view.model.diff_mut(),
                         cx,
                     );
+                    view.load_sources(path, cx);
                 }
                 Ok(DiffEffect::Failed(detail)) => view.messages.update(cx, |messages, cx| {
                     messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
@@ -2143,6 +2169,31 @@ impl ReviewView {
                 Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
             }
         });
+    }
+
+    fn load_sources(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let requests = self.model.diff_mut().source_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let loading = self.runtime.diff_sources(path, requests);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this, cx| {
+            let label = copy::JOB_LOADING_HIGHLIGHTING;
+            let outcome = track_routine(&jobs, &messages, label, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if let DiffEffect::Failed(detail) = view.model.diff_mut().apply_sources(outcome)
+                    {
+                        messages.update(cx, |messages, cx| {
+                            messages.push(copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx)
+                        });
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -2179,7 +2230,10 @@ impl ReviewView {
         if let Some(slot) =
             thread_slot(self.model.threads(), index, self.model.pending_review().is_some())
         {
-            self.side_scroll.scroll_to_top_of_item(slot);
+            if self.side_list.item_count() <= slot {
+                resize_list(&self.side_list, slot + 1, theme::REVIEW_THREAD_MIN_HEIGHT_PX);
+            }
+            self.side_list.scroll_to(ListOffset { item_ix: slot, offset_in_item: px(0.0) });
         }
     }
 
@@ -2191,6 +2245,7 @@ impl ReviewView {
     }
 
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.pending_jump = None;
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
@@ -2258,6 +2313,47 @@ impl ReviewView {
             }
         }
         cx.notify();
+    }
+
+    fn open_in_files(&mut self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+        let Some(index) = self.model.file_index(path) else {
+            let error = Error::Validation { reason: copy::review_thread_file_missing(path) };
+            return self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        };
+        self.set_mode(ReviewMode::Files, cx);
+        self.select(index, cx);
+        self.pending_jump = line.map(|line| (path.to_owned(), line));
+        self.apply_pending_jump();
+        cx.notify();
+    }
+
+    fn apply_pending_jump(&mut self) {
+        let Some((path, line)) = self.pending_jump.as_ref() else {
+            return;
+        };
+        if let Some(row) = self.model.diff_mut().reveal_new_line(path, *line) {
+            let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+            jump_to_row(&self.scroll, &heights, row);
+            self.pending_jump = None;
+        }
+    }
+
+    fn open_unit_file(&mut self, unit: usize, cx: &mut Context<Self>) {
+        let target = self
+            .constellation
+            .constellation()
+            .and_then(|constellation| constellation.nodes().get(unit))
+            .map(|node| (node.path.clone(), node.lines.map(|(first, _)| first)));
+        if let Some((path, line)) = target {
+            self.open_in_files(&path, line, cx);
+        }
+    }
+
+    fn scope_tree(&mut self, scope: Option<HashSet<String>>, cx: &mut Context<Self>) {
+        if let Err(error) = self.model.set_scope(scope) {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        }
+        self.tree_scroll.set_offset(point(px(0.0), px(0.0)));
     }
 
     fn apply_suggestion(&mut self, at: CommentRef, cx: &mut Context<Self>) {
@@ -2771,6 +2867,20 @@ impl ReviewView {
         self.refresh_check_log(cx);
     }
 
+    fn ticket_open(repository: &Entity<RepositoryView>, review: &Entity<Self>) -> IssueOpen {
+        let repository = repository.clone();
+        let review = review.clone();
+        Rc::new(move |key: &str, click: IssueClick, pointer: Point<Pixels>, cx: &mut App| {
+            let stays =
+                matches!(click, IssueClick::Card | IssueClick::OpenCard(CardTarget::Link(_)));
+            repository.update(cx, |view, cx| view.open_issue(key, click, pointer, cx));
+            if !stays {
+                let shown = ReviewEvent::ShowRepository(repository.clone());
+                review.update(cx, |_, cx| cx.emit(shown));
+            }
+        })
+    }
+
     pub fn attach_repository(
         &mut self,
         repository: Entity<RepositoryView>,
@@ -2946,16 +3056,36 @@ impl ReviewView {
     }
 
     fn sync_escape_watch(&mut self, cx: &mut Context<Self>) {
-        if !self.range_held() {
+        let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
+        let carded = repository.is_some_and(|view| view.read(cx).ticket_card_key().is_some());
+        if !self.range_held() && !carded {
             self.escape_watch = None;
         } else if self.escape_watch.is_none() {
             let view = cx.weak_entity();
             self.escape_watch = Some(cx.intercept_keystrokes(move |event, _, cx| {
                 if let (KEY_ESCAPE, Some(view)) = (event.keystroke.key.as_str(), view.upgrade()) {
-                    view.update(cx, |view, cx| view.end_gesture(cx));
+                    view.update(cx, |view, cx| {
+                        view.dismiss_ticket(cx);
+                        view.end_gesture(cx)
+                    });
                 }
             }));
         }
+    }
+
+    pub(crate) fn release_escape_watch(&mut self) {
+        self.escape_watch = None;
+    }
+
+    fn dismiss_ticket(&self, cx: &mut Context<Self>) {
+        if let Some(repository) = self.repository.as_ref().and_then(WeakEntity::upgrade) {
+            repository.update(cx, |view, cx| view.dismiss_ticket_card(cx));
+        }
+    }
+
+    pub(crate) fn unattached_target(&self) -> Option<&ReviewTarget> {
+        let attached = self.repository.as_ref().and_then(WeakEntity::upgrade).is_some();
+        (!attached).then(|| self.model.target())
     }
 
     fn end_gesture(&mut self, cx: &mut Context<Self>) {
@@ -3238,6 +3368,22 @@ impl ReviewView {
                     analysis.select_group(index);
                 }
             }
+            ReviewAction::ToggleGroupFile(path) => {
+                if let Some(analysis) = self.analysis.as_mut() {
+                    analysis.toggle_file(path);
+                }
+            }
+            ReviewAction::OpenSection { path, line } => self.open_in_files(&path, line, cx),
+            ReviewAction::ScopeTreeToGroup => {
+                let paths = self
+                    .analysis
+                    .iter()
+                    .flat_map(|analysis| analysis.selected_paths())
+                    .map(str::to_owned)
+                    .collect();
+                self.scope_tree(Some(paths), cx);
+            }
+            ReviewAction::ClearTreeScope => self.scope_tree(None, cx),
             ReviewAction::OpenStackLayer(index) => {
                 self.stack_open = false;
                 if let Some(target) = self.stack.sibling(index, self.model.target()) {
@@ -3315,13 +3461,22 @@ impl Render for ReviewView {
                         return;
                     }
                     view.discard_draft_composer(cx);
+                    view.pending_jump = None;
                     view.model.deselect();
                     cx.notify();
                 })
             })
         };
         let hunk_action = self.revert_action(cx);
-        let no_context: GapAction = Rc::new(|_, _, _, _| {});
+        let on_fold: GapAction = {
+            let entity = entity.clone();
+            Rc::new(move |file, hunk, intent, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.model.diff_mut().fold(file, hunk, intent);
+                    cx.notify();
+                })
+            })
+        };
         let no_less: FocusAction = Rc::new(|_| {});
         let on_hunk_step: HunkStepAction = {
             let entity = entity.clone();
@@ -3424,8 +3579,22 @@ impl Render for ReviewView {
         let picture_of = |email: &str| self.model.picture_of(email);
         let head = self.model.blame_target().map(|target| target.revision);
         let blame_card = self.blame_card_host(cx);
+        let ticketed = self.repository.as_ref().and_then(WeakEntity::upgrade).map(|repository| {
+            let (prefixes, provider_path) = repository.read(cx).shared_issue_binding();
+            let on_open = Self::ticket_open(&repository, &entity);
+            let on_hover = RepositoryView::ticket_hover(&repository);
+            (repository, prefixes, provider_path, on_open, on_hover)
+        });
+        let tickets = ticketed.as_ref().map(|(_, prefixes, provider_path, on_open, on_hover)| {
+            let binding = ReferenceBinding { prefixes, provider_path: provider_path.as_deref() };
+            TicketLinks { binding, on_open, on_hover }
+        });
+        let ticket_card = ticketed.as_ref().and_then(|(repository, _, _, on_open, _)| {
+            repository.read(cx).issue_card_host(repository, on_open)
+        });
         let diff = diff_viewer(
             &DiffViewer {
+                tickets,
                 model: self.model.diff(),
                 scroll: &self.scroll,
                 hunk_action: hunk_action.as_ref(),
@@ -3447,7 +3616,7 @@ impl Render for ReviewView {
                     blame: &self.blame,
                     picture_of: &picture_of,
                 }),
-                on_context: &no_context,
+                on_context: &on_fold,
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,
                 on_wrap: &on_wrap,
@@ -3702,6 +3871,7 @@ impl Render for ReviewView {
                     hunks: &|unit: usize| self.card_hunks.get(&unit),
                     review: &|unit: &WalkUnit| self.card_review(unit),
                     commenting: self.drafts.can_comment(),
+                    tickets,
                 },
                 &on_canvas,
             )
@@ -3768,6 +3938,7 @@ impl Render for ReviewView {
                 step_selected,
                 step_count,
                 tree_scroll: &self.tree_scroll,
+                tree_scoped: self.model.scoped(),
                 marks_available: self.model.marks_available(),
                 notice: self.model.file_notice(self.linked.is_some()),
                 preview_block: self
@@ -3796,7 +3967,7 @@ impl Render for ReviewView {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
                     thread_ui: self.model.diff().thread_ui(),
-                    scroll: &self.side_scroll,
+                    list: &self.side_list,
                     threads_status: self.model.threads_status(),
                     pending_review: self.model.pending_review(),
                     confirming_pending_delete: self.confirming_pending_delete,
@@ -3822,6 +3993,7 @@ impl Render for ReviewView {
             overview,
             &on_action,
         )
+        .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_ticket(cx)))
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
         .on_mouse_up(
             MouseButton::Left,
@@ -3837,6 +4009,7 @@ impl Render for ReviewView {
         .children(preview_card)
         .children(dependency_card)
         .children(blame_card)
+        .children(ticket_card)
         .children(check_log_dialog)
     }
 }

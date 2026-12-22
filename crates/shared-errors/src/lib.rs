@@ -330,6 +330,8 @@ pub enum Error {
     StackCandidateStale,
     #[error("{reason}")]
     RelayWatch { reason: RelayWatchError },
+    #[error("{reason}")]
+    RelaySpace { reason: RelaySpaceError },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -372,6 +374,10 @@ pub enum Error {
     ModelProviderLoginSocketPathTooLong,
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
+    #[error("another GitVane process is renewing this model account sign-in; try again")]
+    SubscriptionRefreshBusy,
+    #[error("the model account sign-in could not be renewed; check the connection and try again")]
+    SubscriptionRefreshInterrupted,
     #[error("a GitVane account connection is already in progress")]
     GitVaneAccountBusy,
     #[error("this installation is already connected to a GitVane account; disconnect first")]
@@ -1486,3 +1492,5 @@ pub use code::{
 
 mod relay_watch;
 pub use relay_watch::RelayWatchError;
+mod relay_space;
+pub use relay_space::{RelayRefusal, RelaySpaceError};

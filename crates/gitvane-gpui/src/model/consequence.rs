@@ -27,6 +27,10 @@ impl ConsequenceView {
         Self { confirmable: false, ..Self::none() }
     }
 
+    pub fn unknown() -> Self {
+        Self { lines: vec![copy::CONSEQUENCE_UNKNOWN.into()], ..Self::none() }
+    }
+
     pub fn of(read: &ConsequenceRead) -> Self {
         match read {
             ConsequenceRead::Pending | ConsequenceRead::Failed => Self::unconfirmed(),

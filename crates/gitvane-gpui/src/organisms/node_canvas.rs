@@ -27,7 +27,7 @@ use crate::model::{
 };
 use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, ThreadAction, ThreadIntent,
-    constellation_card, empty_state,
+    TicketLinks, constellation_card, empty_state,
 };
 use crate::theme::{self, ThemeStyle};
 use review_analysis::WalkUnit;
@@ -55,6 +55,7 @@ pub enum CanvasAction {
     Range(RangeGesture),
     Resize { unit: usize, edge: CardEdge, at: Point2 },
     ResetSize(usize),
+    OpenFile(usize),
     Delete,
 }
 
@@ -87,6 +88,7 @@ pub struct NodeCanvas<'a> {
     pub hunks: HunkSource<'a>,
     pub review: ReviewSource<'a>,
     pub commenting: bool,
+    pub tickets: Option<TicketLinks<'a>>,
 }
 
 fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
@@ -336,6 +338,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 .flatten();
             Some(
                 constellation_card(&ConstellationCard {
+                    tickets: props.tickets,
                     index: unit,
                     node,
                     level,
@@ -355,6 +358,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                         ),
                         reveal_notes: card_action(on_action, CanvasAction::RevealNotes(unit)),
                         reset_size: card_action(on_action, CanvasAction::ResetSize(unit)),
+                        open_file: card_action(on_action, CanvasAction::OpenFile(unit)),
                         resize: resize_action(on_action, props.bounds, unit),
                         range,
                         thread: thread_action(on_action),

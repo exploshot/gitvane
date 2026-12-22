@@ -116,6 +116,7 @@ pub use egress::*;
 use inbox::*;
 #[cfg(feature = "test-support")]
 pub use inbox::{inbox_relay_attach_window_for_test, inbox_relay_bind_window_for_test};
+pub use isolation::IsolationPreflight;
 pub use output::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -907,6 +908,9 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             reason: shared_errors::REVISION_INVALID_REASON.to_owned(),
         }),
         Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
+        Error::SubscriptionRefreshBusy | Error::SubscriptionRefreshInterrupted => {
+            RunTransition::Failed(RunFailure::ModelUnavailable)
+        }
         Error::ConflictAgentRefused {
             reason:
                 ConflictAgentRefusal::StagedBundleMismatch {

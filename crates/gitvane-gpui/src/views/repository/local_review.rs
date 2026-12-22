@@ -385,6 +385,9 @@ impl RepositoryView {
             return layout;
         }
         let handle = self.split_handle(REPO_PR_DETAIL_SPLIT_HANDLE_ID, SplitSide::PullRequest, cx);
-        layout.child(split_gutter(Some(handle))).child(self.pull_request_detail_surface(cx))
+        let width = self.pull_request_detail.width();
+        layout
+            .child(split_gutter(Some(handle)))
+            .child(self.history_scopes.pull_request_detail.clone().cached(Self::pane_style(width)))
     }
 }

@@ -3,13 +3,45 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
-    TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
+    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
 };
 use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForeignOwner {
+    Keep,
+    Replace,
+    Contest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentHolding {
+    Unowned,
+    Held,
+    Elsewhere,
+}
+
+pub fn team_document_holding(
+    store: &SqlStore,
+    document: &str,
+    repository: &str,
+) -> Result<DocumentHolding> {
+    identifier(document)?;
+    identifier(repository)?;
+    let binding = RecordKey::new().text(document);
+    let snapshot = store.durable().snapshot()?;
+    let Some(record) = snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)? else {
+        return Ok(DocumentHolding::Unowned);
+    };
+    if record.value != repository || snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some() {
+        return Ok(DocumentHolding::Elsewhere);
+    }
+    Ok(DocumentHolding::Held)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TeamLogHead(RecordVersion);
@@ -31,7 +63,7 @@ fn head_in(snapshot: &Snapshot, document: &str) -> Result<TeamLogHead> {
     ))
 }
 
-fn identifier(value: &str) -> Result<()> {
+pub(super) fn identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_IDENTIFIER_BYTES {
         return Err(Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier });
     }
@@ -151,6 +183,51 @@ pub fn append_team_change_after(
     })
 }
 
+pub fn claim_team_document(
+    store: &SqlStore,
+    document: &str,
+    repository: &str,
+    foreign: ForeignOwner,
+) -> Result<bool> {
+    identifier(document)?;
+    identifier(repository)?;
+    let binding = RecordKey::new().text(document);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let owner = snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)?;
+        let contest = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?;
+        let Some(owner) = owner else {
+            let absent = RecordVersion::ABSENT;
+            writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, absent, &repository.to_owned())?;
+            let contested =
+                foreign == ForeignOwner::Contest && !changes_in(snapshot, document)?.is_empty();
+            if contested {
+                writes.put(&TEAM_DOCUMENT_CONTESTS, &binding, &())?;
+            }
+            return Ok((writes, !contested));
+        };
+        if owner.value == repository && contest.is_none() {
+            return Ok((writes, true));
+        }
+        match (foreign, contest) {
+            (ForeignOwner::Replace, contest) => {
+                let taken = repository.to_owned();
+                writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &taken)?;
+                if let Some(contest) = contest {
+                    writes.delete_if(&TEAM_DOCUMENT_CONTESTS, &binding, contest.version)?;
+                }
+                Ok((writes, true))
+            }
+            (ForeignOwner::Contest, None) => {
+                writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &owner.value)?;
+                writes.put(&TEAM_DOCUMENT_CONTESTS, &binding, &())?;
+                Ok((writes, false))
+            }
+            (ForeignOwner::Contest, Some(_)) | (ForeignOwner::Keep, _) => Ok((writes, false)),
+        }
+    })
+}
+
 pub fn create_team_document(
     store: &SqlStore,
     document: &str,
@@ -203,7 +280,7 @@ pub fn migrate_team_document(
     store: &SqlStore,
     from: &str,
     to: &str,
-    mut merge: impl FnMut(&[Vec<u8>]) -> Result<Vec<u8>>,
+    mut merge: impl FnMut(&[Vec<u8>], &[Vec<u8>]) -> Result<Vec<u8>>,
 ) -> Result<()> {
     identifier(from)?;
     identifier(to)?;
@@ -225,10 +302,8 @@ pub fn migrate_team_document(
         let expected = snapshot
             .get(&TEAM_CHANGE_LOG, &snapshot_key)?
             .map_or(RecordVersion::ABSENT, |record| record.version);
-        let mut inputs: Vec<Vec<u8>> =
-            legacy.iter().map(|(_, record)| record.value.clone()).collect();
-        inputs.extend(changes_in(snapshot, to)?);
-        let merged = merge(&inputs)?;
+        let moved: Vec<Vec<u8>> = legacy.iter().map(|(_, record)| record.value.clone()).collect();
+        let merged = merge(&moved, &changes_in(snapshot, to)?)?;
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
         for (key, record) in legacy.iter() {
             writes.delete_if(&TEAM_CHANGE_LOG, key, record.version)?;

@@ -1,6 +1,7 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, gv, gv_in, json_in, repository};
+use crate::common::configure_identity;
+use common::{gv, gv_in, json_in, repository};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
@@ -10,12 +11,6 @@ const ISOLATED_HOME: &str = "isolated-home";
 const NEW_FILE: &str = "extra.txt";
 const MESSAGE: &str = "add extra file";
 const AMENDED_MESSAGE: &str = "add extra file, amended";
-
-fn configure_identity(repo: &git2::Repository) {
-    let mut config = repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
-}
 
 fn stage_new_file(path: &Path, repo: &git2::Repository, name: &str, content: &str) {
     fs::write(path.join(name), content).unwrap();

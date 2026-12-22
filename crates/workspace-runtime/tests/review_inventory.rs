@@ -4,7 +4,8 @@ use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, ReviewCommitFetch,
     fetch_missing_review_commits, missing_review_commits,
 };
-use git2::{IndexAddOption, Repository, Signature};
+use git_fixtures::commit_worktree as commit;
+use git2::Repository;
 use shared_errors::{Error, ReviewCaptureRejection};
 use workspace_runtime::review_inventory::{
     ReviewCommitFetchOutcome, ReviewInventoryFence, ReviewInventorySelection,
@@ -20,24 +21,6 @@ impl CredentialSource for DenyCredentials {
     fn credential(&self, _request: &CredentialRequest) -> shared_errors::Result<GitCredential> {
         Err(Error::Validation { reason: "local fixture must not ask for credentials".to_owned() })
     }
-}
-
-fn commit(repository: &Repository, message: &str) -> String {
-    let mut index = repository.index().expect("open index");
-    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage files");
-    index.write().expect("write index");
-    let tree = repository.find_tree(index.write_tree().expect("write tree")).expect("find tree");
-    let signature = Signature::now("Fixture", "fixture@example.test").expect("signature");
-    let parent = repository
-        .head()
-        .ok()
-        .and_then(|head| head.target())
-        .map(|oid| repository.find_commit(oid).expect("parent"));
-    let parents = parent.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
-        .expect("commit")
-        .to_string()
 }
 
 fn fixture(file_count: usize) -> (tempfile::TempDir, ReviewInventoryFence) {

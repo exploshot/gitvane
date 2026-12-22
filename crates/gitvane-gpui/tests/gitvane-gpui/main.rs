@@ -4,6 +4,8 @@ mod account_change_pull_requests;
 mod account_change_sync;
 #[path = "../account_watch.rs"]
 mod account_watch;
+#[path = "../agent_run_history.rs"]
+mod agent_run_history;
 #[path = "../appearance_palette.rs"]
 mod appearance_palette;
 #[path = "../blame_picture.rs"]
@@ -56,6 +58,8 @@ mod diff_viewer;
 mod external_browser;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../flow_editing.rs"]
+mod flow_editing;
 #[path = "../flow_runs.rs"]
 mod flow_runs;
 #[path = "../footer_parity.rs"]
@@ -187,8 +191,6 @@ mod reviewer_suggestions;
 mod routine_jobs;
 #[path = "../scrollable.rs"]
 mod scrollable;
-#[path = "../triage_l3715.rs"]
-mod triage_l3715;
 #[path = "../selection_check.rs"]
 mod selection_check;
 #[path = "../settings_editors.rs"]
@@ -227,6 +229,8 @@ mod tab_drag;
 mod tab_model;
 #[path = "../times.rs"]
 mod times;
+#[path = "../triage_l3715.rs"]
+mod triage_l3715;
 #[path = "../wait_support/mod.rs"]
 mod wait_support;
 #[path = "../watch_refresh.rs"]

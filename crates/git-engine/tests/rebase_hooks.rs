@@ -2,10 +2,11 @@
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::RebaseAction;
 use tempfile::TempDir;
+use test_support::{commit_path, signature};
 
 const HOOK_MODE: u32 = 0o755;
 const HOOKS_CONFIG: &str = "core.hooksPath";
@@ -95,23 +96,7 @@ fn caller_hooks_path_reaches_filesystem_validation_without_output_limit() {
 }
 
 fn commit(repository: &Repository, message: &str, path: &str, contents: &str) -> Oid {
-    fs::write(repository.workdir().unwrap().join(path), contents).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = Signature::now(USER_NAME, USER_EMAIL).unwrap();
-    repository
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .unwrap()
+    commit_path(repository, path, contents, message, &signature(USER_NAME, USER_EMAIL))
 }
 
 #[test]

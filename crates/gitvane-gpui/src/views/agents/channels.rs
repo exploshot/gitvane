@@ -77,7 +77,7 @@ impl AgentsView {
             Begin::First => Some(copy::JOB_LOADING_AGENT_BUS),
             Begin::Refresh => None,
         };
-        let work = self.runs_backend.bus_snapshot(run);
+        let work = self.runs_backend.bus_snapshot(run, self.channels.model.extra_held_pages());
         self.runs_job(
             load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
@@ -171,6 +171,11 @@ impl AgentsView {
                 let work = self.runs_backend.release_held(run, principal, delivery);
                 self.channel_mutation(copy::JOB_RELEASING_AGENT_DELIVERY, work, cx);
             }
+            ChannelAction::LoadMoreHeld => {
+                self.channels.model.load_more_held();
+                self.channel_tab_opened(cx);
+                cx.notify();
+            }
             ChannelAction::PreviewGrant => {
                 let work = self.runs_backend.tool_preview(path, run);
                 self.runs_job(
@@ -187,16 +192,32 @@ impl AgentsView {
             ChannelAction::ApproveGrant => {
                 let tools = self.channels.model.selected_tools().to_vec();
                 let work = self.runs_backend.tool_approve(path, run, tools);
-                self.channel_mutation(copy::JOB_APPROVING_AGENT_GRANT, work, cx);
+                self.runs_job(
+                    act_job(copy::JOB_APPROVING_AGENT_GRANT),
+                    work,
+                    |view, grant, cx| {
+                        let running = view.runs.runs().iter().any(|run| {
+                            run.run_id == grant.run_id() && run.state == RunState::Running
+                        });
+                        if running {
+                            view.channels.model.apply_grant(grant);
+                        }
+                        view.channel_tab_opened(cx);
+                    },
+                    cx,
+                );
             }
             ChannelAction::SetScope(scope) => {
+                self.channels.model.drop_grants();
                 let work = self.runs_backend.tool_scope(scope);
                 self.channel_mutation(copy::JOB_SETTING_AGENT_SCOPE, work, cx);
             }
             ChannelAction::SetActivation { server_id, digest, active } => {
+                self.channels.model.drop_grants();
                 let work = self.runs_backend.tool_activation(path, server_id, digest, active);
                 self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION, work, cx);
             }
+            ChannelAction::Refresh => self.channel_tab_opened(cx),
             ChannelAction::ConfirmPending | ChannelAction::DismissPending => {}
         }
     }

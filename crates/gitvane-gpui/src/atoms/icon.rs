@@ -7,7 +7,7 @@ pub use gpui_kit_assets::IconName;
 
 gpui_kit_assets::icon_assets!(pub IconAssets, [
     Archive, ArchiveRestore, Bookmark, Bot, Bug, ChevronsDown, Equal, ListTree, SquareCheck, UserRound, Zap, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight,
-    ChevronUp, ChevronsLeft, ChevronsRight, ChevronsUp, CircleCheck, CircleDot, CircleX, Clock,
+    ChevronUp, ChevronsLeft, ChevronsRight, ChevronsUp, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleDot, CircleX, Clock,
     Copy, Database, Download, Ellipsis, ExternalLink, Eye, EyeOff, File, FileDiff, FileMinus,
     FilePlus, FileSymlink, Folder, FolderDown, FolderGit2, FolderTree, GitBranch, GitCompareArrows,
     GitMerge, GitPullRequest, Github, Gitlab, Globe, GripVertical, House, Info, KeyRound, Keyboard,

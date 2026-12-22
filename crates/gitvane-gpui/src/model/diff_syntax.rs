@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
+use gitvane_core::issue_references::{IssueReference, parse_issue_references};
 use gpui_base::input::Rope;
 use gpui_component::highlighter::{LanguageRegistry, SyntaxHighlighter};
 use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
@@ -258,28 +259,68 @@ impl SideSyntax {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-struct RunCache(OnceLock<(String, Vec<TextRun>)>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSyntax(Arc<SideSyntax>);
 
-impl PartialEq for RunCache {
+impl SourceSyntax {
+    pub fn parse(language: SyntaxLanguage, text: &str) -> Option<Self> {
+        if text.len() > theme::SYNTAX_SIDE_BYTES_LIMIT || !language_resolves(language) {
+            return None;
+        }
+        let side = SideSyntax::new(language, text.lines().map(Cow::Borrowed));
+        side.ranges.get_or_init(|| side.highlight());
+        Some(Self(Arc::new(side)))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TextCache<T>(OnceLock<(String, Vec<T>)>);
+
+impl<T> Default for TextCache<T> {
+    fn default() -> Self {
+        Self(OnceLock::new())
+    }
+}
+
+impl<T> PartialEq for TextCache<T> {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
 
-impl Eq for RunCache {}
+impl<T> Eq for TextCache<T> {}
+
+impl<T: Clone> TextCache<T> {
+    fn of(&self, text: &str, compute: impl Fn() -> Vec<T>) -> Cow<'_, [T]> {
+        let (cached, values) = self.0.get_or_init(|| (text.to_owned(), compute()));
+        if cached == text { Cow::Borrowed(values) } else { Cow::Owned(compute()) }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Emphasis {
     side: Option<(Arc<SideSyntax>, usize)>,
     old_side: Option<(Arc<SideSyntax>, usize)>,
     pub changed: Option<Range<usize>>,
-    runs: RunCache,
+    runs: TextCache<TextRun>,
+    comments: TextCache<IssueReference>,
 }
 
 impl Emphasis {
     pub fn with_changed(self, changed: Option<Range<usize>>) -> Self {
-        Self { changed, runs: RunCache::default(), ..self }
+        Self { changed, runs: TextCache::default(), ..self }
+    }
+
+    pub(super) fn sourced(&self, source: &SourceSyntax, line: u32, text: &str) -> Option<Self> {
+        let index = usize::try_from(line).ok()?.checked_sub(1)?;
+        let span = source.0.lines.get(index)?.clone();
+        (source.0.text.get(span)? == text).then(|| Self {
+            side: Some((Arc::clone(&source.0), index)),
+            old_side: None,
+            changed: self.changed.clone(),
+            runs: TextCache::default(),
+            comments: TextCache::default(),
+        })
     }
 
     pub fn on_old_side(&self) -> Self {
@@ -287,7 +328,8 @@ impl Emphasis {
             side: self.old_side.clone(),
             old_side: None,
             changed: self.changed.clone(),
-            runs: RunCache::default(),
+            runs: TextCache::default(),
+            comments: TextCache::default(),
         }
     }
 
@@ -300,6 +342,28 @@ impl Emphasis {
             Some((side, index)) => side.line(*index),
             None => &[],
         }
+    }
+
+    pub fn comment_references(&self, text: &str) -> Cow<'_, [IssueReference]> {
+        self.comments.of(text, || {
+            let comments: Vec<&Range<usize>> = self
+                .syntax()
+                .iter()
+                .filter(|entry| entry.kind == SyntaxKind::Comment)
+                .map(|entry| &entry.range)
+                .collect();
+            if comments.is_empty() {
+                return Vec::new();
+            }
+            parse_issue_references(text)
+                .into_iter()
+                .filter(|reference| {
+                    comments.iter().any(|comment| {
+                        comment.start <= reference.range.start && comment.end >= reference.range.end
+                    })
+                })
+                .collect()
+        })
     }
 }
 
@@ -473,9 +537,7 @@ pub fn word_emphasis(hunk: &DiffHunk) -> Vec<Option<Range<usize>>> {
 }
 
 pub fn text_runs<'a>(text: &str, emphasis: &'a Emphasis) -> Cow<'a, [TextRun]> {
-    let (cached, runs) =
-        emphasis.runs.0.get_or_init(|| (text.to_owned(), compute_runs(text, emphasis)));
-    if cached == text { Cow::Borrowed(runs) } else { Cow::Owned(compute_runs(text, emphasis)) }
+    emphasis.runs.of(text, || compute_runs(text, emphasis))
 }
 
 fn compute_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {

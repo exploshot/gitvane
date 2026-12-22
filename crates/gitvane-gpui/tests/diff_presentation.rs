@@ -9,8 +9,8 @@ use gitvane_gpui::element_ids::{
     diff_line_selector,
 };
 use gitvane_gpui::model::{
-    Anchoring, DiffLayout, DiffModel, DiffRow, LineAnchor, SyntaxFailure, SyntaxKind,
-    SyntaxLanguage, TextRun, TokenCache, changed_word_ranges, flatten, syntax_emphases,
+    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, LineAnchor, SourceSyntax, SyntaxFailure,
+    SyntaxKind, SyntaxLanguage, TextRun, TokenCache, changed_word_ranges, flatten, syntax_emphases,
     syntax_language, take_syntax_failures, text_runs, word_emphasis,
 };
 use gitvane_gpui::molecules::GapAction;
@@ -24,7 +24,8 @@ use gpui::{
     transparent_black,
 };
 use shared_types::{
-    DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
+    DiffBlob, DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
+    DiffTarget, HunkLineSelection, HunkSelection,
 };
 
 use crate::support;
@@ -380,6 +381,7 @@ impl Render for DiffHost {
             dependencies: None,
             agent_markers: None,
             on_thread: None,
+            tickets: None,
             review_mark: None,
         };
         let layout: LayoutAction = Rc::new(|_, _| {});
@@ -555,4 +557,69 @@ fn flattened_csharp_lines_color_every_scope_and_an_unknown_grammar_is_reported()
         Cow::Borrowed(line.content.as_str())
     });
     assert_eq!(take_syntax_failures(), vec![SyntaxFailure::UnresolvedLanguage("klingon")]);
+}
+
+#[test]
+fn jsx_tags_attributes_and_fragments_are_colored() {
+    let cases = ["tsx", "javascript"];
+    let mut populated = 0;
+    for language in cases {
+        let found = kinds(r#"const a = <><div className="x"><Box /></div></>;"#, language);
+        for expected in [
+            (SyntaxKind::Tag, "<>"),
+            (SyntaxKind::Tag, "div"),
+            (SyntaxKind::Tag, "Box"),
+            (SyntaxKind::Attribute, "className"),
+        ] {
+            assert!(
+                found.contains(&(expected.0, expected.1.to_owned())),
+                "{language} {expected:?} {found:?}"
+            );
+            populated += 1;
+        }
+    }
+    assert!(populated >= 8);
+}
+
+#[test]
+fn a_hunk_inside_a_template_literal_is_colored_from_the_full_file() {
+    const SOURCE: &str = "const q = `\nfrom\n`;\nconst done = true;\nconst r = `\n`;\n";
+    let lines = vec![
+        text_line(DiffLineOrigin::Context, 3, "`;"),
+        text_line(DiffLineOrigin::Context, 4, "const done = true;"),
+        text_line(DiffLineOrigin::Context, 5, "const r = `"),
+    ];
+    let mut changed = file("src/a.ts", vec![hunk(false, lines)]);
+    let blob = |oid: &str| Some(DiffBlob { oid: Some(oid.to_owned()), bytes: SOURCE.len() as u64 });
+    changed.old_blob = blob("old");
+    changed.new_blob = blob("new");
+    changed.context = Some(DiffContext {
+        id: "context".to_owned(),
+        target: DiffTarget::IndexToHead,
+        old_path_bytes: None,
+        new_path_bytes: None,
+        old_line_count: 6,
+        new_line_count: 6,
+    });
+    let mut model = DiffModel::default();
+    let generation = model.begin("src/a.ts");
+    model.apply(generation, Ok(vec![changed]));
+    let keyword_on_code = |model: &DiffModel| {
+        model.visible(0..model.len()).iter().any(|row| {
+            matches!(row, DiffRow::Unified(view) if view.new_lineno == Some(4)
+                && view.emphasis.syntax().iter().any(|entry| entry.kind == SyntaxKind::Keyword))
+        })
+    };
+    assert!(!keyword_on_code(&model));
+
+    let parsed: Vec<_> = model
+        .source_requests()
+        .into_iter()
+        .map(|request| (request.key, Ok(SourceSyntax::parse(request.language, SOURCE))))
+        .collect();
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(model.apply_sources(Ok(parsed)), DiffEffect::Applied);
+
+    assert!(keyword_on_code(&model));
+    assert!(model.source_requests().is_empty());
 }

@@ -47,15 +47,15 @@ use crate::element_ids::{
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
     COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID,
     DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
-    HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER,
-    KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID,
-    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
-    REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
-    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID,
-    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id, view_menu_item_id,
+    HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
+    ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID,
+    MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID,
+    VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -106,16 +106,16 @@ use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
     InsightsToggleAction, OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice,
-    SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host, find_bar, find_key,
-    hunk_actions, menu_row, mode_pill, overflow_menu, segmented_control, switcher_button,
+    SwitcherPanel, TicketLinks, centre_bar, centre_tab, choice_row, dropdown_host, find_bar,
+    find_key, hunk_actions, menu_row, mode_pill, overflow_menu, segmented_control, switcher_button,
     switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
     CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
-    CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ContextHost, DependencyLens,
-    DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction, GraphInsightsProps,
-    GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction,
+    CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ConflictScrolls, ContextHost,
+    DependencyLens, DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction,
+    GraphInsightsProps, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction,
     MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor,
     StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
     WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
@@ -254,6 +254,7 @@ struct HistoryScopes {
     working: Entity<ScopedView<RepositoryView>>,
     issues: Entity<ScopedView<RepositoryView>>,
     pull_requests: Entity<ScopedView<RepositoryView>>,
+    pull_request_detail: Entity<ScopedView<RepositoryView>>,
     dependencies: Entity<ScopedView<RepositoryView>>,
 }
 
@@ -279,6 +280,12 @@ impl HistoryScopes {
                 parent,
                 messages,
                 RepositoryView::pull_requests_scope,
+                cx,
+            ),
+            pull_request_detail: ScopedView::new(
+                parent,
+                messages,
+                RepositoryView::pull_request_detail_scope,
                 cx,
             ),
             dependencies: ScopedView::probed(
@@ -400,7 +407,7 @@ pub struct RepositoryView {
     detail: Rc<DetailModel>,
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
-    conflict_hunk_scroll: ScrollHandle,
+    conflict_scrolls: ConflictScrolls,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -619,7 +626,7 @@ impl RepositoryView {
             detail: Rc::default(),
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
-            conflict_hunk_scroll: ScrollHandle::new(),
+            conflict_scrolls: ConflictScrolls::default(),
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -1401,6 +1408,7 @@ impl RepositoryView {
         self.dismiss_dependency_card();
         self.dismiss_blame_card();
         self.stack_pr_card.dismiss();
+        self.dismiss_issue_card();
         self.toolbar_menu = None;
         self.views_menu_open = false;
         RepositorySurfaces {
@@ -1451,7 +1459,9 @@ impl RepositoryView {
     }
 
     fn close_topmost_surface(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(index) = self.open_step_menu() {
+        if self.dismiss_issue_card() {
+            cx.notify();
+        } else if let Some(index) = self.open_step_menu() {
             self.operation_action(OperationAction::ToggleStepMenu(index), cx);
         } else if self.graph_menu.is_some() {
             self.close_ref_menu(cx);
@@ -1493,6 +1503,7 @@ impl RepositoryView {
 
     fn surface_open(&self) -> bool {
         self.graph_menu.is_some()
+            || self.pill_card.pinned()
             || self.toolbar_menu.is_some()
             || self.management.branch_form_open()
             || self.switcher_menu.is_some()
@@ -2745,6 +2756,7 @@ impl RepositoryView {
         let (title, path) = (file.title.clone(), file.path.to_string());
         self.detail_mut().inspection_mut().close();
         self.dismiss_blame_card();
+        self.dismiss_issue_card();
         self.sync_blame(cx);
         self.open_diff(cx);
         if self.comparing() {
@@ -2818,6 +2830,7 @@ impl RepositoryView {
         }
         let generation = self.slot_diff(slot).generation();
         self.load_images(generation, slot, cx);
+        self.load_sources(slot, cx);
         if slot != DiffSlot::History {
             self.refresh_review_coupling(cx);
         }
@@ -2832,6 +2845,10 @@ impl RepositoryView {
     ) {
         let refused = match intent {
             ContextIntent::Less => self.shown_diff_mut().less_context(file, gap),
+            ContextIntent::Fold | ContextIntent::FoldAll => {
+                self.shown_diff_mut().fold(file, gap, intent);
+                Ok(())
+            }
             ContextIntent::Expand(direction) => self
                 .shown_diff_mut()
                 .begin_context(file, gap, direction)
@@ -2865,6 +2882,26 @@ impl RepositoryView {
             push_note(&self.messages, copy::DIFF_CONTEXT_FAILED, Some(detail), cx);
         }
         cx.notify();
+    }
+
+    fn load_sources(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        let requests = self.slot_diff_mut(slot).source_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let loading = self.runtime.diff_sources(self.shown_path(), requests);
+        self.spawn_single_flight(
+            LoadKind::Highlight { review: slot == DiffSlot::Review },
+            copy::JOB_LOADING_HIGHLIGHTING,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if let DiffEffect::Failed(detail) = view.slot_diff_mut(slot).apply_sources(outcome)
+                {
+                    push_note(&view.messages, copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx);
+                }
+            },
+        );
     }
 
     fn load_images(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
@@ -3907,7 +3944,7 @@ impl RepositoryView {
                 cx.emit(RepositoryEvent::OpenRecent(path.clone()))
             }
             SwitcherPick::Repository(_) => {}
-            SwitcherPick::Branch(entry) => self.ref_action(entry, cx),
+            SwitcherPick::Branch(entry) => self.switch_from_switcher(entry, cx),
             SwitcherPick::Remote => self.settings_action(
                 RepositorySettingsAction::Select(RepositorySettingsTab::General),
                 cx,
@@ -4632,9 +4669,19 @@ impl RepositoryView {
                     ),
                 )
             });
+        let purge = menu_row(
+            HISTORY_PURGE_MENU_ID,
+            copy::HISTORY_PURGE_TITLE,
+            false,
+            press(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.history_menu_open = false;
+                this.open_history_purge(None, cx);
+                cx.notify();
+            })),
+        );
         let panel = self
             .history_menu_open
-            .then(|| v_flex().child(compare_form).children(browse).into_any_element());
+            .then(|| v_flex().child(compare_form).children(browse).child(purge).into_any_element());
         let menu = dropdown_host(
             HISTORY_ACTIONS_ID,
             icon_button(
@@ -4781,7 +4828,12 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
-        self.begin_reveal(cx);
+        self.open_diff(cx);
+        self.select_revealed(revision, cx);
+    }
+
+    fn select_revealed(&mut self, revision: &str, cx: &mut Context<Self>) {
+        self.restart_reveal();
         if self.show_revealed(revision, cx) {
             return;
         }
@@ -4790,9 +4842,13 @@ impl RepositoryView {
     }
 
     fn begin_reveal(&mut self, cx: &mut Context<Self>) {
+        self.restart_reveal();
+        self.open_diff(cx);
+    }
+
+    fn restart_reveal(&mut self) {
         self.supersede_reveal();
         self.reveal_retries = 0;
-        self.open_diff(cx);
     }
 
     fn supersede_reveal(&mut self) {
@@ -5169,6 +5225,8 @@ impl RepositoryView {
             view.local_review_action(LocalReviewAction::SelectTab(LocalReviewTab::Agent), cx)
         });
         let dependency_card = self.dependency_card_host(cx);
+        let (_, on_issue, _) = self.card_actions(&entity);
+        let on_ticket = Self::ticket_hover(&entity);
         let on_hunk_step: HunkStepAction = Self::bind(&entity, Self::step_diff_hunk);
         let viewer = DiffViewer {
             model: self.shown_diff(),
@@ -5214,6 +5272,11 @@ impl RepositoryView {
                 on_open: &on_open_agent_tab,
             }),
             on_thread: None,
+            tickets: Some(TicketLinks {
+                binding: self.settings.issue_binding(),
+                on_open: &on_issue,
+                on_hover: &on_ticket,
+            }),
             review_mark: None,
             relation: self
                 .range_files()
@@ -5731,7 +5794,7 @@ impl RepositoryView {
         }
     }
 
-    fn pane_style(width: f32) -> StyleRefinement {
+    pub(super) fn pane_style(width: f32) -> StyleRefinement {
         StyleRefinement::default().flex_none().w(px(width)).h_full()
     }
 
@@ -5820,7 +5883,6 @@ impl RepositoryView {
         };
         let card = self.commit_card_view();
         let branch = self.branch_card_view();
-        let pill = self.issue_pill_card();
         let (on_card_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_card_hover: CardHover = Self::hover_action(&entity, Self::hover_commit_card);
         let on_card_dismiss: DismissHandler = Self::view_action(&entity, Self::dismiss_commit_card);
@@ -5860,12 +5922,7 @@ impl RepositoryView {
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
-                issue_card: self.pill_card.open().map(|key| GraphIssueCard {
-                    body: pill.as_ref(),
-                    sources: self.issue_pill_sources(&entity),
-                    key,
-                    anchor: self.pill_card.anchor(),
-                }),
+                issue_card_open: self.pill_card.open().is_some(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
                 open_pending: self.ref_actions_pending(),
@@ -5950,6 +6007,14 @@ impl RepositoryView {
         };
         let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
         Some(self.pull_requests_surface(&data.branches, width, cx).into_any_element())
+    }
+
+    fn pull_request_detail_scope(
+        &mut self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        Some(self.pull_request_detail_surface(cx).into_any_element())
     }
 
     fn dependencies_scope(
@@ -6219,6 +6284,9 @@ impl Render for RepositoryView {
                 }
             }
         }
+        let entity = cx.entity();
+        let (_, on_issue, _) = self.card_actions(&entity);
+        let issue_card = self.issue_card_host(&entity, &on_issue);
         let view =
             div()
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -6240,9 +6308,10 @@ impl Render for RepositoryView {
                 .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
                     this.step_switcher(PaletteStep::Next, cx)
                 }))
-                .on_scroll(
-                    cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_context_on_scroll(cx)),
-                )
+                .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                    this.dismiss_context_on_scroll(cx);
+                    this.dismiss_ticket_card(cx);
+                }))
                 .size_full()
                 .flex()
                 .flex_col()
@@ -6265,7 +6334,8 @@ impl Render for RepositoryView {
                 .children(self.worktrees_modal(cx))
                 .children(self.submodule_modal(cx))
                 .children(self.revision_browser_modal(cx))
-                .children(self.context_panel(window, cx));
+                .children(self.context_panel(window, cx))
+                .children(issue_card);
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

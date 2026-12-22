@@ -1,17 +1,21 @@
-use agents::read_selected_cli_credential;
+use agents::{lock_codex_credential, read_selected_cli_credential};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use providers::subscription_auth::{
     begin_guest_codex_refresh, prepare_guest_subscription_credential, settle_guest_codex_refresh,
 };
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
+use providers::transport::{
+    HttpResponse, HttpTransport, ResponseFuture, TransportFault, TransportResult,
+    diagnostics::ConnectionFailure,
+};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use shared_errors::{AgentRunError, Error};
 use shared_types::account_registry::AccountToolKind;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::Notify;
 
 const EXPIRED_ACCESS: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
 const FRESH_ACCESS: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
@@ -19,7 +23,10 @@ const EXPIRED_ACCESS_WITHOUT_ACCOUNT: &str = "e30.eyJleHAiOjk0NjY4NDgwMH0.c2ln";
 const OLD_REFRESH: &str = "fixture-old-refresh";
 const NEW_REFRESH: &str = "fixture-new-refresh";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
+const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const PRIVATE_FILE_MODE: u32 = 0o600;
+const LOCK_HOLD: Duration = Duration::from_millis(300);
+const SETTLE_WAIT: Duration = Duration::from_secs(5);
 
 struct RefreshTransport {
     response: HttpResponse,
@@ -43,15 +50,43 @@ impl HttpTransport for RefreshTransport {
 
 fn transport(status: StatusCode, body: Value) -> (Arc<dyn HttpTransport>, Arc<RefreshTransport>) {
     let transport = Arc::new(RefreshTransport {
-        response: HttpResponse {
-            status,
-            headers: HeaderMap::new(),
-            body: serde_json::to_vec(&body).expect("response"),
-        },
+        response: reply(status, &body),
         requests: Mutex::new(Vec::new()),
         on_send: Mutex::new(None),
     });
     (transport.clone(), transport)
+}
+
+struct HeldTransport {
+    reply: Mutex<Option<TransportResult>>,
+    entered: Notify,
+    release: Notify,
+}
+
+impl HttpTransport for HeldTransport {
+    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.entered.notify_one();
+            self.release.notified().await;
+            self.reply.lock().expect("reply").take().expect("one request")
+        })
+    }
+}
+
+fn held_transport(reply: TransportResult) -> Arc<HeldTransport> {
+    Arc::new(HeldTransport {
+        reply: Mutex::new(Some(reply)),
+        entered: Notify::new(),
+        release: Notify::new(),
+    })
+}
+
+fn reply(status: StatusCode, body: &Value) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(body).expect("response"),
+    }
 }
 
 fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Vec<u8>) {
@@ -129,6 +164,46 @@ async fn expired_codex_profile_refreshes_managed_copy_before_guest_staging() {
     assert_eq!(request["refresh_reason"], "proactive_expiry");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_codex_refresh_held_by_another_process_is_awaited_and_not_repeated() {
+    let (_root, profile_root, directory, original) = fixture();
+    let holder = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(PRIVATE_FILE_MODE)
+        .open(directory.join(MANAGED_CREDENTIAL_LOCK_FILE))
+        .expect("lock file");
+    holder.lock().expect("lock held by the other process");
+    let (network, mock) = transport(
+        StatusCode::OK,
+        json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
+    );
+    let path = directory.join("auth.json");
+    let staging = tokio::spawn(async move {
+        prepare_guest_subscription_credential(
+            AccountToolKind::Codex,
+            &profile_root,
+            &directory,
+            &network,
+        )
+        .await
+    });
+    tokio::time::sleep(LOCK_HOLD).await;
+    let finished_while_held = staging.is_finished();
+    let mut rotated: Value = serde_json::from_slice(&original).expect("credential");
+    rotated["tokens"]["access_token"] = Value::String(FRESH_ACCESS.to_owned());
+    rotated["tokens"]["refresh_token"] = Value::String("rotated-elsewhere".to_owned());
+    std::fs::write(path, serde_json::to_vec(&rotated).expect("rotated JSON"))
+        .expect("credential rotated by the other process");
+    drop(holder);
+    let outcome = staging.await.expect("staging task");
+    assert_eq!(mock.requests.lock().expect("requests").len(), 0);
+    assert!(!finished_while_held);
+    let guest: Value =
+        serde_json::from_slice(&outcome.expect("guest credential")).expect("guest JSON");
+    assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
+}
+
 #[tokio::test]
 async fn near_expiry_codex_profile_refreshes_before_staging() {
     let (_root, profile_root, directory, original) = fixture();
@@ -201,14 +276,8 @@ async fn guest_codex_renewal_rotates_the_managed_refresh_token() {
         "refresh_token": NEW_REFRESH,
     }))
     .expect("renewal response");
-    let guest_response = settle_guest_codex_refresh(
-        &profile_root,
-        &directory,
-        pending,
-        StatusCode::OK.as_u16(),
-        &response,
-    )
-    .expect("settled renewal");
+    let guest_response = settle_guest_codex_refresh(pending, StatusCode::OK.as_u16(), &response)
+        .expect("settled renewal");
     let guest_response: Value = serde_json::from_slice(&guest_response).expect("guest response");
     assert_eq!(guest_response["refresh_token"], guest_handle);
     let managed = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
@@ -222,6 +291,62 @@ async fn guest_codex_renewal_rotates_the_managed_refresh_token() {
         .expect("second guest renewal");
     let outbound: Value = serde_json::from_slice(pending.outbound_body()).expect("outbound JSON");
     assert_eq!(outbound["refresh_token"], NEW_REFRESH);
+}
+
+#[tokio::test]
+async fn an_unreachable_token_endpoint_is_not_reported_as_an_expired_sign_in() {
+    for answer in [
+        Err(TransportFault::new(ConnectionFailure::Dns)),
+        Ok(reply(StatusCode::SERVICE_UNAVAILABLE, &json!({}))),
+    ] {
+        let (_root, profile_root, directory, original) = fixture();
+        let held = held_transport(answer);
+        held.release.notify_one();
+        let network: Arc<dyn HttpTransport> = held;
+        let outcome = prepare_guest_subscription_credential(
+            AccountToolKind::Codex,
+            &profile_root,
+            &directory,
+            &network,
+        )
+        .await;
+        assert!(matches!(outcome, Err(Error::SubscriptionRefreshInterrupted)));
+        assert_eq!(std::fs::read(directory.join("auth.json")).expect("credential"), original);
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_codex_staging_still_stores_the_rotated_token() {
+    let (_root, profile_root, directory, _) = fixture();
+    let held = held_transport(Ok(reply(
+        StatusCode::OK,
+        &json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
+    )));
+    let staging = tokio::spawn({
+        let network: Arc<dyn HttpTransport> = held.clone();
+        let (profile_root, directory) = (profile_root.clone(), directory.clone());
+        async move {
+            prepare_guest_subscription_credential(
+                AccountToolKind::Codex,
+                &profile_root,
+                &directory,
+                &network,
+            )
+            .await
+        }
+    });
+    held.entered.notified().await;
+    staging.abort();
+    assert!(staging.await.expect_err("cancelled staging").is_cancelled());
+    held.release.notify_one();
+    let lock = lock_codex_credential(&profile_root, &directory, SETTLE_WAIT)
+        .await
+        .expect("refresh lock released");
+    drop(lock);
+    let stored = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
+        .expect("stored credential");
+    let stored: Value = serde_json::from_slice(&stored).expect("stored JSON");
+    assert_eq!(stored["tokens"]["refresh_token"], NEW_REFRESH);
 }
 
 #[tokio::test]
@@ -266,10 +391,7 @@ async fn concurrent_codex_login_is_preserved_during_refresh() {
         &network,
     )
     .await;
-    assert!(matches!(
-        outcome,
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-    ));
+    assert!(matches!(outcome, Err(Error::SubscriptionRefreshInterrupted)));
     assert_eq!(std::fs::read(directory.join("auth.json")).expect("credential"), expected);
     assert_eq!(mock.requests.lock().expect("requests").len(), 1);
 }
@@ -325,10 +447,7 @@ async fn mismatched_refreshed_id_token_refuses_staging() {
         &network,
     )
     .await;
-    assert!(matches!(
-        outcome,
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-    ));
+    assert!(matches!(outcome, Err(Error::SubscriptionRefreshInterrupted)));
     assert_eq!(std::fs::read(directory.join("auth.json")).expect("credential"), original);
     assert_eq!(mock.requests.lock().expect("requests").len(), 1);
 }

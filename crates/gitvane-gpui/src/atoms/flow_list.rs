@@ -37,6 +37,7 @@ pub fn flow_window_after(
     let viewport =
         flow_viewport_px(handle, theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * heights.row_px());
     let offset = (-f32::from(handle.offset().y) - leading_px).max(0.0);
+    let offset = offset.min(heights.deepest_offset(viewport));
     heights.window(offset, viewport, theme::COMMIT_OVERSCAN_ROWS)
 }
 

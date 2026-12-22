@@ -7,7 +7,9 @@ use std::thread;
 
 use git2::{FileMode, Oid, Repository};
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
-use test_support::{configure_identity, isolate_ambient_git_config, signature, write_file};
+use test_support::{
+    commit_index, configure_identity, isolate_ambient_git_config, signature, write_file,
+};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -33,17 +35,8 @@ const MINIMUM_FOREIGN_SUBTREES: usize = 1;
 const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
 
 fn commit(repository: &Repository, message: &str) -> Oid {
-    let mut index = repository.index().unwrap();
-    index.read(true).unwrap();
-    let tree_oid = index.write_tree().unwrap();
-    let tree = repository.find_tree(tree_oid).unwrap();
-    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
-    let parents = match repository.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+    repository.index().unwrap().read(true).unwrap();
+    commit_index(repository, message, &signature(AUTHOR_NAME, AUTHOR_EMAIL))
 }
 
 fn no_checkpoint() -> Result<(), Error> {

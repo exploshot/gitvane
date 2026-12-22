@@ -1117,6 +1117,8 @@ pub(super) fn perform_fetch(
         crate::RemoteIntent::Fetch,
         crate::remotes::SshContext::new(repo, crate::GitEnvironmentPolicy::ScrubInherited),
     )?;
+    let failure = Cell::new(None);
+    let check = || crate::remotes::continue_transport(checkpoint, &failure);
     let (mut callbacks, proxy) = session.connection_options(&remote, crate::RemoteIntent::Fetch)?;
     let mut options = FetchOptions::new();
     options
@@ -1126,8 +1128,6 @@ pub(super) fn perform_fetch(
         .update_fetchhead(false)
         .custom_headers(&headers)
         .map_err(fault)?;
-    let failure = Cell::new(None);
-    let check = || crate::remotes::continue_transport(checkpoint, &failure);
     callbacks.transfer_progress(|_| check());
     callbacks.sideband_progress(|_| check());
     options.remote_callbacks(callbacks);

@@ -131,6 +131,14 @@ pub const FLOW_RUN_HOURS_SUFFIX: &str = "h";
 pub const FLOW_RUN_DAYS_SUFFIX: &str = "d";
 pub const FLOW_RUN_SEPARATOR: &str = " · ";
 
+pub fn flow_versions_title(count: usize) -> String {
+    format!("Versions ({count})")
+}
+
+pub fn flow_version_summary(version: u32, nodes: usize, connections: usize) -> String {
+    format!("v{version} · {nodes} steps · {connections} connections")
+}
+
 pub fn flow_version_saved(version: u32) -> String {
     format!("Saved version {version}")
 }
@@ -188,6 +196,41 @@ pub const FLOW_DISCARD: &str = "Discard";
 pub const FLOW_UNSAVED: &str = "Unsaved changes";
 pub const FLOW_VALID: &str = "Valid";
 pub const FLOW_DELETE_STEP: &str = "Delete step";
+pub const FLOW_UNDO: &str = "Undo";
+pub const FLOW_REDO: &str = "Redo";
+pub const FLOW_YAML_SHOW: &str = "Edit YAML";
+pub const FLOW_YAML_HIDE: &str = "Show canvas";
+pub const FLOW_YAML_APPLY: &str = "Apply YAML";
+pub const FLOW_YAML_UNAPPLIED: &str = "Apply the YAML or press Discard first";
+pub const FLOW_TAB_SIMULATE: &str = "Simulate";
+pub const FLOW_PANEL_TRACE_TITLE: &str = "Step trace";
+pub const FLOW_SIMULATE_RUN: &str = "Run simulation";
+pub const FLOW_SIMULATE_EMPTY: &str = "Choose outcomes and run a simulation to trace the path.";
+pub const FLOW_SIMULATE_PREVIOUS: &str = "Previous step";
+pub const FLOW_SIMULATE_NEXT: &str = "Next step";
+pub const FLOW_SIMULATE_ON_PATH: &str = "On path";
+pub const FLOW_DECISION_STALE: &str =
+    "The run changed since it was shown, so the decision was not sent";
+pub const FLOW_CREATED_NOT_OPENED: &str =
+    "The new flow is in the list; it was not opened over your unsaved edits";
+pub const FLOW_ISOLATION_CHECKING: &str = "Checking agent isolation";
+pub const FLOW_ISOLATION_FAILED: &str = "Agent isolation could not be checked";
+pub const FLOW_ISOLATION_UNAVAILABLE: &str = "Agent isolation is unavailable";
+pub const FLOW_ISOLATION_NEEDS_OPT_IN: &str =
+    "The microVM is unavailable and OS sandbox fallback is off for this repository";
+pub const FLOW_ISOLATION_ENABLE_SANDBOX: &str = "Enable OS sandbox (weaker isolation)";
+pub const FLOW_ISOLATION_PREPARE_GUEST: &str = "Prepare microVM";
+pub const FLOW_SANDBOX_ENABLE_FAILED: &str = "OS sandbox fallback could not be enabled";
+pub const JOB_CHECKING_ISOLATION: &str = "Checking agent isolation";
+pub const JOB_ENABLING_SANDBOX: &str = "Enabling OS sandbox fallback";
+pub const FLOW_VERSIONS_EMPTY: &str = "No saved versions yet.";
+pub const FLOW_VERSION_YAML: &str = "View YAML";
+pub const FLOW_VERSION_COPY: &str = "Copy to draft";
+pub const FLOW_RUN_OPEN_AGENT: &str = "Open run";
+pub const FLOW_RUN_OPEN_FAILED: &str = "Agent run could not be opened";
+pub const FLOW_ROLE_PLANNER: &str = "Planner";
+pub const FLOW_ROLE_AUTHOR: &str = "Author";
+pub const FLOW_ROLE_REVIEWER: &str = "Reviewer";
 pub const FLOW_INSPECTOR_LABEL: &str = "Step label";
 pub const FLOW_INSPECTOR_LABEL_PLACEHOLDER: &str = "Name this step";
 pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";

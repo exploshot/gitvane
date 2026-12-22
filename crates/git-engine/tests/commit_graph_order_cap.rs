@@ -27,7 +27,7 @@ impl Fixture {
         let mut oids = Vec::with_capacity(commits);
         let mut parent = None;
         for index in 0..commits {
-            write_file(&directory, FILE, &format!("commit {index}\n"));
+            write_file(&directory, FILE, format!("commit {index}\n"));
             let mut git_index = repo.index().unwrap();
             git_index.add_path(std::path::Path::new(FILE)).unwrap();
             git_index.write().unwrap();

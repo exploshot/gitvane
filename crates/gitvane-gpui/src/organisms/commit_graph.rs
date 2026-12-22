@@ -14,16 +14,15 @@ use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
 };
 use crate::model::{
-    BranchCardView, CardView, CommitCardView, CommitRowView, CommitSelection, DisplayRail,
-    GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate,
-    SelectionGesture, WorktreeRowView,
+    BranchCardView, CommitCardView, CommitRowView, CommitSelection, DisplayRail, GraphColumns,
+    GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture,
+    WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
-    CommitRowState, ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueClick,
-    IssueHover, IssueOpen, SourcePicker, UncommittedRowHandlers, UncommittedRowState,
-    branch_hovercard, branch_name_field, commit_hovercard, commit_row, empty_state,
-    graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading, keyed_hover,
+    CommitRowState, ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover,
+    IssueOpen, UncommittedRowHandlers, UncommittedRowState, branch_hovercard, branch_name_field,
+    commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host, keyed_hover,
     ref_menu_row, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
@@ -43,13 +42,6 @@ pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
 pub type UncommittedSelect = Rc<dyn Fn(&str, &mut App)>;
 pub type WorktreeOpen = Rc<dyn Fn(&str, &mut App)>;
 
-pub struct GraphIssueCard<'a> {
-    pub body: Option<&'a CardView>,
-    pub sources: Option<SourcePicker>,
-    pub key: &'a str,
-    pub anchor: Point<Pixels>,
-}
-
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
     pub found: &'a VecDeque<usize>,
@@ -67,7 +59,7 @@ pub struct CommitGraph<'a> {
     pub card_anchor: Point<Pixels>,
     pub card_pinned: bool,
     pub card_copied: bool,
-    pub issue_card: Option<GraphIssueCard<'a>>,
+    pub issue_card_open: bool,
     pub cursor: Option<&'a str>,
     pub uncommitted_selected: Option<&'a str>,
     pub open_pending: bool,
@@ -124,7 +116,7 @@ fn card_panel(
     handlers: &CommitGraphHandlers,
 ) -> Option<Deferred> {
     let card = props.card.filter(|card| {
-        card.sha == *view.sha && props.branch_card.is_none() && props.issue_card.is_none()
+        card.sha == *view.sha && props.branch_card.is_none() && !props.issue_card_open
     })?;
     let dismiss = Rc::clone(handlers.on_card_dismiss);
     let panel = commit_hovercard(CommitHovercard {
@@ -226,27 +218,6 @@ fn commit_item(
     .into_any_element()
 }
 
-fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferred {
-    let open = Rc::clone(handlers.on_issue);
-    let key = card.key.to_owned();
-    let panel = match card.body {
-        Some(body) => {
-            let target = body.target.clone();
-            issue_hovercard(
-                body,
-                card.sources.as_ref(),
-                Box::new(move |_, window, cx| {
-                    open(&key, IssueClick::OpenCard(target.clone()), window.mouse_position(), cx)
-                }),
-            )
-            .into_any_element()
-        }
-        None => issue_hovercard_loading().into_any_element(),
-    };
-    let on_hover = keyed_hover(handlers.on_issue_hover, card.key);
-    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover, None)
-}
-
 fn wip_item(
     props: &CommitGraph,
     handlers: &CommitGraphHandlers,
@@ -325,6 +296,5 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .child(graph_column_header(props.columns, handlers.on_column, toggle.as_ref()))
         .children(strip)
         .child(body)
-        .children(props.issue_card.as_ref().map(|card| issue_panel(card, handlers)))
         .children(branch_panel(props, handlers))
 }

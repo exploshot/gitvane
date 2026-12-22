@@ -2,33 +2,51 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Result, TeamDocumentRejection};
+use zeroize::Zeroizing;
 
 use crate::rejected;
 
 pub const KEY_BYTES: usize = 32;
 pub const SIGNATURE_BYTES: usize = 64;
 pub const MAX_AGENT_BYTES: usize = 128;
+const FINGERPRINT_BYTES: usize = 16;
 
 pub trait KeyVault {
     fn read(&self) -> Result<Option<Vec<u8>>>;
     fn write(&self, secret: &[u8]) -> Result<()>;
 }
 
+pub(crate) fn push_hex(out: &mut String, bytes: &[u8]) {
+    for byte in bytes {
+        for nibble in [byte >> 4, byte & 0x0f] {
+            out.extend(char::from_digit(u32::from(nibble), 16));
+        }
+    }
+}
+
+pub(crate) fn from_hex(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    let digit = |symbol: u8| char::from(symbol).to_digit(16);
+    let mut out = Zeroizing::new(Vec::with_capacity(text.len() / 2));
+    for [high, low] in text.as_bytes().as_chunks::<2>().0 {
+        out.push(u8::try_from((digit(*high)? << 4) | digit(*low)?).ok()?);
+    }
+    Some(out)
+}
+
 pub fn encode_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    push_hex(&mut out, bytes);
+    out
 }
 
 fn decode_hex(hex: &str) -> Result<[u8; KEY_BYTES]> {
-    let malformed = || rejected(TeamDocumentRejection::KeyMalformed);
-    if hex.len() != KEY_BYTES * 2 || !hex.is_ascii() {
-        return Err(malformed());
-    }
-    let mut bytes = [0_u8; KEY_BYTES];
-    for (slot, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
-        let pair = std::str::from_utf8(pair).map_err(|_| malformed())?;
-        *slot = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
-    }
-    Ok(bytes)
+    from_hex(hex)
+        .filter(|bytes| bytes.len() == KEY_BYTES)
+        .and_then(|bytes| bytes.first_chunk::<KEY_BYTES>().copied())
+        .ok_or_else(|| rejected(TeamDocumentRejection::KeyMalformed))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -53,6 +71,12 @@ impl DeviceId {
 
     pub fn to_hex(&self) -> String {
         encode_hex(&self.0)
+    }
+
+    pub fn fingerprint(&self) -> String {
+        let digest = Sha256::digest(self.0);
+        let short: Vec<u8> = digest.iter().copied().take(FINGERPRINT_BYTES).collect();
+        encode_hex(&short)
     }
 
     fn verifying_key(&self) -> Result<VerifyingKey> {
@@ -133,7 +157,11 @@ impl DeviceKey {
     fn from_secret(secret: &[u8]) -> Result<Self> {
         let bytes: [u8; KEY_BYTES] =
             secret.try_into().map_err(|_| rejected(TeamDocumentRejection::KeyMalformed))?;
-        Ok(Self { signing: SigningKey::from_bytes(&bytes) })
+        Ok(Self::from_seed(&bytes))
+    }
+
+    pub(crate) fn from_seed(seed: &[u8; KEY_BYTES]) -> Self {
+        Self { signing: SigningKey::from_bytes(seed) }
     }
 
     pub fn device_id(&self) -> DeviceId {

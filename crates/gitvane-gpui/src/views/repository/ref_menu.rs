@@ -7,8 +7,8 @@ use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_END, KEY_ENTER, KEY_HOME, KEY_UP};
 use crate::model::{
-    BranchContext, ContextCommand, ContextTarget, GraphRefAction, GraphRefView, HighlightStep,
-    MenuHighlight, RefView, effect,
+    BranchContext, ContextCommand, ContextEffect, ContextTarget, GraphRefAction, GraphRefView,
+    HighlightStep, MenuHighlight, RefView, effect,
 };
 use crate::theme;
 
@@ -132,11 +132,19 @@ impl RepositoryView {
                     cx.emit(RepositoryEvent::Open(PathBuf::from(path)));
                 }
             }
-            GraphRefAction::Switch => self.switch_to_ref(&entry.id, cx),
+            GraphRefAction::Switch => self.switch_to_ref(&entry.id, false, cx),
         }
     }
 
-    pub(super) fn switch_to_ref(&mut self, full_name: &str, cx: &mut Context<Self>) {
+    pub(super) fn switch_from_switcher(&mut self, entry: &GraphRefView, cx: &mut Context<Self>) {
+        if entry.action != GraphRefAction::Switch || self.ref_actions_pending() {
+            return self.ref_action(entry, cx);
+        }
+        self.close_ref_menu(cx);
+        self.switch_to_ref(&entry.id, true, cx);
+    }
+
+    fn switch_to_ref(&mut self, full_name: &str, reveal: bool, cx: &mut Context<Self>) {
         let RepositoryState::Ready(data) = &self.state else {
             return;
         };
@@ -144,6 +152,7 @@ impl RepositoryView {
         let target = data.branches.iter().find(|branch| branch.full_name == full_name).cloned();
         match target {
             Some(branch) => {
+                let reveal = reveal.then(|| branch.target_sha.clone());
                 match effect(
                     &ContextTarget::Branch(
                         branch,
@@ -152,6 +161,9 @@ impl RepositoryView {
                     ContextCommand::Checkout,
                     head.as_ref(),
                 ) {
+                    Ok(ContextEffect::Plan(plan)) => {
+                        self.spawn_plan_at(self.path.clone(), plan, reveal, cx)
+                    }
                     Ok(effect) => self.apply_context_effect(effect, cx),
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }

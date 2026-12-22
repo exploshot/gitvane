@@ -27,7 +27,6 @@ const REMOTE_BRANCH_GLOB: &str = "refs/heads/*";
 const OP_OPEN_FILESYSTEM_REMOTE: &str = "open_filesystem_remote";
 const OP_LOCK_REMOTE_REF: &str = "lock_remote_ref";
 const OP_READ_REMOTE_REF: &str = "read_remote_ref";
-const OP_UPDATE_REMOTE_REF: &str = "update_remote_ref";
 const OP_TRANSFER_OBJECTS: &str = "transfer_objects";
 const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
 

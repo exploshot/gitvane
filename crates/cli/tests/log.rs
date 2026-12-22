@@ -21,6 +21,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 #[cfg(unix)]
 use std::sync::{Arc, Mutex};
+use test_support::git as git_in;
 #[cfg(unix)]
 use tokio::net::UnixListener;
 #[cfg(unix)]
@@ -1640,11 +1641,6 @@ fn git_abbrev(directory: &Path) -> String {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
-
-fn git_in(directory: &Path, args: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(directory).args(args).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn commit_file(directory: &Path, name: &str, contents: &str, message: &str) {

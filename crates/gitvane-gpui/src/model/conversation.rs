@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderCommentKind, ProviderCommentPage};
 
+use super::comment_body::{BodySegment, body_segments};
 use super::times::local_label;
 use crate::copy;
 
@@ -9,7 +12,7 @@ use crate::copy;
 pub struct ConversationComment {
     pub author: String,
     pub created_at: String,
-    pub body: String,
+    pub segments: Arc<[BodySegment]>,
 }
 
 pub fn conversation_comments(page: ProviderCommentPage) -> Result<Vec<ConversationComment>> {
@@ -28,7 +31,7 @@ pub fn conversation_comments(page: ProviderCommentPage) -> Result<Vec<Conversati
             Ok(ConversationComment {
                 author: comment.author.login,
                 created_at: local_label(created_at),
-                body: comment.body,
+                segments: body_segments(&comment.body).into(),
             })
         })
         .collect()

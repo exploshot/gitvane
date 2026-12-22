@@ -78,6 +78,17 @@ pub const REVIEW_ANALYSIS_INTENT: &str = "Intent";
 pub const REVIEW_ANALYSIS_GROUPS: &str = "Change groups";
 pub const REVIEW_ANALYSIS_EMPTY: &str = "No review analysis is stored for this pull request";
 pub const REVIEW_GROUP_FILE_UNLOADED: &str = "Not loaded";
+pub const REVIEW_GROUP_SCOPE: &str = "Show only these files in the tree";
+pub const REVIEW_TREE_SCOPE_CLEAR: &str = "Show all files";
+pub const REVIEW_GROUP_NOTES_SHOW: &str = "Show change notes";
+pub const REVIEW_GROUP_NOTES_HIDE: &str = "Hide change notes";
+
+pub fn review_section_title(title: &str, line: Option<u32>) -> String {
+    match line {
+        Some(line) => format!("L{line} \u{b7} {title}"),
+        None => title.to_owned(),
+    }
+}
 pub const REVIEW_STACK_TITLE: &str = "Stack";
 pub const REVIEW_STACK_CURRENT: &str = "This review";
 pub const REVIEW_STACK_UNBOUND: &str = "No pull request";

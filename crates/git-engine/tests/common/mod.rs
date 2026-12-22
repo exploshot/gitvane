@@ -13,7 +13,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use git2::Repository;
+use git2::{Oid, Repository};
 pub use test_support::{commit_all, test_signature, write_file};
 
 const SCRATCH_PREFIX: &str = "ngg-git-engine-test";
@@ -21,6 +21,7 @@ const INITIAL_SEQUENCE: u64 = 0;
 const SEQUENCE_INCREMENT: u64 = 1;
 #[cfg(target_os = "macos")]
 const SCRATCH_ROOT: &str = "/Volumes/data/claude-scratch";
+const BLOB_FILE_MODE: i32 = 0o100644;
 static NEXT_SCRATCH_ID: AtomicU64 = AtomicU64::new(INITIAL_SEQUENCE);
 
 pub fn enum_variant_count(source: &str, name: &str) -> usize {
@@ -59,4 +60,55 @@ pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
     std::fs::write(&hook, script).unwrap();
     repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     hook
+}
+
+pub struct ScratchRepo {
+    pub repo: Repository,
+    pub path: PathBuf,
+}
+
+impl ScratchRepo {
+    pub fn path(&self) -> &str {
+        self.path.to_str().unwrap()
+    }
+}
+
+impl Drop for ScratchRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+pub fn init_repo(name: &str) -> ScratchRepo {
+    let path = scratch_repo_path(name);
+    std::fs::create_dir_all(&path).unwrap();
+    let repo = Repository::init(&path).unwrap();
+    ScratchRepo { repo, path }
+}
+
+pub fn commit_with_files(
+    repo: &Repository,
+    parent: Oid,
+    message: &str,
+    files: &[(&str, &str)],
+) -> Oid {
+    let parent_commit = repo.find_commit(parent).unwrap();
+    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
+    for (path, content) in files {
+        let blob = repo.blob(content.as_bytes()).unwrap();
+        builder.insert(*path, blob, BLOB_FILE_MODE).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
+}
+
+pub fn commit_file(
+    repo: &Repository,
+    parent: Oid,
+    path: &str,
+    content: &str,
+    message: &str,
+) -> Oid {
+    commit_with_files(repo, parent, message, &[(path, content)])
 }

@@ -18,6 +18,17 @@ pub fn hunk_band() -> Div {
         .text_color(rgb(palette.text_muted))
 }
 
-pub fn hunk_header(text: SharedString, action: Option<AnyElement>) -> Div {
-    hunk_band().justify_between().gap_2().child(div().truncate().child(text)).children(action)
+pub fn hunk_header(
+    fold: Option<AnyElement>,
+    text: SharedString,
+    action: Option<AnyElement>,
+) -> Div {
+    let title = div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .children(fold)
+        .child(div().truncate().child(text));
+    hunk_band().justify_between().gap_2().child(title).children(action)
 }

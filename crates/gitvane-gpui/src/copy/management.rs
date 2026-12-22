@@ -11,6 +11,8 @@ pub const MANAGE_TEAM_DOCUMENTS: &str = "Team documents";
 pub const TEAM_DOCUMENTS_HINT: &str =
     "Create a graph document for this repository, or sync one through a remote";
 pub const TEAM_DOCUMENT_CREATE: &str = "Create document";
+pub const TEAM_DOCUMENT_TAKE_OWNERSHIP: &str =
+    "Move from another repository (shares both repositories' reviews)";
 pub const JOB_CREATING_TEAM_DOCUMENT: &str = "Creating team document";
 pub const TEAM_DOCUMENT_CREATE_FAILED: &str = "Could not create the team document";
 pub const TEAM_DOCUMENT_CREATED: &str = "Team document created";
@@ -418,6 +420,7 @@ pub const CONSEQUENCE_CHANGED_PATHS: &str = "Paths this operation will change";
 pub const CONSEQUENCE_REMOVED_WORKTREES: &str = "Worktrees removed";
 pub const CONSEQUENCE_TRUNCATED: &str =
     "The engine capped this list. More is affected than is shown here.";
+pub const CONSEQUENCE_UNKNOWN: &str = "The impact of this operation is unknown.";
 pub const CONSEQUENCE_BLOCKERS_HEADING: &str = "This operation cannot proceed:";
 pub const BLOCKER_WORKTREE_IS_CURRENT: &str = "This is the current worktree and cannot be removed.";
 pub const BLOCKER_WORKTREE_LOCKED: &str = "The worktree is locked. Unlock it before removing it.";

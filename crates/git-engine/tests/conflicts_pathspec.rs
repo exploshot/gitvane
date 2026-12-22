@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process;
 
-use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
+use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
+use test_support::{stage, test_signature};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const CONFLICT_PATH: &str = "foo[ab].txt";
@@ -30,18 +31,8 @@ fn scratch_repo_path() -> PathBuf {
     path
 }
 
-fn test_signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
-}
-
 fn write_file(repo_path: &Path, relative_path: &str, content: &[u8]) {
     std::fs::write(repo_path.join(relative_path), content).expect("fixture file must be writable");
-}
-
-fn stage(repo: &Repository, relative_path: &str) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(relative_path)).expect("path must be stageable");
-    index.write().expect("index must be writable");
 }
 
 fn commit(

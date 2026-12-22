@@ -1,4 +1,5 @@
 use crate::guarded_mutation_execution::execute_mutation;
+use crate::guarded_mutation_execution::granted_fixture as fixture;
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
@@ -1036,29 +1037,6 @@ async fn tag_delete_hook_failure_propagates_git_exit_status() {
     assert!(repo.find_reference("refs/tags/v1").is_ok());
 }
 
-fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, GitScheduler) {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("repo");
-    let repo = git2::Repository::init(&path).unwrap();
-    std::fs::write(path.join("file.txt"), "original\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(std::path::Path::new("file.txt")).unwrap();
-    index.write().unwrap();
-    let oid = index.write_tree().unwrap();
-    let tree = repo.find_tree(oid).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repo.commit(Some("refs/heads/main"), &signature, &signature, "initial", &tree, &[]).unwrap();
-    repo.set_head("refs/heads/main").unwrap();
-    let scope = Arc::new(RepositoryScope::default());
-    scope
-        .grant_repository_identity(
-            repository_identity_from_directory(&path).unwrap(),
-            &path,
-            GrantSource::UserDialog,
-        )
-        .unwrap();
-    (root, path, scope, GitScheduler::new(Default::default()).unwrap())
-}
 fn commit(message: &str) -> CommitRequest {
     CommitRequest {
         message: message.into(),

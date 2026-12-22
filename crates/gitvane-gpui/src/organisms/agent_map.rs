@@ -2,11 +2,16 @@ use gpui::prelude::*;
 use gpui::{Div, FocusHandle, div, px};
 use shared_types::AgentRunId;
 
+use crate::atoms::{ActionHandler, action_click, secondary_button};
 use crate::copy;
 use crate::element_ids::{
-    AGENT_MAP_EMPTY_SELECTOR, AGENT_MAP_NODE_PREFIX, AGENT_MAP_SELECTOR, prefixed_id,
+    AGENT_MAP_EMPTY_SELECTOR, AGENT_MAP_NEW_TASK_ID, AGENT_MAP_NODE_PREFIX,
+    AGENT_MAP_OPEN_FLOWS_ID, AGENT_MAP_SELECTOR, prefixed_id,
 };
-use crate::model::{AgentMap, AgentMapSession, MapNode, MapTarget, Rect};
+use crate::model::{
+    AgentMap, AgentMapSession, AgentRunAction, AgentsMode, MapNode, MapTarget, Rect,
+};
+use crate::molecules::content_layout as layout;
 use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
 use crate::organisms::{CanvasHandler, LayerFocus, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -34,6 +39,7 @@ pub fn agent_map(
     selected: Option<AgentRunId>,
     focus: &FocusHandle,
     on_canvas: &CanvasHandler,
+    on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
     let body = if map.nodes.len() > 1 {
         let viewport = session.canvas.viewport();
@@ -62,6 +68,19 @@ pub fn agent_map(
             copy::AGENT_MAP_EMPTY,
             Some(copy::AGENT_MAP_EMPTY_DETAIL),
             AGENT_MAP_EMPTY_SELECTOR,
+        )
+        .child(
+            layout::row(layout::NORMAL)
+                .child(secondary_button(
+                    AGENT_MAP_NEW_TASK_ID,
+                    copy::AGENT_RUNS_NEW,
+                    action_click(on_action, AgentRunAction::NewTask),
+                ))
+                .child(secondary_button(
+                    AGENT_MAP_OPEN_FLOWS_ID,
+                    copy::AGENT_MAP_OPEN_FLOWS,
+                    action_click(on_action, AgentRunAction::SetMode(AgentsMode::Flows)),
+                )),
         )
     };
     div()

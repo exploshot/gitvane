@@ -2,6 +2,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use git_fixtures::git;
 use shared_errors::Error;
 use workspace_runtime::file_hotspots::{
     FileHotspots, MAX_HOTSPOT_SOURCE_BYTES, from_indexed_commits,
@@ -13,11 +14,6 @@ const EXPECTED_COMMITS: usize = 5;
 const EXPECTED_FILES: usize = 3;
 const DIFF_CHECKPOINT_CALL: usize = 3;
 const DIFF_REPOSITORY_REMOVAL_CHECKPOINT: usize = 2;
-
-fn git(path: &Path, args: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(path).args(args).output().expect("git ran");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-}
 
 fn commit(path: &Path, file: &str, content: &str) {
     std::fs::write(path.join(file), content).expect("fixture file written");

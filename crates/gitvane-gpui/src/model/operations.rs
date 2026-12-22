@@ -34,6 +34,7 @@ pub enum OperationRefusal {
     RootCommit,
     InvalidMainline,
     InvalidRebaseDate,
+    TargetChanged,
 }
 
 impl OperationRefusal {
@@ -59,6 +60,7 @@ impl OperationRefusal {
             Self::RootCommit => copy::REFUSAL_ROOT_REVERT,
             Self::InvalidMainline => copy::REFUSAL_INVALID_MAINLINE,
             Self::InvalidRebaseDate => copy::REFUSAL_INVALID_REBASE_DATE,
+            Self::TargetChanged => copy::REFUSAL_TARGET_CHANGED,
         }
     }
 }

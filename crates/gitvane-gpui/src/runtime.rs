@@ -98,7 +98,7 @@ use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
-use shared_types::flow::{FlowExecution, FlowPackage};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
 use shared_types::forge_repository::{ForgeRepositoryPage, ForgeRepositoryQuery};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
@@ -155,7 +155,7 @@ use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
-use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
@@ -200,10 +200,10 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision,
-    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
+    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
     PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
-    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome,
-    StackPlan, commit_range, conversation_comments,
+    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin,
+    SourceRequest, SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -230,9 +230,11 @@ const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const FLOW_ISOLATION_OPERATION: &str = "flow_isolation_preflight";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
@@ -594,6 +596,29 @@ pub fn run_started_on<T: Send + 'static>(
     task: impl Future<Output = Result<T>> + Send + 'static,
 ) -> ReadFuture<T> {
     spawned(handle, task, true)
+}
+
+async fn source_text(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    origin: SourceOrigin,
+) -> Result<Option<String>> {
+    Ok(match origin {
+        SourceOrigin::Blob(object) => {
+            let read = ReadOperation::ReadObject { object, content: true };
+            match session.load(path, read).await {
+                Err(Error::FileInspectionRefused { .. }) => None,
+                read => Some(read?.into_read_object()?.pretty),
+            }
+        }
+        SourceOrigin::WorkingFile(file) => {
+            let read = ReadOperation::WorkingFile { path: file };
+            match session.load(path, read).await?.into_working_file()? {
+                WorkingFileRead::Editable { content, .. } => Some(content),
+                WorkingFileRead::Unavailable { .. } => None,
+            }
+        }
+    })
 }
 
 async fn read_superseding(
@@ -1126,6 +1151,21 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let runner = live_runner(&cell, &session)?;
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
+        })
+    }
+
+    pub fn flow_isolation(
+        &self,
+        path: PathBuf,
+        definition: FlowDefinition,
+    ) -> RuntimeFuture<IsolationPreflight> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            run_blocking(FLOW_ISOLATION_OPERATION, move || {
+                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&path, &definition)
+            })
+            .await
         })
     }
 
@@ -4441,6 +4481,29 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session.load(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
+        })
+    }
+
+    pub fn diff_sources(
+        &self,
+        path: PathBuf,
+        requests: Vec<SourceRequest>,
+    ) -> RuntimeFuture<ParsedSources> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut texts = Vec::with_capacity(requests.len());
+            for SourceRequest { key, language, origin } in requests {
+                texts.push((key, language, source_text(&session, path.clone(), origin).await));
+            }
+            run_blocking(HIGHLIGHT_OPERATION, move || {
+                let parse = |(key, language, text): (String, _, Result<Option<String>>)| {
+                    let source =
+                        text.map(|text| text.and_then(|text| SourceSyntax::parse(language, &text)));
+                    (key, source)
+                };
+                Ok(texts.into_iter().map(parse).collect())
+            })
+            .await
         })
     }
 

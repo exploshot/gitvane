@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shared_types::stack::{Stack, StackNode};
-use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
+use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
 
 use super::provider_review::ReviewTarget;
 use crate::copy;
@@ -14,7 +14,7 @@ pub struct ReviewGroupRow {
     pub order: u32,
     pub title: String,
     pub why: String,
-    pub paths: Vec<String>,
+    pub files: Vec<ReviewFile>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,7 +28,7 @@ impl ReviewGroups {
             order: page.ordinal.saturating_add(1),
             title: page.stack.title.clone(),
             why: page.stack.explanation.clone(),
-            paths: page.files.iter().map(|file| file.path.clone()).collect(),
+            files: page.files.clone(),
         });
     }
 }
@@ -41,6 +41,7 @@ pub struct ReviewIntent {
     pub groups: Vec<ReviewGroupRow>,
     selected_group: Option<usize>,
     pub all_groups: bool,
+    open_files: BTreeSet<String>,
 }
 
 impl ReviewIntent {
@@ -55,6 +56,7 @@ impl ReviewIntent {
             selected_group: (!groups.is_empty()).then_some(0),
             groups,
             all_groups: false,
+            open_files: BTreeSet::new(),
         }
     }
 
@@ -84,12 +86,26 @@ impl ReviewIntent {
         self.selected_group
     }
 
+    pub fn notes(&self, path: &str) -> Option<&ReviewFile> {
+        self.groups.get(self.selected_group?)?.files.iter().find(|file| file.path == path)
+    }
+
+    pub fn file_open(&self, path: &str) -> bool {
+        self.open_files.contains(path)
+    }
+
+    pub fn toggle_file(&mut self, path: String) {
+        if !self.open_files.remove(&path) {
+            self.open_files.insert(path);
+        }
+    }
+
     pub fn selected_paths(&self) -> impl Iterator<Item = &str> {
         self.selected_group
             .and_then(|index| self.groups.get(index))
             .into_iter()
-            .flat_map(|group| group.paths.iter())
-            .map(String::as_str)
+            .flat_map(|group| group.files.iter())
+            .map(|file| file.path.as_str())
     }
 }
 

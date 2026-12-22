@@ -44,6 +44,7 @@ mod flow_rail;
 mod flow_run_dialog;
 mod flow_runs;
 mod flow_side_panel;
+mod flow_simulation_panel;
 mod flow_workspace;
 mod forge_repositories;
 mod gitvane_account;
@@ -106,7 +107,9 @@ pub use agent_environment_panel::{agent_environment_confirmation, agent_environm
 pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
-pub use agent_run_inspector::{DetailPanel, agent_run_confirmation, agent_run_inspector};
+pub use agent_run_inspector::{
+    DetailPanel, agent_run_confirmation, agent_run_inspector, sync_console,
+};
 pub use agent_run_list::agent_run_list;
 pub use agent_setup_guide::agent_setup_guide;
 pub use agent_task_dialog::agent_task_dialog;
@@ -125,8 +128,7 @@ pub use commit_detail::{
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
-    CommitSelect, GraphIssueCard, RefAct, UncommittedSelect, WorktreeOpen, commit_graph,
-    commit_rows_scope,
+    CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;
@@ -154,10 +156,11 @@ pub use discard_confirmation::{
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};
-pub use flow_inspector::{flow_limits_inspector, flow_step_inspector};
+pub use flow_inspector::{flow_limits_inspector, flow_step_inspector, flow_versions_inspector};
 pub use flow_palette::flow_palette;
 pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;
+pub(crate) use flow_side_panel::flow_decision_button;
 pub use flow_side_panel::flow_side_panel;
 pub use flow_workspace::flow_workspace;
 pub use forge_repositories::{ForgeHandler, ForgeRowMode, forge_repositories};
@@ -192,15 +195,17 @@ pub use node_canvas::{
     node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
-    conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
-    rebase_panel, recovered_sessions,
+    ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,
+    paused_rebases, rebase_panel, recovered_sessions,
 };
 pub use preview_comparison_panel::preview_comparison_panel;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
-pub use pull_request_centre::{PullRequestCentreHandlers, pull_request_centre};
+pub use pull_request_centre::{
+    PullRequestCentreHandlers, PullRequestRows, pull_request_centre, pull_request_list,
+};
 pub use pull_request_detail::{
     OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
     pull_request_detail_empty, pull_request_detail_pane,
@@ -237,7 +242,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, stack_modal};
+pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};
 pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};

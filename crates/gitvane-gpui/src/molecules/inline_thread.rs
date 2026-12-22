@@ -1,10 +1,11 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
-use crate::atoms::{ActionHandler, diff_line, meta_text};
+use crate::atoms::{ActionHandler, LineFlow, LineLayers, decorated_diff_line, meta_text};
 use crate::copy;
-use crate::element_ids::{diff_thread_full_id, diff_thread_id};
+use crate::element_ids::{diff_thread_full_id, diff_thread_id, diff_ticket_id};
 use crate::model::{CommentPromptKind, CommentRef, ThreadBlock, hunk_tail};
+use crate::molecules::TicketLinks;
 use crate::molecules::thread_comment::{ThreadFace, intent_button, row, thread_header};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -53,7 +54,7 @@ fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
         }))
 }
 
-fn hunk_rows(block: &ThreadBlock) -> Vec<Div> {
+fn hunk_rows(block: &ThreadBlock, tickets: Option<TicketLinks>) -> Vec<Div> {
     let thread = &block.thread;
     thread
         .hunk
@@ -62,18 +63,28 @@ fn hunk_rows(block: &ThreadBlock) -> Vec<Div> {
         .into_iter()
         .flat_map(|lines| hunk_tail(lines).iter().zip(hunk_tail(&thread.hunk_emphases)))
         .map(|(line, emphasis)| {
-            div().h(px(theme::ROW_H_DENSE_PX)).flex().child(diff_line(
+            let wrap = tickets.and_then(|tickets| {
+                let id = || diff_ticket_id(block.id, line.old_lineno, line.new_lineno);
+                tickets.comment_wrap(id, &line.text, emphasis)
+            });
+            div().h(px(theme::ROW_H_DENSE_PX)).flex().child(decorated_diff_line(
                 &[line.old_lineno, line.new_lineno],
                 Some(line.origin),
                 false,
                 line.text.clone(),
                 emphasis,
+                LineLayers { tokens: None, wrap },
+                LineFlow::default(),
             ))
         })
         .collect()
 }
 
-pub fn inline_thread(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
+pub fn inline_thread(
+    block: &ThreadBlock,
+    on_intent: Option<&ThreadAction>,
+    tickets: Option<TicketLinks>,
+) -> Div {
     let palette = theme::palette();
     let mut body = v_flex().w_full().child(header(block, on_intent));
     if block.open {
@@ -84,7 +95,7 @@ pub fn inline_thread(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> D
             display: &block.view,
             on_intent,
         };
-        body = body.children(hunk_rows(block)).children(face.comments());
+        body = body.children(hunk_rows(block, tickets)).children(face.comments());
     }
     body.bg(rgb(palette.surface))
 }

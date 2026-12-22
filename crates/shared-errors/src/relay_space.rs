@@ -1,0 +1,108 @@
+use serde::Deserialize;
+use serde::de::IntoDeserializer;
+use serde::de::value::{Error as CodeError, StrDeserializer};
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayRefusal {
+    Unauthorized,
+    Forbidden,
+    ClientWindowExceeded,
+    HookWindowExceeded,
+    HookCapExceeded,
+    SpaceCapExceeded,
+    InvalidSeqs,
+    EnrollmentLinkAttemptsExceeded,
+    IdentityQuotaExceeded,
+    ClientRegistrationsExceeded,
+    GlobalRegistrationsExceeded,
+    PoolExhausted,
+    ClientConcurrencyExceeded,
+    PendingCapExceeded,
+    AdvisoryLockSaturated,
+    EnrollmentCodesExhausted,
+    SyncSessionsExceeded,
+    SyncMessagesExceeded,
+    SyncSessionExpired,
+    NotFound,
+    BlobTooLarge,
+    StorageQuotaExceeded,
+    InvalidHash,
+    InvalidSignature,
+    MalformedMessage,
+    EndpointKeyInUse,
+    InvalidEndpointKey,
+    InvalidEndpointProof,
+    AuthorizationPending,
+    SlowDown,
+    AccessDenied,
+    ExpiredToken,
+    Internal,
+    Lagged,
+    WatchLagged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum RelaySpaceError {
+    #[error("relay refused the space request: {0:?}")]
+    Relay(RelayRefusal),
+    #[error("relay sent an unknown error code")]
+    UnknownCode,
+    #[error("space data exceeds its size limit")]
+    TooLarge,
+    #[error("space data is malformed")]
+    Malformed,
+    #[error("space data uses a version this build does not support")]
+    UnsupportedVersion,
+    #[error("space data belongs to another space")]
+    WrongSpace,
+    #[error("space data failed authentication")]
+    Unauthentic,
+    #[error("space key epoch is unknown")]
+    UnknownEpoch,
+    #[error("space entry author is not a current device")]
+    UnknownAuthor,
+    #[error("space change needs an admin device")]
+    NotAdmin,
+    #[error("space key record does not extend the chain")]
+    BrokenChain,
+    #[error("space key record forks an accepted record")]
+    ForeignBranch,
+    #[error("space key record does not admit this device")]
+    NotAdmitted,
+    #[error("this device was removed from the space")]
+    DeviceRemoved,
+    #[error("space holds the maximum number of devices")]
+    DeviceLimit,
+    #[error("space already holds this device")]
+    DuplicateDevice,
+    #[error("space does not hold this device")]
+    UnknownDevice,
+    #[error("space change would leave no admin device")]
+    NoAdminLeft,
+    #[error("personal documents are not shared with a space")]
+    PersonalDocument,
+    #[error("space entry is not an update export")]
+    SnapshotRefused,
+    #[error("operating system randomness is unavailable")]
+    RandomUnavailable,
+    #[error("space key operation failed")]
+    CryptoFailed,
+    #[error("space key slot of this device does not open")]
+    SlotRefused,
+    #[error("space admission was already used")]
+    AdmissionSpent,
+    #[error("space entry reuses an operation id of its document")]
+    ReusedOperation { author: [u8; 32] },
+}
+
+impl RelaySpaceError {
+    pub fn from_relay_code(code: &str) -> Result<Self> {
+        let text: StrDeserializer<'_, CodeError> = code.into_deserializer();
+        RelayRefusal::deserialize(text)
+            .map(Self::Relay)
+            .map_err(|_| Error::RelaySpace { reason: Self::UnknownCode })
+    }
+}

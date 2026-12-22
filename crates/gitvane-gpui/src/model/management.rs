@@ -104,7 +104,7 @@ impl ManagementTab {
             Self::Remotes => (REMOTE_FIELDS, None, copy::REMOTE_ADD, ManagementAction::AddRemote),
             Self::TeamDocuments => (
                 TEAM_DOCUMENT_FIELDS,
-                None,
+                Some(copy::TEAM_DOCUMENT_TAKE_OWNERSHIP),
                 copy::TEAM_DOCUMENT_SYNC,
                 ManagementAction::SyncTeamDocument,
             ),
@@ -1254,6 +1254,7 @@ impl ManagementModel {
             request: TeamDocumentSyncRequest {
                 remote_name: remote_name.to_owned(),
                 document: document.to_owned(),
+                take_ownership: self.option_enabled,
             },
             job: copy::JOB_SYNCING_TEAM_DOCUMENT,
             failure: copy::TEAM_DOCUMENT_SYNC_FAILED,

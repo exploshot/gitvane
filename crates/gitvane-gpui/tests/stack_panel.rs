@@ -1,6 +1,5 @@
 use providers::transport::SpendCaller;
 use std::path::Path;
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -35,9 +34,9 @@ use tokio::runtime::{Builder, Runtime};
 use workspace_runtime::dashboard_session::DashboardSession;
 
 use crate::click_support;
+use crate::git_fixture::git;
 use crate::support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const WINDOW_WIDTH_PX: f32 = 1920.0;
@@ -52,19 +51,6 @@ const MODE_TABS: usize = 3;
 const TABLE_COLUMNS: [&str; 6] = ["number", "lane", "layer", "pull-request", "ci", "sync"];
 const INSPECTOR_SLUGS: [&str; 5] = ["state", "parent", "fork-point", "tip", "children"];
 const TOLERANCE_PX: f32 = 1.0;
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 fn commit(directory: &Path, file: &str) {
     std::fs::write(directory.join(file), format!("{file}\n")).expect("file");

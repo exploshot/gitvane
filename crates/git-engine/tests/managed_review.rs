@@ -821,6 +821,12 @@ fn first_advertisement_rejects_excessive_ref_count_and_name_bytes() {
         fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
             let guarded = matches!(expression.func.as_ref(), syn::Expr::Path(path)
                 if path.path.is_ident("download_after_advertisement"));
+            if matches!(expression.func.as_ref(), syn::Expr::Path(path)
+                if path.path.is_ident("download_and_disconnect"))
+            {
+                self.downloads += 1;
+                self.unguarded += usize::from(self.depth == 0);
+            }
             self.depth += usize::from(guarded);
             syn::visit::visit_expr_call(self, expression);
             self.depth -= usize::from(guarded);

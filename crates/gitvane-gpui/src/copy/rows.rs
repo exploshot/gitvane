@@ -9,6 +9,7 @@ pub const REMOVE_RECENT: &str = "Remove from recents";
 pub const UNDO_REMOVE: &str = "Undo";
 pub const DETACHED_HEAD: &str = "Detached HEAD";
 pub const NO_UPSTREAM: &str = "No upstream";
+pub const SYNCHRONIZED: &str = "Synchronized";
 pub const REMOTE_CLOSED: &str = "Remote session is closed.";
 pub const REMOTE_SESSION_EXPIRED: &str = "Remote session expired.";
 pub const REMOTE_HOST_UNREACHABLE: &str = "Remote host is unreachable.";

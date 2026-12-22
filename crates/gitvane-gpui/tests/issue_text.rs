@@ -1,6 +1,8 @@
 use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_core::provider_commands::ReferenceUrls;
-use gitvane_gpui::model::{CommitCard, issue_ranges, link_references};
+use gitvane_gpui::model::{
+    CommitCard, comment_issue_ranges, issue_ranges, link_references, text_emphases,
+};
 use gitvane_gpui::theme;
 use shared_types::provider::ProviderKind;
 
@@ -99,4 +101,17 @@ fn ngg_3927_pull_request_number_in_a_description_becomes_a_link() {
         linked,
         "Follows up on [#5209](https://github.com/owner/repository/issues/5209) today"
     );
+}
+
+#[test]
+fn only_bound_tickets_inside_comments_are_found() {
+    let lines =
+        ["/** NGG-12 (decision): see UTF-8 and AG-67 */", "let code = \"NGG-12\"; // ABC_9-3"];
+    let bound = prefixes();
+    let found: Vec<_> = text_emphases(Some("rust"), lines.into_iter())
+        .iter()
+        .zip(lines)
+        .map(|(emphasis, line)| comment_issue_ranges(line, emphasis, tracker_only(&bound)))
+        .collect();
+    assert_eq!(found, vec![vec![4..10], vec![24..31]]);
 }

@@ -7,6 +7,7 @@ use shared_types::flow::FlowExecution;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
+use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::element_ids::AGENT_MAP_SELECTOR;
 use crate::model::{AgentRunAction, AgentsMode, FlowAction, MapTarget};
@@ -39,7 +40,7 @@ impl AgentsView {
 
     pub(super) fn open_flow_execution(&mut self, execution: FlowExecution, cx: &mut Context<Self>) {
         self.flow_action(FlowAction::Open(execution.flow_id.clone()), cx);
-        if self.model.unsaved_name().is_none() {
+        if self.model.unsaved_name().is_none() && !self.model.yaml_unapplied() {
             self.runs.set_mode(AgentsMode::Flows);
             self.model.show_started(execution);
         }
@@ -84,7 +85,12 @@ impl AgentsView {
             let map = self.map.current(self.runs.runs());
             let area = self.map.bounds.get();
             self.map.canvas.settle(AGENT_MAP_SELECTOR, (area.width, area.height), map.scene.bounds);
-            agent_map(&map, &self.map, self.selected_run_id(), &self.canvas_focus, &on_canvas)
+            let entity = cx.entity();
+            let on_action: ActionHandler<AgentRunAction> = Rc::new(move |action, cx: &mut App| {
+                entity.update(cx, |view, cx| view.run_action(action, cx))
+            });
+            let focus = &self.canvas_focus;
+            agent_map(&map, &self.map, self.selected_run_id(), focus, &on_canvas, &on_action)
         }
     }
 }

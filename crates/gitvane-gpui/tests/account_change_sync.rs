@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
 
+use crate::git_fixture::git;
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -40,7 +40,6 @@ use shared_errors::{Error, Result};
 use shared_types::provider::ProviderProfile;
 use tokio::runtime::Runtime;
 
-const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
@@ -206,19 +205,6 @@ impl OAuthCredentialStore for NoOAuthCredentials {
 fn redraw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-}
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 struct Mounted<'a> {
@@ -402,7 +388,7 @@ fn signing_in_links_the_open_repository_and_syncs_its_pull_requests_without_reop
     let (data, repository) = repository_with_github_remote();
     let referencing = ["#7", "octo/widgets#7"].map(|reference| {
         git(repository.path(), &["commit", "--allow-empty", "--quiet", "-m", reference]);
-        crate::git_fixture::git(repository.path(), &["rev-parse", "HEAD"])
+        git(repository.path(), &["rev-parse", "HEAD"])
     });
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
@@ -501,7 +487,7 @@ fn unreachable_markdown_commit_opens_browser_without_changing_subview() {
     assert_commit_link_opens_browser(|repository| {
         git(repository, &["checkout", "-b", "unreachable-markdown"]);
         git(repository, &["commit", "--allow-empty", "--quiet", "-m", "unreachable"]);
-        let oid = crate::git_fixture::git(repository, &["rev-parse", "HEAD"]);
+        let oid = git(repository, &["rev-parse", "HEAD"]);
         git(repository, &["checkout", "-"]);
         git(repository, &["branch", "-D", "unreachable-markdown"]);
         git(repository, &["cat-file", "-e", &format!("{oid}^{{commit}}")]);

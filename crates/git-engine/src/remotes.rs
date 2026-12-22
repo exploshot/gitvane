@@ -1112,12 +1112,16 @@ fn fetch_remote_inner(
     let prune = request.prune || configured_fetch_prune(&config, &remote_name)?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
-    let mut remote = if environment == GitEnvironmentPolicy::HonourCaller {
-        repo.remote_anonymous(&effective_url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?
-    } else {
-        configured_remote
-            .ok_or_else(|| Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() })?
+    let mut remote = match configured_remote {
+        Some(remote)
+            if environment == GitEnvironmentPolicy::ScrubInherited
+                && fetch_url(&remote)? == effective_url =>
+        {
+            remote
+        }
+        _ => repo
+            .remote_anonymous(&effective_url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?,
     };
     let context = SshContext {
         repo: Some(&repo),

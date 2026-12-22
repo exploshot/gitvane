@@ -69,6 +69,8 @@ pub const REMOTE_BACK_TO_HOSTS: &str = "Back to hosts";
 pub const REMOTE_BROWSE: &str = "Browse";
 pub const REMOTE_PARENT_DIRECTORY: &str = "..";
 pub const REMOTE_DIRECTORIES_EMPTY: &str = "No subdirectories.";
+pub const REMOTE_HIDDEN_ENTRIES_HINT: &str =
+    "Files and symlinks are not shown here — type the exact path if you need one.";
 pub const REMOTE_DIRECTORIES_TRUNCATED: &str =
     "More subdirectories than shown. Type the path instead.";
 pub const FILE_LIST_TRUNCATED: &str = "Only the first files are listed";

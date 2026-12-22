@@ -29,7 +29,6 @@ pub struct MultiplanSummaryView {
     pub revision: String,
     pub content_hash: String,
     pub decisions: Vec<MultiplanDecisionLine>,
-    pub steps: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +98,6 @@ fn summary(
         revision: snapshot.multiplan.revision.to_string(),
         content_hash: pr.content_hash.clone(),
         decisions,
-        steps: pr.steps.iter().map(|step| step.label.clone()).collect(),
     }
 }
 
@@ -140,6 +138,7 @@ impl MultiplanApprovalView {
         confirmed: bool,
         open_pr_armed: bool,
         busy: bool,
+        derived: Option<&(String, String)>,
     ) -> Result<Self> {
         let states = approval_states(snapshot)?;
         let selection = selected
@@ -152,7 +151,11 @@ impl MultiplanApprovalView {
                     .ok_or_else(|| missing_pr_for(&pr.id))
             })
             .transpose()?;
-        let branch = selection.and_then(|(pr, _)| local_target_branch(pr));
+        let branch = selection.and_then(|(pr, _)| {
+            local_target_branch(pr).or_else(|| {
+                derived.filter(|(key, _)| *key == pr.key).map(|(_, branch)| branch.clone())
+            })
+        });
         let target = selection.zip(branch).map(|((pr, _), target_branch)| MultiplanBuildTarget {
             multiplan_id: snapshot.multiplan.id.clone(),
             pr_key: pr.key.clone(),

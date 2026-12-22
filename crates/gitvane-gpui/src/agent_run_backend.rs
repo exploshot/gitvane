@@ -13,14 +13,18 @@ use shared_types::agent_bus::{
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
-use shared_types::agent_tooling::{GitVaneTool, RunToolGrantPreview, ToolApprovalScope};
+use shared_types::agent_tooling::{
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
+};
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef,
 };
 use tokio::runtime::Handle;
-use workspace_runtime::agent_author::{author_run_request, review_run_request};
+use workspace_runtime::agent_author::{
+    AuthorPublishOutcome, author_run_request, review_run_request,
+};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService, steer_thread};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, enabled_pool_concurrency,
@@ -151,9 +155,25 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn detail(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRunDetail> {
+    pub fn detail(
+        &self,
+        run_id: AgentRunId,
+        after_step: Option<u64>,
+        after_artifact: Option<String>,
+    ) -> RuntimeFuture<AgentRunDetail> {
         self.with_services(move |services| async move {
-            services.detail(run_id, None, None, store::AGENT_RUN_PAGE_LIMIT).await
+            services.detail(run_id, after_step, after_artifact, store::AGENT_RUN_PAGE_LIMIT).await
+        })
+    }
+
+    pub fn publish(
+        &self,
+        path: PathBuf,
+        run_id: AgentRunId,
+    ) -> RuntimeFuture<AuthorPublishOutcome> {
+        self.with_engine(move |engine| async move {
+            let admission = Arc::new(engine.session.repository_scope().admit(&path)?);
+            engine.agent_run_services()?.publish_author(admission, run_id).await
         })
     }
 
@@ -175,7 +195,11 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn bus_snapshot(&self, run_id: AgentRunId) -> RuntimeFuture<Option<RunBusSnapshot>> {
+    pub fn bus_snapshot(
+        &self,
+        run_id: AgentRunId,
+        extra_held_pages: usize,
+    ) -> RuntimeFuture<Option<RunBusSnapshot>> {
         self.with_services(move |services| async move {
             let Some(bus) = services.bus().cloned() else {
                 return Ok(None);
@@ -185,16 +209,27 @@ impl AgentRunBackend {
                 mailboxes.iter().map(|mailbox| mailbox.principal_id.clone()).collect();
             let conversation = bus.gui_run_conversation(run_id, &principals).await?;
             let mut held = Vec::new();
+            let mut more_held = false;
             for mailbox in mailboxes.iter().filter(|mailbox| mailbox.mode == MailboxMode::Hold) {
-                let request = BusPageRequest {
-                    recipient: mailbox.principal_id.clone(),
-                    after_seq: 0,
-                    limit: BUS_MAX_PAGE,
-                };
-                let page = services.held_run_bus_page(&bus, run_id, request).await?;
-                held.push((mailbox.principal_id.clone(), page.rows));
+                let mut rows = Vec::new();
+                let mut after_seq = 0;
+                for loaded in 0..=extra_held_pages {
+                    let request = BusPageRequest {
+                        recipient: mailbox.principal_id.clone(),
+                        after_seq,
+                        limit: BUS_MAX_PAGE,
+                    };
+                    let page = services.held_run_bus_page(&bus, run_id, request).await?;
+                    rows.extend(page.rows);
+                    after_seq = page.next_seq;
+                    if !page.has_more {
+                        break;
+                    }
+                    more_held |= loaded == extra_held_pages;
+                }
+                held.push((mailbox.principal_id.clone(), rows));
             }
-            Ok(Some(RunBusSnapshot { mailboxes, conversation, held }))
+            Ok(Some(RunBusSnapshot { mailboxes, conversation, held, more_held }))
         })
     }
 
@@ -281,10 +316,9 @@ impl AgentRunBackend {
         path: String,
         run_id: AgentRunId,
         tools: Vec<GitVaneTool>,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<RunToolGrant> {
         self.with_tooling(move |tooling| async move {
-            tooling.approve_run_tool_grant(&path, run_id, &tools).await?;
-            Ok(())
+            tooling.approve_run_tool_grant(&path, run_id, &tools).await
         })
     }
 

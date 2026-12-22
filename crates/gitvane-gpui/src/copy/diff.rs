@@ -75,11 +75,17 @@ pub const DIFF_CONTEXT_BELOW: &str = "Show context below";
 pub const DIFF_CONTEXT_UNCHANGED: &str = "unchanged lines";
 pub const DIFF_CONTEXT_ALL_SHOWN: &str = "All context shown";
 pub const DIFF_CONTEXT_LESS: &str = "Show less context";
+pub const HUNK_COLLAPSE: &str = "Collapse change";
+pub const HUNK_EXPAND: &str = "Expand change";
+pub const HUNK_COLLAPSE_ALL: &str = "Collapse all changes";
+pub const HUNK_EXPAND_ALL: &str = "Expand all changes";
 pub const DIFF_CONTEXT_INVALID: &str =
     "The context response does not match the requested source lines.";
 pub const DIFF_CONTEXT_REFUSED: &str = "That context cannot be expanded or reduced here.";
 pub const DIFF_CONTEXT_FAILED: &str = "Could not load context. Try again.";
 pub const JOB_LOADING_CONTEXT: &str = "Loading context";
+pub const JOB_LOADING_HIGHLIGHTING: &str = "Loading highlighting";
+pub const HIGHLIGHT_SOURCE_FAILED: &str = "Highlighting could not read a file";
 
 pub fn diff_context_count(count: u32) -> String {
     format!("{count} {DIFF_CONTEXT_UNCHANGED}")

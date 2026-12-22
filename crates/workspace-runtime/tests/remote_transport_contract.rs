@@ -637,6 +637,7 @@ fn team_document_sync_round_trips_as_a_repository_transport() {
         request: TeamDocumentSyncRequest {
             remote_name: "origin".to_owned(),
             document: "multiplan".to_owned(),
+            take_ownership: false,
         },
     });
     assert_eq!(operation.method(), RpcMethod::RepositoryTransport);

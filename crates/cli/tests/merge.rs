@@ -1,5 +1,6 @@
 use crate::common;
 
+use crate::common::commit_path;
 use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, json_in};
 use git2::{Repository, RepositoryState, build::CheckoutBuilder};
 #[cfg(unix)]
@@ -48,7 +49,7 @@ fn merge_cleanup_removes_a_fast_forward_branch_and_reports_it() {
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     fixture.repo.set_head("refs/heads/theirs").unwrap();
-    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
@@ -103,7 +104,7 @@ fn merge_cleanup_with_no_ff_creates_commit_before_deleting_branch() {
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     fixture.repo.set_head("refs/heads/theirs").unwrap();
-    let merged_tip = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    let merged_tip = commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let mut config = fixture.repo.config().unwrap();
@@ -124,7 +125,7 @@ fn merge_ff_only_fast_forwards_and_refuses_a_diverged_history() {
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     fixture.repo.set_head("refs/heads/theirs").unwrap();
-    let tip = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    let tip = commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     assert_ne!(fixture.repo.head().unwrap().target(), Some(tip));
@@ -185,7 +186,7 @@ fn linked_merge_fixture_at(name: &str) -> (common::Fixture, std::path::PathBuf) 
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let linked_repo = Repository::open(&linked).unwrap();
-    commit_file(&linked_repo, &linked, THEIRS_CONTENT, THEIRS);
+    commit_file(&linked_repo, THEIRS_CONTENT, THEIRS);
     (fixture, linked)
 }
 
@@ -297,7 +298,7 @@ fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::Path
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
-    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let mut config = fixture.repo.config().unwrap();
@@ -380,11 +381,11 @@ fn gv_merge_defaults_to_structural_resolution_and_leaves_other_conflicts() {
     let base = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     commit_structural_file(&fixture.repo, &structural_source("ours"));
-    commit_file(&fixture.repo, &fixture.path, OURS_CONTENT, OURS);
+    commit_file(&fixture.repo, OURS_CONTENT, OURS);
     fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     commit_structural_file(&fixture.repo, &structural_source("theirs"));
-    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_head).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS]);
@@ -411,15 +412,8 @@ fn gv_merge_defaults_to_structural_resolution_and_leaves_other_conflicts() {
     assert!(String::from_utf8_lossy(&rendered.stdout).contains("Structurally resolved\nsample.rs"));
 }
 
-fn commit_file(repo: &Repository, path: &Path, content: &str, message: &str) -> git2::Oid {
-    std::fs::write(path.join(TRACKED), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+fn commit_file(repo: &Repository, content: &str, message: &str) -> git2::Oid {
+    commit_path(repo, TRACKED, content, message)
 }
 
 fn refreshed_index(repo: &Repository) -> git2::Index {
@@ -434,10 +428,10 @@ pub(super) fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     fixture.repo.branch(OURS, &base, false).unwrap();
     fixture.repo.set_head(&format!("refs/heads/{OURS}")).unwrap();
-    let ours = commit_file(&fixture.repo, &fixture.path, OURS_CONTENT, OURS);
+    let ours = commit_file(&fixture.repo, OURS_CONTENT, OURS);
     fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    let theirs = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    let theirs = commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&format!("refs/heads/{OURS}")).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let mut config = fixture.repo.config().unwrap();
@@ -868,7 +862,7 @@ fn gv_merge_honours_merge_ff_config_message_and_hooks() {
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
-    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let mut config = fixture.repo.config().unwrap();
@@ -897,7 +891,7 @@ fn gv_merge_no_ff_creates_two_parent_commit_on_fast_forward() {
     let base = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(THEIRS, &base, false).unwrap();
     fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
-    let theirs = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    let theirs = commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let mut config = fixture.repo.config().unwrap();

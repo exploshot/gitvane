@@ -51,6 +51,7 @@ pub fn constellation_stack_caption(hunks: usize) -> String {
     format!("{} in this stack", super::plural(hunks, "hunk", "hunks"))
 }
 
+pub const CONSTELLATION_OPEN_DIFF: &str = "Open the full file diff";
 pub const CONSTELLATION_HUNK_COLLAPSE: &str = "\u{25b4} Show fewer lines";
 
 pub fn constellation_more_lines(count: usize) -> String {

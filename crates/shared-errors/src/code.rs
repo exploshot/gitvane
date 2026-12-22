@@ -1,8 +1,8 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
     Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
-    RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
-    TransportCause,
+    RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
+    TeamDocumentRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -208,6 +208,10 @@ define_error_codes! {
     Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
     Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,
     Error::RelayWatch { .. } => "relay_watch", Transport,
+    Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Unauthorized) } => "relay_space_unauthorized", Credential,
+    Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::NotFound) } => "relay_space_not_found", NotFound,
+    Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded) } => "relay_space_quota", Refused,
+    Error::RelaySpace { .. } => "relay_space", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,
@@ -244,6 +248,8 @@ define_error_codes! {
     Error::ModelProviderLoginBrowserUnavailable => "model_provider_login_browser_unavailable", Unavailable,
     Error::ModelProviderLoginSocketPathTooLong => "model_provider_login_socket_path_too_long", InvalidInput,
     Error::ModelProviderLoginCredentialPending => "model_provider_login_credential_pending", Unavailable,
+    Error::SubscriptionRefreshBusy => "subscription_refresh_busy", Busy,
+    Error::SubscriptionRefreshInterrupted => "subscription_refresh_interrupted", Transport,
     Error::GitVaneAccountBusy => "gitvane_account_busy", Busy,
     Error::GitVaneAccountAlreadyConnected => "gitvane_account_already_connected", Conflict,
     Error::GitVaneAccountUnconfigured => "gitvane_account_unconfigured", Unavailable,
@@ -377,6 +383,7 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::Unreachable } => "flow_unreachable", InvalidInput,
     Error::Flow { reason: FlowRejection::UnboundedCycle } => "flow_unbounded_cycle", InvalidInput,
     Error::Flow { reason: FlowRejection::Yaml } => "flow_yaml", InvalidInput,
+    Error::Flow { reason: FlowRejection::YamlSyntax { .. } } => "flow_yaml_syntax", InvalidInput,
     Error::Flow { reason: FlowRejection::IdUnavailable } => "flow_id_unavailable", Unavailable,
     Error::Flow { reason: FlowRejection::FileUnreadable } => "flow_file_unreadable", Unavailable,
     Error::Flow { reason: FlowRejection::SimulationChoice } => "flow_simulation_choice", InvalidInput,
@@ -450,6 +457,8 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::ThreadLineZero } => "team_document_thread_line_zero", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::OutsideRunScope } => "team_document_outside_run_scope", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::DocumentExists } => "team_document_exists", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere } => "team_document_owned_elsewhere", Refused,
+    Error::TeamDocument { reason: TeamDocumentRejection::ReusedOperationId } => "team_document_reused_operation_id", Conflict,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

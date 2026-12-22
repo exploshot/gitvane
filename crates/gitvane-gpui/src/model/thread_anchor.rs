@@ -51,6 +51,16 @@ fn strip_line_ending(text: &str) -> &str {
 }
 
 impl HunkLine {
+    pub fn to_diff(&self) -> DiffLine {
+        DiffLine {
+            origin: self.origin,
+            old_lineno: self.old_lineno,
+            new_lineno: self.new_lineno,
+            content: self.text.to_string(),
+            raw_content: Vec::new(),
+        }
+    }
+
     pub fn from_diff(line: &DiffLine) -> Self {
         let raw = strip_line_ending(&line.content);
         Self {

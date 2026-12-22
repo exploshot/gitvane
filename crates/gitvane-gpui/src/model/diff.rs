@@ -17,12 +17,15 @@ use workspace_runtime::mutations::MutationOperation;
 
 use super::detail::{FileEntry, FileStats, LineCounts, StatusCode};
 use crate::copy;
-use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
+use crate::model::diff_context::{
+    ContextDirection, ContextGap, ContextIntent, initial_gaps, refusal,
+};
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
+use crate::model::diff_sources::{ParsedSources, SourceColors, SourceRequest};
 use crate::model::diff_syntax::{
     Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
-use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
+use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::{
@@ -695,6 +698,41 @@ fn mark_runs(rows: &mut [DiffRow]) {
     }
 }
 
+fn hide_folded(rows: &mut Vec<DiffRow>, folded: &BTreeSet<(usize, usize)>) {
+    let mut hidden = false;
+    rows.retain(|row| match row {
+        DiffRow::Hunk { file, hunk, .. } => {
+            hidden = folded.contains(&(*file, *hunk));
+            true
+        }
+        DiffRow::File(_) | DiffRow::Gap(_) | DiffRow::OutdatedHeading { .. } => {
+            hidden = false;
+            true
+        }
+        _ => !hidden,
+    });
+}
+
+fn line_hunk(
+    files: &[Arc<DiffFile>],
+    path: &str,
+    side: DiffSide,
+    line: u32,
+) -> Option<(usize, usize)> {
+    let (file, entry) =
+        files.iter().enumerate().find(|(_, entry)| file_path(entry) == Some(path))?;
+    let hunk = entry.hunks.iter().position(|hunk| {
+        hunk.lines.iter().any(|candidate| {
+            let number = match side {
+                DiffSide::Old => candidate.old_lineno,
+                DiffSide::New => candidate.new_lineno,
+            };
+            number == Some(line)
+        })
+    })?;
+    Some((file, hunk))
+}
+
 pub struct DiffModel {
     gate: LoadGate,
     layout: DiffLayout,
@@ -708,6 +746,7 @@ pub struct DiffModel {
     images: HashMap<String, ImagePreview>,
     subject: Option<String>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
+    folded: BTreeSet<(usize, usize)>,
     contexts: Vec<Option<Vec<ContextGap>>>,
     context_token: u64,
     threads: Vec<Arc<ReviewThread>>,
@@ -720,6 +759,7 @@ pub struct DiffModel {
     gutter_px: Cell<f32>,
     range: LineRange,
     tokens: TokenCache,
+    sources: SourceColors,
 }
 
 impl Default for DiffModel {
@@ -737,6 +777,7 @@ impl Default for DiffModel {
             images: HashMap::new(),
             subject: None,
             chosen: HashMap::new(),
+            folded: BTreeSet::new(),
             contexts: Vec::new(),
             context_token: 0,
             threads: Vec::new(),
@@ -749,6 +790,7 @@ impl Default for DiffModel {
             gutter_px: Cell::new(0.0),
             range: LineRange::default(),
             tokens: TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+            sources: SourceColors::default(),
         }
     }
 }
@@ -946,6 +988,7 @@ impl DiffModel {
         self.flow.reset_scroll();
         self.images.clear();
         self.chosen.clear();
+        self.folded.clear();
         self.range.clear();
         self.contexts.clear();
         self.gate.begin()
@@ -968,6 +1011,7 @@ impl DiffModel {
                     .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
                 self.contexts = files.iter().map(|file| initial_gaps(file)).collect();
+                self.folded.clear();
                 let rows = self.laid_out(&files);
                 self.set_rows(rows);
                 self.entries = files.iter().map(|file| file_entry(file)).collect();
@@ -1110,9 +1154,95 @@ impl DiffModel {
         self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
     }
 
+    fn composer_hunk(&self, files: &[Arc<DiffFile>]) -> Option<(usize, usize)> {
+        let anchor = self.composer.as_ref()?;
+        let ThreadSlot::Line { side, line, .. } = anchor.slot else {
+            return None;
+        };
+        line_hunk(files, &anchor.path, side, line)
+    }
+
     fn laid_out(&mut self, files: &[Arc<DiffFile>]) -> Vec<DiffRow> {
-        let rows = flatten(files, &self.contexts, self.layout, self.anchoring, &mut self.tokens);
-        weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref())
+        if let Some(composing) = self.composer_hunk(files) {
+            self.folded.remove(&composing);
+        }
+        let mut rows =
+            flatten(files, &self.contexts, self.layout, self.anchoring, &mut self.tokens);
+        self.sources.recolor(&mut rows, files, self.gate.current());
+        let mut rows =
+            weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref());
+        hide_folded(&mut rows, &self.folded);
+        rows
+    }
+
+    pub fn hunk_folded(&self, file: usize, hunk: usize) -> bool {
+        self.folded.contains(&(file, hunk))
+    }
+
+    fn toggle_hunk_fold(&mut self, file: usize, hunk: usize) {
+        if !self.folded.remove(&(file, hunk)) {
+            self.folded.insert((file, hunk));
+        }
+        self.reflow();
+    }
+
+    pub fn fold(&mut self, file: usize, hunk: usize, intent: ContextIntent) {
+        match intent {
+            ContextIntent::Fold => self.toggle_hunk_fold(file, hunk),
+            ContextIntent::FoldAll => self.toggle_all_folds(),
+            ContextIntent::Expand(_) | ContextIntent::Less => {}
+        }
+    }
+
+    pub fn has_hunks(&self) -> bool {
+        self.files.iter().any(|file| !file.hunks.is_empty())
+    }
+
+    pub fn all_folded(&self) -> bool {
+        let composing = self.composer_hunk(&self.files);
+        let mut foldable = self.hunk_keys().filter(|key| Some(*key) != composing).peekable();
+        foldable.peek().is_some() && foldable.all(|key| self.folded.contains(&key))
+    }
+
+    fn toggle_all_folds(&mut self) {
+        self.folded = match self.all_folded() {
+            true => BTreeSet::new(),
+            false => self.hunk_keys().collect(),
+        };
+        self.reflow();
+    }
+
+    fn hunk_keys(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.files
+            .iter()
+            .enumerate()
+            .flat_map(|(file, entry)| (0..entry.hunks.len()).map(move |hunk| (file, hunk)))
+    }
+
+    pub fn reveal_new_line(&mut self, path: &str, line: u32) -> Option<usize> {
+        let hunk = line_hunk(&self.files, path, DiffSide::New, line)?;
+        if self.folded.remove(&hunk) {
+            self.reflow();
+        }
+        self.rows.iter().position(|row| match row {
+            DiffRow::Unified(view) | DiffRow::Split { new: Some(view), .. } => {
+                view.new_lineno == Some(line)
+            }
+            _ => false,
+        })
+    }
+
+    pub fn source_requests(&mut self) -> Vec<SourceRequest> {
+        self.sources.pending(&self.files, self.gate.current())
+    }
+
+    pub fn apply_sources(&mut self, outcome: Result<ParsedSources>) -> DiffEffect {
+        let admitted = outcome.and_then(|parsed| self.sources.admit(parsed));
+        self.reflow();
+        match admitted {
+            Ok(()) => DiffEffect::Applied,
+            Err(error) => DiffEffect::Failed(error.to_string()),
+        }
     }
 
     pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
@@ -1199,6 +1329,9 @@ impl DiffModel {
         let context =
             self.files.get(file).and_then(|entry| entry.context.clone()).ok_or_else(refusal)?;
         let request = self.gap_mut(file, gap).ok_or_else(refusal)?.request(&context, direction)?;
+        if direction == ContextDirection::Down {
+            self.folded.remove(&(file, gap.saturating_sub(1)));
+        }
         self.context_token += 1;
         let token = self.context_token;
         self.gap_mut(file, gap).ok_or_else(refusal)?.loading = Some(token);

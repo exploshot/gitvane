@@ -1,18 +1,17 @@
-use std::fs;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use git_engine::{
     ReviewDiffFileEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     exact_tree_to_tree_review_evidence,
 };
-use git2::{IndexAddOption, Repository, Signature};
+use git2::Repository;
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, reconcile_review_capture,
 };
 use shared_types::{ReviewAnalysisScope, ReviewFileLineCoverage, provider::ProviderKind};
 use tempfile::TempDir;
+use test_support::{commit_worktree as commit, write_file};
 
 const BULK_PATH: &str = "src/bulk.rs";
 const LARGE_HUNK_LINES: usize = 20_000;
@@ -39,32 +38,6 @@ impl Fixture {
     }
 }
 
-fn write_file(root: &Path, path: &str, content: &str) {
-    let target = root.join(path);
-    fs::create_dir_all(target.parent().expect("fixture file has a parent"))
-        .expect("create fixture directory");
-    fs::write(target, content).expect("write fixture file");
-}
-
-fn commit(repository: &Repository, message: &str) -> String {
-    let mut index = repository.index().expect("open fixture index");
-    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write fixture index");
-    let tree_oid = index.write_tree().expect("write fixture tree");
-    let tree = repository.find_tree(tree_oid).expect("find fixture tree");
-    let signature = Signature::now("Fixture", "fixture@example.com").expect("fixture signature");
-    let parent = repository
-        .head()
-        .ok()
-        .and_then(|head| head.target())
-        .map(|oid| repository.find_commit(oid).expect("find fixture parent"));
-    let parents = parent.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
-        .expect("commit fixture")
-        .to_string()
-}
-
 fn bulk_content(marker: &str) -> String {
     let mut content = String::new();
     for line in 1..=LARGE_HUNK_LINES {
@@ -76,9 +49,9 @@ fn bulk_content(marker: &str) -> String {
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
-    write_file(directory.path(), BULK_PATH, &bulk_content("old"));
+    write_file(directory.path(), BULK_PATH, bulk_content("old"));
     let base_oid = commit(&repository, "base");
-    write_file(directory.path(), BULK_PATH, &bulk_content("new"));
+    write_file(directory.path(), BULK_PATH, bulk_content("new"));
     let head_oid = commit(&repository, "head");
     Fixture { directory, base_oid, head_oid }
 }
@@ -256,7 +229,7 @@ fn wide_fixture() -> Fixture {
     write_file(directory.path(), SEED_PATH, "seed\n");
     let base_oid = commit(&repository, "base");
     for index in 0..WIDE_FILE_COUNT {
-        write_file(directory.path(), &wide_path(index), &wide_content(index));
+        write_file(directory.path(), &wide_path(index), wide_content(index));
     }
     let head_oid = commit(&repository, "head");
     Fixture { directory, base_oid, head_oid }

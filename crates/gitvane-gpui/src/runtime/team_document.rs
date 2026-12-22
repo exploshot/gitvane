@@ -263,6 +263,8 @@ impl TeamDocumentRuntime {
             && active.repository == repository
         {
             if active.document != document {
+                let replica = &active.replica.0;
+                replica.converge(document.clone(), replica.key().device_id(), None).await?;
                 active.document = document;
                 active.snapshot = None;
             }
@@ -272,7 +274,9 @@ impl TeamDocumentRuntime {
         let replica = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
             dashboard.peer_document_replica(&opening, &local_key_vault())
         })
-        .await?;
+        .await?
+        .taking_ownership();
+        replica.converge(document.clone(), replica.key().device_id(), None).await?;
         *current = Some(ActiveDocument {
             repository,
             document,

@@ -1,3 +1,5 @@
+use std::fmt::Debug;
+
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, PackageId, RunControl,
@@ -78,6 +80,9 @@ pub const KEY_SLASH: &str = "/";
 pub const KEY_G: &str = "g";
 pub const KEY_J: &str = "j";
 pub const KEY_Z: &str = "z";
+pub const KEY_C: &str = "c";
+pub const KEY_D: &str = "d";
+pub const KEY_V: &str = "v";
 pub const KEY_K: &str = "k";
 pub const KEY_UP: &str = "up";
 pub const KEY_DOWN: &str = "down";
@@ -363,6 +368,8 @@ pub const MULTIPLAN_APPROVE_ID: &str = "multiplan-approve";
 pub const MULTIPLAN_START_ID: &str = "multiplan-start";
 pub const MULTIPLAN_OPEN_PR_ID: &str = "multiplan-open-pr";
 pub const MULTIPLAN_REFRESH_ID: &str = "multiplan-refresh";
+pub const MULTIPLAN_CYCLE_FROM_PREFIX: &str = "multiplan-cycle-from-";
+pub const MULTIPLAN_CYCLE_TO_PREFIX: &str = "multiplan-cycle-to-";
 pub const MULTIPLAN_DELETE_ID: &str = "multiplan-delete";
 pub const MULTIPLAN_DELETE_CONFIRM_ID: &str = "multiplan-delete-confirm";
 pub const MULTIPLAN_DELETE_CANCEL_ID: &str = "multiplan-delete-cancel";
@@ -656,6 +663,7 @@ pub const STASH_SHOW_BASE_ID: &str = "stash-page-show-base";
 pub const HISTORY_ACTIONS_ID: &str = "history-actions";
 pub const HISTORY_COMPARE_ID: &str = "history-compare";
 pub const HISTORY_COMPARE_FORM_MENU_ID: &str = "history-compare-form-menu";
+pub const HISTORY_PURGE_MENU_ID: &str = "history-purge-menu";
 pub const COMPARE_OLD_INPUT_ID: &str = "compare-old-input";
 pub const COMPARE_NEW_INPUT_ID: &str = "compare-new-input";
 pub const COMPARE_PATH_INPUT_ID: &str = "compare-path-input";
@@ -813,6 +821,7 @@ pub const DIFF_MARKER_SELECTOR: &str = "diff-marker";
 pub const DIFF_TOKEN_TEXT_ID: &str = "diff-dependency-token-text";
 pub const DEPENDENCY_CARD_SELECTOR: &str = "dependency-token-card";
 pub const DIFF_LESS_ALL_ID: &str = "diff-less-context";
+pub const DIFF_FOLD_ALL_ID: &str = "diff-fold-all";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const DETAIL_LIST_ID: &str = "detail-list";
@@ -890,6 +899,8 @@ const DIFF_CONTEXT_PREFIX: &str = "diff-context-";
 const DIFF_CONTEXT_UP: &str = "up";
 const DIFF_CONTEXT_DOWN: &str = "down";
 const DIFF_CONTEXT_LESS: &str = "less";
+const DIFF_CONTEXT_FOLD: &str = "fold";
+const DIFF_CONTEXT_FOLD_ALL: &str = "fold-all";
 
 pub fn working_row_selector(index: usize) -> String {
     format!("{WORKING_ROW_PREFIX}{index}")
@@ -935,6 +946,8 @@ pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> 
         ContextIntent::Expand(ContextDirection::Up) => DIFF_CONTEXT_UP,
         ContextIntent::Expand(ContextDirection::Down) => DIFF_CONTEXT_DOWN,
         ContextIntent::Less => DIFF_CONTEXT_LESS,
+        ContextIntent::Fold => DIFF_CONTEXT_FOLD,
+        ContextIntent::FoldAll => DIFF_CONTEXT_FOLD_ALL,
     };
     format!("{DIFF_CONTEXT_PREFIX}{kind}-{file}-{gap}")
 }
@@ -945,6 +958,12 @@ pub fn diff_context_id(intent: ContextIntent, file: usize, gap: usize) -> Shared
 
 pub fn diff_agent_marker_id(suggestion: &str) -> SharedString {
     SharedString::from(format!("diff-agent-marker-{suggestion}"))
+}
+
+pub const DIFF_TICKET_TEXT_ID: &str = "diff-ticket-text";
+
+pub fn diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u32>) -> SharedString {
+    SharedString::from(format!("diff-ticket-{scope:?}-{old:?}-{new:?}"))
 }
 
 pub fn diff_line_id(anchor: LineAnchor) -> SharedString {
@@ -2072,6 +2091,10 @@ pub const REVIEW_LIST_NEXT_ID: &str = "review-list-next";
 pub const REVIEW_LIST_POSITION_ID: &str = "review-list-position";
 pub const REVIEW_VERDICT_MENU_ID: &str = "review-verdict-menu";
 pub const REVIEW_GROUPS_TOGGLE_ID: &str = "review-groups-toggle";
+pub const REVIEW_GROUP_SCOPE_ID: &str = "review-group-scope";
+pub const REVIEW_TREE_SCOPE_CLEAR_ID: &str = "review-tree-scope-clear";
+const REVIEW_GROUP_NOTES_PREFIX: &str = "review-group-notes-";
+const REVIEW_GROUP_SECTION_PREFIX: &str = "review-group-section-";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
 const REVIEW_GROUP_PREFIX: &str = "review-group-";
 const REVIEW_GROUP_FILE_PREFIX: &str = "review-group-file-";
@@ -2187,6 +2210,11 @@ prefixed_id!(review_pending_cancel_id, REVIEW_PENDING_CANCEL_PREFIX, usize);
 prefixed_id!(review_pending_recovery_id, REVIEW_PENDING_RECOVERY_PREFIX, usize);
 prefixed_id!(review_group_id, REVIEW_GROUP_PREFIX, usize);
 prefixed_id!(review_group_file_id, REVIEW_GROUP_FILE_PREFIX, usize);
+prefixed_id!(review_group_notes_id, REVIEW_GROUP_NOTES_PREFIX, usize);
+
+pub fn review_group_section_id(file: usize, section: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_GROUP_SECTION_PREFIX}{file}-{section}"))
+}
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX, usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX, usize);
 prefixed_id!(review_check_log_group_id, REVIEW_CHECK_LOG_GROUP_PREFIX, usize);
@@ -2560,6 +2588,11 @@ pub const FLOW_UNSAVED_SELECTOR: &str = "flow-unsaved";
 pub const FLOW_VALID_SELECTOR: &str = "flow-valid";
 pub const FLOW_PALETTE_SELECTOR: &str = "flow-palette";
 pub const FLOW_DELETE_STEP_ID: &str = "flow-delete-step";
+pub const FLOW_UNDO_ID: &str = "flow-undo";
+pub const FLOW_REDO_ID: &str = "flow-redo";
+pub const FLOW_YAML_TOGGLE_ID: &str = "flow-yaml-toggle";
+pub const FLOW_YAML_ID: &str = "flow-yaml";
+pub const FLOW_YAML_APPLY_ID: &str = "flow-yaml-apply";
 pub const FLOW_LABEL_ID: &str = "flow-step-label";
 pub const FLOW_ROLE_ID: &str = "flow-step-role";
 pub const FLOW_PROVIDER_ID: &str = "flow-step-provider";
@@ -2586,6 +2619,18 @@ pub const FLOW_RUN_START_ID: &str = "flow-run-start";
 pub const FLOW_RUN_CANCEL_ID: &str = "flow-run-cancel";
 pub const FLOW_RUN_REPOSITORY_ID: &str = "flow-run-repository";
 pub const FLOW_TAB_RUNS_ID: &str = "flow-tab-runs";
+pub const FLOW_TAB_SIMULATE_ID: &str = "flow-tab-simulate";
+pub const FLOW_SIMULATE_RUN_ID: &str = "flow-simulate-run";
+pub const FLOW_SIMULATE_PREVIOUS_ID: &str = "flow-simulate-previous";
+pub const FLOW_SIMULATE_NEXT_ID: &str = "flow-simulate-next";
+
+pub fn flow_outcome_id(node_id: &str, outcome: &str) -> SharedString {
+    SharedString::from(format!("flow-simulate-outcome-{node_id}-{outcome}"))
+}
+
+pub fn flow_simulation_step_id(index: usize) -> SharedString {
+    SharedString::from(format!("flow-simulate-step-{index}"))
+}
 pub const FLOW_RUNS_SELECTOR: &str = "flow-runs";
 pub const FLOW_RUNS_REFRESH_ID: &str = "flow-runs-refresh";
 pub const FLOW_RUNS_LIST_ID: &str = "flow-runs-list";
@@ -2620,6 +2665,7 @@ pub const CONSTELLATION_CARD_PREFIX: &str = "constellation-card";
 
 pub const CONSTELLATION_DIFF_PREFIX: &str = "constellation-diff";
 pub const CONSTELLATION_TITLE_PREFIX: &str = "constellation-title";
+pub const CONSTELLATION_OPEN_PREFIX: &str = "constellation-open";
 pub const CONSTELLATION_REVIEWED_PREFIX: &str = "constellation-reviewed";
 
 pub const CONSTELLATION_LOCATION_PREFIX: &str = "constellation-location";
@@ -2644,6 +2690,10 @@ pub fn constellation_line_id(index: usize, line: usize) -> SharedString {
     format!("{CONSTELLATION_DIFF_PREFIX}-{index}-{line}").into()
 }
 
+pub fn constellation_open_id(index: usize) -> SharedString {
+    format!("{CONSTELLATION_OPEN_PREFIX}-{index}").into()
+}
+
 pub fn constellation_reviewed_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_REVIEWED_PREFIX}-{index}").into()
 }
@@ -2663,6 +2713,8 @@ pub const AGENT_RUN_INSPECTOR_SELECTOR: &str = "agent-run-inspector";
 pub const AGENT_RUN_INSPECTOR_ID: &str = "agent-run-inspector-scroll";
 pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
 pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
+pub const AGENT_RUN_HISTORY_LOAD_MORE_ID: &str = "agent-run-history-load-more";
+pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
 const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX, &str);
@@ -2723,8 +2775,10 @@ pub const AGENT_RUNS_NO_MATCHES_SELECTOR: &str = "agent-runs-no-matches";
 pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
 pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
 pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
+pub const AGENT_BUS_HELD_MORE_ID: &str = "agent-bus-held-more";
 pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
+pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
 pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "agent-tooling-confirm",
@@ -2774,6 +2828,10 @@ pub fn agent_run_console_tab_id(tab: ConsoleTab) -> SharedString {
     SharedString::from(format!("{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug()))
 }
 
+pub fn flow_run_step_id(node_id: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_RUN_STEP_PREFIX}{node_id}"))
+}
+
 pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedString {
     let slug = match decision {
         FlowDecision::Approve => "approve",
@@ -2784,9 +2842,13 @@ pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedStr
     SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
 }
 pub const AGENT_MODE_MAP_ID: &str = "agent-mode-map";
+pub const FLOW_RUN_STEP_PREFIX: &str = "flow-run-step-";
+pub const FLOW_RUN_ISOLATION_ID: &str = "flow-run-isolation";
 pub const AGENT_MODE_METRICS_ID: &str = "agent-mode-metrics";
 pub const AGENT_MAP_SELECTOR: &str = "agent-map";
 pub const AGENT_MAP_EMPTY_SELECTOR: &str = "agent-map-empty";
+pub const AGENT_MAP_NEW_TASK_ID: &str = "agent-map-new-task";
+pub const AGENT_MAP_OPEN_FLOWS_ID: &str = "agent-map-open-flows";
 pub const AGENT_MAP_NODE_PREFIX: &str = "agent-map-node-";
 pub const AGENT_METRICS_SELECTOR: &str = "agent-metrics";
 pub const AGENT_METRICS_RUNS_SELECTOR: &str = "agent-metrics-runs";
@@ -2795,6 +2857,7 @@ pub const AGENT_METRICS_TOKENS_SELECTOR: &str = "agent-metrics-tokens";
 pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
 pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
 pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
+pub const AGENT_METRICS_ISOLATION_SELECTOR: &str = "agent-metrics-isolation";
 pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";
 pub const REVISION_BROWSER_MODAL_SELECTOR: &str = "revision-browser-modal";
 pub const REVISION_BROWSER_EMPTY_SELECTOR: &str = "revision-browser-empty";

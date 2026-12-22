@@ -1,5 +1,6 @@
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeState,
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeRunRole,
+    FlowNodeState,
 };
 
 use super::flow_workspace::FlowDetailRow;
@@ -16,6 +17,7 @@ pub enum FlowTab {
     #[default]
     Designer,
     Runs,
+    Simulate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +225,34 @@ pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<T
         .collect()
 }
 
+fn run_role_label(role: FlowNodeRunRole) -> &'static str {
+    match role {
+        FlowNodeRunRole::Planner => copy::FLOW_ROLE_PLANNER,
+        FlowNodeRunRole::Author => copy::FLOW_ROLE_AUTHOR,
+        FlowNodeRunRole::Reviewer => copy::FLOW_ROLE_REVIEWER,
+    }
+}
+
+pub struct ExecutionRunLink {
+    pub run_id: String,
+    pub label: String,
+}
+
+pub fn execution_run_links(execution: &FlowExecution) -> Vec<ExecutionRunLink> {
+    execution
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            let step = node_label(&execution.definition, &node.node_id)
+                .map_or_else(|| node.node_id.clone(), str::to_owned);
+            node.runs.iter().map(move |run| ExecutionRunLink {
+                run_id: run.run_id.clone(),
+                label: [step.as_str(), run_role_label(run.role)].join(copy::FLOW_RUN_SEPARATOR),
+            })
+        })
+        .collect()
+}
+
 pub fn execution_output_lines(execution: &FlowExecution, now_seconds: i64) -> Vec<String> {
     let lines = execution_event_lines(execution, now_seconds);
     let skipped = lines.len().saturating_sub(OUTPUT_EXCERPT_LINES);
@@ -288,14 +318,22 @@ pub fn execution_event_lines(execution: &FlowExecution, now_seconds: i64) -> Vec
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecisionGate {
+    Send(DecisionRequest),
+    Stale,
+    Ignored,
+}
+
 #[derive(Default)]
 pub struct FlowRunsModel {
     tab: FlowTab,
     filter: RunFilter,
     executions: Vec<FlowExecution>,
     selected: Option<String>,
+    step: Option<String>,
     loaded: bool,
-    pending_decision: Option<(String, FlowDecision)>,
+    pending_decision: Option<DecisionRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -346,7 +384,7 @@ impl FlowRunsModel {
         self.executions.iter().filter(|execution| self.filter.admits(execution.state)).collect()
     }
 
-    fn row_of(&self, execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
+    pub fn row_of(&self, execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
         execution_row(
             execution,
             self.selected.as_deref() == Some(execution.id.as_str()),
@@ -358,11 +396,10 @@ impl FlowRunsModel {
         self.visible().into_iter().map(|execution| self.row_of(execution, now_seconds)).collect()
     }
 
-    pub fn rail_rows(&self, now_seconds: i64) -> Vec<ExecutionRow> {
-        let mut rows: Vec<ExecutionRow> =
-            self.executions.iter().map(|execution| self.row_of(execution, now_seconds)).collect();
-        rows.sort_by_key(|row| row.tone != BadgeTone::Warning);
-        rows
+    pub fn rail_order(&self) -> Vec<&FlowExecution> {
+        let mut order: Vec<&FlowExecution> = self.executions.iter().collect();
+        order.sort_by_key(|execution| execution_tone(execution.state) != BadgeTone::Warning);
+        order
     }
 
     pub fn selected_id(&self) -> Option<&str> {
@@ -380,33 +417,45 @@ impl FlowRunsModel {
         }
     }
 
+    pub fn step(&self) -> Option<&str> {
+        let step = self.step.as_deref()?;
+        self.selected()?.definition.nodes.iter().any(|node| node.id == step).then_some(step)
+    }
+
+    pub fn select_step(&mut self, id: String) {
+        self.step = if self.step() == Some(id.as_str()) { None } else { Some(id) };
+    }
+
     pub fn apply_execution(&mut self, execution: FlowExecution) {
         if let Some(known) = self.executions.iter_mut().find(|known| known.id == execution.id) {
             *known = execution;
         }
     }
 
-    fn decision_request(&self, decision: FlowDecision) -> Option<DecisionRequest> {
-        let execution = self.selected()?;
-        allowed_flow_decisions(execution.state).contains(&decision).then(|| DecisionRequest {
-            execution_id: execution.id.clone(),
-            revision: execution.revision,
-            decision,
-        })
+    fn gate(&self, shown: DecisionRequest) -> DecisionGate {
+        let current = self.selected().is_some_and(|execution| {
+            execution.id == shown.execution_id
+                && execution.revision == shown.revision
+                && allowed_flow_decisions(execution.state).contains(&shown.decision)
+        });
+        if current { DecisionGate::Send(shown) } else { DecisionGate::Stale }
     }
 
-    pub fn request_decision(&mut self, decision: FlowDecision) -> Option<DecisionRequest> {
-        let request = self.decision_request(decision)?;
-        if decision.destructive() {
-            self.pending_decision = Some((request.execution_id, decision));
-            return None;
+    pub fn request_decision(&mut self, shown: DecisionRequest) -> DecisionGate {
+        match self.gate(shown) {
+            DecisionGate::Send(request) if request.decision.destructive() => {
+                self.pending_decision = Some(request);
+                DecisionGate::Ignored
+            }
+            gate => gate,
         }
-        Some(request)
     }
 
-    pub fn confirm_decision(&mut self) -> Option<DecisionRequest> {
-        let (id, decision) = self.pending_decision.take()?;
-        self.decision_request(decision).filter(|request| request.execution_id == id)
+    pub fn confirm_decision(&mut self) -> DecisionGate {
+        match self.pending_decision.take() {
+            Some(shown) => self.gate(shown),
+            None => DecisionGate::Ignored,
+        }
     }
 
     pub fn cancel_decision(&mut self) {
@@ -414,10 +463,10 @@ impl FlowRunsModel {
     }
 
     pub fn pending_decision(&self) -> Option<(&FlowExecution, FlowDecision)> {
-        let (id, decision) = self.pending_decision.as_ref()?;
+        let pending = self.pending_decision.as_ref()?;
         self.selected()
-            .filter(|execution| &execution.id == id)
-            .map(|execution| (execution, *decision))
+            .filter(|execution| execution.id == pending.execution_id)
+            .map(|execution| (execution, pending.decision))
     }
 
     pub fn show_started(&mut self, execution: FlowExecution) {

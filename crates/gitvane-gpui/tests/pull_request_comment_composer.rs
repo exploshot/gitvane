@@ -1,10 +1,10 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCommand,
-    PullRequestRowView, ReviewTarget,
+    BodySegment, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestCommand, PullRequestRowView, ReviewTarget, conversation_comments,
 };
 use pull_request_support::pull_request;
-use shared_types::provider::ProviderIssueCommentRequest;
+use shared_types::provider::{ProviderCommentPage, ProviderIssueCommentRequest};
 
 use crate::pull_request_support;
 
@@ -82,4 +82,29 @@ fn an_empty_comment_does_not_dispatch() {
         matches!(effect, PullRequestBarEffect::Refused(reason) if reason == copy::PR_COMMENT_EMPTY)
     );
     assert!(!bar.view(true).busy);
+}
+
+#[test]
+fn a_conversation_comment_is_split_into_segments_when_it_loads() {
+    let page: ProviderCommentPage = serde_json::from_value(serde_json::json!({
+        "items": [{
+            "id": "1",
+            "kind": "issueComment",
+            "author": { "login": "octocat" },
+            "body": "prose\n```mermaid\ngraph TD\n```",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "reactions": []
+        }]
+    }))
+    .expect("comment page");
+
+    let comments = conversation_comments(page).expect("conversation");
+
+    assert_eq!(
+        comments[0].segments.to_vec(),
+        vec![
+            BodySegment::Markdown("prose".to_owned()),
+            BodySegment::Diagram { source: "graph TD".to_owned() },
+        ]
+    );
 }

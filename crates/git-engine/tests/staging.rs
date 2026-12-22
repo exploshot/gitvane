@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::Repository;
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
+use test_support::stage;
 
 const EXPECTED_UNSTAGED_HUNK_COUNT: usize = 2;
 const EXPECTED_STAGED_HUNK_COUNT_AFTER_PARTIAL_STAGE: usize = 1;
@@ -29,12 +30,6 @@ fn numbered_lines() -> String {
     (1..=LINE_COUNT).map(|n| format!("line{n}\n")).collect()
 }
 
-fn stage(repo: &Repository, relative: &str) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(relative)).expect("path must be stageable");
-    index.write().expect("index must be writable");
-}
-
 fn build_multi_hunk_fixture(name: &str) -> Fixture {
     let path = scratch_repo_path(name);
     let _ = std::fs::remove_dir_all(&path);
@@ -43,7 +38,7 @@ fn build_multi_hunk_fixture(name: &str) -> Fixture {
 
     std::fs::write(path.join("sentinel.txt"), b"sentinel\xff").unwrap();
     stage(&repo, "sentinel.txt");
-    write_file(&path, "a.txt", &numbered_lines());
+    write_file(&path, "a.txt", numbered_lines());
     stage(&repo, "a.txt");
     commit_all(&repo, "initial commit", None);
 

@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 
+use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
@@ -14,13 +16,14 @@ use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RunFailure, RunKind,
     RunState, RunStepKind, RunStepState,
 };
+use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::messages::escape_control;
+use crate::messages::{MessageSeverity, escape_control};
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
 pub const DETAIL_TAB_OVERVIEW: &str = "overview";
@@ -96,6 +99,7 @@ pub enum RunControl {
     CheckInbox,
     Cancel,
     RunAgain,
+    Publish,
 }
 
 impl RunControl {
@@ -106,6 +110,7 @@ impl RunControl {
             Self::CheckInbox => copy::AGENT_RUN_CONTROL_CHECK_INBOX,
             Self::Cancel => copy::AGENT_RUN_CONTROL_CANCEL,
             Self::RunAgain => copy::AGENT_RUN_CONTROL_RUN_AGAIN,
+            Self::Publish => copy::AGENT_RUN_CONTROL_PUBLISH,
         }
     }
 
@@ -116,6 +121,7 @@ impl RunControl {
             Self::CheckInbox => copy::JOB_CHECKING_AGENT_RUN_INBOX,
             Self::Cancel => copy::JOB_CANCELLING_AGENT_RUN,
             Self::RunAgain => copy::JOB_STARTING_AGENT_RUN,
+            Self::Publish => copy::JOB_PUBLISHING_AGENT_RUN,
         }
     }
 
@@ -126,6 +132,7 @@ impl RunControl {
             Self::CheckInbox => "check-inbox",
             Self::Cancel => "cancel",
             Self::RunAgain => "run-again",
+            Self::Publish => "publish",
         }
     }
 
@@ -144,7 +151,10 @@ pub fn run_controls(state: RunState, kind: RunKind) -> Vec<RunControl> {
         | RunState::Preparing
         | RunState::Pausing
         | RunState::RecoveryBlocked => vec![RunControl::Cancel],
-        RunState::Completed | RunState::Failed | RunState::Cancelled if kind == RunKind::Author => {
+        RunState::Completed if kind == RunKind::Author => {
+            vec![RunControl::Publish, RunControl::RunAgain]
+        }
+        RunState::Failed | RunState::Cancelled if kind == RunKind::Author => {
             vec![RunControl::RunAgain]
         }
         RunState::Cancelling | RunState::Completed | RunState::Failed | RunState::Cancelled => {
@@ -240,9 +250,10 @@ fn worktree_availability_label(availability: AgentHistoryWorktreeAvailability) -
 pub fn failure_line(failure: &RunFailure) -> String {
     let label = match failure {
         RunFailure::Admission => copy::AGENT_RUN_FAILURE_ADMISSION,
-        RunFailure::ModelRequired
-        | RunFailure::SubscriptionRefreshFailed
-        | RunFailure::ModelUnavailable => copy::AGENT_RUN_FAILURE_MODEL_UNAVAILABLE,
+        RunFailure::ModelRequired | RunFailure::ModelUnavailable => {
+            copy::AGENT_RUN_FAILURE_MODEL_UNAVAILABLE
+        }
+        RunFailure::SubscriptionRefreshFailed => copy::AGENT_RUN_FAILURE_SIGN_IN_EXPIRED,
         RunFailure::ModelRejected => copy::AGENT_RUN_FAILURE_MODEL_REJECTED,
         RunFailure::ToolDenied | RunFailure::ToolStaleGrant => copy::AGENT_RUN_FAILURE_TOOL_DENIED,
         RunFailure::ToolTimedOut | RunFailure::ToolCancelled | RunFailure::ToolLimitExceeded => {
@@ -335,31 +346,56 @@ impl ConsoleTab {
 
 #[derive(Debug, Clone, Default)]
 pub struct LineBuffer {
-    lines: VecDeque<String>,
+    lines: VecDeque<SharedString>,
     dropped: usize,
+    needle: String,
+    matched: VecDeque<SharedString>,
 }
 
 impl LineBuffer {
     pub fn push_text(&mut self, text: &str) {
         for line in text.lines() {
-            self.lines.push_back(escape_control(line));
+            let line = SharedString::from(escape_control(line));
+            if !self.needle.is_empty() && line_matches(&line, &self.needle) {
+                self.matched.push_back(line.clone());
+            }
+            self.lines.push_back(line);
         }
         while self.lines.len() > CONSOLE_MAX_LINES {
-            self.lines.pop_front();
+            if self.lines.pop_front().as_ref() == self.matched.front() {
+                self.matched.pop_front();
+            }
             self.dropped += 1;
         }
     }
 
-    pub fn lines(&self) -> &VecDeque<String> {
+    pub fn lines(&self) -> &VecDeque<SharedString> {
         &self.lines
+    }
+
+    pub fn visible(&self) -> &VecDeque<SharedString> {
+        if self.needle.is_empty() { &self.lines } else { &self.matched }
     }
 
     pub fn dropped(&self) -> usize {
         self.dropped
     }
 
+    fn set_needle(&mut self, needle: &str) {
+        if self.needle == needle {
+            return;
+        }
+        self.needle = needle.to_owned();
+        self.matched = if needle.is_empty() {
+            VecDeque::new()
+        } else {
+            self.lines.iter().filter(|line| line_matches(line, needle)).cloned().collect()
+        };
+    }
+
     fn clear(&mut self) {
         self.lines.clear();
+        self.matched.clear();
         self.dropped = 0;
     }
 }
@@ -379,6 +415,7 @@ pub struct ConsoleState {
     pub artifact_text: LineBuffer,
     pub output_loaded_for: Option<AgentRunId>,
     pub artifact: Option<ArtifactCursor>,
+    pub needle: String,
 }
 
 impl Default for ConsoleState {
@@ -390,6 +427,7 @@ impl Default for ConsoleState {
             artifact_text: LineBuffer::default(),
             output_loaded_for: None,
             artifact: None,
+            needle: String::new(),
         }
     }
 }
@@ -430,6 +468,8 @@ pub enum AgentRunAction {
     ToggleFollow,
     OpenArtifact(String),
     LoadMoreArtifact,
+    LoadMoreHistory,
+    OpenWorktree,
     NewTask,
     OpenSetup,
     EditTask(TaskField, String),
@@ -457,7 +497,43 @@ fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
     }
 }
 
+pub fn line_matches(line: &str, needle: &str) -> bool {
+    needle.is_empty() || line.to_lowercase().contains(needle)
+}
+
+fn keep_loaded(fresh: &mut AgentRunDetail, held: AgentRunDetail) {
+    let last_step = fresh.steps.last().map(|step| step.sequence);
+    let steps = held.steps.into_iter().filter(|step| Some(step.sequence) > last_step);
+    fresh.steps.extend(steps.take_while(|step| step.state != RunStepState::Started));
+    let last_step = fresh.steps.last().map(|step| step.sequence);
+    fresh.next_step_sequence = fresh.next_step_sequence.and(last_step);
+    let last_artifact = fresh.artifacts.last().map(|artifact| artifact.id.clone());
+    fresh.artifacts.extend(
+        held.artifacts.into_iter().filter(|artifact| Some(&artifact.id) > last_artifact.as_ref()),
+    );
+    let last_artifact = fresh.artifacts.last().map(|artifact| artifact.id.clone());
+    fresh.next_artifact_id = fresh.next_artifact_id.take().and(last_artifact);
+}
+
 pub type ControlRequest = (AgentRunId, u64, RunControl);
+pub type HistoryRequest = (AgentRunId, Option<u64>, Option<String>);
+
+pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, &'static str) {
+    match outcome {
+        AuthorPublishOutcome::Published { .. } => {
+            (MessageSeverity::Info, copy::AGENT_RUNS_PUBLISHED)
+        }
+        AuthorPublishOutcome::ProjectionPending { .. } => {
+            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_PENDING)
+        }
+        AuthorPublishOutcome::Unavailable { .. } => {
+            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_UNAVAILABLE)
+        }
+        AuthorPublishOutcome::Refused { .. } => {
+            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_REFUSED)
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {
@@ -611,7 +687,9 @@ impl AgentRunsModel {
     pub fn reset(&mut self) {
         let mode = self.mode;
         let query = std::mem::take(&mut self.query);
+        let needle = std::mem::take(&mut self.console.needle);
         *self = Self::default();
+        self.set_log_filter(&needle);
         self.mode = mode;
         self.query = query;
     }
@@ -828,12 +906,15 @@ impl AgentRunsModel {
         self.selected.map(|run_id| self.progress_of(run_id))
     }
 
-    pub fn apply_detail(&mut self, detail: AgentRunDetail) {
+    pub fn apply_detail(&mut self, mut detail: AgentRunDetail) {
         if self.selected != Some(detail.run.run_id) {
             return;
         }
         self.metrics.insert(detail.run.run_id, (self.metrics_ticket, detail.metrics));
         self.apply_run(detail.run.clone());
+        if let Some(held) = self.detail.take().filter(|held| held.run.run_id == detail.run.run_id) {
+            keep_loaded(&mut detail, held);
+        }
         self.detail = Some(detail);
     }
 
@@ -880,6 +961,74 @@ impl AgentRunsModel {
 
     pub fn set_tab(&mut self, tab: ConsoleTab) {
         self.console.tab = tab;
+    }
+
+    pub fn set_log_filter(&mut self, filter: &str) {
+        let console = &mut self.console;
+        console.needle = filter.trim().to_lowercase();
+        console.output.set_needle(&console.needle);
+        console.artifact_text.set_needle(&console.needle);
+    }
+
+    pub fn history_loaded(&self) -> bool {
+        self.selected_detail().is_some()
+    }
+
+    pub fn history_notices(&self) -> Vec<String> {
+        let Some(detail) = self.selected_detail() else {
+            return Vec::new();
+        };
+        let steps =
+            detail.next_step_sequence.map(|_| copy::agent_runs_partial_steps(detail.steps.len()));
+        let artifacts = detail
+            .next_artifact_id
+            .as_ref()
+            .map(|_| copy::agent_runs_partial_artifacts(detail.artifacts.len()));
+        steps.into_iter().chain(artifacts).collect()
+    }
+
+    pub fn history_request(&self) -> Option<HistoryRequest> {
+        let detail = self.selected_detail()?;
+        (detail.next_step_sequence.is_some() || detail.next_artifact_id.is_some()).then(|| {
+            (
+                detail.run.run_id,
+                detail.steps.last().map(|step| step.sequence),
+                detail.artifacts.last().map(|artifact| artifact.id.clone()),
+            )
+        })
+    }
+
+    pub fn apply_history(&mut self, request: &HistoryRequest, page: AgentRunDetail) {
+        if self.history_request().as_ref() != Some(request) {
+            return;
+        }
+        let Some(held) = self.detail.as_mut() else {
+            return;
+        };
+        held.steps.extend(page.steps);
+        held.artifacts.extend(page.artifacts);
+        held.next_step_sequence = page.next_step_sequence;
+        held.next_artifact_id = page.next_artifact_id;
+    }
+
+    pub fn openable_worktree(&self) -> Option<PathBuf> {
+        let detail = self.selected_detail()?;
+        (detail.worktree_availability == AgentHistoryWorktreeAvailability::Available)
+            .then(|| detail.run.worktree_path.as_ref().map(PathBuf::from))
+            .flatten()
+    }
+
+    pub fn user_layer_line(&self) -> Option<String> {
+        self.selected_detail()?.user_layer.as_ref().map(|layer| {
+            copy::agent_runs_user_layer(
+                &escape_control(&layer.name),
+                &escape_control(&layer.sha256),
+            )
+        })
+    }
+
+    pub fn group_count(&self, group: RunGroup) -> usize {
+        self.runs.iter().filter(|run| RunGroup::of(run.state) == group).count()
     }
 
     pub fn toggle_follow(&mut self) {
@@ -1082,7 +1231,12 @@ impl AgentRunsModel {
             (copy::AGENT_RUN_FACT_TOKENS, tokens_label(self.tokens_of(run.run_id))),
             (copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ];
-        [kind, repository].into_iter().chain(flow).chain(trailing).collect()
+        let id = (copy::AGENT_RUN_FACT_ID, run.run_id.to_hex());
+        let conflict = self
+            .selected_detail()
+            .and_then(|detail| detail.repository_conflict_run_id)
+            .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
+        [id, kind, repository].into_iter().chain(flow).chain(conflict).chain(trailing).collect()
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {

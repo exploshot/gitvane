@@ -1,4 +1,5 @@
 use super::*;
+use git_fixtures::git;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicUsize;
@@ -11,7 +12,7 @@ const CAPACITY_TEST: &str =
 
 #[test]
 fn worker_release_publishes_progress_after_capacity_is_available() {
-    let (progress, mut receiver) = watch::channel(None);
+    let (progress, mut receiver) = watch::channel(HashMap::new());
     let finished = Arc::new(AtomicBool::new(false));
     let ready = Arc::new(AdmissionReady::default());
     let release = WorkerRelease {
@@ -24,7 +25,7 @@ fn worker_release_publishes_progress_after_capacity_is_available() {
     drop(release);
     assert!(finished.load(Ordering::Acquire));
     assert_eq!(ready.generation.load(Ordering::Acquire), 1);
-    assert_eq!(receiver.borrow_and_update().as_deref(), Some("released"));
+    assert_eq!(receiver.borrow_and_update().get("released"), Some(&1));
 }
 
 #[tokio::test]
@@ -850,11 +851,6 @@ async fn history_index_worker_leaves_capacity_for_foreground_reads() {
             .expect("heavy read"),
         43,
     );
-}
-
-fn git(path: &Path, arguments: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(path).args(arguments).output().expect("git");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[tokio::test]
@@ -2502,6 +2498,8 @@ async fn admission_wait_wakes_on_release_even_during_unwind() {
         let release = WorkerRelease {
             finished: Arc::clone(&finished),
             ready: Arc::clone(&service.admission_ready),
+            progress: service.progress_changes.clone(),
+            repo: "released".to_owned(),
         };
         let (release_worker, worker_release) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
@@ -2582,6 +2580,8 @@ async fn admission_release_between_refusal_and_wait_is_not_lost() {
     let mut release = Some(WorkerRelease {
         finished: Arc::clone(&finished),
         ready: Arc::clone(&service.admission_ready),
+        progress: service.progress_changes.clone(),
+        repo: "released".to_owned(),
     });
     let mut attempts = 0;
     service

@@ -22,10 +22,10 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
-    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
-    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
-    names_remote, push_warning_lines, saved_view_id, short_oid,
+    CommandAction, ConsequenceRead, ContextAction, ContextEffect, ContextItem, ContextMenu,
+    ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
+    ReviewTarget, TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason,
+    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -582,12 +582,18 @@ impl RepositoryView {
                 let head = self.context_head();
                 match self.context.activate(command, head.as_ref()) {
                     Ok(Some(effect)) => self.apply_context_effect(effect, cx),
-                    Ok(None) => self.context.focus_pending = self.context.awaiting_input(),
+                    Ok(None) => {
+                        self.context.focus_pending = self.context.awaiting_input();
+                        self.preview_confirmation(cx);
+                    }
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
             }
             ContextAction::ChooseMainline(parent) => match self.context.choose_mainline(parent) {
-                Ok(()) => self.context.focus_pending = self.context.awaiting_input(),
+                Ok(()) => {
+                    self.context.focus_pending = self.context.awaiting_input();
+                    self.preview_confirmation(cx);
+                }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
             ContextAction::Confirm => {
@@ -605,6 +611,25 @@ impl RepositoryView {
             },
         }
         cx.notify();
+    }
+
+    fn preview_confirmation(&mut self, cx: &mut Context<Self>) {
+        let head = self.context_head();
+        let Some((generation, operation)) = self.context.preview_request(head.as_ref()) else {
+            return;
+        };
+        let reading = self.runtime.preview_destructive(self.path.clone(), operation);
+        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
+            let read = match outcome {
+                Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
+                Err(error) => {
+                    view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
+                    ConsequenceRead::Failed
+                }
+            };
+            view.context.set_consequence(generation, read);
+            cx.notify();
+        });
     }
 
     fn context_enabled(&self) -> Vec<bool> {
@@ -795,7 +820,9 @@ impl RepositoryView {
         }
         let handler = self.context_handler(cx);
         if let Some(confirmation) = self.context.confirmation() {
-            return Some(confirmation_modal(&confirmation, &self.context.focus, &handler));
+            let consequence = self.context.consequence_view();
+            let focus = &self.context.focus;
+            return Some(confirmation_modal(&confirmation, &consequence, focus, &handler));
         }
         let label = self.context.prompt_label();
         let field = self.context.prompt().and_then(|_| {

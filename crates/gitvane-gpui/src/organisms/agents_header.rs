@@ -11,7 +11,7 @@ use crate::element_ids::{
     AGENT_MODE_FLOWS_ID, AGENT_MODE_MAP_ID, AGENT_MODE_METRICS_ID, AGENT_MODE_RUNS_ID,
     AGENT_RUNS_NEW_ID, AGENT_SETUP_REOPEN_ID,
 };
-use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode};
+use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode, RunGroup};
 use crate::molecules::selectable_tab;
 use crate::theme;
 
@@ -24,7 +24,11 @@ fn mode_id(mode: AgentsMode) -> &'static str {
     }
 }
 
-pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<AgentRunAction>) -> Div {
+pub fn agent_mode_header(
+    model: &AgentRunsModel,
+    repository: Option<SharedString>,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
     let mode = model.mode();
     let tabs = AgentsMode::EVERY.into_iter().fold(layout::row(layout::COMPACT), |row, target| {
         row.child(selectable_tab(
@@ -36,7 +40,13 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
     });
     let toolbar = layout::inline(layout::NORMAL)
         .child(caps_title(copy::AGENT_RUNS_TITLE))
-        .child(meta_text(copy::agent_runs_active_count(model.active_count())))
+        .children(repository.map(meta_text))
+        .child(meta_text(copy::agent_runs_ledger(
+            model.runs().len(),
+            model.group_count(RunGroup::Active),
+            model.group_count(RunGroup::NeedsYou),
+            model.group_count(RunGroup::Queued),
+        )))
         .children(model.usage_text().map(meta_text))
         .child(div().flex_1())
         .children((mode == AgentsMode::Runs).then(|| {

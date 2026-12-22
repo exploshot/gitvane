@@ -322,9 +322,11 @@ impl Drop for RegisteredConnection {
 
 fn close_connections(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>) -> Result<()> {
     let mut connections = connections.lock().map_err(|_| failure())?;
-    std::mem::take(&mut *connections).into_values().fold(Ok(()), |result, slot| {
-        result.and(slot.stream.shutdown(Shutdown::Both).map_err(|_| failure()))
-    })
+    let mut result = Ok(());
+    for slot in std::mem::take(&mut *connections).into_values() {
+        result = result.and(slot.stream.shutdown(Shutdown::Both).map_err(|_| failure()));
+    }
+    result
 }
 
 fn record_activity(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>, id: usize) -> Result<()> {

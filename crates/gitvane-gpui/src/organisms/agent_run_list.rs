@@ -30,6 +30,7 @@ fn control_icon(control: RunControl) -> IconName {
         RunControl::CheckInbox => IconName::MessageSquare,
         RunControl::Cancel => IconName::X,
         RunControl::RunAgain => IconName::RefreshCw,
+        RunControl::Publish => IconName::GitPullRequest,
     }
 }
 

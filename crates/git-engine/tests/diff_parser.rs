@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::{Oid, Repository};
 use shared_types::{DiffFile, DiffFileStatus, DiffLineOrigin};
+use test_support::stage;
 
 const EXPECTED_FILE_COUNT: usize = 2;
 const EXPECTED_HUNK_COUNT: usize = 2;
@@ -24,12 +25,6 @@ impl Drop for Fixture {
         assert_eq!(sentinel_entry(&self.repo), self.unselected_entry);
         let _ = std::fs::remove_dir_all(&self.path);
     }
-}
-
-fn stage(repo: &Repository, relative: &str) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(relative)).expect("path must be stageable");
-    index.write().expect("index must be writable");
 }
 
 fn build_fixture(name: &str) -> Fixture {

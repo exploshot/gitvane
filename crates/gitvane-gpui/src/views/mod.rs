@@ -16,7 +16,7 @@ mod scoped_view;
 mod settings;
 mod status_footer;
 
-pub use agents::{AgentSetupSettingsRequested, AgentsView};
+pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
 pub use app_shell::AppShell;
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};

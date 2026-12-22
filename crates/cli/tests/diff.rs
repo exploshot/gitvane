@@ -1,5 +1,6 @@
 use crate::common;
 
+use crate::common::configure_identity;
 use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in};
 use std::path::Path;
 
@@ -10,12 +11,6 @@ const COMMITTED_CONTENT: &str = "two\n";
 const EDITED_CONTENT: &str = "three\n";
 const COMMIT_MESSAGE: &str = "update tracked";
 const LINKED_WORKTREE: &str = "linked";
-
-fn configure_identity(repo: &git2::Repository) {
-    let mut config = repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
-}
 
 fn assert_stat_after_commit_and_edit(path: &Path, repo: &git2::Repository) {
     std::fs::write(path.join(TRACKED), COMMITTED_CONTENT).unwrap();

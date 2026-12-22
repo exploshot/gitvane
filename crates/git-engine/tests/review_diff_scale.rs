@@ -6,10 +6,11 @@ use git_engine::{
     ReviewDiffFileEvidence, ReviewDiffPatchEvidence, checked_review_file_diff,
     exact_tree_to_tree_review_evidence,
 };
-use git2::{IndexAddOption, Repository, Signature};
+use git2::Repository;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffHunk, DiffLineOrigin};
 use tempfile::TempDir;
+use test_support::{commit_worktree as commit, write_file};
 
 const SCALE_FILE_COUNT: usize = 2_000;
 const SCALE_FILE_LINES: usize = 50;
@@ -41,32 +42,6 @@ impl Fixture {
 type ProjectedLine = (DiffLineOrigin, Option<u32>, Option<u32>, String);
 type ProjectedHunk = (String, u32, u32, u32, u32, Vec<ProjectedLine>);
 
-fn write_file(root: &Path, path: &str, content: &str) {
-    let target = root.join(path);
-    fs::create_dir_all(target.parent().expect("fixture file has a parent"))
-        .expect("create fixture directory");
-    fs::write(target, content).expect("write fixture file");
-}
-
-fn commit(repository: &Repository, message: &str) -> String {
-    let mut index = repository.index().expect("open fixture index");
-    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write fixture index");
-    let tree_oid = index.write_tree().expect("write fixture tree");
-    let tree = repository.find_tree(tree_oid).expect("find fixture tree");
-    let signature = Signature::now("Fixture", "fixture@example.test").expect("fixture signature");
-    let parent = repository
-        .head()
-        .ok()
-        .and_then(|head| head.target())
-        .map(|oid| repository.find_commit(oid).expect("find fixture parent"));
-    let parents = parent.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
-        .expect("commit fixture")
-        .to_string()
-}
-
 fn scale_path(index: usize) -> String {
     format!("src/scale/file-{index:04}.rs")
 }
@@ -95,7 +70,7 @@ fn fixture() -> Fixture {
     }
     let base_oid = commit(&repository, "base");
     for index in 0..SCALE_FILE_COUNT {
-        write_file(directory.path(), &scale_path(index), &scale_content(index, true));
+        write_file(directory.path(), &scale_path(index), scale_content(index, true));
     }
     let head_oid = commit(&repository, "head");
     Fixture { directory, base_oid, head_oid, base_line_count }
@@ -277,7 +252,7 @@ fn small_card_diff_does_not_traverse_unrelated_large_subtrees() {
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "before\n");
         let base_oid = commit(&repository, "card base");
         for index in 0..SCALE_FILE_COUNT {
-            write_file(fixture.directory.path(), &scale_path(index), &scale_content(index, false));
+            write_file(fixture.directory.path(), &scale_path(index), scale_content(index, false));
         }
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "after\n");
         let head_oid = commit(&repository, "card head");
@@ -325,7 +300,7 @@ fn measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees()
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "before\n");
         let base_oid = commit(&repository, "card base");
         for index in 0..SCALE_FILE_COUNT {
-            write_file(fixture.directory.path(), &scale_path(index), &scale_content(index, false));
+            write_file(fixture.directory.path(), &scale_path(index), scale_content(index, false));
         }
         write_file(fixture.directory.path(), ISOLATED_CARD_PATH, "after\n");
         let head_oid = commit(&repository, "card head");

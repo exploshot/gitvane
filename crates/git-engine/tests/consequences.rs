@@ -13,6 +13,7 @@ use git_engine::{
 use git2::{Oid, Repository};
 use serde_json::Value;
 use shared_types::{DestructiveOperation, OperationConsequence, WorktreeRemoveWithBranchRequest};
+use test_support::stage;
 
 const README_FILE: &str = "README.md";
 const FILE_A: &str = "alpha.txt";
@@ -82,12 +83,6 @@ impl Fixture {
         .worktree
         .path
     }
-}
-
-fn stage(repo: &Repository, relative: &str) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(relative)).expect("file must be stageable");
-    index.write().expect("index must be writable");
 }
 
 fn advance(repo: &Repository, relative: &str, content: &str, message: &str) -> Oid {

@@ -211,9 +211,12 @@ pub use issue_row::{
     IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,
     state_pill,
 };
-pub use issue_text::{IssueClick, IssueHover, IssueOpen, issue_click, issue_links, issue_text};
+pub use issue_text::{
+    IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_links,
+    issue_text,
+};
 pub use local_pull_request_row::local_pull_request_row;
-pub use log_box::{LogLine, log_box};
+pub use log_box::{LogLine, log_box, log_list};
 pub use managed_row::{managed_row, value_row};
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
@@ -290,7 +293,7 @@ pub use syntax_colors_editor::{
     SyntaxEditorHandlers, SyntaxEditorState, SyntaxHexTypedHandler, syntax_colors_editor,
 };
 pub use thread_comment::{ThreadFace, thread_header};
-pub use timeline_row::timeline_rows;
+pub use timeline_row::{pickable_timeline_rows, timeline_rows};
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};

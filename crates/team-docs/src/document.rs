@@ -255,6 +255,7 @@ pub(crate) fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
         LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
             rejected(TeamDocumentRejection::OutdatedUpdate)
         }
+        LoroError::UsedOpID { .. } => rejected(TeamDocumentRejection::ReusedOperationId),
         _ => rejected(TeamDocumentRejection::Decode),
     })?;
     if status.pending.is_some_and(|pending| !pending.is_empty()) {

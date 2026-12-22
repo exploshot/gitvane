@@ -40,6 +40,7 @@ mod diff;
 mod diff_context;
 mod diff_pane;
 mod diff_range;
+mod diff_sources;
 mod diff_syntax;
 mod diff_threads;
 mod edge_router;
@@ -52,6 +53,7 @@ mod flow_edits;
 mod flow_library;
 mod flow_panes;
 mod flow_runs;
+mod flow_simulation;
 mod flow_workspace;
 mod footer;
 mod forge_clone;
@@ -182,13 +184,14 @@ pub use agent_environment::{
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
 pub use agent_metrics::{
-    DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS, metrics_view,
+    KindRow, MetricsReady, MetricsView, Share, ShareRow, TILE_LABELS, metrics_view,
     throughput_window_start_ms,
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
-    run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
+    line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
+    run_title,
 };
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
 pub use agent_task_draft::{
@@ -289,8 +292,9 @@ pub use diff::{
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
+pub use diff_sources::{ParsedSources, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
-    CAPTURE_KINDS, Emphasis, SyntaxFailure, SyntaxKind, SyntaxLanguage, TextRun,
+    CAPTURE_KINDS, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind, SyntaxLanguage, TextRun,
     changed_word_ranges, record_syntax_failure, syntax_emphases, syntax_language,
     take_syntax_failures, text_emphases, text_runs, word_emphasis,
 };
@@ -305,15 +309,18 @@ pub use flow_canvas::{
 };
 pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name, flow_version_label,
+    CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, IsolationFix,
+    flow_state_name, flow_version_label,
 };
 pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
-    DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter, TimelineRow,
-    allowed_flow_decisions, execution_detail_rows, execution_event_lines, execution_output_lines,
-    execution_state_label, execution_step_rows, execution_tone, is_failure, node_state_label,
-    node_state_tone, run_duration_label, run_started_label,
+    DecisionGate, DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter,
+    TimelineRow, allowed_flow_decisions, execution_detail_rows, execution_event_lines,
+    execution_output_lines, execution_run_links, execution_state_label, execution_step_rows,
+    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label,
+    run_started_label,
 };
+pub use flow_simulation::{FlowSimulationModel, OutcomeChoice, simulation_rows};
 pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
     step_cards,
@@ -357,7 +364,7 @@ pub use inspection::{
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
-pub use issue_ranges::{issue_key_texts, issue_ranges};
+pub use issue_ranges::{comment_issue_ranges, issue_key_texts, issue_ranges};
 pub use issues::{
     IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
     IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
@@ -415,8 +422,8 @@ pub use multiplan_approval::{
     ensure_build_started, ensure_pull_request_created,
 };
 pub use multiplan_panel::{
-    AskAction, AskDraft, AskField, MultiplanDetailState, MultiplanOptionView, MultiplanPanelInput,
-    MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView,
+    AskAction, AskDraft, AskField, MultiplanCheckView, MultiplanDetailState, MultiplanOptionView,
+    MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice,
     QuestionAction, RepositoryAction,
 };
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};

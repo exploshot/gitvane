@@ -19,9 +19,8 @@ use crate::element_ids::{
     multiplan_question_button_id, prefixed_id,
 };
 use crate::model::{
-    AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanDetailState, MultiplanPanelView,
-    MultiplanQuestionView, MultiplanSummaryView, MultiplanTab, MultiplanVerifyCheckView,
-    QuestionAction,
+    AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanCheckView, MultiplanDetailState,
+    MultiplanPanelView, MultiplanQuestionView, MultiplanSummaryView, MultiplanTab, QuestionAction,
 };
 use crate::molecules::{copy_button, identified_branch_chip, radio_row};
 use crate::organisms::{detail_frame, pull_request_detail_empty};
@@ -49,7 +48,7 @@ pub struct MultiplanDetailHandlers<'a> {
 
 type QuestionBuild = fn(String) -> QuestionAction;
 
-fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
+fn check_row(view: &MultiplanCheckView) -> Div {
     layout::column(layout::COMPACT)
         .child(
             inline_row()
@@ -58,7 +57,7 @@ fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
                         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
                         .child(view.label.clone()),
                 )
-                .child(badge(view.location.label.clone(), view.location.tone))
+                .children(view.location.as_ref().map(|at| badge(at.label.clone(), at.tone)))
                 .child(badge(view.outcome.label.clone(), view.outcome.tone)),
         )
         .children(view.evidence.clone().map(muted_text))
@@ -202,8 +201,6 @@ fn summary(view: &MultiplanSummaryView, copied: bool, on_copy: ClickHandler) -> 
                 .child(meta_text(answer.to_owned()))
                 .children(decision.note.clone().map(muted_text))
         }))
-        .child(meta_text(copy::MULTIPLAN_STEPS))
-        .children(view.steps.iter().cloned().map(muted_text))
 }
 
 fn reason(view: &MultiplanApprovalView) -> Option<Div> {
@@ -271,10 +268,7 @@ fn state_body(
                 copy::MULTIPLAN_APPROVE_ACTION,
                 approval.can_approve.then_some(on_approve),
             )),
-        MultiplanDetailState::Verify => {
-            column.children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, verify_check))
-        }
-        MultiplanDetailState::Ready => column,
+        MultiplanDetailState::Verify | MultiplanDetailState::Ready => column,
         MultiplanDetailState::Running => column.child(muted_text(copy::MULTIPLAN_RUNNING)),
     };
     let start_label = match state {
@@ -359,6 +353,8 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
                 ),
             )
         }))
+        .children(group(copy::MULTIPLAN_STEPS, &panel.steps, check_row))
+        .children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, check_row))
         .child(state_body(&panel, approval, actions))
         .children(group(copy::MULTIPLAN_PANEL_ANSWERED, &panel.answered, render_question))
         .children(group(copy::MULTIPLAN_PANEL_SUGGESTIONS, &panel.suggested, render_question))

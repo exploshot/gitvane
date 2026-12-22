@@ -301,6 +301,7 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
     let settings_path = store::global_settings_path(&store).expect("path");
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
@@ -372,6 +373,7 @@ fn load_error_reaches_the_message_centre_and_page_shows_only_copy(cx: &mut TestA
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
@@ -415,6 +417,7 @@ fn unresolved_target_reaches_the_message_centre_and_clears_on_recovery(cx: &mut 
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
@@ -449,6 +452,7 @@ fn event_attribution_failures_reach_the_message_centre(cx: &mut TestAppContext) 
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
@@ -539,6 +543,7 @@ fn reset_all_shortcuts_failure_reaches_the_message_centre(cx: &mut TestAppContex
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
@@ -567,6 +572,7 @@ fn a_good_edit_dismisses_the_earlier_failure_for_that_key(cx: &mut TestAppContex
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
@@ -597,6 +603,7 @@ fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppC
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -640,6 +647,7 @@ fn open_at_a_managed_page_selects_it_once_a_backend_is_attached(cx: &mut TestApp
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -667,6 +675,7 @@ fn escape_closes_settings_when_no_edit_or_recording_is_active(cx: &mut TestAppCo
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -690,6 +699,7 @@ fn escape_with_an_open_dropdown_closes_only_the_dropdown(cx: &mut TestAppContext
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -1006,6 +1016,7 @@ fn attached_settings(
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let reported = messages.clone();
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -1163,6 +1174,7 @@ fn open_at_repository_switches_to_the_repository_scope(cx: &mut TestAppContext) 
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)

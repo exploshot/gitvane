@@ -1402,7 +1402,8 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
 fn merge_cleanup_completes_when_checkout_registration_and_branch_are_gone_without_quarantine() {
     let fixture = linked_replay_fixture_with_interruption(true);
     if fixture.quarantine.exists() {
-        std::fs::remove_dir_all(&fixture.quarantine).expect("remove interrupted quarantine directory");
+        std::fs::remove_dir_all(&fixture.quarantine)
+            .expect("remove interrupted quarantine directory");
     }
     let mut journal: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))

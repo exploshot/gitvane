@@ -180,11 +180,7 @@ pub(crate) fn ensure_content_mutable(snapshot: &Snapshot, id: &RecordId) -> Resu
 }
 
 fn all_stored(snapshot: &Snapshot) -> Result<Vec<StoredReviewDraft>> {
-    Ok(snapshot
-        .scan_prefix(&REVIEW_DRAFTS, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
+    snapshot.scan_values(&REVIEW_DRAFTS, &RecordKey::new())
 }
 
 pub(crate) fn has_interrupted_submissions(snapshot: &Snapshot) -> Result<bool> {
@@ -240,9 +236,9 @@ fn stored_for_pull_request(
     pull_request_id: &RecordId,
 ) -> Result<Vec<StoredReviewDraft>> {
     snapshot
-        .scan_prefix(&REVIEW_DRAFTS_BY_PULL_REQUEST, &pull_request_prefix(pull_request_id))?
-        .into_iter()
-        .map(|(_, entry)| require_stored(snapshot, &entry.value))
+        .scan_values(&REVIEW_DRAFTS_BY_PULL_REQUEST, &pull_request_prefix(pull_request_id))?
+        .iter()
+        .map(|id| require_stored(snapshot, id))
         .collect()
 }
 

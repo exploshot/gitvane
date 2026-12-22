@@ -84,6 +84,18 @@ impl Snapshot {
         self.scan_prefix_from(keyspace, prefix, prefix, usize::MAX)
     }
 
+    pub fn scan_values<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+    ) -> Result<Vec<V>, Error> {
+        Ok(self
+            .scan_prefix(keyspace, prefix)?
+            .into_iter()
+            .map(|(_, record)| record.value)
+            .collect())
+    }
+
     pub fn keys_in_prefix<V>(
         &self,
         keyspace: &Keyspace<V>,

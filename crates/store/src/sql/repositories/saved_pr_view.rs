@@ -21,11 +21,7 @@ fn view_key(id: &RecordId) -> RecordKey {
 }
 
 fn all_stored(snapshot: &Snapshot) -> Result<Vec<StoredSavedPrView>> {
-    Ok(snapshot
-        .scan_prefix(&SAVED_PR_VIEWS, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
+    snapshot.scan_values(&SAVED_PR_VIEWS, &RecordKey::new())
 }
 
 fn owned_by(account_id: &RecordId, view: &StoredSavedPrView) -> bool {

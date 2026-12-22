@@ -34,12 +34,7 @@ pub fn undefer_pull_request(store: &SqlStore, pull_request_key: &str) -> Result<
 }
 
 pub fn list_pull_request_deferrals(store: &SqlStore) -> Result<Vec<StoredPullRequestDeferral>> {
-    Ok(store
-        .durable()
-        .scan(&PULL_REQUEST_DEFERRALS)?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect())
+    store.durable().scan_values(&PULL_REQUEST_DEFERRALS)
 }
 
 pub fn last_pull_request_defer_minutes(store: &SqlStore) -> Result<Option<u64>> {

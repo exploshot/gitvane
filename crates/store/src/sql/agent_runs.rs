@@ -453,11 +453,7 @@ pub(crate) fn get_record(snapshot: &Snapshot, run_id: AgentRunId) -> Result<Agen
 }
 
 pub(crate) fn all_runs(snapshot: &Snapshot) -> Result<Vec<StoredAgentRun>> {
-    Ok(snapshot
-        .scan_prefix(&AGENT_RUNS, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect())
+    snapshot.scan_values(&AGENT_RUNS, &RecordKey::new())
 }
 
 pub(crate) fn run_state_of(run: &StoredAgentRun) -> Result<RunState> {
@@ -807,22 +803,6 @@ fn has_unread_output(snapshot: &Snapshot, run_id: AgentRunId) -> Result<bool> {
         .is_some_and(|record| record.value.state == OUTPUT_UNREAD))
 }
 
-fn reserve_pending_output(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    capacity: usize,
-) -> Result<()> {
-    let hex = run_id.to_hex();
-    if snapshot.version(&AGENT_RUN_UNREAD_OUTPUT, &run_key(&hex))? != RecordVersion::ABSENT {
-        return Err(output_unread(&hex));
-    }
-    if reserved_output_count(snapshot)? >= capacity {
-        return Err(run_error(AgentRunError::OutputRetentionCapacity));
-    }
-    stage_output_state(writes, &hex, None, Some(OUTPUT_PENDING.to_owned()))
-}
-
 fn release_pending_output(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
@@ -1120,17 +1100,6 @@ impl SqlStore {
 
     pub async fn agent_run_has_unread_output(&self, run_id: AgentRunId) -> Result<bool> {
         self.read_runs(move |snapshot| has_unread_output(snapshot, run_id)).await
-    }
-
-    pub async fn reserve_agent_run_pending_output(
-        &self,
-        run_id: AgentRunId,
-        capacity: usize,
-    ) -> Result<()> {
-        self.commit_runs(payload_bytes_of(&(&capacity, &run_id))?, move |snapshot, writes| {
-            reserve_pending_output(snapshot, writes, run_id, capacity)
-        })
-        .await
     }
 
     pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {

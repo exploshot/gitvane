@@ -232,14 +232,10 @@ pub(crate) fn refresh_facts_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRefreshFacts>> {
-    Ok(snapshot
-        .scan_prefix(
-            &PULL_REQUEST_REFRESH_FACTS,
-            &PullRequestRefreshFacts::repository_prefix(provider_repository_id),
-        )?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
+    snapshot.scan_values(
+        &PULL_REQUEST_REFRESH_FACTS,
+        &PullRequestRefreshFacts::repository_prefix(provider_repository_id),
+    )
 }
 
 pub(crate) fn any_refresh_facts_for_provider_repository(
@@ -686,7 +682,7 @@ pub(crate) fn list_for_provider_repository(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRecord>> {
     let entries = snapshot
-        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?;
+        .scan_values(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?;
     let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT).map_err(|_| {
         list_limit_exceeded(LIST_OPERATION, PULL_REQUEST_TABLE, PULL_REQUEST_LIST_LIMIT)
     })?;
@@ -697,11 +693,7 @@ pub(crate) fn list_for_provider_repository(
             PULL_REQUEST_LIST_LIMIT,
         ));
     }
-    entries
-        .into_iter()
-        .rev()
-        .map(|(_, entry)| indexed(snapshot, &entry.value)?.into_record())
-        .collect()
+    entries.into_iter().rev().map(|entry| indexed(snapshot, &entry)?.into_record()).collect()
 }
 
 pub(crate) fn identities_for_provider_repository(
@@ -709,9 +701,9 @@ pub(crate) fn identities_for_provider_repository(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<(RecordId, i32)>> {
     snapshot
-        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+        .scan_values(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
         .into_iter()
-        .map(|(_, entry)| Ok((entry.value.clone(), indexed(snapshot, &entry.value)?.number)))
+        .map(|entry| Ok((entry.clone(), indexed(snapshot, &entry)?.number)))
         .collect()
 }
 

@@ -44,10 +44,6 @@ impl RecordId {
         }
         Ok(Self(raw.to_string()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 text_column!(RecordId);

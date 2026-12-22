@@ -75,6 +75,15 @@ pub(crate) fn require_repository(provider_repository_id: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn put_manifest(
+    writes: &mut WriteSet,
+    record_key: &RecordKey,
+    version: RecordVersion,
+    manifest: &PullRequestSnapshotManifest,
+) -> Result<()> {
+    writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, record_key, version, manifest)
+}
+
 impl SqlStore {
     pub async fn cache_pull_request_snapshot(
         &self,
@@ -151,12 +160,7 @@ impl SqlStore {
             let mut manifest = existing.value;
             change(&mut manifest);
             let mut writes = WriteSet::new();
-            writes.put_if(
-                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
-                &record_key,
-                existing.version,
-                &manifest,
-            )?;
+            put_manifest(&mut writes, &record_key, existing.version, &manifest)?;
             Ok((writes, manifest))
         })
     }
@@ -211,12 +215,7 @@ impl SqlStore {
             manifest.resources.retain(|current| current.resource != state.resource);
             manifest.resources.push(state.clone());
             let mut writes = WriteSet::new();
-            writes.put_if(
-                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
-                &record_key,
-                existing.version,
-                &manifest,
-            )?;
+            put_manifest(&mut writes, &record_key, existing.version, &manifest)?;
             Ok((writes, manifest))
         })
     }
@@ -241,12 +240,7 @@ impl SqlStore {
     ) -> Result<Vec<PullRequestSnapshotManifest>> {
         let durable = self.durable_handle();
         self.read(move || {
-            Ok(durable
-                .snapshot()?
-                .scan_prefix(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &RecordKey::new())?
-                .into_iter()
-                .map(|(_, record)| record.value)
-                .collect())
+            durable.snapshot()?.scan_values(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &RecordKey::new())
         })
         .await
     }
@@ -258,15 +252,10 @@ impl SqlStore {
         require_repository(&provider_repository_id)?;
         let durable = self.durable_handle();
         self.read(move || {
-            Ok(durable
-                .snapshot()?
-                .scan_prefix(
-                    &PULL_REQUEST_SNAPSHOT_MANIFESTS,
-                    &repository_prefix(&provider_repository_id),
-                )?
-                .into_iter()
-                .map(|(_, record)| record.value)
-                .collect())
+            durable.snapshot()?.scan_values(
+                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
+                &repository_prefix(&provider_repository_id),
+            )
         })
         .await
     }

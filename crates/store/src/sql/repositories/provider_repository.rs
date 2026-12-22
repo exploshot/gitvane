@@ -177,9 +177,8 @@ pub(crate) fn all_for_account(
 
 pub(crate) fn list_active(snapshot: &Snapshot) -> Result<Vec<ProviderRepositoryRecord>> {
     Ok(snapshot
-        .scan_prefix(&PROVIDER_REPOSITORIES, &RecordKey::new())?
+        .scan_values(&PROVIDER_REPOSITORIES, &RecordKey::new())?
         .into_iter()
-        .map(|(_, entry)| entry.value)
         .filter(|history| !history.superseded)
         .map(|history| history.repository)
         .collect())

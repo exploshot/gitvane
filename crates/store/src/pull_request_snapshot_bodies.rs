@@ -18,7 +18,9 @@ use crate::engine::{
     PULL_REQUEST_SNAPSHOT_MANIFESTS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_err;
-use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_repository};
+use crate::pull_request_snapshot::{
+    manifest_key, pinned_manifest, put_manifest, require_repository,
+};
 
 const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
 const BODY_BYTES_UNDERFLOW: &str = "snapshot body bytes underflow";
@@ -218,12 +220,7 @@ impl SqlStore {
                 server_cursor_at: Some(delta.mark.server_at),
                 swept_at: swept_at.or(kept_sweep),
             });
-            writes.put_if(
-                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
-                &record_key,
-                existing.version,
-                &manifest,
-            )?;
+            put_manifest(&mut writes, &record_key, existing.version, &manifest)?;
             Ok((writes, manifest))
         })
     }

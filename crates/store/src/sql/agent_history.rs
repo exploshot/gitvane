@@ -336,9 +336,8 @@ fn run_detail(
         if steps.len() == page { steps.last().map(|step| step.sequence) } else { None };
     let hex = run_id.to_hex();
     let mut artifact_ids: Vec<String> = snapshot
-        .scan_prefix(&AGENT_ARTIFACTS_BY_RUN, &run_key(&hex))?
+        .scan_values(&AGENT_ARTIFACTS_BY_RUN, &run_key(&hex))?
         .into_iter()
-        .map(|(_, entry)| entry.value)
         .filter(|id| after_artifact_id.as_ref().is_none_or(|after| id > after))
         .collect();
     let next_artifact_id = if artifact_ids.len() > page {
@@ -355,22 +354,14 @@ fn run_detail(
             to_artifact(record.value)
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut denial_rows: Vec<StoredAgentEgressDenial> = snapshot
-        .scan_prefix(&AGENT_EGRESS_DENIALS, &run_key(&hex))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut denial_rows = snapshot.scan_values(&AGENT_EGRESS_DENIALS, &run_key(&hex))?;
     if denial_rows.len() > AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX as usize {
         return Err(unavailable());
     }
     denial_rows.sort_by(|a, b| {
         a.first_seen_at_ms.cmp(&b.first_seen_at_ms).then_with(|| a.host.cmp(&b.host))
     });
-    let allowed_rows: Vec<StoredAgentEgressAllowed> = snapshot
-        .scan_prefix(&AGENT_EGRESS_ALLOWED, &run_key(&hex))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let allowed_rows = snapshot.scan_values(&AGENT_EGRESS_ALLOWED, &run_key(&hex))?;
     if allowed_rows.len() > AGENT_EGRESS_ALLOWED_PER_RUN_MAX as usize {
         return Err(unavailable());
     }

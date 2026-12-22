@@ -68,11 +68,7 @@ impl StoredFlow {
 }
 
 fn list_stored(snapshot: &Snapshot) -> Result<Vec<StoredFlow>> {
-    let mut flows: Vec<StoredFlow> = snapshot
-        .scan_prefix(&FLOW_DEFINITIONS, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut flows = snapshot.scan_values(&FLOW_DEFINITIONS, &RecordKey::new())?;
     if flows.len() > MAX_STORED_FLOWS {
         return Err(rejected(FlowRejection::Size));
     }

@@ -111,6 +111,13 @@ impl DurableEngine {
         self.with_engine(|engine| engine.snapshot()?.scan_prefix(keyspace, &RecordKey::new()))
     }
 
+    pub(crate) fn scan_values<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+    ) -> Result<Vec<V>> {
+        self.with_engine(|engine| engine.snapshot()?.scan_values(keyspace, &RecordKey::new()))
+    }
+
     pub(crate) fn put<V: Serialize>(
         &self,
         keyspace: &Keyspace<V>,

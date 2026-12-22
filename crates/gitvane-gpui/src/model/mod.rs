@@ -475,7 +475,7 @@ pub use pull_request_defer::{
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
-    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget, unavailable_line,
+    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
     CiCounts, LabelView, MergeShortcutKind, OfflineMark, OfflineMarks, PillView,

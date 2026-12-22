@@ -16,6 +16,6 @@ fn unavailable_host_errors_are_logged_once_until_recovery() {
     assert!(!should_log_tick_error(&mut previous, &error));
     previous = None;
     assert!(should_log_tick_error(&mut previous, &error));
-    assert!(should_log_tick_error(&mut previous, &shared_errors::Error::Cancelled));
+    assert!(should_log_tick_error(&mut previous, &shared_errors::Error::HistoryIndexCancelled));
     assert!(should_log_tick_error(&mut previous, &error));
 }

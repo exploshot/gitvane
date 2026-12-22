@@ -556,7 +556,13 @@ fn remote_show_warns_for_all_branches_before_connecting() {
     config.set_str("branch.other.rebase", "invalid").unwrap();
     config.set_str("branch.no-merge.remote", "origin").unwrap();
     config.set_str("branch.no-merge.rebase", "bogus").unwrap();
-    assert_eq!(config.entries(Some("^branch\\..*\\.rebase$")).unwrap().count(), 3);
+    let mut rebase_entries = 0;
+    config
+        .entries(Some("^branch\\..*\\.rebase$"))
+        .unwrap()
+        .for_each(|_| rebase_entries += 1)
+        .unwrap();
+    assert_eq!(rebase_entries, 3);
     let warnings = "warning: unhandled branch.unattached.rebase=bogus; assuming 'true'\nwarning: unhandled branch.other.rebase=invalid; assuming 'true'\nwarning: unhandled branch.no-merge.rebase=bogus; assuming 'true'\n";
     let mut cases = 0;
     for (target, connected) in [

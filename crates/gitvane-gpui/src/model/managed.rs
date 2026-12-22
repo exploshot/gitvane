@@ -43,7 +43,7 @@ pub enum ManagedPage {
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::GitAccounts,
         Self::TeamSpace,
         Self::ModelProviders,

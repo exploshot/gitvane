@@ -27,6 +27,7 @@ use shared_types::remote_protocol::{
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::Permissions;
+
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,6 +53,7 @@ const REQUEST_MARK: &[u8] = b"agentRun";
 const WATCHES: usize = 40;
 const RUN_OUTPUT: &str = "seen-on-the-phone";
 const LAUNCHER_MODE: u32 = 0o755;
+
 const DAEMON_LAUNCHER: &str =
     concat!("#!/bin/sh\nexec '", env!("CARGO_BIN_EXE_gitvane-daemon"), "' \"$@\"\n");
 const SHELL_SCRIPT: &str =
@@ -147,7 +149,12 @@ fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_an
     unsafe { std::env::remove_var("SSH_AUTH_SOCK") };
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         assert!(run_host::connect(&common).await.unwrap().is_none());
-        let starter = run_host::ensure(&common).await.unwrap().unwrap();
+        let starter = match run_host::ensure(&common).await {
+            Err(Error::AgentRunHostStart { log }) => {
+                panic!("{}", std::fs::read_to_string(log).unwrap())
+            }
+            started => started.unwrap().unwrap(),
+        };
         let run_id = AgentRunId::generate().unwrap();
         let request = AgentRunRequest::new(
             run_id,

@@ -19,6 +19,7 @@ pub const MAX_MERGE_DEPTH: usize = MAX_STRUCTURAL_DEPTH;
 pub const SEPARATOR_TEXT: &str = ",";
 
 const ROOT_NODE: usize = 0;
+const LINE_FEED: u8 = b'\n';
 const WORD_GAP: u8 = b' ';
 const USE_DECLARATION_KIND: &str = "use_declaration";
 const SCOPED_USE_LIST_KIND: &str = "scoped_use_list";
@@ -339,6 +340,10 @@ pub(crate) fn is_reflowed_list(kind: &str) -> bool {
     listed(RUST_KEYED_KINDS, kind) || listed(SCRIPT_KEYED_KINDS, kind)
 }
 
+pub(crate) fn is_glue(kind: &str) -> bool {
+    [RUST_GLUE_KINDS, SCRIPT_GLUE_KINDS, JSON_GLUE_KINDS].iter().any(|kinds| listed(kinds, kind))
+}
+
 fn grammar(language: StructuralLanguage) -> Grammar {
     match language {
         StructuralLanguage::Rust => Grammar {
@@ -449,6 +454,27 @@ impl<'a> SideTree<'a> {
 
     fn entity_at(&self, position: usize) -> Option<&'a EntityKey> {
         self.entities.get(&position).copied()
+    }
+
+    fn same_line(&self, left: usize, right: usize) -> Result<bool> {
+        let gap = self.node(left)?.span.end..self.node(right)?.span.start;
+        let gap = self.blob.source.get(gap).ok_or_else(invalid_tree)?;
+        Ok(!gap.contains(&LINE_FEED) && !self.text(left)?.ends_with(&[LINE_FEED]))
+    }
+
+    fn neighbours(&self, position: usize) -> Result<(Option<usize>, Option<usize>)> {
+        let parent = self.parent(position)?.ok_or_else(invalid_tree)?;
+        let mut before = None;
+        for sibling in self.children(parent)? {
+            if *sibling == position || self.is_comma(*sibling)? {
+                continue;
+            }
+            if *sibling > position {
+                return Ok((before, Some(*sibling)));
+            }
+            before = Some(*sibling);
+        }
+        Ok((before, None))
     }
 
     fn first_entity(&self, position: usize) -> Result<Option<&'a EntityKey>> {
@@ -1464,6 +1490,47 @@ impl<'a> Context<'a> {
         Ok(true)
     }
 
+    fn detached_glue(
+        &self,
+        state: &mut State,
+        children: &[MergedChild],
+    ) -> Flow<Option<ConflictReason>> {
+        for (index, child) in children.iter().enumerate() {
+            state.budget.spend(1)?;
+            if child.role != ChildRole::Glue || child.places.base.is_some() {
+                continue;
+            }
+            for side in [BlobSide::Ours, BlobSide::Theirs] {
+                let Some(node) = child.places.on(side) else {
+                    continue;
+                };
+                let tree = self.tree(side);
+                state.budget.spend(children.len())?;
+                let (before, after) = tree.neighbours(node)?;
+                let trails = before.map(|left| tree.same_line(left, node)).transpose()?;
+                let leads = after.map(|right| tree.same_line(node, right)).transpose()?;
+                let left = before.filter(|_| trails == Some(true));
+                let right = after.filter(|_| trails != Some(true) || leads == Some(true));
+                let previous = index.checked_sub(1).and_then(|previous| children.get(previous));
+                let next = children.get(index + 1);
+                for (attached, printed) in [(left, previous), (right, next)] {
+                    if attached.is_none()
+                        || printed.and_then(|child| child.places.on(side)) == attached
+                    {
+                        continue;
+                    }
+                    let kept = children.iter().any(|child| child.places.on(side) == attached);
+                    return Ok(Some(if kept {
+                        ConflictReason::MoveEdit
+                    } else {
+                        ConflictReason::DeleteEdit
+                    }));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn items_span(&self, items: &[Item]) -> Result<ByteSpan> {
         let first = items.first().ok_or_else(invalid_tree)?;
         let last = items.last().ok_or_else(invalid_tree)?;
@@ -1740,6 +1807,11 @@ impl Merger<'_> {
         }
         if !gaps.is_empty() {
             return Err(invalid_tree().into());
+        }
+        if self.state.conflicts.is_empty()
+            && let Some(reason) = self.context.detached_glue(&mut self.state, &children)?
+        {
+            return self.conflict_node(base, ours, theirs, reason);
         }
         Ok(MergedNode::Rebuilt { side: BlobSide::Ours, node: ours, children, separator })
     }

@@ -157,6 +157,23 @@ fn syntax_regression_declines() {
     );
 }
 
+fn resolve(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let parsed =
+        parse_structural_triplet(RUST_PATH, base.as_bytes(), ours.as_bytes(), theirs.as_bytes());
+    let StructuralParseOutcome::Parsed(triplet) = parsed.expect("parse operation") else {
+        panic!("parse declined: {base}");
+    };
+    let StructuralMergeOutcome::Merged(plan) =
+        merge_structural_triplet(RUST_PATH, &triplet).expect("merge operation")
+    else {
+        return None;
+    };
+    match print_merge_plan(&triplet, &plan).expect("print operation") {
+        PrintOutcome::Printed(text) => Some(String::from_utf8(text).expect("utf-8 text")),
+        PrintOutcome::Declined(_) => None,
+    }
+}
+
 #[test]
 fn neighbouring_changes_keep_blank_lines_comments_and_line_endings() {
     let base = concat!(
@@ -176,5 +193,52 @@ fn neighbouring_changes_keep_blank_lines_comments_and_line_endings() {
             print(RUST_PATH, base.as_bytes(), ours.as_bytes(), theirs.as_bytes()),
             PrintOutcome::Printed(expected.into_bytes())
         );
+    }
+    let functions = "fn a() {}\n\nfn b() {}\n\nfn c() {}\n";
+    let variants = "enum Kind {\n    // letters\n    A, B,\n    // digits\n    One, Two,\n}\n";
+    let constants = "const A: u8 = 1; // a\nconst B: u8 = 1;\nconst C: u8 = 1;\n";
+    let cases = [
+        (
+            variants,
+            variants.replace("One, ", ""),
+            variants.replace("One, ", "One, Half, "),
+            Some(variants.replace("One", "Half")),
+        ),
+        (
+            constants,
+            constants.replace("const B: u8 = 1;\n", ""),
+            constants.replace("const B: u8 = 1;", "const B: u8 = 1; // b"),
+            None,
+        ),
+        (
+            functions,
+            functions.replace("fn b() {}\n\n", ""),
+            functions.replace("fn b", "#[cfg(test)]\nfn b"),
+            None,
+        ),
+        (
+            functions,
+            functions.replace("fn b() {}\n\n", ""),
+            functions.replace("\n\nfn b", "\n\n\nfn b"),
+            None,
+        ),
+        (
+            functions,
+            "fn a() {}\n\nfn c() {}\n\nfn b() {}\n".to_owned(),
+            functions.replace("fn b", "// Second.\nfn b"),
+            None,
+        ),
+        (
+            functions,
+            functions.replace("fn b", "fn left() {}\n\nfn b"),
+            functions.replace("fn b", "/// Right.\nfn right() {}\n\nfn b"),
+            Some(functions.replace("fn b", "fn left() {}\n\n/// Right.\nfn right() {}\n\nfn b")),
+        ),
+    ];
+    for (base, ours, theirs, expected) in cases {
+        if expected.is_none() {
+            assert_eq!(resolve(base, &theirs, &ours), None, "{theirs}{ours}");
+        }
+        assert_eq!(resolve(base, &ours, &theirs), expected, "{ours}{theirs}");
     }
 }

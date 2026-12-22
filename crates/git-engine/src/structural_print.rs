@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use shared_errors::Result;
 
 use crate::structural_merge::{
     ChildRole, MergePlan, MergedChild, MergedNode, Places, STRUCTURAL_MERGE_VERSION, Separator,
-    is_reflowed_list,
+    is_glue, is_reflowed_list,
 };
 use crate::structural_parse::{
     BlobSide, MAX_STRUCTURAL_BLOB_BYTES, ParsedBlob, ParsedNode, ParsedTriplet,
@@ -27,6 +27,7 @@ pub enum PrintDeclineReason {
     UnresolvedConflict,
     SyntaxRegression,
     ReparseDeclined,
+    Unproven,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +42,8 @@ type Gap = Vec<u8>;
 const CHANGED_SIDES: [BlobSide; 2] = [BlobSide::Ours, BlobSide::Theirs];
 const ROOT_PLACES: Places = Places { base: Some(0), ours: Some(0), theirs: Some(0) };
 const LIST_ITEM_GAP: &[u8] = b" ";
+const LINE_FEED: u8 = b'\n';
+const FILE_EDGE: &[u8] = b"\0";
 
 pub fn print_merge_plan(triplet: &ParsedTriplet, plan: &MergePlan) -> Result<PrintOutcome> {
     if !plan.conflicts().is_empty() {
@@ -58,10 +61,12 @@ pub fn print_merge_plan(triplet: &ParsedTriplet, plan: &MergePlan) -> Result<Pri
         }
         _ => return Ok(PrintOutcome::Declined(PrintDeclineReason::MalformedPlan)),
     };
-    let candidate = match Printer::new(triplet).document(root) {
-        Ok(candidate) => candidate,
+    let printer = Printer::new(triplet);
+    let printed = match printer.document(root) {
+        Ok(printed) => printed,
         Err(reason) => return Ok(PrintOutcome::Declined(reason)),
     };
+    let candidate = &printed.bytes;
     if candidate.len() > MAX_STRUCTURAL_BLOB_BYTES {
         return Ok(PrintOutcome::Declined(PrintDeclineReason::ReparseDeclined));
     }
@@ -72,8 +77,13 @@ pub fn print_merge_plan(triplet: &ParsedTriplet, plan: &MergePlan) -> Result<Pri
         StructuralLanguage::Json => JSON_PATH,
         StructuralLanguage::VueScript => VUE_PATH,
     };
-    match parse_structural_triplet(path, &candidate, &candidate, &candidate)? {
-        StructuralParseOutcome::Parsed(_) => Ok(PrintOutcome::Printed(candidate)),
+    match parse_structural_triplet(path, candidate, candidate, candidate)? {
+        StructuralParseOutcome::Parsed(reparsed) => {
+            Ok(match printer.prove(&printed, &reparsed.ours) {
+                Ok(()) => PrintOutcome::Printed(printed.bytes),
+                Err(reason) => PrintOutcome::Declined(reason),
+            })
+        }
         StructuralParseOutcome::Declined(decline) => {
             let reason = match decline.reason {
                 StructuralDeclineReason::MalformedSyntax
@@ -101,6 +111,65 @@ fn settle<T: PartialEq>(
             }
         }
         (ours, theirs) => Ok(ours.or(theirs)),
+    }
+}
+
+fn lines_without_commas(source: &[u8]) -> Vec<Vec<u8>> {
+    source
+        .split(|byte| *byte == LINE_FEED)
+        .map(|line| line.iter().copied().filter(|byte| !COMMA.contains(byte)).collect())
+        .collect()
+}
+
+fn line_steps(lines: &[Vec<u8>]) -> Vec<(&[u8], &[u8], usize)> {
+    let mut steps = Vec::new();
+    let (mut left, mut blank_lines) = (FILE_EDGE, 0_usize);
+    for line in lines.iter().map(Vec::as_slice).chain([FILE_EDGE]) {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            blank_lines += 1;
+        } else {
+            steps.push((left, line, blank_lines));
+            (left, blank_lines) = (line, 0);
+        }
+    }
+    steps
+}
+
+#[derive(Default)]
+struct Printed<'a> {
+    bytes: Vec<u8>,
+    leaves: Vec<&'a [u8]>,
+    joined_items: BTreeSet<usize>,
+}
+
+struct Siblings {
+    matched: BTreeMap<usize, Places>,
+    printed: BTreeSet<(BlobSide, usize)>,
+}
+
+impl Siblings {
+    fn new(children: &[MergedChild]) -> PrintResult<Self> {
+        let mut siblings = Self { matched: BTreeMap::new(), printed: BTreeSet::new() };
+        for places in children.iter().map(|child| child.places) {
+            if let Some(base) = places.base {
+                siblings.matched.insert(base, places);
+            }
+            for side in CHANGED_SIDES {
+                if let Some(node) = places.on(side)
+                    && !siblings.printed.insert((side, node))
+                {
+                    return Err(PrintDeclineReason::OverlappingSpans);
+                }
+            }
+        }
+        Ok(siblings)
+    }
+
+    fn paired(&self, side: BlobSide, base: usize, node: usize) -> bool {
+        match self.matched.get(&base) {
+            Some(places) => places.on(side) == Some(node),
+            None => !self.printed.contains(&(side, node)),
+        }
     }
 }
 
@@ -147,6 +216,22 @@ impl<'a> SideLayout<'a> {
 
     fn text(&self, range: Range<usize>) -> PrintResult<&'a [u8]> {
         self.blob.source.get(range).ok_or(PrintDeclineReason::OverlappingSpans)
+    }
+
+    fn leaves(&self, node: usize, into: &mut Vec<&'a [u8]>) -> PrintResult<()> {
+        let own = self.node(node)?;
+        let mut child = self.first.get(&node).copied().filter(|_| !is_glue(&own.kind));
+        if child.is_none() {
+            let text = self.text(own.span.clone())?;
+            if !text.iter().all(u8::is_ascii_whitespace) {
+                into.push(text);
+            }
+        }
+        while let Some(node) = child {
+            self.leaves(node, into)?;
+            child = self.next.get(&node).copied();
+        }
+        Ok(())
     }
 
     fn before_node(&self, node: usize) -> PrintResult<&'a [u8]> {
@@ -233,11 +318,40 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn document(&self, root: &MergedNode) -> PrintResult<Vec<u8>> {
-        let mut document = self.edge(ROOT_PLACES, SideLayout::before_node)?.to_vec();
-        document.extend(self.render(ROOT_PLACES, root, 0)?);
-        document.extend_from_slice(self.edge(ROOT_PLACES, SideLayout::after_node)?);
-        Ok(document)
+    fn document(&self, root: &MergedNode) -> PrintResult<Printed<'a>> {
+        let mut output = Printed::default();
+        output.bytes.extend_from_slice(self.edge(ROOT_PLACES, SideLayout::before_node)?);
+        self.render(ROOT_PLACES, root, 0, &mut output)?;
+        output.bytes.extend_from_slice(self.edge(ROOT_PLACES, SideLayout::after_node)?);
+        Ok(output)
+    }
+
+    fn prove(&self, printed: &Printed<'a>, reparsed: &ParsedBlob) -> PrintResult<()> {
+        let mut leaves = Vec::new();
+        SideLayout::new(reparsed).leaves(0, &mut leaves)?;
+        if leaves != printed.leaves {
+            return Err(PrintDeclineReason::Unproven);
+        }
+        let inputs = CHANGED_SIDES.map(|side| lines_without_commas(&self.side(side).blob.source));
+        let known: BTreeSet<&[u8]> = inputs.iter().flatten().map(Vec::as_slice).collect();
+        let result = lines_without_commas(&printed.bytes);
+        let mut start = 0;
+        for (raw, line) in printed.bytes.split(|byte| *byte == LINE_FEED).zip(&result) {
+            let end = start + raw.len();
+            let joined = printed.joined_items.range(start..=end).next().is_some();
+            if !joined && !known.contains(line.as_slice()) {
+                return Err(PrintDeclineReason::Unproven);
+            }
+            start = end + 1;
+        }
+        let mut spacing: BTreeMap<(&[u8], &[u8]), BTreeSet<usize>> = BTreeMap::new();
+        for (left, right, blank_lines) in inputs.iter().flat_map(|lines| line_steps(lines)) {
+            spacing.entry((left, right)).or_default().insert(blank_lines);
+        }
+        let kept = line_steps(&result).into_iter().all(|(left, right, blank_lines)| {
+            spacing.get(&(left, right)).is_none_or(|seen| seen.contains(&blank_lines))
+        });
+        if kept { Ok(()) } else { Err(PrintDeclineReason::Unproven) }
     }
 
     fn edge(
@@ -250,14 +364,21 @@ impl<'a> Printer<'a> {
             .ok_or(PrintDeclineReason::MalformedPlan)
     }
 
-    fn render(&self, places: Places, merged: &MergedNode, depth: usize) -> PrintResult<Vec<u8>> {
+    fn render(
+        &self,
+        places: Places,
+        merged: &MergedNode,
+        depth: usize,
+        output: &mut Printed<'a>,
+    ) -> PrintResult<()> {
         if depth > crate::structural_parse::MAX_STRUCTURAL_DEPTH {
             return Err(PrintDeclineReason::MalformedPlan);
         }
         match merged {
             MergedNode::Source { side, node, .. } => {
                 let layout = self.side(*side);
-                Ok(layout.text(layout.node(*node)?.span.clone())?.to_vec())
+                output.bytes.extend_from_slice(layout.text(layout.node(*node)?.span.clone())?);
+                layout.leaves(*node, &mut output.leaves)
             }
             MergedNode::Rebuilt { side, node, children, separator } => {
                 let frame = Frame {
@@ -266,7 +387,7 @@ impl<'a> Printer<'a> {
                     commas: separator.is_some(),
                     reflowed: is_reflowed_list(&self.side(*side).node(*node)?.kind),
                 };
-                self.render_frame(frame, places, children, separator.as_ref(), depth)
+                self.render_frame(frame, places, children, separator.as_ref(), depth, output)
             }
             MergedNode::Conflict { .. } => Err(PrintDeclineReason::UnresolvedConflict),
         }
@@ -279,46 +400,35 @@ impl<'a> Printer<'a> {
         children: &[MergedChild],
         separator: Option<&Separator>,
         depth: usize,
-    ) -> PrintResult<Vec<u8>> {
+        output: &mut Printed<'a>,
+    ) -> PrintResult<()> {
         if children.is_empty() && self.side(frame.side).first.contains_key(&frame.node) {
             return Err(PrintDeclineReason::MalformedPlan);
         }
-        let matched: BTreeMap<usize, Places> = children
-            .iter()
-            .filter_map(|child| child.places.base.map(|base| (base, child.places)))
-            .collect();
-        let mut output = self.edge(places, SideLayout::leading)?.to_vec();
+        let siblings = Siblings::new(children)?;
+        output.bytes.extend_from_slice(self.edge(places, SideLayout::leading)?);
         let mut previous: Option<&MergedChild> = None;
         let mut original_gap = None;
         let mut pending_separator = false;
-        let mut used_spans: Vec<(BlobSide, &Range<usize>)> = Vec::new();
         for child in children {
-            if let MergedNode::Source { side, node, .. } | MergedNode::Rebuilt { side, node, .. } =
-                &child.node
-            {
-                let span = &self.side(*side).node(*node)?.span;
-                if used_spans.iter().any(|(used_side, used)| {
-                    used_side == side && span.start < used.end && used.start < span.end
-                }) {
-                    return Err(PrintDeclineReason::OverlappingSpans);
-                }
-                used_spans.push((*side, span));
-            }
+            let left_places = previous.map_or(Places::default(), |left| left.places);
+            self.keeps_layout_changes(frame, left_places, child.places, &siblings)?;
             if let Some(left) = previous {
                 if let Some(separator) = separator.filter(|separator| {
                     pending_separator && (child.role != ChildRole::Token || separator.trailing)
                 }) {
-                    output.extend_from_slice(separator.text.as_bytes());
+                    output.bytes.extend_from_slice(separator.text.as_bytes());
                     pending_separator = false;
                 }
-                output.extend(if frame.reflowed {
-                    self.list_gap(frame, left, child)?
-                } else {
-                    self.keeps_layout_changes(frame, left.places, child.places, &matched)?;
-                    self.item_gap(frame, left.places, child.places, original_gap.as_ref())?
-                });
+                let gap = self.child_gap(frame, left, child, original_gap.as_ref())?;
+                let same_line =
+                    !gap.contains(&LINE_FEED) && output.bytes.last() != Some(&LINE_FEED);
+                output.bytes.extend(gap);
+                if frame.reflowed || (frame.commas && same_line) {
+                    output.joined_items.insert(output.bytes.len());
+                }
             }
-            output.extend(self.render(child.places, &child.node, depth + 1)?);
+            self.render(child.places, &child.node, depth + 1, output)?;
             if child.role == ChildRole::Element {
                 pending_separator = true;
             }
@@ -327,13 +437,11 @@ impl<'a> Printer<'a> {
             }
             previous = Some(child);
         }
-        if let Some(separator) =
-            separator.filter(|separator| pending_separator && separator.trailing)
-        {
-            output.extend_from_slice(separator.text.as_bytes());
+        if let Some(last) = previous {
+            self.keeps_layout_changes(frame, last.places, Places::default(), &siblings)?;
         }
-        output.extend_from_slice(self.edge(places, SideLayout::trailing)?);
-        Ok(output)
+        output.bytes.extend_from_slice(self.edge(places, SideLayout::trailing)?);
+        Ok(())
     }
 
     fn gap_after(&self, side: BlobSide, left: Places, frame: Frame) -> PrintResult<Option<Gap>> {
@@ -372,41 +480,60 @@ impl<'a> Printer<'a> {
         frame: Frame,
         left: Places,
         right: Places,
-        matched: &BTreeMap<usize, Places>,
+        siblings: &Siblings,
     ) -> PrintResult<()> {
-        let Some((_, base_next)) = self.base.pair_after(left.base) else {
+        if frame.reflowed {
             return Ok(());
-        };
-        let Some(partner) = matched.get(&base_next).filter(|partner| **partner != right) else {
-            return Ok(());
-        };
-        let original = self.gap_after(BlobSide::Base, left, frame)?;
+        }
         for side in CHANGED_SIDES {
-            let kept = self.gap_between(side, left, *partner, frame)?;
-            if kept.is_some() && kept != original {
-                return Err(PrintDeclineReason::AmbiguousLayout);
+            let own = self.side(side);
+            let printed = (left.on(side), right.on(side));
+            for pairs in [
+                (self.base.pair_after(left.base), own.pair_after(printed.0)),
+                (self.base.pair_before(right.base), own.pair_before(printed.1)),
+            ] {
+                if let (Some(original), Some(changed)) = pairs
+                    && printed != (Some(changed.0), Some(changed.1))
+                    && siblings.paired(side, original.0, changed.0)
+                    && siblings.paired(side, original.1, changed.1)
+                    && self.base.gap(original.0, original.1, frame)?
+                        != own.gap(changed.0, changed.1, frame)?
+                {
+                    return Err(PrintDeclineReason::AmbiguousLayout);
+                }
             }
         }
         Ok(())
     }
 
+    fn child_gap(
+        &self,
+        frame: Frame,
+        left: &MergedChild,
+        right: &MergedChild,
+        original: Option<&Gap>,
+    ) -> PrintResult<Gap> {
+        let between = |side| self.gap_between(side, left.places, right.places, frame);
+        let kept =
+            settle(between(BlobSide::Base)?, between(BlobSide::Ours)?, between(BlobSide::Theirs)?)?;
+        match kept {
+            Some(gap) => Ok(gap),
+            None if frame.reflowed => self.list_gap(frame, left, right),
+            None => self.item_gap(frame, left, right.places, original),
+        }
+    }
+
     fn item_gap(
         &self,
         frame: Frame,
-        left: Places,
+        left: &MergedChild,
         right: Places,
         original: Option<&Gap>,
     ) -> PrintResult<Gap> {
-        let between = |side| self.gap_between(side, left, right, frame);
-        if let Some(gap) =
-            settle(between(BlobSide::Base)?, between(BlobSide::Ours)?, between(BlobSide::Theirs)?)?
-        {
-            return Ok(gap);
-        }
         let after = settle(
             None,
-            self.gap_after(BlobSide::Ours, left, frame)?,
-            self.gap_after(BlobSide::Theirs, left, frame)?,
+            self.gap_after(BlobSide::Ours, left.places, frame)?,
+            self.gap_after(BlobSide::Theirs, left.places, frame)?,
         )?;
         let before = settle(
             None,
@@ -414,6 +541,7 @@ impl<'a> Printer<'a> {
             self.gap_before(BlobSide::Theirs, right, frame)?,
         )?;
         match (after, before) {
+            (Some(after), Some(_)) if left.role == ChildRole::Glue => Ok(after),
             (Some(after), Some(before)) if after == before || original == Some(&after) => {
                 Ok(before)
             }
@@ -424,13 +552,6 @@ impl<'a> Printer<'a> {
     }
 
     fn list_gap(&self, frame: Frame, left: &MergedChild, right: &MergedChild) -> PrintResult<Gap> {
-        let between = |side| self.gap_between(side, left.places, right.places, frame);
-        let (base, ours, theirs) =
-            (between(BlobSide::Base)?, between(BlobSide::Ours)?, between(BlobSide::Theirs)?);
-        let kept = if ours == base { theirs.or(ours) } else { ours.or(theirs) };
-        if let Some(gap) = kept {
-            return Ok(gap);
-        }
         let own = self.side(frame.side);
         let bracket = match (left.role, right.role) {
             (_, ChildRole::Token) => own.pair_before(right.places.on(frame.side)),

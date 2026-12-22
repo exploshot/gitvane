@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process;
+use test_support::commit_staged_to;
 
 use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
@@ -41,12 +42,7 @@ fn commit(
     message: &str,
     parent: &git2::Commit<'_>,
 ) -> Oid {
-    let mut index = repo.index().expect("index must be readable");
-    let tree_oid = index.write_tree().expect("tree must be writable from index");
-    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-    let signature = test_signature();
-    repo.commit(update_ref, &signature, &signature, message, &tree, &[parent])
-        .expect("commit must succeed")
+    commit_staged_to(repo, update_ref, &[parent.id()], message, &test_signature())
 }
 
 fn build_fixture() -> Fixture {

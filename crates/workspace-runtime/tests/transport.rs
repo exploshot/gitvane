@@ -1,4 +1,5 @@
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use git_fixtures::commit_blob_tree;
 #[path = "common/guarded_transport_execution.rs"]
 mod guarded_transport_execution;
 use guarded_transport_execution::execute_transport;
@@ -30,16 +31,12 @@ impl CredentialSource for Credentials {
     }
 }
 fn bare_commit(repo: &git2::Repository, parent: Option<git2::Oid>, body: &str) -> git2::Oid {
-    let blob = repo.blob(body.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert("file.txt", blob, 0o100644).unwrap();
-    let id = builder.write().unwrap();
-    let tree = repo.find_tree(id).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let parent = parent.map(|id| repo.find_commit(id).unwrap());
-    let parents: Vec<_> = parent.iter().collect();
-    repo.commit(Some("refs/heads/main"), &signature, &signature, body, &tree, &parents).unwrap()
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    let parents: Vec<_> = parent.into_iter().collect();
+    let files = [("file.txt", body)];
+    commit_blob_tree(repo, Some("refs/heads/main"), &parents, &files, body, &signature)
 }
+
 #[tokio::test]
 async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
     let root = tempfile::tempdir().unwrap();

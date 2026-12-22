@@ -28,9 +28,8 @@ fn commit(fixture: &common::Fixture, content: &str, message: &str) -> git2::Oid 
 }
 
 fn configure_committer(fixture: &common::Fixture) {
+    test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
     let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
     config.set_bool("commit.gpgsign", false).unwrap();
 }
 

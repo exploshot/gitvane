@@ -33,14 +33,7 @@ fn commit_readme_change(fixture: &Fixture, message: &str) {
 }
 
 fn stage_readme_change(fixture: &Fixture, body: &str) {
-    stage_file_change(fixture, README_FILE, body);
-}
-
-fn stage_file_change(fixture: &Fixture, relative: &str, body: &str) {
-    write_file(fixture.directory.path(), relative, body);
-    let mut index = fixture.repository.index().unwrap();
-    index.add_path(Path::new(relative)).unwrap();
-    index.write().unwrap();
+    test_support::write_and_stage(&fixture.repository, README_FILE, body);
 }
 
 struct Fixture {

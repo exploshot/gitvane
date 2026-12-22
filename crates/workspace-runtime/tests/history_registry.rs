@@ -7,10 +7,7 @@ use workspace_runtime::mutations::MutationOperation;
 async fn gui_revert_conflict_restores_clean_checkout() {
     let (_root, path, scope, scheduler) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
-    let mut config = repo.config().unwrap();
-    config.set_str("user.name", "Fixture").unwrap();
-    config.set_str("user.email", "fixture@example.test").unwrap();
-    drop(config);
+    git_fixtures::configure_identity(&repo, "Fixture", "fixture@example.test");
     let mut previous = repo.head().unwrap().peel_to_commit().unwrap().id();
     let mut reverted = previous;
     for (content, message) in [("second\n", "second"), ("third\n", "third")] {

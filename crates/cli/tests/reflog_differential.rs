@@ -18,9 +18,8 @@ fn git(path: &Path, args: &[&str]) -> Output {
 }
 
 fn configure_identity(fixture: &common::Fixture) {
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
     let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
     config.set_bool("commit.gpgsign", false).unwrap();
 }
 

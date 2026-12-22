@@ -103,6 +103,7 @@ use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
+use workspace_runtime::waiting_tool_calls::WaitingToolCalls;
 
 const AGENT_WORKERS: usize = 4;
 const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
@@ -1056,6 +1057,7 @@ impl RunMcpHost for RejectingMcpHost {
         _grant: RunToolGrant,
         _effective: shared_types::repository_configuration::EffectiveConfiguration,
         relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
+        _waiting: Arc<WaitingToolCalls>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             drain_relay_channel(&channel).await;
@@ -1088,6 +1090,7 @@ impl RunMcpHost for CleanClosingMcpHost {
         _grant: RunToolGrant,
         _effective: shared_types::repository_configuration::EffectiveConfiguration,
         relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
+        _waiting: Arc<WaitingToolCalls>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             drain_relay_channel(&channel).await;

@@ -15,7 +15,8 @@ use shared_errors::{
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::{
-    AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField, ResetTime, ToolIdentifier,
+    AGENT_CLI_TOOL_TIMEOUT, AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField,
+    ResetTime, ToolIdentifier,
 };
 use shared_types::repository_insights::{
     AgentRunUsage, MAX_AGENT_RUN_COST_MICROS_USD, MAX_AGENT_RUN_TOKENS,
@@ -958,7 +959,12 @@ impl ClaudeCodeDriver {
         let mut servers = serde_json::Map::new();
         servers.insert(
             "gitvane".to_owned(),
-            serde_json::json!({"command": GUEST_MCP_RELAY, "args": []}),
+            serde_json::json!({
+                "command": GUEST_MCP_RELAY,
+                "args": [],
+                "timeout": u64::try_from(AGENT_CLI_TOOL_TIMEOUT.as_millis())
+                    .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?,
+            }),
         );
         if let Some(reference) = &staged_bundle {
             servers.insert("gitvane_conflict_bundle".to_owned(), serde_json::json!({
@@ -1095,6 +1101,8 @@ impl CodexDriver {
             format!("mcp_servers.gitvane.command=\"{GUEST_MCP_RELAY}\""),
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),
+            "-c".to_owned(),
+            format!("mcp_servers.gitvane.tool_timeout_sec={}", AGENT_CLI_TOOL_TIMEOUT.as_secs()),
             "exec".to_owned(),
             "--json".to_owned(),
             "--model".to_owned(),

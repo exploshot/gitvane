@@ -1,11 +1,13 @@
 use agent_mcp::broker::{
-    MAX_TOOL_DEADLINE, ReadCheckpoint, ToolBroker, ToolReadSource, dispatch_tool_call,
+    MAX_TOOL_DEADLINE, ReadCheckpoint, ToolBroker, ToolReadSource, dispatch_permitted_call,
+    dispatch_tool_call,
 };
 use serde_json::json;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, ToolCallInput, ToolDecision, ToolResult,
+    GitVaneTool, RunToolGrant, ToolCallAnswer, ToolCallInput, ToolDecision, ToolDecisionSource,
+    ToolResult,
 };
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, MergeConflict, RepositoryStatus,
@@ -16,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::waiting_tool_calls::{CallAnswer, ToolCallPermit, WaitingToolCalls};
 
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -33,6 +36,7 @@ struct FakeSource {
     entered: Arc<Notify>,
     dropped: Arc<AtomicBool>,
     delay: Duration,
+    decision: ToolDecision,
 }
 
 struct ReadGuard(Arc<AtomicBool>);
@@ -51,6 +55,7 @@ impl FakeSource {
             entered: Arc::new(Notify::new()),
             dropped: Arc::new(AtomicBool::new(false)),
             delay: Duration::ZERO,
+            decision: ToolDecision::Allowed,
         }
     }
 
@@ -62,7 +67,7 @@ impl FakeSource {
 
 impl ToolReadSource for FakeSource {
     async fn authorize(&self, _grant: &RunToolGrant, _tool: GitVaneTool) -> Result<ToolDecision> {
-        Ok(ToolDecision::Allowed)
+        Ok(self.decision)
     }
 
     async fn repository_identity(&self, _grant: &RunToolGrant) -> Result<String> {
@@ -154,6 +159,53 @@ async fn status_reads_the_admitted_repository_and_returns_clean_state() {
     let operations = source.operations.lock().await;
     assert_eq!(operations.len(), 1);
     assert!(matches!(operations[0], ReadOperation::Status {}));
+}
+
+async fn permit(grant: &RunToolGrant, input: &ToolCallInput) -> ToolCallPermit {
+    let waiting = Arc::<WaitingToolCalls>::default();
+    let mut wait = waiting.register(grant, 1, input).unwrap();
+    let call = waiting.list().unwrap().remove(0);
+    let (call_id, argument_sha256) = (call.call_id, call.argument_sha256);
+    waiting.answer(&ToolCallAnswer { call_id, argument_sha256, approve: true }).unwrap();
+    match wait.answer_within(NORMAL_DEADLINE).await.unwrap() {
+        CallAnswer::Approved(permit) => permit,
+        CallAnswer::Denied | CallAnswer::Pending => panic!("the call was not approved"),
+    }
+}
+
+#[tokio::test]
+async fn a_permit_runs_only_its_own_call_while_nothing_but_the_approval_is_missing() {
+    let mut source = FakeSource::new(vec![status(BASE_OID), status(BASE_OID)]);
+    source.decision = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
+    let broker = ToolBroker::new(source.clone(), NORMAL_DEADLINE).unwrap();
+    let grant = grant(Vec::new());
+    let call = input("repository_status", json!({}));
+    let denied = |outcome: Result<_>| {
+        let reason = outcome.map(drop).unwrap_err();
+        let denied = Error::AgentTooling { reason: AgentToolingRejection::Denied };
+        assert_eq!(reason.code(), denied.code());
+    };
+
+    denied(dispatch_tool_call(&broker, &grant, call.clone()).await);
+    let allowed = permit(&grant, &call).await;
+    dispatch_permitted_call(&broker, &grant, call.clone(), allowed).await.unwrap();
+    let foreign = permit(&grant, &input("commit_diff", json!({"path": "file.txt"}))).await;
+    denied(dispatch_permitted_call(&broker, &grant, call.clone(), foreign).await);
+    let next_fence = RunToolGrant::new(
+        grant.run_id(),
+        FENCE + 1,
+        DIGEST.to_owned(),
+        Vec::new(),
+        grant.expires_at_ms(),
+    )
+    .unwrap();
+    let stale = permit(&grant, &call).await;
+    denied(dispatch_permitted_call(&broker, &next_fence, call.clone(), stale).await);
+    source.decision = ToolDecision::Denied { source: ToolDecisionSource::RunFence };
+    let ended = ToolBroker::new(source.clone(), NORMAL_DEADLINE).unwrap();
+    let late = permit(&grant, &call).await;
+    denied(dispatch_permitted_call(&ended, &grant, call, late).await);
+    assert_eq!(source.operations.lock().await.len(), 1);
 }
 
 #[tokio::test]

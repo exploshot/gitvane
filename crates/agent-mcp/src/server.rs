@@ -35,11 +35,12 @@ use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 use workspace_runtime::agent_tooling::{HOST_TOOL_SERVER, RunTooling, ToolingSource};
+use workspace_runtime::waiting_tool_calls::{CallAnswer, ToolCallPermit, WaitingToolCalls};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const MCP_SERVER_NAME: &str = "gitvane";
@@ -53,6 +54,12 @@ const BATCH_REFUSED: &str = "batch_refused";
 const INBOUND_LINE_REJECTED: &str = "inbound_line_rejected";
 const HELLO_LINE_REJECTED: &str = "hello_line_rejected";
 const INITIAL_AUDIT_ELAPSED_MS: u64 = 0;
+const WAIT_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const TOOL_DESCRIPTION: &str = "GitVane tool";
+const ASKING_TOOL_DESCRIPTION: &str = "GitVane tool. The user has to approve every call; it can \
+    take ten minutes and is denied without an answer, so call it only when the task needs it.";
+const NEEDS_USER_APPROVAL: ToolDecision =
+    ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
 pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;
 
 struct RawMessage {
@@ -391,6 +398,16 @@ pub trait ToolExecutor: Send + Sync {
         input: ToolCallInput,
     ) -> impl Future<Output = Result<ToolCallOutput>> + Send;
 
+    fn execute_once(
+        &self,
+        grant: &RunToolGrant,
+        input: ToolCallInput,
+        permit: ToolCallPermit,
+    ) -> impl Future<Output = Result<ToolCallOutput>> + Send {
+        let _ = (grant, input, permit);
+        async { Err(rejected(AgentToolingRejection::Denied)) }
+    }
+
     fn authorize_bus(
         &self,
         grant: &RunToolGrant,
@@ -423,6 +440,7 @@ pub struct GitVaneToolServer<A, E, U> {
     authority: Arc<A>,
     executor: Arc<E>,
     audit: Arc<U>,
+    waiting: Arc<WaitingToolCalls>,
     authenticator: RelayAuthenticator,
 }
 
@@ -430,6 +448,8 @@ struct RunHandler<A, E, U> {
     authority: Arc<A>,
     executor: Arc<E>,
     audit: Arc<U>,
+    waiting: Arc<WaitingToolCalls>,
+    used_once: Mutex<Vec<GitVaneTool>>,
     grant: RunToolGrant,
     fence: RepositoryLeaseFence,
     sequence: AtomicU64,
@@ -446,11 +466,12 @@ impl Drop for AbortBridge {
 impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static>
     GitVaneToolServer<A, E, U>
 {
-    pub fn new(authority: A, executor: E, audit: U) -> Self {
+    pub fn new(authority: A, executor: E, audit: U, waiting: Arc<WaitingToolCalls>) -> Self {
         Self {
             authority: Arc::new(authority),
             executor: Arc::new(executor),
             audit: Arc::new(audit),
+            waiting,
             authenticator: RelayAuthenticator::new(),
         }
     }
@@ -505,6 +526,8 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),
             audit: Arc::clone(&self.audit),
+            waiting: Arc::clone(&self.waiting),
+            used_once: Mutex::default(),
             grant,
             fence,
             sequence: AtomicU64::new(0),
@@ -879,6 +902,47 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         self.audit.append(&record).await
     }
 
+    async fn decide(&self, tool: GitVaneTool) -> Result<ToolDecision> {
+        let decision = self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await?;
+        if decision == ToolDecision::Allowed && !self.grant.approved_tools().contains(&tool) {
+            return Ok(ToolDecision::Denied { source: ToolDecisionSource::Validation });
+        }
+        Ok(decision)
+    }
+
+    async fn may_ask_for(&self, tool: GitVaneTool) -> bool {
+        self.grant.may_ask_for(&self.used_once.lock().await, tool)
+    }
+
+    async fn ask_user(
+        &self,
+        input: &ToolCallInput,
+        sequence: u64,
+    ) -> Result<Option<ToolCallPermit>> {
+        let tool = input.tool();
+        if !self.may_ask_for(tool).await {
+            return Ok(None);
+        }
+        let mut wait = self.waiting.register(&self.grant, sequence, input)?;
+        loop {
+            match wait.answer_within(WAIT_CHECK_INTERVAL).await? {
+                CallAnswer::Approved(permit) => {
+                    let mut used_once = self.used_once.lock().await;
+                    let allowed = self.grant.may_ask_for(&used_once, tool);
+                    if allowed {
+                        used_once.push(tool);
+                    }
+                    return Ok(allowed.then_some(permit));
+                }
+                CallAnswer::Denied => return Ok(None),
+                CallAnswer::Pending => {}
+            }
+            if self.decide(tool).await? != NEEDS_USER_APPROVAL {
+                return Ok(None);
+            }
+        }
+    }
+
     async fn call(
         &self,
         request: CallToolRequestParams,
@@ -911,9 +975,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let mut failed_decision = ToolDecision::AuthorizationFailed;
         let outcome: Result<(ToolDecision, CallToolResult)> = async {
             let mut decision = match tool {
-                Some(tool) if valid_payload && self.grant.approved_tools().contains(&tool) => {
-                    self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await?
-                }
+                Some(tool) if valid_payload => self.decide(tool).await?,
                 None if valid_payload && bus_tool.is_some() => {
                     if self
                         .executor
@@ -931,6 +993,16 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 }
                 _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
             };
+            let input = tool.map(|_| tool_call_input(&request));
+            let mut permit = None;
+            if decision == NEEDS_USER_APPROVAL
+                && let Some(Ok(input)) = &input
+            {
+                permit = self.ask_user(input, sequence).await?;
+                if permit.is_some() {
+                    decision = ToolDecision::Allowed;
+                }
+            }
             failed_decision = decision;
             let result = if decision == ToolDecision::Allowed {
                 if let Some(bus_tool) = bus_tool {
@@ -969,29 +1041,23 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                         result
                     }
                 } else {
-                    let arguments = match &request.arguments {
-                        Some(arguments) => json!(arguments),
-                        None => json!({}),
-                    };
-                    let input: std::result::Result<ToolCallInput, _> =
-                        serde_json::from_value(json!({"name": name, "arguments": arguments}));
                     match input {
-                        Ok(input) => {
-                            let output =
-                                self.executor.execute(&self.grant, input).await.inspect_err(
-                                    |error| {
-                                        if matches!(
-                                            error,
-                                            Error::AgentTooling {
-                                                reason: AgentToolingRejection::Denied
-                                            }
-                                        ) {
-                                            failed_decision = ToolDecision::Denied {
-                                                source: ToolDecisionSource::Broker,
-                                            };
-                                        }
-                                    },
-                                )?;
+                        Some(Ok(input)) => {
+                            let executed = match permit {
+                                Some(permit) => {
+                                    self.executor.execute_once(&self.grant, input, permit).await
+                                }
+                                None => self.executor.execute(&self.grant, input).await,
+                            };
+                            let output = executed.inspect_err(|error| {
+                                if matches!(
+                                    error,
+                                    Error::AgentTooling { reason: AgentToolingRejection::Denied }
+                                ) {
+                                    failed_decision =
+                                        ToolDecision::Denied { source: ToolDecisionSource::Broker };
+                                }
+                            })?;
                             let encoded = serde_json::to_string(&output)
                                 .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
                             let result = if output.is_error() {
@@ -1009,7 +1075,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                                 result
                             }
                         }
-                        Err(_) => {
+                        Some(Err(_)) | None => {
                             decision =
                                 ToolDecision::Denied { source: ToolDecisionSource::Validation };
                             CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)])
@@ -1077,6 +1143,14 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
     }
 }
 
+fn tool_call_input(request: &CallToolRequestParams) -> serde_json::Result<ToolCallInput> {
+    let arguments = match &request.arguments {
+        Some(arguments) => json!(arguments),
+        None => json!({}),
+    };
+    serde_json::from_value(json!({"name": request.name, "arguments": arguments}))
+}
+
 fn valid_tool_name(name: &str) -> bool {
     name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
         && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -1125,15 +1199,14 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         _context: RequestContext<RoleServer>,
     ) -> std::result::Result<ListToolsResult, ErrorData> {
         let mut tools = Vec::new();
-        for tool in self.grant.approved_tools().iter().copied() {
-            let decision = self
-                .authority
-                .authorize(&self.grant, self.fence, tool, now_ms().map_err(mcp_error)?)
-                .await
-                .map_err(mcp_error)?;
-            if decision == ToolDecision::Allowed {
-                tools.push(Tool::new(tool.wire_name(), "GitVane tool", schema(tool)));
-            }
+        for tool in GitVaneTool::ALL {
+            let description = match self.decide(tool).await.map_err(mcp_error)? {
+                ToolDecision::Allowed => TOOL_DESCRIPTION,
+                NEEDS_USER_APPROVAL if self.may_ask_for(tool).await => ASKING_TOOL_DESCRIPTION,
+                ToolDecision::Denied { source: ToolDecisionSource::RunFence } => break,
+                _ => continue,
+            };
+            tools.push(Tool::new(tool.wire_name(), description, schema(tool)));
         }
         for tool in BusMcpTool::ALL {
             if self.executor.authorize_bus(&self.grant, tool).await.map_err(mcp_error)? {

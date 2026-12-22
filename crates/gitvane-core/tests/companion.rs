@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::companion::{CompanionHost, PairingStage, allow_companion, revoke_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
@@ -25,9 +27,10 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
+use shared_types::agent_tooling::{RunToolGrant, ToolCallInput};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
-    CompanionReply, CompanionRequest, CompanionReviewDecision, PairingLink,
+    CompanionReply, CompanionRequest, CompanionReviewDecision, CompanionToolCall, PairingLink,
 };
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
@@ -37,8 +40,11 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{AgentRunRecord, ProviderRepositoryRecord, RecordId, SqlStore};
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::operational_settings::update_app_settings;
+use workspace_runtime::waiting_tool_calls::CallAnswer;
 
 #[path = "common/memory_keychain.rs"]
 mod memory_keychain;
@@ -48,6 +54,7 @@ use memory_keychain::MemoryKeychain;
 const REPLIES: usize = 4;
 const LEFT_AFTER: Duration = Duration::from_millis(20);
 const WATCH_ENDS_WITHIN: Duration = Duration::from_secs(20);
+const ONLY_SHOWN: &str = "only-shown-while-it-waits.txt";
 const MINUTE_MS: i64 = 60_000;
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
@@ -324,6 +331,102 @@ async fn refused_actions_never_push_out_done_ones_and_a_phone_gets_ten_a_minute(
     let eleventh = begin(310, CompanionCapability::CancelRuns, burst + MINUTE_MS - 1).map(drop);
     refused(eleventh, CompanionRejection::ActionLimit);
     begin(310, CompanionCapability::CancelRuns, burst + MINUTE_MS).unwrap();
+}
+
+fn services_of(desktop: &Desktop) -> Arc<RunServices> {
+    let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).unwrap();
+    let services = RunServices::new_isolated_no_accounts(
+        desktop.session.repository_scope(),
+        Arc::clone(&desktop.store),
+        desktop.session.scheduler(),
+        Arc::new(leases),
+        DEFAULT_RUN_CAPACITY,
+        RunLaunchConfig::default(),
+    );
+    Arc::new(services.unwrap())
+}
+
+async fn shown_calls(host: &CompanionHost, phone: DeviceId) -> Vec<CompanionToolCall> {
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    host.answer(phone, CompanionRequest::PendingToolCalls, replies).await.unwrap();
+    match queued.recv().await {
+        Some(CompanionReply::PendingToolCalls { calls }) => calls,
+        reply => panic!("no waiting calls: {reply:?}"),
+    }
+}
+
+fn files_naming(directory: &Path, text: &str) -> (usize, usize) {
+    let (mut files, mut naming) = (0, 0);
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            let (inner, matching) = files_naming(&path, text);
+            files += inner;
+            naming += matching;
+        } else if path.is_file() {
+            files += 1;
+            let bytes = std::fs::read(path).unwrap();
+            naming += usize::from(bytes.windows(text.len()).any(|held| held == text.as_bytes()));
+        }
+    }
+    (files, naming)
+}
+
+#[tokio::test]
+async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_stored() {
+    let desktop = desktop();
+    let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+    let Desktop { _directory: directory, store, session, .. } = &desktop;
+    let services = services_of(&desktop);
+    let runs = Arc::clone(&services);
+    let host = CompanionHost::new(
+        Arc::clone(session),
+        Arc::new(move || Ok(Arc::clone(&runs))),
+        Arc::new(ProviderEnvironment::from_store(Arc::clone(store), SpendCaller::Cli).unwrap()),
+    );
+    let device = phone.to_hex();
+    let grant = RunToolGrant::new(run_id, 1, "c".repeat(64), Vec::new(), i64::MAX).unwrap();
+    let input: ToolCallInput =
+        serde_json::from_value(json!({"name": "commit_diff", "arguments": {"path": ONLY_SHOWN}}))
+            .unwrap();
+    let waiting = services.waiting_tool_calls();
+    let mut wait = waiting.register(&grant, 1, &input).unwrap();
+    let answer = |call: &CompanionToolCall| CompanionAction::DecideToolCall {
+        call_id: call.call_id.clone(),
+        argument_sha256: call.argument_sha256.clone(),
+        approve: true,
+    };
+
+    let hidden = shown_calls(&host, phone).await.remove(0);
+    assert_eq!((hidden.run_id, &hidden.arguments), (run_id, &None));
+    let unasked = ask(&host, phone, act(1, answer(&hidden))).await;
+    refused(unasked, CompanionRejection::CapabilityMissing);
+    allow_companion(store, &device, CompanionCapability::DecideToolCalls, true).unwrap();
+    let call = shown_calls(&host, phone).await.remove(0);
+    assert!(call.arguments.as_ref().unwrap().contains(ONLY_SHOWN));
+    let other = CompanionToolCall { argument_sha256: "d".repeat(64), ..call.clone() };
+    let mismatched = ask(&host, phone, act(2, answer(&other))).await;
+    assert_eq!(mismatched.unwrap_err().code(), "agent_tooling_call_not_waiting");
+    ask(&host, phone, act(3, answer(&call))).await.unwrap();
+    let answered = wait.answer_within(Duration::ZERO).await.unwrap();
+    assert!(matches!(answered, CallAnswer::Approved(_)));
+
+    let logged = store::list_companion_actions(store, Some(&device)).unwrap();
+    let done = logged.iter().find(|action| action.outcome == CompanionOutcome::Done).unwrap();
+    assert_eq!((done.name.as_str(), done.approve), ("Phone", Some(true)));
+    assert!(done.target.ends_with(&call.call_id));
+    let (files, recorded) = files_naming(directory.path(), &call.call_id);
+    assert!(files > 0 && recorded > 0, "the action record was not found on disk");
+    for secret in [ONLY_SHOWN, call.argument_sha256.as_str()] {
+        assert_eq!(files_naming(directory.path(), secret).1, 0);
+    }
+
+    let mut next = waiting.register(&grant, 2, &input).unwrap();
+    let call = shown_calls(&host, phone).await.remove(0);
+    revoke_companion(store, &device).unwrap();
+    refused(ask(&host, phone, act(4, answer(&call))).await, CompanionRejection::NotPaired);
+    let unanswered = next.answer_within(Duration::ZERO).await.unwrap();
+    assert!(matches!(unanswered, CallAnswer::Pending));
 }
 
 struct GitHub {

@@ -7,7 +7,10 @@ use gitvane_core::agent_run_setup::submit_agent_run;
 use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
 };
-use gitvane_core::run_host;
+use gitvane_core::run_host::{self, RunOwner, RunOwners};
+use gitvane_core::waiting_tool_calls::{
+    HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
+};
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
@@ -15,7 +18,7 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, WaitingToolCall,
 };
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -53,6 +56,7 @@ pub struct AgentRunBackend {
     handle: Handle,
     store: Arc<store::SqlStore>,
     engine: Option<RepositoryRuntime>,
+    owners: Arc<RunOwners>,
 }
 
 const ENVIRONMENT_OPERATION: &str = "agent environment";
@@ -67,7 +71,7 @@ impl AgentRunBackend {
         store: Arc<store::SqlStore>,
         engine: Option<RepositoryRuntime>,
     ) -> Self {
-        Self { handle, store, engine }
+        Self { handle, store, engine, owners: Arc::default() }
     }
 
     pub fn changes(&self) -> ProfileChangeFeed {
@@ -343,6 +347,32 @@ impl AgentRunBackend {
     ) -> RuntimeFuture<RunToolGrant> {
         self.with_tooling(move |tooling| async move {
             tooling.approve_run_tool_grant(&path, run_id, &tools).await
+        })
+    }
+
+    pub fn waiting_tool_calls(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<(Arc<RunOwner>, Vec<HostedToolCall>)> {
+        let owners = Arc::clone(&self.owners);
+        self.with_engine(move |engine| async move {
+            let owner = owners.shared(&engine.session.granted_common(&path)?).await;
+            let mut waiting = calls_waiting_here(&engine.agent_run_services()?)?;
+            waiting.extend(calls_waiting_elsewhere(std::slice::from_ref(&owner)).await);
+            Ok((owner, waiting))
+        })
+    }
+
+    pub fn answer_tool_call(
+        &self,
+        path: PathBuf,
+        call: WaitingToolCall,
+        approve: bool,
+    ) -> RuntimeFuture<()> {
+        let backend = self.clone();
+        run_on(&self.handle, async move {
+            let (_, waiting) = backend.waiting_tool_calls(path).await?;
+            shown_call(waiting, &call.call_id, &call.argument_sha256)?.answer(approve).await
         })
     }
 

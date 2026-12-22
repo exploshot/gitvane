@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::commands::{companion, history};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -7,13 +8,16 @@ use clap::{Subcommand, ValueEnum};
 use gitvane_core::agent_tooling::{
     SharedToolingService, redact_agent_tooling_error, tooling_service,
 };
+use gitvane_core::run_host::RunOwners;
+use gitvane_core::waiting_tool_calls::HostedToolCall;
 use serde::Serialize;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
     GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
-    ToolCallRecord, ToolingConfigurationStatus,
+    ToolCallRecord, ToolingConfigurationStatus, WaitingToolCall,
 };
+use shared_types::text_safety::bounded_passage;
 use std::sync::Arc;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -23,6 +27,13 @@ const GRANT_PREVIEW_ABOUT: &str = "Preview a run's tool grant decisions";
 const GRANT_APPROVE_ABOUT: &str = "Approve selected tools for a run";
 const SERVER_ABOUT: &str = "Activate or deactivate an MCP server definition";
 const SCOPE_ABOUT: &str = "Show or set the tool approval scope";
+const WAITING_ABOUT: &str = "List tool calls that wait for the user's answer on a run host";
+const ANSWER_ABOUT: &str = "Answer one waiting tool call; agents cannot answer their own calls";
+const ANSWER_LONG_ABOUT: &str = "Answer one waiting tool call. The answer counts for this call only and is never stored; \
+    without an answer the call is denied. Agents cannot answer their own calls: this command needs a terminal \
+    and gv mcp does not offer it. A run that the app hosts is answered in the app.";
+const CALL_ID_HELP: &str = "Identifier of the waiting call";
+const DECISION_HELP: &str = "Approve or deny this one call";
 const RUN_ID_HELP: &str = "Agent run identifier";
 const STATUS_RUN_ID_HELP: &str = "Include approvals for this agent run";
 const TOOLS_HELP: &str = "Tools to approve as a JSON array";
@@ -36,6 +47,17 @@ const GRANT_PREVIEW_COMMAND: &str = "agent.tool.grant-preview";
 const GRANT_APPROVE_COMMAND: &str = "agent.tool.grant-approve";
 const SERVER_COMMAND: &str = "agent.tool.server";
 const SCOPE_COMMAND: &str = "agent.tool.scope";
+const WAITING_COMMAND: &str = "agent.tool.waiting";
+const ANSWER_COMMAND: &str = "agent.tool.answer";
+const NOTHING_WAITS: &str =
+    "no tool call waits on a run host; the app answers calls of its own runs";
+const ANSWER_NEEDS_TERMINAL: &str =
+    "agents cannot answer their own calls; answering a tool call needs a terminal";
+const ANSWER_PROMPT: &str = "Allow this one call? Anything but y denies it [y/N] ";
+const ARGUMENTS_SHORTENED: &str = "(the arguments are longer than shown)";
+const CALL_APPROVED: &str = "approved once";
+const CALL_DENIED: &str = "denied";
+const MAX_HUMAN_ARGUMENT_CHARS: usize = 2000;
 const TOOL_LIST_INVALID: &str = "tool list must be a JSON array of known tools";
 const TOOL_LIST_TOO_LARGE: &str = "tool list exceeds the input size limit";
 const TOOL_RESULT_TOO_LARGE: &str = "tool result exceeds the output size limit";
@@ -83,6 +105,28 @@ pub enum ToolCommand {
         #[arg(long, value_enum, help = SCOPE_HELP)]
         set: Option<ScopeValue>,
     },
+    #[command(about = WAITING_ABOUT)]
+    Waiting,
+    #[command(about = ANSWER_ABOUT, long_about = ANSWER_LONG_ABOUT)]
+    Answer {
+        #[arg(value_parser = crate::parse_text, help = CALL_ID_HELP)]
+        call_id: String,
+        #[arg(value_enum, help = DECISION_HELP)]
+        decision: CallDecision,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CallDecision {
+    Approve,
+    Deny,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnsweredCall {
+    call_id: String,
+    approved: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -180,7 +224,41 @@ pub async fn run_with_service(
             .map_err(safe_error)?;
             output(SCOPE_COMMAND, &scope, format!("{scope:?}"))
         }
+        ToolCommand::Waiting => {
+            let calls = waiting_calls(repository_path).await?;
+            let calls = calls.into_iter().map(|held| held.call).collect::<Vec<_>>();
+            let text = if calls.is_empty() {
+                NOTHING_WAITS.to_owned()
+            } else {
+                calls.iter().map(waiting_text).collect::<Vec<_>>().join("\n")
+            };
+            output(WAITING_COMMAND, &calls, text)
+        }
+        ToolCommand::Answer { call_id, decision } => {
+            history::require_terminal(ANSWER_NEEDS_TERMINAL)?;
+            let held = waiting_calls(repository_path)
+                .await?
+                .into_iter()
+                .find(|held| held.call.call_id == call_id)
+                .ok_or(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting })?;
+            let approved = decision == CallDecision::Approve && allowed_once(&held.call).await?;
+            held.answer(approved).await?;
+            let text = if approved { CALL_APPROVED } else { CALL_DENIED };
+            output(ANSWER_COMMAND, &AnsweredCall { call_id, approved }, text.to_owned())
+        }
     }
+}
+
+async fn waiting_calls(repository_path: &str) -> Result<Vec<HostedToolCall>, Failure> {
+    let repository = git_engine::repository_metadata(repository_path)?;
+    let owner = RunOwners::default().shared(repository.common()).await;
+    Ok(owner.waiting_tool_calls().await?)
+}
+
+async fn allowed_once(call: &WaitingToolCall) -> Result<bool, Error> {
+    eprint!("{}\n{ANSWER_PROMPT}", waiting_text(call));
+    let answer = companion::read_answer().await?;
+    Ok(answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM))
 }
 
 fn parse_tools(value: &str) -> Result<Vec<GitVaneTool>, Failure> {
@@ -244,6 +322,23 @@ fn calls_text(calls: &[ToolCallRecord]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn waiting_text(call: &WaitingToolCall) -> String {
+    let mut lines = vec![
+        format!(
+            "{}\t{}\t{}\t{}",
+            field(&call.call_id),
+            call.run_id,
+            call.tool.wire_name(),
+            call.deadline_ms
+        ),
+        bounded_passage(&call.arguments, MAX_HUMAN_ARGUMENT_CHARS),
+    ];
+    if call.arguments_shortened {
+        lines.push(ARGUMENTS_SHORTENED.to_owned());
+    }
+    lines.join("\n")
 }
 
 fn preview_text(preview: &RunToolGrantPreview) -> String {

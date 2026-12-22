@@ -30,6 +30,18 @@ pub fn agent_runs_cost_usd(micros: u64) -> String {
     format!("${dollars}.{cents:02}")
 }
 
+pub fn agent_tool_call_title(tool: &str) -> String {
+    format!("The agent waits to use {tool}")
+}
+
+pub fn agent_tool_call_notice(run: &str, tool: &str) -> String {
+    format!("{run} waits to use {tool}. Allow or deny the call in the run.")
+}
+
+pub fn agent_tool_call_deadline(left: &str) -> String {
+    format!("Counts for this call only. Denied without an answer in {left}.")
+}
+
 pub fn agent_runs_short_title(kind: &str, short_id: &str) -> String {
     format!("{kind} {short_id}")
 }
@@ -307,3 +319,12 @@ pub const AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE: &str = "Credential unavailabl
 pub const AGENT_RUN_EGRESS_TRANSPORT_FAILED: &str = "Transport failed";
 
 pub const AGENT_RUN_ATTENTION_GROUP: &str = "agent-run-attention";
+pub const AGENT_TOOL_CALLS_GROUP: &str = "agent-tool-calls";
+pub const AGENT_TOOL_CALLS_LOAD_GROUP: &str = "agent-tool-calls-load";
+pub const AGENT_TOOL_CALLS_LOAD_FAILED: &str = "Waiting tool calls could not be loaded";
+pub const AGENT_TOOL_CALL_ANSWER_GROUP: &str = "agent-tool-call-answer";
+pub const AGENT_TOOL_CALL_ANSWER_FAILED: &str = "The tool call was not answered";
+pub const AGENT_TOOL_CALL_ALLOW: &str = "Allow once";
+pub const AGENT_TOOL_CALL_DENY: &str = "Deny";
+pub const AGENT_TOOL_CALL_SHORTENED: &str = "The arguments are longer than shown.";
+pub const JOB_ANSWERING_TOOL_CALL: &str = "Answering tool call";

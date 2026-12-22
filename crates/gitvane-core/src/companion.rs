@@ -15,12 +15,13 @@ use sha2::{Digest, Sha256};
 use shared_errors::{CompanionRejection, Error, Result, RunHostUnavailableReason};
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
+use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
     CompanionDevice, CompanionFile, CompanionOutcome, CompanionReply, CompanionRepository,
     CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewDecision,
     CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
-    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
+    CompanionToolCall, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{
@@ -60,6 +61,9 @@ use crate::pull_requests::map_store_pr_state_to_filter;
 use crate::repository_pull_requests::{RepositorySource, cached_repository, stored_repository};
 use crate::run_host::{self, RunOwner, RunOwners};
 use crate::team_document_endpoint::uses_account_relay;
+use crate::waiting_tool_calls::{
+    HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
+};
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
@@ -698,6 +702,64 @@ impl CompanionHost {
         Ok(self.require(device)?.capabilities.contains(&CompanionCapability::ReadToolOutput))
     }
 
+    fn live_services(&self) -> Option<Arc<RunServices>> {
+        (self.runs)()
+            .inspect_err(|error| {
+                tracing::warn!(code = error.code(), "runs of this process are unavailable");
+            })
+            .ok()
+    }
+
+    async fn waiting_tool_calls(&self) -> Result<Vec<(HostedToolCall, AgentRun)>> {
+        let mut waiting = match self.live_services() {
+            Some(services) => calls_waiting_here(&services)?,
+            None => Vec::new(),
+        };
+        let mut owners = Vec::new();
+        for repository in self.repositories()? {
+            owners.push(self.owners.shared(&repository.common).await);
+        }
+        waiting.extend(calls_waiting_elsewhere(&owners).await);
+        let mut open = Vec::new();
+        for held in waiting {
+            match self.require_run(held.call.run_id).await {
+                Ok(record) => open.push((held, record.run)),
+                Err(error) => {
+                    tracing::debug!(code = error.code(), "a waiting tool call is not shown");
+                }
+            }
+        }
+        Ok(open)
+    }
+
+    async fn pending_tool_calls(&self, device: &DeviceId) -> Result<CompanionReply> {
+        let phone = self.require(device)?;
+        let decides = phone.capabilities.contains(&CompanionCapability::DecideToolCalls);
+        let mut calls = Vec::new();
+        for (held, run) in self.waiting_tool_calls().await? {
+            let arguments = decides
+                .then(|| self.without_private_data(&run, &held.call.arguments))
+                .transpose()?;
+            calls.push(tool_call_summary(held.call, &run, arguments));
+        }
+        Ok(CompanionReply::PendingToolCalls { calls })
+    }
+
+    async fn decide_tool_call(
+        &self,
+        call_id: &str,
+        argument_sha256: &str,
+        approve: bool,
+        right: Right,
+    ) -> Result<Work> {
+        let waiting = self.waiting_tool_calls().await?.into_iter().map(|(held, _)| held).collect();
+        let shown = shown_call(waiting, call_id, argument_sha256)?;
+        Ok(Box::pin(async move {
+            right.require()?;
+            shown.answer(approve).await
+        }))
+    }
+
     async fn watch(
         &self,
         device: &DeviceId,
@@ -705,11 +767,7 @@ impl CompanionHost {
         replies: &mpsc::Sender<CompanionReply>,
     ) -> Result<()> {
         let history = AgentHistoryService::new(self.session.store(), app_data_dir()?);
-        let services = (self.runs)()
-            .inspect_err(|error| {
-                tracing::warn!(code = error.code(), "live run output is unavailable");
-            })
-            .ok();
+        let services = self.live_services();
         let mut live_output = LiveOutput { services, owners: &self.owners, owner: None };
         let (mut shown, mut after, mut read) = (None, None, None);
         let mut in_key_block = false;
@@ -924,7 +982,7 @@ impl CompanionHost {
         }))
     }
 
-    fn target_of(&self, action: &CompanionAction) -> Result<String> {
+    async fn target_of(&self, action: &CompanionAction) -> Result<String> {
         Ok(match action {
             CompanionAction::Decide { execution, .. } => text(execution),
             CompanionAction::CancelRun { run_id, .. } => run_id.to_hex(),
@@ -938,6 +996,16 @@ impl CompanionHost {
                 let repository =
                     known.map_or_else(|| text(&decision.repository), |held| file_name(&held.path));
                 text(&format!("{repository} #{} {}", decision.number, decision.head))
+            }
+            CompanionAction::DecideToolCall { call_id, .. } => {
+                let waiting = self.waiting_tool_calls().await?;
+                let known = waiting.iter().find(|(held, _)| held.call.call_id == *call_id);
+                known.map_or_else(
+                    || text(call_id),
+                    |(held, run)| {
+                        format!("{}: {} {call_id}", run.run_id.to_hex(), held.call.tool.wire_name())
+                    },
+                )
             }
         })
     }
@@ -961,6 +1029,9 @@ impl CompanionHost {
             CompanionAction::SubmitReviewDecision(decision) => {
                 self.submit_review(decision, right).await
             }
+            CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
+                self.decide_tool_call(&call_id, &argument_sha256, approve, right).await
+            }
         }
     }
 
@@ -973,7 +1044,7 @@ impl CompanionHost {
             sequence,
             capability: action.capability(),
             approve: action.approves(),
-            target: self.target_of(&action)?,
+            target: self.target_of(&action).await?,
             at_ms: now_ms()?,
             outcome: CompanionOutcome::Started,
         };
@@ -1053,6 +1124,7 @@ impl CompanionHost {
                 self.review_summary(&repository, number).await?
             }
             CompanionRequest::Approvals => self.approvals().await?,
+            CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
             CompanionRequest::WatchRun { run_id } => {
                 return self.watch(&device, run_id, &replies).await;
             }
@@ -1318,6 +1390,27 @@ fn step_summary(step: &AgentRunStep) -> CompanionRunStep {
         state: step.state,
         started_at_ms: step.started_at_ms,
         finished_at_ms: step.finished_at_ms,
+    }
+}
+
+fn tool_call_summary(
+    call: WaitingToolCall,
+    run: &AgentRun,
+    arguments: Option<String>,
+) -> CompanionToolCall {
+    CompanionToolCall {
+        call_id: call.call_id,
+        repository: repository_id(Path::new(&run.repository_id)),
+        run_id: call.run_id,
+        run_title: run.display_name.as_deref().map(text),
+        fence: call.fence,
+        sequence: call.sequence,
+        tool: call.tool,
+        argument_sha256: call.argument_sha256,
+        arguments,
+        arguments_shortened: call.arguments_shortened,
+        asked_at_ms: call.asked_at_ms,
+        deadline_ms: call.deadline_ms,
     }
 }
 

@@ -4,6 +4,7 @@ use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use std::io::{self, Write};
+use std::time::Duration;
 
 pub const MAX_TOOL_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_CLI_SESSION_ID_BYTES: usize = 256;
@@ -11,6 +12,8 @@ pub const MAX_MODEL_FIELD_BYTES: usize = 256;
 pub const MAX_REPOSITORY_IDENTITY_BYTES: usize = 4096;
 pub const MAX_TOOL_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_TOOL_CALL_ELAPSED_MS: u64 = 86_400_000;
+pub const TOOL_CALL_WAIT: Duration = Duration::from_secs(600);
+pub const AGENT_CLI_TOOL_TIMEOUT: Duration = Duration::from_secs(720);
 pub const TOOL_DIGEST_HEX_BYTES: usize = 64;
 pub const MAX_ROLE_TOOLS: usize = 7;
 pub const MAX_TOOL_PATH_BYTES: usize = 4096;
@@ -1066,6 +1069,34 @@ impl RunToolGrant {
     pub fn expires_at_ms(&self) -> i64 {
         self.expires_at_ms
     }
+
+    pub fn may_ask_for(&self, used_once: &[GitVaneTool], tool: GitVaneTool) -> bool {
+        let together = [self.approved_tools.as_slice(), used_once, &[tool]].concat();
+        !mixes_retrieval_with_document_edge(&together)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WaitingToolCall {
+    pub call_id: String,
+    pub run_id: AgentRunId,
+    pub fence: u64,
+    pub sequence: u64,
+    pub tool: GitVaneTool,
+    pub argument_sha256: String,
+    pub arguments: String,
+    pub arguments_shortened: bool,
+    pub asked_at_ms: i64,
+    pub deadline_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolCallAnswer {
+    pub call_id: String,
+    pub argument_sha256: String,
+    pub approve: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

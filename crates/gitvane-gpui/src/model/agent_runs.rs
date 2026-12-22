@@ -9,6 +9,7 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -481,6 +482,7 @@ pub enum AgentRunAction {
     ClearTaskBase,
     SetTaskBranchMenu(bool),
     PickTaskBranch(String),
+    AnswerToolCall { call_id: String, approve: bool },
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
@@ -545,6 +547,7 @@ pub struct RunRow {
     pub state_label: &'static str,
     pub tone: BadgeTone,
     pub completed: bool,
+    pub waiting_calls: usize,
     pub age: String,
 }
 
@@ -567,6 +570,7 @@ pub struct AgentRunsModel {
     ownership_open: bool,
     console: ConsoleState,
     confirm: Option<(AgentRunId, RunControl)>,
+    waiting_calls: Vec<WaitingToolCall>,
     leases: Vec<AgentWorktreeLease>,
     stats: Option<RepositoryAgentRunStatsOutcome>,
     metrics: HashMap<AgentRunId, (u64, AgentRunMetrics)>,
@@ -587,6 +591,7 @@ impl Default for AgentRunsModel {
             mode: AgentsMode::default(),
             runs: Vec::new(),
             selected: None,
+            pinned: None,
             detail: None,
             last_sequence: 0,
             reload_cursor: None,
@@ -594,6 +599,7 @@ impl Default for AgentRunsModel {
             ownership_open: false,
             console: ConsoleState::default(),
             confirm: None,
+            waiting_calls: Vec::new(),
             leases: Vec::new(),
             stats: None,
             metrics: HashMap::new(),
@@ -602,6 +608,11 @@ impl Default for AgentRunsModel {
             unavailable: None,
         }
     }
+}
+
+pub fn tool_call_deadline(call: &WaitingToolCall, now_seconds: i64) -> String {
+    let left = (call.deadline_ms / MILLIS_PER_SECOND).saturating_sub(now_seconds).max(0);
+    copy::agent_tool_call_deadline(&elapsed_label(left))
 }
 
 fn short_id(run_id: AgentRunId) -> String {
@@ -1069,7 +1080,41 @@ impl AgentRunsModel {
     }
 
     pub fn group_count(&self, group: RunGroup) -> usize {
-        self.runs.iter().filter(|run| RunGroup::of(run.state) == group).count()
+        self.runs.iter().filter(|run| self.group_of(run) == group).count()
+    }
+
+    pub fn group_of(&self, run: &AgentRun) -> RunGroup {
+        if self.calls_of(run.run_id).next().is_some() {
+            RunGroup::NeedsYou
+        } else {
+            RunGroup::of(run.state)
+        }
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.runs.iter().filter(|run| RunGroup::of(run.state) == RunGroup::Active).count()
+    }
+
+    pub fn waiting_calls(&self) -> &[WaitingToolCall] {
+        &self.waiting_calls
+    }
+
+    pub fn calls_of(&self, run_id: AgentRunId) -> impl Iterator<Item = &WaitingToolCall> {
+        self.waiting_calls.iter().filter(move |call| call.run_id == run_id)
+    }
+
+    pub fn apply_waiting_calls(&mut self, mut calls: Vec<WaitingToolCall>) -> bool {
+        calls.retain(|call| self.run(call.run_id).is_some());
+        let changed = self.waiting_calls != calls;
+        self.waiting_calls = calls;
+        self.visible_fresh.set(self.visible_fresh.get() && !changed);
+        changed
+    }
+
+    pub fn take_waiting_call(&mut self, call_id: &str) -> Option<WaitingToolCall> {
+        let index = self.waiting_calls.iter().position(|call| call.call_id == call_id)?;
+        self.visible_fresh.set(false);
+        Some(self.waiting_calls.remove(index))
     }
 
     pub fn toggle_follow(&mut self) {
@@ -1169,6 +1214,7 @@ impl AgentRunsModel {
                 state_label: run_state_label(run.state),
                 tone: run_state_tone(run.state),
                 completed: run.state == RunState::Completed,
+                waiting_calls: self.calls_of(run.run_id).count(),
                 age: run_started_label(run.updated_at_ms, now_seconds),
             })
             .collect()
@@ -1183,7 +1229,7 @@ impl AgentRunsModel {
                     let indices = (0..self.runs.len())
                         .filter(|index| {
                             let run = &self.runs[*index];
-                            RunGroup::of(run.state) == group && matches_query(run, &needle)
+                            self.group_of(run) == group && matches_query(run, &needle)
                         })
                         .collect::<Vec<_>>();
                     (group, indices)
@@ -1212,7 +1258,7 @@ impl AgentRunsModel {
                 let runs = self
                     .runs
                     .iter()
-                    .filter(|run| RunGroup::of(run.state) == group && matches_query(run, needle));
+                    .filter(|run| self.group_of(run) == group && matches_query(run, needle));
                 (group, runs.collect::<Vec<_>>())
             })
             .filter(|(_, runs)| !runs.is_empty())

@@ -4,11 +4,12 @@ use gpui::{AnyElement, Div, Entity, ListState, SharedString, div, px, rgb};
 use gpui_component::input::InputState;
 use shared_types::AgentRun;
 use shared_types::agent_history::AgentArtifact;
+use shared_types::agent_tooling::WaitingToolCall;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, ScrollRegion, SurfaceVariant, action_click, badge, button,
-    input_field, muted_text, press, pressable, progress_bar, resize_list, secondary_button,
-    section_title, surface,
+    input_field, mono_text, muted_text, press, pressable, progress_bar, resize_list,
+    secondary_button, section_title, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,13 +18,14 @@ use crate::element_ids::{
     AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
     AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID,
     AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
-    agent_run_detail_tab_id, agent_run_toolbar_id,
+    agent_run_detail_tab_id, agent_run_toolbar_id, agent_tool_call_allow_id,
+    agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, RunControl, line_matches, run_controls, run_started_label,
-    run_state_label, run_state_tone, run_title,
+    run_state_label, run_state_tone, run_title, tool_call_deadline,
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
@@ -82,6 +84,35 @@ fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
                 press(action_click(on_action, AgentRunAction::Control(id, control))),
             )
         }))
+}
+
+fn waiting_call(call: &WaitingToolCall, now_seconds: i64, on_action: &Handler) -> Div {
+    let palette = theme::palette();
+    let answer = |approve| {
+        let call_id = call.call_id.clone();
+        press(action_click(on_action, AgentRunAction::AnswerToolCall { call_id, approve }))
+    };
+    let lines = call.arguments.lines().map(|line| mono_text(escape_control(line), palette.text));
+    layout::column(layout::NORMAL)
+        .child(section_title(copy::agent_tool_call_title(call.tool.wire_name())))
+        .child(div().radius_md().p_2().bg(rgb(palette.surface)).children(lines))
+        .children(call.arguments_shortened.then(|| muted_text(copy::AGENT_TOOL_CALL_SHORTENED)))
+        .child(muted_text(tool_call_deadline(call, now_seconds)))
+        .child(
+            layout::row(layout::COMPACT)
+                .child(button(
+                    ButtonKind::Secondary,
+                    agent_tool_call_allow_id(&call.call_id),
+                    copy::AGENT_TOOL_CALL_ALLOW,
+                    answer(true),
+                ))
+                .child(button(
+                    ButtonKind::Secondary,
+                    agent_tool_call_deny_id(&call.call_id),
+                    copy::AGENT_TOOL_CALL_DENY,
+                    answer(false),
+                )),
+        )
 }
 
 fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
@@ -338,13 +369,14 @@ pub fn agent_run_inspector(
             .children(history_more(model, on_action))
             .into_any_element()
     };
+    let calls = model.calls_of(run.run_id).map(|call| waiting_call(call, now_seconds, on_action));
     pane.child(toolbar(run, on_action)).child(
         div()
             .flex_1()
             .min_h_0()
             .scroll_y(AGENT_RUN_INSPECTOR_ID)
             .p(px(theme::SPACE_16_PX))
-            .child(layout::column(px(theme::SPACE_16_PX)).child(tabs).child(body)),
+            .child(layout::column(px(theme::SPACE_16_PX)).children(calls).child(tabs).child(body)),
     )
 }
 

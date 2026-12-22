@@ -284,6 +284,7 @@ impl RunServices {
                 };
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
+                    let waiting = Arc::clone(&self.waiting_tool_calls);
                     let mcp_handle = Arc::clone(&handle);
                     let mcp_host_exit = Arc::clone(&mcp_host_exit);
                     tokio::spawn(async move {
@@ -315,6 +316,7 @@ impl RunServices {
                                     mcp_grant,
                                     effective,
                                     Arc::clone(&mcp_host_exit.relay_closed),
+                                    waiting,
                                 )
                                 .await;
                             if let Err(error) = &result {

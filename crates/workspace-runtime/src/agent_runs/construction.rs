@@ -172,6 +172,7 @@ impl RunServices {
             micro_vm_redetector: None,
             redetect_lock: Arc::new(Mutex::new(())),
             mcp_host: None,
+            waiting_tool_calls: Arc::default(),
             injected_credentials,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -326,6 +327,10 @@ impl RunServices {
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
         self
+    }
+
+    pub fn waiting_tool_calls(&self) -> &Arc<WaitingToolCalls> {
+        &self.waiting_tool_calls
     }
 
     pub fn injected_credentials(&self) -> InjectedCredentials {

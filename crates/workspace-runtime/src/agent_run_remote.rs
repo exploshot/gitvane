@@ -8,7 +8,8 @@ use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
 use shared_errors::{
-    AgentRunError, CompanionRejection, Error, InvalidRequestSite, Result, RunHostUnavailableReason,
+    AgentRunError, AgentToolingRejection, CompanionRejection, Error, InvalidRequestSite, Result,
+    RunHostUnavailableReason,
 };
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentRunDetail, AgentRunLog, AgentRunLogCursor,
@@ -16,6 +17,7 @@ use shared_types::agent_history::{
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest, RunState,
 };
+use shared_types::agent_tooling::{ToolCallAnswer, WaitingToolCall};
 use shared_types::microvm::SessionDescription;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
@@ -120,6 +122,8 @@ pub enum AgentRunOperation {
         revision: u64,
         instruction: RunInstruction,
     },
+    WaitingToolCalls,
+    AnswerToolCall(ToolCallAnswer),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +142,8 @@ pub enum AgentRunResult {
     Log(Option<AgentRunLog>),
     Owners(OwnershipPage),
     OwnerField(OwnershipFieldResult),
+    WaitingToolCalls(Vec<WaitingToolCall>),
+    ToolCallAnswered,
 }
 
 impl AgentRunResult {
@@ -164,6 +170,8 @@ impl AgentRunResult {
                 | (Self::Log(_), AgentRunOperation::Log { .. })
                 | (Self::Owners(_), AgentRunOperation::Owners { .. })
                 | (Self::OwnerField(_), AgentRunOperation::OwnerField { .. })
+                | (Self::WaitingToolCalls(_), AgentRunOperation::WaitingToolCalls)
+                | (Self::ToolCallAnswered, AgentRunOperation::AnswerToolCall(_))
         )
     }
 }
@@ -212,6 +220,19 @@ async fn granted_run(
         return Err(refused());
     }
     Ok(run)
+}
+
+async fn granted_waiting_calls(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+) -> Result<Vec<WaitingToolCall>> {
+    let mut granted = Vec::new();
+    for call in services.waiting_tool_calls().list()? {
+        if Path::new(&services.get(call.run_id).await?.repository_id) == admission.common() {
+            granted.push(call);
+        }
+    }
+    Ok(granted)
 }
 
 async fn admitted_run(
@@ -378,6 +399,18 @@ pub async fn execute(
             })?;
             services.instruct(bus, instruction, || Ok(())).await?;
             Ok(AgentRunResult::Run(run))
+        }
+        AgentRunOperation::WaitingToolCalls => {
+            let calls = granted_waiting_calls(services, admission).await?;
+            bounded_read(AgentRunResult::WaitingToolCalls(calls))
+        }
+        AgentRunOperation::AnswerToolCall(answer) => {
+            let calls = granted_waiting_calls(services, admission).await?;
+            if !calls.iter().any(|call| call.call_id == answer.call_id) {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting });
+            }
+            services.waiting_tool_calls().answer(&answer)?;
+            Ok(AgentRunResult::ToolCallAnswered)
         }
     }
 }

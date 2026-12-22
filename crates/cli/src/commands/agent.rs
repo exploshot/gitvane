@@ -914,7 +914,9 @@ async fn run_remote(
         AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
         AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
         AgentRunResult::Session(session) => session_output(&session),
-        AgentRunResult::Log(_) => Err(result_mismatch(name)),
+        AgentRunResult::Log(_)
+        | AgentRunResult::WaitingToolCalls(_)
+        | AgentRunResult::ToolCallAnswered => Err(result_mismatch(name)),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
     }

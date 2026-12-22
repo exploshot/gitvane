@@ -12,14 +12,16 @@ use shared_types::AgentRunId;
 use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_runtime::RelayEndReason;
 use shared_types::agent_tooling::{
-    GitVaneTool, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord,
-    ToolDecision, ToolDecisionSource, ToolPatch, ToolResult,
+    AGENT_CLI_TOOL_TIMEOUT, GitVaneTool, MAX_TOOL_PATCH_BYTES, RunToolGrant, TOOL_CALL_WAIT,
+    ToolCallAnswer, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
+    ToolDecisionSource, ToolPatch, ToolResult, WaitingToolCall,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
+use workspace_runtime::waiting_tool_calls::{ToolCallPermit, WaitingToolCalls};
 
 const FENCE: u64 = 7;
 const NONCE: [u8; 32] = [42; 32];
@@ -29,6 +31,9 @@ const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const BRIDGE_TEST_TIMEOUT: Duration = Duration::from_secs(2);
 const IDLE_TIMEOUT_MARGIN: Duration = Duration::from_millis(10);
 const INITIAL_RESPONSE_COUNT: usize = 1;
+const CHECK_INTERVAL: Duration = Duration::from_millis(100);
+const CHECKS: usize = 10_000;
+
 #[derive(Clone)]
 struct FakeChannel {
     run: AgentRunId,
@@ -195,6 +200,161 @@ impl ToolExecutor for FakeExecutor {
         self.0.lock().await.push(input);
         ToolCallOutput::new(ToolResult::RepositoryStatus { clean: true }, false)
     }
+
+    async fn execute_once(
+        &self,
+        grant: &RunToolGrant,
+        input: ToolCallInput,
+        permit: ToolCallPermit,
+    ) -> Result<ToolCallOutput> {
+        assert!(permit.covers(grant, &input)?);
+        self.execute(grant, input).await
+    }
+}
+
+#[derive(Clone)]
+struct AskingAuthority(Arc<Mutex<ToolDecision>>);
+
+impl ToolAuthority for AskingAuthority {
+    async fn authorize(
+        &self,
+        _grant: &RunToolGrant,
+        _fence: RepositoryLeaseFence,
+        _tool: GitVaneTool,
+        _now_ms: i64,
+    ) -> Result<ToolDecision> {
+        Ok(*self.0.lock().await)
+    }
+}
+
+struct AskingRun {
+    authority: AskingAuthority,
+    executor: FakeExecutor,
+    audit: FakeAudit,
+    waiting: Arc<WaitingToolCalls>,
+    channel: FakeChannel,
+    guest: mpsc::Sender<Vec<u8>>,
+}
+
+impl AskingRun {
+    async fn start() -> Self {
+        let asks = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
+        let (guest, incoming) = mpsc::channel(1);
+        let run = Self {
+            authority: AskingAuthority(Arc::new(Mutex::new(asks))),
+            executor: FakeExecutor::default(),
+            audit: FakeAudit::default(),
+            waiting: Arc::default(),
+            channel: FakeChannel::new(run(), vm(), Vec::new()),
+            guest,
+        };
+        let server = GitVaneToolServer::new(
+            run.authority.clone(),
+            run.executor.clone(),
+            run.audit.clone(),
+            Arc::clone(&run.waiting),
+        );
+        let channel =
+            WaitingChannel { base: run.channel.clone(), incoming: Arc::new(Mutex::new(incoming)) };
+        tokio::spawn(async move { server.serve_channel(channel, grant(Vec::new())).await });
+        run.send(&[hello(self::run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]).await;
+        run
+    }
+
+    async fn send(&self, messages: &[Value]) {
+        self.guest.send(wire(messages)).await.unwrap();
+    }
+
+    async fn call(&self, id: u64, path: &str) -> WaitingToolCall {
+        self.send(&[json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"commit_diff","arguments":{"path":path}}})])
+            .await;
+        for _ in 0..CHECKS {
+            if let Some(call) = self.waiting.list().unwrap().pop() {
+                return call;
+            }
+            tokio::time::sleep(CHECK_INTERVAL).await;
+        }
+        panic!("the call does not wait");
+    }
+
+    async fn is_error(&self, id: u64) -> bool {
+        for _ in 0..CHECKS {
+            if let Some(reply) =
+                self.channel.replies().await.into_iter().find(|reply| reply["id"] == id)
+            {
+                return reply["result"]["isError"] == true;
+            }
+            tokio::time::sleep(CHECK_INTERVAL).await;
+        }
+        panic!("the call has no reply");
+    }
+
+    async fn last_decision(&self) -> ToolDecision {
+        self.audit.0.lock().await.last().unwrap().decision()
+    }
+}
+
+fn approval(call: &WaitingToolCall) -> ToolCallAnswer {
+    ToolCallAnswer {
+        call_id: call.call_id.clone(),
+        argument_sha256: call.argument_sha256.clone(),
+        approve: true,
+    }
+}
+
+fn no_longer_waits(outcome: Result<()>) {
+    assert!(matches!(
+        outcome,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting })
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_approved_call_runs_once_and_other_arguments_wait_again() {
+    let run = AskingRun::start().await;
+    let first = run.call(2, "first.txt").await;
+    let other_arguments = ToolCallAnswer { argument_sha256: DIGEST.to_owned(), ..approval(&first) };
+    no_longer_waits(run.waiting.answer(&other_arguments));
+    run.waiting.answer(&approval(&first)).unwrap();
+    assert!(!run.is_error(2).await);
+    assert_eq!(run.last_decision().await, ToolDecision::Allowed);
+    no_longer_waits(run.waiting.answer(&approval(&first)));
+
+    let second = run.call(3, "second.txt").await;
+    assert_ne!(second.argument_sha256, first.argument_sha256);
+    run.waiting.answer(&ToolCallAnswer { approve: false, ..approval(&second) }).unwrap();
+    assert!(run.is_error(3).await);
+    let same = run.call(4, "first.txt").await;
+    assert_eq!(same.argument_sha256, first.argument_sha256);
+    assert_ne!(same.call_id, first.call_id);
+    assert_eq!(run.executor.0.lock().await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_without_an_answer_is_denied_when_its_time_runs_out() {
+    let run = AskingRun::start().await;
+    let started = tokio::time::Instant::now();
+    let call = run.call(2, "first.txt").await;
+    assert!(run.is_error(2).await);
+    let waited = started.elapsed();
+    assert!(waited >= TOOL_CALL_WAIT && waited < AGENT_CLI_TOOL_TIMEOUT, "{waited:?}");
+    let denied = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
+    assert_eq!(run.last_decision().await, denied);
+    no_longer_waits(run.waiting.answer(&approval(&call)));
+    assert!(run.executor.0.lock().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_changed_fence_denies_a_waiting_call() {
+    let run = AskingRun::start().await;
+    let started = tokio::time::Instant::now();
+    let call = run.call(2, "first.txt").await;
+    *run.authority.0.lock().await = ToolDecision::Denied { source: ToolDecisionSource::RunFence };
+    assert!(run.is_error(2).await);
+    assert!(started.elapsed() < TOOL_CALL_WAIT);
+    no_longer_waits(run.waiting.answer(&approval(&call)));
+    assert!(run.executor.0.lock().await.is_empty());
 }
 
 #[derive(Clone, Default)]
@@ -239,7 +399,7 @@ fn server(
     executor: FakeExecutor,
     audit: FakeAudit,
 ) -> GitVaneToolServer<FakeAuthority, FakeExecutor, FakeAudit> {
-    GitVaneToolServer::new(authority, executor, audit)
+    GitVaneToolServer::new(authority, executor, audit, Arc::default())
 }
 
 trait BoundedServer {
@@ -795,6 +955,7 @@ async fn bus_inbox_refuses_other_run_and_audits_denial() {
         FakeAuthority::new(ToolDecision::Allowed),
         executor.clone(),
         audit.clone(),
+        Arc::default(),
     )
     .serve_bounded_channel(
         channel,
@@ -826,6 +987,7 @@ async fn executed_call_error_is_audited_after_persisted_attempt() {
         FakeAuthority::new(ToolDecision::Allowed),
         FailingExecutor(audit.clone()),
         audit.clone(),
+        Arc::default(),
     )
     .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
     .await;
@@ -843,7 +1005,7 @@ async fn executed_call_error_is_audited_after_persisted_attempt() {
 }
 
 #[tokio::test]
-async fn ungranted_known_tool_is_denied_before_authority() {
+async fn a_tool_missing_from_the_grant_is_denied_even_if_the_authority_allows_it() {
     let authority = FakeAuthority::new(ToolDecision::Allowed);
     let executor = FakeExecutor::default();
     let audit = FakeAudit::default();
@@ -860,7 +1022,7 @@ async fn ungranted_known_tool_is_denied_before_authority() {
         .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
-    assert!(authority.calls.lock().await.is_empty());
+    assert_eq!(*authority.calls.lock().await, [GitVaneTool::CommitDiff]);
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 2);
@@ -886,10 +1048,15 @@ async fn escape_heavy_output_is_rejected_and_audited_with_bounded_reply() {
         ]),
     );
     let observed = channel.clone();
-    GitVaneToolServer::new(FakeAuthority::new(ToolDecision::Allowed), LargeExecutor, audit.clone())
-        .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
-        .await
-        .unwrap();
+    GitVaneToolServer::new(
+        FakeAuthority::new(ToolDecision::Allowed),
+        LargeExecutor,
+        audit.clone(),
+        Arc::default(),
+    )
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+    .await
+    .unwrap();
     let writes = observed.writes.lock().await;
     assert_eq!(writes.len(), 2);
     assert!(writes[1].len() < agent_mcp::relay::MAX_RELAY_LINE_BYTES);

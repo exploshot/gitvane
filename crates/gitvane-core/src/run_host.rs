@@ -3,6 +3,7 @@ use crate::conflict_host::HostLock;
 use crate::live_jobs::connection_failure;
 use crate::remote_connections::packaged_daemon_artifact_base;
 use crate::remote_routing::{mismatch, settle_response};
+use crate::waiting_tool_calls::HostedToolCall;
 use providers_remote::{
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, RemoteClient, TransportLimits,
     verify_daemon_artifact_bundle,
@@ -426,23 +427,47 @@ impl OwnerLink {
         }
     }
 
+    async fn ask(
+        &mut self,
+        common: &Path,
+        operation: AgentRunOperation,
+    ) -> Result<Option<(Arc<RunHost>, AgentRunResult)>> {
+        if Instant::now() >= self.search_at {
+            self.search(common).await?;
+        }
+        let Some(host) = self.host.clone() else { return Ok(None) };
+        let answered = tokio::time::timeout(OWNER_LOG_TIMEOUT, host.agent_run(operation))
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)??;
+        Ok(Some((host, answered)))
+    }
+
+    fn search_later(&mut self) {
+        self.host = None;
+        self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+    }
+
     async fn log(
         &mut self,
         common: &Path,
         run_id: AgentRunId,
         after: Option<AgentRunLogCursor>,
     ) -> Result<Option<AgentRunLog>> {
-        if Instant::now() >= self.search_at {
-            self.search(common).await?;
+        match self.ask(common, AgentRunOperation::Log { run_id, after }).await? {
+            Some((_, AgentRunResult::Log(log))) => Ok(log),
+            Some(_) => Err(mismatch()),
+            None => Ok(None),
         }
-        let Some(host) = &self.host else { return Ok(None) };
-        let asked = host.agent_run(AgentRunOperation::Log { run_id, after });
-        match tokio::time::timeout(OWNER_LOG_TIMEOUT, asked)
-            .await
-            .map_err(|_| Error::RemoteSessionUnavailable)??
-        {
-            AgentRunResult::Log(log) => Ok(log),
-            _ => Err(mismatch()),
+    }
+
+    async fn waiting_tool_calls(&mut self, common: &Path) -> Result<Vec<HostedToolCall>> {
+        match self.ask(common, AgentRunOperation::WaitingToolCalls).await? {
+            Some((host, AgentRunResult::WaitingToolCalls(calls))) => Ok(calls
+                .into_iter()
+                .map(|call| HostedToolCall::elsewhere(call, Arc::clone(&host)))
+                .collect()),
+            Some(_) => Err(mismatch()),
+            None => Ok(Vec::new()),
         }
     }
 }
@@ -480,12 +505,32 @@ impl RunOwner {
                 Ok(log) => return log,
                 Err(error) => {
                     tracing::warn!(code = error.code(), "live output of a run host is unavailable");
-                    link.host = None;
-                    link.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+                    link.search_later();
                 }
             }
         }
         None
+    }
+
+    pub async fn waiting_tool_calls(&self) -> Result<Vec<HostedToolCall>> {
+        let mut links = tokio::time::timeout(OWNER_TURN_TIMEOUT, self.links.lock())
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)?;
+        let mut waiting = Vec::new();
+        let mut held_back = None;
+        for link in links.iter_mut() {
+            match link.waiting_tool_calls(&self.common).await {
+                Ok(calls) => waiting.extend(calls),
+                Err(error) => {
+                    link.search_later();
+                    held_back.get_or_insert(error);
+                }
+            }
+        }
+        match held_back {
+            Some(error) if waiting.is_empty() => Err(error),
+            _ => Ok(waiting),
+        }
     }
 }
 

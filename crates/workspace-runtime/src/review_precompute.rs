@@ -41,14 +41,6 @@ struct ActiveJob {
     head_oid: String,
     sequence: u64,
     cancel: watch::Sender<bool>,
-    status: watch::Sender<ReviewPrecomputeStatus>,
-}
-
-#[derive(Clone)]
-pub enum ReviewPrecomputeStatus {
-    Progress(ReviewRepositoryProgress),
-    Finished(Result<()>),
-    Cancelled,
 }
 
 #[derive(Default)]
@@ -138,7 +130,6 @@ impl ReviewPrecomputeQueue {
         let sequence = state.next_sequence;
         if let Some(active) = state.jobs.remove(&key) {
             active.cancel.send_replace(true);
-            active.status.send_replace(ReviewPrecomputeStatus::Cancelled);
         }
         state.pending.retain(|job| job.key != key);
         state.backlog.retain(|job| job.key != key);
@@ -155,7 +146,6 @@ impl ReviewPrecomputeQueue {
             stacks_persisted: None,
             stage: None,
         };
-        let (status, _receiver) = watch::channel(ReviewPrecomputeStatus::Progress(initial));
         state.backlog.push_back(ReviewJob {
             account_id: account_id.clone(),
             key: key.clone(),
@@ -164,7 +154,7 @@ impl ReviewPrecomputeQueue {
             cancelled,
             work: Box::pin(work),
         });
-        state.jobs.insert(key.clone(), ActiveJob { head_oid, sequence, cancel, status });
+        state.jobs.insert(key.clone(), ActiveJob { head_oid, sequence, cancel });
         state.progress.insert(key, initial);
         drop(state);
         self.dispatch()
@@ -236,12 +226,8 @@ impl ReviewPrecomputeQueue {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         state.running_accounts.remove(account_id);
         if state.jobs.get(key).is_some_and(|active| active.sequence == sequence) {
-            let active = state.jobs.remove(key).ok_or_else(queue_lock_error)?;
+            state.jobs.remove(key);
             state.progress.remove(key);
-            active.status.send_replace(match &result {
-                Some(outcome) => ReviewPrecomputeStatus::Finished(outcome.clone()),
-                None => ReviewPrecomputeStatus::Cancelled,
-            });
             match result {
                 Some(Ok(())) => {
                     state.failures.remove(&(key.to_owned(), head_oid.to_owned()));
@@ -297,7 +283,6 @@ impl ReviewPrecomputeQueue {
             for job in pending.into_iter().chain(backlog) {
                 if let Some(active) = state.jobs.remove(&job.key) {
                     active.cancel.send_replace(true);
-                    active.status.send_replace(ReviewPrecomputeStatus::Cancelled);
                 }
                 state.progress.remove(&job.key);
             }
@@ -344,7 +329,6 @@ fn record_failure(state: &mut QueueState, key: &str, head_oid: &str, error: Erro
 fn cancel_key(state: &mut QueueState, key: &str) {
     if let Some(active) = state.jobs.remove(key) {
         active.cancel.send_replace(true);
-        active.status.send_replace(ReviewPrecomputeStatus::Cancelled);
     }
     state.pending.retain(|job| job.key != key);
     state.backlog.retain(|job| job.key != key);

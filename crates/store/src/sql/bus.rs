@@ -66,7 +66,7 @@ const RETENTION_ELIGIBLE: i32 = 1;
 const RETENTION_INELIGIBLE: i32 = 0;
 const RETENTION_RECEIPT_LOOKAHEAD: u32 = 1;
 pub const BUS_DELIVERY_MAX_ATTEMPTS: u32 = 5;
-pub(crate) const BUS_CLAIM_EXPIRY_BATCH_SIZE: u32 = 256;
+pub(crate) const BUS_CLAIM_EXPIRY_BATCH_SIZE: usize = 256;
 pub const BUS_MESSAGE_MAX_BODY_BYTES: usize = 1_000_000;
 pub const BUS_RETENTION_BATCH_SIZE: u32 = 256;
 const DANGLING_INDEX: &str = "bus index entry has no record";
@@ -1939,7 +1939,7 @@ pub(crate) fn claim_bus_delivery(
         )? {
             return Err(rejection(AgentBusRejection::LeaseLost));
         }
-        expire_in_transaction(tx, now_ms, BUS_CLAIM_EXPIRY_BATCH_SIZE)?;
+        expire_in_transaction(tx, now_ms)?;
         let deleting = deleting_message(snapshot)?;
         let mut candidate_ids: BTreeSet<String> = BTreeSet::new();
         for state in [STATE_PENDING, STATE_LEASED] {
@@ -2070,9 +2070,7 @@ pub(crate) fn release_bus_delivery(
     })
 }
 
-fn expire_in_transaction(tx: &mut Tx<'_>, now_ms: i64, batch_limit: u32) -> Result<u32> {
-    let limit = usize::try_from(batch_limit.min(BUS_CLAIM_EXPIRY_BATCH_SIZE))
-        .map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+fn expire_in_transaction(tx: &mut Tx<'_>, now_ms: i64) -> Result<u32> {
     let bound = RecordKey::new()
         .i64(now_ms.checked_add(ONE).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?);
     let mut dead = Vec::new();
@@ -2093,8 +2091,8 @@ fn expire_in_transaction(tx: &mut Tx<'_>, now_ms: i64, batch_limit: u32) -> Resu
             }
         }
     }
-    dead.truncate(limit);
-    pending.truncate(limit.saturating_sub(dead.len()));
+    dead.truncate(BUS_CLAIM_EXPIRY_BATCH_SIZE);
+    pending.truncate(BUS_CLAIM_EXPIRY_BATCH_SIZE.saturating_sub(dead.len()));
     let changed = dead.len() + pending.len();
     for (state, rows) in [(STATE_DEAD, dead), (STATE_PENDING, pending)] {
         for mut row in rows {

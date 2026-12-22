@@ -7,7 +7,6 @@ use crate::review_analysis::{
     admitted_linked_review_repository, ensure_stored_review_link_available,
     managed_review_identity, resolve_review_record,
 };
-use crate::review_hotspots::ReviewHotspotWindow;
 use providers::contract::{
     dto::FileChangeKind,
     identity,
@@ -608,7 +607,7 @@ async fn publish(
                 workdir,
                 &inventory,
                 ReviewOrderRuleInput { table: &table, source: &table_source },
-                ReviewHotspotWindow { analyzed_at: saved_at, checkpoint: &|| Ok(()) },
+                saved_at,
                 local_evidence,
                 ReviewAnalysisCallbacks {
                     progress: &mut report,

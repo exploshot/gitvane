@@ -375,6 +375,24 @@ pub enum MultiplanPatchOp {
     RemoveDependency { from_pr_key: String, to_pr_key: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MultiplanEdit {
+    Patch(MultiplanPatchOp),
+    SetTitle { title: String },
+    PlanPr { title: String, repository_id: String, branch: Option<String> },
+    LinkPr { pr: String, identity: ProviderPrIdentity },
+    RenamePr { pr: String, title: String },
+    RemovePr { pr: String },
+    SetGroup { pr: String, label: Option<String> },
+    RenameGroup { group: String, label: String },
+    RemoveGroup { group: String },
+    SetSize { pr: String, size: MultiplanSize },
+    SetEstimate { pr: String, minutes: Option<i64> },
+    RenameStep { pr: String, step_id: String, label: String },
+    SetStepDone { pr: String, step_id: String, done: bool },
+    MoveStep { pr: String, step_id: String, position: usize },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanSnapshot {

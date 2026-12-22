@@ -116,7 +116,8 @@ pub const MULTIPLAN_FOCUS_WAITS_ON: &str = "Waits on";
 pub const MULTIPLAN_FOCUS_OPEN: &str = "Open review";
 pub const MULTIPLAN_FOCUS_DETAILS: &str = "Show plan";
 pub const MULTIPLAN_FOCUS_CLEAR: &str = "Clear focus";
-pub const MULTIPLAN_FOCUS_HINT: &str = "Arrow keys follow dependencies. Enter opens, Esc clears.";
+pub const MULTIPLAN_FOCUS_HINT: &str =
+    "Arrow keys follow dependencies. Enter opens, Delete removes, Esc clears.";
 pub const MULTIPLAN_FAILED_DETAIL: &str = "The message centre has the details.";
 
 pub const MULTIPLAN_WANTS_MERGE: &str = "Wants to merge";
@@ -326,6 +327,49 @@ pub const OFFLINE_THREAD_MIRROR_FAILED: &str = "Could not mirror pull request th
 pub const OFFLINE_SYNC_FELL_BACK: &str = "Pull request sync fell back to the direct provider";
 pub const RELEASE_OFFLINE_FAILED: &str = "Could not release offline copies";
 pub const MULTIPLAN_CREATE_FAILED: &str = "Could not create the multiplan";
+
+pub const JOB_EDITING_MULTIPLAN: &str = "Changing the programme";
+pub const MULTIPLAN_EDIT_FAILED: &str = "Could not change the programme";
+pub const JOB_PLANNING_MULTIPLAN_PR: &str = "Planning a pull request";
+pub const MULTIPLAN_PLAN_FAILED: &str = "Could not plan the pull request";
+pub const JOB_UNDOING_MULTIPLAN: &str = "Undoing the last programme change";
+pub const MULTIPLAN_UNDO_FAILED: &str = "Could not undo the last programme change";
+pub const MULTIPLAN_UNDO_ACTION: &str = "Undo last change";
+pub const MULTIPLAN_REMOVED: &str = "Pull request removed from the programme";
+pub const MULTIPLAN_MISSING_STEP: &str = "Multiplan step unavailable";
+pub const MULTIPLAN_ESTIMATE_INVALID: &str = "Enter the estimate as whole minutes";
+pub const MULTIPLAN_TEXT_NEEDED: &str = "Enter a name first";
+pub const MULTIPLAN_RENAME_PROGRAMME: &str = "Rename programme";
+pub const MULTIPLAN_TITLE_PLACEHOLDER: &str = "Title";
+pub const MULTIPLAN_RENAME_PR: &str = "Rename";
+pub const MULTIPLAN_REMOVE_PR: &str = "Remove";
+pub const MULTIPLAN_LINK_PR: &str = "Link pull request";
+pub const MULTIPLAN_LINK_EMPTY: &str = "No open pull request in this repository";
+pub const MULTIPLAN_ORDER_ADD: &str = "Wait for another";
+pub const MULTIPLAN_ORDER_EMPTY: &str = "No other pull request can come first";
+pub const MULTIPLAN_ORDER_REMOVE: &str = "Do not wait for this one";
+pub const MULTIPLAN_GROUP: &str = "Group";
+pub const MULTIPLAN_GROUP_NONE: &str = "No group";
+pub const MULTIPLAN_GROUP_NEW: &str = "New group";
+pub const MULTIPLAN_GROUP_LEAVE: &str = "Take out of group";
+pub const MULTIPLAN_GROUP_RENAME: &str = "Rename group";
+pub const MULTIPLAN_GROUP_REMOVE: &str = "Remove group";
+pub const MULTIPLAN_GROUP_PLACEHOLDER: &str = "Group name";
+pub const MULTIPLAN_SIZE: &str = "Size";
+pub const MULTIPLAN_SIZE_S: &str = "S";
+pub const MULTIPLAN_SIZE_M: &str = "M";
+pub const MULTIPLAN_SIZE_L: &str = "L";
+pub const MULTIPLAN_ESTIMATE_ADD: &str = "Add estimate";
+pub const MULTIPLAN_ESTIMATE_PLACEHOLDER: &str = "Minutes";
+pub const MULTIPLAN_STEP_ADD: &str = "Add step";
+pub const MULTIPLAN_STEP_PLACEHOLDER: &str = "Step";
+pub const MULTIPLAN_STEP_RENAME: &str = "Rename step";
+pub const MULTIPLAN_STEP_UP: &str = "Move step up";
+pub const MULTIPLAN_STEP_DOWN: &str = "Move step down";
+pub const MULTIPLAN_STEP_REMOVE: &str = "Remove step";
+pub const MULTIPLAN_NEW_PR: &str = "Plan a pull request";
+pub const MULTIPLAN_NEW_PR_DETAIL: &str =
+    "For work that has no pull request yet. Link the real one later.";
 
 pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: bool) -> String {
     let span = end.map_or_else(|| start.to_owned(), |finish| format!("{start}–{finish}"));

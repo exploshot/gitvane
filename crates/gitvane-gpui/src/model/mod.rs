@@ -98,6 +98,7 @@ mod message_rows;
 mod model_form;
 mod multiplan;
 mod multiplan_approval;
+mod multiplan_edit;
 mod multiplan_panel;
 mod multiplan_scene;
 mod node_canvas;
@@ -431,6 +432,9 @@ pub use multiplan::{
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
     ensure_build_started, ensure_pull_request_created,
+};
+pub use multiplan_edit::{
+    PlanAction, PlanCardView, PlanChoice, PlanField, PlanInput, PlanMenu, PlanOpen, unorder,
 };
 pub use multiplan_panel::{
     AskAction, AskDraft, AskField, MultiplanCheckView, MultiplanDetailState, MultiplanOptionView,

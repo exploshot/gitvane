@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{AnyElement, AsyncApp, Context, Empty, IntoElement, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
-use shared_types::multiplan::MultiplanAnalysis;
+use shared_types::multiplan::{MultiplanAnalysis, MultiplanEdit};
 use workspace_runtime::space_programmes::SharedProgramme;
 
 use super::{
@@ -16,11 +16,11 @@ use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::{track, tracked_view};
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
-    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover, Point2,
-    PresenceChange, PullRequestCardState, QuestionAction, ShownAnalysis, available_stacks,
-    ensure_build_started, ensure_pull_request_created,
+    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover, PlanAction,
+    PlanField, Point2, PresenceChange, PullRequestCardState, QuestionAction, ShownAnalysis,
+    available_stacks, ensure_build_started, ensure_pull_request_created,
 };
 use crate::organisms::{CanvasAction, pan_zoom_action, presence_overlay, revision_scrubber};
 use crate::pull_requests::{
@@ -76,7 +76,11 @@ impl PullRequestPanel {
                 self.multiplan.set_goal(text);
                 self.share_typing(None, cx);
             }
-            MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
+            MultiplanAction::Popover(kind) => {
+                self.multiplan.toggle_popover(kind);
+                self.offer_plan_repositories(cx);
+            }
+            MultiplanAction::Plan(action) => return self.plan_action(action, cx),
             MultiplanAction::DismissPopover => self.multiplan.set_popover(None),
             MultiplanAction::EditWindow(field, text) => {
                 self.multiplan.set_window_field(field, text)
@@ -632,6 +636,7 @@ impl PullRequestPanel {
             panel.multiplan.add_created(multiplan);
             panel.select_multiplan(&id, cx);
             panel.multiplan.popover = open;
+            panel.offer_plan_repositories(cx);
         });
         cx.notify();
     }
@@ -760,6 +765,7 @@ impl PullRequestPanel {
                     return false;
                 }
             }
+            GraphKey::Remove => self.remove_focused_pr(cx),
             GraphKey::Open => {
                 if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
                     self.open_graph_card(&id, cx);
@@ -768,6 +774,151 @@ impl PullRequestPanel {
         }
         cx.notify();
         true
+    }
+
+    fn offer_plan_repositories(&mut self, cx: &mut Context<Self>) {
+        if self.multiplan.popover != Some(MultiplanPopover::Add) {
+            return;
+        }
+        match self.runtime.recent_local_paths() {
+            Ok(paths) => self.multiplan.offer_repositories(paths),
+            Err(error) => self.report_error(copy::MULTIPLAN_PLAN_FAILED, &error, cx),
+        }
+    }
+
+    fn plan_action(&mut self, action: PlanAction, cx: &mut Context<Self>) {
+        match action {
+            PlanAction::Open(open) => {
+                if let Err(error) = self.multiplan.open_plan(open) {
+                    self.report_error(copy::MULTIPLAN_EDIT_FAILED, &error, cx);
+                }
+            }
+            PlanAction::Close => self.multiplan.plan.close(),
+            PlanAction::Edit(text) => {
+                self.multiplan.plan.text = text;
+                let field = self.multiplan.plan.field();
+                let plan = field.and_then(PlanField::plan).map(str::to_owned);
+                self.share_typing(plan.as_deref(), cx);
+            }
+            PlanAction::NewTitle(title) => self.multiplan.plan.title = title,
+            PlanAction::NewRepository(path) => self.multiplan.plan.repository = Some(path),
+            PlanAction::Submit => {
+                let edits = self.multiplan.plan_edits();
+                return self.edit_multiplan(edits, true, cx);
+            }
+            PlanAction::Pick(edits) => return self.edit_multiplan(Ok(edits), true, cx),
+            PlanAction::Apply(edits) => return self.edit_multiplan(Ok(edits), false, cx),
+            PlanAction::PlanPr => return self.plan_multiplan_pr(cx),
+            PlanAction::Undo => {
+                let edited = self.multiplan.plan.edited;
+                let held = self.multiplan.held_programme().map(str::to_owned);
+                if let Some((id, revision)) = held.zip(edited) {
+                    self.undo_multiplan(id, revision, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_multiplan(
+        &mut self,
+        edits: Result<Vec<MultiplanEdit>>,
+        finishes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.multiplan.busy() {
+            return;
+        }
+        let failure = copy::MULTIPLAN_EDIT_FAILED;
+        let request = edits.and_then(|edits| self.multiplan.edit_request(edits));
+        let (id, edits, revision) = match request {
+            Ok(request) => request,
+            Err(error) => return self.report_error(failure, &error, cx),
+        };
+        let removes = edits.iter().any(|edit| matches!(edit, MultiplanEdit::RemovePr { .. }));
+        let links = edits.iter().any(|edit| matches!(edit, MultiplanEdit::LinkPr { .. }));
+        let work = self.runtime.edit_multiplan(id.clone(), edits, revision);
+        self.run_multiplan_edit(
+            copy::JOB_EDITING_MULTIPLAN,
+            failure,
+            work,
+            move |panel, revision, cx| {
+                panel.multiplan.plan.edited = Some(revision);
+                if finishes {
+                    panel.multiplan.plan.finish();
+                }
+                if removes {
+                    panel.offer_undo(id, revision, cx);
+                }
+                if removes || links {
+                    panel.load_multiplan_nearby(panel.multiplan_generation, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn plan_multiplan_pr(&mut self, cx: &mut Context<Self>) {
+        if self.multiplan.busy() {
+            return;
+        }
+        let failure = copy::MULTIPLAN_PLAN_FAILED;
+        let (id, path, title, revision) = match self.multiplan.new_pr_request() {
+            Ok(request) => request,
+            Err(error) => return self.report_error(failure, &error, cx),
+        };
+        let work = self.runtime.plan_multiplan_pr(id, path, title, revision);
+        self.run_multiplan_edit(
+            copy::JOB_PLANNING_MULTIPLAN_PR,
+            failure,
+            work,
+            |panel, revision, _| {
+                panel.multiplan.plan.edited = Some(revision);
+                panel.multiplan.plan.title.clear();
+            },
+            cx,
+        );
+    }
+
+    fn undo_multiplan(&mut self, id: String, revision: i64, cx: &mut Context<Self>) {
+        if self.multiplan.held_programme() != Some(id.as_str()) {
+            self.open_programme(&id, cx);
+        }
+        if self.multiplan.busy() {
+            return;
+        }
+        let work = self.runtime.undo_multiplan(id, revision);
+        self.run_multiplan_edit(
+            copy::JOB_UNDOING_MULTIPLAN,
+            copy::MULTIPLAN_UNDO_FAILED,
+            work,
+            |panel, _, cx| {
+                panel.multiplan.plan.edited = None;
+                panel.load_multiplan_nearby(panel.multiplan_generation, cx);
+            },
+            cx,
+        );
+    }
+
+    fn offer_undo(&mut self, id: String, revision: i64, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let action = ToastAction::new(copy::UNDO_REMOVE, move |_, cx| {
+            let (view, id) = (view.clone(), id.clone());
+            cx.defer(move |cx| {
+                if let Some(panel) = view.upgrade() {
+                    panel.update(cx, |panel, cx| panel.undo_multiplan(id, revision, cx));
+                }
+            });
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.confirm_with_action(copy::MULTIPLAN_REMOVED, action, cx)
+        });
+    }
+
+    fn remove_focused_pr(&mut self, cx: &mut Context<Self>) {
+        if let Some(edits) = self.multiplan.focused_removal() {
+            self.edit_multiplan(Ok(edits), false, cx);
+        }
     }
 
     fn open_graph_card(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -783,6 +934,7 @@ impl PullRequestPanel {
                     self.open_graph_card(&id, cx);
                 }
             }
+            Some(CanvasAction::Delete) => self.remove_focused_pr(cx),
             Some(CanvasAction::Step(delta)) => self.multiplan.move_graph_focus(if delta < 0 {
                 GraphMove::Left
             } else {
@@ -808,8 +960,7 @@ impl PullRequestPanel {
                 | CanvasAction::Range(_)
                 | CanvasAction::Resize { .. }
                 | CanvasAction::ResetSize(_)
-                | CanvasAction::OpenFile(_)
-                | CanvasAction::Delete,
+                | CanvasAction::OpenFile(_),
             )
             | None => {}
         }
@@ -1037,6 +1188,17 @@ impl PullRequestPanel {
         work: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.run_multiplan_edit(label, failure, work, |_, _, _| {}, cx);
+    }
+
+    fn run_multiplan_edit(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        work: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
+        settled: impl FnOnce(&mut Self, i64, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if let Err(error) = self.multiplan.set_busy(true) {
             self.report_error(failure, &error, cx);
             return;
@@ -1049,10 +1211,12 @@ impl PullRequestPanel {
             }
             let applied = outcome.and_then(|analysis| {
                 panel.multiplan.set_busy(false)?;
-                panel.multiplan.set_analysis(&analysis)
+                panel.multiplan.set_analysis(&analysis)?;
+                Ok(analysis.own.snapshot.multiplan.revision)
             });
             match applied {
-                Ok(()) => {
+                Ok(revision) => {
+                    settled(panel, revision, cx);
                     panel.report_new_cycle(cx);
                     panel.mark_multiplan_read(cx);
                     panel.load_multiplan_history(cx);

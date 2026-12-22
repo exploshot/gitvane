@@ -22,16 +22,19 @@ use gpui::Keystroke;
 
 use super::flow_canvas::flow_card_height;
 use super::flow_runs::MILLIS_PER_SECOND;
+use super::multiplan_edit::named_group;
 use super::multiplan_panel::{pr_questions, repository_notice};
 use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
 use super::times::{epoch_seconds, relative_short};
 use super::{
     CanvasPresence, MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene,
-    PillView, PresenceMark, invalid, stack_label,
+    PillView, PlanAction, PlanInput, PresenceMark, invalid, stack_label,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP};
+use crate::element_ids::{
+    KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP,
+};
 use crate::theme;
 
 const MOTION: Duration = Duration::from_millis(theme::MULTIPLAN_MOTION_MS);
@@ -154,6 +157,7 @@ pub enum MultiplanAction {
     ClearFocus,
     QueueDecide(String),
     QueueView(String),
+    Plan(PlanAction),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,6 +218,7 @@ pub enum GraphMove {
 pub enum GraphKey {
     Move(GraphMove),
     Open,
+    Remove,
     Clear,
 }
 
@@ -229,6 +234,7 @@ impl GraphKey {
             KEY_UP => Some(Self::Move(GraphMove::Up)),
             KEY_DOWN => Some(Self::Move(GraphMove::Down)),
             KEY_ENTER => Some(Self::Open),
+            KEY_DELETE | KEY_BACKSPACE => Some(Self::Remove),
             KEY_ESCAPE => Some(Self::Clear),
             _ => None,
         }
@@ -449,7 +455,7 @@ pub(super) fn find_pr<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> Result<&
     snapshot.prs.iter().find(|pr| pr.id == id).ok_or_else(|| missing_pr_for(id))
 }
 
-fn near_key(pr: &MultiplanPr, home: &MultiplanPr) -> String {
+pub(super) fn near_key(pr: &MultiplanPr, home: &MultiplanPr) -> String {
     let repository = repository_label(pr).name;
     let number =
         pr.key.strip_prefix(&repository).filter(|number| number.starts_with(PR_NUMBER_MARK));
@@ -471,6 +477,7 @@ fn node_facts(
     let labelled = standing.failure == Some(MultiplanFailure::CiRed)
         && standing.state == MultiplanStandingState::Failing;
     [
+        named_group(snapshot, pr).map(|(_, label)| label.to_owned()),
         (open > 0).then(|| copy::multiplan_open_questions(open)),
         ci_label(pr.ci).filter(|_| !labelled).map(str::to_owned),
         pr.estimated_minutes.map(copy::multiplan_estimate),
@@ -894,7 +901,8 @@ pub struct MultiplanTab {
     creating: Rc<Cell<bool>>,
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
-    nearby: Vec<MultiplanPr>,
+    pub(super) nearby: Vec<MultiplanPr>,
+    pub plan: PlanInput,
     pub(crate) nearby_loaded: bool,
     nearby_selected: BTreeSet<String>,
     nearby_query: String,
@@ -942,6 +950,7 @@ impl Default for MultiplanTab {
             approval: None,
             panel: MultiplanPanelInput::default(),
             nearby: Vec::new(),
+            plan: PlanInput::default(),
             nearby_loaded: false,
             nearby_selected: BTreeSet::new(),
             nearby_query: String::new(),
@@ -1799,6 +1808,7 @@ impl MultiplanTab {
         self.confirmed = false;
         self.open_pr_armed = false;
         self.nearby.clear();
+        self.plan = PlanInput::default();
         self.nearby_selected.clear();
         self.nearby_loaded = false;
         self.goal_editing = false;

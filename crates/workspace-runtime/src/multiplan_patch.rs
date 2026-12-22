@@ -1,20 +1,24 @@
 use shared_errors::{MultiplanRejection, Result};
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanCiStatus, MultiplanDependency, MultiplanDependencyKind,
-    MultiplanPatchOp, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanSize,
-    MultiplanSnapshot, MultiplanStep,
+    MultiplanEdit, MultiplanPatchOp, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanSize, MultiplanSnapshot, MultiplanStep,
 };
 use shared_types::review_target::valid_branch_name;
 use store::{RecordId, SqlStore};
+use team_docs::MAX_PROGRAMME_STEPS;
 
-use crate::multiplan::{LOCAL_BRANCH_PREFIX, analyse_multiplan, rejected};
-use crate::multiplan_actions::{checked_analysis, commit};
+use crate::multiplan::{LOCAL_BRANCH_PREFIX, rejected};
+use crate::multiplan_edit::{edit, plan_text};
 use crate::multiplan_imports::{ensure_group, group_id, repository_binding, stable_id};
 use crate::multiplan_questions::add_scope_question;
 
 const LOCAL_PR_SEGMENT: &str = "local";
 
-fn pr_index(snapshot: &MultiplanSnapshot, key: &str) -> Result<usize> {
+pub(crate) fn pr_index(snapshot: &MultiplanSnapshot, key: &str) -> Result<usize> {
+    if let Some(index) = snapshot.prs.iter().position(|pr| pr.id == key) {
+        return Ok(index);
+    }
     let mut found = snapshot.prs.iter().enumerate().filter(|(_, pr)| pr.key == key);
     let (index, _) =
         found.next().ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
@@ -24,18 +28,32 @@ fn pr_index(snapshot: &MultiplanSnapshot, key: &str) -> Result<usize> {
     Ok(index)
 }
 
-fn step_index(pr: &MultiplanPr, step_id: &str) -> Result<usize> {
+pub(crate) fn step_index(pr: &MultiplanPr, step_id: &str) -> Result<usize> {
     pr.steps
         .iter()
         .position(|step| step.id == step_id)
+        .or_else(|| pr.steps.iter().position(|step| step.label == step_id))
         .ok_or_else(|| rejected(MultiplanRejection::StepNotFound))
+}
+
+pub(crate) fn step_id(plan_id: &str, pr_id: &str, label: &str) -> String {
+    stable_id(&[plan_id, pr_id, label])
 }
 
 fn dependency_id(from: &str, to: &str) -> String {
     stable_id(&[from, to])
 }
 
-async fn add_pr(
+pub(crate) fn local_pr_id(
+    snapshot: &MultiplanSnapshot,
+    repository_id: &str,
+    branch: &str,
+) -> String {
+    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch}");
+    stable_id(&[&snapshot.multiplan.id, LOCAL_PR_SEGMENT, repository_id, &branch_ref])
+}
+
+pub(crate) async fn add_pr(
     store: &SqlStore,
     snapshot: &mut MultiplanSnapshot,
     key: String,
@@ -43,12 +61,13 @@ async fn add_pr(
     repository_id: String,
     branch: String,
     now_ms: i64,
-) -> Result<()> {
+) -> Result<String> {
     if !valid_branch_name(&branch) {
-        return Err(rejected(MultiplanRejection::InvalidState));
+        return Err(rejected(MultiplanRejection::InvalidEdit));
     }
+    let title = plan_text(&title)?;
+    let id = local_pr_id(snapshot, &repository_id, &branch);
     let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch}");
-    let id = stable_id(&[&snapshot.multiplan.id, LOCAL_PR_SEGMENT, &repository_id, &branch_ref]);
     if snapshot.prs.iter().any(|pr| pr.id == id || pr.key == key) {
         return Err(rejected(MultiplanRejection::DuplicatePr { pr_id: key }));
     }
@@ -81,7 +100,7 @@ async fn add_pr(
         updated_at_ms: now_ms,
     };
     snapshot.prs.push(pr);
-    add_scope_question(snapshot, &id)
+    Ok(id)
 }
 
 fn add_dependency(
@@ -119,7 +138,7 @@ fn remove_dependency(snapshot: &mut MultiplanSnapshot, from_key: &str, to_key: &
     Ok(())
 }
 
-fn change_steps(
+pub(crate) fn change_pr(
     snapshot: &mut MultiplanSnapshot,
     pr_key: &str,
     now_ms: i64,
@@ -132,7 +151,7 @@ fn change_steps(
     Ok(())
 }
 
-async fn apply(
+pub(crate) async fn apply(
     store: &SqlStore,
     snapshot: &mut MultiplanSnapshot,
     op: MultiplanPatchOp,
@@ -140,12 +159,17 @@ async fn apply(
 ) -> Result<()> {
     match op {
         MultiplanPatchOp::AddPr { key, title, repository_id, branch } => {
-            add_pr(store, snapshot, key, title, repository_id, branch, now_ms).await
+            let id = add_pr(store, snapshot, key, title, repository_id, branch, now_ms).await?;
+            add_scope_question(snapshot, &id)
         }
         MultiplanPatchOp::AddStep { pr_key, label, selector } => {
+            let label = plan_text(&label)?;
             let plan_id = snapshot.multiplan.id.clone();
-            change_steps(snapshot, &pr_key, now_ms, |pr| {
-                let id = stable_id(&[&plan_id, &pr.id, &label]);
+            change_pr(snapshot, &pr_key, now_ms, |pr| {
+                if pr.steps.len() >= MAX_PROGRAMME_STEPS {
+                    return Err(rejected(MultiplanRejection::InvalidEdit));
+                }
+                let id = step_id(&plan_id, &pr.id, &label);
                 if pr.steps.iter().any(|step| step.id == id) {
                     return Err(rejected(MultiplanRejection::DuplicateStep));
                 }
@@ -154,14 +178,14 @@ async fn apply(
             })
         }
         MultiplanPatchOp::RemoveStep { pr_key, step_id } => {
-            change_steps(snapshot, &pr_key, now_ms, |pr| {
+            change_pr(snapshot, &pr_key, now_ms, |pr| {
                 let index = step_index(pr, &step_id)?;
                 pr.steps.remove(index);
                 Ok(())
             })
         }
         MultiplanPatchOp::SetSelector { pr_key, step_id, selector } => {
-            change_steps(snapshot, &pr_key, now_ms, |pr| {
+            change_pr(snapshot, &pr_key, now_ms, |pr| {
                 let index = step_index(pr, &step_id)?;
                 pr.steps[index].selector = selector;
                 Ok(())
@@ -183,15 +207,6 @@ pub async fn patch(
     expected_revision: i64,
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
-    if ops.is_empty() {
-        return Err(rejected(MultiplanRejection::InvalidState));
-    }
-    let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
-    for op in ops {
-        apply(store, &mut snapshot, op, now_ms).await?;
-    }
-    if analyse_multiplan(&snapshot, None)?.graph.blocking_cycle.is_some() {
-        return Err(rejected(MultiplanRejection::DependencyCycle));
-    }
-    commit(store, snapshot, expected_revision, now_ms)
+    let edits = ops.into_iter().map(MultiplanEdit::Patch).collect();
+    edit(store, multiplan_id, edits, expected_revision, now_ms).await
 }

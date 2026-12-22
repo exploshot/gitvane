@@ -444,6 +444,36 @@ pub const MULTIPLAN_UNBLOCKS_LINK_PREFIX: &str = "multiplan-unblocks-";
 pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";
 pub const MULTIPLAN_PREVIOUS_ID: &str = "multiplan-previous";
 pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";
+pub const MULTIPLAN_UNDO_ID: &str = "multiplan-undo";
+pub const MULTIPLAN_RENAME_ID: &str = "multiplan-rename";
+pub const MULTIPLAN_EDITOR_SELECTOR: &str = "multiplan-editor";
+pub const MULTIPLAN_FIELD_PREFIX: &str = "multiplan-field-";
+pub const MULTIPLAN_FIELD_SAVE_ID: &str = "multiplan-field-save";
+pub const MULTIPLAN_FIELD_CANCEL_ID: &str = "multiplan-field-cancel";
+pub const MULTIPLAN_PR_RENAME_PREFIX: &str = "multiplan-pr-rename-";
+pub const MULTIPLAN_PR_REMOVE_PREFIX: &str = "multiplan-pr-remove-";
+pub const MULTIPLAN_PR_LINK_PREFIX: &str = "multiplan-pr-link-";
+pub const MULTIPLAN_PR_ORDER_PREFIX: &str = "multiplan-pr-order-";
+pub const MULTIPLAN_PR_UNORDER_PREFIX: &str = "multiplan-pr-unorder-";
+pub const MULTIPLAN_PR_GROUP_PREFIX: &str = "multiplan-pr-group-";
+pub const MULTIPLAN_PR_SIZE_PREFIX: &str = "multiplan-pr-size-";
+pub const MULTIPLAN_PR_ESTIMATE_PREFIX: &str = "multiplan-pr-estimate-";
+pub const MULTIPLAN_CHOICE_PREFIX: &str = "multiplan-choice-";
+pub const MULTIPLAN_CHOICES_ID: &str = "multiplan-choices";
+pub const MULTIPLAN_GROUP_NEW_ID: &str = "multiplan-group-new";
+pub const MULTIPLAN_GROUP_LEAVE_ID: &str = "multiplan-group-leave";
+pub const MULTIPLAN_GROUP_RENAME_ID: &str = "multiplan-group-rename";
+pub const MULTIPLAN_GROUP_REMOVE_ID: &str = "multiplan-group-remove";
+pub const MULTIPLAN_STEP_ADD_ID: &str = "multiplan-step-add";
+pub const MULTIPLAN_STEP_DONE_PREFIX: &str = "multiplan-step-done-";
+pub const MULTIPLAN_STEP_RENAME_PREFIX: &str = "multiplan-step-rename-";
+pub const MULTIPLAN_STEP_UP_PREFIX: &str = "multiplan-step-up-";
+pub const MULTIPLAN_STEP_DOWN_PREFIX: &str = "multiplan-step-down-";
+pub const MULTIPLAN_STEP_REMOVE_PREFIX: &str = "multiplan-step-remove-";
+pub const MULTIPLAN_NEW_PR_TITLE_ID: &str = "multiplan-new-pr-title";
+pub const MULTIPLAN_NEW_PR_REPOSITORIES_ID: &str = "multiplan-new-pr-repositories";
+pub const MULTIPLAN_NEW_PR_REPOSITORY_PREFIX: &str = "multiplan-new-pr-repository-";
+pub const MULTIPLAN_NEW_PR_ID: &str = "multiplan-new-pr";
 
 pub fn prefixed_id(prefix: &str, id: &str) -> SharedString {
     SharedString::from(format!("{prefix}{id}"))

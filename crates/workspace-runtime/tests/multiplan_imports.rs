@@ -1,9 +1,14 @@
-use shared_types::multiplan::{MultiplanPrSource, MultiplanQuestionState};
+use shared_errors::{Error, MultiplanRejection};
+use shared_types::multiplan::{
+    MultiplanDependencyKind, MultiplanEdit, MultiplanPatchOp, MultiplanPrSource,
+    MultiplanQuestionState,
+};
 use store::{
     CommitOid, LocalDirectoryPath, RecordId, RepositoryRecord, StackEdgeRecord, StackNodeRecord,
     StackProvenanceRecord, StackRecord,
 };
 use workspace_runtime::multiplan_actions::{create, list};
+use workspace_runtime::multiplan_edit::{edit, registered_repository, undo};
 use workspace_runtime::multiplan_imports::{create_from_stack, nearby};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -513,4 +518,54 @@ async fn provider_pr_starts_only_on_the_derived_target_branch() {
             "{expected}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_programme_is_planned_by_hand_and_the_last_edit_is_undone() {
+    let (_directory, store, path, _) = stack_fixture().await;
+    let created = create(&store, "Release".to_owned(), 1).expect("create").snapshot;
+    let id = created.multiplan.id;
+    let repository =
+        registered_repository(&store, std::path::Path::new(&path)).await.expect("repository");
+    let plan = |title: &str| MultiplanEdit::PlanPr {
+        title: title.to_owned(),
+        repository_id: repository.as_str().to_owned(),
+        branch: None,
+    };
+    let order = |from: &str, to: &str| {
+        MultiplanEdit::Patch(MultiplanPatchOp::AddDependency {
+            from_pr_key: from.to_owned(),
+            to_pr_key: to.to_owned(),
+            kind: MultiplanDependencyKind::MergeFirst,
+        })
+    };
+    let edits = vec![
+        plan("Store"),
+        plan("App"),
+        plan("App"),
+        order("store", "app"),
+        order("app", "app-2"),
+        MultiplanEdit::SetGroup { pr: "app".to_owned(), label: Some("Screens".to_owned()) },
+    ];
+    let planned = edit(&store, &id, edits, 1, 2).await.expect("plan").snapshot;
+    assert_eq!(planned.multiplan.revision, 2);
+    assert_eq!(planned.dependencies.len(), 2);
+    let cycle = edit(&store, &id, vec![order("app-2", "store")], 2, 3).await;
+    assert!(matches!(cycle, Err(Error::Multiplan { reason: MultiplanRejection::DependencyCycle })));
+
+    let removal = vec![MultiplanEdit::RemovePr { pr: "app".to_owned() }];
+    let removed = edit(&store, &id, removal, 2, 4).await.expect("remove").snapshot;
+    assert_eq!(removed.prs.len(), 2);
+    assert!(removed.dependencies.is_empty());
+
+    let restored = undo(&store, &id, 3, 5).await.expect("undo").snapshot;
+    assert_eq!(restored.multiplan.revision, 4);
+    assert_eq!(restored.dependencies.len(), 2);
+    let app = restored.prs.iter().find(|pr| pr.key == "app").expect("restored");
+    let group = restored.groups.iter().find(|group| group.id == app.group_id).expect("group");
+    assert_eq!(group.label, "Screens");
+    assert!(matches!(
+        undo(&store, &id, 3, 6).await,
+        Err(Error::Multiplan { reason: MultiplanRejection::UndoUnavailable })
+    ));
 }

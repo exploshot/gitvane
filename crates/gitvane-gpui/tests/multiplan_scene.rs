@@ -1,10 +1,10 @@
-use gitvane_gpui::model::{MultiplanGraphView, MultiplanLens, MultiplanTab};
+use gitvane_gpui::model::{MultiplanGraphView, MultiplanLens, MultiplanTab, PlanField, PlanOpen};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBoardGroup, MultiplanBucket, MultiplanCiStatus,
-    MultiplanCriticalPath, MultiplanDependency, MultiplanDependencyKind, MultiplanGraphSnapshot,
-    MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRankReason,
-    MultiplanRankedPr, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot,
+    MultiplanCriticalPath, MultiplanDependency, MultiplanDependencyKind, MultiplanEdit,
+    MultiplanGraphSnapshot, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanRankReason, MultiplanRankedPr, MultiplanRepository, MultiplanRepositoryState,
+    MultiplanSize, MultiplanSnapshot,
 };
 
 const API: &str = "acme/api";
@@ -235,4 +235,26 @@ fn nearby_search_discards_hidden_selection_before_adding_visible_pull_requests()
     assert_eq!(tab.nearby_selected_count(), 1);
     assert!(tab.nearby_checked(&visible.id));
     assert!(!tab.nearby_checked(&hidden.id));
+}
+
+#[test]
+fn a_card_offers_only_an_order_without_a_cycle_and_submits_what_was_typed() {
+    let mut analysis = analysis();
+    analysis.snapshot.dependencies = analysis.graph.blocking_edges.clone();
+    let mut tab = opened(&analysis);
+    let card = tab.plan_card("a2").unwrap();
+    assert_eq!(card.after, [("a1".to_owned(), "a1".to_owned())]);
+    let offered: Vec<&str> = card.can_follow.iter().map(|choice| choice.label.as_str()).collect();
+    assert_eq!(offered, ["w1 · w1", "w2 · w2", "w3 · w3"]);
+    assert_eq!(card.group, Some(("group".to_owned(), "Group".to_owned())));
+
+    tab.open_plan(PlanOpen::Field(PlanField::Estimate("a2".to_owned()))).unwrap();
+    assert_eq!(tab.plan.text, "10");
+    tab.plan.text = "soon".to_owned();
+    assert!(tab.plan_edits().is_err());
+    tab.plan.text = " 45 ".to_owned();
+    assert_eq!(
+        tab.plan_edits().unwrap(),
+        [MultiplanEdit::SetEstimate { pr: "a2".to_owned(), minutes: Some(45) }]
+    );
 }

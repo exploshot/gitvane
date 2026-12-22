@@ -47,7 +47,7 @@ pub(crate) fn stable_id(parts: &[&str]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-pub(crate) fn group_id(snapshot: &MultiplanSnapshot) -> String {
+pub fn group_id(snapshot: &MultiplanSnapshot) -> String {
     stable_id(&[&snapshot.multiplan.id, GROUP_LABEL])
 }
 

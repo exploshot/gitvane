@@ -78,4 +78,8 @@ pub enum MultiplanRejection {
     StepNotFound,
     #[error("multiplan step already exists")]
     DuplicateStep,
+    #[error("the value is empty, too long or not allowed for this programme")]
+    InvalidEdit,
+    #[error("the programme changed after this edit, so it cannot be undone")]
+    UndoUnavailable,
 }

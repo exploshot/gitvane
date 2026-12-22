@@ -1262,6 +1262,8 @@ impl PullRequestPanel {
         let on_ask = |action: AskAction| on_value(cx.entity(), action, Self::multiplan_ask_action);
         let on_question =
             |action: QuestionAction| on_value(cx.entity(), action, Self::multiplan_question_action);
+        let on_multiplan: ActionHandler<MultiplanAction> =
+            forward(cx.entity(), Self::multiplan_action);
         let multiplan_detail_body = self.multiplan.selected.then(|| {
             multiplan_detail(
                 &self.multiplan,
@@ -1269,6 +1271,7 @@ impl PullRequestPanel {
                     on_pick: &on_pick,
                     on_close: on_panel(Self::close_multiplan_pr),
                     on_repository: on_panel(Self::open_multiplan_repository),
+                    on_action: &on_multiplan,
                     panel: PanelHandlers {
                         on_action: &on_question,
                         on_ask: &on_ask,

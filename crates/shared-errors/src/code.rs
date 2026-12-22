@@ -232,6 +232,8 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::DependencyCycle } => "multiplan_dependency_cycle", InvalidInput,
     Error::Multiplan { reason: MultiplanRejection::StepNotFound } => "multiplan_step_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicateStep } => "multiplan_duplicate_step", Conflict,
+    Error::Multiplan { reason: MultiplanRejection::InvalidEdit } => "multiplan_invalid_edit", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::UndoUnavailable } => "multiplan_undo_unavailable", Conflict,
     Error::Multiplan { reason: MultiplanRejection::PullRequestNotFound } => "multiplan_pr_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::AmbiguousPullRequestKey } => "multiplan_pr_key_ambiguous", Conflict,
     Error::Multiplan { reason: MultiplanRejection::QuestionNotFound } => "multiplan_question_not_found", NotFound,

@@ -45,6 +45,7 @@ use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
+use crate::organisms::multiplan_edit::{WaitLinks, card_editor, new_pr_form, programme_editor};
 use crate::organisms::{
     CanvasHandler, CanvasLight, LayerFocus, canvas_layers, discard_confirmation, framed_canvas,
     visible_cards,
@@ -188,6 +189,7 @@ fn programme_page(
                 .truncate()
                 .child(heading(view.title.clone())),
         )
+        .children(editable.then(|| programme_editor(tab, on)))
         .child(
             div()
                 .flex_none()
@@ -355,6 +357,7 @@ fn focus_links(
 
 fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Option<Div> {
     let node = graph.node(tab.graph_focus()?)?;
+    let card = tab.plan_card(&node.id).filter(|card| tab.approval_plan() != Some(card.id.as_str()));
     let report = tab.plan_report(&node.id);
     let open = |id: &'static str, label: &'static str, action: MultiplanAction| {
         secondary_button(id, label, tap(on, action))
@@ -397,12 +400,22 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
             .child(div().child(SharedString::from(node.title.clone())))
             .children((!node.facts.is_empty()).then(|| muted_text(node.facts.clone())))
             .children(report.map(muted_text))
-            .children(focus_links(
-                copy::MULTIPLAN_FOCUS_WAITS_ON,
-                MULTIPLAN_FOCUS_WAITS_PREFIX,
-                &node.waits_on,
-                on,
-            ))
+            .children(
+                focus_links(
+                    copy::MULTIPLAN_FOCUS_WAITS_ON,
+                    MULTIPLAN_FOCUS_WAITS_PREFIX,
+                    &node.waits_on,
+                    on,
+                )
+                .filter(|_| card.is_none()),
+            )
+            .children(card.as_ref().map(|card| {
+                let links = WaitLinks {
+                    prefix: MULTIPLAN_FOCUS_WAITS_PREFIX,
+                    open: MultiplanAction::QueueFocus,
+                };
+                card_editor(tab, card, &links, on)
+            }))
             .children(focus_links(
                 copy::MULTIPLAN_UNBLOCKS,
                 MULTIPLAN_FOCUS_UNBLOCKS_PREFIX,
@@ -863,6 +876,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                     tap(on, MultiplanAction::AddSelected),
                 ),
             ))
+            .child(new_pr_form(tab, on))
             .into_any_element()
     });
     dropdown_host(

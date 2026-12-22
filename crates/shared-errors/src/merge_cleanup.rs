@@ -85,6 +85,7 @@ cleanup_checks! {
     SnapshotPresent => "checkout snapshot is recorded",
     QuarantineStaged => "pending quarantine reconciles to the staged checkout",
     QuarantineRemoved => "recorded quarantine reconciles to removed",
+    WrittenAfterVerification => "entry is unchanged since the checkout was verified; the checkout is kept, move the named entry away and prune the worktrees again",
     ForeignEntry => "cleanup staging holds only recorded entries; inspect the named entry and remove it manually, then rerun the cleanup",
     StagedAbsent => "quarantined checkout has no staged checkout sibling",
     SingleCheckout => "staged checkout and recovery are not both present",

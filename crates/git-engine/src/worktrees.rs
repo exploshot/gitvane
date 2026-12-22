@@ -16,6 +16,8 @@ use git2::{
 };
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
+#[cfg(unix)]
+use shared_errors::MergeCleanupCheck;
 use shared_errors::{Error, NestedReason, StagedDeletionCause, WorktreePathState};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
@@ -96,6 +98,7 @@ const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 pub(crate) const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
+const VERIFIED_CHECKOUT_PREFIX: &str = "verified-checkout-";
 const REMOVAL_REPOSITORY_IDENTITY_FILE: &str = "repository-identity";
 const MACOS_FINDER_FILE: &str = ".DS_Store";
 const MAX_REMOVAL_PROVENANCE_BYTES: u64 = 32 * 1024;
@@ -173,6 +176,8 @@ struct RemovalRecord {
     admin_identity: RemovalIdentity,
     #[serde(default)]
     provenance_file: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    verified: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quarantine: Option<RemovalQuarantine>,
 }
@@ -1980,6 +1985,7 @@ fn remove_worktree_internal(
         checkout,
         &admin,
         removal_identity(&admin, REMOVE_OPERATION)?,
+        None,
     )?;
     let staging_dir = removal.record.staging.clone();
     let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
@@ -2056,6 +2062,7 @@ pub(crate) fn move_to_removal_staging(
     source: &Path,
     admin: &Path,
     admin_identity: RemovalIdentity,
+    verified: Option<&crate::staged_directory_removal::VerifiedCheckout>,
 ) -> Result<StagedWorktreeRemoval, Error> {
     let checkout_parent = checkout
         .parent()
@@ -2106,6 +2113,11 @@ pub(crate) fn move_to_removal_staging(
     .and_then(|directory| directory.sync_all())
     .map_err(remove_error)?;
     write_staging_provenance_token(&staging, repo.commondir())?;
+    if let Some(verified) = verified {
+        let bytes = serde_json::to_vec(verified).map_err(remove_error)?;
+        let path = verified_checkout_path(&record_path).map_err(remove_error)?;
+        crate::atomic_write::publish(&path, &bytes, true).map_err(remove_error)?;
+    }
     let record = RemovalRecord {
         version: REMOVAL_RECORD_VERSION,
         checkout: checkout.to_path_buf(),
@@ -2116,6 +2128,7 @@ pub(crate) fn move_to_removal_staging(
         staging_identity: removal_identity(&staging, REMOVE_OPERATION)?,
         admin_identity,
         provenance_file: true,
+        verified: verified.is_some(),
         quarantine: None,
     };
     replace_removal_record(&record_path, &record)?;
@@ -2147,9 +2160,24 @@ fn remove_recorded_checkout_with(
         (record.staging_identity.device, record.staging_identity.inode),
         (record.checkout_identity.device, record.checkout_identity.inode),
         None,
+        read_verified_checkout(record, marker)?.as_ref(),
         marker,
         before_attempt,
     )
+}
+
+#[cfg(unix)]
+fn read_verified_checkout(
+    record: &RemovalRecord,
+    marker: &Path,
+) -> std::io::Result<Option<crate::staged_directory_removal::VerifiedCheckout>> {
+    if !record.verified {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(verified_checkout_path(marker)?)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 #[cfg(unix)]
@@ -2158,6 +2186,7 @@ fn remove_checkout_with_retry(
     staging_identity: (u64, u64),
     checkout_identity: (u64, u64),
     initial_entries: Option<&[crate::staged_directory_removal::SnapshotEntry]>,
+    verified: Option<&crate::staged_directory_removal::VerifiedCheckout>,
     marker: &Path,
     before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
@@ -2218,6 +2247,7 @@ fn remove_checkout_with_retry(
                     STAGED_CHECKOUT_DIRECTORY,
                     staging_identity,
                     checkout_identity,
+                    verified,
                 )
             }
         };
@@ -2410,7 +2440,16 @@ fn write_staging_provenance_token(staging: &Path, common: &Path) -> Result<(), E
     Ok(())
 }
 
+fn verified_checkout_path(marker: &Path) -> std::io::Result<PathBuf> {
+    let mut name = std::ffi::OsString::from(VERIFIED_CHECKOUT_PREFIX);
+    name.push(marker.file_name().ok_or(std::io::ErrorKind::InvalidInput)?);
+    Ok(marker.with_file_name(name))
+}
+
 fn remove_removal_record(path: &Path, operation: &'static str) -> Result<(), Error> {
+    let verified = verified_checkout_path(path)
+        .map_err(|error| worktree_err(operation, &error.to_string()))?;
+    present(std::fs::remove_file(verified))?;
     std::fs::remove_file(path).map_err(|error| worktree_err(operation, &error.to_string()))?;
     let parent = path
         .parent()
@@ -3982,17 +4021,17 @@ fn recover_pending_removal_setup(
     provenance: &RemovalProvenance,
     before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, Error> {
-    if provenance.quarantine.is_some()
-        || !matches!(
-            observe_removal_directory(&provenance.admin)?,
-            RemovalObservation::Directory(_)
-        )
-        || !matches!(
-            observe_removal_directory(&provenance.original_checkout)?,
-            RemovalObservation::Directory(_)
-        )
-        || !worktree_links_match(&provenance.admin, &provenance.original_checkout)?
-    {
+    let recoverable = match observe_removal_directory(&provenance.admin)? {
+        RemovalObservation::Missing => true,
+        RemovalObservation::Directory(_) => {
+            matches!(
+                observe_removal_directory(&provenance.original_checkout)?,
+                RemovalObservation::Directory(_)
+            ) && worktree_links_match(&provenance.admin, &provenance.original_checkout)?
+        }
+        RemovalObservation::Invalid => false,
+    };
+    if provenance.quarantine.is_some() || !recoverable {
         return Ok(None);
     }
     before_recovery(&provenance.staging_directory).map_err(prune_error)?;
@@ -4083,6 +4122,7 @@ fn recover_staged_checkout(
         validated.staging_identity,
         checkout_identity,
         Some(&validated.checkout_entries),
+        None,
         marker,
         before_attempt,
     ) {
@@ -5759,8 +5799,20 @@ fn worktree_err(operation: &'static str, detail: &str) -> Error {
 mod tests;
 
 #[cfg(unix)]
+fn is_late_write(error: &std::io::Error) -> bool {
+    matches!(
+        error.get_ref().and_then(|inner| inner.downcast_ref::<Error>()),
+        Some(Error::MergeCleanupValidation {
+            check: MergeCleanupCheck::WrittenAfterVerification,
+            ..
+        })
+    )
+}
+
+#[cfg(unix)]
 fn is_declined_removal_attempt(error: &std::io::Error) -> bool {
     !crate::merge_cleanup::is_staged_tree_depth_error(error)
+        && !is_late_write(error)
         && matches!(
             error.kind(),
             std::io::ErrorKind::DirectoryNotEmpty

@@ -209,9 +209,17 @@ fn a_repository_cloned_onto_a_reused_directory_number_inherits_no_team_trust() {
         assert_eq!(linked(REPOSITORY), Some(link.clone()));
     }
 
+    let claimed =
+        store::claim_team_document(&store, DOCUMENT, REPOSITORY, store::ForeignOwner::Keep);
+    assert!(claimed.expect("claimed"));
     store::recognise_team_repository(&store, REPOSITORY, 11).expect("another repository");
     assert!(trusted(REPOSITORY).is_empty());
-    assert_eq!(linked(REPOSITORY), None);
+    assert!(store::list_space_links(&store).expect("links").is_empty());
     assert_eq!(trusted(RETIRED), [device.clone()]);
-    assert_eq!(linked(RETIRED), Some(link));
+    assert!(store::untrust_device(&store, REPOSITORY, &device).expect("untrusted"));
+    assert!(store::list_all_trusted_devices(&store).expect("devices").is_empty());
+
+    store::trust_device(&store, REPOSITORY, &device).expect("trusted again");
+    store::recognise_team_repository(&store, REPOSITORY, 12).expect("a third repository");
+    assert!(store::list_all_trusted_devices(&store).expect("devices").is_empty());
 }

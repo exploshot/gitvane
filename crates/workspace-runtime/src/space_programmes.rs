@@ -27,6 +27,7 @@ use url::Url;
 use crate::blocking::run_blocking;
 use crate::multiplan::analyse_multiplan;
 use crate::multiplan_imports::refresh_provider_facts;
+use crate::repository_scope::repository_identity_from_directory;
 use crate::space_replica::{OpenSpace, document_identity};
 use crate::team_identity::{RepositoryMark, local_device, recognise};
 
@@ -209,13 +210,20 @@ pub(crate) async fn repository_root(
     roots: &BTreeMap<String, String>,
 ) -> Result<Option<String>> {
     let directory = PathBuf::from(record.canonical_git_dir.as_str());
+    let known = roots.clone();
     let mark = run_blocking(OPERATION, move || {
         if git_engine::git_directory_unavailable_reason(&directory).is_some() {
             return Err(Error::RepositoryPathUnavailable { path: directory });
         }
-        RepositoryMark::of(&directory)
+        if !known.contains_key(repository_identity_from_directory(&directory)?.as_str()) {
+            return Ok(None);
+        }
+        RepositoryMark::of(&directory).map(Some)
     })
     .await?;
+    let Some(mark) = mark else {
+        return Ok(None);
+    };
     let repository = recognise(store, mark)?;
     if store::get_space_link(store, &repository)?.is_none() {
         return Ok(None);

@@ -41,8 +41,8 @@ const STACK_READS: [&str; 21] = [
 ];
 const STACK_RECOVERY_MUTATIONS: [&str; 5] =
     ["dropped", "import", "reparent", "refresh-restore", "restore-backup"];
-const STACK_PROVIDER_MUTATIONS: [&str; 6] =
-    ["submit", "submit-recover", "land", "land-recover", "bind-provider", "adopt-remote"];
+const STACK_PROVIDER_MUTATIONS: [&str; 5] =
+    ["submit", "submit-recover", "land", "land-recover", "bind-provider"];
 const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
@@ -62,7 +62,6 @@ const BIND_TEST_STORE_REVISION: i64 = 0;
 const LOCAL_CHAIN_BRANCHES: [&str; 3] = ["feature/z", "feature/a", "feature/m"];
 const UNRELATED_LOCAL_BRANCH: &str = "other";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
-const MISSING_CREDENTIAL_EXIT: i32 = 7;
 #[cfg(unix)]
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const REMOTE_CANDIDATE_REMOTE: &str = "origin";
@@ -1232,8 +1231,9 @@ fn remote_targeting_is_rejected_before_touching_the_local_repository() {
 
 #[test]
 fn clap_rejects_missing_and_empty_stack_arguments() {
-    const NO_ARGUMENT_COMMANDS: [&str; 7] =
-        ["list", "overlaps", "revision", "incomplete", "recoverable", "candidates", "adopt-remote"];
+    const NO_ARGUMENT_COMMANDS: [&str; 6] =
+        ["list", "overlaps", "revision", "incomplete", "recoverable", "candidates"];
+    const EITHER_ARGUMENT_COMMANDS: [&str; 1] = ["adopt"];
     const SUBCOMMAND_COMMANDS: [&str; 2] = ["plan", "dropped"];
     let command = gitvane_cli::Cli::command();
     let stack = command.find_subcommand(STACK_SUBCOMMAND).unwrap();
@@ -1244,7 +1244,10 @@ fn clap_rejects_missing_and_empty_stack_arguments() {
         .map(|sub| vec!["gv", STACK_SUBCOMMAND, sub.get_name()])
         .collect();
     assert_eq!(
-        bare.len() + NO_ARGUMENT_COMMANDS.len() + SUBCOMMAND_COMMANDS.len(),
+        bare.len()
+            + NO_ARGUMENT_COMMANDS.len()
+            + SUBCOMMAND_COMMANDS.len()
+            + EITHER_ARGUMENT_COMMANDS.len(),
         names.len(),
         "{names:?}"
     );
@@ -1254,6 +1257,7 @@ fn clap_rejects_missing_and_empty_stack_arguments() {
     }
     let mut invalid = vec![vec!["gv", STACK_SUBCOMMAND]];
     invalid.extend(bare);
+    invalid.extend(EITHER_ARGUMENT_COMMANDS.map(|name| vec!["gv", STACK_SUBCOMMAND, name]));
     invalid.extend(SUBCOMMAND_COMMANDS.map(|name| vec!["gv", STACK_SUBCOMMAND, name]));
     invalid.extend([
         vec!["gv", "stack", "show", ""],
@@ -1262,7 +1266,10 @@ fn clap_rejects_missing_and_empty_stack_arguments() {
         vec!["gv", "stack", "continue", "op-1"],
         vec!["gv", "stack", "continue", "", "branch"],
         vec!["gv", "stack", "candidates", "extra"],
-        vec!["gv", "stack", "adopt-remote", "--branch", ""],
+        vec!["gv", "stack", "adopt", "--branch", ""],
+        vec!["gv", "stack", "adopt", "candidate", "--branch", "feature"],
+        vec!["gv", "stack", "adopt", "--branch", "feature", "--into-stack", "saved"],
+        vec!["gv", "stack", "adopt", "candidate", "--token-env", "TOKEN"],
     ]);
     let accepted: Vec<&Vec<&str>> = invalid
         .iter()
@@ -1293,9 +1300,11 @@ fn clap_parses_every_stack_subcommand_shape() {
         cli.command,
         Command::Stack {
             command: StackCommand::Adopt {
-                candidate_id: "candidate".to_owned(),
+                candidate_id: Some("candidate".to_owned()),
                 into_stack: Some("saved".to_owned()),
                 trunk_branch: None,
+                branches: Vec::new(),
+                token: TokenArgs::default(),
             }
         }
     );
@@ -1765,6 +1774,7 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
         vec!["update", stack_id, "--payload", stacked.payload.as_str()],
         vec!["delete", stack_id],
         vec!["adopt", UNKNOWN_OPERATION],
+        vec!["adopt", "--branch", node],
         vec!["rename", stack_id, "--name", "Renamed"],
         vec!["sync", stack_id],
         vec!["restack", stack_id],
@@ -1786,6 +1796,7 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     expected.sort_unstable();
     let mut covered: Vec<&str> = mutations.iter().map(|arguments| arguments[0]).collect();
     covered.sort_unstable();
+    covered.dedup();
     assert!(!expected.is_empty());
     assert_eq!(covered, expected);
 
@@ -3738,8 +3749,8 @@ fn remote_candidate_fixture() -> (common::Fixture, tempfile::TempDir, String, gi
 }
 
 #[test]
-fn remote_only_candidate_lists_and_adopt_reaches_the_linked_remote_fetch() {
-    let (fixture, data_dir, trunk_branch, ..) = remote_candidate_fixture();
+fn remote_only_candidate_lists_and_is_adopted_from_the_linked_remote() {
+    let (fixture, data_dir, trunk_branch, feature_a, feature_b) = remote_candidate_fixture();
 
     let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "candidates"]);
     assert_eq!(list_exit, 0, "{listed}");
@@ -3755,32 +3766,37 @@ fn remote_only_candidate_lists_and_adopt_reaches_the_linked_remote_fetch() {
     assert_eq!(branches[1]["branchName"], REMOTE_CANDIDATE_BRANCH_B);
     assert_eq!(branches[1]["number"], REMOTE_CANDIDATE_PR_B);
 
-    let (adopt_exit, adopted) = json_data(
-        data_dir.path(),
-        &fixture.path,
-        &[
-            "stack",
-            "adopt-remote",
-            "--branch",
-            REMOTE_CANDIDATE_BRANCH_A,
-            "--branch",
-            REMOTE_CANDIDATE_BRANCH_B,
-        ],
-    );
-    assert_eq!(adopt_exit, MISSING_CREDENTIAL_EXIT, "{adopted}");
-    assert_failure(&adopted, "missing_credential", "credential");
-    assert!(
-        fixture
-            .repo
-            .refname_to_id(&format!("{LOCAL_BRANCH_REF_PREFIX}{REMOTE_CANDIDATE_BRANCH_A}"))
-            .is_err()
-    );
-}
+    let mirror_dir = tempfile::tempdir().unwrap();
+    let mirror = git2::Repository::init_bare(mirror_dir.path()).unwrap();
+    mirror
+        .remote_anonymous(fixture.path.to_str().unwrap())
+        .unwrap()
+        .fetch(&["+refs/remotes/origin/*:refs/heads/*"], None, None)
+        .unwrap();
+    let configured_url =
+        format!("https://{REMOTE_CANDIDATE_HOST}/{REMOTE_CANDIDATE_FULL_PATH}.git");
+    let rewrite = format!("url.{}.insteadOf", mirror_dir.path().to_str().unwrap());
+    fixture.repo.config().unwrap().set_str(&rewrite, &configured_url).unwrap();
 
-#[test]
-fn adopt_remote_without_a_branch_argument_is_refused() {
-    let (fixture, data_dir, ..) = remote_candidate_fixture();
-    let (exit, reply) = json_data(data_dir.path(), &fixture.path, &["stack", "adopt-remote"]);
-    assert_eq!(exit, 2, "{reply}");
-    assert_failure(&reply, "validation", "invalid_input");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["stack", "adopt", "--branch", REMOTE_CANDIDATE_BRANCH_A])
+        .args(["--branch", REMOTE_CANDIDATE_BRANCH_B, "--json", "--repo"])
+        .arg(&fixture.path)
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir.path())
+        .output()
+        .unwrap();
+    let adopted: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{adopted}");
+    assert_success(&adopted, "stack.adopt", "adopt");
+    let nodes = adopted["result"]["data"]["nodes"].as_array().unwrap();
+    let names: Vec<&str> = nodes.iter().filter_map(|node| node["branchName"].as_str()).collect();
+    for (branch, tip) in
+        [(REMOTE_CANDIDATE_BRANCH_A, feature_a), (REMOTE_CANDIDATE_BRANCH_B, feature_b)]
+    {
+        assert!(names.contains(&branch), "{adopted}");
+        assert_eq!(
+            fixture.repo.refname_to_id(&format!("{LOCAL_BRANCH_REF_PREFIX}{branch}")).unwrap(),
+            tip
+        );
+    }
 }

@@ -18,8 +18,8 @@ use workspace_runtime::jobs::MutationInterruption;
 use crate::cli_provider::LinkedAccountLookup;
 use crate::conflict_agent;
 use crate::remote_stacks::{
-    RemoteStackReadout, bind_cached_pull_requests, linked_provider, read_cached_open_pull_requests,
-    read_remote_stacks,
+    ProviderTokenResolver, RemoteStackReadout, bind_cached_pull_requests, linked_provider,
+    read_cached_open_pull_requests, read_remote_stacks,
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_plan;
@@ -697,12 +697,16 @@ pub(crate) async fn submission_provider(
 pub(crate) async fn find_submission_provider(
     session: &DashboardSession,
     path: PathBuf,
+    provider_token: ProviderTokenResolver,
     warnings: CredentialWarningSink,
 ) -> Result<Option<Arc<dyn SubmissionProvider>>> {
     match linked_account_lookup(session, path).await? {
-        LinkedAccountLookup::Linked(linked) => Ok(Some(
-            LinkedSubmissionProvider::open(*linked, &session.store(), None, warnings).await?,
-        )),
+        LinkedAccountLookup::Linked(linked) => {
+            let token = provider_token(&linked.profile)?;
+            Ok(Some(
+                LinkedSubmissionProvider::open(*linked, &session.store(), token, warnings).await?,
+            ))
+        }
         LinkedAccountLookup::NoProviderAccount | LinkedAccountLookup::NoRepositoryBinding => {
             Ok(None)
         }

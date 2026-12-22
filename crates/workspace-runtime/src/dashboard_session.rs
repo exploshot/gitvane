@@ -66,6 +66,21 @@ pub type GrantRestorer = Arc<
     dyn Fn(&store::SqlStore, &RepositoryScope, &str, &Path) -> Result<RestoredGrant> + Send + Sync,
 >;
 
+type SessionAdmission = (Arc<RepositoryScope>, Arc<dyn MutationAdmission>);
+
+fn owned_admission() -> Result<SessionAdmission> {
+    let scope = Arc::new(RepositoryScope::default());
+    let leases = LeaseService::new(MUTATION_LEASE_CAPACITY, Arc::new(SystemLeaseClock))
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    let gate: Arc<dyn MutationAdmission> =
+        Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
+    Ok((scope, gate))
+}
+
+fn without_sessions() -> RemoteSessionsProvider {
+    Arc::new(|| Ok((RemoteSessions::process_without_sessions(), LiveLocations::new())))
+}
+
 pub struct UnsupportedRemoteReopener;
 
 impl RemoteReopener for UnsupportedRemoteReopener {
@@ -111,11 +126,22 @@ impl DashboardSession {
         profile: RecentRepositoryProfile,
         reopener: Arc<dyn RemoteReopener>,
     ) -> Result<Self> {
-        Self::open_with_sessions(
+        Self::open_with_sessions(store, profile, reopener, without_sessions())
+    }
+
+    pub fn open_admitted(
+        store: Arc<store::SqlStore>,
+        scope: Arc<RepositoryScope>,
+        gate: Arc<dyn MutationAdmission>,
+    ) -> Result<Self> {
+        Self::build(
             store,
-            profile,
-            reopener,
-            Arc::new(|| Ok((RemoteSessions::process_without_sessions(), LiveLocations::new()))),
+            RecentRepositoryProfile::Release,
+            Arc::new(UnsupportedRemoteReopener),
+            without_sessions(),
+            (Arc::new(restore_repository_grant_with_store), GRANT_RESTORE_TIMEOUT),
+            (Arc::new(store::open_in_memory()?), None),
+            Some((scope, gate)),
         )
     }
 
@@ -148,9 +174,9 @@ impl DashboardSession {
             profile,
             reopener,
             sessions,
-            Arc::new(restore_repository_grant_with_store),
-            GRANT_RESTORE_TIMEOUT,
+            (Arc::new(restore_repository_grant_with_store), GRANT_RESTORE_TIMEOUT),
             (cache, cache_engine),
+            None,
         )
     }
 
@@ -167,9 +193,9 @@ impl DashboardSession {
             profile,
             reopener,
             sessions,
-            restorer,
-            restore_timeout,
+            (restorer, restore_timeout),
             (Arc::new(store::open_in_memory()?), None),
+            None,
         )
     }
 
@@ -178,18 +204,18 @@ impl DashboardSession {
         profile: RecentRepositoryProfile,
         reopener: Arc<dyn RemoteReopener>,
         sessions: RemoteSessionsProvider,
-        restorer: GrantRestorer,
-        restore_timeout: Duration,
+        restore: (GrantRestorer, Duration),
         cache: (Arc<store::StoreHandle>, Option<Arc<store::engine::Engine>>),
+        admission: Option<SessionAdmission>,
     ) -> Result<Self> {
+        let (restorer, restore_timeout) = restore;
         let (cache, cache_engine) = cache;
         let (restoration, watcher) = watch::channel(GrantRestoration::awaiting_listing());
-        let scope = Arc::new(RepositoryScope::default());
+        let (scope, gate) = match admission {
+            Some(admission) => admission,
+            None => owned_admission()?,
+        };
         let scheduler = Arc::new(GitScheduler::new(Default::default())?);
-        let leases = LeaseService::new(MUTATION_LEASE_CAPACITY, Arc::new(SystemLeaseClock))
-            .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        let gate: Arc<dyn MutationAdmission> =
-            Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| Error::Ipc { detail: error.to_string() })?;
         let graph_cache = GraphCacheService::new(Arc::clone(&cache))?;

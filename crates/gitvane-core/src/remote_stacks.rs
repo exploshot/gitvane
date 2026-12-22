@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderKind, ProviderRequestState};
+use shared_types::provider::{ProviderKind, ProviderProfile, ProviderRequestState};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::{
     BranchCreateRequest, BranchFastForwardRequest, CheckoutRequest, FetchRequest, RefDeleteRequest,
@@ -15,6 +15,8 @@ use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::TransportOperation;
 
+use git_engine::RepositoryCredentials;
+use providers::contract::auth::ApiToken;
 use providers::git_config_credentials::GitConfigCredentials;
 
 use crate::pull_requests::normalize_pull_request;
@@ -32,7 +34,6 @@ use crate::team_document_endpoint::local_key_vault;
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
-const REMOTE_STACK_DROP_STALE_TRACKING: &str = "remote_stack_drop_stale_tracking";
 const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or base branch";
 const REMOTE_STACK_REMOTE_MISSING: &str =
     "no remote of this repository matches the linked repository";
@@ -321,8 +322,30 @@ pub async fn adopt_remote_stack(
     branches: Vec<String>,
     warnings: CredentialWarningSink,
 ) -> Result<Stack> {
+    adopt_remote_stack_with(
+        session,
+        path,
+        remote_name,
+        branches,
+        Arc::new(GitConfigCredentials),
+        stored_provider_token(),
+        warnings,
+    )
+    .await
+}
+
+pub async fn adopt_remote_stack_with(
+    session: &DashboardSession,
+    path: PathBuf,
+    remote_name: String,
+    branches: Vec<String>,
+    credentials: Arc<dyn RepositoryCredentials>,
+    provider_token: ProviderTokenResolver,
+    warnings: CredentialWarningSink,
+) -> Result<Stack> {
     let repo_path =
-        refresh_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
+        refresh_member_heads(session, &path, &remote_name, &branches, credentials, &warnings)
+            .await?;
     let operations = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
         let (remote_name, branches) = (remote_name.clone(), branches.clone());
         move || adoption_mutations(&repo_path, &remote_name, &branches)
@@ -333,7 +356,7 @@ pub async fn adopt_remote_stack(
     }
     let listing = read_stack_listing(session, path.clone()).await?;
     let candidate_id = find_remote_stack_candidate_id(&listing, &branches)?;
-    match linked_provider(session, path.clone(), Arc::clone(&warnings)).await {
+    match linked_provider_with(session, path.clone(), provider_token, Arc::clone(&warnings)).await {
         Some(provider) => {
             let store = session.store();
             let repo_path = stack_commands::path_to_utf8_owned(&path)?;
@@ -359,10 +382,7 @@ pub async fn adopt_remote_stack(
     }
 }
 
-pub fn find_remote_stack_candidate_id(
-    listing: &StackListing,
-    branches: &[String],
-) -> Result<String> {
+fn find_remote_stack_candidate_id(listing: &StackListing, branches: &[String]) -> Result<String> {
     listing
         .candidates
         .iter()
@@ -383,8 +403,10 @@ pub async fn checkout_remote_tip(
     warnings: CredentialWarningSink,
 ) -> Result<()> {
     let branches = [branch_name];
+    let credentials = Arc::new(GitConfigCredentials);
     let repo_path =
-        refresh_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
+        refresh_member_heads(session, &path, &remote_name, &branches, credentials, &warnings)
+            .await?;
     let [branch_name] = branches;
     let target = tracking_ref(&remote_name, &branch_name)?;
     run_blocking(REMOTE_STACK_ADOPT_PLAN, move || {
@@ -402,19 +424,22 @@ async fn refresh_member_heads(
     path: &Path,
     remote_name: &str,
     branches: &[String],
+    credentials: Arc<dyn RepositoryCredentials>,
     warnings: &CredentialWarningSink,
 ) -> Result<String> {
     for branch in branches {
         tracking_ref(remote_name, branch)?;
     }
     let repo_path = stack_commands::path_to_utf8_owned(path)?;
-    run_blocking(REMOTE_STACK_DROP_STALE_TRACKING, {
-        let (repo_path, remote_name, branches) =
-            (repo_path.clone(), remote_name.to_owned(), branches.to_vec());
-        move || drop_stale_tracking_refs(&repo_path, &remote_name, &branches)
-    })
-    .await?;
-    fetch_member_heads(session, path, remote_name, branches, warnings).await?;
+    let (drop_path, drop_remote, drop_branches) =
+        (repo_path.clone(), remote_name.to_owned(), branches.to_vec());
+    session
+        .stack_mutation(path.to_path_buf(), MutationInterruption::Unsupported, move |_, context| {
+            context.checkpoint()?;
+            drop_stale_tracking_refs(&drop_path, &drop_remote, &drop_branches)
+        })
+        .await?;
+    fetch_member_heads(session, path, remote_name, branches, credentials, warnings).await?;
     Ok(repo_path)
 }
 
@@ -441,11 +466,7 @@ fn remote_head(repo_path: &str, remote_name: &str, branch: &str) -> Result<Strin
     })
 }
 
-pub fn drop_stale_tracking_refs(
-    repo_path: &str,
-    remote_name: &str,
-    branches: &[String],
-) -> Result<()> {
+fn drop_stale_tracking_refs(repo_path: &str, remote_name: &str, branches: &[String]) -> Result<()> {
     for branch in branches {
         let ref_name = tracking_ref(remote_name, branch)?;
         match git_engine::resolve_revision(repo_path, &ref_name) {
@@ -482,6 +503,7 @@ async fn fetch_member_heads(
     path: &Path,
     remote_name: &str,
     branches: &[String],
+    credentials: Arc<dyn RepositoryCredentials>,
     warnings: &CredentialWarningSink,
 ) -> Result<()> {
     let request = member_fetch_request(remote_name, branches)?;
@@ -489,7 +511,7 @@ async fn fetch_member_heads(
         .transport(
             path.to_path_buf(),
             TransportOperation::Fetch { request },
-            Arc::new(GitConfigCredentials),
+            credentials,
             Arc::new(local_key_vault()),
             None,
         )
@@ -501,12 +523,28 @@ async fn fetch_member_heads(
     Ok(())
 }
 
+pub type ProviderTokenResolver =
+    Box<dyn FnOnce(&ProviderProfile) -> Result<Option<ApiToken>> + Send>;
+
+fn stored_provider_token() -> ProviderTokenResolver {
+    Box::new(|_| Ok(None))
+}
+
 pub async fn linked_provider(
     session: &DashboardSession,
     path: PathBuf,
     warnings: CredentialWarningSink,
 ) -> Option<Arc<dyn SubmissionProvider>> {
-    match find_submission_provider(session, path, Arc::clone(&warnings)).await {
+    linked_provider_with(session, path, stored_provider_token(), warnings).await
+}
+
+async fn linked_provider_with(
+    session: &DashboardSession,
+    path: PathBuf,
+    provider_token: ProviderTokenResolver,
+    warnings: CredentialWarningSink,
+) -> Option<Arc<dyn SubmissionProvider>> {
+    match find_submission_provider(session, path, provider_token, Arc::clone(&warnings)).await {
         Ok(provider) => provider,
         Err(error) => {
             warnings(error.to_string());
@@ -535,7 +573,7 @@ pub fn adopt_and_bind_impl(
     Ok(bind_best_effort(store, provider, repo_path, adopted, warnings))
 }
 
-pub fn adoption_mutations(
+fn adoption_mutations(
     repo_path: &str,
     remote_name: &str,
     branches: &[String],

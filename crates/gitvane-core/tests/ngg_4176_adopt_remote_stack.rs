@@ -147,3 +147,35 @@ async fn checking_out_the_tip_of_a_never_fetched_remote_chain_lands_on_the_remot
     assert_eq!(work.head().unwrap().peel_to_commit().unwrap().id(), expected);
     assert_eq!(work.head().unwrap().shorthand().unwrap(), SECOND);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_lease_refuses_adoption_before_any_tracking_ref_is_dropped() {
+    let fixture = fixture();
+    let work = git2::Repository::open(fixture.work_directory.path()).unwrap();
+    let trunk = work.refname_to_id(&format!("refs/remotes/{REMOTE}/{TRUNK}")).unwrap();
+    let stale = format!("refs/remotes/{REMOTE}/{ABSENT}");
+    work.reference(&stale, trunk, true, "stale").unwrap();
+    let store = Arc::new(store::open_app_sql_store(fixture.data_directory.path()).unwrap());
+    let session = DashboardSession::open(
+        store,
+        RecentRepositoryProfile::Development,
+        Arc::new(UnsupportedRemoteReopener),
+    )
+    .unwrap();
+    let path = fixture.work_directory.path().to_path_buf();
+    session.open_repository(path.clone()).await.unwrap();
+    let sink: CredentialWarningSink = Arc::new(|_| {});
+    let refused = session
+        .with_repository_lease(path.clone(), || {
+            adopt_remote_stack(
+                &session,
+                path.clone(),
+                REMOTE.to_owned(),
+                vec![ABSENT.to_owned()],
+                sink,
+            )
+        })
+        .await;
+    assert!(refused.is_err());
+    assert_eq!(work.refname_to_id(&stale).unwrap(), trunk);
+}

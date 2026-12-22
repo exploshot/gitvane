@@ -1296,6 +1296,23 @@ impl Local {
         Arc::clone(&self.scope)
     }
 
+    pub fn mutation_gate(&self) -> Arc<dyn MutationAdmission> {
+        Arc::clone(&self.gate)
+    }
+
+    pub fn transport_credentials(
+        &self,
+        operation: &TransportOperation,
+        token: &TokenArgs,
+    ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
+        if token.selected()
+            && let Some(credentials) = self.credentials(operation, token)?
+        {
+            return Ok(credentials);
+        }
+        self.default_credentials(operation)
+    }
+
     pub fn admission(&self) -> Result<Arc<RepositoryAdmission>, Failure> {
         Ok(Arc::new(self.scope.admit(&self.path)?))
     }

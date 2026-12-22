@@ -2021,7 +2021,7 @@ mod github_merge_controls {
         ];
 
         let mut replies = target();
-        let runs = [replaced, ended].concat();
+        let runs = [replaced.as_slice(), ended.as_slice()].concat();
         replies.push(json!({"workflow_runs": runs}));
         replies.extend([json!({}), json!({}), json!({})]);
         let (github, repo, transport) = adapter(replies);

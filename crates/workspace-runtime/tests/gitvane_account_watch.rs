@@ -1,21 +1,33 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use shared_errors::{Error, RelayWatchError, Result};
+use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
+use shared_types::QuotaClaim;
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEnrollmentPoll, RelayWatchEvent,
     RepositoryHint,
 };
 use shared_types::provider::ProviderKind;
-use tokio::sync::{mpsc, oneshot};
+use store::SpaceHash;
+use team_docs::{SpaceId, Zeroizing};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 use workspace_runtime::gitvane_account::{
-    AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
-    RelayFuture, WATCH_RETRY_BASE, WATCH_RETRY_CAP, WATCH_SLOW_RETRY, WatchHint, WatchHints,
+    AccountEvent, AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt,
+    GitVaneAccountService, RelayFuture, WATCH_RETRY_BASE, WATCH_RETRY_CAP, WATCH_SLOW_RETRY,
+    WatchHint, WatchHints,
 };
+use workspace_runtime::live_spaces::{LiveSpaces, SPACE_COLLECT_DELAY, SpaceEvent, SpaceNotice};
 use workspace_runtime::pull_request_sync_coordinator::{
     PullRequestSyncCoordinator, SaasState, SyncEvent,
 };
+use workspace_runtime::space_admin::{AccessCut, SpaceAccount};
+use workspace_runtime::space_log::SpaceLog;
+use workspace_runtime::space_sync::PublishOutcome;
+
+use crate::memory_key_vault::memory_vault;
+use crate::space_sync::{MemoryLog, OWNER, READER, REMOVED, Team, space};
 
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const DEADLINE: Duration = Duration::from_secs(1000);
@@ -82,7 +94,7 @@ impl AccountRelay for Relay {
             Ok(())
         })
     }
-    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>> {
+    fn watch(&self, _: broadcast::Sender<WatchHint>) -> RelayFuture<'_, Box<dyn AccountWatch>> {
         Box::pin(async move {
             let (send, receive) = oneshot::channel();
             self.attempts.send((Instant::now(), send)).unwrap();
@@ -92,13 +104,65 @@ impl AccountRelay for Relay {
 }
 
 struct Session {
-    events: mpsc::UnboundedReceiver<Result<Option<RelayWatchEvent>>>,
+    events: mpsc::UnboundedReceiver<Result<Option<AccountEvent>>>,
+    account: NoAccount,
+    log: Box<dyn SpaceLog>,
     dropped: Option<oneshot::Sender<()>>,
 }
 
 impl AccountWatch for Session {
-    fn next_event(&mut self) -> RelayFuture<'_, Option<RelayWatchEvent>> {
+    fn next_event(&mut self) -> RelayFuture<'_, Option<AccountEvent>> {
         Box::pin(async move { self.events.recv().await.unwrap() })
+    }
+
+    fn spaces(&mut self) -> (&mut dyn SpaceAccount, &mut dyn SpaceLog) {
+        (&mut self.account, self.log.as_mut())
+    }
+}
+
+struct NoAccount;
+
+impl SpaceAccount for NoAccount {
+    fn origin(&self) -> &str {
+        unreachable!()
+    }
+
+    fn create_space(&mut self) -> RelayFuture<'_, SpaceId> {
+        unreachable!()
+    }
+
+    fn create_invite(&mut self, _: SpaceId) -> RelayFuture<'_, Zeroizing<String>> {
+        unreachable!()
+    }
+
+    fn accept_invite<'a>(&'a mut self, _: &'a str) -> RelayFuture<'a, SpaceId> {
+        unreachable!()
+    }
+
+    fn cut_access<'a>(&'a mut self, _: SpaceId, _: &'a AccessCut) -> RelayFuture<'a, ()> {
+        unreachable!()
+    }
+}
+
+struct FailingLog(Arc<AtomicUsize>, Error);
+
+impl SpaceLog for FailingLog {
+    fn entries_after(&mut self, _: SpaceId, _: u64) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let error = self.1.clone();
+        Box::pin(async move { Err(error) })
+    }
+
+    fn get(&mut self, _: SpaceId, _: SpaceHash) -> RelayFuture<'_, Vec<u8>> {
+        unreachable!()
+    }
+
+    fn put<'a>(&'a mut self, _: SpaceId, _: &'a [u8], _: QuotaClaim) -> RelayFuture<'a, SpaceHash> {
+        unreachable!()
+    }
+
+    fn append(&mut self, _: SpaceId, _: SpaceHash, _: QuotaClaim) -> RelayFuture<'_, u64> {
+        unreachable!()
     }
 }
 
@@ -108,20 +172,30 @@ impl Drop for Session {
     }
 }
 
-fn accept(
-    request: Request,
-) -> (mpsc::UnboundedSender<Result<Option<RelayWatchEvent>>>, oneshot::Receiver<()>) {
+type Accepted = (mpsc::UnboundedSender<Result<Option<AccountEvent>>>, oneshot::Receiver<()>);
+
+fn accept(request: Request) -> Accepted {
+    accept_with(request, MemoryLog::default())
+}
+
+fn accept_with(request: Request, log: impl SpaceLog + 'static) -> Accepted {
     let (events, receiver) = mpsc::unbounded_channel();
     let (dropped, closed) = oneshot::channel();
-    assert!(
-        request.1.send(Ok(Box::new(Session { events: receiver, dropped: Some(dropped) }))).is_ok()
-    );
+    let session = Session {
+        events: receiver,
+        account: NoAccount,
+        log: Box::new(log),
+        dropped: Some(dropped),
+    };
+    assert!(request.1.send(Ok(Box::new(session))).is_ok());
     (events, closed)
 }
 
 struct Fixture {
     _directory: tempfile::TempDir,
+    _spaces: Option<tempfile::TempDir>,
     coordinator: Arc<PullRequestSyncCoordinator>,
+    spaces: Arc<LiveSpaces>,
     relay: Arc<Relay>,
     attempts: mpsc::UnboundedReceiver<Request>,
     service: GitVaneAccountService,
@@ -129,6 +203,14 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+        let mut fixture = Self::with_spaces(LiveSpaces::new(store, memory_vault()));
+        fixture._spaces = Some(directory);
+        fixture
+    }
+
+    fn with_spaces(spaces: LiveSpaces) -> Self {
         let (directory, coordinator) = super::pull_request_sync_coordinator::watch_coordinator();
         let (attempts, receiver) = mpsc::unbounded_channel();
         let relay = Arc::new(Relay {
@@ -139,7 +221,18 @@ impl Fixture {
             offline: std::sync::atomic::AtomicBool::new(false),
         });
         let service = GitVaneAccountService::new(relay.clone());
-        Self { _directory: directory, coordinator, relay, attempts: receiver, service }
+        Self {
+            _directory: directory,
+            _spaces: None,
+            coordinator,
+            spaces: Arc::new(spaces),
+            relay,
+            attempts: receiver,
+            service,
+        }
+    }
+    async fn start(&self) -> Result<WatchHints> {
+        self.service.start_watch(self.coordinator.clone(), self.spaces.clone()).await
     }
     async fn attempt(&mut self) -> Request {
         timeout(DEADLINE, self.attempts.recv()).await.unwrap().unwrap()
@@ -173,27 +266,21 @@ async fn connects_delivers_hints_and_two_callers_share_one_process_session() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();
     fixture.coordinator.report_saas(SaasState::Down).unwrap();
-    let (first, second) = tokio::join!(
-        fixture.service.start_watch(fixture.coordinator.clone()),
-        fixture.service.start_watch(fixture.coordinator.clone())
-    );
+    let (first, second) = tokio::join!(fixture.start(), fixture.start());
     let mut first = first.unwrap();
     let mut second = second.unwrap();
     assert_eq!(next(&mut first).await, WatchHint::RefreshEverything);
     assert_eq!(next(&mut second).await, WatchHint::RefreshEverything);
     let (events, closed) = accept(fixture.attempt().await);
-    events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
+    events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Watching)))).unwrap();
     assert_eq!(next(&mut first).await, WatchHint::RefreshEverything);
     assert_eq!(next(&mut second).await, WatchHint::RefreshEverything);
-    events.send(Ok(Some(RelayWatchEvent::Hint(hint())))).unwrap();
+    events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Hint(hint()))))).unwrap();
     assert_eq!(next(&mut first).await, WatchHint::Repository(hint()));
     assert_eq!(fixture.saas(), SaasState::Ok);
     assert!(fixture.attempts.try_recv().is_err());
     let other = Fixture::new();
-    assert!(matches!(
-        other.service.start_watch(other.coordinator.clone()).await,
-        Err(Error::GitVaneAccountBusy)
-    ));
+    assert!(matches!(other.start().await, Err(Error::GitVaneAccountBusy)));
     stop(&fixture.service).await;
     wait_closed(closed).await;
 }
@@ -202,14 +289,14 @@ async fn connects_delivers_hints_and_two_callers_share_one_process_session() {
 async fn normal_ends_reconnect_with_growing_capped_jitter_and_refresh_every_time() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();
-    let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
+    let mut hints = fixture.start().await.unwrap();
     assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
     let mut request = fixture.attempt().await;
     let mut previous_delay = Duration::ZERO;
     for index in 0..10 {
         let connected_at = request.0;
         let (events, closed) = accept(request);
-        events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
+        events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Watching)))).unwrap();
         assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
         events.send(Ok(None)).unwrap();
         wait_closed(closed).await;
@@ -231,17 +318,17 @@ async fn normal_ends_reconnect_with_growing_capped_jitter_and_refresh_every_time
 async fn sign_out_interrupts_connected_session_and_new_enrollment_restarts_it() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();
-    let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
+    let mut hints = fixture.start().await.unwrap();
     assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
     let (events, closed) = accept(fixture.attempt().await);
-    events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
+    events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Watching)))).unwrap();
     next(&mut hints).await;
     fixture.service.disconnect().await.unwrap();
     timeout(WATCH_RETRY_BASE, closed).await.unwrap().unwrap();
     assert_eq!(fixture.saas(), SaasState::Disabled);
     fixture.service.begin().await.unwrap();
     let (events, closed) = accept(fixture.attempt().await);
-    events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
+    events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Watching)))).unwrap();
     assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
     stop(&fixture.service).await;
     wait_closed(closed).await;
@@ -251,7 +338,7 @@ async fn sign_out_interrupts_connected_session_and_new_enrollment_restarts_it() 
 async fn unauthorized_is_revoked_and_waits_for_a_new_account() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();
-    let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
+    let mut hints = fixture.start().await.unwrap();
     assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
     let (events, closed) = accept(fixture.attempt().await);
     events.send(Err(Error::RelayWatch { reason: RelayWatchError::Unauthorized })).unwrap();
@@ -265,7 +352,7 @@ async fn unauthorized_is_revoked_and_waits_for_a_new_account() {
         status(GitVaneConnectionState::Connected, "replacement");
     fixture.service.status().await.unwrap();
     let (events, closed) = accept(fixture.attempt().await);
-    events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
+    events.send(Ok(Some(AccountEvent::Watch(RelayWatchEvent::Watching)))).unwrap();
     assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
     stop(&fixture.service).await;
     wait_closed(closed).await;
@@ -275,7 +362,7 @@ async fn unauthorized_is_revoked_and_waits_for_a_new_account() {
 async fn disconnect_prevents_an_older_status_from_republishing_connected() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();
-    fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
+    fixture.start().await.unwrap();
     let (_events, closed) = accept(fixture.attempt().await);
     let (release, gate) = oneshot::channel();
     *fixture.relay.status_gate.lock().unwrap() = Some(gate);
@@ -291,5 +378,96 @@ async fn disconnect_prevents_an_older_status_from_republishing_connected() {
     assert_eq!(checking.await.unwrap().state, GitVaneConnectionState::Disconnected);
     assert_eq!(fixture.saas(), SaasState::Disabled);
     assert!(fixture.attempts.try_recv().is_err());
+    stop(&fixture.service).await;
+}
+
+fn live_spaces(store: &Arc<store::SqlStore>, seed: u8) -> LiveSpaces {
+    let vault = memory_vault();
+    vault.write(&[seed; 32]).unwrap();
+    LiveSpaces::new(Arc::clone(store), vault)
+}
+
+async fn synced(notices: &mut broadcast::Receiver<SpaceNotice>) -> PublishOutcome {
+    let notice = timeout(DEADLINE, notices.recv()).await.unwrap().unwrap();
+    assert_eq!(notice.space, space());
+    match notice.event {
+        SpaceEvent::Synced(report) => report.outcome,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_local_save_is_published_and_a_log_event_is_pulled_while_the_watch_runs() {
+    let _serial = SERIAL.lock().await;
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    let mut fixture = Fixture::with_spaces(live_spaces(&owner.store, OWNER));
+    let mut notices = fixture.spaces.subscribe();
+    let _hints = fixture.start().await.unwrap();
+    let (events, _closed) = accept_with(fixture.attempt().await, team.log.clone());
+    assert_eq!(synced(&mut notices).await.published, 0);
+
+    owner.write("saved");
+    while synced(&mut notices).await.published == 0 {}
+    reader.pull().await;
+    assert_eq!(reader.threads(), ["saved"]);
+
+    reader.write("reply");
+    assert_eq!(reader.publish().await, 1);
+    events.send(Ok(Some(AccountEvent::SpaceLog(space())))).unwrap();
+    while synced(&mut notices).await.pulled.merged == 0 {}
+    assert_eq!(owner.threads(), reader.threads());
+    stop(&fixture.service).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removed_device_reports_the_stop_once_and_does_not_ask_the_relay_again() {
+    let _serial = SERIAL.lock().await;
+    let team = Team::new();
+    let removed = team.device(REMOVED);
+    let mut fixture = Fixture::with_spaces(live_spaces(&removed.store, REMOVED));
+    let mut notices = fixture.spaces.subscribe();
+    let _hints = fixture.start().await.unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let forbidden = Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Forbidden) };
+    for round in 0..3 {
+        let log = FailingLog(Arc::clone(&calls), forbidden.clone());
+        let (events, closed) = accept_with(fixture.attempt().await, log);
+        if round == 0 {
+            let notice = timeout(DEADLINE, notices.recv()).await.unwrap().unwrap();
+            let forbidden = RelaySpaceError::Relay(RelayRefusal::Forbidden);
+            assert!(matches!(
+                notice.event,
+                SpaceEvent::Stopped(Error::RelaySpace { reason }) if reason == forbidden
+            ));
+        }
+        tokio::time::sleep(SPACE_COLLECT_DELAY * 2).await;
+        events.send(Ok(None)).unwrap();
+        wait_closed(closed).await;
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(notices.try_recv().is_err());
+    stop(&fixture.service).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_that_ends_the_connection_waits_before_it_is_tried_again() {
+    let _serial = SERIAL.lock().await;
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    let mut fixture = Fixture::with_spaces(live_spaces(&owner.store, OWNER));
+    let _hints = fixture.start().await.unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let failing = || {
+        let lost = Error::RelayWatch { reason: RelayWatchError::Transport };
+        FailingLog(Arc::clone(&calls), lost)
+    };
+    let (_first, closed) = accept_with(fixture.attempt().await, failing());
+    timeout(DEADLINE, closed).await.unwrap().unwrap();
+    let (_second, closed) = accept_with(fixture.attempt().await, failing());
+    tokio::time::sleep(SPACE_COLLECT_DELAY * 2).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    timeout(DEADLINE, closed).await.unwrap().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     stop(&fixture.service).await;
 }

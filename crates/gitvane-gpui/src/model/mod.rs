@@ -145,6 +145,7 @@ mod sidebar_focus;
 mod sidebar_layout;
 mod source_dialog;
 mod source_edit;
+mod spaces;
 mod stack;
 mod stack_lanes;
 mod stack_operation;
@@ -418,7 +419,7 @@ pub use multiplan::{
     GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanPopover, MultiplanQueue,
     MultiplanQueueGroup, MultiplanQueueRow, MultiplanRepositoryLabel, MultiplanRowView,
-    MultiplanTab, WindowField, available_stacks,
+    MultiplanTab, ShownAnalysis, WindowField, available_stacks,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
@@ -577,6 +578,10 @@ pub use source_dialog::{
     clone_directory_name, cloned_remote_uri, default_clone_folder,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
+pub use spaces::{
+    SpaceAction, SpaceDialog, SpaceOverview, SpaceRow, SpaceSecret, SpaceState, SpaceStep,
+    SpacesModel,
+};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,

@@ -3,8 +3,8 @@ use shared_types::{
     repository_insights::{HistorySizeReport, LargeHistoryBlob, SIZE_INSIGHT_SCHEMA_VERSION},
 };
 use store::{
-    cache_engine_path, get_app_settings, get_history_size_report, open_app_sql_store,
-    open_cache_engine, put_app_settings, put_history_size_report,
+    cache_engine_metrics, cache_engine_path, get_app_settings, get_history_size_report,
+    open_app_sql_store, open_cache_engine, put_app_settings, put_history_size_report,
 };
 
 const CORRUPT_BYTES: usize = 8192;
@@ -55,6 +55,34 @@ fn deleting_the_cache_file_keeps_durable_state_and_the_cache_rebuilds() {
     put_history_size_report(&rebuilt, "repository", &report()).unwrap();
     assert_eq!(cached(&rebuilt), Some(report()));
     close_durable(&durable);
+}
+
+#[test]
+fn an_opened_cache_engine_publishes_metrics_before_its_first_write() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = open_cache_engine(root.path()).unwrap();
+
+    assert_eq!(cache_engine_metrics(root.path()).unwrap(), Some(engine.metrics()));
+    engine.close().unwrap();
+}
+
+#[test]
+fn opening_an_engine_removes_only_the_snapshots_of_dead_owners() {
+    let root = tempfile::tempdir().unwrap();
+    let peers = cache_engine_path(root.path()).with_extension("peers");
+    let [dead, held, held_lock] =
+        ["dead.json", "held.json", "held.lock"].map(|name| peers.join(name));
+    open_cache_engine(root.path()).unwrap().close().unwrap();
+    for file in [&dead, &held, &held_lock] {
+        std::fs::write(file, "{}").unwrap();
+    }
+    let lock = std::fs::File::open(&held_lock).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).unwrap();
+
+    let engine = open_cache_engine(root.path()).unwrap();
+
+    assert_eq!([dead.exists(), held.exists(), held_lock.exists()], [false, true, true]);
+    engine.close().unwrap();
 }
 
 #[test]

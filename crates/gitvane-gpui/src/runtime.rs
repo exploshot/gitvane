@@ -928,6 +928,7 @@ impl DashboardRuntime {
     }
 
     pub fn set_suspended(&self, suspended: bool) {
+        self.service.set_shown(!suspended);
         self.watches.set_shown(!suspended);
         if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
             spawn_refresh(&self.handle, self.service.clone());

@@ -70,6 +70,10 @@ impl RelayOrigin {
         &self.account
     }
 
+    pub fn text(&self) -> String {
+        self.url.origin().ascii_serialization()
+    }
+
     pub(crate) fn url(&self) -> &Url {
         &self.url
     }
@@ -129,7 +133,7 @@ struct EndpointProof {
 impl EndpointProof {
     fn new(key: &DeviceKey, origin: &RelayOrigin, domain: &[u8], context: &[u8]) -> Self {
         let public = key.device_id();
-        let origin = origin.url.origin().ascii_serialization();
+        let origin = origin.text();
         let message = [
             domain,
             &(origin.len() as u64).to_be_bytes(),
@@ -198,6 +202,7 @@ fn checked_device_id(id: &str) -> Result<Uuid> {
     Ok(uuid)
 }
 
+#[derive(Clone)]
 pub struct RelayClient {
     transport: Arc<dyn HttpTransport>,
     origin: RelayOrigin,
@@ -214,12 +219,8 @@ impl RelayClient {
         self
     }
 
-    pub async fn watch(
-        &self,
-        token: &OAuthSecret,
-        limits: &git_engine::network_timeouts::NetworkTimeouts,
-    ) -> Result<crate::relay_watch::RelayWatch> {
-        crate::relay_watch::RelayWatch::connect(&self.origin, token, limits).await
+    pub fn origin(&self) -> &RelayOrigin {
+        &self.origin
     }
 
     pub async fn session(
@@ -397,6 +398,7 @@ fn parse_credential(bytes: Vec<u8>) -> Option<DeviceCredential> {
     Some(DeviceCredential { device_id: device_id.to_owned(), token: OAuthSecret::new(token).ok()? })
 }
 
+#[derive(Clone)]
 pub struct OsGitVaneAccountStore {
     account: String,
     keychain: Arc<dyn Keychain>,

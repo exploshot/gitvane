@@ -89,6 +89,7 @@ pub const TRACKER_UNBIND_FAILED: &str = "The project key override could not be c
 pub const TRACKER_PROJECT_LOOKUP_FAILED: &str = "Issue prefixes could not be verified";
 pub const TRACKER_BINDINGS_LOAD_FAILED: &str = "Project key overrides could not be loaded";
 pub const JOB_LOADING_TRACKER_BINDINGS: &str = "Loading project key overrides";
+pub const JOB_DETECTING_TRACKER_BINDINGS: &str = "Detecting project keys";
 pub const JOB_BINDING_TRACKER: &str = "Saving project key override";
 pub const JOB_UNBINDING_TRACKER: &str = "Clearing project key override";
 pub const REPO_SETTINGS_DISCONNECT_TITLE: &str = "Disconnect this account?";

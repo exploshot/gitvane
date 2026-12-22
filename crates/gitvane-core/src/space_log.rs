@@ -1,0 +1,190 @@
+use std::collections::BTreeSet;
+
+use git_engine::network_timeouts::NetworkTimeouts;
+use providers::gitvane_account::RelayClient;
+use providers::oauth::secret::OAuthSecret;
+use providers::relay_session::{BlobHash, RelaySession, RelaySessionEvent};
+use providers::relay_spaces::RelaySpace;
+use shared_errors::{RelayRefusal, RelaySpaceError, Result};
+use shared_types::QuotaClaim;
+use store::SpaceHash;
+use team_docs::{DeviceId, SpaceId, Zeroizing, refuse};
+use tokio::sync::broadcast;
+use workspace_runtime::gitvane_account::{AccountEvent, AccountWatch, RelayFuture, WatchHint};
+use workspace_runtime::space_admin::{AccessCut, SpaceAccount};
+use workspace_runtime::space_log::SpaceLog;
+
+fn sequence<A, B: TryFrom<A>>(value: A) -> Result<B> {
+    B::try_from(value).map_err(|_| refuse(RelaySpaceError::Malformed))
+}
+
+pub(crate) struct RelaySpaceAccount {
+    client: RelayClient,
+    token: OAuthSecret,
+    origin: String,
+}
+
+impl RelaySpaceAccount {
+    pub(crate) fn new(client: RelayClient, token: OAuthSecret) -> Self {
+        let origin = client.origin().text();
+        Self { client, token, origin }
+    }
+
+    pub(crate) async fn list_spaces(&self) -> Result<Vec<RelaySpace>> {
+        self.client.list_spaces(&self.token).await
+    }
+
+    pub(crate) async fn delete_space(&self, space: SpaceId) -> Result<()> {
+        self.client.delete_space(&self.token, space).await
+    }
+
+    pub(crate) async fn leave_space(&self, space: SpaceId, device: DeviceId) -> Result<()> {
+        let devices = self.client.list_space_devices(&self.token, space).await?;
+        let own = devices
+            .iter()
+            .find(|listed| listed.active && listed.endpoint_key == Some(device))
+            .ok_or_else(|| refuse(RelaySpaceError::UnknownDevice))?;
+        self.client.remove_member(&self.token, space, own.account).await
+    }
+}
+
+impl SpaceAccount for RelaySpaceAccount {
+    fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    fn create_space(&mut self) -> RelayFuture<'_, SpaceId> {
+        Box::pin(self.client.create_space(&self.token))
+    }
+
+    fn create_invite(&mut self, space: SpaceId) -> RelayFuture<'_, Zeroizing<String>> {
+        Box::pin(async move {
+            let invite = self.client.create_invite(&self.token, space).await?;
+            Ok(Zeroizing::new(invite.expose().to_owned()))
+        })
+    }
+
+    fn accept_invite<'a>(&'a mut self, invite: &'a str) -> RelayFuture<'a, SpaceId> {
+        Box::pin(
+            async move { self.client.accept_invite(&self.token, &OAuthSecret::new(invite)?).await },
+        )
+    }
+
+    fn cut_access<'a>(&'a mut self, space: SpaceId, cut: &'a AccessCut) -> RelayFuture<'a, ()> {
+        Box::pin(async move {
+            let devices = self.client.list_space_devices(&self.token, space).await?;
+            match cut {
+                AccessCut::Device(removed) => {
+                    let signed_in = devices
+                        .iter()
+                        .any(|device| device.active && device.endpoint_key == Some(*removed));
+                    if signed_in {
+                        return Err(refuse(RelaySpaceError::Relay(RelayRefusal::Forbidden)));
+                    }
+                }
+                AccessCut::Member(removed) => {
+                    let accounts: BTreeSet<_> = devices
+                        .iter()
+                        .filter(|device| {
+                            device.endpoint_key.is_some_and(|key| removed.contains(&key))
+                        })
+                        .map(|device| device.account)
+                        .collect();
+                    for account in accounts {
+                        self.client.remove_member(&self.token, space, account).await?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+pub(crate) struct RelaySpaceLog {
+    session: RelaySession,
+    hints: Option<broadcast::Sender<WatchHint>>,
+}
+
+impl RelaySpaceLog {
+    fn session(&mut self) -> &mut RelaySession {
+        if let Some(listeners) = &self.hints {
+            for hint in self.session.take_hints() {
+                drop(listeners.send(WatchHint::Repository(hint)));
+            }
+        }
+        &mut self.session
+    }
+}
+
+impl SpaceLog for RelaySpaceLog {
+    fn entries_after(
+        &mut self,
+        space: SpaceId,
+        after: u64,
+    ) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
+        Box::pin(async move {
+            self.session()
+                .entries_after(space, sequence(after)?)
+                .await?
+                .into_iter()
+                .map(|entry| Ok((sequence(entry.seq)?, entry.blob.to_bytes()?)))
+                .collect()
+        })
+    }
+
+    fn get(&mut self, space: SpaceId, hash: SpaceHash) -> RelayFuture<'_, Vec<u8>> {
+        Box::pin(async move { self.session().get(space, &BlobHash::from_bytes(&hash)).await })
+    }
+
+    fn put<'a>(
+        &'a mut self,
+        space: SpaceId,
+        bytes: &'a [u8],
+        claim: QuotaClaim,
+    ) -> RelayFuture<'a, SpaceHash> {
+        Box::pin(async move { self.session().put(space, bytes, claim).await?.to_bytes() })
+    }
+
+    fn append(
+        &mut self,
+        space: SpaceId,
+        hash: SpaceHash,
+        claim: QuotaClaim,
+    ) -> RelayFuture<'_, u64> {
+        Box::pin(async move {
+            sequence(self.session().append(space, &BlobHash::from_bytes(&hash), claim).await?)
+        })
+    }
+}
+
+pub(crate) struct SpaceConnection {
+    pub(crate) account: RelaySpaceAccount,
+    pub(crate) log: RelaySpaceLog,
+}
+
+impl SpaceConnection {
+    pub(crate) async fn open(account: RelaySpaceAccount, limits: &NetworkTimeouts) -> Result<Self> {
+        let session = account.client.session(&account.token, limits).await?;
+        Ok(Self { account, log: RelaySpaceLog { session, hints: None } })
+    }
+
+    pub(crate) fn reporting(mut self, hints: broadcast::Sender<WatchHint>) -> Self {
+        self.log.hints = Some(hints);
+        self
+    }
+}
+
+impl AccountWatch for SpaceConnection {
+    fn next_event(&mut self) -> RelayFuture<'_, Option<AccountEvent>> {
+        Box::pin(async move {
+            Ok(self.log.session.next_event().await?.map(|event| match event {
+                RelaySessionEvent::Watch(event) => AccountEvent::Watch(event),
+                RelaySessionEvent::Log { space } => AccountEvent::SpaceLog(space),
+            }))
+        })
+    }
+
+    fn spaces(&mut self) -> (&mut dyn SpaceAccount, &mut dyn SpaceLog) {
+        (&mut self.account, &mut self.log)
+    }
+}

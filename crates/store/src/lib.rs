@@ -205,7 +205,7 @@ pub use sql::agent_history::{
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
-pub use sql::branch_review_roots::branch_review_root;
+pub use sql::branch_review_roots::{branch_review_root, reviewed_branches};
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
@@ -223,12 +223,14 @@ pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
 };
 pub use sql::team_spaces::{
-    SpaceHash, SpaceKey, SpaceLogPage, SpacePendingReason, SpaceRejection, StoredSpace,
-    StoredSpaceAdminWork, StoredSpaceChange, StoredSpaceEntry, StoredSpaceEntryKind,
-    StoredSpaceEntryState, StoredSpaceLink, StoredSpaceRecord, StoredSpaceSeat,
-    begin_space_entry_attempt, commit_space_page, get_space, link_space_repository,
-    list_space_entries, list_space_links, list_spaces, put_space, remove_space, remove_space_entry,
-    rewind_space_cursor, space_document_version, unlink_space_repository, update_space,
+    MAX_ENTRY_SPANS, MAX_EPOCH_RECORD_BYTES, MAX_UNANSWERED_CUTS, SpaceHash, SpaceKey,
+    SpaceLogPage, SpacePendingReason, SpaceRejection, StoredSpace, StoredSpaceAdminWork,
+    StoredSpaceChange, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind,
+    StoredSpaceEntryState, StoredSpaceLink, StoredSpaceRecord, StoredSpaceSeat, adopt_space,
+    allow_git_publishing, commit_space_page, get_space, get_space_link, git_publishing_refusal,
+    link_space_repository, list_programme_links, list_space_documents, list_space_entries,
+    list_space_links, list_spaces, programmes_undecided, register_linked_document, remove_space,
+    rewind_space_cursor, share_space_programmes, unlink_space_repository, update_space,
 };
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
@@ -361,8 +363,8 @@ pub use sql::{
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PROVIDER_ACCOUNT_LIST_LIMIT,
     PROVIDER_ACCOUNT_PER_HOST_LIMIT, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_LIST_LIMIT,
     PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, PresetSeedOutcome, ProviderAccountRecord,
-    ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, PresetSeedOutcome, ProfileChanges,
+    ProviderAccountRecord, ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
     ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
     PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
     PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,

@@ -140,7 +140,7 @@ use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
-const WORKTREE_STATUS_BATCH_PATHS: usize = 4;
+const WORKTREE_STATUS_BATCH_PATHS: usize = 32;
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
 const LEASES_MESSAGE_GROUP: &str = "repository-leases";
@@ -706,7 +706,7 @@ impl RepositoryView {
             pull_requests_scroll: ScrollHandle::new(),
             saved_views: Vec::new(),
             settings: RepositorySettingsModel::default(),
-            integrations: integrations::IntegrationsState::new(),
+            integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
@@ -732,7 +732,6 @@ impl RepositoryView {
         view.load_host(cx);
         view.restore_pane_layout(cx);
         view.restore_sidebar_layout(cx);
-        view.resolve_picture_origin(cx);
         let saved = view.runtime.graph_view(view.path.clone());
         let watching = (!remote).then(|| {
             (view.runtime.watch_baseline(view.path.clone()), view.runtime.watch(view.path.clone()))
@@ -1074,11 +1073,14 @@ impl RepositoryView {
     }
 
     fn load_open_pull_request_count(&mut self, cx: &mut Context<Self>) {
-        if self.repository_pull_requests.body().is_none()
-            && !self.repository_pull_requests.is_loading()
-        {
+        if self.pull_requests_untouched() {
             self.load_repository_pull_requests(false, cx);
         }
+    }
+
+    fn pull_requests_untouched(&self) -> bool {
+        self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
     }
 
     fn finish_first_page(&mut self, cx: &mut Context<Self>) {
@@ -1098,6 +1100,7 @@ impl RepositoryView {
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
+            self.resolve_picture_origin(cx);
             self.load_attached_tracker_bindings(false, cx);
         }
     }
@@ -3605,6 +3608,7 @@ impl RepositoryView {
                 self.status_request = StatusRequest::Explicit;
                 self.reload(cx);
                 self.load_attached_tracker_bindings(true, cx);
+                self.resolve_picture_origin(cx);
             }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),
@@ -6232,6 +6236,7 @@ impl Render for RepositoryView {
         let entity = cx.entity();
         let (_, on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);
+        let account_modal = self.account_modal(window, cx);
         let view =
             div()
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -6280,6 +6285,7 @@ impl Render for RepositoryView {
                 .children(self.submodule_modal(cx))
                 .children(self.revision_browser_modal(cx))
                 .children(self.context_panel(window, cx))
+                .children(account_modal)
                 .children(issue_card);
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());

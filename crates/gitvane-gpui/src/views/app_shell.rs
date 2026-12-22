@@ -75,7 +75,7 @@ use crate::views::{
     MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
     PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
     ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    StatusFooter,
+    SpaceSettingsRequested, SpacesView, StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
@@ -248,6 +248,7 @@ pub struct AppShell {
     source_focus: FocusHandle,
     focus_source: bool,
     settings: Option<Entity<SettingsView>>,
+    spaces: Option<Entity<SpacesView>>,
     focus_settings: bool,
     agents: Option<Entity<AgentsView>>,
     focus_agents: bool,
@@ -341,6 +342,7 @@ impl AppShell {
             source_focus: cx.focus_handle(),
             focus_source: false,
             settings: None,
+            spaces: None,
             focus_settings: false,
             agents: None,
             focus_agents: false,
@@ -650,9 +652,23 @@ impl AppShell {
             this.dashboard.update(cx, |dashboard, cx| dashboard.set_agent_runs(runs, cx));
         })
         .detach();
+        self.spaces =
+            backend.space_backend().map_err(|error| tracing::warn!(%error)).ok().map(|spaces| {
+                cx.new(|cx| SpacesView::new(spaces, jobs.clone(), messages.clone(), cx))
+            });
+        if let Some(spaces) = &self.spaces {
+            cx.subscribe(spaces, |this, _, event: &SpaceSettingsRequested, cx| {
+                this.open_settings(SettingsDestination::Managed(event.0), cx)
+            })
+            .detach();
+        }
+        let spaces = self.spaces.clone();
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
+            if let Some(spaces) = spaces {
+                view.attach_spaces(spaces, cx);
+            }
             view
         });
         cx.subscribe(&settings, move |this, _, _: &SettingsApplied, cx| {
@@ -2220,6 +2236,9 @@ impl AppShell {
         if let Some(backend) = self.backend.clone() {
             view.update(cx, |view, cx| view.attach_managed(backend, cx));
         }
+        if let Some(spaces) = self.spaces.clone() {
+            view.update(cx, |view, cx| view.attach_spaces(spaces, cx));
+        }
         if self.store.is_some()
             && let Some(scope) = self.stored_diff_scope(cx)
         {
@@ -3242,6 +3261,7 @@ impl Render for AppShell {
             .children(palette_overlay)
             .children(source_overlay)
             .children(forge_overlay)
+            .children(self.spaces.clone())
             .child(self.feedback.clone())
             .children(window_resize_edges(window))
     }

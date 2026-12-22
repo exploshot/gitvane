@@ -1,11 +1,9 @@
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use providers::credential_store::Keychain;
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
 use providers::transport::ReqwestTransport;
 use shared_errors::Error;
@@ -14,42 +12,14 @@ use shared_types::gitvane_account::{
 };
 use workspace_runtime::gitvane_account::AccountRelay;
 
+#[path = "common/memory_keychain.rs"]
+mod memory_keychain;
+
+use memory_keychain::MemoryKeychain;
+
 const MAX_REQUEST_BYTES: usize = 16_384;
 const DEVICE_TOKEN: &str = "fixture-device-token-never-live";
 const DEVICE_ID: &str = "00112233-4455-6677-8899-aabbccddeeff";
-
-#[derive(Default)]
-struct MemoryKeychain {
-    records: Mutex<HashMap<(String, String), Vec<u8>>>,
-}
-
-impl Keychain for MemoryKeychain {
-    fn read(
-        &self,
-        service: &str,
-        account: &str,
-    ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
-        Ok(self.records.lock().unwrap().get(&(service.to_owned(), account.to_owned())).cloned())
-    }
-
-    fn write(
-        &self,
-        service: &str,
-        account: &str,
-        bytes: &[u8],
-    ) -> std::result::Result<(), keyring::Error> {
-        self.records
-            .lock()
-            .unwrap()
-            .insert((service.to_owned(), account.to_owned()), bytes.to_vec());
-        Ok(())
-    }
-
-    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
-        self.records.lock().unwrap().remove(&(service.to_owned(), account.to_owned()));
-        Ok(())
-    }
-}
 
 fn read_request(stream: &mut std::net::TcpStream) -> String {
     let mut request = Vec::new();

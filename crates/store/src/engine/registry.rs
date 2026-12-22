@@ -49,7 +49,7 @@ use crate::{
         multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository,
         stack_group::StoredDroppedChange,
-        team_spaces::{StoredSpaceEntry, StoredSpaceLink, StoredSpaceRecord},
+        team_spaces::{LinkRecord, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceRecord},
     },
 };
 
@@ -270,10 +270,10 @@ pub const TEAM_SPACES: Keyspace<StoredSpaceRecord> =
 pub const TEAM_SPACE_ENTRIES: Keyspace<StoredSpaceEntry> =
     Keyspace::new("durable.team_space_entries", &[0x3E, 0x07], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_DOCUMENTS: Keyspace<Vec<u8>> =
+pub const TEAM_SPACE_DOCUMENTS: Keyspace<StoredSpaceDocument> =
     Keyspace::new("durable.team_space_documents", &[0x3E, 0x08], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_LINKS: Keyspace<StoredSpaceLink> =
+pub const TEAM_SPACE_LINKS: Keyspace<LinkRecord> =
     Keyspace::new("durable.team_space_links", &[0x3E, 0x09], 1, DurabilityClass::Synced);
 
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =

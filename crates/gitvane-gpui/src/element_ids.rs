@@ -1206,7 +1206,7 @@ pub const ACCOUNT_CONNECT_SELECTOR: &str = "account-connect";
 pub const ACCOUNT_SIGN_IN_SELECTOR: &str = "account-sign-in";
 pub const ACCOUNT_SIGN_IN_CODE_SELECTOR: &str = "account-sign-in-code";
 pub const ACCOUNT_SIGN_IN_NOTE_SELECTOR: &str = "account-sign-in-note";
-pub const ACCOUNT_TOGGLE_ID: &str = "account-toggle";
+pub const ACCOUNT_OPEN_ID: &str = "account-open";
 pub const ACCOUNT_SIGN_IN_GITHUB_ID: &str = "account-sign-in-github";
 pub const ACCOUNT_SIGN_IN_GITLAB_ID: &str = "account-sign-in-gitlab";
 pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
@@ -1230,7 +1230,8 @@ pub const ACCOUNT_TRACKERS_EMPTY_SELECTOR: &str = "account-trackers-empty";
 pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
 pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
-pub const ACCOUNT_CANCEL_EDIT_ID: &str = "account-cancel-edit";
+pub const ACCOUNT_CANCEL_ID: &str = "account-cancel";
+pub const FORM_DIALOG_BODY_ID: &str = "form-dialog-body";
 pub const ACCOUNT_BIND_PREFIXES_ID: &str = "account-bind-prefixes";
 pub const ACCOUNT_CLEAR_PREFIXES_ID: &str = "account-clear-prefixes";
 pub const ACCOUNT_REMOVE_REMAINING_ID: &str = "account-remove-remaining";
@@ -2899,3 +2900,14 @@ pub fn pr_defer_preset_id(minutes: u64) -> String {
 pub const HOVERCARD_FOOTER_SELECTOR: &str = "hovercard-footer";
 pub const ISSUE_RICH_CONTENT_SELECTOR: &str = "issue-rich-content";
 pub const ISSUE_CARD_SECTIONS_SELECTOR: &str = "issue-card-sections";
+
+pub const SPACE_DIALOG_SELECTOR: &str = "space-dialog";
+pub const SPACE_DIALOG_CANCEL_ID: &str = "space-dialog-cancel";
+pub const SPACE_DIALOG_SUBMIT_ID: &str = "space-dialog-submit";
+pub const SPACE_DIALOG_CONFIRM_ID: &str = "space-dialog-confirm";
+pub const SPACE_DIALOG_COPY_ID: &str = "space-dialog-copy";
+pub const SPACE_FINGERPRINT_SELECTOR: &str = "space-fingerprint";
+
+pub fn space_control_id(control: &str, target: &str) -> SharedString {
+    SharedString::from(format!("space-{control}-{target}"))
+}

@@ -431,7 +431,15 @@ impl PullRequestPanel {
         let teams = self.runtime.viewer_teams();
         let deferrals = self.runtime.deferrals();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
+            let outcome = match loading.await.and_then(|loaded| Ok((loaded, now_seconds()?))) {
+                Ok((loaded, now)) => Ok(cx
+                    .background_spawn(async move {
+                        let checks = check_items(&loaded, now);
+                        (loaded, now, checks)
+                    })
+                    .await),
+                Err(error) => Err(error),
+            };
             let teams = teams.await;
             let deferrals = deferrals.await;
             let Some(panel) = this.upgrade() else {
@@ -450,7 +458,7 @@ impl PullRequestPanel {
     fn finish_reload(
         &mut self,
         generation: u64,
-        outcome: Result<(DashboardPullRequests, i64)>,
+        outcome: Result<(DashboardPullRequests, i64, Vec<QueueItem>)>,
         (teams, deferrals): (Result<Vec<ConnectionViewerTeams>>, Result<Vec<PullRequestDeferral>>),
         cx: &mut Context<Self>,
     ) -> bool {
@@ -470,7 +478,8 @@ impl PullRequestPanel {
         }
         let sweep_requested = std::mem::take(&mut self.sweep_pending);
         match outcome {
-            Ok((loaded, now)) => {
+            Ok((loaded, now, checks)) => {
+                self.check_queue = checks;
                 let needs_sweep = sweep_requested && loaded.needs_initial_sweep;
                 self.apply(loaded, now, cx);
                 needs_sweep
@@ -530,7 +539,6 @@ impl PullRequestPanel {
                 None => messages.dismiss_key(&hidden_key, cx),
             }
         });
-        self.check_queue = check_items(&loaded, now);
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild(cx);

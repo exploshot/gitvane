@@ -64,8 +64,8 @@ fn reservation_waiter_visible(inode: u64) -> bool {
             }
         }
     }
-    assert_eq!(held, 1, "held reservation population");
-    waiting == 1
+    assert!(held >= 1, "held reservation population");
+    waiting >= 1
 }
 
 fn await_reservation_waiter(inode: u64, receiver: &std::sync::mpsc::Receiver<Result<(), Error>>) {

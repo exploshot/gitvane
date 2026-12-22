@@ -1,5 +1,5 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{Result, TeamDocumentRejection};
 use zeroize::Zeroizing;
@@ -40,6 +40,21 @@ pub fn encode_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     push_hex(&mut out, bytes);
     out
+}
+
+pub fn device_hex<S: Serializer>(
+    device: &DeviceId,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(&device.to_hex())
+}
+
+pub fn devices_hex<'a, C, S>(devices: &'a C, serializer: S) -> std::result::Result<S::Ok, S::Error>
+where
+    &'a C: IntoIterator<Item = &'a DeviceId>,
+    S: Serializer,
+{
+    serializer.collect_seq(devices.into_iter().map(DeviceId::to_hex))
 }
 
 fn decode_hex(hex: &str) -> Result<[u8; KEY_BYTES]> {

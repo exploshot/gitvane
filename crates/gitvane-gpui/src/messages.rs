@@ -139,6 +139,7 @@ pub enum MessageKind {
     AgentRunFailed,
     RepositoryUnavailable,
     ProgrammeSummariesFailed,
+    ProgrammeCut,
     PresenceFailed,
     TeamDocumentSyncFailed,
     AvatarFetchFailed,
@@ -284,16 +285,22 @@ impl MessageOrigin {
 }
 
 type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type DismissHandler = Rc<dyn Fn(&mut App)>;
 
 #[derive(Clone)]
 pub struct ToastAction {
     label: &'static str,
     handler: ToastHandler,
+    dismissed: Option<DismissHandler>,
 }
 
 impl ToastAction {
     pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label, handler: Rc::new(handler) }
+        Self { label, handler: Rc::new(handler), dismissed: None }
+    }
+
+    pub fn when_dismissed(self, handler: impl Fn(&mut App) + 'static) -> Self {
+        Self { dismissed: Some(Rc::new(handler)), ..self }
     }
 
     pub fn label(&self) -> &'static str {
@@ -899,6 +906,17 @@ impl MessageCentre {
         self.acknowledged.extend(keys);
     }
 
+    fn answer_dismissed(&self, ids: Option<&[u64]>, cx: &mut Context<Self>) {
+        let dismissed = self
+            .entries
+            .iter()
+            .filter(|message| ids.is_none_or(|ids| ids.contains(&message.id)))
+            .filter_map(|message| message.action.as_ref()?.dismissed.clone());
+        for handler in dismissed {
+            cx.defer(move |cx| handler(cx));
+        }
+    }
+
     fn forget_toast_entries(&mut self, ids: &[u64]) {
         self.toasts.retain_mut(|toast| {
             let tracked = !toast.entries.is_empty();
@@ -964,6 +982,7 @@ impl MessageCentre {
 
     pub fn dismiss_entries(&mut self, ids: &[u64], cx: &mut Context<Self>) {
         self.acknowledge_worktree_failures(Some(ids));
+        self.answer_dismissed(Some(ids), cx);
         self.entries.retain(|message| !ids.contains(&message.id));
         self.forget_toast_entries(ids);
         cx.notify();
@@ -971,6 +990,7 @@ impl MessageCentre {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.acknowledge_worktree_failures(None);
+        self.answer_dismissed(None, cx);
         self.entries.clear();
         self.toasts.clear();
         cx.notify();

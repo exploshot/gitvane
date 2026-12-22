@@ -205,7 +205,7 @@ impl RowContext<'_> {
             .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
         let reference_urls =
             kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
-        let detail = row_detail(pull_request, origin, *now_seconds, reference_urls.as_deref());
+        let detail = row_detail(pull_request, origin, *now_seconds);
         let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
         let decision = detail.decision.clone();
         let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());

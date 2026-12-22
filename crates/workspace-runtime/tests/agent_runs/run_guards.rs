@@ -153,15 +153,19 @@ fn hold_lease_until_killed(path: PathBuf) {
     std::io::stdin().read_line(&mut String::new()).expect("parent pipe");
 }
 
-fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
-    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+fn lease_child(fixture: &Fixture, run_id: AgentRunId) -> Child {
+    Command::new(std::env::current_exe().expect("test binary"))
         .args(["--exact", LEASE_CHILD_TEST, "--nocapture"])
         .env(LEASE_CHILD_PATH, &fixture.path)
         .env(LEASE_CHILD_RUN, run_id.to_hex())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("lease holder");
+        .expect("lease holder")
+}
+
+fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
+    let mut child = lease_child(fixture, run_id);
     let mut output = BufReader::new(child.stdout.take().expect("child output"));
     let mut line = String::new();
     loop {

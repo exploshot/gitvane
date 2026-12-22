@@ -89,11 +89,11 @@ fn scale_fixture() -> Fixture {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
     let mut paths = Vec::with_capacity(PLAIN_FILE_COUNT + 1);
-    write_file(directory.path(), DENSE_PATH, &dense_content(false));
+    write_file(directory.path(), DENSE_PATH, dense_content(false));
     paths.push(DENSE_PATH.to_string());
     for index in 0..PLAIN_FILE_COUNT {
         let path = plain_path(index);
-        write_file(directory.path(), &path, &plain_content(index, false));
+        write_file(directory.path(), &path, plain_content(index, false));
         paths.push(path);
     }
     let base_oid = commit(&repository, "base");

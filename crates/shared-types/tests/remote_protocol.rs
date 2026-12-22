@@ -1,4 +1,3 @@
-use serde_json::json;
 use shared_types::remote_protocol::{
     MAX_DETAIL_CHARACTERS, ProtocolText, RemoteGrantId, RequestId, RpcFailureCode,
 };

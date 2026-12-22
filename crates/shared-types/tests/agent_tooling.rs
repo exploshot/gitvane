@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use shared_types::agent_tooling::{
-    MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_ROLE_TOOLS, MAX_TOOL_PATCH_BYTES, ToolTextCredentialPrefix,
+    MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_ROLE_TOOLS, ToolTextCredentialPrefix,
     redact_tool_text_credentials,
 };
 use shared_types::{

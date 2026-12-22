@@ -13,10 +13,8 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
-    jitter::Jitter,
-    origin::InstanceOrigin,
-    rate_limit::{RateLimitLedger, reset_at},
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
+    origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
     Request, StatusCode,
@@ -180,17 +178,6 @@ fn expect_reset_at(result: Result<PullRequestInboxPage>) -> Option<i64> {
         Err(Error::RateLimited { reset_at, .. }) => reset_at,
         other => panic!("expected RateLimited: {other:?}"),
     }
-}
-
-fn header_map(headers: &[(&str, &str)]) -> HeaderMap {
-    let mut map = HeaderMap::new();
-    for (name, value) in headers {
-        map.insert(
-            HeaderName::from_bytes(name.as_bytes()).unwrap(),
-            HeaderValue::from_str(value).unwrap(),
-        );
-    }
-    map
 }
 
 #[tokio::test]

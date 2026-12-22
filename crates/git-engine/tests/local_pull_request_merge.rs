@@ -11,7 +11,6 @@ use git_engine::{
     open_local_pull_request,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
-use shared_errors::Error;
 use tempfile::TempDir;
 
 const BASE_REF: &str = "refs/heads/main";

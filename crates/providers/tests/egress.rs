@@ -517,7 +517,6 @@ struct RecordedHttpCall {
     address: SocketAddr,
     tls_host: String,
     authorization: Option<HeaderValue>,
-    headers: Vec<(String, String)>,
 }
 
 struct FakeHttpTransport {
@@ -546,7 +545,6 @@ impl HttpTransport for FakeHttpTransport {
             address: destination.address(),
             tls_host: destination.tls_host().to_owned(),
             authorization: authorization.map(|(_, value)| value),
-            headers: request.headers.clone(),
         });
         let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
         Box::pin(async move { Ok(reply) })

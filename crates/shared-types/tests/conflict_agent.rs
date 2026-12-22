@@ -1,4 +1,3 @@
-use shared_errors::Error;
 use shared_types::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, ConflictAgentBundle,
     ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages, ConflictBlob,

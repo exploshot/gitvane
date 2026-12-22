@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 use shared_types::local_review::*;
 
 fn oid(value: &str) -> LocalCommitOid {

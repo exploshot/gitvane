@@ -3,9 +3,6 @@ use std::{
     process::{Command, Output},
 };
 
-#[cfg(unix)]
-use std::fs;
-
 use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, CredentialRequest,

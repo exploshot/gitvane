@@ -77,7 +77,6 @@ const OUTPUT_DIRECTORY_MODE: Mode =
 const PRIVATE_DIRECTORY_MODE: Mode = Mode::RWXU;
 const PRIVATE_DIRECTORY_MODE_BITS: u32 = 0o700;
 const OUTPUT_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR).union(Mode::RGRP).union(Mode::ROTH);
-const FIXTURE_COPY_DIRECTORY: &str = "fixture-copy";
 const REAL_REPOSITORY_DIRECTORY: &str = "real-repository-fixture";
 const STAGING_DIRECTORY: &str = "staging";
 const PUBLISHED_DIRECTORY: &str = "published";
@@ -96,35 +95,6 @@ struct FileEvidence {
     digest: [u8; 32],
 }
 
-struct TransferDirectory {
-    path: PathBuf,
-    directory: File,
-}
-
-enum TransferTarget {
-    FixtureCopy,
-    RealRepository,
-}
-
-impl TransferTarget {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::FixtureCopy => FIXTURE_COPY_DIRECTORY,
-            Self::RealRepository => REAL_REPOSITORY_DIRECTORY,
-        }
-    }
-}
-
-struct TransferCopy {
-    destination: TransferDirectory,
-    manifest: TransferManifest,
-}
-
-impl TransferCopy {
-    fn path(&self) -> PathBuf {
-        self.destination.path.join(PUBLISHED_DIRECTORY)
-    }
-}
 const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
 const MOUNT_NONCE_MODE: u32 = 0o600;
 const MOUNT_NONCE_BYTES: usize = 32;
@@ -168,24 +138,18 @@ impl Fixture {
         WorktreeShare::prepare(&self.identity, &self.checkout, fence()).expect("worktree share")
     }
 
-    fn transfer_directory(
-        &self,
-        target: TransferTarget,
-        requested_destination: Option<&Path>,
-    ) -> io::Result<TransferDirectory> {
-        if requested_destination.is_some() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "caller destination refused"));
-        }
+    fn transfer_directory(&self) -> io::Result<File> {
         let relative = self
             .identity
             .canonical_path
             .strip_prefix(&self.root_path)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         let parent = open_anchored_directory(&self.root_directory, relative)?;
-        mkdirat(&parent, target.name(), PRIVATE_DIRECTORY_MODE)?;
-        let directory = File::from(openat(&parent, target.name(), DIRECTORY_FLAGS, Mode::empty())?);
+        mkdirat(&parent, REAL_REPOSITORY_DIRECTORY, PRIVATE_DIRECTORY_MODE)?;
+        let directory =
+            File::from(openat(&parent, REAL_REPOSITORY_DIRECTORY, DIRECTORY_FLAGS, Mode::empty())?);
         directory.set_permissions(fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE_BITS))?;
-        Ok(TransferDirectory { path: self.identity.canonical_path.join(target.name()), directory })
+        Ok(directory)
     }
 }
 
@@ -828,16 +792,9 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
     assert!(source.join(".git").exists());
     let fixture = Fixture::new();
     live_guest::install_fixture(&fixture.identity.canonical_path);
-    let transfer = copy_repository_files_with_hooks(
-        &fixture,
-        &source,
-        TransferTarget::RealRepository,
-        || {},
-        || {},
-        || {},
-    );
-    let files = transfer.manifest.files.len();
-    let bytes = transfer.manifest.bytes;
+    let manifest = copy_repository_files(&fixture, &source, || {}, || {}, || {});
+    let files = manifest.files.len();
+    let bytes = manifest.bytes;
     assert!(files > 0);
     assert!(bytes > 0);
     let root = live_guest::external_scratch_root();
@@ -857,30 +814,18 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
         .parse::<u64>()
         .expect("elapsed nanoseconds");
     assert!(elapsed_ns > 0);
-    verify_transfer_output(
-        &fixture.identity.canonical_path.join("transfer-output"),
-        &transfer.manifest,
-    )
-    .expect("guest output matches repository fixture");
+    verify_transfer_output(&fixture.identity.canonical_path.join("transfer-output"), &manifest)
+        .expect("guest output matches repository fixture");
     println!("\n{TRANSFER_REPORT_PREFIX} files={files} bytes={bytes} elapsed_ns={elapsed_ns}");
     let scratch = guest.stop();
     assert!(!scratch.exists());
 }
 
-fn copy_repository_files_with_hooks(
-    fixture: &Fixture,
-    source: &Path,
-    target: TransferTarget,
-    before_index: impl FnOnce(),
-    after_index: impl FnOnce(),
-    after_destination_open: impl FnOnce(),
-) -> TransferCopy {
+fn copy_repository_files(fixture: &Fixture, source: &Path) -> TransferManifest {
     let directory =
         File::from(open(source, DIRECTORY_FLAGS, Mode::empty()).expect("repository directory"));
     let git_directory = open_git_directory(&directory);
-    let destination =
-        fixture.transfer_directory(target, None).expect("private transfer destination");
-    before_index();
+    let destination = fixture.transfer_directory().expect("private transfer destination");
     let mut source_index = File::from(
         openat(&git_directory, GIT_INDEX, FILE_FLAGS, Mode::empty())
             .expect("repository index file"),
@@ -890,12 +835,10 @@ fn copy_repository_files_with_hooks(
     io::copy(&mut source_index, &mut snapshot).expect("snapshot repository index");
     let index = Index::open(snapshot.path()).expect("snapshot index");
     assert!(!index.is_empty());
-    after_index();
-    after_destination_open();
-    mkdirat(&destination.directory, STAGING_DIRECTORY, PRIVATE_DIRECTORY_MODE)
+    mkdirat(&destination, STAGING_DIRECTORY, PRIVATE_DIRECTORY_MODE)
         .expect("staged fixture directory");
     let staging_directory = File::from(
-        openat(&destination.directory, STAGING_DIRECTORY, DIRECTORY_FLAGS, Mode::empty())
+        openat(&destination, STAGING_DIRECTORY, DIRECTORY_FLAGS, Mode::empty())
             .expect("held staged directory"),
     );
     let mut files = BTreeMap::new();
@@ -916,14 +859,9 @@ fn copy_repository_files_with_hooks(
     staging_directory
         .set_permissions(fs::Permissions::from_mode(EXECUTABLE_MODE))
         .expect("staged fixture permissions");
-    renameat(
-        &destination.directory,
-        STAGING_DIRECTORY,
-        &destination.directory,
-        PUBLISHED_DIRECTORY,
-    )
-    .expect("publish fixture directory");
-    TransferCopy { destination, manifest: TransferManifest { files, bytes } }
+    renameat(&destination, STAGING_DIRECTORY, &destination, PUBLISHED_DIRECTORY)
+        .expect("publish fixture directory");
+    TransferManifest { files, bytes }
 }
 
 fn open_git_directory(directory: &File) -> File {

@@ -1052,7 +1052,6 @@ impl PreviewGuestLayers for InstalledGuestLayers {
 struct LaunchFixture {
     _repository: tempfile::TempDir,
     _data: tempfile::TempDir,
-    store: Arc<store::SqlStore>,
     service: Arc<PreviewService>,
     identity: PreviewIdentity,
     request: shared_types::preview::StartPreviewRequest,
@@ -1205,7 +1204,7 @@ fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchF
         repository_path: directory.path().to_str().expect("path").to_owned(),
         identity: identity.clone(),
     };
-    LaunchFixture { _repository: directory, _data: data, store, service, identity, request }
+    LaunchFixture { _repository: directory, _data: data, service, identity, request }
 }
 
 async fn running_fixture(

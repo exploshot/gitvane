@@ -42,7 +42,6 @@ struct FixtureSource {
     head: Mutex<String>,
     calls: Mutex<Vec<String>>,
     fail_after: Option<usize>,
-    versioned: bool,
     paged: bool,
     fail_on: Option<&'static str>,
     thread_marks: Mutex<Vec<Option<i64>>>,
@@ -54,7 +53,6 @@ impl FixtureSource {
             head: Mutex::new(FIRST_HEAD.to_owned()),
             calls: Mutex::new(Vec::new()),
             fail_after,
-            versioned: false,
             paged: false,
             fail_on: None,
             thread_marks: Mutex::new(Vec::new()),
@@ -67,10 +65,6 @@ impl FixtureSource {
 
     fn paged_failing_on(call: &'static str) -> Self {
         Self { fail_on: Some(call), ..Self::paged() }
-    }
-
-    fn versioned() -> Self {
-        Self { versioned: true, ..Self::new(None) }
     }
 
     fn move_head(&self, head: &str) {
@@ -198,14 +192,7 @@ impl DeltaSource for FixtureSource {
             }
             self.record(format!("files:{head_oid}"))?;
             let files = vec![file("src/a.rs"), file("src/b.rs")];
-            let mut delta =
-                snapshot_delta(&head_oid, files, mark(), page.is_none() && !self.versioned);
-            if self.versioned {
-                for upsert in &mut delta.upserts {
-                    upsert.provider_version = Some("v1".to_owned());
-                }
-            }
-            Ok(delta)
+            Ok(snapshot_delta(&head_oid, files, mark(), page.is_none()))
         })
     }
 

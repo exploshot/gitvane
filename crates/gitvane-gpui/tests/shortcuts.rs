@@ -28,12 +28,6 @@ fn settings(bindings: &[(&str, &str)]) -> KeyboardSettings {
     }
 }
 
-fn chord(text: &str) -> Chord {
-    let parsed = Chord::parse(text);
-    assert!(parsed.is_ok(), "{text} should parse");
-    parsed.expect("parsed above")
-}
-
 #[test]
 fn chords_the_backend_rejects_do_not_parse() {
     let rejected = ["", "Hyper+KeyK", "Shift+Mod+KeyK", "Mod+KeyK+", "Mod+F13", "Mod+Keyk", "Mod"];

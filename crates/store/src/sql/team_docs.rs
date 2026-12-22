@@ -1,15 +1,21 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::PathBuf;
 
+use super::team_document_peers::fresh_team_document_peer;
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
     TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
 };
+use crate::error::store_failure;
+use crate::secure_fs::{create_private_directory, create_private_file};
 use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
+const DOCUMENT_COPY_DIRECTORY: &str = "team-document-copies";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForeignOwner {
@@ -322,6 +328,50 @@ pub fn merge_team_snapshot(
         let merged = merge(&changes_in(snapshot, document)?)?;
         let mut writes = WriteSet::new();
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
+        Ok((writes, ()))
+    })
+}
+
+pub fn keep_team_document_copy(store: &SqlStore, copy: &[u8]) -> Result<PathBuf> {
+    let failed = |detail: &str| store_failure("write", DOCUMENT_COPY_DIRECTORY, detail);
+    let data = store.database_path().parent().ok_or_else(|| failed("store has no directory"))?;
+    let directory = data.join(DOCUMENT_COPY_DIRECTORY);
+    create_private_directory(&directory)?;
+    let path = directory.join(format!("{:016x}.loro", fresh_team_document_peer()?));
+    create_private_file(&path)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(copy).and_then(|()| file.sync_all()))
+        .map_err(|error| failed(&error.to_string()))?;
+    Ok(path)
+}
+
+pub fn replace_team_changes(
+    store: &SqlStore,
+    document: &str,
+    expected: &[Vec<u8>],
+    replacement: &[u8],
+) -> Result<()> {
+    identifier(document)?;
+    let changes = RecordKey::new().text(document);
+    let snapshot_key = changes.clone().text(TEAM_SNAPSHOT_ID);
+    store.durable().commit_optimistic(|snapshot| {
+        if changes_in(snapshot, document)? != expected {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved });
+        }
+        let mut writes = WriteSet::new();
+        for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &changes)? {
+            let id = change_id(&key)?;
+            if id != TEAM_HEAD_ID && id != TEAM_SNAPSHOT_ID {
+                writes.delete_if(&TEAM_CHANGE_LOG, &key, record.version)?;
+            }
+        }
+        let version = snapshot.version(&TEAM_CHANGE_LOG, &snapshot_key)?;
+        writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, version, &replacement.to_vec())?;
+        let moved = TEAM_SNAPSHOT_ID.as_bytes().to_vec();
+        let head = head_in(snapshot, document)?;
+        writes.put_if(&TEAM_CHANGE_LOG, &head_key(document), head.0, &moved)?;
         Ok((writes, ()))
     })
 }

@@ -312,6 +312,11 @@ impl SpacesView {
             let offer = (copy::SPACE_NEW_RECOVERY, SpaceAction::NewRecoveryCode(space));
             self.report(MessageSeverity::Error, copy::space_line(space, line), detail, offer, cx);
         }
+        if let Some((space, detail)) = next.done {
+            let summary = copy::space_line(space, copy::SPACE_VERSION_TAKEN);
+            let offer = (copy::SPACE_OPEN_PAGE, SpaceAction::OpenSettings(ManagedPage::TeamSpace));
+            self.report(MessageSeverity::Info, summary, detail, offer, cx);
+        }
         if let Some(space) = next.left {
             self.forget(space, cx);
         }

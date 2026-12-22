@@ -6,8 +6,10 @@ use team_docs::{DeviceId, PROGRAMME_FACTS_INTERVAL_MS, RecordChange, Seat, Space
 use workspace_runtime::live_spaces::SpaceReport;
 use workspace_runtime::space_admin::{AccessCut, AdminOutcome};
 use workspace_runtime::space_link::LinkOutcome;
+use workspace_runtime::space_replica::TakenVersion;
 
 use super::{render_table, sanitize};
+use crate::commands::space::MemberListing;
 
 pub const DEVICE_CODE_PROMPT: &str = "Device code of the new device: ";
 pub const ADMISSION_CODE_PROMPT: &str = "Admission code: ";
@@ -19,6 +21,8 @@ pub const RECOVERY_CODE_SET: &str =
 pub const REPLACE_QUESTION: &str = "This device already has this space. Joining again replaces \
     the device list it trusts now. Continue only if a member told you over another channel that \
     the space needs it.\n";
+pub const TAKE_VERSION_QUESTION: &str = "Your copy of the document is replaced by the version \
+    of the space. Your copy is kept in a file first.\n";
 const TITLE: &str = "Spaces";
 const MILLIS_PER_MINUTE: i64 = 60 * 1000;
 const NO_SPACES: &str = "Spaces\nThis device has no space.\n";
@@ -101,6 +105,48 @@ pub fn members(status: &SpaceStatus) -> Result<String> {
         })
         .collect::<Result<_>>()?;
     Ok(render_table(&format!("Space {}", status.space_id), MEMBER_HEADERS, rows))
+}
+
+pub fn listing(listing: &MemberListing) -> Result<String> {
+    let mut text = members(&listing.status)?;
+    for (device, account) in &listing.accounts {
+        text.push_str(&format!(
+            "Account of {}: {} {}\n",
+            fingerprint(device)?,
+            sanitize(&account.provider),
+            sanitize(&account.subject)
+        ));
+    }
+    for conflict in &listing.conflicts {
+        text.push_str(&format!(
+            "Conflicting versions of {} ({}); gv space take-version {} {}\n",
+            sanitize(&conflict.scope),
+            conflict.name,
+            listing.status.space_id,
+            conflict.name
+        ));
+    }
+    for device in &listing.removed_trusted {
+        text.push_str(&format!(
+            "\"{}\" was removed but is still trusted by hand; gv space drop-trust {} {}\n",
+            sanitize(&device.label),
+            listing.status.space_id,
+            device.device_id
+        ));
+    }
+    Ok(text)
+}
+
+pub fn version_taken(taken: &TakenVersion) -> String {
+    format!(
+        "Took the space's version of {}. Your copy is in {}\n",
+        taken.document,
+        taken.copy.display()
+    )
+}
+
+pub fn trust_dropped(device: DeviceId) -> String {
+    format!("Dropped the manual trust in {}\n", device.fingerprint())
 }
 
 fn recovery_command(space: &str) -> String {
@@ -344,8 +390,13 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
     for device in &pulled.foreign_records {
         text.push_str(&format!("Refused a device list signed by {}\n", device.fingerprint()));
     }
-    for (_, device) in &pulled.reused_operations {
-        text.push_str(&format!("Refused conflicting edits of device {}\n", device.fingerprint()));
+    for (document, device) in &pulled.reused_operations {
+        text.push_str(&format!(
+            "Refused conflicting edits of device {} in {document}; gv space take-version {} \
+            {document} takes the space's version\n",
+            device.fingerprint(),
+            space.to_hex()
+        ));
     }
     if let Some(error) = access_refused {
         text.push_str(&refused_cut(&error.to_string()));

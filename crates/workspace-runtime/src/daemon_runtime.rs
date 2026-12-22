@@ -19,6 +19,7 @@ pub const RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
 pub const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
 pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 const RUNTIME_BASE_PREFIX: &str = "gv-";
+const RUN_HOST_PREFIX: &str = "gv-run-";
 #[cfg(target_os = "macos")]
 const RUNTIME_PARENT: &str = "/private/tmp";
 #[cfg(not(target_os = "macos"))]
@@ -85,7 +86,7 @@ pub fn run_host_directory(common: &Path) -> PathBuf {
     let name = digest
         .iter()
         .take(RUN_HOST_NAME_BYTES)
-        .fold(RUNTIME_BASE_PREFIX.to_owned(), |name, byte| format!("{name}{byte:02x}"));
+        .fold(RUN_HOST_PREFIX.to_owned(), |name, byte| format!("{name}{byte:02x}"));
     runtime_base().join(name)
 }
 
@@ -96,10 +97,6 @@ pub fn run_host_companion(runtime: &Path, extension: &str) -> Result<PathBuf, Ru
     hidden.push(HIDDEN_PREFIX);
     hidden.push(extension);
     Ok(runtime.with_file_name(hidden))
-}
-
-fn is_run_host_directory(runtime: &Path) -> Result<bool, RuntimeFault> {
-    Ok(run_host_companion(runtime, RUN_HOST_LOCK_EXTENSION)?.exists())
 }
 
 #[derive(Default)]
@@ -181,13 +178,12 @@ pub fn runtime_candidates(base: &Path) -> Result<RuntimeBase, RuntimeFault> {
             path: base.to_path_buf(),
             error,
         })?;
-        if entry.file_name().to_string_lossy().starts_with(RUNTIME_BASE_PREFIX) {
-            let runtime = entry.path();
-            if is_run_host_directory(&runtime)? {
-                run_hosts.push(runtime);
-                continue;
-            }
-            daemons.push(runtime);
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(RUN_HOST_PREFIX) {
+            run_hosts.push(entry.path());
+        } else if name.starts_with(RUNTIME_BASE_PREFIX) {
+            daemons.push(entry.path());
             if daemons.len() > MAX_DISCOVERY_CANDIDATES {
                 return Err(RuntimeFault::Overflow);
             }

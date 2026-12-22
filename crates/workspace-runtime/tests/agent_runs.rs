@@ -81,7 +81,7 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
-use workspace_runtime::agent_run_remote::{AgentRunOperation, execute};
+use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult, execute};
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, AgentRunCleanup, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS,
     RunGate, RunMcpHost, RunProvenance, RunServices, local_run_start_fence_for_test,
@@ -818,6 +818,35 @@ impl AgentRunner for OsSandboxOptInRunner {
         Box::pin(async move {
             assert_eq!(context.required_isolation, IsolationClass::OsSandbox);
             assert!(context.guest_mcp.is_none());
+            Err(Error::AgentRun {
+                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
+    }
+
+    git_fixtures::recover_nothing!();
+}
+
+struct HeldStartRunner(Arc<RunGate>);
+
+impl AgentRunner for HeldStartRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::DirectProcess
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let gate = Arc::clone(&self.0);
+        Box::pin(async move {
+            gate.reached.notify_one();
+            gate.release.notified().await;
             Err(Error::AgentRun {
                 reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
             })
@@ -3297,7 +3326,38 @@ async fn a_starting_run_host_leaves_the_live_run_of_another_host_alone() {
     assert_eq!(report.examined, 1);
     let retained = fixture.store.get_agent_run(started.run_id).await.expect("run row").run;
     assert_eq!(retained.state, RunState::Running);
+
+    let lost = prepare_for_restart(&fixture).await.run;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let list = AgentRunOperation::List { cursor: None, limit: PAGE_LIMIT };
+    let listed = execute(&starting, &admission, list).await.expect("served list");
+    let AgentRunResult::List(page) = listed else { panic!("list answered with another result") };
+    let state = |run_id: AgentRunId| {
+        page.rows().iter().find(|run| run.run_id == run_id).map(|run| run.state)
+    };
+    assert_eq!(state(started.run_id), Some(RunState::Running));
+    assert!(matches!(state(lost.run_id), Some(RunState::RecoveryBlocked | RunState::Failed)));
     fixture.services.cancel(started.run_id, retained.revision).await.expect("cancel own run");
+}
+
+#[tokio::test]
+async fn a_run_taken_from_the_queue_is_work_before_its_process_lives() {
+    let fixture = live_fixture().await;
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let services =
+        fixture.services.clone().with_runner_for_test(Arc::new(HeldStartRunner(Arc::clone(&gate))));
+    assert!(!services.has_running_work().await.expect("idle host"));
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let submission = tokio::spawn({
+        let services = services.clone();
+        async move { services.submit(submitted).await }
+    });
+    gate.reached.notified().await;
+    assert_eq!(services.get(run_id).await.expect("run").state, RunState::Preparing);
+    assert!(services.has_running_work().await.expect("host that prepares a run"));
+    gate.release.notify_one();
+    drop(submission.await.expect("submission task"));
 }
 
 #[tokio::test]

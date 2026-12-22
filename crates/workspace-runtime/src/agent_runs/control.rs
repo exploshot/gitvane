@@ -116,6 +116,19 @@ impl RunServices {
         ) && !self.owner_live(&record)?)
     }
 
+    pub(crate) async fn settle_lost(&self, run_id: AgentRunId) -> Result<Option<AgentRun>> {
+        if !self.owner_lost(run_id).await? || self.live.lock().await.contains_key(&run_id) {
+            return Ok(None);
+        }
+        match Box::pin(self.reconcile_inner(ReconcileScope::Run(run_id))).await {
+            Ok(_) | Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {}
+            Err(error) => return Err(error),
+        }
+        self.start_queue_worker();
+        self.queue_notify.notify_one();
+        Ok(Some(self.store.get_agent_run(run_id).await?.run))
+    }
+
     pub(super) fn owner_conflict(&self, record: &AgentRunRecord) -> Result<Error> {
         if self.owner_live(record)? {
             return Ok(run_error(AgentRunError::LeaseOccupied {

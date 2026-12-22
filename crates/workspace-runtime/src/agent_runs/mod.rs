@@ -533,6 +533,7 @@ pub struct RunServices {
 enum ReconcileScope {
     All,
     Blocked,
+    Run(AgentRunId),
 }
 
 #[derive(Clone, Copy)]

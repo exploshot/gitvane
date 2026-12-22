@@ -2,6 +2,9 @@ use super::*;
 
 impl RunServices {
     pub async fn has_running_work(&self) -> Result<bool> {
+        let Ok(_dispatch) = self.dispatch_lock.try_lock() else {
+            return Ok(true);
+        };
         if !self.live.lock().await.is_empty() {
             return Ok(true);
         }

@@ -129,8 +129,10 @@ impl LiveLogs {
         let mut logs = self.0.lock().map_err(|_| persistence())?;
         logs.retain(|known| known.run_id != run_id);
         logs.push_back(Arc::clone(&log));
-        if logs.len() > MAX_RETAINED_LOGS {
-            logs.pop_front();
+        if logs.len() > MAX_RETAINED_LOGS
+            && let Some(finished) = logs.iter().position(|known| Arc::strong_count(known) == 1)
+        {
+            logs.remove(finished);
         }
         Ok(log)
     }

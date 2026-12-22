@@ -101,6 +101,7 @@ pub fn locate_installed_worker_backend(
 
 pub fn discover_packaged_resource_directory() -> Result<Option<PathBuf>> {
     let executable = std::env::current_exe()
+        .and_then(|executable| executable.canonicalize())
         .map_err(|error| Error::Ipc { detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}") })?;
     packaged_cli_resource_directory(&executable)
 }

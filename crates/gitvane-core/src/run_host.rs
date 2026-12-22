@@ -9,8 +9,8 @@ use providers_remote::{
 };
 use serde_json::json;
 use shared_errors::{
-    DaemonArtifactError, Error, InvalidRequestSite, RESOURCE_DIRECTORY_ENV, RemoteConnectError,
-    Result, RunHostUnavailableReason,
+    AgentRunError, DaemonArtifactError, Error, InvalidRequestSite, RESOURCE_DIRECTORY_ENV,
+    RemoteConnectError, Result, RunHostUnavailableReason,
 };
 use shared_types::agent_runtime::AgentRun;
 use shared_types::daemon_artifact::{DAEMON_ARTIFACT_FILENAME, DaemonArtifactTarget};
@@ -119,7 +119,7 @@ pub struct RunHost {
 }
 
 impl RunHost {
-    async fn agent_run(&self, operation: AgentRunOperation) -> Result<AgentRunResult> {
+    pub async fn agent_run(&self, operation: AgentRunOperation) -> Result<AgentRunResult> {
         let response = self
             .client
             .request(self.grant.clone(), RepositoryOperation::AgentRun(operation))
@@ -130,8 +130,15 @@ impl RunHost {
         }
     }
 
-    pub async fn control(&self, operation: AgentRunOperation) -> Result<AgentRun> {
-        match self.agent_run(operation).await? {
+    pub async fn control(&self, common: &Path, operation: AgentRunOperation) -> Result<AgentRun> {
+        let answered = self.agent_run(operation.clone()).await;
+        let owner =
+            owner_elsewhere(common, &operation, answered.as_ref().map_err(Error::code)).await?;
+        let result = match owner {
+            Some(host) => host.agent_run(operation).await?,
+            None => answered?,
+        };
+        match result {
             AgentRunResult::Run(run) => Ok(run),
             _ => Err(mismatch()),
         }
@@ -301,6 +308,30 @@ pub async fn find(common: &Path) -> Result<Option<RunHost>> {
     }
 }
 
+pub async fn owner_elsewhere(
+    common: &Path,
+    operation: &AgentRunOperation,
+    answered: std::result::Result<&AgentRunResult, &str>,
+) -> Result<Option<RunHost>> {
+    let occupied = AgentRunError::LeaseOccupied { owner: String::new(), task_id: String::new() };
+    let occupied = Error::AgentRun { reason: occupied }.code();
+    match (operation, answered) {
+        (
+            AgentRunOperation::Pause { .. }
+            | AgentRunOperation::Resume { .. }
+            | AgentRunOperation::Cancel { .. },
+            Err(code),
+        ) if code == occupied => connect(common).await,
+        (AgentRunOperation::Log { .. }, Ok(AgentRunResult::Log(None))) => {
+            match connect(common).await {
+                Err(Error::AgentRunHostOutdated { .. }) => Ok(None),
+                contacted => contacted,
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
 async fn configured_host(common: &Path) -> Result<Option<RunHost>> {
     let RuntimeBase::Candidates { daemons, .. } =
         runtime_candidates(&runtime_base()).map_err(RuntimeFault::into_error)?
@@ -403,7 +434,7 @@ async fn signal_host(runtime: &Path, signal: libc::c_int) -> Result<Option<i32>>
 async fn wait_until_gone(runtime: &Path, limit: Duration) -> Result<bool> {
     let deadline = Instant::now() + limit;
     loop {
-        if matches!(probe_host(runtime).await?, SocketProbe::Absent) {
+        if matches!(probe_host(runtime).await?, SocketProbe::Absent) && unowned(runtime)? {
             return Ok(true);
         }
         if Instant::now() >= deadline {
@@ -517,18 +548,24 @@ fn installed_application_resources() -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-fn remove_unowned(runtime: &Path) -> Result<bool> {
+fn unowned(runtime: &Path) -> Result<bool> {
     if !private_runtime_directory(runtime).map_err(RuntimeFault::into_error)? {
         return Ok(true);
     }
     match std::fs::File::open(runtime.join(TOKEN_NAME)) {
         Ok(token) => match token.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
-            Err(std::fs::TryLockError::Error(error)) => return Err(file_error(runtime, &error)),
+            Ok(()) => Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+            Err(std::fs::TryLockError::Error(error)) => Err(file_error(runtime, &error)),
         },
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(file_error(runtime, &error)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(file_error(runtime, &error)),
+    }
+}
+
+fn remove_unowned(runtime: &Path) -> Result<bool> {
+    if !unowned(runtime)? {
+        return Ok(false);
     }
     match std::fs::remove_dir_all(runtime) {
         Ok(()) => Ok(true),

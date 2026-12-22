@@ -31,7 +31,9 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
-                if !self.permits_run(record.run.run_id)? {
+                if !self.permits_run(record.run.run_id)?
+                    || matches!(scope, ReconcileScope::Run(run_id) if run_id != record.run.run_id)
+                {
                     continue;
                 }
                 if !self.in_reconciliation_scope(&record) {
@@ -78,7 +80,8 @@ impl RunServices {
                 if owner_live {
                     live_agents.insert(record.run.run_id);
                 }
-                let lost_local_handle = self.reconciled.load(Ordering::Acquire)
+                let lost_local_handle = scope == ReconcileScope::All
+                    && self.reconciled.load(Ordering::Acquire)
                     && !unavailable
                     && owner_live
                     && matches!(

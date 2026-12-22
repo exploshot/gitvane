@@ -12,7 +12,7 @@ use shared_types::agent_history::{
     AgentArtifactChunk, AgentRunDetail, AgentRunLog, AgentRunLogCursor,
 };
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest, RunState,
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
@@ -186,7 +186,7 @@ fn admit_start(
     Err(refused())
 }
 
-async fn admitted_run(
+async fn granted_run(
     services: &RunServices,
     admission: &RepositoryAdmission,
     run_id: AgentRunId,
@@ -196,6 +196,51 @@ async fn admitted_run(
         return Err(refused());
     }
     Ok(run)
+}
+
+async fn admitted_run(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+    run_id: AgentRunId,
+) -> Result<AgentRun> {
+    let run = granted_run(services, admission, run_id).await?;
+    match services.settle_lost(run_id).await? {
+        Some(settled) => Ok(settled),
+        None => Ok(run),
+    }
+}
+
+async fn controlled_revision(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+    run_id: AgentRunId,
+    revision: u64,
+    expected_fence: Option<u64>,
+) -> Result<u64> {
+    let run = granted_run(services, admission, run_id).await?;
+    if let Some(fence) = expected_fence {
+        services.verify_fence(run_id, fence).await?;
+    }
+    match services.settle_lost(run_id).await? {
+        Some(settled) if run.revision == revision && settled.state == RunState::RecoveryBlocked => {
+            Ok(settled.revision)
+        }
+        _ => Ok(revision),
+    }
+}
+
+async fn settled_page(
+    services: &RunServices,
+    repository_path: String,
+    cursor: Option<String>,
+    limit: u32,
+) -> Result<AgentRunPage> {
+    let page = services.list(repository_path.clone(), cursor.clone(), limit).await?;
+    let mut settled = false;
+    for run in page.rows() {
+        settled |= services.settle_lost(run.run_id).await?.is_some();
+    }
+    if settled { services.list(repository_path, cursor, limit).await } else { Ok(page) }
 }
 
 pub async fn execute(
@@ -232,21 +277,20 @@ pub async fn execute(
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
+            admitted_run(services, admission, run_id).await?;
             let detail =
                 services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
-            if Path::new(&detail.run.repository_id) != admission.common() {
-                return Err(refused());
-            }
             Ok(AgentRunResult::Detail(Box::new(detail)))
         }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;
             Box::pin(services.read_validated_output(run_id)).await.map(AgentRunResult::Output)
         }
-        AgentRunOperation::List { cursor, limit } => services
-            .list(repository_path(admission)?, cursor, limit)
-            .await
-            .map(AgentRunResult::List),
+        AgentRunOperation::List { cursor, limit } => {
+            settled_page(services, repository_path(admission)?, cursor, limit)
+                .await
+                .map(AgentRunResult::List)
+        }
         AgentRunOperation::Stats => crate::agent_stats::repository_agent_run_stats(
             services,
             repository_path(admission)?,
@@ -294,24 +338,18 @@ pub async fn execute(
             )?))
         }
         AgentRunOperation::Pause { run_id, revision, expected_fence } => {
-            admitted_run(services, admission, run_id).await?;
-            if let Some(fence) = expected_fence {
-                services.verify_fence(run_id, fence).await?;
-            }
+            let revision =
+                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.pause(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Resume { run_id, revision, expected_fence } => {
-            admitted_run(services, admission, run_id).await?;
-            if let Some(fence) = expected_fence {
-                services.verify_fence(run_id, fence).await?;
-            }
+            let revision =
+                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.resume(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Cancel { run_id, revision, expected_fence } => {
-            admitted_run(services, admission, run_id).await?;
-            if let Some(fence) = expected_fence {
-                services.verify_fence(run_id, fence).await?;
-            }
+            let revision =
+                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.cancel(run_id, revision).await.map(AgentRunResult::Run)
         }
     }

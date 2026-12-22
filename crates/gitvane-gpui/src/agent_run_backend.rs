@@ -78,13 +78,15 @@ async fn settled_by_owner(
 ) -> Result<AgentRun> {
     match &outcome {
         Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
-            match run_host::find(&common_directory(services, run_id).await?).await? {
-                Some(host) => host.control(operation(revision)).await,
+            let common = common_directory(services, run_id).await?;
+            match run_host::find(&common).await? {
+                Some(host) => host.control(&common, operation(revision)).await,
                 None => outcome,
             }
         }
         Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } }) => {
-            match run_host::ensure(&common_directory(services, run_id).await?).await? {
+            let common = common_directory(services, run_id).await?;
+            match run_host::ensure(&common).await? {
                 Some(host) => {
                     let run = services.get(run_id).await?;
                     if matches!(
@@ -93,7 +95,7 @@ async fn settled_by_owner(
                     ) {
                         return Ok(run);
                     }
-                    host.control(operation(run.revision)).await
+                    host.control(&common, operation(run.revision)).await
                 }
                 None => outcome,
             }
@@ -428,13 +430,13 @@ impl AgentRunBackend {
 
     pub fn resume(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            if !services.permits_run(run_id)?
-                && let Some(host) =
-                    run_host::ensure(&common_directory(&services, run_id).await?).await?
-            {
-                let operation =
-                    AgentRunOperation::Resume { run_id, revision, expected_fence: None };
-                return host.control(operation).await;
+            if !services.permits_run(run_id)? {
+                let common = common_directory(&services, run_id).await?;
+                if let Some(host) = run_host::ensure(&common).await? {
+                    let operation =
+                        AgentRunOperation::Resume { run_id, revision, expected_fence: None };
+                    return host.control(&common, operation).await;
+                }
             }
             services.resume(run_id, revision).await
         })

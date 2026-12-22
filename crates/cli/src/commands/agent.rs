@@ -796,7 +796,7 @@ async fn run_remote(
             },
         ),
         RunCommand::Attach { run_id, after_step_sequence } => {
-            return attach(RunSource::Host(target), run_id, after_step_sequence).await;
+            return attach(RunSource::Host { target, source }, run_id, after_step_sequence).await;
         }
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
@@ -872,7 +872,7 @@ async fn run_remote(
         AgentRunOperation::Artifact { run_id, .. } => Some(*run_id),
         _ => None,
     };
-    let result = match target.agent_run(operation).await {
+    let result = match agent_run_at_owner(target, source, operation).await {
         Ok(result) => result,
         Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
         Err(error) => return Err(error),
@@ -913,13 +913,33 @@ async fn run_remote(
         AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
         AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
         AgentRunResult::Session(session) => session_output(&session),
+        AgentRunResult::Log(_) => Err(result_mismatch(name)),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
     }
 }
 
+async fn agent_run_at_owner(
+    target: &Target,
+    source: &Target,
+    operation: AgentRunOperation,
+) -> Result<AgentRunResult, Failure> {
+    let answered = target.agent_run(operation.clone()).await;
+    let Target::Local(local) = source else { return answered };
+    let owner = run_host::owner_elsewhere(
+        local.common_directory(),
+        &operation,
+        answered.as_ref().map_err(Failure::code),
+    )
+    .await?;
+    match owner {
+        Some(host) => Ok(host.agent_run(operation).await?),
+        None => answered,
+    }
+}
+
 enum RunSource<'source> {
-    Host(&'source Target),
+    Host { target: &'source Target, source: &'source Target },
     Store(&'source RunServices),
 }
 
@@ -933,7 +953,7 @@ impl RunSource<'_> {
             Self::Store(services) => {
                 Ok(services.detail(run_id, after_step_sequence, None, PAGE_LIMIT).await?)
             }
-            Self::Host(target) => {
+            Self::Host { target, .. } => {
                 let operation = AgentRunOperation::Detail {
                     run_id,
                     after_step_sequence,
@@ -955,8 +975,9 @@ impl RunSource<'_> {
     ) -> Result<Option<AgentRunLog>, Failure> {
         match self {
             Self::Store(services) => Ok(services.live_log(run_id, after)?),
-            Self::Host(target) => {
-                match target.agent_run(AgentRunOperation::Log { run_id, after }).await? {
+            Self::Host { target, source } => {
+                let operation = AgentRunOperation::Log { run_id, after };
+                match agent_run_at_owner(target, source, operation).await? {
                     AgentRunResult::Log(log) => Ok(log),
                     _ => Err(result_mismatch(ATTACH_COMMAND)),
                 }

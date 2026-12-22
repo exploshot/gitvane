@@ -92,10 +92,10 @@ fn set_environment(name: &str, value: impl AsRef<OsStr>) {
     unsafe { std::env::set_var(name, value) };
 }
 
-async fn wait_for(host: &RunHost, run_id: AgentRunId, state: RunState) -> AgentRun {
+async fn wait_for(host: &RunHost, common: &Path, run_id: AgentRunId, state: RunState) -> AgentRun {
     tokio::time::timeout(DEADLINE, async {
         loop {
-            let run = host.control(AgentRunOperation::Show { run_id }).await.unwrap();
+            let run = host.control(common, AgentRunOperation::Show { run_id }).await.unwrap();
             if run.state == state {
                 return run;
             }
@@ -134,16 +134,16 @@ fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_an
             AgentRunInput::new(BoundedText::new("Wait".to_owned()).unwrap(), Vec::new()).unwrap(),
         )
         .unwrap();
-        starter.control(AgentRunOperation::Start(Box::new(request))).await.unwrap();
-        wait_for(&starter, run_id, RunState::Running).await;
+        starter.control(&common, AgentRunOperation::Start(Box::new(request))).await.unwrap();
+        wait_for(&starter, &common, run_id, RunState::Running).await;
         drop(starter);
 
         let other = run_host::connect(&common).await.unwrap().unwrap();
-        let running = wait_for(&other, run_id, RunState::Running).await;
+        let running = wait_for(&other, &common, run_id, RunState::Running).await;
         let cancel =
             AgentRunOperation::Cancel { run_id, revision: running.revision, expected_fence: None };
-        other.control(cancel).await.unwrap();
-        wait_for(&other, run_id, RunState::Cancelled).await;
+        other.control(&common, cancel).await.unwrap();
+        wait_for(&other, &common, run_id, RunState::Cancelled).await;
         drop(other);
 
         let crashed = crash(&run_host_directory(&common)).await;

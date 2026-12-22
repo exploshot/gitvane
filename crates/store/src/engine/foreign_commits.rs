@@ -22,7 +22,7 @@ const OBSERVER_THREAD: &str = "gitvane-store-observer";
 struct Signals {
     pending: AtomicBool,
     stopped: AtomicBool,
-    failure: OnceLock<Error>,
+    failed: AtomicBool,
     observer: OnceLock<Thread>,
 }
 
@@ -36,8 +36,8 @@ impl Signals {
     fn deliver(&self, event: notify::Result<Event>, file_name: &OsStr) {
         let changed = match event {
             Ok(event) => modifies(&event, file_name),
-            Err(error) => {
-                self.failure.get_or_init(|| store_err("watch", ENGINE_SUBJECT)(error));
+            Err(_) => {
+                self.failed.store(true, Ordering::Release);
                 true
             }
         };
@@ -98,10 +98,7 @@ impl ForeignCommitWatch {
                 observer.join().map_err(|_panic| {
                     store_failure("close", ENGINE_SUBJECT, "observer thread panicked")
                 })??;
-                match self.signals.failure.get() {
-                    Some(error) => Err(error.clone()),
-                    None => Ok(()),
-                }
+                Ok(())
             }
             None => Ok(()),
         }
@@ -138,6 +135,9 @@ fn follow(
         }
         if signals.pending.swap(false, Ordering::AcqRel) {
             refresh(database, published)?;
+            if signals.failed.swap(false, Ordering::AcqRel) {
+                published.close()?;
+            }
         }
     }
 }

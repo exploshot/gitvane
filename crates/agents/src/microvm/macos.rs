@@ -110,10 +110,8 @@ pub(crate) fn check_virtualization_entitlement() -> Result<()> {
     let code = code.ok_or_else(|| {
         refusal(MicroVmStage::Preflight, MicroVmRefusal::SecurityQueryFailed { code: None })
     })?;
-    let valid = match unsafe { code.check_validity(SecCSFlags::empty(), None) } {
-        errSecSuccess => Ok(()),
-        status => Err(i64::from(status)),
-    };
+    let status = unsafe { code.check_validity(SecCSFlags::empty(), None) };
+    let valid = if status == errSecSuccess { Ok(()) } else { Err(i64::from(status)) };
     let mut error: *mut CFError = std::ptr::null_mut();
     let value = unsafe {
         task.value_for_entitlement(&CFString::from_str(VIRTUALIZATION_ENTITLEMENT_NAME), &mut error)

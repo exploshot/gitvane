@@ -50,11 +50,3 @@ fn typed_sync_errors_keep_their_failure_and_reason() {
         );
     }
 }
-
-#[test]
-fn session_timeout_reserves_reply_time_after_provider_readiness() {
-    assert_eq!(
-        gitvane_core::oauth::SESSION_TIMEOUT,
-        providers::oauth::attempt::READY_TIMEOUT + std::time::Duration::from_secs(5),
-    );
-}

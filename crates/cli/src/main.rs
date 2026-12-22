@@ -65,7 +65,8 @@ fn report_internal(error: &Error) -> ExitCode {
     }
 }
 
-fn prepare() -> Result<(std::path::PathBuf, gitvane_cli::release_lease::ReleaseLease), Error> {
+fn prepare() -> Result<(std::path::PathBuf, Option<gitvane_cli::release_lease::ReleaseLease>), Error>
+{
     let executable = gitvane_cli::release_lease::running_executable()?;
     gitvane_cli::release_lease::launch_current(&executable)?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;

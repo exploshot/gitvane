@@ -587,15 +587,13 @@ fn malformed_and_forbidden_headers_never_echo_secrets() {
         "subtree-secret",
         ": subtree-secret",
         "X: subtree-secret\r\nInjected: yes",
-        "User-Agent: subtree-secret",
-        "Host: subtree-secret",
-        "Accept: subtree-secret",
-        "Content-Type: subtree-secret",
-        "Transfer-Encoding: subtree-secret",
-        "Content-Length: subtree-secret",
         "H: subtree-secret",
-    ] {
-        repo.config().unwrap().set_str("http.extraHeader", header).unwrap();
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(super::FORBIDDEN_FETCH_HEADERS.iter().map(|name| format!("{name}: subtree-secret")))
+    {
+        repo.config().unwrap().set_str("http.extraHeader", &header).unwrap();
         let error = fetch(&repo, "http://127.0.0.1:1/repo", true, &|| Ok(())).unwrap_err();
         assert!(matches!(&error, Error::Git { detail, .. } if detail == super::FETCH_FAILED));
         assert!(!error.to_string().contains("subtree-secret"));

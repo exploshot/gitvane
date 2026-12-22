@@ -264,6 +264,21 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
     }
 }
 
+struct CompletedTransport {
+    inner: ReqwestTransport,
+    completed: tokio::sync::mpsc::UnboundedSender<()>,
+}
+
+impl providers::transport::HttpTransport for CompletedTransport {
+    fn send(&self, request: reqwest::Request) -> providers::transport::ResponseFuture<'_> {
+        Box::pin(async move {
+            let response = providers::transport::HttpTransport::send(&self.inner, request).await;
+            self.completed.send(()).unwrap();
+            response
+        })
+    }
+}
+
 #[tokio::test]
 async fn poll_conflict_through_service_explains_how_to_release_the_old_device() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -282,34 +297,36 @@ async fn poll_conflict_through_service_explains_how_to_release_the_old_device() 
     );
     let origin = RelayOrigin::parse(&origin_text).unwrap();
     let keychain = Arc::new(MemoryKeychain::default());
+    let (completed, mut responses) = tokio::sync::mpsc::unbounded_channel();
     let relay = GitVaneAccountRelay::with_key_vault(
         RelayClient::new(
-            Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap()),
+            Arc::new(CompletedTransport {
+                inner: ReqwestTransport::oauth_loopback_fixture().unwrap(),
+                completed,
+            }),
             origin.clone(),
         ),
         OsGitVaneAccountStore::with_keychain(&origin, keychain.clone()),
         Arc::new(Identity),
     );
     let service = workspace_runtime::gitvane_account::GitVaneAccountService::new(Arc::new(relay));
-    service.begin().await.unwrap();
+    let enrollment = service.begin().await.unwrap();
+    responses.recv().await.unwrap();
     const WALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
-    const CLOCK_STEP: std::time::Duration = std::time::Duration::from_millis(100);
-    const IO_TURN: std::time::Duration = std::time::Duration::from_millis(1);
+    const POLL_FAILURES: usize = 3;
     tokio::time::pause();
-    let started = std::time::Instant::now();
-    let mut next_tick = started;
-    let error = loop {
-        assert!(started.elapsed() < WALL_BUDGET, "enrollment polling stalled");
-        match service.status().await {
-            Err(error) => break error,
-            Ok(status) => assert_eq!(status.state, GitVaneConnectionState::Pending),
-        }
-        if std::time::Instant::now() >= next_tick {
-            tokio::time::advance(CLOCK_STEP).await;
-            next_tick = std::time::Instant::now() + IO_TURN;
-        }
+    for _ in 0..POLL_FAILURES {
         tokio::task::yield_now().await;
-    };
+        tokio::time::advance(std::time::Duration::from_secs(u64::from(
+            enrollment.poll_interval_seconds,
+        )))
+        .await;
+        tokio::time::resume();
+        tokio::time::timeout(WALL_BUDGET, responses.recv()).await.unwrap().unwrap();
+        tokio::time::pause();
+    }
+    let error = service.status().await.unwrap_err();
+    tokio::time::resume();
     assert!(matches!(error, Error::GitVaneEndpointKeyInUse));
     assert_eq!(error.code(), "gitvane_endpoint_key_in_use");
     assert!(error.to_string().contains("revoke the old device on the web"));

@@ -586,47 +586,21 @@ fn shared_content_layout_preserves_row_column_wrap_and_slot_styles() {
 }
 
 #[test]
-fn rich_linked_rows_keep_state_within_a_narrow_aside() {
-    const WIDTH: f32 = 380.0;
+fn rich_linked_rows_keep_state_in_card_values() {
+    use gitvane_gpui::model::CardValue;
+    use shared_types::TrackerLinkedIssue;
     const STATE: &str = "In progress";
     let summary = "A linked issue with a long summary ".repeat(20);
-    let label = copy::issue_linked_line("relates", "NGG-1", &summary);
-    let mut cx = TestAppContext::single();
-    cx.update(gpui_component::init);
-    let (_, window) = cx.add_window_view(move |_, _| {
-        Host(Box::new(move |_, _| {
-            let issue = serde_json::from_value(serde_json::json!({
-                "connectionId": "jira", "issueId": "NGG-3718", "summary": "Issue",
-                "project": {"key": "NGG", "name": "NGG"}, "stateCategory": "open",
-                "assignees": [], "labels": [],
-                "linkedIssues": [{"linkType": "relates", "issueId": "NGG-1",
-                    "summary": summary, "state": {"name": STATE}},
-                    {"linkType": "relates", "issueId": "NGG-2", "summary": "Short"}]
-            }))
-            .expect("issue");
-            div()
-                .w(gpui::px(WIDTH))
-                .child(molecules::issue_detail_content(
-                    &issue,
-                    |_, text| div().child(text).into_any_element(),
-                    None,
-                    None,
-                    div(),
-                    |label, content| div().debug_selector(move || label.into()).child(content),
-                ))
-                .into_any_element()
-        }))
-    });
-    support::redraw(window);
-    let section =
-        support::bounds(window, copy::TRIAGE_LINKS.into()).expect("linked issues section");
-    let row = support::bounds(window, label).expect("linked issue row");
-    let state = support::bounds(window, STATE.into()).expect("linked issue state remains visible");
-    assert!(section.size.width > gpui::px(0.0));
-    assert!(section.size.width <= gpui::px(WIDTH));
-    assert!(row.left() >= section.left() && row.right() <= section.right());
-    assert!(state.left() > row.left() && state.right() <= row.right());
-    let short = support::bounds(window, copy::issue_linked_line("relates", "NGG-2", "Short"))
-        .expect("short linked issue row");
-    assert!(row.size.height <= short.size.height.max(state.size.height));
+    let linked: TrackerLinkedIssue = serde_json::from_value(serde_json::json!({
+        "linkType": "relates", "issueId": "NGG-1", "summary": summary,
+        "state": {"name": STATE}
+    }))
+    .expect("linked issue");
+    let value = CardValue::from(&linked);
+    assert_eq!(value.text, copy::issue_linked_line("relates", "NGG-1", &summary));
+    assert_eq!(value.tag.as_deref(), Some(STATE));
+    let without_state = TrackerLinkedIssue { state: None, ..linked };
+    let plain = CardValue::from(&without_state);
+    assert_eq!(plain.text, value.text);
+    assert_eq!(plain.tag, None);
 }

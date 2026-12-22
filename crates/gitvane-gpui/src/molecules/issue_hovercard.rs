@@ -31,17 +31,13 @@ fn value_row(value: &CardValue) -> Div {
     };
     layout::inline(layout::COMPACT)
         .min_w_0()
-        .debug_selector(|| value.text.clone())
         .children(
             value.avatar.as_ref().map(|login| avatar(initials(login), theme::ISSUE_AVATAR_PX)),
         )
         .children(value.color.map(status_dot))
         .child(text)
         .children(value.tag.as_ref().map(|tag| {
-            div().flex_none().child(
-                badge(SharedString::from(tag.clone()), BadgeTone::Neutral)
-                    .debug_selector(|| tag.clone()),
-            )
+            div().flex_none().child(badge(SharedString::from(tag.clone()), BadgeTone::Neutral))
         }))
 }
 

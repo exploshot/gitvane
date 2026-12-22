@@ -212,11 +212,12 @@ impl Config {
         Ok(())
     }
 
+    /// Adds an in-memory config, resolving includes against `repository`.
     pub fn add_buffer_with_repo(
         &mut self,
         contents: &str,
         level: ConfigLevel,
-        repository: &Repository,
+        repository: Option<&Repository>,
     ) -> Result<(), Error> {
         let contents = CString::new(contents)?;
         unsafe {
@@ -225,7 +226,7 @@ impl Config {
                 contents.as_ptr(),
                 contents.as_bytes().len(),
                 level,
-                repository.raw()
+                repository.map_or(ptr::null(), |repo| repo.raw())
             ));
         }
         Ok(())

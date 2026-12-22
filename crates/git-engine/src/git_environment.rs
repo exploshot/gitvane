@@ -27,9 +27,6 @@ const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
 const HOOKS_PATH_OPERATION: &str = "resolve_hooks_path";
 const PULL_CONFIG_OPERATION: &str = "read_pull_config";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
-const MAX_HOOKS_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
-const MAX_FETCH_CONFIG_OUTPUT_BYTES: usize = 256 * 1024;
-const MAX_PULL_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
 const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
 const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -102,18 +99,8 @@ pub(crate) fn configured_hooks_path(
     repository: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<PathBuf>, Error> {
-    let config = crate::caller_config::load(repository, environment)?;
-    let value = optional_config(config.get_path(HOOKS_PATH_CONFIG), HOOKS_PATH_OPERATION)?;
-    if environment == GitEnvironmentPolicy::HonourCaller
-        && let Some(path) = &value
-    {
-        config_limit(
-            path.as_os_str().as_encoded_bytes().len(),
-            MAX_HOOKS_CONFIG_OUTPUT_BYTES,
-            HOOKS_PATH_OPERATION,
-        )?;
-    }
-    Ok(value)
+    let config = crate::caller_config::load(Some(repository), environment)?;
+    optional_config(config.get_path(HOOKS_PATH_CONFIG), HOOKS_PATH_OPERATION)
 }
 
 pub(crate) fn configured_pull_value(
@@ -121,14 +108,8 @@ pub(crate) fn configured_pull_value(
     key: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<String>, Error> {
-    let config = crate::caller_config::load(repository, environment)?;
-    let value = optional_config(config.get_string(key), PULL_CONFIG_OPERATION)?;
-    if environment == GitEnvironmentPolicy::HonourCaller
-        && let Some(value) = &value
-    {
-        config_limit(value.len(), MAX_PULL_CONFIG_OUTPUT_BYTES, PULL_CONFIG_OPERATION)?;
-    }
-    Ok(value)
+    let config = crate::caller_config::load(Some(repository), environment)?;
+    optional_config(config.get_string(key), PULL_CONFIG_OPERATION)
 }
 
 pub(crate) fn configured_bool_value(
@@ -136,7 +117,7 @@ pub(crate) fn configured_bool_value(
     key: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<bool>, Error> {
-    let config = crate::caller_config::load(repository, environment)?;
+    let config = crate::caller_config::load(Some(repository), environment)?;
     optional_config(config.get_bool(key), PULL_CONFIG_OPERATION)
 }
 
@@ -145,13 +126,12 @@ pub(crate) fn caller_fetch_values(
     key: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<Vec<String>, Error> {
-    let config = crate::caller_config::load(repository, environment)?;
+    let config = crate::caller_config::load(Some(repository), environment)?;
     let Some(mut entries) = optional_config(config.multivar(key, None), FETCH_CONFIG_OPERATION)?
     else {
         return Ok(Vec::new());
     };
     let mut values = Vec::new();
-    let mut bytes = 0;
     while let Some(entry) = entries.next() {
         let entry =
             entry.map_err(|error| crate::repository::git_err(FETCH_CONFIG_OPERATION, error))?;
@@ -162,13 +142,6 @@ pub(crate) fn caller_fetch_values(
         } else {
             ""
         };
-        bytes += value.len() + 1;
-        if bytes > MAX_FETCH_CONFIG_OUTPUT_BYTES {
-            return Err(Error::OutputLimitExceeded {
-                operation: FETCH_CONFIG_OPERATION,
-                limit: MAX_FETCH_CONFIG_OUTPUT_BYTES,
-            });
-        }
         values.push(value.to_owned());
     }
     Ok(values)
@@ -183,13 +156,6 @@ fn optional_config<T>(
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(crate::repository::git_err(operation, error)),
     }
-}
-
-fn config_limit(bytes: usize, limit: usize, operation: &'static str) -> Result<(), Error> {
-    if bytes >= limit {
-        return Err(Error::OutputLimitExceeded { operation, limit });
-    }
-    Ok(())
 }
 
 pub(crate) fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {

@@ -48,7 +48,7 @@ fn list_tags_refuses_excessive_tag_count() {
     }
     std::fs::write(fixture.repo.path().join(PACKED_REFS), packed).unwrap();
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), EXCESS_TAG_COUNT);
-    let error = list_tags(fixture.path()).unwrap_err();
+    let error = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap_err();
     assert!(matches!(error, Error::TagCountLimitExceeded { .. }), "{error:?}");
 }
 
@@ -65,14 +65,17 @@ fn list_tags_refuses_excessive_tag_name_bytes() {
     }
     std::fs::write(fixture.repo.path().join(PACKED_REFS), packed).unwrap();
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), LONG_TAG_COUNT);
-    let error = list_tags(fixture.path()).unwrap_err();
+    let error = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap_err();
     assert!(matches!(error, Error::OutputLimitExceeded { .. }), "{error:?}");
 }
 
 #[test]
 fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_order() {
     let fixture = Fixture::new("tag-list-git2");
-    assert_eq!(list_tags(fixture.path()).unwrap().len(), NO_TAG_POPULATION);
+    assert_eq!(
+        list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap().len(),
+        NO_TAG_POPULATION
+    );
     let head = fixture.repo.find_object(fixture.head_oid, None).unwrap();
     let tagger = git2::Signature::now(TAGGER_NAME, TAGGER_EMAIL).unwrap();
     let lightweight_oid = fixture.repo.tag_lightweight(LIGHTWEIGHT_TAG, &head, false).unwrap();
@@ -83,7 +86,7 @@ fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_o
         fixture.repo.find_object(annotated_oid, None).unwrap().kind(),
         Some(ObjectType::Tag)
     );
-    let listed = list_tags(fixture.path()).unwrap();
+    let listed = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(listed.len(), fixture.repo.tag_names(None).unwrap().len());
     assert_eq!(listed, [ANNOTATED_TAG, LIGHTWEIGHT_TAG]);
 }

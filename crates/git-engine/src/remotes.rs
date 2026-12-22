@@ -894,7 +894,7 @@ fn fetch_remote_inner(
     checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(FetchOutcome, bool), Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
     refuse_checked_out_fetch_destination(&repo, &refspecs)?;
@@ -1169,13 +1169,9 @@ pub fn configured_fetch_refspecs(
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<String>, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let name = validated_remote_name(remote_name)?;
-    if environment == crate::GitEnvironmentPolicy::ScrubInherited {
-        repo.find_remote(&name).map_err(|error| git_err(OP_FIND_REMOTE, error))?;
-    } else {
-        remote_urls::effective_fetch_url(repo_path, &name, environment)?;
-    }
+    remote_urls::effective_fetch_url(repo_path, &name, environment)?;
     let key = format!("remote.{name}{FETCH_CONFIG_SUFFIX}");
     let refspecs = caller_fetch_values(&repo, &key, environment)?;
     if refspecs.is_empty() {
@@ -1267,7 +1263,7 @@ fn push_named_branch_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let destination_branch = target.destination_branch;
@@ -1544,9 +1540,6 @@ fn fetch_refspecs(
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<String>, Error> {
-    if environment == crate::GitEnvironmentPolicy::ScrubInherited {
-        find_remote(repo, remote_name)?;
-    }
     caller_fetch_values(repo, &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"), environment)
 }
 
@@ -1741,7 +1734,7 @@ pub fn remote_tip(
     source: &dyn CredentialSource,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(remote_name)?;
     let branch_name = validated_branch_name(branch_name)?;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
@@ -1772,7 +1765,7 @@ pub fn delete_remote_branch_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let branch_name = validated_branch_name(&request.branch_name)?;
     let expected_oid = expected_remote_oid(request.expected_remote_oid.as_deref())?;
@@ -2080,7 +2073,7 @@ pub fn configured_remote_credential_identity(
             RemoteIntent::Push => remote_urls::effective_push_url(repo_path, &name, environment)?,
         }
     } else {
-        let repo = open_repository(repo_path)?;
+        let repo = crate::caller_config::open(repo_path, environment)?;
         let remote = find_remote(&repo, &name)?;
         match intent {
             RemoteIntent::Fetch => fetch_url(&remote)?.to_owned(),

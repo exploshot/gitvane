@@ -229,7 +229,7 @@ static int user_from_env(
 	git_config *cfg;
 	const char *name, *email, *date;
 	git_time_t timestamp;
-	int offset, config_only;
+	int offset, config_only = 0;
 	git_str name_env = GIT_STR_INIT;
 	git_str email_env = GIT_STR_INIT;
 	git_str date_env = GIT_STR_INIT;
@@ -256,6 +256,9 @@ static int user_from_env(
 	} else {
 		if ((error = identity_config(&email, cfg, email_config, "user.email")) == GIT_ENOTFOUND) {
 			git_error *last_error;
+
+			if (config_only)
+				goto done;
 
 			git_error_save(&last_error);
 

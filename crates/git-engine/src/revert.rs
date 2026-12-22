@@ -62,7 +62,7 @@ fn run_revert(
     no_commit: bool,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
     if request.mainline_parent_index.is_none() && target.parent_count() > MERGE_PARENT_THRESHOLD {
@@ -130,7 +130,7 @@ pub fn continue_revert(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_revert(&repo)?;
     run_revert_control(&repo, GIT_CONTINUE, environment)?;
     let oid = repo
@@ -146,7 +146,7 @@ pub fn abort_revert(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_revert(&repo)?;
     run_revert_control(&repo, GIT_ABORT, environment)?;
     let oid = repo
@@ -163,12 +163,9 @@ fn require_identity(
     commit_oid: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    crate::caller_config::load(repo, environment)?;
-    if environment == GitEnvironmentPolicy::HonourCaller {
-        repo.author_from_env().map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
-        repo.committer_from_env().map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
-    } else {
-        repo.signature().map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
+    for author in [true, false] {
+        crate::caller_config::signature(repo, environment, author)
+            .map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
     }
     Ok(())
 }

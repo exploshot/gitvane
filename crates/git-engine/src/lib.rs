@@ -374,9 +374,8 @@ pub use submodules::{
     update_submodule_with_credentials,
 };
 pub use subtrees::{
-    SubtreeSource, add_subtree, add_subtree_with_remote, list_subtrees, pull_subtree,
-    pull_subtree_with_remote, push_subtree_with_remote, subtree_push_credential_identity,
-    subtree_source,
+    SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,
+    push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use team_document_refs::{

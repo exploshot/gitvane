@@ -761,7 +761,21 @@ fn subtree_ca_file_and_directory_keep_tls_verification() {
             let path = fixture.local.workdir().unwrap().to_str().unwrap();
             let mut config = fixture.local.config().unwrap();
             config.set_bool("http.sslVerify", false).unwrap();
-            assert!(git_engine::add_subtree(path, "vendor/lib", "origin", "main", true).is_err());
+            assert!(
+                git_engine::add_subtree_with_remote(
+                    path,
+                    &shared_types::SubtreeAddRequest {
+                        prefix: "vendor/lib".to_owned(),
+                        remote_url: "origin".to_owned(),
+                        git_ref: "main".to_owned(),
+                        squash: true,
+                        configured_remote: None
+                    },
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    &|| Ok(())
+                )
+                .is_err()
+            );
             assert_eq!(server.connections.load(Ordering::SeqCst), 1);
             assert!(server.observed().is_empty());
             let name = if scoped {
@@ -770,8 +784,19 @@ fn subtree_ca_file_and_directory_keep_tls_verification() {
                 format!("http.{setting}")
             };
             config.set_str(&name, location.to_str().unwrap()).unwrap();
-            let entry =
-                git_engine::add_subtree(path, "vendor/lib", "origin", "main", true).unwrap();
+            let entry = git_engine::add_subtree_with_remote(
+                path,
+                &shared_types::SubtreeAddRequest {
+                    prefix: "vendor/lib".to_owned(),
+                    remote_url: "origin".to_owned(),
+                    git_ref: "main".to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &|| Ok(()),
+            )
+            .unwrap();
             assert_eq!(entry.split_commit.as_deref(), Some(oid.to_string().as_str()));
             let requests = server.observed();
             assert_eq!(requests.len(), 1);

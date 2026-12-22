@@ -1338,25 +1338,21 @@ fn pull_remote_name_reads_the_configured_upstream_remote_or_none() {
 }
 
 #[test]
-fn caller_pull_remote_name_rejects_oversized_config_output() {
+fn caller_pull_remote_name_reads_large_config_in_process() {
     let fixture = BareRemoteFixture::new("caller-pull-output-limit");
     let oversized_remote = "x".repeat(PULL_CONFIG_OUTPUT_LIMIT_BYTES + 1);
     assert!(oversized_remote.len() > PULL_CONFIG_OUTPUT_LIMIT_BYTES);
     fixture.local.config().unwrap().set_str(CALLER_PULL_REMOTE_CONFIG, &oversized_remote).unwrap();
 
-    let error = git_engine::pull_remote_name(
-        path(&fixture),
+    for policy in [
         git_engine::GitEnvironmentPolicy::HonourCaller,
-    )
-    .unwrap_err();
-
-    assert!(matches!(
-        error,
-        Error::OutputLimitExceeded {
-            operation: "read_pull_config",
-            limit: PULL_CONFIG_OUTPUT_LIMIT_BYTES,
-        }
-    ));
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    ] {
+        assert_eq!(
+            git_engine::pull_remote_name(path(&fixture), policy).unwrap().as_deref(),
+            Some(oversized_remote.as_str())
+        );
+    }
 }
 
 fn branch_reflog_messages(fixture: &BareRemoteFixture) -> Vec<String> {

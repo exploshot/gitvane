@@ -13,7 +13,7 @@ use crate::{
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
-    repository::{git_err, open_repository},
+    repository::git_err,
 };
 
 const PULL: &str = "pull";
@@ -67,7 +67,7 @@ pub fn configured_pull_policy(
     repo_path: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<PullPolicy>, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let ff = configured_pull_ff(&repo, environment)?;
     if ff == PullFastForward::Only {
         return Ok(Some(PullPolicy::FastForwardOnly));
@@ -94,7 +94,7 @@ pub fn pull_remote_name(
     repo_path: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<String>, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let head = match repo.head() {
         Ok(head) => head,
         Err(err) if err.code() == ErrorCode::UnbornBranch => return Ok(None),
@@ -104,54 +104,32 @@ pub fn pull_remote_name(
         return Ok(None);
     }
     let branch_ref = head.name().map_err(|_| validation(INVALID_UTF8))?;
-    if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        let branch = branch_ref
-            .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-            .ok_or_else(|| validation(INVALID_UPSTREAM))?;
-        return configured_pull_value(
-            &repo,
-            &format!("branch.{branch}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
-            environment,
-        );
-    }
-    match repo.branch_upstream_remote(branch_ref) {
-        Ok(remote) => Ok(Some(remote.as_str().map_err(|_| validation(INVALID_UTF8))?.to_owned())),
-        Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
-        Err(err) => Err(git_err(PULL, err)),
-    }
+    let branch = branch_ref
+        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+        .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+    configured_pull_value(
+        &repo,
+        &format!("branch.{branch}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
+        environment,
+    )
 }
 
 pub(crate) fn branch_upstream_config(
     repo: &Repository,
-    branch_ref: &str,
     branch_name: &str,
-    operation: &'static str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<(String, String)>, Error> {
-    if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        let remote = configured_pull_value(
-            repo,
-            &format!("branch.{branch_name}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
-            environment,
-        )?;
-        let merge = configured_pull_value(
-            repo,
-            &format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}"),
-            environment,
-        )?;
-        return Ok(remote.zip(merge));
-    }
-    let remote = match repo.branch_upstream_remote(branch_ref) {
-        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
-        Err(err) => return Err(git_err(operation, err)),
-    };
-    let merge = match repo.branch_upstream_merge(branch_ref) {
-        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
-        Err(err) => return Err(git_err(operation, err)),
-    };
-    Ok(Some((remote, merge)))
+    let remote = configured_pull_value(
+        repo,
+        &format!("branch.{branch_name}{BRANCH_REMOTE_CONFIG_SUFFIX}"),
+        environment,
+    )?;
+    let merge = configured_pull_value(
+        repo,
+        &format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}"),
+        environment,
+    )?;
+    Ok(remote.zip(merge))
 }
 
 fn tracking_from_refspec(refspec: &str, merge_ref: &str) -> Option<String> {
@@ -267,7 +245,7 @@ fn pull_branch_with_conflict_policy(
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
     let PullControl { cancelled, checkpoint, abort_conflicts } = control;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let mut outcome = PullOutcome {
         branch_name: None,
         remote_name: None,
@@ -298,8 +276,7 @@ fn pull_branch_with_conflict_policy(
     if repo.state() != RepositoryState::Clean {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
-    let Some((remote_name, merge_ref)) =
-        branch_upstream_config(&repo, &branch_ref, branch_name, PULL, environment)?
+    let Some((remote_name, merge_ref)) = branch_upstream_config(&repo, branch_name, environment)?
     else {
         return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
     };

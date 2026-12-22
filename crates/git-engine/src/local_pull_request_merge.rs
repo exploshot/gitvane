@@ -221,7 +221,7 @@ where
     let expected_head = canonical_oid(&request.expected_head_oid, "expected head oid")?;
     let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
     let expected_target = canonical_oid(expected_target_oid, "expected target oid")?;
-    let repository = open_repository(repo_path)?;
+    let repository = crate::caller_config::open(repo_path, environment)?;
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
         LocalPullRequestForMerge::Missing => {
@@ -679,7 +679,7 @@ fn target_worktree_commit_config(
 ) -> Result<Vec<(&'static str, String)>, Error> {
     let repository = git2::Repository::open(path)
         .map_err(|error| git_err("open_local_merge_target_worktree", error))?;
-    let overlay = crate::caller_config::load(&repository, environment)?;
+    let overlay = crate::caller_config::load(Some(&repository), environment)?;
     let mut config = Vec::new();
     for key in [USER_NAME_CONFIG, USER_EMAIL_CONFIG, HOOKS_PATH_CONFIG] {
         let value = match if key == HOOKS_PATH_CONFIG {

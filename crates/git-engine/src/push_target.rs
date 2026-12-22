@@ -7,7 +7,7 @@ use crate::{
     git_environment::{configured_bool_value, configured_pull_value},
     pull::branch_upstream_config,
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
-    repository::{git_err, open_repository},
+    repository::git_err,
 };
 
 const PUSH: &str = "push";
@@ -35,9 +35,9 @@ pub fn publish_push_target(
     remote_name: Option<&str>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushRefspecRequest, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let (branch_ref, branch) = current_branch(&repo)?;
-    let upstream = branch_upstream_config(&repo, &branch_ref, &branch, PUSH, environment)?;
+    let upstream = branch_upstream_config(&repo, &branch, environment)?;
     let upstream_remote = upstream.as_ref().map(|(remote, _)| remote.clone());
     let (remote_name, tracked) = match remote_name {
         Some(remote) => (remote.to_owned(), None),
@@ -142,11 +142,10 @@ pub fn configured_push_target(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushRefspecRequest, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let (branch_ref, branch) = current_branch(&repo)?;
     let (branch_ref, branch) = (branch_ref.as_str(), branch.as_str());
-    let Some((upstream_remote, merge_ref)) =
-        branch_upstream_config(&repo, branch_ref, branch, PUSH, environment)?
+    let Some((upstream_remote, merge_ref)) = branch_upstream_config(&repo, branch, environment)?
     else {
         return Err(validation(format!("branch {branch} has no configured upstream")));
     };
@@ -176,7 +175,11 @@ pub fn reject_push_mapped_remote(
     remote_name: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    reject_mapped_push(&open_repository(repo_path)?, remote_name, environment)
+    reject_mapped_push(
+        &crate::caller_config::open(repo_path, environment)?,
+        remote_name,
+        environment,
+    )
 }
 
 fn reject_mapped_push(

@@ -1583,6 +1583,7 @@ impl Local {
                     path,
                     &request.prefix,
                     &request.remote_url,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
                 )?
             }
             _ => None,
@@ -1655,6 +1656,7 @@ impl Local {
                     path,
                     &request.prefix,
                     &request.remote_url,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
                 )? {
                     Some(remote) => {
                         Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?)))

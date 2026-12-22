@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail, printable};
 use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
-use crate::repository::{git_err, open_repository};
+use crate::repository::git_err;
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
@@ -80,18 +80,11 @@ pub fn get_commit_identity(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<CommitIdentity>, Error> {
-    let repo = open_repository(repo_path)?;
-    crate::caller_config::load(&repo, environment)?;
-    let author = match environment {
-        GitEnvironmentPolicy::HonourCaller => repo.author_from_env(),
-        GitEnvironmentPolicy::ScrubInherited => repo.signature(),
-    };
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let author = crate::caller_config::signature(&repo, environment, true);
     let author = match author {
         Ok(author) => author,
-        Err(error)
-            if error.code() == ErrorCode::NotFound
-                && environment == GitEnvironmentPolicy::ScrubInherited =>
-        {
+        Err(error) if error.code() == ErrorCode::NotFound => {
             return Ok(None);
         }
         Err(error) => return Err(git_err("resolve_commit_identity", error)),
@@ -152,7 +145,7 @@ fn write_commit(
         return Err(commit_error(EMPTY_MESSAGE));
     }
     validated_signature(&request.author)?;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let index = repo.index().map_err(|err| git_err("repo_index", err))?;
     if repo.state() != RepositoryState::Clean || index.has_conflicts() {
         return Err(commit_error(ACTIVE_OPERATION));

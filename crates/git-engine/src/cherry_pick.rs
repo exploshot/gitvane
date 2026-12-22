@@ -42,7 +42,7 @@ pub fn cherry_pick_commits(
     if revisions.is_empty() {
         return Err(validation_error(EMPTY_REVISIONS));
     }
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     if repository_operation_in_progress(&repo) {
         return Err(validation_error(ACTIVE_OPERATION));
     }
@@ -183,12 +183,8 @@ fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
 }
 
 fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
-    crate::caller_config::load(repo, environment)?;
-    if environment == GitEnvironmentPolicy::HonourCaller {
-        repo.committer_from_env().map_err(|_| validation_error(MISSING_IDENTITY))?;
-    } else {
-        repo.signature().map_err(|_| validation_error(MISSING_IDENTITY))?;
-    }
+    crate::caller_config::signature(repo, environment, false)
+        .map_err(|_| validation_error(MISSING_IDENTITY))?;
     Ok(())
 }
 

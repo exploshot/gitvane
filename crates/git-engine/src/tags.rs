@@ -9,7 +9,7 @@ use crate::commit::signature_fields_are_valid;
 use crate::git_environment::{
     GitEnvironmentPolicy, configured_bool_value, select_repository_location, spawn_error,
 };
-use crate::repository::{git_err, open_repository};
+use crate::repository::git_err;
 use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
 
@@ -41,8 +41,8 @@ const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside
 const MAX_LIST_TAG_COUNT: usize = 100_000;
 const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 
-pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
-    let repo = open_repository(repo_path)?;
+pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let references =
         repo.references_glob(TAG_REFERENCE_GLOB).map_err(|err| git_err(LIST_TAGS, err))?;
     let mut tags = Vec::new();
@@ -70,7 +70,7 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
         }
         tags.push(name.to_owned());
     }
-    let config = crate::caller_config::load(&repo, GitEnvironmentPolicy::HonourCaller)?;
+    let config = crate::caller_config::load(Some(&repo), environment)?;
     TagSort::configured(&config)?.sort(&mut tags);
     Ok(tags)
 }
@@ -81,7 +81,7 @@ pub fn delete_tag(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let name = format!("{TAG_REFERENCE_PREFIX}{tag_name}");
     let mut transaction = transaction(&repo, environment, DELETE_TAG)?;
     transaction.lock_ref(&name)?;
@@ -120,7 +120,7 @@ pub fn create_tag(
     if request.sign && request.annotation.is_none() {
         return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_string() });
     }
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let target_oid = validated_oid(&request.target_oid)?;
     let target_object =
         resolve_tag_target(&repo, &request.tag_name, &request.target_oid, target_oid)?;

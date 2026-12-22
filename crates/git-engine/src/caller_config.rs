@@ -12,6 +12,8 @@ const PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";
 const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
 const GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 const NOSYSTEM: &str = "GIT_CONFIG_NOSYSTEM";
+const HOME: &str = "HOME";
+const GLOBAL_FILE: &str = ".gitconfig";
 const WORKTREE: &str = "extensions.worktreeConfig";
 
 fn failure(error: git2::Error) -> Error {
@@ -30,36 +32,50 @@ fn variable(name: &str) -> Result<Option<String>, Error> {
     }
 }
 
-pub(crate) fn load(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<Config, Error> {
-    let existing = repo.config().map_err(failure)?;
-    if policy == GitEnvironmentPolicy::ScrubInherited {
-        return Ok(existing);
-    }
-    match existing.open_level(ConfigLevel::App) {
-        Ok(_) => return Ok(existing),
-        Err(error) if error.code() == ErrorCode::NotFound => {}
-        Err(error) => return Err(failure(error)),
-    }
+pub(crate) fn global_files(repo: Option<&Repository>) -> Result<Config, Error> {
     let mut config = Config::new().map_err(failure)?;
+    if env::var_os(GLOBAL).is_none() {
+        add_file(&mut config, repo, Config::find_xdg(), ConfigLevel::XDG)?;
+    }
+    let global = match env_path(GLOBAL, Config::find_global) {
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Ok(PathBuf::from(env::var_os(HOME).ok_or_else(invalid)?).join(GLOBAL_FILE))
+        }
+        result => result,
+    };
+    add_file(&mut config, repo, global, ConfigLevel::Global)?;
+    Ok(config)
+}
+
+pub(crate) fn load(
+    repo: Option<&Repository>,
+    policy: GitEnvironmentPolicy,
+) -> Result<Config, Error> {
+    if policy == GitEnvironmentPolicy::ScrubInherited {
+        return match repo {
+            Some(repo) => Repository::open(repo.path()).map_err(failure)?.config().map_err(failure),
+            None => Config::open_default().map_err(failure),
+        };
+    }
+    let mut config = global_files(repo)?;
     let no_system = variable(NOSYSTEM)?.map(Config::parse_bool).transpose().map_err(failure)?;
     if no_system != Some(true) {
         add_file(&mut config, repo, env_path(SYSTEM, Config::find_system), ConfigLevel::System)?;
     }
-    if env::var_os(GLOBAL).is_none() {
-        add_file(&mut config, repo, Config::find_xdg(), ConfigLevel::XDG)?;
-    }
-    add_file(&mut config, repo, env_path(GLOBAL, Config::find_global), ConfigLevel::Global)?;
-    add_file(&mut config, repo, Ok(repo.commondir().join("config")), ConfigLevel::Local)?;
-    match config.get_bool(WORKTREE) {
-        Ok(true) => add_file(
-            &mut config,
-            repo,
-            Ok(repo.path().join("config.worktree")),
-            ConfigLevel::Worktree,
-        )?,
-        Ok(false) => {}
-        Err(error) if error.code() == ErrorCode::NotFound => {}
-        Err(error) => return Err(failure(error)),
+    if let Some(repo) = repo {
+        add_file(&mut config, Some(repo), Ok(repo.commondir().join("config")), ConfigLevel::Local)?;
+        let local = config.open_level(ConfigLevel::Local).map_err(failure)?;
+        match local.get_bool(WORKTREE) {
+            Ok(true) => add_file(
+                &mut config,
+                Some(repo),
+                Ok(repo.path().join("config.worktree")),
+                ConfigLevel::Worktree,
+            )?,
+            Ok(false) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(failure(error)),
+        }
     }
     let mut contents = String::new();
     if let Some(count) = variable(COUNT)?.filter(|count| !count.is_empty()) {
@@ -90,7 +106,7 @@ pub(crate) fn load(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<Co
                     Some((key, value)) => (key, Some(value)),
                     None => (key.as_str(), None),
                 };
-                append(&mut contents, key, value)?;
+                append(&mut contents, key.trim(), value)?;
             }
             if !input.is_empty() && !input.starts_with(char::is_whitespace) {
                 return Err(invalid());
@@ -98,8 +114,32 @@ pub(crate) fn load(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<Co
         }
     }
     config.add_buffer_with_repo(&contents, ConfigLevel::App, repo).map_err(failure)?;
-    repo.set_config(&config).map_err(failure)?;
     Ok(config)
+}
+
+pub(crate) fn open(path: &str, policy: GitEnvironmentPolicy) -> Result<Repository, Error> {
+    let repo = super::repository::open_repository(path)?;
+    repo.set_config(&load(Some(&repo), policy)?).map_err(failure)?;
+    Ok(repo)
+}
+
+pub(crate) fn signature(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    author: bool,
+) -> Result<git2::Signature<'static>, git2::Error> {
+    if policy == GitEnvironmentPolicy::HonourCaller {
+        return if author { repo.author_from_env() } else { repo.committer_from_env() };
+    }
+    let config = repo.config()?;
+    let role = if author { "author" } else { "committer" };
+    let field = |key: &str| match config.get_string(&format!("{role}.{key}")) {
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            config.get_string(&format!("user.{key}"))
+        }
+        result => result,
+    };
+    git2::Signature::now(&field("name")?, &field("email")?)
 }
 
 fn env_path(
@@ -114,12 +154,16 @@ fn env_path(
 
 fn add_file(
     config: &mut Config,
-    repo: &Repository,
+    repo: Option<&Repository>,
     path: Result<PathBuf, git2::Error>,
     level: ConfigLevel,
 ) -> Result<(), Error> {
     match path {
-        Ok(path) => config.add_file_with_repo(&path, level, false, repo).map_err(failure),
+        Ok(path) => match repo {
+            Some(repo) => config.add_file_with_repo(&path, level, false, repo),
+            None => config.add_file(&path, level, false),
+        }
+        .map_err(failure),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
         Err(error) => Err(failure(error)),
     }
@@ -132,14 +176,13 @@ fn unquote(input: &mut &str) -> Result<String, Error> {
         let end = input.find('\'').ok_or_else(invalid)?;
         value.push_str(&input[..end]);
         *input = &input[end + 1..];
-        if let Some(rest) = input.strip_prefix("\\'\'") {
-            value.push('\'');
-            *input = rest;
-        } else if let Some(rest) = input.strip_prefix("\\\\'") {
-            value.push('\\');
-            *input = rest;
-        } else {
-            return Ok(value);
+        let mut rest = input.chars();
+        match (rest.next(), rest.next(), rest.next()) {
+            (Some('\\'), Some(quoted @ ('\'' | '!')), Some('\'')) => {
+                value.push(quoted);
+                *input = rest.as_str();
+            }
+            _ => return Ok(value),
         }
     }
 }
@@ -154,6 +197,9 @@ fn escaped(value: &str) -> String {
 }
 
 fn append(contents: &mut String, key: &str, value: Option<&str>) -> Result<(), Error> {
+    if key.contains('\n') {
+        return Err(invalid());
+    }
     let (section, rest) = key.split_once('.').ok_or_else(invalid)?;
     let (subsection, name) = match rest.rsplit_once('.') {
         Some((subsection, name)) => (Some(subsection), name),

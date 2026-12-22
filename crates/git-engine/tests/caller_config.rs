@@ -7,6 +7,15 @@ mod git_environment {
     pub use git_engine::GitEnvironmentPolicy;
 }
 
+mod repository {
+    pub fn open_repository(path: &str) -> Result<git2::Repository, shared_errors::Error> {
+        git2::Repository::open(path).map_err(|error| shared_errors::Error::Git {
+            operation: "fixture_open",
+            detail: error.message().to_owned(),
+        })
+    }
+}
+
 #[path = "../src/caller_config.rs"]
 mod implementation;
 
@@ -15,6 +24,17 @@ const CHILD: &str = "GITVANE_CALLER_CONFIG_CASE";
 #[test]
 fn caller_overlay_matches_git() {
     let cases = [
+        "invalid-global",
+        "user-include",
+        "readers",
+        "bang",
+        "old-trimmed",
+        "invalid-escape",
+        "relative-condition",
+        "subsection-newline",
+        "global-worktree",
+        "missing",
+        "roles",
         "old",
         "new",
         "precedence",
@@ -42,6 +62,9 @@ fn caller_overlay_matches_git() {
             .output()
             .unwrap();
         assert!(
+            String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test")
+        );
+        assert!(
             output.status.success(),
             "{case}: {}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -56,6 +79,12 @@ fn overlay_child() {
     let case = std::env::var(CHILD).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let home = directory.path();
+    unsafe {
+        for level in [git2::ConfigLevel::System, git2::ConfigLevel::Global, git2::ConfigLevel::XDG]
+        {
+            git2::opts::set_search_path(level, home.to_str().unwrap()).unwrap();
+        }
+    }
     let repo = Repository::init(home.join("repo")).unwrap();
     repo.set_head("refs/heads/topic").unwrap();
     let system = home.join("system");
@@ -107,6 +136,64 @@ fn overlay_child() {
         std::env::set_var("GIT_CONFIG_SYSTEM", &system);
         std::env::set_var("GIT_CONFIG_GLOBAL", &global);
         match case.as_str() {
+            "invalid-global" => fs::write(&global, "[broken").unwrap(),
+            "user-include" => {
+                let output = Command::new("id").arg("-un").output().unwrap();
+                assert!(output.status.success());
+                let user = String::from_utf8(output.stdout).unwrap();
+                std::env::set_var(
+                    "GIT_CONFIG_PARAMETERS",
+                    format!("'include.path=~{}/gitvane-4314-absent'", user.trim()),
+                );
+            }
+            "readers" => std::env::set_var(
+                "GIT_CONFIG_PARAMETERS",
+                "'remote.overlay.url=/overlay' 'branch.topic.remote=overlay' 'branch.topic.merge=refs/heads/topic' 'commit.gpgsign=true'",
+            ),
+            "bang" => {
+                let output = Command::new("git")
+                    .args([
+                        "-c",
+                        "alias.x=!true",
+                        "-c",
+                        "alias.capture=!printf '%s' \"$GIT_CONFIG_PARAMETERS\"",
+                        "capture",
+                    ])
+                    .current_dir(repo.workdir().unwrap())
+                    .output()
+                    .unwrap();
+                assert!(output.status.success());
+                std::env::set_var(
+                    "GIT_CONFIG_PARAMETERS",
+                    String::from_utf8(output.stdout).unwrap(),
+                );
+            }
+            "old-trimmed" => std::env::set_var("GIT_CONFIG_PARAMETERS", "' tag.sort =-refname'"),
+            "invalid-escape" => {
+                std::env::set_var("GIT_CONFIG_PARAMETERS", "'alias.x'='ref\\\\'name'")
+            }
+            "relative-condition" => {
+                std::env::set_var("GIT_CONFIG_PARAMETERS", "'includeIf.gitdir:./x.path=anything'")
+            }
+            "subsection-newline" => {
+                std::env::set_var("GIT_CONFIG_PARAMETERS", "'test.a\nb.value=x'")
+            }
+            "global-worktree" => {
+                fs::write(&global, "[extensions]\nworktreeConfig = true\n").unwrap();
+                fs::write(repo.path().join("config.worktree"), "[user]\nname = Wrong\n").unwrap();
+            }
+            "missing" | "roles" => {
+                config.remove("user.name").unwrap();
+                config.remove("user.email").unwrap();
+                fs::write(&global, "").unwrap();
+                std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+                if case == "roles" {
+                    config.set_str("author.name", "Role Author").unwrap();
+                    config.set_str("author.email", "author@example.test").unwrap();
+                    config.set_str("committer.name", "Role Committer").unwrap();
+                    config.set_str("committer.email", "committer@example.test").unwrap();
+                }
+            }
             "old" => std::env::set_var(
                 "GIT_CONFIG_PARAMETERS",
                 "'tag.sort=-refname' 'user.name=O'\\''Brien Author'",
@@ -192,20 +279,77 @@ fn overlay_child() {
                 }
             }
             "config-only" => {
-                config.remove("user.name").unwrap();
                 config.remove("user.email").unwrap();
+                std::env::set_var("EMAIL", "fallback@example.test");
                 fs::write(&global, "[user]\nuseConfigOnly = true\n").unwrap();
                 std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
             }
             _ => panic!("unknown case"),
         }
     }
+    if case == "readers" {
+        let path = repo.workdir().unwrap().to_str().unwrap();
+        assert_eq!(
+            git_engine::pull_remote_name(path, GitEnvironmentPolicy::HonourCaller)
+                .unwrap()
+                .as_deref(),
+            Some("overlay")
+        );
+        assert_eq!(
+            git_engine::subtree_source(path, "overlay", GitEnvironmentPolicy::HonourCaller)
+                .unwrap()
+                .url,
+            "/overlay"
+        );
+        assert!(
+            implementation::load(None, GitEnvironmentPolicy::HonourCaller)
+                .unwrap()
+                .get_bool("commit.gpgsign")
+                .unwrap()
+        );
+        let settings =
+            git_engine::get_signing_settings(Some(path), GitEnvironmentPolicy::HonourCaller)
+                .unwrap();
+        assert_eq!(settings.effective.unwrap().commit_sign.value.as_deref(), Some("true"));
+        let opened = implementation::open(path, GitEnvironmentPolicy::HonourCaller).unwrap();
+        assert_eq!(
+            opened.branch_upstream_remote("refs/heads/topic").unwrap().as_str().unwrap(),
+            "overlay"
+        );
+        assert!(
+            implementation::load(Some(&opened), GitEnvironmentPolicy::ScrubInherited)
+                .unwrap()
+                .get_string("branch.topic.remote")
+                .is_err()
+        );
+        assert_eq!(
+            opened.branch_upstream_remote("refs/heads/topic").unwrap().as_str().unwrap(),
+            "overlay"
+        );
+        assert!(
+            git_engine::pull_remote_name(path, GitEnvironmentPolicy::ScrubInherited)
+                .unwrap()
+                .is_none()
+        );
+    }
     let before = fs::read(repo.path().join("config")).unwrap();
     let path = repo.workdir().unwrap();
     let stock = Command::new("git").current_dir(path).args(["tag", "--list"]).output().unwrap();
-    let actual = list_tags(path.to_str().unwrap());
-    if matches!(case.as_str(), "relative" | "malformed") {
+    let actual = list_tags(path.to_str().unwrap(), GitEnvironmentPolicy::HonourCaller);
+    if matches!(
+        case.as_str(),
+        "invalid-global"
+            | "relative"
+            | "malformed"
+            | "invalid-escape"
+            | "relative-condition"
+            | "subsection-newline"
+    ) {
         assert!(!stock.status.success());
+        assert_eq!(
+            list_tags(path.to_str().unwrap(), GitEnvironmentPolicy::ScrubInherited).unwrap(),
+            ["v1", "v10", "v2"]
+        );
         assert!(matches!(
             actual,
             Err(shared_errors::Error::Git { .. }) | Err(shared_errors::Error::Validation { .. })
@@ -221,7 +365,15 @@ fn overlay_child() {
     let stock =
         Command::new("git").current_dir(path).args(["var", "GIT_AUTHOR_IDENT"]).output().unwrap();
     let actual = get_commit_identity(path.to_str().unwrap(), GitEnvironmentPolicy::HonourCaller);
-    if matches!(case.as_str(), "config-only" | "invalid-config-only") {
+    if matches!(case.as_str(), "missing" | "config-only") {
+        assert!(!stock.status.success());
+        assert_eq!(actual.unwrap(), None);
+        assert_eq!(
+            get_commit_identity(path.to_str().unwrap(), GitEnvironmentPolicy::ScrubInherited)
+                .unwrap(),
+            None
+        );
+    } else if case == "invalid-config-only" {
         assert!(!stock.status.success());
         assert!(actual.is_err());
     } else {
@@ -233,7 +385,7 @@ fn overlay_child() {
                 .starts_with(&format!("{} <{}>", identity.name, identity.email))
         );
     }
-    let overlay = implementation::load(&repo, GitEnvironmentPolicy::HonourCaller).unwrap();
+    let overlay = implementation::load(Some(&repo), GitEnvironmentPolicy::HonourCaller).unwrap();
     if case == "multivalue" {
         let stock = Command::new("git")
             .current_dir(path)
@@ -253,15 +405,40 @@ fn overlay_child() {
         assert!(population > 1);
         assert_eq!(actual, stock.stdout);
     }
+    let scrubbed = implementation::load(Some(&repo), GitEnvironmentPolicy::ScrubInherited).unwrap();
+    assert_eq!(scrubbed.get_string("user.name").ok(), config.get_string("user.name").ok());
+    assert_eq!(
+        repo.config().unwrap().get_string("user.name").ok(),
+        config.get_string("user.name").ok()
+    );
+    if case == "roles" {
+        assert_eq!(
+            implementation::signature(&repo, GitEnvironmentPolicy::ScrubInherited, false)
+                .unwrap()
+                .name()
+                .unwrap(),
+            "Role Committer"
+        );
+        assert_eq!(
+            get_commit_identity(path.to_str().unwrap(), GitEnvironmentPolicy::ScrubInherited)
+                .unwrap()
+                .unwrap()
+                .name,
+            "Role Author"
+        );
+    }
     if case == "identity" {
-        let stock = Command::new("git")
+        let output = Command::new("git")
             .current_dir(path)
             .args(["var", "GIT_COMMITTER_IDENT"])
             .output()
             .unwrap();
-        assert!(stock.status.success());
-        let committer = repo.committer_from_env().unwrap();
-        assert!(String::from_utf8(stock.stdout).unwrap().starts_with(&format!(
+        assert!(output.status.success());
+        let opened =
+            implementation::open(path.to_str().unwrap(), GitEnvironmentPolicy::HonourCaller)
+                .unwrap();
+        let committer = opened.committer_from_env().unwrap();
+        assert!(String::from_utf8(output.stdout).unwrap().starts_with(&format!(
             "{} <{}>",
             committer.name().unwrap(),
             committer.email().unwrap()
@@ -270,7 +447,13 @@ fn overlay_child() {
     assert_eq!(fs::read(repo.path().join("config")).unwrap(), before);
     if !matches!(
         case.as_str(),
-        "config-only" | "invalid-config-only" | "levels" | "nosystem" | "global"
+        "missing"
+            | "roles"
+            | "config-only"
+            | "invalid-config-only"
+            | "levels"
+            | "nosystem"
+            | "global"
     ) {
         let scrubbed =
             get_commit_identity(path.to_str().unwrap(), GitEnvironmentPolicy::ScrubInherited)
@@ -327,4 +510,65 @@ fn config_and_identity_sites_have_no_config_or_var_commands() {
         assert!(audit.literals >= 10, "{name}: missing literal population");
         assert!(audit.commands.is_empty(), "{name}: {:?}", audit.commands);
     }
+}
+
+#[test]
+fn buffer_rejects_null_required_arguments() {
+    unsafe extern "C" {
+        fn git_config_new(out: *mut *mut std::ffi::c_void) -> i32;
+        fn git_config_free(config: *mut std::ffi::c_void);
+        fn git_config_add_buffer(
+            config: *mut std::ffi::c_void,
+            contents: *const u8,
+            len: usize,
+            level: i32,
+            repo: *const std::ffi::c_void,
+        ) -> i32;
+    }
+    let _initialized = git2::Config::new().unwrap();
+    unsafe {
+        assert!(
+            git_config_add_buffer(
+                std::ptr::null_mut(),
+                c"".as_ptr().cast(),
+                0,
+                7,
+                std::ptr::null()
+            ) < 0
+        );
+        let mut config = std::ptr::null_mut();
+        assert_eq!(git_config_new(&mut config), 0);
+        let result = git_config_add_buffer(config, std::ptr::null(), 0, 7, std::ptr::null());
+        git_config_free(config);
+        assert!(result < 0);
+    }
+}
+
+#[test]
+fn vendored_config_public_methods_have_documentation() {
+    use syn::visit::Visit;
+    #[derive(Default)]
+    struct Audit {
+        population: usize,
+        missing: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for Audit {
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            if matches!(item.vis, syn::Visibility::Public(_)) {
+                self.population += 1;
+                if !item.attrs.iter().any(|attr| attr.path().is_ident("doc")) {
+                    self.missing.push(item.sig.ident.to_string());
+                }
+            }
+            syn::visit::visit_impl_item_fn(self, item);
+        }
+    }
+    let source = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/git2/src/config.rs"),
+    )
+    .unwrap();
+    let mut audit = Audit::default();
+    audit.visit_file(&syn::parse_file(&source).unwrap());
+    assert!(audit.population >= 3);
+    assert!(audit.missing.is_empty(), "{:?}", audit.missing);
 }

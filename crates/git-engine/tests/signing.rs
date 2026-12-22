@@ -240,6 +240,7 @@ fn global_signing_configuration_is_written_at_global_level() {
         .env_remove("GIT_CONFIG_GLOBAL")
         .output()
         .expect("child");
+    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
     assert!(
         output.status.success(),
         "{}{}",
@@ -264,8 +265,11 @@ fn global_signing_configuration_child() {
     let (directory, repo) = fixture();
     let mut config = repo.config().expect("config");
     config.set_str("user.signingkey", "local-key").expect("local key");
-    let settings =
-        get_signing_settings(Some(directory.path().to_str().expect("path"))).expect("settings");
+    let settings = get_signing_settings(
+        Some(directory.path().to_str().expect("path")),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .expect("settings");
     assert_eq!(settings.global.key.as_deref(), Some("fixture-key"));
     assert!(settings.global.commit_sign);
     assert!(settings.global.tag_sign);
@@ -290,8 +294,11 @@ fn global_signing_configuration_child() {
         set_global_signing_value(key, "").expect("reset is idempotent");
     }
     assert_eq!(config.get_string("user.signingkey").expect("local key"), "local-key");
-    let settings = get_signing_settings(Some(directory.path().to_str().expect("path")))
-        .expect("reset settings");
+    let settings = get_signing_settings(
+        Some(directory.path().to_str().expect("path")),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .expect("reset settings");
     assert!(settings.global.key.is_none());
     assert!(settings.global.gpg_program.is_none());
     assert!(settings.global.ssh_program.is_none());
@@ -307,6 +314,7 @@ fn absent_global_configuration_loads_as_unset_and_is_created_on_write() {
         .env("XDG_CONFIG_HOME", home.path().join("xdg"))
         .output()
         .expect("child");
+    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
     assert!(
         output.status.success(),
         "{}{}",
@@ -319,12 +327,14 @@ fn absent_global_configuration_loads_as_unset_and_is_created_on_write() {
 #[test]
 #[ignore = "isolated global Git configuration"]
 fn absent_global_configuration_child() {
-    let settings = get_signing_settings(None).expect("settings");
+    let settings = get_signing_settings(None, git_engine::GitEnvironmentPolicy::HonourCaller)
+        .expect("settings");
     assert!(settings.global.key.is_none());
     assert!(!settings.global.commit_sign);
     assert!(settings.global.gpg_program.is_none());
     set_global_signing_value("gpg.format", "ssh").expect("write");
-    let written = get_signing_settings(None).expect("written");
+    let written = get_signing_settings(None, git_engine::GitEnvironmentPolicy::HonourCaller)
+        .expect("written");
     assert_eq!(written.global.format, shared_types::SigningFormat::Ssh);
 }
 
@@ -340,6 +350,7 @@ fn missing_global_config_variable_target_is_written_and_read_back() {
         .env("GIT_CONFIG_GLOBAL", &target)
         .output()
         .expect("child");
+    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
     assert!(
         output.status.success(),
         "{}{}",
@@ -354,6 +365,7 @@ fn missing_global_config_variable_target_is_written_and_read_back() {
 #[ignore = "isolated global Git configuration"]
 fn missing_global_variable_child() {
     set_global_signing_value("gpg.format", "ssh").expect("write");
-    let written = get_signing_settings(None).expect("written");
+    let written = get_signing_settings(None, git_engine::GitEnvironmentPolicy::HonourCaller)
+        .expect("written");
     assert_eq!(written.global.format, shared_types::SigningFormat::Ssh);
 }

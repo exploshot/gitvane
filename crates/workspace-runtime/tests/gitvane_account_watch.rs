@@ -164,6 +164,16 @@ impl SpaceLog for FailingLog {
     fn append(&mut self, _: SpaceId, _: SpaceHash, _: QuotaClaim) -> RelayFuture<'_, u64> {
         unreachable!()
     }
+
+    fn replace<'a>(
+        &'a mut self,
+        _: SpaceId,
+        _: &'a [u8],
+        _: &'a [u64],
+        _: QuotaClaim,
+    ) -> RelayFuture<'a, u64> {
+        unreachable!()
+    }
 }
 
 impl Drop for Session {

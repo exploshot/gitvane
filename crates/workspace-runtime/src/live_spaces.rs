@@ -17,7 +17,7 @@ use crate::space_admin::{AccessCut, Notices, SpaceAccount, error_text, notices, 
 use crate::space_log::SpaceLog;
 use crate::space_programmes::programme_digest;
 use crate::space_replica::SpaceReplica;
-use crate::space_sync::{PublishOutcome, publish, pull};
+use crate::space_sync::{PublishOutcome, make_room, publish, pull};
 use crate::team_identity::local_device;
 
 pub const SPACE_COLLECT_DELAY: Duration = Duration::from_secs(2);
@@ -31,6 +31,7 @@ const UNHEARD_NOTICE: &str = "nobody listens to the notices of a space";
 pub enum SpaceTransfer {
     PullOnly,
     PullAndPublish,
+    MakeRoom,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +82,7 @@ pub async fn synchronize(
     let admin = resume(&mut replica, account, log).await?;
     let outcome = match transfer {
         SpaceTransfer::PullAndPublish => publish(&mut replica, log).await?,
+        SpaceTransfer::MakeRoom => make_room(&mut replica, log).await?,
         SpaceTransfer::PullOnly => {
             PublishOutcome { pulled: pull(&mut replica, log).await?, ..PublishOutcome::default() }
         }
@@ -153,7 +155,9 @@ fn fault_of(error: &Error) -> Fault {
             RelayRefusal::SyncMessagesExceeded => {
                 Fault::Connection(RelayWatchError::MessagesExceeded)
             }
-            RelayRefusal::SyncSessionExpired => Fault::Connection(RelayWatchError::Transport),
+            RelayRefusal::SyncSessionExpired | RelayRefusal::InvalidSeqs => {
+                Fault::Connection(RelayWatchError::Transport)
+            }
             RelayRefusal::PoolExhausted => Fault::Connection(RelayWatchError::PoolExhausted),
             RelayRefusal::Internal => Fault::Connection(RelayWatchError::Internal),
             _ => Fault::Retry,
@@ -357,12 +361,11 @@ impl<'a> SpaceSchedule<'a> {
         account: &mut dyn SpaceAccount,
         log: &mut dyn SpaceLog,
     ) -> Result<()> {
-        let full = self
-            .tracks
-            .get(&space)
-            .and_then(|track| track.full_until)
-            .is_some_and(|until| until > Instant::now());
-        let transfer = if full { SpaceTransfer::PullOnly } else { SpaceTransfer::PullAndPublish };
+        let transfer = match self.tracks.get(&space).and_then(|track| track.full_until) {
+            Some(until) if until > Instant::now() => SpaceTransfer::PullOnly,
+            Some(_) => SpaceTransfer::MakeRoom,
+            None => SpaceTransfer::PullAndPublish,
+        };
         let outcome = self.run(space, transfer, account, log).await;
         let live = self.live;
         let Some(track) = self.tracks.get_mut(&space) else {
@@ -370,7 +373,7 @@ impl<'a> SpaceSchedule<'a> {
         };
         let error = match outcome {
             Ok(report) => {
-                if full {
+                if transfer == SpaceTransfer::PullOnly {
                     track.due = track.full_until;
                 } else {
                     track.full_until = None;
@@ -400,6 +403,10 @@ impl<'a> SpaceSchedule<'a> {
             Fault::Stopped => {
                 track.stopped = true;
                 live.announce(space, SpaceEvent::Stopped(error));
+                return Ok(());
+            }
+            Fault::Full if transfer == SpaceTransfer::PullAndPublish => {
+                (track.full_until, track.due) = (Some(now), Some(now));
                 return Ok(());
             }
             Fault::Full => {

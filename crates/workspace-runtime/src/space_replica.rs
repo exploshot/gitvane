@@ -9,8 +9,8 @@ use store::{
     StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState,
 };
 use team_docs::{
-    Acceptance, DeviceId, DocumentIdentity, EntryHeader, RecordId, SpaceEntry, SpaceId,
-    SpaceIdentity, SpaceKeys, TeamDocumentKind, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    Acceptance, DeviceId, DocumentIdentity, EntryHeader, HeldOperations, RecordId, SpaceEntry,
+    SpaceId, SpaceIdentity, SpaceKeys, TeamDocumentKind, UpdateForm, UpdateOrigin, VerifiedUpdate,
     devices_hex, refuse,
 };
 
@@ -42,6 +42,7 @@ pub struct PullOutcome {
     pub reused_operations: Vec<(String, DeviceId)>,
     pub overdue_records: usize,
     pub overdue_gaps: usize,
+    pub unsaved_entries: usize,
 }
 
 pub(crate) struct Arrival {
@@ -176,8 +177,11 @@ pub(crate) struct OpenSpace {
     pub(crate) identity: Arc<SpaceIdentity>,
     pub(crate) space: SpaceId,
     pub(crate) keys: SpaceKeys,
+    pub(crate) opened_programmes: BTreeSet<String>,
     generation: u64,
     relisted: bool,
+    list_in_doubt: bool,
+    vanished: Vec<StoredSpaceEntry>,
     moved: Moved,
     outcome: PullOutcome,
 }
@@ -199,15 +203,24 @@ impl OpenSpace {
             return Err(refuse(RelaySpaceError::ForeignBranch));
         }
         let moved = Moved { connected: true, ..Moved::default() };
-        let generation = stored.generation;
-        let outcome = PullOutcome::default();
-        let relisted = false;
-        let mut open = Self { store, identity, space, keys, generation, relisted, moved, outcome };
+        let mut open = Self {
+            store,
+            identity,
+            space,
+            keys,
+            opened_programmes: BTreeSet::new(),
+            generation: stored.generation,
+            relisted: false,
+            list_in_doubt: false,
+            vanished: Vec::new(),
+            moved,
+            outcome: PullOutcome::default(),
+        };
         open.follow_stored_records(&rows)?;
         Ok(open)
     }
 
-    fn rows(&self) -> Result<Vec<(u64, StoredSpaceEntry)>> {
+    pub(crate) fn rows(&self) -> Result<Vec<(u64, StoredSpaceEntry)>> {
         store::list_space_entries(&self.store, self.space.as_bytes())
     }
 
@@ -247,10 +260,64 @@ impl OpenSpace {
         Ok(MissingRecords { records, claim })
     }
 
-    pub(crate) fn rewind(&mut self, listed: &[(u64, SpaceHash)]) -> Result<()> {
-        self.outcome.rewound = true;
+    pub(crate) fn rewind(&mut self, listed: &[(u64, SpaceHash)], lost: bool) -> Result<()> {
+        let rows = self.rows()?;
+        let places: BTreeMap<u64, SpaceHash> = listed.iter().copied().collect();
+        let present: BTreeSet<SpaceHash> = places.values().copied().collect();
+        let taken =
+            rows.iter().any(|(seq, row)| places.get(seq).is_some_and(|hash| *hash != row.hash));
+        let shorter = rows.last().map(|(seq, _)| seq) > places.last_key_value().map(|(seq, _)| seq);
+        store::rewind_space_cursor(&self.store, self.space.as_bytes(), listed)?;
+        self.outcome.rewound |= lost || taken || shorter;
         self.moved.connected = true;
-        store::rewind_space_cursor(&self.store, self.space.as_bytes(), listed)
+        self.list_in_doubt = false;
+        self.vanished.extend(rows.into_iter().map(|(_, row)| row).filter(|row| {
+            row.state == StoredSpaceEntryState::Merged
+                && !row.spans.is_empty()
+                && !present.contains(&row.hash)
+                && self.keys.role_of(DeviceId::from_bytes(row.author)).is_some()
+        }));
+        Ok(())
+    }
+
+    pub(crate) fn doubt_list(&mut self) {
+        self.list_in_doubt = true;
+    }
+
+    pub(crate) fn must_list_again(&self) -> bool {
+        self.list_in_doubt
+    }
+
+    pub(crate) fn count_unsaved(&mut self) -> Result<()> {
+        let vanished = std::mem::take(&mut self.vanished);
+        if vanished.is_empty() || self.outcome.rewound {
+            return Ok(());
+        }
+        let rows = self.rows()?;
+        let superseded = self.superseded_programmes()?;
+        for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
+            let concerns = |row: &StoredSpaceEntry| {
+                row.state == StoredSpaceEntryState::Merged
+                    && row.document.as_deref() == Some(document.name.as_str())
+            };
+            let lost: Vec<&StoredSpaceEntry> =
+                vanished.iter().filter(|row| concerns(row)).collect();
+            if lost.is_empty()
+                || superseded.contains(&document.name)
+                || self.owner(&document_identity(&document)?)?.is_none()
+            {
+                continue;
+            }
+            let logged: Vec<OperationSpan> = rows
+                .iter()
+                .filter(|(_, row)| concerns(row))
+                .flat_map(|(_, row)| row.spans.iter().copied())
+                .collect();
+            let held = HeldOperations::of(&logged);
+            self.outcome.unsaved_entries +=
+                lost.iter().filter(|row| !held.include(&row.spans)).count();
+        }
+        Ok(())
     }
 
     pub(crate) fn waits_for_missing(&mut self) -> Result<bool> {
@@ -282,7 +349,7 @@ impl OpenSpace {
         Ok(Some(listed.into_iter().filter(|(seq, _)| !held.contains_key(seq)).collect()))
     }
 
-    fn is_admin(&self) -> bool {
+    pub(crate) fn is_admin(&self) -> bool {
         self.keys.role_of(self.identity.device_id()).is_some_and(SpaceRole::is_admin)
     }
 
@@ -317,10 +384,11 @@ impl OpenSpace {
         if !self.recorded(self.keys.head())? {
             return Err(refuse(RelaySpaceError::UnknownEpoch));
         }
+        let superseded = self.superseded_programmes()?;
         let mut owned = Vec::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let identity = document_identity(&document)?;
-            if self.owner(&identity)?.is_some() {
+            if !superseded.contains(&document.name) && self.owner(&identity)?.is_some() {
                 owned.push(identity);
             }
         }
@@ -441,6 +509,7 @@ impl OpenSpace {
 
     pub(crate) fn finish(&mut self) -> Result<PullOutcome> {
         let now = timestamp()?;
+        let superseded = self.superseded_programmes()?;
         let mut outcome = std::mem::take(&mut self.outcome);
         for (_, row) in self.rows()? {
             if now.saturating_sub(row.seen_at) < OVERDUE_SECONDS {
@@ -450,7 +519,9 @@ impl OpenSpace {
                 StoredSpaceEntryState::Pending(SpacePendingReason::UnknownEpoch) => {
                     outcome.overdue_records += 1;
                 }
-                StoredSpaceEntryState::Pending(SpacePendingReason::Gap) => {
+                StoredSpaceEntryState::Pending(SpacePendingReason::Gap)
+                    if row.document.as_ref().is_none_or(|name| !superseded.contains(name)) =>
+                {
                     outcome.overdue_gaps += 1;
                 }
                 _ => {}
@@ -702,6 +773,10 @@ impl OpenSpace {
             }
         }
         settled.extend(waiting.into_iter().map(|candidate| candidate.settled(RETRY)));
+        self.list_in_doubt |= settled.iter().any(|(_, row)| {
+            row.state == StoredSpaceEntryState::Merged
+                && row.kind == StoredSpaceEntryKind::FullExport
+        });
         if merged > 0 {
             fold_local_store(&self.store, &replica)?;
             self.moved.documents.insert(name.to_owned());

@@ -155,6 +155,19 @@ impl SpaceLog for RelaySpaceLog {
             sequence(self.session().append(space, &BlobHash::from_bytes(&hash), claim).await?)
         })
     }
+
+    fn replace<'a>(
+        &'a mut self,
+        space: SpaceId,
+        entry: &'a [u8],
+        seqs: &'a [u64],
+        claim: QuotaClaim,
+    ) -> RelayFuture<'a, u64> {
+        Box::pin(async move {
+            let seqs = seqs.iter().copied().map(sequence).collect::<Result<Vec<i64>>>()?;
+            sequence(self.session().replace(space, entry, &seqs, claim).await?)
+        })
+    }
 }
 
 pub(crate) struct SpaceConnection {

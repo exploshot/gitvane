@@ -7,6 +7,7 @@ use store::SpaceHash;
 use team_docs::{SpaceId, refuse};
 
 use crate::multiplan::now_ms;
+use crate::space_compaction::compact;
 use crate::space_log::SpaceLog;
 use crate::space_programmes::{local_programmes, state_programmes};
 use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
@@ -14,6 +15,7 @@ use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_ENTRIES: usize = 100;
 const MAX_LISTED_ENTRIES: usize = 1 << 20;
+const MAX_LISTINGS: usize = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +25,7 @@ pub struct PublishOutcome {
     pub held: Vec<String>,
     pub facts_wait: bool,
     pub unread: BTreeSet<String>,
+    pub replaced: usize,
 }
 
 fn malformed() -> Error {
@@ -36,7 +39,19 @@ pub async fn pull(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<
 
 pub async fn publish(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<PublishOutcome> {
     let mut outcome = send(replica, log, false).await?;
+    outcome.replaced = compact(replica, log, false).await?;
     outcome.pulled = replica.run(|open| open.finish()).await?;
+    Ok(outcome)
+}
+
+pub async fn make_room(
+    replica: &mut SpaceReplica,
+    log: &mut dyn SpaceLog,
+) -> Result<PublishOutcome> {
+    drain(replica, log).await?;
+    let replaced = compact(replica, log, true).await?;
+    let mut outcome = publish(replica, log).await?;
+    outcome.replaced += replaced;
     Ok(outcome)
 }
 
@@ -79,13 +94,23 @@ pub(crate) async fn drain(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) ->
     let space = replica.space();
     let store = replica.store()?;
     let _puller = store.lock_space(space.as_bytes()).await?;
-    if !advance(replica, log).await? {
-        restore(replica, log).await?;
-        if !advance(replica, log).await? {
-            return Err(malformed());
+    for _ in 0..MAX_LISTINGS {
+        if advance(replica, log).await? && !replica.run(|open| Ok(open.must_list_again())).await? {
+            return replica.run(|open| open.count_unsaved()).await;
         }
+        restore(replica, log).await?;
     }
-    Ok(())
+    Err(malformed())
+}
+
+pub(crate) async fn list_again(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<()> {
+    replica
+        .run(|open| {
+            open.doubt_list();
+            Ok(())
+        })
+        .await?;
+    drain(replica, log).await
 }
 
 async fn advance(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<bool> {
@@ -212,6 +237,7 @@ async fn restore(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<(
     let mut listed = list_log(space, log, 0).await?;
     let present: BTreeSet<SpaceHash> = listed.iter().map(|(_, hash)| *hash).collect();
     let missing = replica.run(move |open| open.missing_records(&present)).await?;
+    let lost = !missing.records.is_empty();
     for record in missing.records {
         let (seq, hash) = append_record(space, log, &record, missing.claim).await?;
         if listed.last().is_some_and(|(last, _)| seq <= *last) {
@@ -219,5 +245,5 @@ async fn restore(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<(
         }
         listed.push((seq, hash));
     }
-    replica.run(move |open| open.rewind(&listed)).await
+    replica.run(move |open| open.rewind(&listed, lost)).await
 }

@@ -361,6 +361,13 @@ pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {
     if pulled.rewound {
         lines.push("The relay lost entries; they were sent again".to_owned());
     }
+    if pulled.unsaved_entries > 0 {
+        lines.push(format!(
+            "{} entries were removed from the space without being in the copy that replaced them. \
+            This device sends their content again",
+            pulled.unsaved_entries
+        ));
+    }
     let overdue = pulled.overdue_records + pulled.overdue_gaps;
     if overdue > 0 {
         lines.push(format!("Entries that miss data for a long time: {overdue}"));

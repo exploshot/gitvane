@@ -14,12 +14,13 @@ use shared_types::multiplan::{
 use shared_types::provider::ProviderKind;
 use store::{
     ForeignOwner, ProviderAccountRecord, RecordId, SpaceHash, SqlStore, StoredProviderKind,
-    StoredSpaceDocument, StoredSpaceLink,
+    StoredSpaceDocument, StoredSpaceEntryState, StoredSpaceLink,
 };
 use team_docs::{
-    DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PlanFacts, Programme,
-    ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan, ProgrammeStatement,
-    ProgrammeStep, ReportedPlan, SpaceId, SpaceIdentity, StateOutcome,
+    DeviceId, DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_ROTATION_BYTES,
+    PlanFacts, Programme, ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan,
+    ProgrammeStatement, ProgrammeStep, ReportedPlan, SpaceId, SpaceIdentity, StateOutcome,
+    TeamDocumentKind,
 };
 use url::Url;
 
@@ -381,39 +382,114 @@ fn stated_plan(
     }
 }
 
+pub(crate) struct Lineage {
+    id: String,
+    generation: u32,
+    pub(crate) current: DocumentIdentity,
+    pub(crate) earlier: Vec<DocumentIdentity>,
+}
+
+impl OpenSpace {
+    pub(crate) fn members(&self) -> BTreeMap<String, String> {
+        let devices = self.keys.status().devices;
+        devices.into_iter().map(|device| (device.device_id, device.label)).collect()
+    }
+
+    pub(crate) fn lineages(&self) -> Result<Vec<Lineage>> {
+        let handed_over: BTreeSet<String> = self
+            .rows()?
+            .into_iter()
+            .filter(|(_, row)| {
+                row.state == StoredSpaceEntryState::Merged
+                    && self.keys.was_admin(DeviceId::from_bytes(row.author))
+            })
+            .filter_map(|(_, row)| row.document)
+            .collect();
+        let mut generations: BTreeMap<_, BTreeMap<u32, DocumentIdentity>> = BTreeMap::new();
+        for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
+            let identity = document_identity(&document)?;
+            let Some((id, generation)) = identity.programme_in(self.space) else {
+                continue;
+            };
+            if generation == 0
+                || handed_over.contains(&document.name)
+                || self.opened_programmes.contains(&document.name)
+            {
+                let lineage = generations.entry((document.root, id.to_owned())).or_default();
+                lineage.insert(generation, identity);
+            }
+        }
+        let lineages = generations.into_iter().filter_map(|((_, id), mut held)| {
+            let (generation, current) = held.pop_last()?;
+            Some(Lineage { id, generation, current, earlier: held.into_values().rev().collect() })
+        });
+        Ok(lineages.collect())
+    }
+
+    pub(crate) fn superseded_programmes(&self) -> Result<BTreeSet<String>> {
+        let current: BTreeSet<String> =
+            self.lineages()?.iter().map(|lineage| lineage.current.name()).collect();
+        Ok(store::list_space_documents(&self.store, self.space.as_bytes())?
+            .into_iter()
+            .map(|document| document.name)
+            .filter(|name| {
+                TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::Multiplan)
+                    && !current.contains(name)
+            })
+            .collect())
+    }
+
+    fn hand_over(&mut self, lineage: &mut Lineage) -> Result<()> {
+        let name = lineage.current.name();
+        let stored: usize =
+            store::list_team_changes(&self.store, &name)?.iter().map(Vec::len).sum();
+        if stored <= PROGRAMME_ROTATION_BYTES || self.owner(&lineage.current)?.is_none() {
+            return Ok(());
+        }
+        let members = self.members().into_keys().collect();
+        if !stored_programme(&self.store, &name)?.outgrown(&members, stored)? {
+            return Ok(());
+        }
+        if let Some(next) = lineage.current.next_generation(self.space) {
+            self.opened_programmes.insert(next.name());
+            lineage.earlier.insert(0, std::mem::replace(&mut lineage.current, next));
+            lineage.generation += 1;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn state_programmes(
-    open: &OpenSpace,
+    open: &mut OpenSpace,
     local: LocalProgrammes,
 ) -> Result<StatedProgrammes> {
-    let mut registered = Vec::new();
-    for document in store::list_space_documents(&open.store, open.space.as_bytes())? {
-        let identity = document_identity(&document)?;
-        if let Some(id) = identity.programme_in(open.space).map(str::to_owned) {
-            registered.push((id, identity));
-        }
+    let mut lineages = open.lineages()?;
+    if open.is_admin() {
+        lineages.iter_mut().try_for_each(|lineage| open.hand_over(lineage))?;
     }
     let mut outcome = StatedProgrammes::default();
     let mut settled = BTreeSet::new();
     for (id, error) in local.unread {
-        if registered.iter().any(|(known, _)| *known == id) {
+        if lineages.iter().any(|lineage| lineage.id == id) {
             outcome.unread.insert(error);
         }
         settled.insert(id);
     }
     for LocalProgramme { id, roots, statement, unavailable } in local.stated {
-        let known = registered.iter().find(|(known, identity)| {
-            *known == id && (unavailable.is_some() || roots.contains(identity.root()))
+        let known = lineages.iter().find(|lineage| {
+            lineage.id == id && (unavailable.is_some() || roots.contains(lineage.current.root()))
         });
-        let identity = match (known, roots.first()) {
-            (Some((_, identity)), _) => identity.clone(),
-            (None, Some(root)) => DocumentIdentity::programme(open.space, root, &id)?,
+        let (identity, arrives) = match (known, roots.first()) {
+            (Some(lineage), _) => (lineage.current.clone(), lineage.generation > 0),
+            (None, Some(root)) => (DocumentIdentity::programme(open.space, root, &id)?, false),
             (None, None) => continue,
         };
         let kept = unavailable.is_some();
         outcome.unread.extend(unavailable);
-        let stated = state(open, &identity, |document, key| match kept {
-            true => document.state_readable(key, &statement),
-            false => document.state(key, Some(&statement)),
+        let stated = state(open, &identity, arrives, |document, key| match kept {
+            true if arrives && !document.present()?.contains(&key.device_id().to_hex()) => Ok(None),
+            true => document.state_readable(key, &statement).map(Some),
+            false => document.state(key, Some(&statement)).map(Some),
         });
         match stated {
             Err(Error::TeamDocument { .. }) => outcome.held.push(identity.name()),
@@ -421,8 +497,10 @@ pub(crate) fn state_programmes(
         }
         settled.insert(id);
     }
-    for (_, identity) in registered.iter().filter(|(id, _)| !settled.contains(id)) {
-        state(open, identity, |document, key| document.state(key, None))?;
+    for lineage in lineages.iter().filter(|lineage| !settled.contains(&lineage.id)) {
+        state(open, &lineage.current, lineage.generation > 0, |document, key| {
+            document.state(key, None).map(Some)
+        })?;
     }
     Ok(outcome)
 }
@@ -430,14 +508,21 @@ pub(crate) fn state_programmes(
 fn state(
     open: &OpenSpace,
     identity: &DocumentIdentity,
-    restate: impl FnOnce(&MultiplanDocument, &DeviceKey) -> Result<StateOutcome>,
+    arrives: bool,
+    restate: impl FnOnce(&MultiplanDocument, &DeviceKey) -> Result<Option<StateOutcome>>,
 ) -> Result<StateOutcome> {
     let Some(owner) = open.owner(identity)? else {
         return Ok(StateOutcome::Unchanged);
     };
     let name = identity.name();
     let document = stored_programme(&open.store, &name)?;
-    let outcome = restate(&document, open.identity.signing())?;
+    let key = open.identity.signing();
+    let Some(mut outcome) = restate(&document, key)? else {
+        return Ok(StateOutcome::Unchanged);
+    };
+    if arrives && document.arrive(key)? {
+        outcome = StateOutcome::Stated;
+    }
     if !store::claim_team_document(&open.store, &name, &owner, ForeignOwner::Keep)? {
         return Ok(StateOutcome::Unchanged);
     }
@@ -463,7 +548,7 @@ fn state(
     Ok(outcome)
 }
 
-fn stored_programme(store: &SqlStore, name: &str) -> Result<MultiplanDocument> {
+pub(crate) fn stored_programme(store: &SqlStore, name: &str) -> Result<MultiplanDocument> {
     let document = MultiplanDocument::named(name, store::fresh_team_document_peer()?)?;
     for update in store::list_team_changes(store, name)? {
         document.merge(&update)?;
@@ -496,50 +581,56 @@ fn read_programmes(
         let space = SpaceId::from_bytes(space);
         let linked = linked_roots(store::list_space_links(store)?, space);
         let roots: BTreeSet<String> = linked.into_values().collect();
-        let mut documents = Vec::new();
-        for document in store::list_space_documents(store, space.as_bytes())? {
-            let identity = document_identity(&document)?;
-            let Some(id) = identity.programme_in(space) else {
-                continue;
-            };
-            let asked = wanted.is_none_or(|wanted| wanted == id || wanted == shared_id(&document));
-            if roots.contains(identity.root()) && asked {
-                documents.push((id.to_owned(), document));
-            }
-        }
-        if documents.is_empty() {
+        let shared = store::list_space_documents(store, space.as_bytes())?.iter().any(|document| {
+            roots.contains(&document.root)
+                && TeamDocumentKind::for_document(&document.name)
+                    == Some(TeamDocumentKind::Multiplan)
+        });
+        if !shared {
             continue;
         }
         let key = local_device(vault)?;
         let own = key.device_id().to_hex();
-        let labels = Arc::new(device_labels(store, &key, space)?);
-        let members: BTreeSet<String> = labels.keys().cloned().collect();
-        for (id, document) in documents {
-            let stored = stored_programme(store, &document.name)?;
-            let Some(programme) = stored.programme(&members)? else {
-                continue;
-            };
-            let held = store::load_multiplan(store, &id)?;
-            if held.is_some() && programme.authors.iter().all(|author| *author == own) {
+        let identity = Arc::new(SpaceIdentity::of_device(&key)?);
+        let open = match OpenSpace::load(Arc::clone(store), identity, space) {
+            Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted }) => continue,
+            open => open?,
+        };
+        let labels = Arc::new(open.members());
+        for Lineage { id, current, earlier, .. } in open.lineages()? {
+            let first = DocumentIdentity::programme(space, current.root(), &id)?;
+            let shared_id = format!("{SHARED_PROGRAMME_PREFIX}{}", first.name());
+            let asked = wanted.is_none_or(|wanted| wanted == id || wanted == shared_id);
+            if !roots.contains(current.root()) || !asked {
                 continue;
             }
-            read.push(ReadProgramme {
-                space,
-                id: if held.is_some() { id } else { shared_id(&document) },
-                document: document.name,
-                programme,
-                own: own.clone(),
-                labels: Arc::clone(&labels),
-                held,
-                repositories: BTreeMap::new(),
-            });
+            let held = store::load_multiplan(store, &id)?;
+            let shown = if held.is_some() { id } else { shared_id };
+            let mut expected: BTreeSet<String> = labels.keys().cloned().collect();
+            for document in std::iter::once(current).chain(earlier) {
+                let stored = stored_programme(store, &document.name())?;
+                let programme = stored.programme(&expected)?.filter(|programme| {
+                    held.is_none() || programme.authors.iter().any(|author| *author != own)
+                });
+                read.extend(programme.map(|programme| ReadProgramme {
+                    space,
+                    id: shown.clone(),
+                    document: document.name(),
+                    programme,
+                    own: own.clone(),
+                    labels: Arc::clone(&labels),
+                    held: held.clone(),
+                    repositories: BTreeMap::new(),
+                }));
+                let present = stored.present()?;
+                expected.retain(|member| !present.contains(member));
+                if expected.is_empty() {
+                    break;
+                }
+            }
         }
     }
     Ok(read)
-}
-
-fn shared_id(document: &StoredSpaceDocument) -> String {
-    format!("{SHARED_PROGRAMME_PREFIX}{}", document.name)
 }
 
 pub async fn shared_programmes(
@@ -620,22 +711,6 @@ fn keep_foreign_plans(
             }
         }
     }
-}
-
-fn device_labels(
-    store: &Arc<SqlStore>,
-    key: &DeviceKey,
-    space: SpaceId,
-) -> Result<BTreeMap<String, String>> {
-    let identity = Arc::new(SpaceIdentity::of_device(key)?);
-    let open = match OpenSpace::load(Arc::clone(store), identity, space) {
-        Err(Error::RelaySpace { reason: RelaySpaceError::NotAdmitted }) => {
-            return Ok(BTreeMap::new());
-        }
-        open => open?,
-    };
-    let devices = open.keys.status().devices;
-    Ok(devices.into_iter().map(|device| (device.device_id, device.label)).collect())
 }
 
 fn shared_programme(read: ReadProgramme) -> SharedProgramme {

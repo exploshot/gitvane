@@ -15,6 +15,7 @@ use crate::{NAME_SEPARATOR, TeamDocumentKind};
 const DOCUMENT_NAME_BYTES: usize = 64;
 const MAX_SCOPE_BYTES: usize = 256;
 const PROGRAMME_SEPARATOR: char = ':';
+const GENERATION_SEPARATOR: char = '#';
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
 
@@ -84,10 +85,25 @@ impl DocumentIdentity {
         Self::new(root, TeamDocumentKind::Multiplan, &scope)
     }
 
-    pub fn programme_in(&self, space: SpaceId) -> Option<&str> {
-        let (named, id) = self.scope.split_once(PROGRAMME_SEPARATOR)?;
+    pub fn next_generation(&self, space: SpaceId) -> Option<Self> {
+        let (id, generation) = self.programme_in(space)?;
+        let next = generation.checked_add(1)?;
+        let scope =
+            format!("{}{GENERATION_SEPARATOR}{next}{PROGRAMME_SEPARATOR}{id}", space.to_hex());
+        Self::new(&self.root, self.kind, &scope).ok()
+    }
+
+    pub fn programme_in(&self, space: SpaceId) -> Option<(&str, u32)> {
+        let (place, id) = self.scope.split_once(PROGRAMME_SEPARATOR)?;
+        let (named, generation) = match place.split_once(GENERATION_SEPARATOR) {
+            Some((named, text)) => {
+                let later = |generation: &u32| *generation > 0 && generation.to_string() == text;
+                (named, text.parse::<u32>().ok().filter(later)?)
+            }
+            None => (place, 0),
+        };
         let here = self.kind == TeamDocumentKind::Multiplan && named == space.to_hex();
-        (here && !id.is_empty()).then_some(id)
+        (here && !id.is_empty()).then_some((id, generation))
     }
 
     pub fn belongs_to(&self, space: SpaceId) -> bool {

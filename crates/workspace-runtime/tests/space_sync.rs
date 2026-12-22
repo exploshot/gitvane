@@ -19,7 +19,7 @@ use workspace_runtime::gitvane_account::RelayFuture;
 use workspace_runtime::space_admin::notices;
 use workspace_runtime::space_log::SpaceLog;
 use workspace_runtime::space_replica::{PullOutcome, SpaceReplica};
-use workspace_runtime::space_sync::{publish, pull};
+use workspace_runtime::space_sync::{PublishOutcome, make_room, publish, pull};
 
 pub(crate) const SPACE: [u8; 16] = [7; 16];
 pub(crate) const REPOSITORY: &str = "repository-one";
@@ -170,6 +170,35 @@ impl SpaceLog for MemoryLog {
         });
         Box::pin(async move { appended })
     }
+
+    fn replace<'a>(
+        &'a mut self,
+        _: SpaceId,
+        entry: &'a [u8],
+        seqs: &'a [u64],
+        _: QuotaClaim,
+    ) -> RelayFuture<'a, u64> {
+        if let Some(meanwhile) = self.with(|relay| relay.on_put.take()) {
+            meanwhile();
+        }
+        let replaced = self.answer(|relay| {
+            let listed = |(seq, _): &(u64, SpaceHash)| seqs.contains(seq);
+            let gone: Vec<_> = relay.entries.iter().copied().filter(listed).collect();
+            if gone.len() != seqs.len() {
+                let reason = RelaySpaceError::Relay(RelayRefusal::InvalidSeqs);
+                return Err(Error::RelaySpace { reason });
+            }
+            let next = relay.entries.last().map_or(1, |(seq, _)| seq + 1);
+            relay.entries.retain(|held| !gone.contains(held));
+            for (_, hash) in &gone {
+                relay.blobs.remove(hash);
+            }
+            relay.blobs.insert(blob_name(entry), entry.to_vec());
+            relay.entries.push((next, blob_name(entry)));
+            Ok(next)
+        });
+        Box::pin(async move { replaced })
+    }
 }
 
 pub(crate) fn space() -> SpaceId {
@@ -314,6 +343,10 @@ impl Device {
     async fn try_publish(&self) -> Result<usize> {
         let mut replica = self.connect().await;
         Ok(publish(&mut replica, &mut self.log.clone()).await?.published)
+    }
+
+    pub(crate) async fn make_room(&self) -> Result<PublishOutcome> {
+        make_room(&mut self.connect().await, &mut self.log.clone()).await
     }
 
     pub(crate) fn state(&self, hash: SpaceHash) -> Option<StoredSpaceEntryState> {
@@ -552,4 +585,63 @@ async fn a_record_that_the_list_left_out_or_replaced_once_is_read_later() {
         assert_eq!(reader.state(record), Some(StoredSpaceEntryState::Merged));
         assert_eq!(reader.threads(), ["one"]);
     }
+}
+
+#[tokio::test]
+async fn a_snapshot_replaces_merged_entries_and_keeps_what_another_device_wrote_meanwhile() {
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    for thread in ["one", "two", "three"] {
+        reader.write(thread);
+        assert_eq!(reader.publish().await, 1);
+    }
+    assert_eq!(owner.publish().await, 0);
+    assert_eq!(team.log.hashes().len(), 5);
+
+    let entry = entry_for(&team, &document('a'), UpdateForm::Difference, "meanwhile");
+    let log = team.log.clone();
+    team.log.with(|relay| {
+        relay.loses_answer = true;
+        relay.on_put = Some(Box::new(move || {
+            log.add(&entry);
+        }));
+    });
+    for answers in 0.. {
+        team.log.with(|relay| relay.answers_left = Some(answers));
+        if owner.make_room().await.is_ok() {
+            break;
+        }
+    }
+    team.log.with(|relay| relay.answers_left = None);
+    assert!(team.log.with(|relay| relay.on_put.is_none()));
+    assert!(team.log.hashes().len() <= 4);
+    assert_eq!(owner.threads().len(), 4);
+
+    for device in [&reader, &team.device(REMOVED)] {
+        let pulled = device.pull().await;
+        assert!(!pulled.rewound);
+        assert_eq!(pulled.unsaved_entries, 0);
+        assert_eq!(device.threads(), owner.threads());
+        assert_eq!(device.publish().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_snapshot_that_leaves_out_an_entry_is_noticed_and_the_entry_is_sent_again() {
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    owner.write("one");
+    owner.publish().await;
+    reader.write("two");
+    reader.publish().await;
+    let forged = entry_for(&team, &document('a'), UpdateForm::FullExport, "three");
+    let replaced = team.log.clone().replace(space(), &forged, &[3, 4], QuotaClaim::Normal).await;
+    assert_eq!(replaced.expect("replaced"), 5);
+
+    assert_eq!(reader.pull().await.unsaved_entries, 2);
+    assert_eq!(reader.publish().await, 1);
+    let late = team.device(REMOVED);
+    late.pull().await;
+    assert_eq!(late.threads(), reader.threads());
+    assert_eq!(late.threads().len(), 3);
 }

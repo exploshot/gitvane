@@ -317,6 +317,16 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
             PROGRAMME_FACTS_INTERVAL_MS / MILLIS_PER_MINUTE
         ));
     }
+    if outcome.replaced > 0 {
+        text.push_str(&format!("Replaced {} entries by newer full copies\n", outcome.replaced));
+    }
+    if pulled.unsaved_entries > 0 {
+        text.push_str(&format!(
+            "{} entries were removed from the space without being in the copy that replaced them; \
+            this device sends their content again\n",
+            pulled.unsaved_entries
+        ));
+    }
     if pulled.rewound {
         text.push_str("The relay lost entries; they were sent again\n");
     }

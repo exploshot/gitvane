@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use providers::relay_spaces::{RelayRole, RelaySpace};
 use serde::Serialize;
-use shared_errors::{RelaySpaceError, Result};
+use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
 use shared_types::{SpaceRole, SpaceStatus};
 use store::SqlStore;
 use team_docs::{
@@ -297,13 +297,25 @@ impl SpaceService {
     }
 
     pub async fn sync(&self, space: SpaceId) -> Result<SpaceReport> {
+        match self.transfer(space, SpaceTransfer::PullAndPublish).await {
+            Err(Error::RelaySpace {
+                reason:
+                    RelaySpaceError::Relay(
+                        RelayRefusal::StorageQuotaExceeded | RelayRefusal::InvalidSeqs,
+                    ),
+            }) => self.transfer(space, SpaceTransfer::MakeRoom).await,
+            synced => synced,
+        }
+    }
+
+    async fn transfer(&self, space: SpaceId, transfer: SpaceTransfer) -> Result<SpaceReport> {
         let identity = self.identity().await?;
         let mut relay = self.relay.space_connection().await?;
         synchronize(
             Arc::clone(&self.store),
             identity,
             space,
-            SpaceTransfer::PullAndPublish,
+            transfer,
             &mut relay.account,
             &mut relay.log,
         )

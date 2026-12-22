@@ -5,8 +5,15 @@ use shared_types::multiplan::{
     MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
     MultiplanSnapshot,
 };
-use store::{LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceLink};
-use team_docs::KeyVault;
+use store::{
+    ForeignOwner, LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceDocument,
+    StoredSpaceLink,
+};
+use team_docs::{
+    DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_ROTATION_BYTES,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, SpaceChange, SpaceEntry, UpdateForm,
+    encode_hex,
+};
 use workspace_runtime::multiplan_actions::create;
 use workspace_runtime::space_programmes::{
     SharedProgramme, is_shared_programme, shared_programmes,
@@ -14,7 +21,7 @@ use workspace_runtime::space_programmes::{
 use workspace_runtime::team_identity::trust_scope_at;
 
 use crate::memory_key_vault::memory_vault;
-use crate::space_sync::{Device, OWNER, READER, REMOVED, SPACE, Team};
+use crate::space_sync::{Device, OWNER, READER, REMOVED, REPOSITORY, SPACE, Team, identity, space};
 
 const GROUP: &str = "group";
 
@@ -205,4 +212,100 @@ async fn two_profiles_see_the_same_programme_after_editing_it_at_once() {
     assert_eq!(seen.len(), 1);
     assert!(is_shared_programme(seen[0].id()));
     assert_eq!(keys(&seen[0].analysis().expect("analysis")), ["one", "three", "two"]);
+}
+
+fn key(seed: u8) -> DeviceKey {
+    DeviceKey::load_existing(vault(seed).as_ref()).expect("vault").expect("key")
+}
+
+fn noise(seed: usize) -> String {
+    let part = |part: u8| [seed.to_be_bytes().as_slice(), &[part]].concat();
+    (0..60).map(|index| encode_hex(team_docs::RecordId::of(&part(index)).as_bytes())).collect()
+}
+
+fn overgrow(device: &Device, author: &DeviceKey, programme: &DocumentIdentity) {
+    let name = programme.name();
+    let document = MultiplanDocument::named(&name, 1).expect("document");
+    for update in store::list_team_changes(&device.store, &name).expect("stored") {
+        document.merge(&update).expect("merged");
+    }
+    let mut statement = ProgrammeStatement {
+        outline: ProgrammeOutline { title: "Old".to_owned(), goal: None },
+        groups: Vec::new(),
+        plans: Vec::new(),
+        dependencies: Vec::new(),
+        facts: Vec::new(),
+    };
+    while document.snapshot().expect("snapshot").len() <= PROGRAMME_ROTATION_BYTES {
+        let count = statement.plans.len();
+        statement.plans.extend((count..count + 30).map(|index| ProgrammePlan {
+            id: index.to_string(),
+            key: noise(3 * index),
+            title: noise(3 * index + 1),
+            repository: noise(3 * index + 2),
+            group: GROUP.to_owned(),
+            steps: Vec::new(),
+            size: MultiplanSize::S,
+            estimated_minutes: None,
+            url: None,
+        }));
+        document.state(author, Some(&statement)).expect("stated");
+    }
+    let kept = store::claim_team_document(&device.store, &name, REPOSITORY, ForeignOwner::Keep);
+    assert!(kept.expect("claim"));
+    store::merge_team_snapshot(&device.store, &name, |_| document.snapshot()).expect("saved");
+    let stored = StoredSpaceDocument {
+        name,
+        root: programme.root().to_owned(),
+        scope: programme.scope().to_owned(),
+    };
+    store::register_linked_document(&device.store, REPOSITORY, &stored).expect("registered");
+}
+
+async fn shown(device: &Device, seed: u8) -> Vec<String> {
+    let seen = shared(device, seed).await;
+    assert_eq!(seen.len(), 1);
+    keys(&seen[0].analysis().expect("analysis")).into_iter().map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn an_outgrown_programme_moves_to_a_new_document_that_only_an_admin_can_open() {
+    let (_repository, git_dir) = bare_repository();
+    let base = rollout();
+    let mut team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    let removed = team.device(REMOVED);
+    hold(&reader, &git_dir, &base, &["two"]).await;
+    hold(&removed, &git_dir, &base, &["gone"]).await;
+    assert_eq!(reader.publish().await, 1);
+    assert_eq!(removed.publish().await, 1);
+
+    let programme = DocumentIdentity::programme(space(), &"a".repeat(40), &base.multiplan.id);
+    let programme = programme.expect("programme");
+    let next = programme.next_generation(space()).expect("next");
+    let forged = MultiplanDocument::named(&next.name(), 2).expect("document");
+    assert!(forged.arrive(&key(REMOVED)).expect("arrived"));
+    let forged = forged.all_updates().expect("updates");
+    let form = UpdateForm::Difference;
+    let forged = SpaceEntry::seal(&team.keys, &identity(REMOVED), &next, form, &forged);
+    team.log.add(&forged.expect("sealed"));
+    owner.pull().await;
+    assert_eq!(shown(&owner, OWNER).await, ["gone", "two"]);
+
+    team.change(&[SpaceChange::RemoveDevice(identity(REMOVED).device_id())]);
+    overgrow(&owner, &key(REMOVED), &programme);
+    hold(&owner, &git_dir, &base, &["one"]).await;
+    assert_eq!(owner.publish().await, 1);
+    let late = team.device(OWNER);
+    late.pull().await;
+    assert_eq!(shown(&late, OWNER).await, ["one", "two"]);
+
+    assert_eq!(reader.publish().await, 1);
+    assert_eq!(owner.make_room().await.expect("room").replaced, 5);
+    assert_eq!(team.log.hashes().len(), 4);
+    let late = team.device(OWNER);
+    late.pull().await;
+    assert_eq!(shown(&late, OWNER).await, ["one", "two"]);
+    assert_eq!(reader.pull().await.unsaved_entries, 0);
+    assert_eq!(reader.publish().await, 0);
 }

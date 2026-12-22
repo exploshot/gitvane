@@ -23,4 +23,11 @@ pub trait SpaceLog: Send {
         hash: SpaceHash,
         claim: QuotaClaim,
     ) -> RelayFuture<'_, u64>;
+    fn replace<'a>(
+        &'a mut self,
+        space: SpaceId,
+        entry: &'a [u8],
+        seqs: &'a [u64],
+        claim: QuotaClaim,
+    ) -> RelayFuture<'a, u64>;
 }

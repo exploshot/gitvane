@@ -31,15 +31,15 @@ use crate::document::{
 };
 
 pub use document::{
-    ContainerShape, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION, Schema, TeamDocument,
-    TeamDocumentKind, open_document, open_replica,
+    ContainerShape, HeldOperations, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION,
+    Schema, TeamDocument, TeamDocumentKind, open_document, open_replica,
 };
 pub use multiplan::{
     MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS, MAX_PROGRAMME_STEPS,
-    MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument, PROGRAMME_FACTS_INTERVAL_MS, PlanFacts,
-    Programme, ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan,
-    ProgrammeStatement, ProgrammeStep, ReportedDependency, ReportedFacts, ReportedPlan,
-    StateOutcome, dependency_columns,
+    MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument, PROGRAMME_FACTS_INTERVAL_MS,
+    PROGRAMME_ROTATION_BYTES, PlanFacts, Programme, ProgrammeDependency, ProgrammeGroup,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ProgrammeStep, ReportedDependency,
+    ReportedFacts, ReportedPlan, StateOutcome, dependency_columns,
 };
 pub use presence::PresenceStore;
 pub use read_marks::{ReadMarks, ReadMarksDocument};

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::team_document_peers::fresh_team_document_peer;
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
-    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_REPOSITORY_CREATIONS, TEAM_SPACE_LINKS,
+    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_REPOSITORY_IDS, TEAM_SPACE_LINKS,
     TEAM_TRUSTED_DEVICES, WriteSet,
 };
 use crate::error::store_failure;
@@ -304,18 +304,15 @@ fn stage_rebind(
     Ok(moved)
 }
 
-pub fn recognise_team_repository(
-    store: &SqlStore,
-    repository: &str,
-    created_ns: u64,
-) -> Result<()> {
+pub fn recognise_team_repository(store: &SqlStore, repository: &str, id: &str) -> Result<()> {
     identifier(repository)?;
+    identifier(id)?;
     let key = RecordKey::new().text(repository);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let known = snapshot.get(&TEAM_REPOSITORY_CREATIONS, &key)?;
+        let known = snapshot.get(&TEAM_REPOSITORY_IDS, &key)?;
         let version = match known {
-            Some(known) if known.value == created_ns => return Ok((writes, ())),
+            Some(known) if known.value == id => return Ok((writes, ())),
             Some(known) => {
                 let retired = format!("{repository}{RETIRED_REPOSITORY_SEPARATOR}{}", known.value);
                 let bindings = snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())?;
@@ -329,7 +326,7 @@ pub fn recognise_team_repository(
             }
             None => RecordVersion::ABSENT,
         };
-        writes.put_if(&TEAM_REPOSITORY_CREATIONS, &key, version, &created_ns)?;
+        writes.put_if(&TEAM_REPOSITORY_IDS, &key, version, &id.to_owned())?;
         Ok((writes, ()))
     })
 }

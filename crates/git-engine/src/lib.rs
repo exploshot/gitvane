@@ -79,6 +79,7 @@ mod remotes;
 mod repository;
 pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;
+mod repository_instance;
 mod repository_unavailable;
 mod reset;
 mod revert;
@@ -327,6 +328,7 @@ pub use repository::{
 pub use repository_insights::{
     COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
+pub use repository_instance::repository_instance_id;
 pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
 pub use reset::{reset_branch, reset_hard_consequence, reset_holder};
 pub use revert::{

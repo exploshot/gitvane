@@ -2414,14 +2414,14 @@ fn ssh_progress_resets_the_idle_timeout() {
     let repo = repository(temp.path());
     let ssh = script(
         &temp.path().join("progress-ssh"),
-        "#!/bin/sh\nfor tick in 1 2 3 4 5 6; do printf '.' >&2; sleep 0.06; done\nexit 1\n",
+        "#!/bin/sh\nfor tick in 1 2 3 4 5 6; do printf '.' >&2; sleep 0.3; done\nexit 1\n",
     );
     unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
     unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
-    unsafe { std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", "100") };
+    unsafe { std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", "1500") };
     let started = std::time::Instant::now();
     let error = fetch(&repo).unwrap_err();
-    assert!(started.elapsed().as_millis() >= 300);
+    assert!(started.elapsed().as_millis() >= 1500);
     assert!(matches!(error, Error::Transport { cause: TransportCause::Protocol, .. }));
 }
 

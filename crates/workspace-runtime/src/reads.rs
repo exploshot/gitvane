@@ -35,6 +35,7 @@ use shared_types::{
     ImageBlobRead, JobId, RepositoryStatus, WorkingFileRead,
 };
 
+use crate::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
 use crate::dependency_reads::DependencyIndex;
 use crate::diff_stats_cache::DiffStatsCache;
 use crate::graph_cache::GraphCacheService;
@@ -57,6 +58,7 @@ const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const REVIEW_STORE_UNAVAILABLE: &str = "review thread store is unavailable for this read";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
+const CODE_INDEX_UNAVAILABLE: &str = "code index service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
 const METADATA_REFRESH_RETRIES: usize = 3;
 const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
@@ -426,6 +428,11 @@ pub enum ReadOperation {
         revision: Option<String>,
         pathspecs: Vec<String>,
     },
+    CodeSearch {
+        query: String,
+        limit: u32,
+    },
+    CodeIndexBuild {},
     FileBlame {
         path: String,
         revision: Option<String>,
@@ -565,6 +572,8 @@ pub enum ReadResult {
     BundleVerify(shared_types::BundleReport),
     ListTree(Vec<git_engine::TreeEntry>),
     GrepTree(git_engine::GrepReport),
+    CodeSearch(CodeSearchReport),
+    CodeIndexBuild(CodeIndexReport),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
     GraphRefsPage(GraphRefsPage),
@@ -679,6 +688,8 @@ impl ReadOperation {
             Self::ListTree { .. } => "list_tree",
             Self::ArchiveTree { .. } => "archive_tree",
             Self::GrepTree { .. } => "grep_tree",
+            Self::CodeSearch { .. } => "search_code",
+            Self::CodeIndexBuild {} => "build_code_index",
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::GraphRefsPage { .. } => "get_commit_graph_refs_page",
@@ -795,9 +806,11 @@ impl ReadOperation {
             | Self::ListTree { .. } => GitOperationKind::Read,
             Self::ArchiveTree { .. } | Self::GrepTree { .. } => GitOperationKind::HeavyRead,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
-            Self::GraphPage { .. } | Self::LogPage { .. } | Self::SubmoduleHistory { .. } => {
-                GitOperationKind::IndexedRead
-            }
+            Self::GraphPage { .. }
+            | Self::LogPage { .. }
+            | Self::SubmoduleHistory { .. }
+            | Self::CodeSearch { .. } => GitOperationKind::IndexedRead,
+            Self::CodeIndexBuild {} => GitOperationKind::CodeIndexBuild,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
@@ -898,6 +911,8 @@ impl ReadResult {
         into_bundle_verify => BundleVerify: shared_types::BundleReport,
         into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
         into_grep_tree => GrepTree: git_engine::GrepReport,
+        into_code_search => CodeSearch: CodeSearchReport,
+        into_code_index_build => CodeIndexBuild: CodeIndexReport,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
         into_graph_refs_page => GraphRefsPage: GraphRefsPage,
@@ -1047,6 +1062,8 @@ impl ReadResult {
                 | (Self::BundleVerify(_), ReadOperation::BundleVerify { .. })
                 | (Self::ListTree(_), ReadOperation::ListTree { .. })
                 | (Self::GrepTree(_), ReadOperation::GrepTree { .. })
+                | (Self::CodeSearch(_), ReadOperation::CodeSearch { .. })
+                | (Self::CodeIndexBuild(_), ReadOperation::CodeIndexBuild {})
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::GraphRefsPage(_), ReadOperation::GraphRefsPage { .. })
@@ -1065,6 +1082,7 @@ pub struct ReadServices {
     pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
     pub history_index: Option<Arc<HistoryIndexService>>,
     pub review_store: Option<ReviewStoreSource>,
+    pub code_index: Option<Arc<CodeIndexService>>,
 }
 
 #[derive(Clone)]
@@ -1332,7 +1350,7 @@ where
         Some(job) => job,
         None => named_job_for_request(
             operation.command_name(),
-            authority.admission.common(),
+            authority.admission.canonical(),
             &operation,
         )?,
     });
@@ -1377,6 +1395,13 @@ fn history_index(services: &ReadServices) -> Result<&Arc<HistoryIndexService>, E
         .history_index
         .as_ref()
         .ok_or_else(|| Error::Ipc { detail: HISTORY_INDEX_UNAVAILABLE.to_string() })
+}
+
+fn code_index(services: &ReadServices) -> Result<&CodeIndexService, Error> {
+    services
+        .code_index
+        .as_deref()
+        .ok_or_else(|| Error::Ipc { detail: CODE_INDEX_UNAVAILABLE.to_string() })
 }
 
 fn review_store(services: &ReadServices) -> Result<Arc<store::SqlStore>, Error> {
@@ -2173,6 +2198,16 @@ fn dispatch_read(
         ReadOperation::GrepTree { pattern, revision, pathspecs } => Ok(ReadResult::GrepTree(
             git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,
         )),
+        ReadOperation::CodeSearch { query, limit } => {
+            let common = authority.admission.common();
+            let report = code_index(services)?.search(path, common, &query, limit, checkpoint)?;
+            validated(ReadResult::CodeSearch(report), &ReadOperation::CodeSearch { query, limit })
+        }
+        ReadOperation::CodeIndexBuild {} => {
+            let common = authority.admission.common();
+            let report = code_index(services)?.build(path, common, checkpoint, progress)?;
+            Ok(ReadResult::CodeIndexBuild(report))
+        }
         ReadOperation::FileBlame { path: file, revision } => {
             progress(0, None)?;
             let blame = crate::file_inspection::blame(

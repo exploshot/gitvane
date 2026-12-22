@@ -22,6 +22,7 @@ use workspace_runtime::agent_run_accounts::initialize_model_pool;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::isolation_backend::MicroVmDetection;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -511,6 +512,7 @@ pub fn build_local_run_services(
         scheduler.clone(),
         Arc::clone(&store),
         bus.clone(),
+        Arc::new(CodeIndexService::new(root.clone())),
     ));
     let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
         .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;

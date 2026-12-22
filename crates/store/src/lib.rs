@@ -48,11 +48,11 @@ mod cache_compaction;
 mod cache_engine;
 mod cache_retention;
 mod cache_roles;
-mod code_index_cache;
-pub use code_index_cache::{
-    CODE_INDEX_AGGREGATE_BUDGET_BYTES, CODE_INDEX_NAMESPACE_BUDGET_BYTES,
-    CODE_INDEX_SHARD_MAX_BYTES, CODE_INDEX_TOKEN_MAX_BYTES, get_code_postings, get_code_symbols,
-    put_code_postings, put_code_symbols,
+mod code_index;
+pub use code_index::{
+    CODE_INDEX_BUDGET_BYTES, CODE_INDEX_FILE_NAME, CODE_INDEX_REPOSITORY_BUDGET_BYTES, CodeChunk,
+    CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodePosting, CodePostings, CodeSegment,
+    CodeSegmentEntry, CodeTreeFiles, unreadable_code_index,
 };
 mod ci_insights;
 mod commit_graph;
@@ -255,8 +255,9 @@ pub use cache_compaction::{
     CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
 };
 pub use cache_engine::{
-    CACHE_ENGINE_FILE_NAME, cache_engine_metrics, cache_engine_path, cache_engine_peer_metrics,
-    compact_cache_engine, inspect_cache_engine, open_cache_engine, verify_cache_engine,
+    CACHE_ENGINE_FILE_NAME, RebuildableEngine, cache_engine_metrics, cache_engine_path,
+    cache_engine_peer_metrics, compact_cache_engine, inspect_cache_engine, open_cache_engine,
+    verify_cache_engine,
 };
 pub use cache_roles::{
     CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, open_cache_store,

@@ -18,6 +18,7 @@ use shared_types::{
 use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
+use crate::code_index::CodeIndexService;
 use crate::credential_settlement::{CredentialSettlement, settle_credentials_off_runtime};
 use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
@@ -294,6 +295,7 @@ impl DashboardSession {
                 Arc::new(|_| Ok(())),
             ))),
             review_store: Some(crate::reads::ReviewStoreSource::ready(Arc::clone(&store))),
+            code_index: None,
         };
         let watches = RepositoryWatchHub::new(runtime);
         let statuses = Arc::new(StatusCoalescer::default());
@@ -328,6 +330,15 @@ impl DashboardSession {
             statuses,
             watches,
         })
+    }
+
+    pub fn with_code_index(mut self, code_index: Arc<CodeIndexService>) -> Self {
+        self.services.code_index = Some(code_index);
+        self
+    }
+
+    pub fn read_services(&self) -> ReadServices {
+        self.services.clone()
     }
 
     pub async fn mutate(

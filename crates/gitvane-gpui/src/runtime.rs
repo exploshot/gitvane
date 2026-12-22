@@ -21,7 +21,9 @@ use gitvane_core::account_email_logins::{
 };
 use gitvane_core::cli_provider::CreatedPullRequest;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
-use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::conflict_host::{
+    self, HostClient, HostDispatchError, HostHandle, HostServices, RunHost,
+};
 use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
@@ -162,6 +164,7 @@ use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
+use workspace_runtime::code_index::CodeIndexReport;
 use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
@@ -233,6 +236,7 @@ const HEAD_REVISION: &str = "HEAD";
 const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
+const RUN_HOST_OPERATION: &str = "run_host";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const PICTURE_OPERATION: &str = "read_picture";
@@ -705,7 +709,10 @@ async fn discover_lease_host() -> Result<Option<HostClient>> {
 
 async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
     match discover_lease_host().await? {
-        Some(host) => host.agent_leases(path).await.map_err(lease_host_error),
+        Some(host) => match host.agent_leases(path).await {
+            Err(error) if error.repository_not_open() => Ok(Vec::new()),
+            listed => listed.map_err(lease_host_error),
+        },
         None => Ok(Vec::new()),
     }
 }
@@ -1160,6 +1167,44 @@ impl RepositoryRuntime {
 
     pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
         resolve_run_services(&self.run_services, &self.session)
+    }
+
+    pub fn start_run_host(&self, data_dir: PathBuf) -> RuntimeFuture<Option<HostHandle>> {
+        let (running, starting) = (Arc::clone(&self.run_services), Arc::clone(&self.run_services));
+        let session = Arc::clone(&self.session);
+        let host = HostServices {
+            store: self.session.store(),
+            runs: RunHost {
+                running: Box::new(move || running.cell.get().cloned()),
+                start: Box::new(move || resolve_run_services(&starting, &session)),
+            },
+            scope: self.session.repository_scope(),
+            scheduler: self.session.scheduler(),
+            reads: self.session.read_services(),
+        };
+        let handle = self.handle.clone();
+        run_on(&self.handle, async move {
+            run_blocking(RUN_HOST_OPERATION, move || {
+                let resources =
+                    gitvane_core::agent_run_setup::discover_packaged_resource_directory()?;
+                conflict_host::start(&handle, &data_dir, resources, host)
+            })
+            .await
+        })
+    }
+
+    pub fn indexes_code(&self, path: &Path) -> bool {
+        !is_remote_path(path) && self.session.read_services().code_index.is_some()
+    }
+
+    pub fn build_code_index(&self, path: PathBuf, job: JobId) -> RuntimeFuture<CodeIndexReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read_as(path, ReadOperation::CodeIndexBuild {}, Some(job))
+                .await?
+                .into_code_index_build()
+        })
     }
 
     pub fn agent_tooling(&self) -> gitvane_core::agent_tooling::SharedToolingService {

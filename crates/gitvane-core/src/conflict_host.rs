@@ -1,9 +1,8 @@
 use crate::conflict_agent::{self, PausedNodeTarget};
-use agents::LeaseService;
+use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass, Result};
 use shared_types::AgentWorktreeLease;
-use shared_types::HistoryIndexStatus;
 use shared_types::agent_runtime::AgentRun;
 use std::io::ErrorKind;
 use std::os::fd::AsRawFd;
@@ -15,9 +14,8 @@ use store::SqlStore;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use workspace_runtime::agent_runs::RunServices;
-use workspace_runtime::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
-use workspace_runtime::jobs::GitOperationKind;
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const SOCKET_NAME: &str = "conflict-agent-host.sock";
@@ -30,9 +28,10 @@ const HOST_LOCK_WAIT: Duration = Duration::from_secs(10);
 const HOST_LOCK_POLL: Duration = Duration::from_millis(5);
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
+const HOST_READ_REFUSED: &str = "the GitVane app does not answer this read";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
-const MAX_MESSAGE_BYTES: usize = 64 * 1024;
-const MESSAGE_OVERFLOW_BYTES: u64 = MAX_MESSAGE_BYTES as u64 + 1;
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const DIRECTORY_PERMISSION_MASK: u32 = 0o777;
@@ -55,9 +54,9 @@ enum HostRequest {
         repository: PathBuf,
         lease_id: String,
     },
-    CommitIndexProgress {
+    Read {
         repository: PathBuf,
-        snapshot: String,
+        operation: Box<ReadOperation>,
     },
     Ping,
 }
@@ -69,7 +68,7 @@ enum HostResponse {
     ResourceDirectory(Option<PathBuf>),
     AgentLeases(Vec<AgentWorktreeLease>),
     AgentLeaseBroken,
-    CommitIndexProgress(HistoryIndexStatus),
+    Read(Box<ReadResult>),
     Alive,
     Failed(HostFailure),
 }
@@ -159,12 +158,17 @@ impl Drop for HostHandle {
     }
 }
 
+pub struct RunHost {
+    pub running: Box<dyn Fn() -> Option<Arc<RunServices>> + Send + Sync>,
+    pub start: Box<dyn Fn() -> Result<Arc<RunServices>> + Send + Sync>,
+}
+
 pub struct HostServices {
     pub store: Arc<SqlStore>,
-    pub services: Arc<RunServices>,
+    pub runs: RunHost,
     pub scope: Arc<RepositoryScope>,
-    pub leases: Arc<LeaseService>,
-    pub history: Arc<HistoryIndexService>,
+    pub scheduler: GitScheduler,
+    pub reads: ReadServices,
 }
 
 pub fn start(
@@ -172,7 +176,7 @@ pub fn start(
     data_dir: &Path,
     resource_dir: Option<PathBuf>,
     host: HostServices,
-) -> Result<HostHandle> {
+) -> Result<Option<HostHandle>> {
     let host = Arc::new(host);
     private_directory(data_dir)?;
     let _lock = HostLock::acquire(data_dir)?;
@@ -180,7 +184,7 @@ pub fn start(
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_socket() => {
             match std::os::unix::net::UnixStream::connect(&path) {
-                Ok(_) => return Err(unavailable()),
+                Ok(_) => return Ok(None),
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -239,7 +243,7 @@ pub fn start(
             });
         }
     });
-    Ok(HostHandle { path, marker, task })
+    Ok(Some(HostHandle { path, marker, task }))
 }
 
 fn write_marker(data_dir: &Path, marker: &Path, identity: &[u8]) -> Result<()> {
@@ -354,27 +358,55 @@ fn private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
+async fn read(
+    host: &HostServices,
+    repository: PathBuf,
+    operation: ReadOperation,
+) -> Result<ReadResult> {
+    if !matches!(
+        operation,
+        ReadOperation::CommitIndexProgress { .. }
+            | ReadOperation::CodeSearch { .. }
+            | ReadOperation::CodeIndexBuild {}
+    ) {
+        return Err(Error::Validation { reason: HOST_READ_REFUSED.to_owned() });
+    }
+    operation.validate_indexed_history()?;
+    execute_read(
+        Arc::clone(&host.scope),
+        &host.scheduler,
+        host.reads.clone(),
+        repository,
+        operation,
+        None,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+}
+
 async fn serve(
     mut stream: UnixStream,
     resource_dir: Option<PathBuf>,
     host: Arc<HostServices>,
 ) -> Result<()> {
     let store = Arc::clone(&host.store);
-    let services = Arc::clone(&host.services);
     let scope = Arc::clone(&host.scope);
-    let leases = Arc::clone(&host.leases);
-    let history = Arc::clone(&host.history);
-    let scheduler = history.scheduler();
-    let request: HostRequest = read_message(&mut stream).await?;
+    let peer = stream.peer_cred().map_err(|_| unavailable())?;
+    if peer.uid() != unsafe { libc::geteuid() } {
+        return Err(unavailable());
+    }
+    let request: HostRequest = read_message(&mut stream, MAX_REQUEST_BYTES).await?;
     let response = match request {
         HostRequest::Dispatch { repository, operation_id, branch_name, account_id, model_id } => {
             let dispatched = async {
-                let admission = scope.admit(&repository).map_err(|_| {
-                    Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable }
+                let admission = scope.admit(&repository).map_err(|error| match error {
+                    Error::RepositoryNotInSession { .. } => error,
+                    _ => Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable },
                 })?;
                 let admission = workspace_runtime::conflict_agent::ConflictAgentAdmission::new(
                     scope, admission,
                 )?;
+                let services = (host.runs.start)()?;
                 conflict_agent::dispatch(
                     store.as_ref(),
                     services.as_ref(),
@@ -398,6 +430,10 @@ async fn serve(
         HostRequest::ResourceDirectory => HostResponse::ResourceDirectory(resource_dir),
         HostRequest::AgentLeases { repository } => {
             let listed = (|| {
+                let Some(services) = (host.runs.running)() else {
+                    return Ok(Vec::new());
+                };
+                let leases = services.lease_service();
                 let admission = scope.admit(&repository)?;
                 let path = admission.canonical().to_str().ok_or_else(unavailable)?;
                 scope.with_valid_admission(&admission, || {
@@ -413,6 +449,9 @@ async fn serve(
         }
         HostRequest::BreakAgentLease { repository, lease_id } => {
             let broken = (|| {
+                let services = (host.runs.running)()
+                    .ok_or_else(|| Error::AgentLeaseNotFound { lease_id: lease_id.clone() })?;
+                let leases = services.lease_service();
                 let admission = scope.admit(&repository)?;
                 scope.with_valid_admission(&admission, || {
                     workspace_runtime::agent_leases::break_agent_lease(
@@ -427,46 +466,15 @@ async fn serve(
                 Err(error) => HostResponse::Failed(error.into()),
             }
         }
-        HostRequest::CommitIndexProgress { repository, snapshot } => {
-            let progress = async {
-                let request = ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() };
-                let job = workspace_runtime::jobs::named_job_for_request(
-                    "commit-index-progress",
-                    &repository,
-                    &request,
-                )?;
-                scheduler
-                    .run(
-                        GitOperationKind::IndexedRead,
-                        Some(repository.clone()),
-                        Some(job),
-                        move |context| {
-                            context.checkpoint()?;
-                            request.validate_indexed_history()?;
-                            let admission = Arc::new(scope.admit(&repository)?);
-                            let history_admission = HistoryAdmission::new(
-                                Arc::clone(&scope),
-                                admission,
-                                HistoryOwner::in_process(),
-                            )?;
-                            let status = history.progress(&history_admission, &snapshot)?;
-                            ReadResult::CommitIndexProgress(status.clone())
-                                .validate_indexed_history(&request)?;
-                            context.checkpoint()?;
-                            Ok(status)
-                        },
-                    )
-                    .await
-            }
-            .await;
-            match progress {
-                Ok(status) => HostResponse::CommitIndexProgress(status),
+        HostRequest::Read { repository, operation } => {
+            match read(&host, repository, *operation).await {
+                Ok(result) => HostResponse::Read(Box::new(result)),
                 Err(error) => HostResponse::Failed(error.into()),
             }
         }
         HostRequest::Ping => HostResponse::Alive,
     };
-    write_message(&mut stream, &response).await
+    write_message(&mut stream, &response, MAX_RESPONSE_BYTES).await
 }
 
 pub struct HostClient {
@@ -517,8 +525,13 @@ impl HostClient {
             }
             Ok(Err(_)) | Err(_) => return Err(unreadable_gui_host()),
         };
-        write_message(&mut stream, &HostRequest::Ping).await.map_err(|_| unreadable_gui_host())?;
-        match read_message(&mut stream).await.map_err(|_| unreadable_gui_host())? {
+        write_message(&mut stream, &HostRequest::Ping, MAX_REQUEST_BYTES)
+            .await
+            .map_err(|_| unreadable_gui_host())?;
+        match read_message(&mut stream, MAX_RESPONSE_BYTES)
+            .await
+            .map_err(|_| unreadable_gui_host())?
+        {
             HostResponse::Alive => Ok(Some(client)),
             _ => Err(unreadable_gui_host()),
         }
@@ -563,14 +576,14 @@ impl HostClient {
         }
     }
 
-    pub async fn commit_index_progress(
+    pub async fn read(
         &self,
         repository: PathBuf,
-        snapshot: String,
-    ) -> std::result::Result<HistoryIndexStatus, HostDispatchError> {
-        let request = HostRequest::CommitIndexProgress { repository, snapshot };
+        operation: ReadOperation,
+    ) -> std::result::Result<ReadResult, HostDispatchError> {
+        let request = HostRequest::Read { repository, operation: Box::new(operation) };
         match self.exchange(&request).await.map_err(HostDispatchError::Unavailable)? {
-            HostResponse::CommitIndexProgress(status) => Ok(status),
+            HostResponse::Read(result) => Ok(*result),
             HostResponse::Failed(failure) => Err(HostDispatchError::Failure(failure)),
             _ => Err(HostDispatchError::Unavailable(unavailable())),
         }
@@ -616,8 +629,8 @@ impl HostClient {
                     unavailable()
                 }
             })?;
-        write_message(&mut stream, request).await?;
-        read_message(&mut stream).await
+        write_message(&mut stream, request, MAX_REQUEST_BYTES).await?;
+        read_message(&mut stream, MAX_RESPONSE_BYTES).await
     }
 }
 
@@ -626,21 +639,36 @@ pub enum HostDispatchError {
     Failure(HostFailure),
 }
 
-async fn read_message<T: for<'de> Deserialize<'de>>(stream: &mut UnixStream) -> Result<T> {
+impl HostDispatchError {
+    pub fn repository_not_open(&self) -> bool {
+        let not_open = Error::RepositoryNotInSession { path: None };
+        matches!(self, Self::Failure(failure) if failure.code == not_open.code())
+    }
+}
+
+async fn read_message<T: for<'de> Deserialize<'de>>(
+    stream: &mut UnixStream,
+    maximum: usize,
+) -> Result<T> {
     let mut bytes = Vec::new();
-    tokio::time::timeout(IO_TIMEOUT, stream.take(MESSAGE_OVERFLOW_BYTES).read_to_end(&mut bytes))
+    let limit = u64::try_from(maximum).map_err(|_| unavailable())?.saturating_add(1);
+    tokio::time::timeout(IO_TIMEOUT, stream.take(limit).read_to_end(&mut bytes))
         .await
         .map_err(|_| unavailable())?
         .map_err(|_| unavailable())?;
-    if bytes.len() > MAX_MESSAGE_BYTES {
+    if bytes.len() > maximum {
         return Err(unavailable());
     }
     serde_json::from_slice(&bytes).map_err(|_| unavailable())
 }
 
-async fn write_message<T: Serialize>(stream: &mut UnixStream, message: &T) -> Result<()> {
+async fn write_message<T: Serialize>(
+    stream: &mut UnixStream,
+    message: &T,
+    maximum: usize,
+) -> Result<()> {
     let bytes = serde_json::to_vec(message).map_err(|_| unavailable())?;
-    if bytes.len() > MAX_MESSAGE_BYTES {
+    if bytes.len() > maximum {
         return Err(unavailable());
     }
     tokio::time::timeout(IO_TIMEOUT, async {

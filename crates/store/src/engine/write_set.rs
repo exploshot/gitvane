@@ -102,6 +102,16 @@ impl WriteSet {
         self.writes.is_empty()
     }
 
+    pub fn staged_bytes(&self) -> u64 {
+        self.writes
+            .iter()
+            .map(|write| match &write.mutation {
+                Mutation::Put(value) => (write.physical_key.len() + value.len()) as u64,
+                Mutation::Delete | Mutation::DeletePrefix => 0,
+            })
+            .sum()
+    }
+
     pub fn durability(&self) -> DurabilityClass {
         self.durability
     }

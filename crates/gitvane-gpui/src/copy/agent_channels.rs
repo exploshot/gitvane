@@ -133,6 +133,7 @@ pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
         GitVaneTool::CodeGrep => "Code grep",
         GitVaneTool::CodeTree => "Code tree",
         GitVaneTool::BlobRead => "Blob read",
+        GitVaneTool::CodeSearch => "Code search",
     }
 }
 

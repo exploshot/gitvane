@@ -8,7 +8,7 @@ pub use shared_types::MAX_ADVISORY_REJECTED_PACKAGES as MAX_CORPUS_REJECTED_PACK
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Arc;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
@@ -19,7 +19,7 @@ use shared_types::{
 
 use crate::engine::{
     ADVISORY_PACKAGES, ADVISORY_PROVENANCE, ADVISORY_REJECTED, DEFAULT_COMMIT_LIMITS, Engine,
-    Snapshot, WriteSet,
+    Snapshot, WriteSet, open_shared,
 };
 use crate::error::store_failure;
 use crate::secure_fs::create_private_file;
@@ -33,8 +33,6 @@ const INVALID_PATH: &str = "corpus path must be bounded UTF-8";
 const FUTURE_TIMESTAMP: &str = "corpus timestamp is in the future";
 const MARKER_OVERHEAD_BYTES: u64 = 16;
 
-static OPEN_ENGINES: Mutex<BTreeMap<PathBuf, Weak<Engine>>> = Mutex::new(BTreeMap::new());
-
 pub struct AdvisoryStore {
     engine: Arc<Engine>,
     path: PathBuf,
@@ -42,17 +40,10 @@ pub struct AdvisoryStore {
 }
 
 fn open_engine(path: &Path) -> Result<Arc<Engine>> {
-    let mut open = OPEN_ENGINES
-        .lock()
-        .map_err(|error| store_failure("open", OPERATION, &error.to_string()))?;
-    open.retain(|_, engine| engine.strong_count() > 0);
-    if let Some(engine) = open.get(path).and_then(Weak::upgrade) {
-        return Ok(engine);
-    }
-    create_private_file(path)?;
-    let engine = Arc::new(Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS)?);
-    open.insert(path.to_path_buf(), Arc::downgrade(&engine));
-    Ok(engine)
+    open_shared(path, |path| {
+        create_private_file(path)?;
+        Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS)
+    })
 }
 
 impl AdvisoryStore {

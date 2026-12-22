@@ -18,6 +18,7 @@ use store::SqlStore;
 use workspace_runtime::agent_bus::{BusReconcileReport, BusReconciler, BusService};
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 
@@ -138,31 +139,34 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
                 Target::Local(local) => {
                     let root = data_dir::app_data_dir()?;
                     if let Some(host) = HostClient::discover(root.clone()).await? {
-                        let run = host
+                        let dispatched = host
                             .dispatch(
                                 local.path().to_path_buf(),
-                                operation_id,
-                                branch_name,
-                                account_id,
-                                model_id,
+                                operation_id.clone(),
+                                branch_name.clone(),
+                                account_id.clone(),
+                                model_id.clone(),
                             )
-                            .await
-                            .map_err(host_dispatch_error)?;
-                        let store = store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
-                        return wait_for_persisted_run_settlement(
-                            &store,
-                            local,
-                            run.run_id,
-                            async {
-                                loop {
-                                    tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
-                                    if host.ping().await.is_err() {
-                                        return;
+                            .await;
+                        if !dispatched.as_ref().is_err_and(HostDispatchError::repository_not_open) {
+                            let run = dispatched.map_err(host_dispatch_error)?;
+                            let store =
+                                store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
+                            return wait_for_persisted_run_settlement(
+                                &store,
+                                local,
+                                run.run_id,
+                                async {
+                                    loop {
+                                        tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
+                                        if host.ping().await.is_err() {
+                                            return;
+                                        }
                                     }
-                                }
-                            },
-                        )
-                        .await;
+                                },
+                            )
+                            .await;
+                        }
                     }
                     let remote = Remote::discover_for_repository(local.path())
                         .await?
@@ -467,6 +471,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         scheduler.clone(),
         Arc::clone(&store),
         Some(bus.clone()),
+        Arc::new(CodeIndexService::new(root.clone())),
     ));
     let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory();
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(

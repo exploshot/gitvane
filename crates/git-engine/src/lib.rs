@@ -102,7 +102,9 @@ pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
 mod tree_search;
-pub use code_index::{BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, SymbolKind, blob_symbols};
+pub use code_index::{
+    BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, CodeIndexReader, IndexableFile, SymbolKind, code_symbols,
+};
 pub use structural_policy::StructuralPolicy;
 mod ref_transaction;
 mod ref_write;

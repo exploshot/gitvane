@@ -6,7 +6,8 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
     CACHE_ENGINE_UNAVAILABLE, DESCRIPTOR_LIMIT_RAISE_FAILED, ISSUE_CACHE_RECONCILE_FAILED,
-    LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+    LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, RUN_HOST_FAILED,
+    WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -257,6 +258,24 @@ fn main() {
                         Some(detail),
                         cx,
                     );
+                }
+            })
+            .detach();
+            let hosting = repository_runtime.start_run_host(data_dir.clone());
+            let host_messages = messages.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| match hosting.await {
+                Ok(Some(host)) => cx.update(|cx| {
+                    let mut host = Some(host);
+                    cx.on_app_quit(move |_| {
+                        drop(host.take());
+                        async {}
+                    })
+                    .detach()
+                }),
+                Ok(None) => {}
+                Err(error) => {
+                    let detail = Some(error.to_string());
+                    deliver_from_task(&host_messages, RUN_HOST_FAILED, detail, cx)
                 }
             })
             .detach();

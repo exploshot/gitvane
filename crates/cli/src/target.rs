@@ -3,7 +3,7 @@ use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, expect_read, expect_variant, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
-use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
 use gitvane_core::remote_routing::settle_read;
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
@@ -30,6 +30,7 @@ use tokio::net::UnixStream;
 use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
+    code_index::CodeIndexService,
     credential_settlement::settle_credentials_off_runtime,
     daemon_runtime::{
         self, DISCOVERY_TIMEOUT, RUNTIME_INSPECTION_OPERATION, RuntimeBase, RuntimeFault,
@@ -456,6 +457,32 @@ impl Target {
                 }
             }
         }
+    }
+
+    pub async fn read_code(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
+        let Self::Local(local) = self else {
+            return self.read(operation).await;
+        };
+        if let Some(app) = running_app().await? {
+            match app.read(local.path.clone(), operation.clone()).await {
+                Ok(result) => {
+                    result.validate_indexed_history(&operation)?;
+                    return Ok(result);
+                }
+                Err(error) if error.repository_not_open() => {}
+                Err(HostDispatchError::Unavailable(_)) => {}
+                Err(HostDispatchError::Failure(failure)) => return Err(host_failure(failure)),
+            }
+        }
+        let daemon =
+            Remote::discover_for_repository_at(&local.path, local.owner_runtime.as_deref()).await?;
+        let Some(daemon) = daemon else {
+            return local.read(operation).await;
+        };
+        let daemon = Self::Remote(Box::new(daemon));
+        let read = daemon.read(operation).await;
+        let closed = daemon.close().await;
+        Failure::settle(read, closed)
     }
 
     pub async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
@@ -956,11 +983,22 @@ fn agent_lease_host_error(error: HostDispatchError) -> Failure {
             owner: UNREADABLE_GUI_HOST,
         }
         .into(),
-        HostDispatchError::Failure(failure) => Failure::Host {
-            code: failure.code,
-            class: failure.class.into(),
-            message: failure.message,
-        },
+        HostDispatchError::Failure(failure) => host_failure(failure),
+    }
+}
+
+fn host_failure(failure: HostFailure) -> Failure {
+    Failure::Host { code: failure.code, class: failure.class.into(), message: failure.message }
+}
+
+async fn running_app() -> Result<Option<HostClient>, Failure> {
+    match HostClient::discover(data_dir::app_data_dir()?).await {
+        Err(
+            Error::AgentLeaseOwnerStale
+            | Error::ProcessStateUnavailable { .. }
+            | Error::AgentRun { .. },
+        ) => Ok(None),
+        found => Ok(found?),
     }
 }
 
@@ -1051,9 +1089,10 @@ impl Local {
     async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
         let mut leases = Vec::new();
         if let Some(host) = live_agent_lease_host().await? {
-            leases.extend(
-                host.agent_leases(self.path.clone()).await.map_err(agent_lease_host_error)?,
-            );
+            match host.agent_leases(self.path.clone()).await {
+                Err(error) if error.repository_not_open() => {}
+                listed => leases.extend(listed.map_err(agent_lease_host_error)?),
+            }
         }
         let daemon = Remote::discover_for_repository_with_lease_guard(
             &self.path,
@@ -1118,6 +1157,9 @@ impl Local {
             graph_pages: Some(Arc::new(Mutex::new(pages))),
             history_index: Some(Arc::new(history_index)),
             review_store: None,
+            code_index: Some(Arc::new(CodeIndexService::new(
+                workspace_runtime::app_data::app_data_dir(),
+            ))),
         };
         let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
             canonical.clone(),
@@ -1348,18 +1390,12 @@ impl Local {
                 .await
                 .map_err(|_| history_progress_unavailable())?
                 .ok_or_else(history_progress_unavailable)?;
-            let status = host
-                .commit_index_progress(self.path.clone(), snapshot.clone())
-                .await
-                .map_err(|error| match error {
+            let result = host.read(self.path.clone(), operation.clone()).await.map_err(
+                |error| match error {
                     HostDispatchError::Unavailable(_) => history_progress_unavailable(),
-                    HostDispatchError::Failure(failure) => Failure::Host {
-                        code: failure.code,
-                        class: failure.class.into(),
-                        message: failure.message,
-                    },
-                })?;
-            let result = ReadResult::CommitIndexProgress(status);
+                    HostDispatchError::Failure(failure) => host_failure(failure),
+                },
+            )?;
             result.validate_indexed_history(&operation)?;
             return Ok(result);
         }

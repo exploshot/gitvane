@@ -43,6 +43,7 @@ pub enum GitOperationKind {
     InitialGraph,
     BackgroundRead,
     IndexBuild,
+    CodeIndexBuild,
     DiffFiles,
     Mutation,
     TransportMutation,
@@ -59,9 +60,10 @@ pub enum JobLane {
 impl GitOperationKind {
     pub fn lane(self) -> JobLane {
         match self {
-            Self::BackgroundRead | Self::IndexBuild | Self::BackgroundTransportMutation => {
-                JobLane::Background
-            }
+            Self::BackgroundRead
+            | Self::IndexBuild
+            | Self::CodeIndexBuild
+            | Self::BackgroundTransportMutation => JobLane::Background,
             _ => JobLane::Interactive,
         }
     }
@@ -230,6 +232,7 @@ struct Inner {
     initial_graph: Arc<Semaphore>,
     background: Arc<Semaphore>,
     index_build: Arc<Semaphore>,
+    code_index_build: Arc<Semaphore>,
     diff_files: Arc<Semaphore>,
     mutations: Arc<Semaphore>,
     background_transport: Arc<Semaphore>,
@@ -492,6 +495,7 @@ impl GitScheduler {
                 initial_graph: Arc::new(Semaphore::new(INITIAL_GRAPH_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
                 index_build: Arc::new(Semaphore::new(INDEX_BUILD_SLOT_CAPACITY)),
+                code_index_build: Arc::new(Semaphore::new(INDEX_BUILD_SLOT_CAPACITY)),
                 diff_files: Arc::new(Semaphore::new(DIFF_FILES_SLOT_CAPACITY)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 background_transport: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
@@ -1110,6 +1114,7 @@ impl GitScheduler {
             }
             (_, GitOperationKind::DiffFiles) => &self.inner.diff_files,
             (_, GitOperationKind::IndexBuild) => &self.inner.index_build,
+            (_, GitOperationKind::CodeIndexBuild) => &self.inner.code_index_build,
             (JobLane::Background, _) => &self.inner.background,
             (_, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => &self.inner.reads,
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
@@ -1592,7 +1597,9 @@ impl GitScheduler {
                     Some(slot)
                 }
             }
-        } else if lane == JobLane::Background && kind != GitOperationKind::DiffFiles {
+        } else if lane == JobLane::Background
+            && !matches!(kind, GitOperationKind::DiffFiles | GitOperationKind::CodeIndexBuild)
+        {
             match repository {
                 None => None,
                 Some(path) => {

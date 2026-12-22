@@ -224,13 +224,6 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(crate::schema::COMMIT_INDEX_ROW_ORDER)
         .map_err(store_err("open_table", crate::schema::COMMIT_INDEX_ROW_ORDER.name()))?;
-    for table in [crate::schema::CODE_SYMBOLS_CACHE_TABLE, crate::schema::CODE_POSTINGS_CACHE_TABLE]
-    {
-        write_txn.open_table(table).map_err(store_err("open_table", table.name()))?;
-    }
-    write_txn
-        .open_table(crate::schema::CODE_INDEX_RECENCY_TABLE)
-        .map_err(store_err("open_table", crate::schema::CODE_INDEX_RECENCY_TABLE.name()))?;
     crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())

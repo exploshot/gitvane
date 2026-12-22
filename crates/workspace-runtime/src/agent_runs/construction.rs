@@ -348,6 +348,10 @@ impl RunServices {
         self
     }
 
+    pub fn lease_service(&self) -> Arc<LeaseService> {
+        Arc::clone(&self.leases)
+    }
+
     pub fn bus(&self) -> Option<&BusService> {
         self.bus.as_ref()
     }

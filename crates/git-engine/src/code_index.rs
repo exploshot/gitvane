@@ -1,18 +1,24 @@
 use std::ops::Range;
+use std::path::Path;
 use std::time::Instant;
 
+use git2::{AttrCheckFlags, AttrValue, Repository};
 use shared_errors::{CodeIndexSkip, Error, Result};
 use tree_sitter::{Node, ParseOptions, Parser, Point};
 
-use crate::repository::open_repository;
-use crate::structural_identity::BlobOid;
+use crate::diff::head_tree;
+use crate::file_inspection::tracked_files;
+use crate::repository::{git_err, open_repository};
 use crate::structural_parse::{
     MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES, MAX_STRUCTURAL_PARSE_DURATION, StructuralLanguage,
-    grammar_for,
+    grammar_for, language_for_path,
 };
 
 pub const CODE_INDEX_MAX_BLOB_BYTES: usize = 512 * 1024;
-const CODE_INDEX_MAX_CHUNK_BYTES: usize = 4 * 1024;
+const REGULAR_FILE_MODES: [i32; 2] = [0o100_644, 0o100_755];
+const LINGUIST_ATTRIBUTES: [&str; 2] = ["linguist-vendored", "linguist-generated"];
+const ATTRIBUTE_TRUE: &str = "true";
+const ATTRIBUTE_FALSE: &str = "false";
 
 const FIRST_LINE_NUMBER: usize = 1;
 const JSON_KEY_KIND: &str = "pair";
@@ -44,60 +50,100 @@ pub enum SymbolKind {
 pub struct BlobSymbol {
     pub name: String,
     pub kind: SymbolKind,
-    pub bytes: Range<usize>,
     pub lines: Range<usize>,
-    pub chunk: Range<usize>,
 }
 
-pub fn blob_symbols(
-    repo_path: &str,
-    blob_oid: &str,
-    language: StructuralLanguage,
-) -> Result<Vec<BlobSymbol>> {
-    let blob_oid = BlobOid::parse(blob_oid)?;
-    let repository = open_repository(repo_path)?;
-    let oid = crate::validation::parse_repository_oid(&repository, blob_oid.as_str()).map_err(
-        |error| Error::Git { operation: "parse_code_index_oid", detail: error.to_string() },
-    )?;
-    let odb = repository.odb().map_err(|error| Error::Git {
-        operation: "open_code_index_odb",
-        detail: error.to_string(),
-    })?;
-    let (size, _) = odb.read_header(oid).map_err(|error| Error::Git {
-        operation: "read_code_index_header",
-        detail: error.to_string(),
-    })?;
-    if size > CODE_INDEX_MAX_BLOB_BYTES {
-        return Err(skipped(CodeIndexSkip::Oversize {
-            bytes: size,
-            limit: CODE_INDEX_MAX_BLOB_BYTES,
-        }));
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexableFile {
+    pub path: String,
+    pub blob_oid: String,
+}
+
+pub struct CodeIndexReader {
+    repository: Repository,
+}
+
+impl CodeIndexReader {
+    pub fn open(repo_path: &str) -> Result<Self> {
+        Ok(Self { repository: open_repository(repo_path)? })
     }
-    let blob = repository.find_blob(oid).map_err(|error| Error::Git {
-        operation: "read_code_index_blob",
-        detail: error.to_string(),
-    })?;
-    extract_symbols(blob.content(), language)
+
+    pub fn head_tree(&self) -> Result<Option<String>> {
+        Ok(head_tree(&self.repository)?.map(|tree| tree.id().to_string()))
+    }
+
+    pub fn tree_files(&self, tree: &str) -> Result<Vec<IndexableFile>> {
+        Ok(tracked_files(&self.repository, Some(tree))?
+            .into_iter()
+            .filter(|file| REGULAR_FILE_MODES.contains(&file.mode))
+            .filter_map(|file| {
+                let path = std::str::from_utf8(&file.path).ok()?.to_owned();
+                Some(IndexableFile { path, blob_oid: file.id.to_string() })
+            })
+            .collect())
+    }
+
+    pub fn is_ignored(&self, path: &str) -> Result<bool> {
+        self.repository
+            .is_path_ignored(Path::new(path))
+            .map_err(|error| git_err("check_code_index_ignore", error))
+    }
+
+    pub fn linguist_exclusion(&self, path: &str) -> Result<Option<bool>> {
+        let mut decided = None;
+        for name in LINGUIST_ATTRIBUTES {
+            let value = self
+                .repository
+                .get_attr_bytes(Path::new(path), name, AttrCheckFlags::INDEX_ONLY)
+                .map_err(|error| git_err("read_code_index_attribute", error))?;
+            match AttrValue::from_bytes(value) {
+                AttrValue::True | AttrValue::String(ATTRIBUTE_TRUE) => return Ok(Some(true)),
+                AttrValue::False | AttrValue::String(ATTRIBUTE_FALSE) => decided = Some(false),
+                _ => {}
+            }
+        }
+        Ok(decided)
+    }
+
+    pub fn text(&self, blob_oid: &str) -> Result<String> {
+        let oid = crate::validation::parse_repository_oid(&self.repository, blob_oid)
+            .map_err(|error| git_err("parse_code_index_oid", error))?;
+        let odb = self.repository.odb().map_err(|error| git_err("open_code_index_odb", error))?;
+        let size = match odb.read_header(oid) {
+            Ok((size, _)) => size,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {
+                return Err(skipped(CodeIndexSkip::Absent));
+            }
+            Err(error) => return Err(git_err("read_code_index_header", error)),
+        };
+        if size > CODE_INDEX_MAX_BLOB_BYTES {
+            return Err(skipped(CodeIndexSkip::Oversize {
+                bytes: size,
+                limit: CODE_INDEX_MAX_BLOB_BYTES,
+            }));
+        }
+        let blob = self
+            .repository
+            .find_blob(oid)
+            .map_err(|error| git_err("read_code_index_blob", error))?;
+        if blob.content().contains(&0) {
+            return Err(skipped(CodeIndexSkip::Binary));
+        }
+        std::str::from_utf8(blob.content())
+            .map(str::to_owned)
+            .map_err(|_| skipped(CodeIndexSkip::NotUtf8))
+    }
 }
 
 fn skipped(reason: CodeIndexSkip) -> Error {
     Error::CodeIndexSkipped { reason }
 }
 
-fn extract_symbols(source: &[u8], language: StructuralLanguage) -> Result<Vec<BlobSymbol>> {
-    if language == StructuralLanguage::VueScript {
-        return Err(skipped(CodeIndexSkip::UnsupportedLanguage));
-    }
-    if source.len() > CODE_INDEX_MAX_BLOB_BYTES {
-        return Err(skipped(CodeIndexSkip::Oversize {
-            bytes: source.len(),
-            limit: CODE_INDEX_MAX_BLOB_BYTES,
-        }));
-    }
-    if source.contains(&0) {
-        return Err(skipped(CodeIndexSkip::Binary));
-    }
-    let text = std::str::from_utf8(source).map_err(|_| skipped(CodeIndexSkip::NotUtf8))?;
+pub fn code_symbols(path: &str, text: &str) -> Result<Vec<BlobSymbol>> {
+    let language = language_for_path(path)
+        .filter(|language| *language != StructuralLanguage::VueScript)
+        .ok_or_else(|| skipped(CodeIndexSkip::UnsupportedLanguage))?;
+    let source = text.as_bytes();
     let mut parser = Parser::new();
     parser.set_language(&grammar_for(language)).map_err(|error| Error::Git {
         operation: "set_code_index_language",
@@ -225,12 +271,7 @@ fn build_symbol(
     } else {
         raw.to_owned()
     };
-    let bytes = node.start_byte()..node.end_byte();
     let lines = (node.start_position().row + FIRST_LINE_NUMBER)
         ..(node.end_position().row + FIRST_LINE_NUMBER);
-    let mut chunk_end = bytes.end.min(bytes.start + CODE_INDEX_MAX_CHUNK_BYTES);
-    while !text.is_char_boundary(chunk_end) {
-        chunk_end -= 1;
-    }
-    Ok(Some(BlobSymbol { name, kind, chunk: bytes.start..chunk_end, bytes, lines }))
+    Ok(Some(BlobSymbol { name, kind, lines }))
 }

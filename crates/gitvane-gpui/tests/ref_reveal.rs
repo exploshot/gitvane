@@ -433,7 +433,7 @@ fn clearing_selection_for_the_composer_supersedes_a_pending_reveal() {
     let session = open_session(&tokio, data.path());
     let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
-    let first_job = mounted.started_jobs();
+    let first_job = mounted.next_job_id();
     click_support::click(mounted.cx, ref_row_selector(&id));
     click_support::click(
         mounted.cx,

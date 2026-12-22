@@ -435,8 +435,9 @@ fn staged_references(repo: &Repository, stage: &str) -> Result<BTreeMap<String, 
 
 fn remove_staging(repo: &Repository, stage: &str) -> Result<(), Error> {
     for (name, _) in staged_references(repo, stage)? {
-        let mut reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
-        reference.delete().map_err(|_| transport_failed())?;
+        let reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
+        crate::ref_transaction::delete_reference(repo, &reference)
+            .map_err(|_| transport_failed())?;
     }
     Ok(())
 }
@@ -444,8 +445,9 @@ fn remove_staging(repo: &Repository, stage: &str) -> Result<(), Error> {
 fn remove_stale_staging(repo: &Repository) -> Result<(), Error> {
     let prefix = format!("{STAGING_PREFIX}{PATH_SEPARATOR}");
     for (name, _) in references(repo)?.into_iter().filter(|(name, _)| name.starts_with(&prefix)) {
-        let mut reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
-        reference.delete().map_err(|_| transport_failed())?;
+        let reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
+        crate::ref_transaction::delete_reference(repo, &reference)
+            .map_err(|_| transport_failed())?;
     }
     Ok(())
 }
@@ -550,15 +552,17 @@ fn publish_staging(
     for prefix in prune_prefixes {
         for name in before.keys().filter(|name| name.starts_with(&prefix)) {
             if !desired.contains_key(name) {
-                let mut reference = repo.find_reference(name).map_err(|_| transport_failed())?;
-                reference.delete().map_err(|_| transport_failed())?;
+                let reference = repo.find_reference(name).map_err(|_| transport_failed())?;
+                crate::ref_transaction::delete_reference(repo, &reference)
+                    .map_err(|_| transport_failed())?;
             }
         }
     }
     for name in prune_exact {
         if before.contains_key(&name) && !desired.contains_key(&name) {
-            let mut reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
-            reference.delete().map_err(|_| transport_failed())?;
+            let reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
+            crate::ref_transaction::delete_reference(repo, &reference)
+                .map_err(|_| transport_failed())?;
         }
     }
     for (name, oid) in desired {

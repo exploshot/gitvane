@@ -882,7 +882,8 @@ fn add_worktree_from_tracking_branch(
         repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
     if let Err(err) = local.set_upstream(Some(upstream.as_str())) {
         let original = git_err(ADD_OPERATION, err);
-        let cleanup = local.delete().map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
+        let cleanup = crate::ref_transaction::delete_branch(repo, &local)
+            .map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
         return Err(with_rollback(original, cleanup));
     }
     match add_worktree_with_placement(
@@ -1432,8 +1433,7 @@ fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error>
 
 fn delete_created_branch(repo: &Repository, branch_name: &str) -> Result<(), Error> {
     repo.find_branch(branch_name, BranchType::Local)
-        .map_err(|error| git_err(ADD_OPERATION, error))?
-        .delete()
+        .and_then(|branch| crate::ref_transaction::delete_branch(repo, &branch))
         .map_err(|error| git_err(ADD_OPERATION, error))
 }
 

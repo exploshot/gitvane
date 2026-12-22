@@ -44,7 +44,45 @@ pub(crate) fn run(
     refs: PushRefs<'_>,
 ) -> Result<Option<PushWarning>, Error> {
     let PushRefs { local_ref, local_oid, remote_ref, remote_oid } = refs;
-    let hook = hook_path(repo, environment)?;
+    let input = if local_oid == remote_oid {
+        String::new()
+    } else {
+        let source_ref = match local_ref {
+            Some(reference) => reference,
+            None => DELETE_REF,
+        };
+        let object_name = local_oid.or(remote_oid).ok_or_else(hook_failed)?;
+        let absent_oid = ABSENT_OBJECT_DIGIT.repeat(object_name.to_string().len());
+        let source_oid = match local_oid {
+            Some(oid) => oid.to_string(),
+            None => absent_oid.clone(),
+        };
+        let destination_oid = match remote_oid {
+            Some(oid) => oid.to_string(),
+            None => absent_oid,
+        };
+        format!(
+            "{source_ref}{FIELD_SEPARATOR}{source_oid}{FIELD_SEPARATOR}{remote_ref}{FIELD_SEPARATOR}{destination_oid}{LINE_END}"
+        )
+    };
+    run_hook(repo, environment, HOOK_NAME, &[remote_name, remote_url], &input, |stderr| {
+        Error::PushHookRejected {
+            remote_name: remote_name.to_owned(),
+            hook: HOOK_NAME.to_owned(),
+            stderr,
+        }
+    })
+}
+
+pub(crate) fn run_hook(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+    name: &'static str,
+    arguments: &[&str],
+    input: &str,
+    rejected: impl FnOnce(String) -> Error,
+) -> Result<Option<PushWarning>, Error> {
+    let hook = hook_path(repo, environment, name)?;
     #[cfg(unix)]
     match rustix::fs::access(&hook, Access::EXEC_OK) {
         Ok(()) => {}
@@ -85,8 +123,7 @@ pub(crate) fn run(
     let stderr_file = tempfile::tempfile().map_err(|_| hook_failed())?;
     let mut command = Command::new(&hook);
     command
-        .arg(remote_name)
-        .arg(remote_url)
+        .args(arguments)
         .current_dir(directory)
         .env(GIT_DIR, repo.path())
         .env_remove(GIT_COMMON_DIR)
@@ -101,27 +138,6 @@ pub(crate) fn run(
             command.env_remove(GIT_WORK_TREE);
         }
     }
-    let input = if local_oid == remote_oid {
-        String::new()
-    } else {
-        let source_ref = match local_ref {
-            Some(reference) => reference,
-            None => DELETE_REF,
-        };
-        let object_name = local_oid.or(remote_oid).ok_or_else(hook_failed)?;
-        let absent_oid = ABSENT_OBJECT_DIGIT.repeat(object_name.to_string().len());
-        let source_oid = match local_oid {
-            Some(oid) => oid.to_string(),
-            None => absent_oid.clone(),
-        };
-        let destination_oid = match remote_oid {
-            Some(oid) => oid.to_string(),
-            None => absent_oid,
-        };
-        format!(
-            "{source_ref}{FIELD_SEPARATOR}{source_oid}{FIELD_SEPARATOR}{remote_ref}{FIELD_SEPARATOR}{destination_oid}{LINE_END}"
-        )
-    };
     let mut child = command.spawn().map_err(|_| hook_failed())?;
     let written = match child.stdin.take() {
         Some(mut stdin) => stdin.write_all(input.as_bytes()),
@@ -131,11 +147,7 @@ pub(crate) fn run(
     written.or_else(unread_input)?;
     let stderr = captured_stderr(stderr_file)?;
     if !status.success() {
-        return Err(Error::PushHookRejected {
-            remote_name: remote_name.to_owned(),
-            hook: HOOK_NAME.to_owned(),
-            stderr,
-        });
+        return Err(rejected(stderr));
     }
     Ok(None)
 }
@@ -153,6 +165,7 @@ pub(crate) fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<Push
 fn hook_path(
     repo: &Repository,
     environment: crate::GitEnvironmentPolicy,
+    name: &str,
 ) -> Result<PathBuf, Error> {
     let directory = match crate::git_environment::configured_hooks_path(repo, environment)? {
         Some(path) => {
@@ -167,7 +180,7 @@ fn hook_path(
         }
         None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),
     };
-    Ok(directory.join(HOOK_NAME))
+    Ok(directory.join(name))
 }
 
 fn hook_failed() -> Error {

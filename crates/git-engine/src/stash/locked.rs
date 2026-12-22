@@ -1,6 +1,8 @@
-use git2::{ErrorCode, Reflog, Repository, Transaction};
+use crate::ref_transaction::transaction;
+use git2::{ErrorCode, Reflog, Repository};
 use shared_errors::{Error, StashMutationRefusal};
 
+use crate::ref_transaction::RefTransaction as Transaction;
 use crate::repository::git_err;
 
 use super::STASH_REF;
@@ -20,7 +22,7 @@ impl<'repo> LockedStash<'repo> {
         index: usize,
         expected_oid: &str,
     ) -> Result<Self, Error> {
-        let mut transaction = repository.transaction().map_err(|err| git_err(operation, err))?;
+        let mut transaction = transaction(repository).map_err(|err| git_err(operation, err))?;
         transaction.lock_ref(STASH_REF).map_err(|err| git_err(operation, err))?;
         let reflog = match repository.reflog(STASH_REF) {
             Ok(reflog) => reflog,

@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -1626,47 +1626,39 @@ fn apply_ref_changes(
     undo: bool,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let mut commands = String::from("start\n");
+    let mut transaction = crate::ref_transaction::RefTransaction::new(repo, environment)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut updates = BTreeMap::new();
     for change in changes {
+        let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
+        let new = Oid::from_str(&change.new_oid).map_err(|error| git_err(OPERATION, error))?;
         if undo {
-            commands.push_str(&format!(
-                "update {} {} {}\n",
-                change.ref_name, change.old_oid, change.new_oid
-            ));
-            commands.push_str(&format!("delete {} {}\n", change.backup_ref, change.old_oid));
+            updates.insert(change.ref_name.as_str(), (Some(new), Some(old)));
+            updates.insert(change.backup_ref.as_str(), (Some(old), None));
         } else {
-            commands.push_str(&format!("create {} {}\n", change.backup_ref, change.old_oid));
-            commands.push_str(&format!(
-                "update {} {} {}\n",
-                change.ref_name, change.new_oid, change.old_oid
-            ));
+            updates.insert(change.backup_ref.as_str(), (None, Some(old)));
+            updates.insert(change.ref_name.as_str(), (Some(old), Some(new)));
         }
     }
-    commands.push_str("prepare\ncommit\n");
-    update_refs(repo, commands.as_bytes(), environment)
-}
-
-fn update_refs(
-    repo: &Repository,
-    input: &[u8],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let mut command = Command::new(GIT);
-    command
-        .args(["update-ref", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
-    let mut child = command.spawn().map_err(|error| spawn_error(OPERATION, &error))?;
-    let mut stdin = child.stdin.take().ok_or_else(|| refused("update-ref stdin unavailable"))?;
-    stdin.write_all(input).map_err(|error| refused(error.to_string()))?;
-    drop(stdin);
-    let output = child.wait_with_output().map_err(|error| refused(error.to_string()))?;
-    if !output.status.success() {
-        return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
+    for name in updates.keys() {
+        transaction.lock_ref(name).map_err(|error| git_err(OPERATION, error))?;
     }
-    Ok(())
+    for (name, (expected, target)) in updates {
+        let current = match repo.find_reference(name) {
+            Ok(reference) => reference.target(),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if current != expected {
+            return Err(refused(name));
+        }
+        match target {
+            Some(oid) => transaction.set_target(name, oid, None, OPERATION),
+            None => transaction.remove(name),
+        }
+        .map_err(|error| git_err(OPERATION, error))?;
+    }
+    transaction.commit().map_err(|error| git_err(OPERATION, error))
 }
 
 fn run_git(

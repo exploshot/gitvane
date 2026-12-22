@@ -222,7 +222,7 @@ pub fn create_local_check_worktree(
     isolated.set_head_detached(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
     repository
         .find_reference(&reference_name)
-        .and_then(|mut reference| reference.delete())
+        .and_then(|reference| crate::ref_transaction::delete_reference(&repository, &reference))
         .map_err(|error| git_err(CREATE_OPERATION, error))?;
     Ok(LocalCheckWorktree { common_repository_path, path, name, directory })
 }

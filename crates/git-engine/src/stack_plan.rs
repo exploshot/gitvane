@@ -182,7 +182,7 @@ fn delete_created_branches(repository: &Repository, created: &[&str]) -> Result<
     for name in created {
         repository
             .find_branch(name, BranchType::Local)
-            .and_then(|mut branch| branch.delete())
+            .and_then(|branch| crate::ref_transaction::delete_branch(repository, &branch))
             .map_err(|err| git_err(OPERATION, err))?;
     }
     Ok(())

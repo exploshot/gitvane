@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 #[cfg(unix)]
 use std::os::fd::AsFd;
 #[cfg(unix)]
@@ -2679,9 +2680,8 @@ fn remove_recovery_refs(source: &Repository, sequencer: &Path) -> Result<(), Err
     for suffix in RECOVERY_REF_SUFFIXES {
         let name = sequencer_recovery_ref(sequencer, suffix)?;
         match source.find_reference(&name) {
-            Ok(mut reference) => {
-                reference.delete().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?
-            }
+            Ok(reference) => crate::ref_transaction::delete_reference(source, &reference)
+                .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?,
             Err(error) if error.code() == git2::ErrorCode::NotFound => {}
             Err(error) => return Err(rebase_git_error(REBASE_EXECUTE_STEP, error)),
         }
@@ -2700,7 +2700,7 @@ fn persist_rebase_result(
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL).into());
     }
     let mut transaction =
-        source_repository.transaction().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+        transaction(source_repository).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     transaction
         .lock_ref(DETACHED_HEAD_REF)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;

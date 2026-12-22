@@ -21,7 +21,6 @@ const MISSING_TAG_IDENTITY: &str =
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_TAG: &str = "tag";
-const GIT_DELETE: &str = "-d";
 const GIT_CONFIG: &str = "config";
 const GIT_GET: &str = "--get";
 const GIT_BOOL: &str = "--bool";
@@ -40,7 +39,6 @@ const GIT_CONFIG_TRUE: &[u8] = b"true\n";
 const GIT_CONFIG_FALSE: &[u8] = b"false\n";
 const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
-const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit code";
 const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
@@ -88,29 +86,15 @@ pub fn delete_tag(
 ) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
     let repo = open_repository(repo_path)?;
-    let output = git_command(repo_path, &repo, environment)?
-        .args([GIT_TAG, GIT_DELETE, tag_name])
-        .output()
-        .map_err(|err| spawn_error(DELETE_TAG, &err))?;
-    let status = output.status.code().ok_or_else(|| Error::Git {
-        operation: DELETE_TAG,
-        detail: DELETE_EXIT_UNAVAILABLE.to_owned(),
-    })?;
-    let exit_code = u8::try_from(status)
-        .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        return Err(crate::command_failure::classify_git_failure(
-            &stderr,
-            Error::GitExit {
-                operation: DELETE_TAG,
-                exit_code,
-                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                stderr: stderr.clone(),
-            },
-        ));
-    }
-    Ok(())
+    let name = format!("{TAG_REFERENCE_PREFIX}{tag_name}");
+    let mut transaction = crate::ref_transaction::RefTransaction::new(&repo, environment)
+        .map_err(|err| git_err(DELETE_TAG, err))?;
+    transaction.lock_ref(&name).map_err(|err| git_err(DELETE_TAG, err))?;
+    repo.find_reference(&name).map_err(|err| git_err(DELETE_TAG, err))?;
+    transaction
+        .remove(&name)
+        .and_then(|()| transaction.commit())
+        .map_err(|err| git_err(DELETE_TAG, err))
 }
 
 fn git_command(

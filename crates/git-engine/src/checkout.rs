@@ -1,8 +1,9 @@
+use crate::ref_transaction::transaction;
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorClass, ErrorCode, Oid,
-    ReferenceType, Repository, build::CheckoutBuilder,
+    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorCode, Oid, ReferenceType,
+    Repository, build::CheckoutBuilder,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -120,7 +121,8 @@ pub fn checkout_branch(
             let mut local =
                 repo.branch(&local_name, &commit, false).map_err(|err| git_err(CREATE, err))?;
             if let Err(err) = local.set_upstream(Some(&upstream)) {
-                local.delete().map_err(|cleanup| git_err(DELETE, cleanup))?;
+                crate::ref_transaction::delete_branch(&repo, &local)
+                    .map_err(|cleanup| git_err(DELETE, cleanup))?;
                 return Err(git_err(CHECKOUT, err));
             }
             Some(local)
@@ -129,7 +131,8 @@ pub fn checkout_branch(
     };
     if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target) {
         if let Some(local) = created.as_mut() {
-            local.delete().map_err(|cleanup| git_err(DELETE, cleanup))?;
+            crate::ref_transaction::delete_branch(&repo, local)
+                .map_err(|cleanup| git_err(DELETE, cleanup))?;
         }
         return Err(err);
     }
@@ -251,7 +254,7 @@ fn delete_branch_internal(
 ) -> Result<(), Error> {
     #[cfg(unix)]
     let recovery = removal.as_ref().map(|context| context.recovery);
-    let mut branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
+    let branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             Error::GitRefNotFound {
                 operation: DELETE,
@@ -288,107 +291,91 @@ fn delete_branch_internal(
             });
         }
     }
-    if let Some(expected_tip_oid) = &request.expected_tip_oid {
-        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
-        let worktrees = list_worktrees(repo_path)?;
-        for worktree in &worktrees {
-            if let Some(reason) = &worktree.unavailable_reason {
-                #[cfg(unix)]
-                if *reason == WorktreeUnavailableReason::InvalidRepository
-                    && let Some(context) = &removal
-                    && crate::worktrees::cleanup_admin_reservation_is_unrelated(
-                        repo,
-                        Path::new(&worktree.path),
-                        context.checkout,
-                        &request.branch_name,
-                    )?
-                {
-                    continue;
-                }
-                #[cfg(unix)]
-                if recovery.is_some()
-                    && worktree
-                        .branch_name
-                        .as_deref()
-                        .is_some_and(|branch| branch != request.branch_name)
-                {
-                    continue;
-                }
-                #[cfg(unix)]
-                if *reason == WorktreeUnavailableReason::Missing
-                    && let Some(recovery) = recovery
-                    && let Some(branch_name) = &worktree.branch_name
-                    && recovery.verifies_missing_checkout(
-                        repo,
-                        Path::new(&worktree.path),
-                        branch_name,
-                    )?
-                {
-                    continue;
-                }
-                #[cfg(unix)]
-                if *reason == WorktreeUnavailableReason::Missing
-                    && let Some(recovery) = recovery
-                    && recovery.permits_unrelated_missing_detached_checkout(
-                        Path::new(&worktree.path),
-                        &request.branch_name,
-                    )
-                {
-                    continue;
-                }
-                return Err(Error::Git {
-                    operation: DELETE,
-                    detail: format!("{WORKTREE_STATE_UNVERIFIED}: {}", reason_text(*reason)),
-                });
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
+    let worktrees = list_worktrees(repo_path)?;
+    for worktree in &worktrees {
+        if let Some(reason) = &worktree.unavailable_reason {
+            #[cfg(unix)]
+            if *reason == WorktreeUnavailableReason::InvalidRepository
+                && let Some(context) = &removal
+                && crate::worktrees::cleanup_admin_reservation_is_unrelated(
+                    repo,
+                    Path::new(&worktree.path),
+                    context.checkout,
+                    &request.branch_name,
+                )?
+            {
+                continue;
             }
-        }
-        if let Some(worktree) = worktrees
-            .into_iter()
-            .find(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
-        {
-            return Err(Error::BranchMutationRefused {
-                branch_name: request.branch_name.clone(),
-                detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
+            #[cfg(unix)]
+            if recovery.is_some()
+                && worktree
+                    .branch_name
+                    .as_deref()
+                    .is_some_and(|branch| branch != request.branch_name)
+            {
+                continue;
+            }
+            #[cfg(unix)]
+            if *reason == WorktreeUnavailableReason::Missing
+                && let Some(recovery) = recovery
+                && let Some(branch_name) = &worktree.branch_name
+                && recovery.verifies_missing_checkout(
+                    repo,
+                    Path::new(&worktree.path),
+                    branch_name,
+                )?
+            {
+                continue;
+            }
+            #[cfg(unix)]
+            if *reason == WorktreeUnavailableReason::Missing
+                && let Some(recovery) = recovery
+                && recovery.permits_unrelated_missing_detached_checkout(
+                    Path::new(&worktree.path),
+                    &request.branch_name,
+                )
+            {
+                continue;
+            }
+            return Err(Error::Git {
+                operation: DELETE,
+                detail: format!("{WORKTREE_STATE_UNVERIFIED}: {}", reason_text(*reason)),
             });
         }
-        let mut transaction = repo.transaction().map_err(|err| git_err(DELETE, err))?;
-        transaction.lock_ref(&branch_ref).map_err(|err| git_err(DELETE, err))?;
-        let current = repo.find_reference(&branch_ref).map_err(|err| {
-            if err.code() == ErrorCode::NotFound {
-                Error::GitRefNotFound { operation: DELETE, git_ref: branch_ref.clone() }
-            } else {
-                git_err(DELETE, err)
-            }
-        })?;
-        let expected_tip = validated_oid(expected_tip_oid)?;
-        if current.target() != Some(expected_tip) {
-            return Err(Error::BranchMutationRefused {
-                branch_name: request.branch_name.clone(),
-                detail: STALE_BRANCH.into(),
-            });
-        }
-        transaction.remove(&branch_ref).map_err(|err| git_err(DELETE, err))?;
-        transaction.commit().map_err(|err| git_err(DELETE, err))?;
-        remove_branch_config(repo, &request.branch_name)?;
-        return Ok(());
     }
-    branch.delete().map_err(|err| {
-        let linked_worktree_refusal = format!(
-            "Cannot delete branch '{LOCAL_BRANCH_REF_PREFIX}{}' as it is the current HEAD of a linked repository.",
-            request.branch_name
-        );
-        if err.class() == ErrorClass::Reference && err.message() == linked_worktree_refusal {
-            Error::BranchMutationRefused {
-                branch_name: request.branch_name.clone(),
-                detail: err.message().to_owned(),
-            }
+    if let Some(worktree) = worktrees
+        .into_iter()
+        .find(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
+    {
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
+        });
+    }
+    let mut transaction = transaction(repo).map_err(|err| git_err(DELETE, err))?;
+    transaction.lock_ref(&branch_ref).map_err(|err| git_err(DELETE, err))?;
+    let current = repo.find_reference(&branch_ref).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            Error::GitRefNotFound { operation: DELETE, git_ref: branch_ref.clone() }
         } else {
             git_err(DELETE, err)
         }
-    })
+    })?;
+    let expected = request.expected_tip_oid.as_deref().map(validated_oid).transpose()?;
+    if expected.is_some_and(|expected| current.target() != Some(expected)) {
+        return Err(Error::BranchMutationRefused {
+            branch_name: request.branch_name.clone(),
+            detail: STALE_BRANCH.into(),
+        });
+    }
+    transaction.remove(&branch_ref).map_err(|err| git_err(DELETE, err))?;
+    transaction.commit().map_err(|err| git_err(DELETE, err))?;
+    remove_branch_config(repo, &request.branch_name)?;
+    Ok(())
 }
 
-fn remove_branch_config(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+pub(crate) fn remove_branch_config(repo: &Repository, branch_name: &str) -> Result<(), Error> {
     let prefix = format!("branch.{branch_name}.");
     let mut config = repo
         .config()

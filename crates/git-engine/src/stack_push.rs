@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 use std::{collections::BTreeSet, io::Write, path::Path};
 
 use git2::{Buf, Direction, ErrorCode, Oid, Remote, RemoteRedirect, Repository};
@@ -207,7 +208,7 @@ fn lease_push_to_filesystem(
     let remote_repo = Repository::open_bare(remote_path).map_err(|err| {
         git_err(OP_OPEN_FILESYSTEM_REMOTE, err).with_dispatch_phase(DispatchPhase::PreSend)
     })?;
-    let mut transaction = remote_repo.transaction().map_err(|err| {
+    let mut transaction = transaction(&remote_repo).map_err(|err| {
         git_err(OP_LOCK_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PreSend)
     })?;
     transaction.lock_ref(branch_ref).map_err(|err| {

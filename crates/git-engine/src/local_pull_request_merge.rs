@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -29,15 +28,8 @@ pub const MAX_LOCAL_MERGE_WORKTREES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
 const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
-const START_REF_TRANSACTION_OPERATION: &str = "start_local_merge_ref_transaction";
 const COMMIT_LOCAL_MERGE_OPERATION: &str = "commit_local_merge";
 const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
-const GIT_PROGRAM: &str = "git";
-const UPDATE_REF: &str = "update-ref";
-const UPDATE_REF_STDIN: &str = "--stdin";
-const UPDATE_REF_NO_DEREF: &str = "--no-deref";
-const UPDATE_REF_REFLOG: &str = "-m";
-const MAX_REF_ERROR_CHARS: usize = 4096;
 const TARGET_EMPTY: &str = "branch name must not be empty";
 const TARGET_TOO_LONG: &str = "local branch reference exceeds its byte limit";
 const TARGET_NAMESPACE: &str = "reference must be in refs/heads/";
@@ -385,50 +377,26 @@ fn update_merge_refs(
     metadata: RefUpdate<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<RefTransactionOutcome, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
-    select_repository_location(&mut command, repository, environment)?;
-    let mut child = command
-        .args([
-            UPDATE_REF,
-            UPDATE_REF_NO_DEREF,
-            UPDATE_REF_REFLOG,
-            MERGE_REFLOG_MESSAGE,
-            UPDATE_REF_STDIN,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| spawn_error(START_REF_TRANSACTION_OPERATION, &error))?;
-    let script = format!(
-        "start\nupdate {} {} {}\nupdate {} {} {}\nprepare\ncommit\n",
-        target.reference,
-        target.next,
-        target.expected,
-        metadata.reference,
-        metadata.next,
-        metadata.expected,
-    );
-    let mut input = child.stdin.take().ok_or_else(|| Error::Git {
-        operation: "write_local_merge_ref_transaction",
-        detail: "Git transaction stdin is unavailable".into(),
-    })?;
-    let write_result = input.write_all(script.as_bytes());
-    drop(input);
-    let output = child.wait_with_output().map_err(|error| Error::Git {
-        operation: "finish_local_merge_ref_transaction",
-        detail: error.to_string(),
-    })?;
-    write_result.map_err(|error| Error::Git {
-        operation: "write_local_merge_ref_transaction",
-        detail: error.to_string(),
-    })?;
-    if output.status.success() {
-        return Ok(RefTransactionOutcome::Updated);
-    }
-    let detail =
-        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_REF_ERROR_CHARS).collect();
-    Ok(RefTransactionOutcome::Rejected(detail))
+    let result = (|| {
+        let mut transaction = crate::ref_transaction::RefTransaction::new(repository, environment)?;
+        let mut updates = [target, metadata];
+        updates.sort_by_key(|update| update.reference);
+        for update in &updates {
+            transaction.lock_ref(update.reference)?;
+        }
+        for update in updates {
+            let reference = repository.find_reference(update.reference)?;
+            if reference.target() != Some(update.expected) {
+                return Err(git2::Error::from_str(MERGE_REFLOG_MESSAGE));
+            }
+            transaction.set_target(update.reference, update.next, None, MERGE_REFLOG_MESSAGE)?;
+        }
+        transaction.commit()
+    })();
+    Ok(match result {
+        Ok(()) => RefTransactionOutcome::Updated,
+        Err(error) => RefTransactionOutcome::Rejected(error.to_string()),
+    })
 }
 
 fn commit_local_merge(

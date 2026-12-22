@@ -1,4 +1,3 @@
-use std::process::{Command, Stdio};
 use std::str;
 
 use git2::{Commit, ErrorCode, ObjectType, Oid, Reference, Repository, Signature, Time};
@@ -7,9 +6,7 @@ use shared_errors::{Error, LocalReviewRefusal};
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
 
 use crate::{
-    git_environment::{
-        GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
-    },
+    git_environment::GitEnvironmentPolicy,
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, open_repository},
     validation::canonical_oid,
@@ -52,11 +49,6 @@ const OBJECT_HEAD: &str = "head commit";
 const NON_CANONICAL_REVISION_OID: &str = "local pull request revision oid is not canonical";
 const NON_CANONICAL_MANIFEST_OID: &str = "local pull request manifest oid is not canonical";
 const OBSERVE_REF_OPERATION: &str = "observe_local_pull_request_ref";
-const GIT_PROGRAM: &str = "git";
-const GIT_UPDATE_REF: &str = "update-ref";
-const GIT_NO_DEREF: &str = "--no-deref";
-const GIT_REFLOG_FLAG: &str = "-m";
-const MAX_REF_ERROR_CHARS: usize = 4096;
 
 enum RefUpdateOutcome {
     Updated,
@@ -72,46 +64,27 @@ fn update_local_pull_request_ref(
     operation: &'static str,
     environment: GitEnvironmentPolicy,
 ) -> Result<RefUpdateOutcome, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
-    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let old_oid = match expected {
-        Some(oid) => oid,
-        None => crate::validation::repository_zero_oid(repository)
-            .map_err(|error| git_err(operation, error))?,
-    };
-    let output = command
-        .args([GIT_UPDATE_REF, GIT_NO_DEREF, GIT_REFLOG_FLAG, REFLOG_MESSAGE, name])
-        .arg(new_oid.to_string())
-        .arg(old_oid.to_string())
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| spawn_error(operation, &error))?;
-    if output.status.success() {
-        return Ok(RefUpdateOutcome::Updated);
+    let mut transaction = crate::ref_transaction::RefTransaction::new(repository, environment)
+        .map_err(|error| git_err(operation, error))?;
+    match transaction.lock_ref(name) {
+        Ok(()) => {}
+        Err(error) if error.code() == ErrorCode::Locked => return Ok(RefUpdateOutcome::Busy),
+        Err(error) => return Err(git_err(operation, error)),
     }
-    let observed_reference = match repository.find_reference(name) {
-        Ok(reference) => Some(reference),
+    let observed = match repository.find_reference(name) {
+        Ok(reference) if reference.symbolic_target().is_none() => reference.target(),
+        Ok(_) => return Err(git_err(operation, git2::Error::from_str(REFLOG_MESSAGE))),
         Err(error) if error.code() == ErrorCode::NotFound => None,
         Err(error) => return Err(git_err(OBSERVE_REF_OPERATION, error)),
     };
-    let observed = observed_reference.as_ref().and_then(|reference| reference.target());
-    let expected_text = expected.map(|oid| oid.to_string());
-    if observed_reference.is_some() != expected.is_some()
-        || observed.map(|oid| oid.to_string()) != expected_text
-    {
+    if observed != expected {
         return Ok(RefUpdateOutcome::Changed(observed.map(|oid| oid.to_string())));
     }
-    let lock_path = repository.commondir().join(format!("{name}.lock"));
-    if lock_path.try_exists().map_err(|error| Error::Repo {
-        operation,
-        path: Some(lock_path.clone()),
-        detail: error.to_string(),
-    })? {
-        return Ok(RefUpdateOutcome::Busy);
-    }
-    let detail =
-        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_REF_ERROR_CHARS).collect();
-    Err(Error::Git { operation, detail })
+    transaction
+        .set_target(name, new_oid, None, REFLOG_MESSAGE)
+        .and_then(|()| transaction.commit())
+        .map_err(|error| git_err(operation, error))?;
+    Ok(RefUpdateOutcome::Updated)
 }
 
 const _: () = assert!(PREVIOUS_SCHEMA_VERSION < LEGACY_THREADS_SCHEMA_VERSION);

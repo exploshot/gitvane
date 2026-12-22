@@ -1,3 +1,4 @@
+use crate::ref_transaction::transaction;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -127,7 +128,7 @@ pub(super) fn stage_provisional(
             checked_ref_name(provisional_ref(operation_id, &branch_move.branch_name))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -149,7 +150,7 @@ pub(super) fn delete_provisional(
     if names.is_empty() {
         return Ok(());
     }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -234,7 +235,7 @@ pub(super) fn write_backups(
     if backups.is_empty() {
         return Ok(());
     }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for (branch_name, _) in backups {
         let ref_name = checked_ref_name(backup_ref(operation_id, branch_name))?;
         transaction.lock_ref(&ref_name).map_err(|err| git_err(OPERATION, err))?;
@@ -262,7 +263,7 @@ pub(super) fn delete_backups(
         .iter()
         .map(|branch_name| checked_ref_name(backup_ref(operation_id, branch_name)))
         .collect::<Result<_, _>>()?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -283,7 +284,7 @@ pub(super) fn delete_abort_refs(
         let scope = format!("{prefix}{}/", operation_id.as_str());
         names.extend(refs_under(repository, &scope)?.into_iter().map(|(name, _)| name));
     }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -312,7 +313,7 @@ pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Re
     if moves.is_empty() {
         return Ok(());
     }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for branch_move in moves {
         transaction
             .lock_ref(&branch_ref(&branch_move.branch_name))
@@ -344,7 +345,7 @@ pub(super) fn write_pause_site(
     let base_name = checked_ref_name(base_ref(operation_id, branch_name))?;
     let secondary_name = checked_ref_name(secondary_ref(operation_id, branch_name))?;
     let carry_name = checked_ref_name(carry_ref(operation_id, branch_name))?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&pick_name).map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&base_name).map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&carry_name).map_err(|err| git_err(OPERATION, err))?;
@@ -457,7 +458,7 @@ pub(super) fn write_repause_intent(
         operation_id,
         branch_name,
     ))?;
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for (name, _) in &targets {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -518,7 +519,8 @@ pub(super) fn delete_repause_intent(
 
 pub(super) fn delete_ref(repository: &Repository, ref_name: &str) -> Result<(), Error> {
     match repository.find_reference(ref_name) {
-        Ok(mut reference) => reference.delete().map_err(|err| git_err(OPERATION, err)),
+        Ok(reference) => crate::ref_transaction::delete_reference(repository, &reference)
+            .map_err(|err| git_err(OPERATION, err)),
         Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
         Err(err) => Err(git_err(OPERATION, err)),
     }
@@ -933,7 +935,7 @@ pub(super) fn write_restore_point(
     for (branch_name, _) in originals {
         names.push(checked_ref_name(restore_ref(operation_id, branch_name))?);
     }
-    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
     for ref_name in &names {
         transaction.lock_ref(ref_name).map_err(|err| git_err(OPERATION, err))?;
     }

@@ -1,4 +1,5 @@
-use git2::{BranchType, ErrorCode, Oid, Reference, Repository, Transaction};
+use crate::ref_transaction::{RefTransaction as Transaction, transaction};
+use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
     BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchRemovalOutcome,
@@ -132,7 +133,7 @@ pub fn remove_branch_and_worktree_with(
         }
     }
 
-    let mut transaction = repository.transaction().map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let mut transaction = transaction(&repository).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     transaction.lock_ref(&base_ref_name).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let transaction = lock_branch_if_tip(&repository, branch_name, current_tip, transaction)?;
 
@@ -216,7 +217,7 @@ pub fn delete_branch_if_tip(
         }));
     }
     let repository = open_repository(repo_path)?;
-    let transaction = repository.transaction().map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let transaction = transaction(&repository).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let transaction = lock_branch_if_tip(&repository, branch_name, backed_up_tip, transaction)?;
     delete_locked_branch(&repository, repo_path, branch_name, transaction)
 }
@@ -403,8 +404,9 @@ fn prune_removal_backups(repository: &Repository, branch_name: &str) -> Result<(
         backups.push((sequence, reference));
     }
     backups.sort_by_key(|left| std::cmp::Reverse(left.0));
-    for (_, mut reference) in backups.into_iter().skip(BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH) {
-        reference.delete().map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    for (_, reference) in backups.into_iter().skip(BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH) {
+        crate::ref_transaction::delete_reference(repository, &reference)
+            .map_err(|err| git_err(REMOVE_OPERATION, err))?;
     }
     Ok(())
 }

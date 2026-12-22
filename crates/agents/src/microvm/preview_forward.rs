@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -11,16 +12,16 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::preview::validate_preview_route;
 
 use super::backend::{BackendHandle, PREVIEW_PORT, VmStream};
+use super::preview_poll::wait_socket;
 
 const MAX_CONNECTIONS: usize = 16;
 const MAX_PENDING_CONNECTIONS: usize = 1;
 const TRANSFER_BUFFER_BYTES: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+const BAD_GATEWAY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
-const ACCEPT_INTERVAL: Duration = Duration::from_millis(20);
-const ADMISSION_DISCONNECT_SETTLE: Duration = Duration::from_millis(20);
 const ADMISSION_DISCONNECT_GRACE: Duration = Duration::from_millis(200);
 const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_HEAD_BYTES: usize = 32 * 1024;
@@ -47,6 +48,11 @@ const BAD_GATEWAY_RESPONSE: &[u8] =
 const CAPACITY_RESPONSE: &[u8] =
     b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
+fn write_bad_gateway(client: &mut TcpStream) -> Result<()> {
+    client.set_write_timeout(Some(BAD_GATEWAY_WRITE_TIMEOUT)).map_err(|_| failure())?;
+    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())
+}
+
 fn failure() -> Error {
     Error::MicroVmRefused {
         stage: MicroVmStage::Stream,
@@ -65,24 +71,6 @@ struct ConnectionSlot {
     established: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ClientState {
-    Open,
-    HalfClosed,
-    Closed,
-}
-
-enum AdmissionOutcome {
-    Accepted,
-    Evicted,
-    Rejected(AdmissionRejection),
-}
-
-enum AdmissionRejection {
-    Disconnected,
-    Capacity,
-}
-
 #[derive(Clone, Copy)]
 enum RequestBody {
     None,
@@ -98,6 +86,7 @@ pub struct PreviewForwarder {
     capability: Arc<Capability>,
     stopping: Arc<AtomicBool>,
     connections: Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
+    wake: UnixStream,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -117,6 +106,8 @@ impl PreviewForwarder {
             _ => return Err(failure()),
         };
         listener.set_nonblocking(true).map_err(|_| failure())?;
+        let (wake, thread_wake) = UnixStream::pair().map_err(|_| failure())?;
+        let thread_wake = Arc::new(thread_wake);
         let stopping = Arc::new(AtomicBool::new(false));
         let connections: Arc<Mutex<BTreeMap<usize, ConnectionSlot>>> =
             Arc::new(Mutex::new(BTreeMap::new()));
@@ -128,90 +119,79 @@ impl PreviewForwarder {
         let thread = thread::Builder::new()
             .name("gitvane-preview-forward".to_owned())
             .spawn(move || {
-                let next_id = AtomicUsize::new(0);
-                while !thread_stop.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((mut client, _)) => {
-                            let id = next_id.fetch_add(1, Ordering::AcqRel);
-                            let close_handle = match client.try_clone() {
-                                Ok(stream) => stream,
-                                Err(_) => {
-                                    let _ = client.write_all(BAD_GATEWAY_RESPONSE);
-                                    continue;
-                                }
-                            };
-                            let mut registered = match thread_connections.lock() {
-                                Ok(connections) => connections,
-                                Err(_) => {
-                                    thread_stop.store(true, Ordering::Release);
+                let run = || -> Result<()> {
+                    let next_id = AtomicUsize::new(0);
+                    while !thread_stop.load(Ordering::Acquire) {
+                        let (mut client, _) = match listener.accept() {
+                            Ok(client) => client,
+                            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                                if !wait_socket(
+                                    listener.as_raw_fd(),
+                                    &thread_wake,
+                                    libc::POLLIN,
+                                    None,
+                                )? {
                                     break;
                                 }
-                            };
-                            if thread_stop.load(Ordering::Acquire) {
-                                let _ = client.shutdown(Shutdown::Both);
-                                break;
-                            }
-                            if registered.len() >= MAX_CONNECTIONS + MAX_PENDING_CONNECTIONS {
-                                let _ = client.write_all(BAD_GATEWAY_RESPONSE);
                                 continue;
                             }
-                            registered.insert(
-                                id,
-                                ConnectionSlot {
-                                    stream: close_handle,
-                                    last_activity: Instant::now(),
-                                    established: false,
-                                },
-                            );
-                            drop(registered);
-                            let connection_backend = Arc::clone(&thread_backend);
-                            let connection_stop = Arc::clone(&thread_stop);
-                            let connection_capability = Arc::clone(&thread_capability);
-                            let connection_admission = Arc::clone(&thread_admission);
-                            let active = Arc::clone(&thread_connections);
-                            if thread::Builder::new()
-                                .name("gitvane-preview-connection".to_owned())
-                                .spawn(move || {
-                                    if !connection_stop.load(Ordering::Acquire) {
-                                        let _ = forward(
-                                            client,
-                                            &connection_backend,
-                                            ForwardTarget { guest_port, address },
-                                            &connection_capability,
-                                            &connection_stop,
-                                            ConnectionAdmission {
-                                                connections: &active,
-                                                serial: &connection_admission,
-                                            },
-                                            id,
-                                        );
-                                    }
-                                    match active.lock() {
-                                        Ok(mut connections) => {
-                                            connections.remove(&id);
-                                        }
-                                        Err(_) => connection_stop.store(true, Ordering::Release),
-                                    }
-                                })
-                                .is_err()
-                            {
-                                match thread_connections.lock() {
-                                    Ok(mut connections) => {
-                                        connections.remove(&id);
-                                    }
-                                    Err(_) => thread_stop.store(true, Ordering::Release),
-                                }
-                                thread_stop.store(true, Ordering::Release);
-                            }
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(ACCEPT_INTERVAL);
-                        }
-                        Err(_) => {
-                            thread_stop.store(true, Ordering::Release);
+                            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                            Err(_) => return Err(failure()),
+                        };
+                        let id = next_id.fetch_add(1, Ordering::AcqRel);
+                        let close_handle = match client.try_clone() {
+                            Ok(handle) => handle,
+                            Err(_) => continue,
+                        };
+                        let mut registered = thread_connections.lock().map_err(|_| failure())?;
+                        if thread_stop.load(Ordering::Acquire) {
                             break;
                         }
+                        if registered.len() >= MAX_CONNECTIONS + MAX_PENDING_CONNECTIONS {
+                            drop(registered);
+                            let _ = write_bad_gateway(&mut client);
+                            continue;
+                        }
+                        registered.insert(
+                            id,
+                            ConnectionSlot {
+                                stream: close_handle,
+                                last_activity: Instant::now(),
+                                established: false,
+                            },
+                        );
+                        drop(registered);
+                        let slot = RegisteredConnection {
+                            id,
+                            connections: Arc::clone(&thread_connections),
+                            stopping: Arc::clone(&thread_stop),
+                            serial: Arc::clone(&thread_admission),
+                            wake: Arc::clone(&thread_wake),
+                        };
+                        let connection_backend = Arc::clone(&thread_backend);
+                        let connection_capability = Arc::clone(&thread_capability);
+                        if thread::Builder::new()
+                            .name("gitvane-preview-connection".to_owned())
+                            .spawn(move || {
+                                if !slot.stopping.load(Ordering::Acquire) {
+                                    let _ = forward(
+                                        client,
+                                        &connection_backend,
+                                        ForwardTarget { guest_port, address },
+                                        &connection_capability,
+                                        &slot,
+                                    );
+                                }
+                            })
+                            .is_err()
+                        {
+                            continue;
+                        }
                     }
+                    Ok(())
+                };
+                if run().is_err() {
+                    thread_stop.store(true, Ordering::Release);
                 }
             })
             .map_err(|_| failure())?;
@@ -222,6 +202,7 @@ impl PreviewForwarder {
             capability,
             stopping,
             connections,
+            wake,
             thread: Some(thread),
         })
     }
@@ -279,7 +260,7 @@ impl PreviewForwarder {
         guest.write_all(&self.guest_port.to_be_bytes()).map_err(|_| failure())?;
         write!(guest, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             .map_err(|_| failure())?;
-        set_guest_read_timeout(&*guest, Some(PROBE_TIMEOUT))?;
+        set_guest_read_timeout(&*guest, PROBE_TIMEOUT)?;
         let mut status = String::new();
         BufReader::new(guest)
             .take(MAX_STATUS_LINE_BYTES)
@@ -300,28 +281,50 @@ impl PreviewForwarder {
 
     pub fn stop(&mut self) -> Result<()> {
         self.stopping.store(true, Ordering::Release);
+        let wake = self.wake.shutdown(Shutdown::Both).map_err(|_| failure());
         let closed = close_connections(&self.connections);
         let joined = match self.thread.take() {
             Some(handle) => handle.join().map_err(|_| failure()),
             None => Ok(()),
         };
-        closed.and(joined)
+        wake.and(closed).and(joined)
     }
 }
 
 impl Drop for PreviewForwarder {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
+        let _ = self.wake.shutdown(Shutdown::Both);
         let _ = close_connections(&self.connections);
+    }
+}
+
+struct RegisteredConnection {
+    id: usize,
+    connections: Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
+    stopping: Arc<AtomicBool>,
+    serial: Arc<Mutex<()>>,
+    wake: Arc<UnixStream>,
+}
+
+impl Drop for RegisteredConnection {
+    fn drop(&mut self) {
+        match self.connections.lock() {
+            Ok(mut connections) => {
+                if let Some(slot) = connections.remove(&self.id) {
+                    let _ = slot.stream.shutdown(Shutdown::Both);
+                }
+            }
+            Err(_) => self.stopping.store(true, Ordering::Release),
+        }
     }
 }
 
 fn close_connections(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>) -> Result<()> {
     let mut connections = connections.lock().map_err(|_| failure())?;
-    for (_, slot) in std::mem::take(&mut *connections) {
-        slot.stream.shutdown(Shutdown::Both).map_err(|_| failure())?;
-    }
-    Ok(())
+    std::mem::take(&mut *connections).into_values().fold(Ok(()), |result, slot| {
+        result.and(slot.stream.shutdown(Shutdown::Both).map_err(|_| failure()))
+    })
 }
 
 fn record_activity(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>, id: usize) -> Result<()> {
@@ -339,64 +342,49 @@ fn admit_authenticated_connection(
     connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
     id: usize,
     client: &TcpStream,
-) -> Result<AdmissionOutcome> {
+    wake: &UnixStream,
+    stopping: &AtomicBool,
+) -> Result<()> {
     let established_at_capacity = {
         let connections = connections.lock().map_err(|_| failure())?;
         established_streams(&connections, id) >= MAX_CONNECTIONS
     };
     if established_at_capacity {
-        let deadline = Instant::now() + ADMISSION_DISCONNECT_GRACE;
-        while Instant::now() < deadline {
-            if client_socket_state(client)? == ClientState::Closed {
-                return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Disconnected));
-            }
-            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
+        let deadline = Some(Instant::now() + ADMISSION_DISCONNECT_GRACE);
+        if wait_socket(client.as_raw_fd(), wake, libc::POLLHUP, deadline)?
+            && !client_disconnected(client)?
+        {
+            wait_socket(-1, wake, libc::POLLHUP, deadline)?;
         }
     }
     let mut connections = connections.lock().map_err(|_| failure())?;
-    let state = client_socket_state(client)?;
-    if state == ClientState::Closed {
-        return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Disconnected));
+    if !connections.contains_key(&id)
+        || stopping.load(Ordering::Acquire)
+        || client_disconnected(client)?
+    {
+        return Err(failure());
     }
-    let outcome = if established_streams(&connections, id) >= MAX_CONNECTIONS {
+    if established_streams(&connections, id) >= MAX_CONNECTIONS {
         let oldest = connections
             .iter()
             .filter(|(candidate, slot)| **candidate != id && slot.established)
             .min_by_key(|(candidate, slot)| (slot.last_activity, **candidate))
-            .map(|(candidate, _)| *candidate);
-        let Some(oldest) = oldest else {
-            return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Capacity));
-        };
+            .map(|(candidate, _)| *candidate)
+            .ok_or_else(failure)?;
         let slot = connections.remove(&oldest).ok_or_else(failure)?;
         let _ = slot.stream.shutdown(Shutdown::Both);
-        AdmissionOutcome::Evicted
-    } else {
-        AdmissionOutcome::Accepted
-    };
+    }
     let slot = connections.get_mut(&id).ok_or_else(failure)?;
     slot.last_activity = Instant::now();
     slot.established = true;
-    Ok(outcome)
+    Ok(())
 }
 
-fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> Result<()> {
-    let descriptor =
-        if let Some(socket) = stream.as_any().downcast_ref::<std::os::unix::net::UnixStream>() {
-            socket.as_raw_fd()
-        } else if let Some(socket) = stream.as_any().downcast_ref::<std::fs::File>() {
-            socket.as_raw_fd()
-        } else {
-            return Err(failure());
-        };
+fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -> Result<()> {
+    let descriptor = guest_descriptor(stream)?;
     let value = libc::timeval {
-        tv_sec: timeout
-            .map_or(0, |duration| duration.as_secs())
-            .try_into()
-            .map_err(|_| failure())?,
-        tv_usec: timeout
-            .map_or(0, |duration| u64::from(duration.subsec_micros().max(1)))
-            .try_into()
-            .map_err(|_| failure())?,
+        tv_sec: timeout.as_secs().try_into().map_err(|_| failure())?,
+        tv_usec: u64::from(timeout.subsec_micros().max(1)).try_into().map_err(|_| failure())?,
     };
     let result = unsafe {
         libc::setsockopt(
@@ -410,63 +398,30 @@ fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> R
     if result == 0 { Ok(()) } else { Err(failure()) }
 }
 
-fn shutdown_guest_stream(stream: &dyn VmStream) -> Result<()> {
-    if let Some(socket) = stream.as_any().downcast_ref::<std::os::unix::net::UnixStream>() {
-        socket.shutdown(Shutdown::Both).map_err(|_| failure())
-    } else if let Some(socket) = stream.as_any().downcast_ref::<std::fs::File>() {
-        let result = unsafe { libc::shutdown(socket.as_raw_fd(), libc::SHUT_RDWR) };
-        if result == 0 { Ok(()) } else { Err(failure()) }
+fn guest_descriptor(stream: &dyn VmStream) -> Result<std::os::fd::RawFd> {
+    if let Some(socket) = stream.as_any().downcast_ref::<UnixStream>() {
+        Ok(socket.as_raw_fd())
     } else {
-        Err(failure())
+        stream.as_any().downcast_ref::<std::fs::File>().map(AsRawFd::as_raw_fd).ok_or_else(failure)
     }
 }
 
-fn client_socket_state(client: &TcpStream) -> Result<ClientState> {
-    #[cfg(target_os = "linux")]
-    let read_closed = libc::POLLRDHUP;
-    #[cfg(target_os = "macos")]
-    let read_closed = libc::POLLHUP;
-    let mut descriptor = libc::pollfd {
-        fd: client.as_raw_fd(),
-        events: (libc::POLLERR | libc::POLLHUP | read_closed) as libc::c_short,
-        revents: 0,
-    };
+fn shutdown_guest_stream(stream: &dyn VmStream) -> Result<()> {
+    let result = unsafe { libc::shutdown(guest_descriptor(stream)?, libc::SHUT_RDWR) };
+    if result == 0 { Ok(()) } else { Err(failure()) }
+}
+
+fn client_disconnected(client: &TcpStream) -> Result<bool> {
+    let mut descriptor = libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLHUP, revents: 0 };
     loop {
         let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
         if ready >= 0 {
-            let socket_error = client.take_error().map_err(|_| failure())?;
-            if socket_error.is_some()
-                || descriptor.revents & (libc::POLLERR | libc::POLLNVAL) as libc::c_short != 0
-            {
-                return Ok(ClientState::Closed);
-            }
             #[cfg(target_os = "linux")]
-            if descriptor.revents & libc::POLLHUP as libc::c_short != 0 {
-                return Ok(ClientState::Closed);
-            }
-            if descriptor.revents & read_closed as libc::c_short == 0 {
-                return Ok(ClientState::Open);
-            }
-            let mut byte = [0_u8];
-            let peeked = unsafe {
-                libc::recv(
-                    client.as_raw_fd(),
-                    byte.as_mut_ptr().cast(),
-                    byte.len(),
-                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
-                )
-            };
-            if peeked >= 0 {
-                return Ok(ClientState::HalfClosed);
-            }
-            let error = std::io::Error::last_os_error();
-            if error.kind() == ErrorKind::Interrupted {
-                continue;
-            }
-            if error.kind() == ErrorKind::WouldBlock {
-                return Ok(ClientState::Open);
-            }
-            return Ok(ClientState::Closed);
+            let closed = libc::POLLHUP | libc::POLLERR | libc::POLLNVAL;
+            #[cfg(target_os = "macos")]
+            let closed = libc::POLLERR | libc::POLLNVAL;
+            return Ok(client.take_error().map_err(|_| failure())?.is_some()
+                || descriptor.revents & closed != 0);
         }
         if std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
             return Err(failure());
@@ -756,37 +711,21 @@ fn transfer_response(
 ) -> Result<()> {
     let mut bytes = [0; TRANSFER_BUFFER_BYTES];
     loop {
-        if stopping.load(Ordering::Acquire) {
-            shutdown_guest_stream(source)?;
+        if stopping.load(Ordering::Acquire) || client_disconnected(client)? {
             return Ok(());
         }
         match source.read(&mut bytes) {
-            Ok(0) => {
-                shutdown_guest_stream(source)?;
-                return Ok(());
-            }
+            Ok(0) => return Ok(()),
             Ok(read) => {
-                if client.write_all(&bytes[..read]).is_err() {
-                    shutdown_guest_stream(source)?;
-                    return Err(failure());
-                }
+                client.write_all(&bytes[..read]).map_err(|_| failure())?;
                 record_activity(connections, id)?;
             }
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                if stopping.load(Ordering::Acquire) {
-                    shutdown_guest_stream(source)?;
-                    return Ok(());
-                }
-                if client_socket_state(client)? == ClientState::Closed {
-                    shutdown_guest_stream(source)?;
-                    return Ok(());
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(_) => {
-                shutdown_guest_stream(source)?;
-                return Err(failure());
-            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return Err(failure()),
         }
     }
 }
@@ -797,21 +736,16 @@ struct ForwardTarget {
     address: SocketAddrV4,
 }
 
-struct ConnectionAdmission<'a> {
-    connections: &'a Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
-    serial: &'a Mutex<()>,
-}
-
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
     target: ForwardTarget,
     capability: &Capability,
-    stopping: &AtomicBool,
-    admission: ConnectionAdmission<'_>,
-    id: usize,
+    admission: &RegisteredConnection,
 ) -> Result<()> {
-    let connections = admission.connections;
+    let connections = &admission.connections;
+    let stopping = &*admission.stopping;
+    let id = admission.id;
     let request_head = match read_head(&mut client, |stream, remaining| {
         stream.set_read_timeout(Some(remaining)).map_err(|_| failure())
     }) {
@@ -852,14 +786,14 @@ fn forward(
     let mut guest = match backend.connect_vsock(PREVIEW_PORT) {
         Ok(guest) => guest,
         Err(error) => {
-            client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+            write_bad_gateway(&mut client)?;
             return Err(error);
         }
     };
     if guest.write_all(&target.guest_port.to_be_bytes()).is_err()
         || guest.write_all(request_head.as_bytes()).is_err()
     {
-        client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+        write_bad_gateway(&mut client)?;
         return Err(failure());
     }
     client.set_read_timeout(None).map_err(|_| failure())?;
@@ -906,11 +840,11 @@ fn forward(
         let mut informational_heads = 0;
         loop {
             let response_head = match read_head(&mut guest_reader, |stream, remaining| {
-                set_guest_read_timeout(&**stream, Some(remaining))
+                set_guest_read_timeout(&**stream, remaining)
             }) {
                 Ok(head) if parse_head(&head, true).is_ok() => head,
                 _ => {
-                    let _ = client.write_all(BAD_GATEWAY_RESPONSE);
+                    let _ = write_bad_gateway(&mut client);
                     return Err(failure());
                 }
             };
@@ -922,7 +856,7 @@ fn forward(
                 .parse::<u16>()
                 .map_err(|_| failure())?;
             if code == HTTP_EARLY_HINTS {
-                client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                write_bad_gateway(&mut client)?;
                 return Err(failure());
             }
             let informational = (HTTP_INFORMATIONAL_START..HTTP_SUCCESS_START).contains(&code)
@@ -930,7 +864,7 @@ fn forward(
             if informational {
                 informational_heads += 1;
                 if informational_heads > MAX_INFORMATIONAL_HEADS {
-                    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                    write_bad_gateway(&mut client)?;
                     return Err(failure());
                 }
             }
@@ -950,20 +884,10 @@ fn forward(
             }
             let _admission = admission.serial.lock().map_err(|_| failure())?;
             client.write_all(response.as_bytes()).map_err(|_| failure())?;
-            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
-            match admit_authenticated_connection(connections, id, &client)? {
-                AdmissionOutcome::Accepted | AdmissionOutcome::Evicted => {}
-                AdmissionOutcome::Rejected(AdmissionRejection::Disconnected) => {
-                    return Err(failure());
-                }
-                AdmissionOutcome::Rejected(AdmissionRejection::Capacity) => {
-                    client.write_all(CAPACITY_RESPONSE).map_err(|_| failure())?;
-                    return Err(failure());
-                }
-            }
+            admit_authenticated_connection(connections, id, &client, &admission.wake, stopping)?;
             break;
         }
-        set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;
+        set_guest_read_timeout(&*guest_reader, RESPONSE_READ_TIMEOUT)?;
         transfer_response(&mut *guest_reader, &mut client, stopping, connections, id)
     })();
     let _ = shutdown_guest_stream(&*guest_reader);

@@ -25,6 +25,7 @@ mod model_lanes;
 mod os_sandbox;
 #[path = "overlay.rs"]
 mod overlay;
+mod preview_poll;
 #[path = "../preview_svelte.rs"]
 mod preview_svelte;
 #[path = "protocol.rs"]

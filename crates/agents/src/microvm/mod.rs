@@ -10,6 +10,7 @@ pub use macos::SNAPSHOT_DIRECTORY as MACOS_SNAPSHOT_DIRECTORY;
 pub mod overlay;
 pub mod preview;
 mod preview_forward;
+mod preview_poll;
 pub mod preview_svelte;
 pub mod protocol;
 pub mod session;

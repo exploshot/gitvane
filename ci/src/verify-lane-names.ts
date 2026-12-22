@@ -26,6 +26,18 @@ export function touchesHookSources(changedPaths: string): boolean {
   return changedPaths.split('\n').some(path => HOOK_SOURCE_PREFIXES.some(prefix => path.startsWith(prefix)))
 }
 
+const GUARD_LANES = new Map<string, string>([
+  [YOUTRACK_TESTS_LANE, 'tools/youtrack/yt'],
+  [HOOK_TESTS_LANE, '.claude/hooks/git/pre-push'],
+])
+
+export function guardLanes<T extends string>(names: ReadonlyArray<T>, guards: ReadonlyArray<string>): ReadonlyArray<T> {
+  return names.filter(name => {
+    const guard = GUARD_LANES.get(name)
+    return guard === undefined || guards.includes(guard)
+  })
+}
+
 export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | typeof MACOS_CLIPPY_LANE>([
   RUST_LANE,
   MUSL_CLIPPY_LANE,

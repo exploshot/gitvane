@@ -4,14 +4,20 @@ on:
   push:
     branches:
       - main
-      - verify/**
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Full id of the commit you have read and approve to run with our secrets
+        type: string
+      pull_request:
+        description: Number of the pull request it comes from
+        type: string
 
 permissions:
   contents: read
 
 env:
-  DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+  COMMIT: ${{ inputs.commit || github.sha }}
   DAGGER_VERSION: 0.21.12
   DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
   DAGGER_DOWNLOAD_RETRIES: 3
@@ -19,9 +25,31 @@ env:
   DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
 
 jobs:
+  approved-commit:
+    name: Approved commit
+    if: inputs.commit != ''
+    runs-on: [arc-next-git-gui]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Check that the pull request still ends here and is signed off
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+        run: python3 tools/ci/approved_commit.py admit
+
   verify-shard:
     name: Dagger verification shard (${{ matrix.shard }})
+    needs: [approved-commit]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: [arc-next-git-gui]
+    environment: ci
+    env:
+      DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -37,6 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ env.COMMIT }}
           submodules: true
           fetch-depth: 0
 
@@ -51,7 +80,7 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          DAGGER_CLOUD_TOKEN: op://cyuwl4sk724lywoel2dyr6vrem/mjmzwcmdml6bav2d6644okscnm/token
+          DAGGER_CLOUD_TOKEN: ${{ secrets.DAGGER_CLOUD_TOKEN_REFERENCE }}
 
       - name: Install Dagger
         run: |
@@ -92,8 +121,18 @@ jobs:
     needs: [verify-shard]
     if: ${{ always() }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: write
     steps:
       - name: Require every shard to succeed
         env:
           SHARD_RESULT: ${{ needs.verify-shard.result }}
         run: test "$SHARD_RESULT" = success
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Record the commit as verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/approved_commit.py record

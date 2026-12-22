@@ -18,8 +18,6 @@ pub use test_support::{commit_all, test_signature, write_file};
 const SCRATCH_PREFIX: &str = "ngg-git-engine-test";
 const INITIAL_SEQUENCE: u64 = 0;
 const SEQUENCE_INCREMENT: u64 = 1;
-#[cfg(target_os = "macos")]
-const SCRATCH_ROOT: &str = "/Volumes/data/claude-scratch";
 const BLOB_FILE_MODE: i32 = 0o100644;
 static NEXT_SCRATCH_ID: AtomicU64 = AtomicU64::new(INITIAL_SEQUENCE);
 
@@ -42,10 +40,7 @@ pub fn scratch_repo_path(name: &str) -> PathBuf {
     assert_eq!(Path::new(name).file_name(), Some(OsStr::new(name)));
     let sequence = NEXT_SCRATCH_ID.fetch_add(SEQUENCE_INCREMENT, Ordering::Relaxed);
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    #[cfg(target_os = "macos")]
-    let root = PathBuf::from(SCRATCH_ROOT);
-    #[cfg(not(target_os = "macos"))]
-    let root = std::env::temp_dir();
+    let root = std::env::temp_dir().canonicalize().unwrap();
     root.join(format!("{SCRATCH_PREFIX}-{name}-{}-{timestamp}-{sequence}", process::id()))
 }
 

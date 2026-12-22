@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-set -euo pipefail
-case "${GITHUB_EVENT_NAME:-}" in
-  push | workflow_dispatch) ;;
-  *)
-    echo "::error::This runner takes jobs started by a push or by hand, not by '${GITHUB_EVENT_NAME:-}'"
-    exit 1
-    ;;
+trap '' INT TERM
+case "${GITHUB_EVENT_NAME:-} ${GITHUB_REF:-}" in
+  'push refs/heads/main' | 'workflow_dispatch refs/heads/main') exit 0 ;;
+  'push refs/tags/v'* | 'workflow_dispatch refs/tags/v'*) exit 0 ;;
 esac
+echo "::error::This runner takes no '${GITHUB_EVENT_NAME:-}' job for '${GITHUB_REF:-}'"
+kill -KILL "$PPID"
+exit 1

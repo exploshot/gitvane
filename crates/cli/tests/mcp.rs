@@ -1450,7 +1450,7 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
     let too_many = server.send(&json!({
         "jsonrpc": "2.0", "id": 9, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-655", "command": vec!["x"; MAX_ARGUMENTS + 1]
+            "owner": "ada", "task": "ngg-655", "command": vec!["x"; MAX_ARGUMENTS + 1]
         }}
     }));
     assert_eq!(too_many["error"]["code"], -32602);
@@ -1468,7 +1468,7 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
     assert_eq!(escaped["error"]["code"], -32602);
 
     fixture.repo.remote("origin", fixture.path.to_str().unwrap()).unwrap();
-    let held = spawn_take(&fixture.path, "marc", "ngg-503");
+    let held = spawn_take(&fixture.path, "ada", "ngg-503");
     let (_, expected) = json_in(&fixture.path, ["fetch", "origin"]);
     let refused = server.send(&json!({
         "jsonrpc": "2.0", "id": 8, "method": "tools/call",
@@ -1633,13 +1633,13 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 21, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-598", "command": ["status", "--json"]
+            "owner": "ada", "task": "ngg-598", "command": ["status", "--json"]
         }}
     }));
     assert_eq!(reply["result"]["isError"], false, "{reply}");
     let envelope = &reply["result"]["structuredContent"];
     assert_success(envelope, "lease.release", "lease");
-    assert_eq!(envelope["result"]["data"]["owner"], "marc");
+    assert_eq!(envelope["result"]["data"]["owner"], "ada");
     assert_eq!(envelope["result"]["data"]["state"], "released");
     assert_eq!(
         envelope["result"]["data"]["commandReply"], expected,
@@ -1660,7 +1660,7 @@ fn mcp_lease_take_refuses_a_non_gv_first_word() {
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 24, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-598", "command": ["sh", "-c", "echo hi"]
+            "owner": "ada", "task": "ngg-598", "command": ["sh", "-c", "echo hi"]
         }}
     }));
     assert_eq!(reply["result"]["isError"], true, "{reply}");
@@ -1679,7 +1679,7 @@ fn mcp_lease_take_refuses_mcp_as_the_first_word() {
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 25, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-598", "command": ["mcp"]
+            "owner": "ada", "task": "ngg-598", "command": ["mcp"]
         }}
     }));
     assert_eq!(reply["result"]["isError"], true, "{reply}");
@@ -1694,7 +1694,7 @@ fn take(server: &mut Server, id: u64, trailing: &[&str]) -> Value {
     server.send(&json!({
         "jsonrpc": "2.0", "id": id, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "marc", "task": "ngg-598", "command": trailing
+            "owner": "ada", "task": "ngg-598", "command": trailing
         }}
     }))
 }

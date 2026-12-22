@@ -13,7 +13,7 @@ For a larger change, open an issue before you write code.
 3. Run `make verify-fast`. It checks format and lints and runs the tests of the crates you touched. The [README](README.md#getting-started) explains the setup.
 4. Sign off every commit with `git commit -s` and open a pull request against `main`.
 
-Only two small checks run by themselves on a pull request from a fork: the sign-off, and that nothing under `.github/` changed. The full verification runs on our own machines, so a maintainer reads the change first and then starts it from a branch in this repository. Changes under `.github/` are made by a maintainer.
+Nothing runs by itself on your pull request, because the verification runs on our own machines. A maintainer reads the change and then starts it for the exact commit; after a new push this begins again. If a sign-off is missing, you get a comment that says which commits. Changes to `.github/`, `ci/`, `tools/`, `nix/`, `flake.nix`, `Makefile`, a `build.rs` or a `Cargo.toml` take longer to review, so keep them out of a change that does not need them.
 
 ## Rules for the code
 

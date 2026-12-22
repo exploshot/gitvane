@@ -44,7 +44,7 @@ The macOS build needs the macOS SDK, which comes with the Xcode command line too
 | `crates/shared-types`, `crates/shared-errors`, `crates/test-support` | Shared types, errors and test helpers |
 | `ci`, `tools`, `nix`, `packaging` | Build, checks and packaging |
 
-More: [`gv`](crates/cli/README.md), [`gitvane-daemon`](crates/daemon/README.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md).
+More: [`gv`](crates/cli/README.md), [`gitvane-daemon`](crates/daemon/README.md), [contributing](CONTRIBUTING.md), [maintaining](docs/maintaining.md), [security](SECURITY.md).
 
 ## License
 

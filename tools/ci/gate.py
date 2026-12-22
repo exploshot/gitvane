@@ -59,7 +59,8 @@ GREEN = 'GATE GREEN'
 ROOT = Path(__file__).resolve().parents[2]
 GATE_SUMMARY = ROOT / 'tools/ci/gate_summary.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
-PRIVATE_TOOLING = (str(GIT_HOOKS_PATH / 'pre-push'), 'tools/youtrack/yt', 'CLAUDE.md')
+GUARD_FILES = Path('tools/ci/guard-files.txt')
+GUARD_DIRECTORIES = ('.claude/hooks', '.codex/hooks', 'tools/shims', 'tools/youtrack')
 SCHEMA_RECOVERY = 'git submodule update --init'
 OCTOKIT_SCHEMA = Path('crates/providers/graphql/octokit/schema.graphql')
 EXECUTABLE_GIT_MODE = '100755'
@@ -534,13 +535,17 @@ def engine_check(engine, docker_host, environment=None):
 def hook_index_check(root=ROOT):
     hooks_dir = root / GIT_HOOKS_PATH
     try:
-        tooling = probe_command(['git', 'ls-files', '-z', '--', *PRIVATE_TOOLING], cwd=root, check=True)
-        missing = set(PRIVATE_TOOLING) - {os.fsdecode(path) for path in tooling.stdout.split(b'\0')}
-        if missing == set(PRIVATE_TOOLING):
-            blocked = [path.name for path in hooks_dir.glob('*') if path.is_file() and not os.access(path, os.X_OK)]
-            return f'Git hooks under {hooks_dir} are not executable: {sorted(blocked)}' if blocked else None
-        if missing:
-            return f'Private development tooling is incomplete, not tracked: {sorted(missing)}'
+        listed = set((root / GUARD_FILES).read_text().splitlines())
+        if not listed:
+            return f'{GUARD_FILES} lists no guard file'
+        inventory = probe_command(['git', 'ls-files', '-z', '--', *GUARD_DIRECTORIES, *sorted(listed)],
+                                  cwd=root, check=True)
+        tracked = {os.fsdecode(path) for path in inventory.stdout.split(b'\0') if path}
+        missing = {name for name in listed if name not in tracked or not (root / name).is_file()}
+        if missing or tracked - listed:
+            return f'Guard files missing: {sorted(missing)}; not listed in {GUARD_FILES}: {sorted(tracked - listed)}'
+        if str(GIT_HOOKS_PATH / 'pre-push') not in listed:
+            return None
         hooks = {str(path.relative_to(root)) for path in hooks_dir.iterdir() if path.is_file()}
         result = probe_command(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
                                cwd=root, check=True)

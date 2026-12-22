@@ -222,7 +222,8 @@ class PublishGuestImageDevTests(unittest.TestCase):
         first = self.publish().read_text()
         second = publish_guest_image_dev.publish(guest_image_pins.ARCHITECTURES[1], self.root).read_text()
         pins = self.root / 'combined-pins.txt'
-        pins.write_text(first + second)
+        pins.write_text(re.sub(r'=[^@]*@', '=', first + second))
+        self.assertNotIn('127.0.0.1', pins.read_text())
         self.server.blobs[digest(DISK)] = b'hsqsother'
         with self.assertRaisesRegex(ValueError, 'OCI digest mismatch'):
             pull_guest_image_dev.pull(pins, self.root / 'pulled')

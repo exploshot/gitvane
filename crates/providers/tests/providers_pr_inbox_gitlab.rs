@@ -163,8 +163,8 @@ fn merge_request(id: i64, iid: u32, project_id: u64, full_path: &str, draft: boo
         "state": "opened",
         "draft": draft,
         "sha": OID_A,
-        "author": { "id": ACCOUNT_ID, "username": "marc" },
-        "reviewers": [{ "id": ACCOUNT_ID, "username": "marc" }],
+        "author": { "id": ACCOUNT_ID, "username": "ada" },
+        "reviewers": [{ "id": ACCOUNT_ID, "username": "ada" }],
         "labels": [],
         "references": {
             "short": format!("!{iid}"),

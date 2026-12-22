@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from '../src/verify-lane-names.ts'
-import { PRIVATE_TOOLING, privateToolingPresent } from '../src/private-tooling.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, guardLanes, touchesHookSources } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
@@ -197,10 +196,8 @@ test('verify-fast adds the hook lane only when hook sources are touched', () => 
   assert.ok(!touchesHookSources(''))
 })
 
-test('private tooling is wholly present or wholly absent; a partial deletion fails the gate', () => {
-  assert.equal(privateToolingPresent([...PRIVATE_TOOLING]), true)
-  assert.equal(privateToolingPresent([]), false)
-  for (const removed of PRIVATE_TOOLING) {
-    assert.throws(() => privateToolingPresent(PRIVATE_TOOLING.filter(path => path !== removed)), /incomplete/)
-  }
+test('a guard lane leaves the gate only when its guard leaves the list', () => {
+  const guards = ['.claude/hooks/git/pre-push', 'tools/youtrack/yt']
+  assert.deepEqual(guardLanes(['rust', 'youtrackTests', 'hookTests'], guards), ['rust', 'youtrackTests', 'hookTests'])
+  assert.deepEqual(guardLanes(['rust', 'youtrackTests', 'hookTests'], ['tools/shims/git']), ['rust'])
 })

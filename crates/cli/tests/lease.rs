@@ -26,7 +26,7 @@ const READER_LEAK_CHILD_ENV: &str = "GITVANE_LEASE_READER_LEAK_CHILD";
 #[cfg(target_os = "linux")]
 const READER_LEAK_TEST_NAME: &str =
     "json_child_output_readers_finish_when_descendant_keeps_pipes_open";
-const OWNER: &str = "marc";
+const OWNER: &str = "ada";
 const TASK: &str = "ngg-507";
 #[cfg(target_os = "linux")]
 const READER_LEAK_INVOCATIONS: usize = 2;
@@ -59,13 +59,13 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     let fixture = common::repository();
     fixture.repo.remote("origin", fixture.path.to_str().unwrap()).unwrap();
 
-    let mut held = spawn_take(&fixture.path, "marc", "ngg-474");
+    let mut held = spawn_take(&fixture.path, "ada", "ngg-474");
     assert_success(&held.reply, "lease.take", "lease");
     let lease_id = held.reply["result"]["data"]["leaseId"]
         .as_str()
         .unwrap_or_else(|| panic!("missing leaseId in {}", held.reply))
         .to_owned();
-    assert_eq!(held.reply["result"]["data"]["owner"], "marc");
+    assert_eq!(held.reply["result"]["data"]["owner"], "ada");
     assert_eq!(held.reply["result"]["data"]["state"], "active");
     let input = vec![b'x'; STDIN_DRAIN_BUFFER_BYTES + 1];
     write_stdin(&mut held, &input);
@@ -79,7 +79,7 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     assert!(!held_leases.is_empty(), "expected at least 1 held lease, got {}", held_leases.len());
     assert_eq!(held_leases.len(), 1);
     assert_eq!(held_leases[0]["leaseId"], lease_id);
-    assert_eq!(held_leases[0]["owner"], "marc");
+    assert_eq!(held_leases[0]["owner"], "ada");
     assert_eq!(held_leases[0]["state"], "active");
 
     let (busy_exit, busy) = json_in(&fixture.path, ["fetch", "origin"]);
@@ -121,7 +121,7 @@ fn take_broken_stdout_pipe_releases_lease_in_text_and_json_modes() {
             .arg("--repo")
             .arg(&fixture.path)
             .args(mode)
-            .args(["lease", "take", "--owner", "marc", "--task", "ngg-975"])
+            .args(["lease", "take", "--owner", "ada", "--task", "ngg-975"])
             .stdin(Stdio::null())
             .stdout(Stdio::from(OwnedFd::from(writer)))
             .output()

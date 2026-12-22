@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewIdentity, PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable,
-    StartPreviewRequest,
+    PreviewIdentity, PreviewSessionOutcome, PreviewStartOutcome, StartPreviewRequest,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -23,25 +22,8 @@ pub struct PreviewHost {
     service: Mutex<Option<Arc<PreviewService>>>,
 }
 
-fn repository_unavailable(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::RepositoryPathUnavailable { .. }
-            | Error::RepositoryNotFound { .. }
-            | Error::RepositoryNotInSession { .. }
-    )
-}
-
 fn repository_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PREVIEW_PATH_NOT_TEXT.to_owned() })
-}
-
-async fn admitted(service: &PreviewService, path: &Path) -> Result<Option<PreviewUnavailable>> {
-    match service.admit_repository(repository_text(path)?).await {
-        Ok(()) => Ok(None),
-        Err(error) if repository_unavailable(&error) => Ok(Some(PreviewUnavailable::Repository)),
-        Err(error) => Err(error),
-    }
 }
 
 impl PreviewHost {
@@ -100,13 +82,7 @@ pub async fn open(
     pull_request_id: String,
     revision: String,
 ) -> Result<PreviewReview> {
-    let common = match dashboard.granted_common(&path) {
-        Ok(common) => common,
-        Err(error) if repository_unavailable(&error) => {
-            return Ok(PreviewReview::Unavailable(PreviewUnavailable::Repository));
-        }
-        Err(error) => return Err(error),
-    };
+    let common = dashboard.granted_common(&path)?;
     service.open_review(&common, repository_text(&path)?, &pull_request_id, &revision).await
 }
 
@@ -141,9 +117,7 @@ pub async fn stop(
     identity: PreviewIdentity,
     generation: u64,
 ) -> Result<PreviewSessionOutcome> {
-    if let Some(reason) = admitted(&service, &path).await? {
-        return Ok(PreviewSessionOutcome::Unavailable(reason));
-    }
+    service.admit_repository(repository_text(&path)?).await?;
     run_blocking(PREVIEW_STOP_OPERATION, move || service.stop(identity, generation)).await
 }
 
@@ -152,8 +126,6 @@ pub async fn session(
     path: PathBuf,
     identity: PreviewIdentity,
 ) -> Result<PreviewSessionOutcome> {
-    if let Some(reason) = admitted(&service, &path).await? {
-        return Ok(PreviewSessionOutcome::Unavailable(reason));
-    }
+    service.admit_repository(repository_text(&path)?).await?;
     run_blocking(PREVIEW_SESSION_OPERATION, move || service.session(identity)).await
 }

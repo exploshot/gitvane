@@ -1285,6 +1285,11 @@ impl BackendHandle {
 }
 
 #[cfg(target_os = "macos")]
+pub fn check_macos_virtualization_entitlement() -> Result<()> {
+    super::macos::check_virtualization_entitlement()
+}
+
+#[cfg(target_os = "macos")]
 pub fn start_macos(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
     super::macos::VzActor::start(plan, started)
 }

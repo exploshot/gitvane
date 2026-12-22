@@ -8221,6 +8221,7 @@ dependencies = [
  "shared-types",
  "syn 2.0.119",
  "tempfile",
+ "test-support",
 ]
 
 [[package]]

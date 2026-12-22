@@ -18,3 +18,4 @@ syn = { workspace = true }
 [dev-dependencies]
 git2 = { workspace = true, features = ["vendored-libgit2"] }
 tempfile = { workspace = true }
+test-support = { workspace = true }

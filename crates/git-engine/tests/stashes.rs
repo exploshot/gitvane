@@ -5,11 +5,12 @@ use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
     StashApplyRequest, StashDropRequest, StashListing, StashPopRequest, StashSaveRequest,
 };
-use test_support::{configure_identity, isolate_ambient_git_config, signature, write_file};
+use test_support::{
+    commit_index, configure_identity, isolate_ambient_git_config, signature, write_file,
+};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
-const HEAD_REF: &str = "HEAD";
 const README_FILE: &str = "README.md";
 const README_BODY: &str = "root\n";
 const UNTRACKED_FILE: &str = "untracked.txt";
@@ -26,17 +27,8 @@ const NOTES_STASH_BODY: &str = "stash note one\nnote two\nnote three\n";
 const NOTES_HEAD_BODY: &str = "note one\nnote two\nhead note three\n";
 
 fn commit(repository: &Repository, message: &str) -> git2::Oid {
-    let mut index = repository.index().unwrap();
-    index.read(true).unwrap();
-    let tree_oid = index.write_tree().unwrap();
-    let tree = repository.find_tree(tree_oid).unwrap();
-    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
-    let parents = match repository.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+    repository.index().unwrap().read(true).unwrap();
+    commit_index(repository, message, &signature(AUTHOR_NAME, AUTHOR_EMAIL))
 }
 
 fn commit_readme_change(fixture: &Fixture, message: &str) {

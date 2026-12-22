@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use git2::{Repository, Signature};
+use git_fixtures::{commit_files, signature};
+use git2::Repository;
 use shared_types::preview::{
     PreviewConfigurationOutcome, PreviewConfigurationSource, PreviewExportOutcome,
     PreviewRejection, PreviewUnavailable,
@@ -22,25 +23,7 @@ fn fixture() -> (TempDir, Repository) {
 }
 
 fn commit(repository: &Repository, files: &[(&str, &str)]) -> String {
-    let root = repository.workdir().unwrap();
-    for (path, contents) in files {
-        let file = root.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, contents).unwrap();
-    }
-    let mut index = repository.index().unwrap();
-    for (path, _) in files {
-        index.add_path(Path::new(path)).unwrap();
-    }
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = Signature::now("Preview Fixture", "preview@example.test").unwrap();
-    let parent = repository.head().ok().and_then(|head| head.peel_to_commit().ok());
-    let parents = parent.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents)
-        .unwrap()
-        .to_string()
+    commit_files(repository, files, &signature("Preview Fixture", "preview@example.test"))
 }
 
 fn source(path: &Path, revision: &str) -> PreviewConfigurationOutcome {

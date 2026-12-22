@@ -8,7 +8,9 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
     MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
 };
-use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const LEASE_CAPACITY: usize = 2;
 
@@ -44,4 +46,28 @@ pub async fn execute_mutation(
         || Ok(()),
     )
     .await
+}
+
+pub fn granted_fixture() -> (tempfile::TempDir, PathBuf, Arc<RepositoryScope>, GitScheduler) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join("file.txt"), "original\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("file.txt")).unwrap();
+    index.write().unwrap();
+    let oid = index.write_tree().unwrap();
+    let tree = repo.find_tree(oid).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repo.commit(Some("refs/heads/main"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    (root, path, scope, GitScheduler::new(Default::default()).unwrap())
 }

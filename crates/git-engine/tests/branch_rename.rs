@@ -1,11 +1,9 @@
-use std::{fs, path::Path};
-
-use git2::{BranchType, Oid, Repository, Signature};
+use git2::{BranchType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::BranchRenameRequest;
 use tempfile::TempDir;
+use test_support::{commit_path, signature};
 
-const HEAD_REF: &str = "HEAD";
 const SIGNATURE_NAME: &str = "Rename fixture";
 const SIGNATURE_EMAIL: &str = "rename@example.test";
 const SEED_MESSAGE: &str = "seed";
@@ -70,25 +68,8 @@ impl Fixture {
 }
 
 fn commit(repository: &Repository, message: &str) -> Oid {
-    let path = format!("{message}.txt");
-    fs::write(repository.workdir().unwrap().join(&path), message).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(&path)).unwrap();
-    index.write().unwrap();
-    let tree_oid = index.write_tree().unwrap();
-    let tree = repository.find_tree(tree_oid).unwrap();
-    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL).unwrap();
-    repository
-        .commit(
-            Some(HEAD_REF),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .unwrap()
+    let author = signature(SIGNATURE_NAME, SIGNATURE_EMAIL);
+    commit_path(repository, &format!("{message}.txt"), message, message, &author)
 }
 
 fn request(current: &str, new: &str) -> BranchRenameRequest {

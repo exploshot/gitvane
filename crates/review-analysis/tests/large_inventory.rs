@@ -1,43 +1,19 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use git2::{IndexAddOption, Repository, Signature};
+use git2::Repository;
 use review_analysis::analyze_pull_request_with_rules_and_phase_durations_and_progress;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
     ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
     ReviewInventoryCompleteness, ReviewInventoryFile, ReviewOrderRuleTable, provider::ProviderKind,
 };
+use test_support::commit_worktree as commit;
 
 const FILE_COUNT: usize = 3_145;
 const FILES_PER_STACK: usize = 10;
 const MIN_FILES: usize = 3_000;
 const MIN_STACKS: usize = 300;
-
-fn commit(repository: &Repository, message: &str) -> String {
-    let mut index = repository.index().expect("open fixture index");
-    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write fixture index");
-    let tree_id = index.write_tree().expect("write fixture tree");
-    let tree = repository.find_tree(tree_id).expect("find fixture tree");
-    let signature = Signature::now("Fixture", "fixture@example.com").expect("fixture signature");
-    let parent = repository
-        .head()
-        .ok()
-        .and_then(|head| head.target())
-        .map(|id| repository.find_commit(id).expect("find fixture parent"));
-    repository
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .expect("commit fixture")
-        .to_string()
-}
 
 #[test]
 fn analyzes_all_files_across_more_than_three_hundred_stacks_with_one_cohesion_scan() {

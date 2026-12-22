@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::Repository;
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
+use test_support::stage;
 
 const EXPECTED_UNSTAGED_HUNK_COUNT: usize = 2;
 const EXPECTED_STAGED_HUNK_COUNT_AFTER_PARTIAL_STAGE: usize = 1;
@@ -27,12 +28,6 @@ impl Drop for Fixture {
 
 fn numbered_lines() -> String {
     (1..=LINE_COUNT).map(|n| format!("line{n}\n")).collect()
-}
-
-fn stage(repo: &Repository, relative: &str) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(relative)).expect("path must be stageable");
-    index.write().expect("index must be writable");
 }
 
 fn build_multi_hunk_fixture(name: &str) -> Fixture {

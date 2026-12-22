@@ -2,13 +2,14 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
-use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
+use git2::{Oid, Repository, WorktreeAddOptions, build::CheckoutBuilder};
 use rustix::{fs::Mode, process::umask};
 use shared_errors::Error;
 use shared_types::{
     ConflictAgentNodeIdentity, ConflictResolution, ConflictResolutionChoice, StackId,
     StackOperationId,
 };
+use test_support::{stage, test_signature};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
@@ -83,10 +84,6 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     path
 }
 
-fn test_signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
-}
-
 fn write_file(repo_path: &Path, conflict_path: &str, content: &str) {
     let path = repo_path.join(conflict_path);
     let parent = path.parent().expect("fixture file must have a parent directory");
@@ -100,12 +97,6 @@ fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
         std::fs::create_dir_all(parent).expect("fixture directory must be creatable");
     }
     std::fs::write(file_path, content).expect("fixture file must be writable");
-}
-
-fn stage(repo: &Repository, conflict_path: &str) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(conflict_path)).expect("path must be stageable");
-    index.write().expect("index must be writable");
 }
 
 fn stage_named_file(repo: &Repository, file_name: &str) {

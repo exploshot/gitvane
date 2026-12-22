@@ -7,7 +7,7 @@ use shared_types::{
     RebaseRecoveryPhase,
 };
 use tempfile::TempDir;
-use test_support::{configure_identity, signature};
+use test_support::{commit_path, configure_identity, signature};
 
 const COMMITTER_NAME: &str = "Rebase fixture";
 const COMMITTER_EMAIL: &str = "rebase@example.test";
@@ -77,21 +77,8 @@ fn stage(repository: &Repository, path: &str, contents: &str) {
 }
 
 fn commit(repository: &Repository, message: &str, contents: &str) -> Oid {
-    stage(repository, "file.txt", contents);
-    let mut index = repository.index().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let parents = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = signature("Rebase fixture", "rebase@example.test");
-    repository
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parents.iter().collect::<Vec<_>>(),
-        )
-        .unwrap()
+    let author = signature("Rebase fixture", "rebase@example.test");
+    commit_path(repository, "file.txt", contents, message, &author)
 }
 
 fn session_pause(path: &Path) -> RebasePause {

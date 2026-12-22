@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::yield_now;
@@ -24,9 +23,9 @@ use providers::transport::SpendCaller;
 use shared_errors::Error;
 use tokio::runtime::Runtime;
 
+use crate::git_fixture::git;
 use crate::support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const WAIT_DEADLINE: Duration = Duration::from_secs(20);
 const WATCH_SETTLE: Duration = Duration::from_millis(100);
 const TRACKED_FILES: [&str; 2] = ["alpha.txt", "beta.txt"];
@@ -38,19 +37,6 @@ const INJECTED_DETAIL: &str = "injected inspection failure";
 const INJECTED_OPERATION: &str = "status";
 const INDEX_FILE: &str = "index";
 const ADMIN_DIRECTORY: &str = ".git/worktrees";
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 struct Fixture {
     root: tempfile::TempDir,

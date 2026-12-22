@@ -11,9 +11,8 @@ use shared_types::{
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
     SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrl, SubmoduleUrlScheme,
 };
-use test_support::{isolate_ambient_git_config, signature, write_file};
+use test_support::{commit_index, isolate_ambient_git_config, signature, write_file};
 
-const HEAD_REF: &str = "HEAD";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const PARENT_DIRECTORY: &str = "parent";
@@ -227,16 +226,7 @@ fn write_gitmodules(root: &Path, declarations: &[Declaration<'_>]) {
 }
 
 fn commit(repository: &Repository, message: &str) -> Oid {
-    let mut index = repository.index().unwrap();
-    let tree_oid = index.write_tree().unwrap();
-    let tree = repository.find_tree(tree_oid).unwrap();
-    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
-    let parents = match repository.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+    commit_index(repository, message, &signature(AUTHOR_NAME, AUTHOR_EMAIL))
 }
 
 fn gitlink_entry(path: &str, oid: Oid, stage: u16) -> IndexEntry {

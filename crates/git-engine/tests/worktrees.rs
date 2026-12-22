@@ -134,6 +134,7 @@ use shared_types::WorktreeUnavailableReason;
 use shared_types::{ConsequenceBlocker, WorktreeLockRequest, WorktreeRemoveWithBranchRequest};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+use test_support::test_signature;
 
 #[cfg(unix)]
 const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
@@ -348,10 +349,6 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-worktrees-{name}-{}", process::id()));
     path
-}
-
-fn test_signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
 }
 
 fn build_fixture(name: &str) -> Fixture {

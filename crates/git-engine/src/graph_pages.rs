@@ -2700,11 +2700,11 @@ impl GraphPageStore {
                 let walker = topo_walker
                     .as_ref()
                     .ok_or_else(|| unresumable(walk.snapshot_id, WALK_INCOMPLETE))?;
-                let stack = walker.frontier(last)?;
-                Some(if stack.len() > MAX_FRONTIER_COMMITS {
-                    ResumeWalk::Replay
-                } else {
-                    ResumeWalk::Topo(TopoWalk { stack })
+                Some(match walker.frontier(last)? {
+                    Some(stack) if stack.len() <= MAX_FRONTIER_COMMITS => {
+                        ResumeWalk::Topo(TopoWalk { stack })
+                    }
+                    _ => ResumeWalk::Replay,
                 })
             }
             (Some(_), PagePlan::Replay) if has_more => Some(ResumeWalk::Replay),

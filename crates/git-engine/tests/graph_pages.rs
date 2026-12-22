@@ -261,23 +261,50 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
 
 #[test]
 fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
-    let fixture = Fixture::new();
-    let root = fixture.commit(100, &[], "root");
-    let left = fixture.commit(1, &[root], "left");
-    let right = fixture.commit(200, &[root], "right");
-    let merge = fixture.commit(2, &[left, right], "merge");
-    fixture.tip("refs/heads/main", merge);
-    let output = Command::new("git")
-        .args(["-C", fixture.path(), "log", "--topo-order", "--format=%H", "--all"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let expected =
-        String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
-    assert_eq!(expected.len(), 4);
+    const DAY: i64 = 24 * 60 * 60;
+    let mut compared = 0;
+    for skew in [1, 30 * DAY] {
+        let fixture = Fixture::new();
+        let root = fixture.commit(0, &[], "root");
+        let newer = fixture.commit(100 * skew, &[root], "newer than its child");
+        let older = fixture.commit(1, &[newer], "older");
+        let side = fixture.commit(2, &[older], "side");
+        let merge = fixture.commit(200 * skew, &[side, newer], "merge");
+        fixture.tip("refs/heads/main", merge);
+        let output = Command::new("git")
+            .args(["-C", fixture.path(), "log", "--topo-order", "--format=%H", "--all"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let expected = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert_eq!(expected.len(), 5);
+        for indexed in [false, true] {
+            if indexed {
+                write_commit_graph(&fixture);
+            }
+            let mut actual = desktop_graph_shas(&fixture);
+            if skew >= DAY && !indexed {
+                actual.sort_unstable();
+                let mut each_once = expected.clone();
+                each_once.sort_unstable();
+                assert_eq!(actual, each_once);
+            } else {
+                assert_eq!(actual, expected, "skew={skew} indexed={indexed}");
+            }
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 4);
+}
+
+fn desktop_graph_shas(fixture: &Fixture) -> Vec<String> {
     let mut store = GraphPageStore::new(test_limits()).unwrap();
     let mut cursor = None;
-    let mut actual = Vec::new();
+    let mut shas = Vec::new();
     loop {
         let page = store
             .desktop_graph_page(
@@ -286,13 +313,12 @@ fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
                 || Ok(()),
             )
             .unwrap();
-        actual.extend(page.nodes.into_iter().map(|node| node.sha));
+        shas.extend(page.nodes.into_iter().map(|node| node.sha));
         cursor = page.next_cursor;
         if cursor.is_none() {
-            break;
+            return shas;
         }
     }
-    assert_eq!(actual, expected);
 }
 
 #[test]

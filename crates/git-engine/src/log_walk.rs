@@ -135,7 +135,9 @@ pub(crate) struct LogWalker<'a> {
     starts: Vec<Oid>,
     ready: BinaryHeap<(i64, usize, Oid)>,
     pushed: usize,
-    emitted: Vec<Oid>,
+    expanded: usize,
+    guessed: bool,
+    emitted: Vec<(Oid, bool)>,
 }
 
 impl<'a> LogWalker<'a> {
@@ -169,6 +171,8 @@ impl<'a> LogWalker<'a> {
             starts: Vec::new(),
             ready: BinaryHeap::new(),
             pushed: 0,
+            expanded: 0,
+            guessed: false,
             emitted: Vec::new(),
         };
         for oid in positive.iter().chain(&bottom) {
@@ -210,7 +214,7 @@ impl<'a> LogWalker<'a> {
         Ok(None)
     }
 
-    pub(crate) fn frontier(&self, last: Oid) -> Result<Vec<String>, Error> {
+    pub(crate) fn frontier(&self, last: Oid) -> Result<Option<Vec<String>>, Error> {
         let mut children = HashMap::<Oid, usize>::new();
         for commit in self.commits.values().filter(|commit| !commit.queued) {
             for parent in &commit.parents {
@@ -219,7 +223,8 @@ impl<'a> LogWalker<'a> {
         }
         let mut stack = self.starts.clone();
         let mut passed = HashSet::new();
-        for oid in &self.emitted {
+        let mut emitted = self.emitted.iter();
+        for (oid, _) in emitted.by_ref() {
             passed.insert(*oid);
             for parent in &self.commit(*oid)?.parents {
                 if let Some(count) = children.get_mut(parent) {
@@ -241,7 +246,9 @@ impl<'a> LogWalker<'a> {
             .map(|oid| oid.to_string())
             .collect::<Vec<_>>();
         frontier.reverse();
-        Ok(frontier)
+        let resumes = self.graph.is_some()
+            || (frontier.len() == 1 && emitted.next().is_some_and(|(_, alone)| *alone));
+        Ok(resumes.then_some(frontier))
     }
 
     fn is_lazy(&self) -> bool {
@@ -316,7 +323,8 @@ impl<'a> LogWalker<'a> {
                     self.push_ready(parent)?;
                 }
             }
-            self.emitted.push(oid);
+            let alone = !self.guessed && self.expanded == self.emitted.len() + 1;
+            self.emitted.push((oid, alone));
             return Ok(Some(oid));
         }
         Ok(None)
@@ -343,6 +351,8 @@ impl<'a> LogWalker<'a> {
                 return Ok(false);
             }
             if !commit.queued && (commit.settled || self.precedes_queue(commit)) {
+                let known = commit.settled || self.queue.is_empty() || self.graph.is_some();
+                self.guessed |= !known;
                 return Ok(true);
             }
             self.expand(checkpoint)?;
@@ -366,6 +376,7 @@ impl<'a> LogWalker<'a> {
     {
         let Some((oid, _)) = self.pop()? else { return Err(lost_commit()) };
         checkpoint()?;
+        self.expanded += 1;
         self.commit_mut(oid)?.settled = self.queue.is_empty();
         self.simplify(oid)?;
         self.enqueue_parents(oid)?;

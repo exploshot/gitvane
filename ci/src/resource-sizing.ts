@@ -4,7 +4,7 @@ const GIB = 1024 ** 3
 // Measured maximum RSS of one rustc is 2.15 GiB (NGG-4143 review), so a job is budgeted at 2 GiB.
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
-// 198 rustc threads on the musl allocator spent 98% of 72 CPU hours in the kernel (NGG-3711).
+// 198 rustc threads on the musl allocator lost 98% CPU to the kernel (NGG-3711).
 const MAX_MUSL_RELEASE_JOBS = 16
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB

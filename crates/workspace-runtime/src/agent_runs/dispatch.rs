@@ -5,7 +5,7 @@ impl RunServices {
         &self,
         run: AgentRun,
         mut launch: agents::RunLaunch,
-        grant: RunGrant,
+        mut grant: RunGrant,
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
@@ -31,7 +31,7 @@ impl RunServices {
         let result = Box::pin(self.dispatch_with_permit(
             run,
             launch,
-            grant,
+            &mut grant,
             backend,
             account_lease,
             lane_launch,
@@ -47,7 +47,7 @@ impl RunServices {
         &self,
         run: AgentRun,
         launch: agents::RunLaunch,
-        grant: RunGrant,
+        grant: &mut RunGrant,
         backend: (Arc<dyn AgentRunner>, Arc<RunLifecycle>),
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
@@ -1314,7 +1314,7 @@ impl RunServices {
         &self,
         lifecycle: Arc<RunLifecycle>,
         prepared: AgentRunRecord,
-        grant: RunGrant,
+        grant: &mut RunGrant,
         mut launch: agents::RunLaunch,
         account_lease: Option<agents::AccountLease>,
         lane_launch: Option<LaneLaunch>,
@@ -1324,7 +1324,9 @@ impl RunServices {
         Option<(RunToolGrant, EffectiveConfiguration)>,
         Arc<RepositoryLocalLeasePermit>,
     )> {
-        let RunGrant { mut permit, admission, repository_path, owner } = grant;
+        let admission = Arc::clone(&grant.admission);
+        let repository_path = grant.repository_path.clone();
+        let owner = grant.owner.clone();
         let run_id = prepared.run.run_id;
         let egress_account_id = match account_lease.as_ref() {
             Some(lease) => {
@@ -1340,13 +1342,13 @@ impl RunServices {
             Box::pin(lifecycle.create_worktree(
                 run_id,
                 prepared.run.revision,
-                RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
+                RepositoryLeaseScope { repository_path: &repository_path, permit: &grant.permit },
                 WorktreeId::generate()?,
                 now_ms()?.max(prepared.run.updated_at_ms),
             ))
             .await?
         };
-        Arc::get_mut(&mut permit)
+        Arc::get_mut(&mut grant.permit)
             .ok_or(Error::RepositoryLeaseStateUnavailable)?
             .release_checkout_coordination()
             .map_err(|error| map_lease_error(&admission, error))?;
@@ -1467,7 +1469,7 @@ impl RunServices {
                 repository_identity.as_str(),
                 &repository_path,
                 &identity.canonical_path,
-                permit.grant().record().fence().get(),
+                grant.permit.grant().record().fence().get(),
                 launch.limits().max_runtime,
             ))
             .await?
@@ -1484,9 +1486,9 @@ impl RunServices {
             egress_account_id,
             worktree: identity,
             required_isolation: prepared.run.required_isolation,
-            lease_fence: permit.grant().record().fence(),
+            lease_fence: grant.permit.grant().record().fence(),
             launch_fence: Arc::new(LocalRunStartFence {
-                permit: Arc::clone(&permit),
+                permit: Arc::clone(&grant.permit),
                 admission: Arc::clone(&admission),
             }),
             repository_path,
@@ -1506,11 +1508,11 @@ impl RunServices {
         let (record, handle) = Box::pin(lifecycle.start(
             run_id,
             prepared.run.revision,
-            &permit,
+            &grant.permit,
             context,
             now_ms()?.max(prepared.run.updated_at_ms),
         ))
         .await?;
-        Ok((record, handle, host_mcp, permit))
+        Ok((record, handle, host_mcp, Arc::clone(&grant.permit)))
     }
 }

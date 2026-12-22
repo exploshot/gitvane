@@ -16,7 +16,6 @@ mod measurement;
 #[path = "../../../../tools/benchmarks/microvm/harness.rs"]
 mod measurement_harness;
 mod model_lanes;
-mod os_sandbox;
 #[path = "overlay.rs"]
 mod overlay;
 mod preview_poll;

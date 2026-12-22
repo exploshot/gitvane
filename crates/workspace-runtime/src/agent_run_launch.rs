@@ -1,7 +1,7 @@
 pub use agents::{GuestLaunchProfile, GuestRunLaunch};
 use agents::{
     MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
 
 use shared_errors::{
@@ -88,16 +88,6 @@ impl RunLaunchConfig {
         Ok(())
     }
 
-    pub fn resolve_configured_local_task(&self) -> Result<WorkerProcessLaunch> {
-        if self.invalid {
-            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
-        }
-        if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
-            return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
-        }
-        self.resolve(LOCAL_TASK_PROFILE)
-    }
-
     pub fn resolve_guest_run(&self, cli: AgentCli) -> Result<GuestRunLaunch> {
         if self.invalid {
             return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
@@ -165,19 +155,6 @@ impl RunLaunchConfig {
             .map_err(|_| invalid_profile())?;
         self.profiles.insert(name, Arc::new(profile));
         Ok(())
-    }
-
-    pub fn resolve(&self, name: &str) -> Result<WorkerProcessLaunch> {
-        if self.invalid {
-            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
-        }
-        let profile = self.profiles.get(name).ok_or_else(invalid_profile)?;
-        validate_host_executable(profile.executable())?;
-        Ok(WorkerProcessLaunch {
-            profile: Arc::clone(profile),
-            input: None,
-            limits: worker_limits(),
-        })
     }
 
     pub fn insert_guest(

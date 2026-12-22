@@ -10,7 +10,6 @@ use gitvane_gpui::views::SettingsView;
 use gpui::TestAppContext;
 use gpui::prelude::*;
 use shared_types::AgentSettingsStatus;
-use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
 use workspace_runtime::settings_document::{
@@ -19,7 +18,6 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
 
 const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
-const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 const DENSITY_KEY: &str = "appearance.density";
 const DESCRIPTOR_FLOOR: usize = 30;
@@ -32,7 +30,6 @@ fn effective() -> EffectiveSettings {
     EffectiveSettings {
         app: AppSettings::default(),
         structural_merge: Sourced { value: true, source: SettingScope::Global },
-        os_sandbox_agents: Sourced { value: true, source: SettingScope::Global },
     }
 }
 
@@ -91,9 +88,6 @@ fn scope_switch_shows_inherited_then_overridden() {
     let overridden = model.row(STRUCTURAL_MERGE_KEY).expect("override row");
     assert_eq!(overridden.origin, Origin::Overridden);
     assert_eq!(overridden.display, SettingDisplay::Toggle(false));
-    let inherited = model.row(OS_SANDBOX_KEY).expect("inherited row");
-    assert_eq!(inherited.origin, Origin::Inherited);
-    assert_eq!(inherited.display, SettingDisplay::Toggle(true));
     let unset = model.row(FETCH_PRUNE_KEY).expect("unset row");
     assert_eq!(unset.origin, Origin::Inherited);
     assert_eq!(unset.display, SettingDisplay::UnsetToggle);
@@ -192,31 +186,4 @@ fn effect_inputs<'a>(
         shortcuts: SHORTCUT_COUNT,
         saved_tabs: None,
     }
-}
-
-#[test]
-fn live_effect_sandboxing_reports_the_backend_and_forced_network_off() {
-    let loaded = model(None);
-    let status = AgentSettingsStatus {
-        codex_installed: None,
-        claude_code_installed: None,
-        effective_backend: Some(IsolationClass::OsSandbox),
-        fallback_reason: None,
-        mcp_endpoint_enabled: false,
-        mcp_endpoint_address: None,
-    };
-    let with = live_effect(&effect_inputs(
-        &loaded,
-        Some(SettingCategory::Sandboxing),
-        None,
-        Some(&status),
-    ))
-    .expect("cards");
-    let without =
-        live_effect(&effect_inputs(&loaded, Some(SettingCategory::Sandboxing), None, None))
-            .expect("cards");
-    assert_eq!(with[0].lines.len(), without[0].lines.len() + 2);
-    assert!(
-        with[0].lines.contains(&copy::labelled(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF))
-    );
 }

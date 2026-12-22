@@ -42,7 +42,6 @@ impl RunServices {
         if !(self.reconciled.load(Ordering::Acquire)
             && self.history_root.is_some()
             && self.runner_configured()
-            && self.runner().isolation() == IsolationClass::MicroVm
             && account_pool_available
             && self.account_lanes_configured())
         {
@@ -187,15 +186,6 @@ impl RunServices {
     pub fn with_micro_vm_redetector(mut self, redetector: Arc<MicroVmRedetector>) -> Self {
         self.micro_vm_redetector = Some(redetector);
         self
-    }
-
-    pub fn with_os_sandbox_runner(self) -> Result<Self> {
-        let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
-            Arc::clone(&self.leases),
-            Arc::clone(&self.store),
-        )?);
-        self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, true));
-        Ok(self)
     }
 
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {

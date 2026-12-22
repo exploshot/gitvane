@@ -832,25 +832,6 @@ impl AgentsView {
             IsolationFix::PrepareGuest => {
                 cx.emit(AgentSetupSettingsRequested(ManagedPage::GuestImage));
             }
-            IsolationFix::EnableSandbox => {
-                let Some(path) = self.model.run().repository().map(Path::to_path_buf) else {
-                    return;
-                };
-                let work = self.backend.enable_os_sandbox(path);
-                self.runs_job(
-                    RunsJob::pending(
-                        copy::JOB_ENABLING_SANDBOX,
-                        copy::FLOW_SANDBOX_ENABLE_FAILED,
-                        copy::FLOWS_START_GROUP,
-                    ),
-                    work,
-                    |view, _, cx| {
-                        view.model.reset_preflight();
-                        view.sync_preflight(cx);
-                    },
-                    cx,
-                );
-            }
         }
     }
 

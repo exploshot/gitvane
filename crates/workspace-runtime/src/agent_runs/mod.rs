@@ -289,7 +289,6 @@ struct LiveRun {
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_id: String,
     kind: RunKind,
-    required_isolation: IsolationClass,
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
     account_package: Option<PoolPackage>,
@@ -619,8 +618,7 @@ async fn active_run_counts(
                 record.run.state,
                 RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
             ) || record.run.state == RunState::RecoveryBlocked
-                && (record.run.required_isolation != IsolationClass::MicroVm
-                    || unsettled_microvm_runs.contains(&record.run.run_id)))
+                && unsettled_microvm_runs.contains(&record.run.run_id))
                 && record.owner_instance_id.is_some()
             {
                 if !in_flight_admissions.contains(&record.run.run_id) {
@@ -629,9 +627,7 @@ async fn active_run_counts(
                 if repository.is_none()
                     && record.run.repository_id == candidate.repository_id
                     && !(candidate.kind == RunKind::Author
-                        && candidate.required_isolation == IsolationClass::MicroVm
                         && record.run.kind == RunKind::Author
-                        && record.run.required_isolation == IsolationClass::MicroVm
                         && matches!(record.run.state, RunState::Preparing | RunState::Running))
                 {
                     repository = Some(record.run.run_id);

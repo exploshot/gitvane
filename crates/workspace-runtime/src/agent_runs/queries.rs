@@ -823,15 +823,7 @@ impl RunServices {
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
-        let run = self.get(run_id).await?;
-        if run.required_isolation != IsolationClass::MicroVm
-            || matches!(
-                run.actual_isolation,
-                Some(IsolationClass::DirectProcess | IsolationClass::OsSandbox)
-            )
-        {
-            return Err(isolation_unavailable());
-        }
+        self.get(run_id).await?;
         let record = self.store.get_microvm_record_for_run(run_id).await?.ok_or_else(|| {
             run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
         })?;
@@ -1096,9 +1088,6 @@ impl RunServices {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }
         self.select_runner(record.run.required_isolation)?;
-        if record.run.required_isolation == IsolationClass::OsSandbox {
-            self.require_os_sandbox_opt_in(Path::new(&record.run.repository_id))?;
-        }
 
         self.admit_record(&record)?;
         if record.run.revision != revision {

@@ -146,7 +146,7 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
             worktree_path: None,
             kind: RunKind::Author,
             state: RunState::Queued,
-            required_isolation: IsolationClass::DirectProcess,
+            required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
             attempt: RunAttempt::new(INITIAL_ATTEMPT),
             revision: INITIAL_REVISION,
@@ -181,7 +181,7 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
                 owner_instance_id: lease.holder().owner().to_owned(),
             },
             RunTransition::WorktreeCreated(run_identity.expect("run worktree identity")),
-            RunTransition::Started(IsolationClass::DirectProcess),
+            RunTransition::Started(IsolationClass::MicroVm),
         ];
         for transition in transitions {
             let (next, step) =

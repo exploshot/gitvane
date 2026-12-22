@@ -40,8 +40,7 @@ impl RepositoryView {
                 self.settings.close();
                 self.management.close();
             }
-            RepositorySettingsAction::ToggleStructuralMerge
-            | RepositorySettingsAction::ToggleOsSandbox => {
+            RepositorySettingsAction::ToggleStructuralMerge => {
                 if let Some(operation) = self.settings.toggle_operation(action) {
                     let saving = self.runtime.set_repository_setting(self.path.clone(), operation);
                     self.spawn_settings_read(
@@ -92,7 +91,7 @@ impl RepositoryView {
         self.close_panels();
         self.settings.open(tab);
         match tab {
-            RepositorySettingsTab::General | RepositorySettingsTab::Agents => {
+            RepositorySettingsTab::General => {
                 let reading = self.runtime.repository_settings(self.path.clone());
                 self.spawn_settings_read(
                     copy::JOB_LOADING_SETTINGS,

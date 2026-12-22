@@ -40,20 +40,24 @@ fn repository_settings_default_and_roundtrip_are_scoped_by_identity() {
 }
 
 #[test]
-fn os_sandbox_opt_in_defaults_off_and_is_scoped_by_repository_identity() {
+fn retired_agent_setting_remains_readable_in_json_and_repository_files() {
+    let settings: RepositorySettings =
+        serde_json::from_str(r#"{"structuralMergeEnabled":false,"osSandboxAgentsEnabled":true}"#)
+            .expect("old JSON settings");
+    assert_eq!(settings.structural_merge_enabled, Some(false));
+    assert_eq!(settings.reserved_agent_isolation, None);
+    let json = serde_json::to_value(settings).expect("current JSON");
+    assert!(json.get("osSandboxAgentsEnabled").is_none());
     let directory = scratch();
     let repositories = scratch();
-    let (repository_a, repository_b) =
-        (repository(&repositories, "a"), repository(&repositories, "b"));
-    let store = store::open_app_sql_store(directory.path()).expect("open store");
-    let opted_in =
-        RepositorySettings { os_sandbox_agents_enabled: Some(true), ..Default::default() };
-    assert!(!get_repository_settings(&store, &repository_a).expect("default").os_sandbox_agents());
-    put_repository_settings(&store, &repository_a, opted_in).expect("save opt-in");
-    assert_eq!(get_repository_settings(&store, &repository_a).expect("reload"), opted_in);
-    assert!(
-        !get_repository_settings(&store, &repository_b)
-            .expect("other repository")
-            .os_sandbox_agents()
-    );
+    let identity = repository(&repositories, "legacy");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let path = store::repository_settings_path(&store, &identity).expect("settings path");
+    std::fs::create_dir_all(path.parent().expect("settings directory")).expect("directory");
+    std::fs::write(
+        &path,
+        "version = 4\nstructuralMergeEnabled = false\nosSandboxAgentsEnabled = true\n",
+    )
+    .expect("old repository file");
+    assert_eq!(get_repository_settings(&store, &identity).expect("old settings file"), settings);
 }

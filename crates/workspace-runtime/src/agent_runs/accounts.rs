@@ -39,21 +39,17 @@ impl RunServices {
     }
 
     pub(super) fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
-        if record.run.required_isolation == IsolationClass::OsSandbox
-            || self.injected_credentials.holds(record.run.run_id)?
-        {
+        if self.injected_credentials.holds(record.run.run_id)? {
             return Ok(None);
         }
         if self.current_account_pool()?.is_none() {
-            if (self.require_account_pool || self.durable_account_pool)
-                && record.run.required_isolation == IsolationClass::MicroVm
-            {
+            if self.require_account_pool || self.durable_account_pool {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }
             return Ok(None);
         }
         let run = &record.run;
-        let family = if run.required_isolation == IsolationClass::MicroVm {
+        let family = {
             let cli = if let Some(cli) = record.input.as_ref().and_then(AgentRunInput::selected_cli)
             {
                 cli
@@ -71,8 +67,6 @@ impl RunServices {
                 self.cli_for_run(run.kind, None)?
             };
             model_family(tool_for_cli(cli)).to_owned()
-        } else {
-            return Ok(None);
         };
         Ok(Some(
             PoolPackage::new(
@@ -132,9 +126,7 @@ impl RunServices {
         &self,
         record: &AgentRunRecord,
     ) -> Result<Option<LaneLaunch>> {
-        let (IsolationClass::MicroVm, Some((tool, account))) =
-            (record.run.required_isolation, self.injected_credentials.egress(record.run.run_id)?)
-        else {
+        let Some((tool, account)) = self.injected_credentials.egress(record.run.run_id)? else {
             return Ok(None);
         };
         let (model, request) = launch_request(record)?;

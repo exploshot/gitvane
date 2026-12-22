@@ -275,7 +275,6 @@ const fn count(unit: CountUnit) -> NumberUnit {
 }
 
 pub const STRUCTURAL_MERGE_DEFAULT: bool = true;
-pub const OS_SANDBOX_AGENTS_DEFAULT: bool = false;
 pub const PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT: bool = true;
 pub const FETCH_PRUNE_DEFAULT: bool = false;
 pub const FETCH_TAGS_DEFAULT: bool = true;
@@ -342,7 +341,6 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::WorktreeBranchPrefix, Worktrees, Text),
     SettingDescriptor::global(SettingId::PruneStaleOnOpen, Worktrees, Toggle),
     SettingDescriptor::global(SettingId::StructuralMerge, Git, Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
-    SettingDescriptor::global(SettingId::OsSandboxAgents, Sandboxing, Toggle).repository_toggle(OS_SANDBOX_AGENTS_DEFAULT),
     SettingDescriptor::global(SettingId::PullRequestsAutomaticSync, PullRequests, Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
     SettingDescriptor::global(SettingId::FetchPrune, Git, Toggle).repository_toggle(FETCH_PRUNE_DEFAULT),
     SettingDescriptor::global(SettingId::FetchTags, Git, Toggle).repository_toggle(FETCH_TAGS_DEFAULT),

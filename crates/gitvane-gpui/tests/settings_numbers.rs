@@ -10,7 +10,6 @@ fn document() -> SettingsDocument {
     let effective = EffectiveSettings {
         app: AppSettings::default(),
         structural_merge: Sourced { value: true, source: SettingScope::Global },
-        os_sandbox_agents: Sourced { value: true, source: SettingScope::Global },
     };
     let common = std::path::Path::new("repository.git");
     let repository = RepositorySettings::default();

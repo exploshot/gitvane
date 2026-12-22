@@ -95,10 +95,13 @@ fn a_run_cannot_start_until_isolation_is_ready() {
     model.set_text(FlowField::Run(RunField::TargetBranch), "main".to_owned());
     assert!(!model.can_start());
     assert!(model.preflight_request().is_some());
-    let backend = Some(IsolationClass::OsSandbox);
-    let refused = IsolationPreflight { backend, refusal: None, sandbox_opt_in: false };
+    let backend = None;
+    let refused = IsolationPreflight { backend, refusal: None };
     model.apply_preflight(&path, refused);
     assert!(!model.can_start());
-    model.apply_preflight(&path, IsolationPreflight { sandbox_opt_in: true, ..refused });
+    model.apply_preflight(
+        &path,
+        IsolationPreflight { backend: Some(IsolationClass::MicroVm), ..refused },
+    );
     assert!(model.can_start());
 }

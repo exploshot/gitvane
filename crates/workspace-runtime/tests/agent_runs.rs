@@ -198,7 +198,7 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
         path.to_str().expect("UTF-8 repository").to_owned(),
         RunKind::LocalTask,
         TASK_REF.to_owned(),
-        IsolationClass::DirectProcess,
+        IsolationClass::MicroVm,
         AgentRunInput::new(BoundedText::new("Run task".to_owned()).expect("instructions"), vec![])
             .expect("run input"),
     )

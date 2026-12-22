@@ -81,14 +81,14 @@ fn run_request_validates_before_and_during_deserialization() {
         "/repo".to_owned(),
         RunKind::LocalTask,
         "NGG-1426".to_owned(),
-        IsolationClass::DirectProcess,
+        IsolationClass::MicroVm,
         AgentRunInput::new(BoundedText::new("Review the changes".to_owned()).unwrap(), vec![])
             .unwrap(),
     )
     .unwrap();
     let value = serde_json::to_value(&request).unwrap();
     assert_eq!(value["runId"], json!(RUN_HEX));
-    assert_eq!(value["requiredIsolation"], json!("directProcess"));
+    assert_eq!(value["requiredIsolation"], json!("microVm"));
     assert_eq!(serde_json::from_value::<AgentRunRequest>(value.clone()).unwrap(), request);
     let mut invalid = Vec::new();
     for (field, replacement) in [

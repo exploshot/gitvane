@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::IsolationClass;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord, FlowSimulation,
     FlowSummary,
@@ -37,7 +36,6 @@ enum IsolationGate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsolationFix {
-    EnableSandbox,
     PrepareGuest,
 }
 
@@ -842,11 +840,7 @@ impl FlowLibraryModel {
         if preflight.ready() {
             return None;
         }
-        let reason = if preflight.backend == Some(IsolationClass::OsSandbox) {
-            copy::FLOW_ISOLATION_NEEDS_OPT_IN
-        } else {
-            copy::FLOW_ISOLATION_UNAVAILABLE
-        };
+        let reason = copy::FLOW_ISOLATION_UNAVAILABLE;
         Some(match preflight.refusal {
             Some(refusal) => copy::labelled(reason, refusal),
             None => reason.to_owned(),
@@ -856,11 +850,7 @@ impl FlowLibraryModel {
     pub fn isolation_fix(&self) -> Option<IsolationFix> {
         match self.isolation_gate()? {
             IsolationGate::Checked(preflight) if !preflight.ready() => {
-                Some(if preflight.backend == Some(IsolationClass::OsSandbox) {
-                    IsolationFix::EnableSandbox
-                } else {
-                    IsolationFix::PrepareGuest
-                })
+                Some(IsolationFix::PrepareGuest)
             }
             IsolationGate::Checked(_) | IsolationGate::Checking | IsolationGate::Failed => None,
         }

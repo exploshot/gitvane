@@ -317,7 +317,6 @@ fn written_value(
 fn inherited_toggle(effective: &EffectiveSettings, id: SettingId) -> Option<bool> {
     match id {
         SettingId::StructuralMerge => Some(effective.structural_merge.value),
-        SettingId::OsSandboxAgents => Some(effective.os_sandbox_agents.value),
         _ => None,
     }
 }

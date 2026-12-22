@@ -3,20 +3,44 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
-    TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
+    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
 };
 use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
-const CONTESTED_MARK: &str = "\0contested";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForeignOwner {
     Keep,
     Replace,
     Contest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentHolding {
+    Unowned,
+    Held,
+    Elsewhere,
+}
+
+pub fn team_document_holding(
+    store: &SqlStore,
+    document: &str,
+    repository: &str,
+) -> Result<DocumentHolding> {
+    identifier(document)?;
+    identifier(repository)?;
+    let binding = RecordKey::new().text(document);
+    let snapshot = store.durable().snapshot()?;
+    let Some(record) = snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)? else {
+        return Ok(DocumentHolding::Unowned);
+    };
+    if record.value != repository || snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some() {
+        return Ok(DocumentHolding::Elsewhere);
+    }
+    Ok(DocumentHolding::Held)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,19 +194,32 @@ pub fn claim_team_document(
     let binding = RecordKey::new().text(document);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let (expected, owner, held) = match snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)? {
-            None => (RecordVersion::ABSENT, repository.to_owned(), true),
-            Some(record) if record.value == repository => return Ok((writes, true)),
-            Some(record) => match foreign {
-                ForeignOwner::Replace => (record.version, repository.to_owned(), true),
-                ForeignOwner::Contest if !record.value.ends_with(CONTESTED_MARK) => {
-                    (record.version, format!("{}{CONTESTED_MARK}", record.value), false)
-                }
-                ForeignOwner::Keep | ForeignOwner::Contest => return Ok((writes, false)),
-            },
+        let owner = snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)?;
+        let contest = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?;
+        let Some(owner) = owner else {
+            let absent = RecordVersion::ABSENT;
+            writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, absent, &repository.to_owned())?;
+            return Ok((writes, true));
         };
-        writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, expected, &owner)?;
-        Ok((writes, held))
+        if owner.value == repository && contest.is_none() {
+            return Ok((writes, true));
+        }
+        match (foreign, contest) {
+            (ForeignOwner::Replace, contest) => {
+                let taken = repository.to_owned();
+                writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &taken)?;
+                if let Some(contest) = contest {
+                    writes.delete_if(&TEAM_DOCUMENT_CONTESTS, &binding, contest.version)?;
+                }
+                Ok((writes, true))
+            }
+            (ForeignOwner::Contest, None) => {
+                writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &owner.value)?;
+                writes.put(&TEAM_DOCUMENT_CONTESTS, &binding, &())?;
+                Ok((writes, false))
+            }
+            (ForeignOwner::Contest, Some(_)) | (ForeignOwner::Keep, _) => Ok((writes, false)),
+        }
     })
 }
 

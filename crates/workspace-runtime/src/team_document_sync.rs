@@ -117,6 +117,8 @@ impl TeamDocumentReplica {
                 fold_local_store(&data_dir, &name, merged.as_ref())?;
                 if remote.is_none() {
                     claim_document(&store, &name, &trust_scope, take_ownership)?;
+                } else {
+                    require_held_document(&store, &common, &trust_scope, &name)?;
                 }
                 let snapshot =
                     publish_signed(path, &name, &peer_ref_name(peer), &key, merged.as_ref())?;

@@ -1,6 +1,6 @@
 use shared_errors::{Result, TeamDocumentRejection};
-use store::{ForeignOwner, SqlStore};
-use team_docs::rejected;
+use store::{DocumentHolding, ForeignOwner, SqlStore};
+use team_docs::{TeamDocumentKind, rejected};
 
 use crate::team_thread_mirror::names_thread_document;
 
@@ -10,9 +10,10 @@ pub(crate) fn require_held_document(
     trust_scope: &str,
     document: &str,
 ) -> Result<()> {
-    let held = match store::team_document_repository(store, document)? {
-        Some(owner) => owner == trust_scope,
-        None => store::linked_pull_requests(store, common)?
+    let held = match store::team_document_holding(store, document, trust_scope)? {
+        DocumentHolding::Held => true,
+        DocumentHolding::Elsewhere => false,
+        DocumentHolding::Unowned => store::linked_pull_requests(store, common)?
             .is_some_and(|linked| names_thread_document(&linked, document)),
     };
     if held { Ok(()) } else { Err(rejected(TeamDocumentRejection::DocumentMismatch)) }
@@ -24,9 +25,20 @@ pub(crate) fn require_claimable_document(
     trust_scope: &str,
     take_ownership: bool,
 ) -> Result<()> {
-    let foreign =
-        store::team_document_repository(store, document)?.is_some_and(|owner| owner != trust_scope);
-    if foreign && !take_ownership {
+    if take_ownership {
+        return Ok(());
+    }
+    let foreign = match store::team_document_holding(store, document, trust_scope)? {
+        DocumentHolding::Held => false,
+        DocumentHolding::Elsewhere => true,
+        DocumentHolding::Unowned => {
+            matches!(
+                TeamDocumentKind::for_document(document),
+                Some(TeamDocumentKind::Threads | TeamDocumentKind::ReviewState)
+            ) && !store::list_team_changes(store, document)?.is_empty()
+        }
+    };
+    if foreign {
         return Err(rejected(TeamDocumentRejection::OwnedElsewhere));
     }
     Ok(())

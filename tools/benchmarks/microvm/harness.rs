@@ -438,17 +438,17 @@ impl HostFacts {
         if self.ram_bytes == 0 {
             return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
         }
-        for value in [
-            &self.os,
-            &self.architecture,
-            &self.cpu_model,
-            &self.kernel_version,
-            &self.signing_mode,
-            &self.scratch_filesystem,
+        for (value, path_free) in [
+            (&self.os, true),
+            (&self.architecture, true),
+            (&self.cpu_model, false),
+            (&self.kernel_version, true),
+            (&self.signing_mode, true),
+            (&self.scratch_filesystem, true),
         ] {
             if value.is_empty()
                 || value.len() > MAX_HOST_FIELD_LENGTH
-                || value.chars().any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
+                || value.chars().any(|ch| ch.is_control() || path_free && matches!(ch, '/' | '\\'))
             {
                 return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
             }

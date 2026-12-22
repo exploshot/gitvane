@@ -104,10 +104,9 @@ pub async fn ask_for_relay(origin: &RelayOrigin) -> Result<RelayAnswer> {
         timeout: PING_TIMEOUT,
         ..TransportConfig::default()
     })?;
-    let url = origin.url.join(PING_PATH).map_err(|_| malformed())?;
-    Ok(match transport.send(Request::new(Method::GET, url)).await {
-        Ok(response) if response.status.is_success() => RelayAnswer::Offered,
-        Ok(_) => RelayAnswer::NotOffered,
+    Ok(match RelayClient::new(Arc::new(transport), origin.clone()).offers_relay().await {
+        Ok(true) => RelayAnswer::Offered,
+        Ok(false) => RelayAnswer::NotOffered,
         Err(_) => RelayAnswer::Unreachable,
     })
 }
@@ -210,6 +209,7 @@ impl Reply {
             (StatusCode::BAD_REQUEST, "invalid_endpoint_proof") => {
                 Error::GitVaneInvalidEndpointProof
             }
+            (StatusCode::BAD_REQUEST, "device_clock_wrong") => Error::GitVaneClockWrong,
             (StatusCode::CONFLICT, "endpoint_key_in_use") => Error::GitVaneEndpointKeyInUse,
             _ => {
                 Error::GitVaneRelayRejected { status_code: self.status.as_u16(), code: self.code() }
@@ -291,6 +291,17 @@ impl RelayClient {
             return Err(Error::Validation { reason: OVERSIZED_REPLY.to_owned() });
         }
         Ok(Reply { status: response.status, body: response.body })
+    }
+
+    pub async fn offers_relay(&self) -> Result<bool> {
+        let reply = self.send(Method::GET, PING_PATH, None, None, MAX_OAUTH_RESPONSE_BYTES).await?;
+        match reply.status {
+            status if status.is_success() => Ok(true),
+            status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
+                Err(reply.rejected())
+            }
+            _ => Ok(false),
+        }
     }
 
     pub async fn enroll(&self, device_name: &str, platform: &str) -> Result<RelayEnrollment> {
@@ -391,7 +402,7 @@ impl RelayClient {
         key: &DeviceKey,
         signed_at: i64,
         phones: &[DeviceId],
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let device = checked_device_id(&credential.device_id)?;
         let mut context = device.as_bytes().to_vec();
         context.extend(signed_at.to_be_bytes());
@@ -409,9 +420,8 @@ impl RelayClient {
             .send(Method::PUT, PHONES_PATH, token, Some(body), MAX_OAUTH_RESPONSE_BYTES)
             .await?;
         match reply.status {
-            StatusCode::NO_CONTENT | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
-                Ok(())
-            }
+            StatusCode::NO_CONTENT => Ok(true),
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => Ok(false),
             _ => Err(reply.rejected()),
         }
     }

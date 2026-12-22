@@ -148,7 +148,9 @@ pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Outpu
 
 async fn unregister_phone(store: Arc<store::SqlStore>) -> Result<(), Error> {
     let account = GitVaneAccountRelay::from_environment(crate::BUILD_ACCOUNT_RELAY_URL)?;
-    PhoneRegistration::new(store, Arc::new(account)).refresh().await
+    let mut registration = PhoneRegistration::new(store, Arc::new(account));
+    registration.phone_revoked();
+    registration.refresh().await
 }
 
 fn local_store() -> Result<store::SqlStore, Failure> {

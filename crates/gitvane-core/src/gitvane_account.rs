@@ -109,7 +109,12 @@ impl GitVaneAccountRelay {
         Ok(Arc::clone(&self.configured()?.vault))
     }
 
-    pub(crate) async fn replace_phones(&self, signed_at: i64, phones: &[DeviceId]) -> Result<()> {
+    pub(crate) async fn offers_relay(&self) -> Result<bool> {
+        let client = &self.configured()?.client;
+        Ok(team_relay_url_valid(&client.origin().text()) && client.offers_relay().await?)
+    }
+
+    pub(crate) async fn replace_phones(&self, signed_at: i64, phones: &[DeviceId]) -> Result<bool> {
         let relay = self.configured()?;
         let (store, vault) = (relay.store.clone(), Arc::clone(&relay.vault));
         let (credential, key) = run_blocking(OPERATION, move || {
@@ -118,7 +123,7 @@ impl GitVaneAccountRelay {
         })
         .await?;
         match relay.client.replace_phones(&credential, &key, signed_at, phones).await {
-            Err(error) if is_unauthorized(&error) => Ok(()),
+            Err(error) if is_unauthorized(&error) => Ok(true),
             replaced => replaced,
         }
     }

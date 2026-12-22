@@ -116,6 +116,7 @@ impl CompanionRuntime {
             pairing: self.host.pairing(),
             devices: self.devices().await?,
             endpoint: self.documents.opened().await.map(|endpoint| endpoint.status()),
+            registration_failure: self.host.registration_failure(),
         })
     }
 }

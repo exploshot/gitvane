@@ -260,6 +260,7 @@ define_error_codes! {
     Error::GitVaneEnrollmentExpired => "gitvane_enrollment_expired", Unavailable,
     Error::GitVaneInvalidEndpointKey => "gitvane_invalid_endpoint_key", InvalidInput,
     Error::GitVaneInvalidEndpointProof => "gitvane_invalid_endpoint_proof", InvalidInput,
+    Error::GitVaneClockWrong => "gitvane_clock_wrong", InvalidInput,
     Error::GitVaneEndpointKeyInUse => "gitvane_endpoint_key_in_use", Conflict,
     Error::GitVaneRelayRejected { .. } => "gitvane_relay_rejected", Transport,
     Error::OwnedRemoteDataBusy => "owned_remote_data_busy", Busy,

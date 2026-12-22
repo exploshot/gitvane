@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -55,6 +56,7 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::pull_requests::map_store_pr_state_to_filter;
 use crate::repository_pull_requests::{RepositorySource, cached_repository, stored_repository};
 use crate::run_host::{self, RunOwner, RunOwners};
+use crate::team_document_endpoint::uses_account_relay;
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
@@ -78,6 +80,7 @@ const STEP_PAGE: u32 = 100;
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 const ACTIVITY_INTERVAL_MS: i64 = 60_000;
 const REGISTRATION_INTERVAL: Duration = Duration::from_secs(60);
+const UNSUPPORTED_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const ACTION_SETTLE: Duration = Duration::from_secs(5);
 const ACTION_NOTICES: usize = 32;
 const MAX_ACTIONS_SHOWN: usize = 25;
@@ -178,42 +181,90 @@ pub struct CompanionHost {
     acted: broadcast::Sender<CompanionActionRecord>,
     owners: RunOwners,
     phones_changed: Notify,
+    phone_revoked: AtomicBool,
+    registration_failure: watch::Sender<Option<Arc<Error>>>,
 }
+
+type PhoneList = (String, Vec<DeviceId>);
 
 pub struct PhoneRegistration {
     store: Arc<store::SqlStore>,
     account: Arc<GitVaneAccountRelay>,
-    registered: Option<(Option<String>, Vec<DeviceId>)>,
+    accepted: Option<PhoneList>,
+    unsupported: Option<(PhoneList, Instant)>,
+    removal_due: bool,
 }
 
 impl PhoneRegistration {
     pub fn new(store: Arc<store::SqlStore>, account: Arc<GitVaneAccountRelay>) -> Self {
-        Self { store, account, registered: None }
+        Self { store, account, accepted: None, unsupported: None, removal_due: false }
+    }
+
+    pub fn phone_revoked(&mut self) {
+        self.removal_due = true;
     }
 
     pub async fn refresh(&mut self) -> Result<()> {
         let signed_at = now_ms()?;
         let store = Arc::clone(&self.store);
         let phones = run_blocking(COMPANION_OPERATION, move || {
+            if !uses_account_relay(&store)? {
+                return Ok(Vec::new());
+            }
             let paired = store::list_companion_devices(&store)?;
             paired.iter().map(|phone| DeviceId::from_hex(&phone.id)).collect::<Result<Vec<_>>>()
         })
         .await?;
-        if phones.is_empty() && self.registered.as_ref().is_some_and(|(_, held)| held.is_empty()) {
+        if phones.is_empty() && !self.removal_due {
             return Ok(());
         }
         let account = Arc::clone(&self.account);
-        let computer =
-            run_blocking(COMPANION_OPERATION, move || account.local_status()).await?.device_id;
-        let wanted = Some((computer, phones));
-        if self.registered == wanted {
+        let signed_in = run_blocking(COMPANION_OPERATION, move || account.local_status()).await?;
+        let Some(computer) = signed_in.device_id else {
+            self.accepted = None;
+            self.removal_due = false;
+            return Ok(());
+        };
+        let mut wanted = (computer, phones);
+        if self.accepted.as_ref() == Some(&wanted) {
+            self.removal_due = !wanted.1.is_empty();
             return Ok(());
         }
-        if let Some((Some(_), phones)) = &wanted {
-            self.account.replace_phones(signed_at, phones).await?;
+        let waits = self
+            .unsupported
+            .as_ref()
+            .is_some_and(|(list, until)| *list == wanted && Instant::now() < *until);
+        if waits && !self.removal_due {
+            return Ok(());
         }
-        self.registered = wanted;
+        if !wanted.1.is_empty() {
+            match self.account.offers_relay().await {
+                Ok(true) => self.removal_due = true,
+                Ok(false) => {
+                    self.ask_again_later(wanted.clone());
+                    if !self.removal_due {
+                        return Ok(());
+                    }
+                    wanted.1.clear();
+                }
+                Err(error) => {
+                    self.removal_due = true;
+                    return Err(error);
+                }
+            }
+        }
+        if self.account.replace_phones(signed_at, &wanted.1).await? {
+            self.removal_due = !wanted.1.is_empty();
+            self.accepted = Some(wanted);
+        } else {
+            self.removal_due = false;
+            self.ask_again_later(wanted);
+        }
         Ok(())
+    }
+
+    fn ask_again_later(&mut self, list: PhoneList) {
+        self.unsupported = Some((list, Instant::now() + UNSUPPORTED_INTERVAL));
     }
 }
 
@@ -226,15 +277,30 @@ impl CompanionHost {
         let acted = broadcast::Sender::new(ACTION_NOTICES);
         let pairing = watch::Sender::new(None);
         let owners = RunOwners::default();
-        Self { session, runs, providers, pairing, acted, owners, phones_changed: Notify::new() }
+        Self {
+            session,
+            runs,
+            providers,
+            pairing,
+            acted,
+            owners,
+            phones_changed: Notify::new(),
+            phone_revoked: AtomicBool::new(false),
+            registration_failure: watch::Sender::new(None),
+        }
     }
 
     pub async fn keep_phones_registered(&self, account: Arc<GitVaneAccountRelay>) {
         let mut registration = PhoneRegistration::new(self.session.store(), account);
         loop {
-            if let Err(error) = registration.refresh().await {
+            if self.phone_revoked.swap(false, Ordering::AcqRel) {
+                registration.phone_revoked();
+            }
+            let failure = registration.refresh().await.err();
+            if let Some(error) = &failure {
                 tracing::info!(code = error.code(), "phones are not registered at the relay yet");
             }
+            self.registration_failure.send_replace(failure.map(Arc::new));
             tokio::select! {
                 () = self.phones_changed.notified() => {}
                 () = tokio::time::sleep(REGISTRATION_INTERVAL) => {}
@@ -245,8 +311,13 @@ impl CompanionHost {
     pub async fn revoke(&self, device: String) -> Result<()> {
         let store = self.session.store();
         run_blocking(COMPANION_OPERATION, move || revoke_companion(&store, &device)).await?;
+        self.phone_revoked.store(true, Ordering::Release);
         self.phones_changed.notify_one();
         Ok(())
+    }
+
+    pub fn registration_failure(&self) -> Option<Arc<Error>> {
+        self.registration_failure.borrow().clone()
     }
 
     pub fn acted(&self) -> broadcast::Receiver<CompanionActionRecord> {

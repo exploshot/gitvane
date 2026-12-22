@@ -20,6 +20,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::json;
 use shared_errors::{CompanionRejection, Error, Result};
+use shared_types::TeamRelay;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
@@ -37,6 +38,7 @@ use store::{AgentRunRecord, ProviderRepositoryRecord, RecordId, SqlStore};
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::operational_settings::update_app_settings;
 
 #[path = "common/memory_keychain.rs"]
 mod memory_keychain;
@@ -510,17 +512,21 @@ struct AccountServer {
     outage: Mutex<Option<StatusCode>>,
 }
 
+fn answered(status: StatusCode) -> ResponseFuture<'static> {
+    Box::pin(async move { Ok(HttpResponse { status, headers: HeaderMap::new(), body: vec![] }) })
+}
+
 impl HttpTransport for AccountServer {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
+        if request.url().path() == "/ping" {
+            return answered(StatusCode::OK);
+        }
         assert_eq!((request.method(), request.url().path()), (&Method::PUT, "/v1/devices/phones"));
         let body = request.body().unwrap().as_bytes().unwrap();
         let body: serde_json::Value = serde_json::from_slice(body).unwrap();
         self.listed.send(serde_json::from_value(body["phones"].clone()).unwrap()).unwrap();
         let outage = self.outage.lock().unwrap().take();
-        let status = outage.unwrap_or(StatusCode::NO_CONTENT);
-        Box::pin(
-            async move { Ok(HttpResponse { status, headers: HeaderMap::new(), body: vec![] }) },
-        )
+        answered(outage.unwrap_or(StatusCode::NO_CONTENT))
     }
 }
 
@@ -537,8 +543,15 @@ impl KeyVault for ComputerKey {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_relay_learns_a_confirmed_phone_after_an_outage_and_forgets_a_revoked_one() {
-    let Desktop { _directory, store: _store, session: _session, host } = desktop();
+async fn the_relay_knows_a_phone_only_while_it_is_paired_and_the_account_relay_is_used() {
+    let Desktop { _directory, store, session: _session, host } = desktop();
+    let use_relay = |relay| {
+        update_app_settings(&store, |settings| {
+            settings.presence.relay = relay;
+            Ok(())
+        })
+        .unwrap();
+    };
     let origin = RelayOrigin::parse("https://relay.example/").unwrap();
     let accounts = OsGitVaneAccountStore::with_keychain(&origin, Arc::<MemoryKeychain>::default());
     let device_id = "00112233-4455-6677-8899-aabbccddeeff".to_owned();
@@ -552,7 +565,6 @@ async fn the_relay_learns_a_confirmed_phone_after_an_outage_and_forgets_a_revoke
     let phone = DeviceId::from_bytes([1; 32]);
     let known = vec![phone.to_hex()];
     let phone_comes_and_goes = async {
-        assert!(lists.recv().await.unwrap().is_empty());
         let (link, scan) = offer(&host);
         *server.outage.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
         let (answered, ()) = tokio::join!(ask(&host, phone, pair(&link.secret)), async {
@@ -562,6 +574,10 @@ async fn the_relay_learns_a_confirmed_phone_after_an_outage_and_forgets_a_revoke
         });
         answered.unwrap();
         assert_eq!(lists.recv().await.unwrap(), known);
+        assert_eq!(lists.recv().await.unwrap(), known);
+        use_relay(TeamRelay::Off);
+        assert!(lists.recv().await.unwrap().is_empty());
+        use_relay(TeamRelay::Account);
         assert_eq!(lists.recv().await.unwrap(), known);
         host.revoke(phone.to_hex()).await.unwrap();
         assert!(lists.recv().await.unwrap().is_empty());

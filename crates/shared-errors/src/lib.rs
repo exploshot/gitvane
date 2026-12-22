@@ -398,6 +398,8 @@ pub enum Error {
     GitVaneInvalidEndpointKey,
     #[error("the GitVane endpoint proof is invalid")]
     GitVaneInvalidEndpointProof,
+    #[error("the GitVane relay refused the time of this computer; set its clock right")]
+    GitVaneClockWrong,
     #[error(
         "the GitVane endpoint key is already in use; revoke the old device on the web, then connect again"
     )]

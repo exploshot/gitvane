@@ -314,3 +314,49 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         DependencyInventoryBody::Loading
     ));
 }
+
+fn group_labels(model: &DependencyInsightsModel) -> Vec<&'static str> {
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("the inventory lists its packages");
+    };
+    lines
+        .iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Group(group) => Some(group.label),
+            DependencyLineView::Row(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn ngg_4159_a_package_is_not_up_to_date_before_its_latest_release_is_known() {
+    let identity = root_identity();
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let matched = MatchedInventory {
+        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            inventory: DependencyInventory {
+                revision_oid: HEAD.to_owned(),
+                ecosystems: vec![Ecosystem::CratesIo],
+                nodes: vec![DependencyNode {
+                    identity: identity.clone(),
+                    resolved_version: "2.0.0".to_owned(),
+                    relation: DependencyRelation::Direct,
+                    manifest: MANIFEST.to_owned(),
+                    lockfile: Some("Cargo.lock".to_owned()),
+                    span: None,
+                    license: None,
+                }],
+                truncated: false,
+            },
+            direct: vec![matched_insight(identity, "2.0.0", DependencyInsightStatus::Clear)],
+            incomplete: None,
+            notices: Vec::new(),
+        }),
+        transitive: Vec::new(),
+        online: true,
+    };
+    let _ = model.apply_inventory(load.generation, matched);
+    assert_eq!(group_labels(&model), [copy::DEPENDENCY_FACET_UNASSESSED]);
+}

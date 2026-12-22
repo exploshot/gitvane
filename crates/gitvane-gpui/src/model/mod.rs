@@ -259,7 +259,7 @@ pub use dependency_config::{
 };
 pub use dependency_explore::{
     BumpDiffLine, BumpPlanView, ExploreData, ExploreKind, ExploreView, FixView, LocationKind,
-    TreeRowView, UsageGroupView, UsageRowView,
+    TreeRowView, UsageGroupView, UsageRowView, UsagesView,
 };
 pub use dependency_facets::{
     CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,

@@ -22,6 +22,8 @@ pub enum CompanionRejection {
     StateChanged,
     #[error("this action was already sent once")]
     ActionReplayed,
+    #[error("too many actions from this phone; wait a minute")]
+    ActionLimit,
     #[error("no agent of this run takes messages now")]
     RunNotListening,
     #[error("the provider does not offer this decision on the review")]

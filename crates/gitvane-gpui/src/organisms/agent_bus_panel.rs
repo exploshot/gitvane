@@ -4,6 +4,7 @@ use gpui_base::{h_flex, v_flex};
 use gpui_component::input::InputState;
 use shared_types::agent_bus::{
     BusConversationEntry, BusDeliverySummary, BusMailbox, BusPrincipalId, BusProvenance,
+    PHONE_PRINCIPAL_PREFIX,
 };
 
 use crate::atoms::{
@@ -26,12 +27,12 @@ type Handler = ActionHandler<ChannelAction>;
 
 fn message_row(entry: &BusConversationEntry) -> Div {
     let message = &entry.message;
-    let from_you = message.provenance == BusProvenance::Human;
-    let tone = if from_you { BadgeTone::Accent } else { BadgeTone::Neutral };
-    let sender = if from_you {
-        copy::AGENT_BUS_FROM_YOU.to_owned()
-    } else {
-        escape_control(&message.sender.0)
+    let from_human = message.provenance == BusProvenance::Human;
+    let tone = if from_human { BadgeTone::Accent } else { BadgeTone::Neutral };
+    let sender = match message.sender.0.strip_prefix(PHONE_PRINCIPAL_PREFIX) {
+        Some(fingerprint) if from_human => copy::agent_bus_from_phone(fingerprint),
+        _ if from_human => copy::AGENT_BUS_FROM_YOU.to_owned(),
+        _ => escape_control(&message.sender.0),
     };
     let state = entry.delivery.as_ref().map(|receipt| copy::bus_delivery_state(receipt.state));
     v_flex()

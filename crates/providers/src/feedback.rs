@@ -36,7 +36,7 @@ const AUTH_PATTERN: &str = r"(?i)\b(?:bearer|basic)\s+[^\s,;]+";
 const URL_PATTERN: &str = r#"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:"]*:[^\s/@"]+@"#;
 const KEY_BLOCK_PATTERN: &str = r"(?s)-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|\z)";
 const OPAQUE_TOKEN_PATTERN: &str = "[A-Za-z0-9_+=-]{32,}";
-const ABSOLUTE_PATH_PATTERN: &str = r#"(?m)(^|\\[nrt]|file://|[\s"'`(\[=:<>,|])/(?:Users|Volumes|etc|home|media|mnt|nix|opt|private|root|run|srv|tmp|var)(?:/[^\s"'`\\/:;,)\]<>|]+)*/([^\s"'`\\/:;,)\]<>|]+)"#;
+const ABSOLUTE_PATH_PATTERN: &str = r#"(?m)(^|\\[nrt]|file://|[\s"'`(\[=:<>,|])/(?:Users|Volumes|etc|home|media|mnt|nix|opt|private|root|run|srv|tmp|var)(?:/[^\s"'`\\/:;,)\]<>|]+(?:\\{0,2} +[^\s"'`\\/:;,)\]<>|]+){0,4})*/([^\s"'`\\/:;,)\]<>|]+)"#;
 const ABSOLUTE_PATH_REPLACEMENT: &str = "${1}<path>/${2}";
 const EMAIL_PATTERN: &str = r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b";
 const TOKEN_VALUE_PATTERN: &str =

@@ -7,7 +7,6 @@ use shared_errors::{CompanionRejection, Error, Result};
 use url::Url;
 
 use crate::agent_runtime::{AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
-use crate::agent_tooling::{GitVaneTool, ToolApprovalScope};
 use crate::flow::FlowExecutionState;
 use crate::pr_query::PrQueryState;
 use crate::{DiffFileStatus, PrReviewDecision};
@@ -23,17 +22,15 @@ pub enum CompanionCapability {
     CancelRuns,
     SteerRuns,
     SubmitReviews,
-    ApproveTools,
     ReadToolOutput,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
         Self::SubmitReviews,
-        Self::ApproveTools,
         Self::ReadToolOutput,
     ];
 }
@@ -61,7 +58,6 @@ pub enum CompanionRequest {
     ReviewSummary { repository: String, number: u64 },
     Approvals,
     WatchRun { run_id: AgentRunId },
-    ToolGate { run_id: AgentRunId },
     Actions,
     Act { sequence: u64, action: CompanionAction },
 }
@@ -73,7 +69,6 @@ pub enum CompanionAction {
     CancelRun { run_id: AgentRunId, revision: u64 },
     TriggerAgentStep { run_id: AgentRunId, revision: u64, text: String },
     SubmitReviewDecision(CompanionReviewDecision),
-    ApproveTools { run_id: AgentRunId, gate: String, tools: Vec<GitVaneTool> },
 }
 
 impl CompanionAction {
@@ -83,7 +78,6 @@ impl CompanionAction {
             Self::CancelRun { .. } => CompanionCapability::CancelRuns,
             Self::TriggerAgentStep { .. } => CompanionCapability::SteerRuns,
             Self::SubmitReviewDecision(_) => CompanionCapability::SubmitReviews,
-            Self::ApproveTools { .. } => CompanionCapability::ApproveTools,
         }
     }
 
@@ -91,9 +85,7 @@ impl CompanionAction {
         match self {
             Self::Decide { approve, .. } => Some(*approve),
             Self::SubmitReviewDecision(decision) => Some(decision.approve),
-            Self::CancelRun { .. } | Self::TriggerAgentStep { .. } | Self::ApproveTools { .. } => {
-                None
-            }
+            Self::CancelRun { .. } | Self::TriggerAgentStep { .. } => None,
         }
     }
 }
@@ -142,7 +134,6 @@ pub enum CompanionReply {
     Reviews { reviews: Vec<CompanionReview> },
     ReviewSummary { summary: CompanionReviewSummary },
     Approvals { approvals: Vec<CompanionApproval> },
-    ToolGate { gate: CompanionToolGate },
     Actions { actions: Vec<CompanionActionRecord> },
     Run { run: CompanionRun },
     Step { step: CompanionRunStep },
@@ -224,23 +215,6 @@ pub struct CompanionApproval {
     pub title: String,
     pub target_branch: String,
     pub updated_at_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompanionToolGate {
-    pub run_id: AgentRunId,
-    pub gate: String,
-    pub scope: ToolApprovalScope,
-    pub tools: Vec<CompanionTool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompanionTool {
-    pub tool: GitVaneTool,
-    pub permitted: bool,
-    pub approved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

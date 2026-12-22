@@ -416,6 +416,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::ApprovalSettled } => "companion_approval_settled", Conflict,
     Error::Companion { reason: CompanionRejection::StateChanged } => "companion_state_changed", Conflict,
     Error::Companion { reason: CompanionRejection::ActionReplayed } => "companion_action_replayed", Conflict,
+    Error::Companion { reason: CompanionRejection::ActionLimit } => "companion_action_limit", Busy,
     Error::Companion { reason: CompanionRejection::RunNotListening } => "companion_run_not_listening", Conflict,
     Error::Companion { reason: CompanionRejection::ReviewActionUnavailable } => "companion_review_action_unavailable", Refused,
     Error::Companion { reason: CompanionRejection::ReviewStarted } => "companion_review_started", Conflict,

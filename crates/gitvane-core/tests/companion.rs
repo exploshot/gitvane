@@ -1,23 +1,35 @@
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::companion::{CompanionHost, PairingStage, allow_companion, revoke_companion};
+use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::provider_service::ProviderService;
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
-use providers::transport::SpendCaller;
+use providers::contract::auth::{ApiCredentialStore, ApiToken};
+use providers::contract::identity::AccountScope;
+use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
+use reqwest::{Method, Request, StatusCode};
+use serde_json::json;
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
 use shared_types::companion::{
-    CompanionAction, CompanionCapability, CompanionDevice, CompanionOutcome, CompanionReply,
-    CompanionRequest, CompanionReviewDecision, PairingLink,
+    CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
+    CompanionReply, CompanionRequest, CompanionReviewDecision, PairingLink,
 };
+use shared_types::provider::{
+    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
+use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
 use shared_types::recent_repositories::RecentRepositoryProfile;
-use store::{AgentRunRecord, SqlStore};
+use store::{AgentRunRecord, ProviderRepositoryRecord, RecordId, SqlStore};
 use team_docs::DeviceId;
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -25,6 +37,10 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 const REPLIES: usize = 4;
 const LEFT_AFTER: Duration = Duration::from_millis(20);
 const WATCH_ENDS_WITHIN: Duration = Duration::from_secs(20);
+const MINUTE_MS: i64 = 60_000;
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PULL_PATH: &str = "/repositories/42/pulls/7";
+const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
 
 struct Desktop {
     _directory: tempfile::TempDir,
@@ -34,6 +50,10 @@ struct Desktop {
 }
 
 fn desktop() -> Desktop {
+    desktop_with(|store| ProviderEnvironment::from_store(store, SpendCaller::Cli).unwrap())
+}
+
+fn desktop_with(providers: impl FnOnce(Arc<SqlStore>) -> ProviderEnvironment) -> Desktop {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
     let session = Arc::new(
@@ -47,7 +67,7 @@ fn desktop() -> Desktop {
     let host = CompanionHost::new(
         Arc::clone(&session),
         Arc::new(|| Err(Error::Validation { reason: "no run host".to_owned() })),
-        Arc::new(ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli).unwrap()),
+        Arc::new(providers(Arc::clone(&store))),
     );
     Desktop { _directory: directory, store, session, host }
 }
@@ -194,54 +214,266 @@ async fn phone_with_run(desktop: &Desktop) -> (tempfile::TempDir, DeviceId, Agen
     (repository, phone, run_id)
 }
 
+async fn first_repository(host: &CompanionHost, phone: DeviceId) -> String {
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    host.answer(phone, CompanionRequest::Repositories, replies).await.unwrap();
+    match queued.recv().await {
+        Some(CompanionReply::Repositories { repositories }) => repositories[0].id.clone(),
+        reply => panic!("no repository list: {reply:?}"),
+    }
+}
+
 #[tokio::test]
 async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twice() {
     let desktop = desktop();
     let (_repository, phone, run_id) = phone_with_run(&desktop).await;
     let Desktop { store, host, .. } = &desktop;
     let device = phone.to_hex();
-    let (replies, mut queued) = mpsc::channel(REPLIES);
-    host.answer(phone, CompanionRequest::Repositories, replies).await.unwrap();
-    let Some(CompanionReply::Repositories { repositories }) = queued.recv().await else {
-        panic!("no repository list");
-    };
     let review = CompanionReviewDecision {
-        repository: repositories[0].id.clone(),
+        repository: first_repository(host, phone).await,
         number: 1,
         head: "head".to_owned(),
         approve: true,
         body: String::new(),
     };
+    let instruction = "go on\n".repeat(100) + "end";
     let cancel = CompanionAction::CancelRun { run_id, revision: 1 };
-    let step = CompanionAction::TriggerAgentStep { run_id, revision: 1, text: "go on".to_owned() };
+    let step = CompanionAction::TriggerAgentStep { run_id, revision: 1, text: instruction.clone() };
     let actions = [
         CompanionAction::Decide { execution: "flow".to_owned(), revision: 1, approve: true },
         cancel.clone(),
         step.clone(),
         CompanionAction::SubmitReviewDecision(review),
-        CompanionAction::ApproveTools { run_id, gate: "gate".to_owned(), tools: Vec::new() },
     ];
-    for action in actions {
-        let answer = ask(host, phone, act(1, action)).await;
+    for (sequence, action) in (1..).zip(actions) {
+        let answer = ask(host, phone, act(sequence, action)).await;
         refused(answer, CompanionRejection::CapabilityMissing);
     }
-    assert!(store::list_companion_actions(store, None).unwrap().is_empty());
 
     allow_companion(store, &device, CompanionCapability::CancelRuns, true).unwrap();
     allow_companion(store, &device, CompanionCapability::SteerRuns, true).unwrap();
-    let stale = ask(host, phone, act(1, cancel.clone())).await;
+    let stale = ask(host, phone, act(5, cancel.clone())).await;
     refused(stale, CompanionRejection::StateChanged);
-    refused(ask(host, phone, act(2, step)).await, CompanionRejection::StateChanged);
+    refused(ask(host, phone, act(6, step)).await, CompanionRejection::StateChanged);
     let logged = store::list_companion_actions(store, Some(&device)).unwrap();
-    assert_eq!(logged.len(), 2);
-    assert!(logged.iter().all(|action| action.name == "Phone"
-        && action.outcome
-            == CompanionOutcome::Failed { code: "companion_state_changed".to_owned() }));
+    let failed_with = |code: &str| {
+        let outcome = CompanionOutcome::Failed { code: code.to_owned() };
+        logged.iter().filter(|action| action.name == "Phone" && action.outcome == outcome).count()
+    };
+    assert_eq!(logged.len(), 6);
+    assert_eq!(failed_with("companion_capability_missing"), 4);
+    assert_eq!(failed_with("companion_state_changed"), 2);
+    let whole = format!("{instruction:?}");
+    assert_eq!(logged.iter().filter(|action| action.target.ends_with(&whole)).count(), 2);
 
-    let replayed = ask(host, phone, act(2, cancel.clone())).await;
+    let replayed = ask(host, phone, act(6, cancel.clone())).await;
     refused(replayed, CompanionRejection::ActionReplayed);
     revoke_companion(store, &device).unwrap();
-    refused(ask(host, phone, act(3, cancel)).await, CompanionRejection::NotPaired);
+    refused(ask(host, phone, act(7, cancel)).await, CompanionRejection::NotPaired);
+}
+
+#[tokio::test]
+async fn refused_actions_never_push_out_done_ones_and_a_phone_gets_ten_a_minute() {
+    let desktop = desktop();
+    let (_repository, phone, _run) = phone_with_run(&desktop).await;
+    let store = &desktop.store;
+    let device = phone.to_hex();
+    allow_companion(store, &device, CompanionCapability::CancelRuns, true).unwrap();
+    let begin = |sequence: u32, capability, at_ms| {
+        let action = CompanionActionRecord {
+            device: device.clone(),
+            fingerprint: phone.fingerprint(),
+            name: "Phone".to_owned(),
+            sequence: u64::from(sequence),
+            capability,
+            approve: None,
+            target: "run".to_owned(),
+            at_ms,
+            outcome: CompanionOutcome::Started,
+        };
+        store::begin_companion_action(store, &action)
+    };
+
+    let mut done = begin(1, CompanionCapability::CancelRuns, 0).unwrap();
+    done.outcome = CompanionOutcome::Done;
+    store::finish_companion_action(store, &done).unwrap();
+    for sequence in 2..=202 {
+        let at_ms = i64::from(sequence) * MINUTE_MS;
+        let attempt = begin(sequence, CompanionCapability::SteerRuns, at_ms).unwrap();
+        assert!(matches!(attempt.outcome, CompanionOutcome::Failed { .. }));
+    }
+    let logged = store::list_companion_actions(store, Some(&device)).unwrap();
+    assert_eq!(logged.len(), 101);
+    assert!(logged.contains(&done));
+
+    let burst = 300 * MINUTE_MS;
+    for sequence in 300..310 {
+        begin(sequence, CompanionCapability::CancelRuns, burst).unwrap();
+    }
+    let eleventh = begin(310, CompanionCapability::CancelRuns, burst + MINUTE_MS - 1).map(drop);
+    refused(eleventh, CompanionRejection::ActionLimit);
+    begin(310, CompanionCapability::CancelRuns, burst + MINUTE_MS).unwrap();
+}
+
+struct GitHub {
+    store: Arc<SqlStore>,
+    phone: String,
+    sent: Mutex<Vec<(Method, String)>>,
+}
+
+impl HttpTransport for GitHub {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let path = request.url().path().to_owned();
+        self.sent.lock().unwrap().push((request.method().clone(), path.clone()));
+        let project = json!({"id": 42, "full_name": "group/project"});
+        let body = match path.as_str() {
+            "/user" => json!({"id": 1, "login": "viewer"}),
+            "/repos/group/project" => json!({"id": 42, "full_name": "group/project",
+                "fork": false, "default_branch": "main",
+                "permissions": {"pull": true, "push": true, "admin": false},
+                "html_url": "https://github.com/group/project"}),
+            PULL_PATH => {
+                store::revoke_companion_device(&self.store, &self.phone).unwrap();
+                json!({"id": 900, "node_id": "PR_kwDOAAAB", "number": 7, "title": "Review",
+                    "body": "body", "state": "open", "draft": false, "user": {"login": "author"},
+                    "head": {"repo": project, "ref": "topic", "sha": HEAD},
+                    "base": {"repo": project, "ref": "main", "sha": "b".repeat(40)},
+                    "html_url": "https://github.com/group/project/pull/7",
+                    "created_at": "2026-12-13T12:00:00Z", "updated_at": "2026-12-13T12:00:00Z"})
+            }
+            "/graphql" => json!({"data": {"repository": {"databaseId": 42, "pullRequest": {
+                "number": 7, "reviewThreads": {
+                    "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}}}}),
+            REVIEWS_PATH if request.method() == Method::POST => json!({"id": 25,
+                "node_id": "PRR_kwDOAAAB", "user": {"login": "viewer"}, "state": "APPROVED",
+                "body": "", "commit_id": HEAD}),
+            _ => json!([]),
+        };
+        let headers =
+            HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static("application/json"))]);
+        let body = body.to_string().into_bytes();
+        Box::pin(async move { Ok(HttpResponse { status: StatusCode::OK, headers, body }) })
+    }
+}
+
+struct Transports(Arc<GitHub>);
+
+impl ProviderTransportFactory for Transports {
+    fn for_profile(&self, _: &ProviderProfile) -> Result<Arc<dyn HttpTransport>> {
+        Ok(Arc::clone(&self.0) as Arc<dyn HttpTransport>)
+    }
+}
+
+struct Credentials;
+
+impl ApiCredentialStore for Credentials {
+    fn load(&self, _: &AccountScope) -> Result<ApiToken> {
+        ApiToken::new("fixture-token")
+    }
+
+    fn save(&self, _: &AccountScope, _: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl OAuthCredentialStore for Credentials {
+    fn load(&self, scope: &AccountScope) -> Result<OAuthCredentialEnvelope> {
+        Err(Error::MissingCredential { host: scope.id(), username: None })
+    }
+
+    fn save(&self, _: &AccountScope, _: &OAuthCredentialEnvelope) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+async fn hold_pull_request(store: &SqlStore, provider: &ProviderService, github: Arc<GitHub>) {
+    let request = ProviderConnectRequest {
+        kind: ProviderKind::GitHub,
+        deployment: ProviderDeployment::Cloud,
+        api_origin: "https://api.github.com".to_owned(),
+        web_origin: "https://github.com".to_owned(),
+        token: "fixture-token".to_owned(),
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+    };
+    provider.connect_with_transport(request, github).await.unwrap();
+    let account = provider.accounts().await.unwrap().accounts.remove(0).provider_account_id;
+    let id = RecordId::generate().unwrap();
+    let repository = ProviderRepositoryRecord {
+        id: id.clone(),
+        provider_account_id: RecordId::parse(&account).unwrap(),
+        remote_repository_id: "42".to_owned(),
+        display_name: "project".to_owned(),
+        full_path: "group/project".to_owned(),
+    };
+    store.upsert_provider_repository(repository).await.unwrap();
+    let held = PullRequestSnapshotManifest {
+        key: PullRequestSnapshotKey { provider_repository_id: id.as_str().to_owned(), number: 7 },
+        provider_account_id: account,
+        head_oid: HEAD.to_owned(),
+        base_oid: None,
+        pinned_at: 1,
+        resources: Vec::new(),
+        pinned: false,
+        opened_at: 1,
+    };
+    store.cache_pull_request_snapshot(held).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
+    let mut connected = None;
+    let desktop = desktop_with(|store| {
+        let github = Arc::new(GitHub {
+            store: Arc::clone(&store),
+            phone: DeviceId::from_bytes([1; 32]).to_hex(),
+            sent: Mutex::new(Vec::new()),
+        });
+        let provider = Arc::new(
+            ProviderService::with_dependencies(
+                Arc::clone(&store),
+                Arc::clone(&store),
+                Arc::new(Credentials),
+                Arc::new(Credentials),
+                Arc::new(Transports(Arc::clone(&github))),
+                SpendCaller::ManualRefresh,
+            )
+            .unwrap(),
+        );
+        connected = Some((github, Arc::clone(&provider)));
+        ProviderEnvironment::with_provider(store, provider)
+    });
+    let (github, provider) = connected.unwrap();
+    let (repository, phone, _run) = phone_with_run(&desktop).await;
+    git2::Repository::open(repository.path())
+        .unwrap()
+        .remote("origin", "https://github.com/group/project.git")
+        .unwrap();
+    hold_pull_request(&desktop.store, &provider, Arc::clone(&github)).await;
+    let right = CompanionCapability::SubmitReviews;
+    allow_companion(&desktop.store, &phone.to_hex(), right, true).unwrap();
+
+    let review = CompanionReviewDecision {
+        repository: first_repository(&desktop.host, phone).await,
+        number: 7,
+        head: HEAD.to_owned(),
+        approve: true,
+        body: String::new(),
+    };
+    let action = CompanionAction::SubmitReviewDecision(review);
+    refused(ask(&desktop.host, phone, act(1, action)).await, CompanionRejection::NotPaired);
+    let sent = github.sent.lock().unwrap();
+    assert!(sent.iter().any(|(_, path)| path == PULL_PATH));
+    assert!(!sent.iter().any(|(method, path)| method == Method::POST && path == REVIEWS_PATH));
 }
 
 #[tokio::test]

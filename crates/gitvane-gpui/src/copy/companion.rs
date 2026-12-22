@@ -45,9 +45,6 @@ fn companion_right(capability: CompanionCapability) -> &'static str {
         CompanionCapability::CancelRuns => "can cancel agent runs",
         CompanionCapability::SteerRuns => "can send instructions to running agents",
         CompanionCapability::SubmitReviews => "can approve and request changes on pull requests",
-        CompanionCapability::ApproveTools => {
-            "can approve agent tools, as widely as the approval scope in Agents says"
-        }
         CompanionCapability::ReadToolOutput => {
             "can read tool results of agent runs, file contents included"
         }
@@ -71,8 +68,6 @@ pub fn companion_action(capability: CompanionCapability, allowed: bool) -> &'sta
         (CompanionCapability::SteerRuns, true) => "Stop instructing agents",
         (CompanionCapability::SubmitReviews, false) => "Allow review decisions",
         (CompanionCapability::SubmitReviews, true) => "Stop review decisions",
-        (CompanionCapability::ApproveTools, false) => "Allow tool approvals",
-        (CompanionCapability::ApproveTools, true) => "Stop tool approvals",
         (CompanionCapability::ReadToolOutput, false) => "Allow tool results",
         (CompanionCapability::ReadToolOutput, true) => "Stop tool results",
     }
@@ -89,7 +84,6 @@ pub fn companion_action_title(
         (CompanionCapability::SteerRuns, _) => "Phone action: instruct agent",
         (CompanionCapability::SubmitReviews, Some(false)) => "Phone action: request changes",
         (CompanionCapability::SubmitReviews, _) => "Phone action: approve pull request",
-        (CompanionCapability::ApproveTools, _) => "Phone action: approve agent tools",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
     }
 }

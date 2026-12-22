@@ -18,6 +18,10 @@ pub const AGENT_BUS_STEER_SEND: &str = "Send";
 pub const AGENT_BUS_RELEASE: &str = "Release";
 pub const AGENT_BUS_FROM_YOU: &str = "You";
 
+pub fn agent_bus_from_phone(fingerprint: &str) -> String {
+    format!("Phone {fingerprint}")
+}
+
 pub const AGENT_TOOLING_SCOPE: &str = "Approval scope";
 pub const AGENT_TOOLING_GRANT: &str = "Tool grant";
 pub const AGENT_TOOLING_PREVIEW: &str = "Preview grant";

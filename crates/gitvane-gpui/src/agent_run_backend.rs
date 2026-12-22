@@ -238,7 +238,7 @@ impl AgentRunBackend {
         idempotency_key: String,
     ) -> RuntimeFuture<()> {
         self.with_bus(move |_, bus| async move {
-            bus.steer_run(run_id, recipients, body, idempotency_key).await
+            bus.steer_run(run_id, None, recipients, body, idempotency_key).await
         })
     }
 

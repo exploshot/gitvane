@@ -1,13 +1,18 @@
 use std::cmp::Reverse;
 
 use shared_errors::{CompanionRejection, Error, Result};
-use shared_types::companion::{CompanionActionRecord, CompanionCapability, CompanionDevice};
+use shared_types::companion::{
+    CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
+};
 
 use crate::engine::{COMPANION_ACTIONS, COMPANION_DEVICES, RecordKey, WriteSet};
 use crate::sql::worker::SqlStore;
 
 const MAX_COMPANION_DEVICES: usize = 16;
-const MAX_ACTIONS_PER_DEVICE: usize = 100;
+const MAX_REFUSED_ACTIONS: usize = 100;
+const MAX_PERFORMED_ACTIONS: usize = 1_000;
+const MAX_ACTIONS_PER_WINDOW: usize = 10;
+const ACTION_WINDOW_MS: i64 = 60_000;
 
 fn device_key(device: &str) -> RecordKey {
     RecordKey::new().text(device)
@@ -93,30 +98,45 @@ pub fn revoke_companion_device(store: &SqlStore, device: &str) -> Result<bool> {
     })
 }
 
-pub fn begin_companion_action(store: &SqlStore, action: &CompanionActionRecord) -> Result<()> {
+pub fn begin_companion_action(
+    store: &SqlStore,
+    action: &CompanionActionRecord,
+) -> Result<CompanionActionRecord> {
     let refused = |reason| Error::Companion { reason };
     let device = device_key(&action.device);
     store.durable().commit_optimistic(|snapshot| {
         let held = snapshot
             .get(&COMPANION_DEVICES, &device)?
             .ok_or_else(|| refused(CompanionRejection::NotPaired))?;
-        let mut phone = held.value;
-        if !phone.capabilities.contains(&action.capability) {
-            return Err(refused(CompanionRejection::CapabilityMissing));
-        }
         let logged = snapshot.scan_prefix(&COMPANION_ACTIONS, &device)?;
+        let recent = logged.iter().filter(|(_, held)| {
+            (0..ACTION_WINDOW_MS).contains(&action.at_ms.saturating_sub(held.value.at_ms))
+        });
+        if recent.count() >= MAX_ACTIONS_PER_WINDOW {
+            return Err(refused(CompanionRejection::ActionLimit));
+        }
         if logged.last().is_some_and(|(_, last)| last.value.sequence >= action.sequence) {
             return Err(refused(CompanionRejection::ActionReplayed));
+        }
+        let mut phone = held.value;
+        let mut begun = action.clone();
+        if !phone.capabilities.contains(&action.capability) {
+            let code = refused(CompanionRejection::CapabilityMissing).code().to_owned();
+            begun.outcome = CompanionOutcome::Failed { code };
         }
         phone.last_active_ms = Some(action.at_ms);
         let mut writes = WriteSet::new();
         writes.put_if(&COMPANION_DEVICES, &device, held.version, &phone)?;
-        writes.put(&COMPANION_ACTIONS, &action_key(action), action)?;
-        let surplus = (logged.len() + 1).saturating_sub(MAX_ACTIONS_PER_DEVICE);
-        for (oldest, _) in logged.iter().take(surplus) {
-            writes.delete(&COMPANION_ACTIONS, oldest)?;
+        writes.put(&COMPANION_ACTIONS, &action_key(&begun), &begun)?;
+        let (failed, performed): (Vec<_>, Vec<_>) = logged
+            .iter()
+            .partition(|(_, held)| matches!(held.value.outcome, CompanionOutcome::Failed { .. }));
+        for (kept, limit) in [(failed, MAX_REFUSED_ACTIONS), (performed, MAX_PERFORMED_ACTIONS)] {
+            for (oldest, _) in kept.iter().take((kept.len() + 1).saturating_sub(limit)) {
+                writes.delete(&COMPANION_ACTIONS, oldest)?;
+            }
         }
-        Ok((writes, ()))
+        Ok((writes, begun))
     })
 }
 

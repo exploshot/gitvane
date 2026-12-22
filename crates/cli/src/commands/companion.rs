@@ -53,7 +53,6 @@ pub enum Capability {
     CancelRuns,
     SteerRuns,
     Reviews,
-    Tools,
     ToolOutput,
 }
 
@@ -64,7 +63,6 @@ impl From<Capability> for CompanionCapability {
             Capability::CancelRuns => Self::CancelRuns,
             Capability::SteerRuns => Self::SteerRuns,
             Capability::Reviews => Self::SubmitReviews,
-            Capability::Tools => Self::ApproveTools,
             Capability::ToolOutput => Self::ReadToolOutput,
         }
     }
@@ -149,7 +147,6 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::CancelRuns => "cancel-runs",
         CompanionCapability::SteerRuns => "steer-runs",
         CompanionCapability::SubmitReviews => "reviews",
-        CompanionCapability::ApproveTools => "tools",
         CompanionCapability::ReadToolOutput => "tool-output",
     }
 }
@@ -166,7 +163,7 @@ fn action_line(action: &CompanionActionRecord) -> String {
         CompanionOutcome::Failed { code } => code.as_str(),
     };
     format!(
-        "action {} {} {:?} {}{decision} {:?} {outcome}\n",
+        "action {} {} {:?} {}{decision} {} {outcome}\n",
         action.at_ms,
         action.fingerprint,
         action.name,

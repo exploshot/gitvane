@@ -4,6 +4,7 @@ pub const INBOX_LIST_TOOL_NAME: &str = "inbox_list";
 pub const INBOX_READ_TOOL_NAME: &str = "inbox_read";
 pub const INBOX_ACK_TOOL_NAME: &str = "inbox_ack";
 pub const MESSAGE_SEND_TOOL_NAME: &str = "message_send";
+pub const PHONE_PRINCIPAL_PREFIX: &str = "phone-";
 
 macro_rules! bus_id {
     ($name:ident) => {

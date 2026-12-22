@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity, KeyBinding, Window, actions};
 use shared_errors::{Error, Result};
-use store::{CacheInstance, StoreHandle, settle_cache_store};
+use store::{CacheInstance, StoreHandle, compact_cache_store, seal_cache_store};
+use tokio::runtime::Handle;
+use workspace_runtime::blocking::run_blocking;
 
 use crate::copy;
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, track, track_routine};
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RuntimeFuture, run_on};
@@ -20,6 +22,12 @@ actions!(gitvane, [QuitApplication]);
 
 pub const QUIT_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 pub const QUIT_DRAIN_OPERATION: &str = "quit_drain";
+pub const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(1);
+const CACHE_SEAL_BUDGET: Duration = Duration::from_secs(1);
+const CACHE_SEAL_OPERATION: &str = "cache_seal";
+const CACHE_COMPACTION_DELAY: Duration = Duration::from_secs(30);
+const CACHE_COMPACTION_OPERATION: &str = "cache_compaction";
+const CACHE_NOT_SEALED: &str = "the cache was not sealed; the next start repairs it";
 const MAC_QUIT_KEYSTROKE: &str = "cmd-q";
 const OTHER_QUIT_KEYSTROKE: &str = "ctrl-q";
 
@@ -86,17 +94,37 @@ impl CacheSettler {
         Self { data_dir, cache }
     }
 
-    pub async fn settle(self) {
-        let settled = bounded(QUIT_DRAIN_BUDGET, async move {
-            tokio::task::spawn_blocking(move || {
-                settle_cache_store(&self.data_dir, &CacheInstance::gui(), &self.cache)
-            })
-            .await
-            .map_err(|error| Error::Ipc { detail: error.to_string() })?
-        });
-        if let Err(error) = settled.await {
-            tracing::warn!(%error, "the cache was not settled; the next start repairs it");
+    pub async fn seal(self) {
+        let sealing = run_blocking(CACHE_SEAL_OPERATION, move || seal_cache_store(&self.cache));
+        if let Err(error) = bounded(CACHE_SEAL_BUDGET, sealing).await {
+            tracing::warn!(%error, "{CACHE_NOT_SEALED}");
         }
+    }
+
+    pub fn compact_after_start(
+        self,
+        handle: Handle,
+        jobs: Entity<BackgroundJobs>,
+        messages: Entity<MessageCentre>,
+        cx: &App,
+    ) {
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            cx.background_executor().timer(CACHE_COMPACTION_DELAY).await;
+            let compacting = run_on(
+                &handle,
+                run_blocking(CACHE_COMPACTION_OPERATION, move || {
+                    compact_cache_store(&self.data_dir, &CacheInstance::gui(), &self.cache)
+                }),
+            );
+            let outcome =
+                track_routine(&jobs, &messages, copy::JOB_COMPACTING_CACHE, compacting, cx).await;
+            if let Err(error) = outcome {
+                messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::CACHE_COMPACTION_FAILED, &error, cx)
+                });
+            }
+        })
+        .detach();
     }
 }
 
@@ -117,7 +145,7 @@ pub fn drain(
             remote.and(dashboard)
         })
         .await;
-        cache.settle().await;
+        cache.seal().await;
         drained
     })
 }

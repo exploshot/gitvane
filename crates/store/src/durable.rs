@@ -1,5 +1,5 @@
 use redb::ReadableDatabase;
-use redb::{Database, ReadableTableMetadata, TableHandle};
+use redb::{ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
@@ -8,6 +8,7 @@ use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 use shared_types::settings_schema::SettingScope;
 
 use crate::SqlStore;
+use crate::StoreHandle;
 use crate::durable_blob::{self, BlobKeyspace, OVERSIZED_OPERATION, plain_key};
 use crate::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION, WORKTREE_VIEW_STATE, WriteSet};
 use crate::error::{store_err, store_failure};
@@ -101,7 +102,7 @@ pub fn put_workspace_session(store: &SqlStore, session: &WorkspaceSession) -> Re
     write_record(store, &WORKSPACE_SESSION, WORKSPACE_SESSION_CURRENT_SLOT, session)
 }
 
-pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIdentity, Error> {
+pub fn store_identity(database: &StoreHandle, store: &SqlStore) -> Result<StoreIdentity, Error> {
     let read_txn = database.begin_read().map_err(store_err("begin_read", META_TABLE.name()))?;
     let meta =
         read_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;

@@ -1,5 +1,5 @@
 use redb::ReadableDatabase;
-use redb::{Database, ReadTransaction, ReadableTable, ReadableTableMetadata};
+use redb::{ReadTransaction, ReadableTable, ReadableTableMetadata};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::ops::RangeInclusive;
 
+use crate::StoreHandle;
 use crate::schema::{
     COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_LAYOUT as LAYOUT, COMMIT_INDEX_META as META,
     COMMIT_INDEX_NODES as NODES, COMMIT_INDEX_PIN_COVERAGE as PIN_COVERAGE,
@@ -219,7 +220,7 @@ fn failure(error: impl std::fmt::Display) -> Error {
     crate::error::store_err(COMMIT_INDEX_OPERATION, COMMIT_INDEX_SUBJECT)(error)
 }
 
-pub(crate) fn begin_rebuildable_write(db: &Database) -> Result<redb::WriteTransaction, Error> {
+pub(crate) fn begin_rebuildable_write(db: &StoreHandle) -> Result<redb::WriteTransaction, Error> {
     let mut write = db.begin_write().map_err(failure)?;
     write.set_durability(redb::Durability::None).map_err(failure)?;
     Ok(write)
@@ -283,7 +284,7 @@ fn validate_tips(overlay: &CommitIndexTips) -> Result<(), Error> {
 }
 
 pub fn get_commit_index_tips(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
 ) -> Result<Option<CommitIndexTips>, Error> {
     let repository_key = key(repo_id)?;
@@ -305,7 +306,7 @@ pub fn get_commit_index_tips(
 }
 
 pub fn put_commit_index_tips(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     overlay: &CommitIndexTips,
 ) -> Result<(), Error> {
@@ -327,7 +328,7 @@ pub fn put_commit_index_tips(
 }
 
 pub fn get_repository_indexed_commit_nodes(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
 ) -> Result<Vec<CommitNode>, Error> {
     let repository_key = key(repo_id)?;
@@ -438,7 +439,7 @@ fn read_pin_coverage(
 }
 
 pub fn begin_commit_index(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
 ) -> Result<CommitIndexStatus, Error> {
@@ -446,7 +447,7 @@ pub fn begin_commit_index(
 }
 
 pub fn begin_commit_index_with_checkpoint<C>(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     mut checkpoint: C,
@@ -515,7 +516,7 @@ where
 }
 
 pub fn append_indexed_commits(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     start: u64,
@@ -743,7 +744,7 @@ pub fn append_indexed_commits(
 }
 
 pub fn append_pinned_layout(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     pin: &str,
@@ -904,7 +905,7 @@ pub fn append_pinned_layout(
 }
 
 pub fn get_pinned_layout_coverage(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     pin: &str,
@@ -919,7 +920,7 @@ pub fn get_pinned_layout_coverage(
 }
 
 pub fn get_commit_index_membership(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
 ) -> Result<HashSet<String>, Error> {
@@ -951,7 +952,7 @@ pub fn get_commit_index_membership(
 }
 
 pub fn get_commit_layout_inputs(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     start: u64,
@@ -996,7 +997,7 @@ pub fn get_commit_layout_inputs(
 }
 
 pub fn evict_pinned_layouts_except_many(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     protected_pins: &[(String, String)],
 ) -> Result<(), Error> {
@@ -1077,7 +1078,7 @@ pub fn evict_pinned_layouts_except_many(
 }
 
 pub fn get_commit_index_status(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
 ) -> Result<Option<CommitIndexStatus>, Error> {
     let key = key(repo_id)?;
@@ -1111,7 +1112,7 @@ fn stored_rows(
 }
 
 pub fn commit_index_layout_is_complete(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
 ) -> Result<bool, Error> {
@@ -1197,7 +1198,11 @@ pub fn commit_index_layout_is_complete(
     Ok(true)
 }
 
-pub fn invalidate_commit_index(db: &Database, repo_id: &str, snapshot: &str) -> Result<(), Error> {
+pub fn invalidate_commit_index(
+    db: &StoreHandle,
+    repo_id: &str,
+    snapshot: &str,
+) -> Result<(), Error> {
     let repository_key = key(repo_id)?;
     let mut checkpoint = || Ok(());
     evict_one_commit_index(
@@ -1210,7 +1215,7 @@ pub fn invalidate_commit_index(db: &Database, repo_id: &str, snapshot: &str) -> 
 }
 
 pub fn rebind_commit_index_snapshot(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     previous: &str,
     snapshot: &str,
@@ -1241,7 +1246,7 @@ pub fn rebind_commit_index_snapshot(
 }
 
 pub fn get_commit_index_order(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
 ) -> Result<Vec<String>, Error> {
@@ -1272,7 +1277,7 @@ pub fn get_commit_index_order(
     Ok(order)
 }
 
-pub fn get_commit_index_row_origin(db: &Database, repo_id: &str) -> Result<Option<u64>, Error> {
+pub fn get_commit_index_row_origin(db: &StoreHandle, repo_id: &str) -> Result<Option<u64>, Error> {
     let repository_key = key(repo_id)?;
     let read = db.begin_read().map_err(failure)?;
     let origins = read.open_table(ROW_ORIGIN).map_err(failure)?;
@@ -1288,7 +1293,7 @@ pub struct CommitIndexUpdate {
 }
 
 pub fn replace_commit_index_order(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     previous: &str,
     snapshot: &str,
@@ -1477,7 +1482,7 @@ pub fn replace_commit_index_order(
 }
 
 pub fn get_commit_range(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     start: u64,
@@ -1487,7 +1492,7 @@ pub fn get_commit_range(
 }
 
 fn read_commit_range(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     start: u64,
@@ -1638,7 +1643,7 @@ fn read_commit_range(
 }
 
 pub fn get_commit_range_with_pin(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     start: u64,
@@ -1741,7 +1746,7 @@ pub fn get_commit_range_with_pin(
 }
 
 pub fn finish_commit_index(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
 ) -> Result<CommitIndexStatus, Error> {
@@ -1846,7 +1851,7 @@ pub enum CommitPosition {
 }
 
 pub fn get_commit_position(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
     sha: &str,
@@ -1903,7 +1908,7 @@ pub fn get_commit_position(
 }
 
 pub fn cleanup_commit_index_batch(
-    db: &Database,
+    db: &StoreHandle,
     repo_id: &str,
     snapshot: &str,
 ) -> Result<bool, Error> {
@@ -1911,7 +1916,7 @@ pub fn cleanup_commit_index_batch(
 }
 
 fn cleanup_commit_index_key(
-    db: &Database,
+    db: &StoreHandle,
     key: &[u8; 32],
     snapshot: Option<&str>,
 ) -> Result<bool, Error> {
@@ -2132,7 +2137,7 @@ enum CommitIndexPressure<'a> {
 }
 
 fn commit_index_append_projection(
-    db: &Database,
+    db: &StoreHandle,
     incoming: &[u8],
     snapshot: &str,
     batch_bytes: u64,
@@ -2171,7 +2176,7 @@ fn commit_index_append_projection(
 }
 
 fn make_room_for_append(
-    db: &Database,
+    db: &StoreHandle,
     incoming: &[u8; 32],
     snapshot: &str,
     batch_bytes: u64,
@@ -2250,7 +2255,7 @@ where
 }
 
 fn evict_commit_index_if_full<C>(
-    db: &Database,
+    db: &StoreHandle,
     incoming: &[u8; 32],
     checkpoint: &mut C,
 ) -> Result<(), Error>
@@ -2262,7 +2267,7 @@ where
 }
 
 fn evict_commit_index_over_aggregate<C>(
-    db: &Database,
+    db: &StoreHandle,
     incoming: &[u8; 32],
     checkpoint: &mut C,
 ) -> Result<(), Error>
@@ -2274,7 +2279,7 @@ where
 }
 
 fn evict_commit_index_over_namespace_cap<C>(
-    db: &Database,
+    db: &StoreHandle,
     incoming: &[u8; 32],
     checkpoint: &mut C,
 ) -> Result<(), Error>
@@ -2286,7 +2291,7 @@ where
 }
 
 fn evict_commit_index_for_append<C>(
-    db: &Database,
+    db: &StoreHandle,
     incoming: &[u8; 32],
     required: u64,
     checkpoint: &mut C,
@@ -2304,7 +2309,7 @@ where
 }
 
 fn evict_one_commit_index<C>(
-    db: &Database,
+    db: &StoreHandle,
     incoming: &[u8; 32],
     pressure: CommitIndexPressure<'_>,
     checkpoint: &mut C,

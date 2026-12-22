@@ -145,7 +145,9 @@ fn cache_file_path(directory: &std::path::Path) -> std::path::PathBuf {
 #[test]
 fn aggregate_pressure_evicts_finished_indexes_first_and_holds_the_byte_budget() {
     let directory = tempfile::tempdir().expect("directory");
-    let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
+    let database = store::StoreHandle::from(
+        redb::Database::create(directory.path().join("cache.redb")).expect("database"),
+    );
 
     for repo in FINISHED_REPOSITORIES {
         begin_commit_index(&database, repo, SNAPSHOT).expect("begin finished namespace");
@@ -193,11 +195,10 @@ fn aggregate_pressure_evicts_finished_indexes_first_and_holds_the_byte_budget() 
 }
 
 #[test]
-fn reopening_a_drained_cache_compacts_the_file() {
+fn compacting_a_drained_cache_shrinks_the_file_and_keeps_its_content() {
     let root = tempfile::tempdir().expect("directory");
     let instance = store::CacheInstance::daemon().expect("instance");
-    let (database, first) = store::open_cache_store(root.path(), &instance).expect("open");
-    assert_eq!(first.compaction, store::CacheCompaction::NotDue);
+    let (database, _) = store::open_cache_store(root.path(), &instance).expect("open");
 
     begin_commit_index(&database, BULK_REPOSITORY, SNAPSHOT).expect("begin bulk");
     let mut indexed = 0_u64;
@@ -223,8 +224,6 @@ fn reopening_a_drained_cache_compacts_the_file() {
         drained_batches += 1;
     }
     assert!(drained_batches > 0, "the fixture must have left stale rows to reclaim");
-    store::settle_cache_store(root.path(), &instance, &database).expect("settle");
-    drop(database);
 
     let path = cache_file_path(root.path());
     let before = std::fs::metadata(&path).expect("metadata").len();
@@ -233,12 +232,18 @@ fn reopening_a_drained_cache_compacts_the_file() {
         "the fixture must exceed the compaction floor"
     );
 
-    let (database, second) = store::open_cache_store(root.path(), &instance).expect("reopen");
-    assert_eq!(
-        second.compaction,
-        store::CacheCompaction::Reclaimed,
-        "a drained cache must be compacted on open"
+    assert!(
+        store::compact_cache_store(root.path(), &instance, &database).expect("compact"),
+        "a drained cache must be compacted"
     );
+    begin_commit_index(&database, FINISHED_REPOSITORIES[0], SNAPSHOT).expect("write afterwards");
+    store::seal_cache_store(&database).expect("seal");
+    assert!(!root.path().join("compacted-cache.redb").exists());
+    drop(database);
+
+    let (database, _) = store::open_cache_store(root.path(), &instance).expect("reopen");
+    let kept = store::get_commit_index_status(&database, FINISHED_REPOSITORIES[0]);
+    assert!(kept.expect("status").is_some(), "a write after the compaction must reach the file");
     let read = database.begin_read().expect("read");
     assert_eq!(
         read.open_table(store::META_TABLE)

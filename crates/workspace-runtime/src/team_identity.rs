@@ -1,15 +1,16 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::repository_scope::{RepositoryAdmission, repository_identity_from_directory};
 
 use serde::Serialize;
-use shared_errors::{Error, Result, TeamDocumentRejection, is_repository_unavailable_code};
-use store::{DurableGrantee, SqlStore, TeamLogHead};
+use shared_errors::{Error, Result, TeamDocumentRejection};
+use store::{DurableGrantee, ReboundTeamDocuments, SqlStore, TeamLogHead};
 use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, KeyVault, SignedChange, rejected};
 
 pub const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
 const LOCAL_PEER: u64 = 1;
 const MAX_CHANGE_BYTES: usize = 1 << 20;
+const CHECKOUT_UNREACHABLE: &str = "a granted checkout could not be opened";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeviceIdentity {
@@ -164,39 +165,61 @@ pub fn create_graph_document(
     Ok(ChangeSummary::of(&change, false))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ReboundDocuments {
-    pub documents: Vec<String>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebindPlan {
+    holder: String,
+    pub repository: String,
+    pub unreachable: Vec<String>,
+    pub documents: usize,
+    pub trusted_devices: usize,
+}
+
+pub fn rebind_plan(
+    store: &SqlStore,
+    admission: &RepositoryAdmission,
+    document: &str,
+) -> Result<Option<RebindPlan>> {
+    let holder = document_trust_scope(store, document)?;
+    if holder == trust_scope(admission)? {
+        return Ok(None);
+    }
+    Ok(Some(RebindPlan {
+        repository: admission.canonical().display().to_string(),
+        unreachable: unreachable_checkouts(store, &holder)?,
+        documents: store::list_team_documents_of(store, &holder)?.len(),
+        trusted_devices: store::list_trusted_devices(store, &holder)?.len(),
+        holder,
+    }))
 }
 
 pub fn rebind_documents(
     store: &SqlStore,
     admission: &RepositoryAdmission,
-    document: &str,
-) -> Result<ReboundDocuments> {
-    let holder = document_trust_scope(store, document)?;
-    let repository = trust_scope(admission)?;
-    if holder == repository {
-        return Ok(ReboundDocuments { documents: Vec::new() });
-    }
-    if granted_repository_is_present(store, &holder)? {
-        return Err(rejected(TeamDocumentRejection::OwnedElsewhere));
-    }
-    Ok(ReboundDocuments { documents: store::rebind_team_documents(store, &holder, &repository)? })
+    confirmed: &RebindPlan,
+) -> Result<ReboundTeamDocuments> {
+    unreachable_checkouts(store, &confirmed.holder)?;
+    store::rebind_team_documents(store, &confirmed.holder, &trust_scope(admission)?)
 }
 
-fn granted_repository_is_present(store: &SqlStore, holder: &str) -> Result<bool> {
+fn unreachable_checkouts(store: &SqlStore, holder: &str) -> Result<Vec<String>> {
+    let mut unreachable = BTreeSet::new();
     for grantee in [DurableGrantee::Gui, DurableGrantee::Cli] {
-        for grant in store::load_authorized_repositories(store, grantee)?.grants {
+        let load = store::load_authorized_repositories(store, grantee)?;
+        unreachable.extend(load.recoveries.iter().map(ToString::to_string));
+        for grant in load.grants {
             match trust_scope_at(&grant.canonical_path) {
-                Ok(scope) if scope == holder => return Ok(true),
+                Ok(scope) if scope == holder => {
+                    return Err(rejected(TeamDocumentRejection::OwnedElsewhere));
+                }
                 Ok(_) => {}
-                Err(error) if is_repository_unavailable_code(error.code()) => {}
-                Err(error) => return Err(error),
+                Err(error) => {
+                    tracing::debug!(%error, path = grant.canonical_path, "{CHECKOUT_UNREACHABLE}");
+                    unreachable.insert(grant.canonical_path);
+                }
             }
         }
     }
-    Ok(false)
+    Ok(unreachable.into_iter().collect())
 }
 
 fn persist_change(store: &SqlStore, change: &SignedChange, head: TeamLogHead) -> Result<()> {

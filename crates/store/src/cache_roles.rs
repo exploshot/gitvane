@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use redb::ReadableDatabase;
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{ReadableTable, TableHandle};
 #[cfg(unix)]
 use rustix::fs::{
     AtFlags, Dir, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat,
@@ -11,9 +11,7 @@ use rustix::fs::{
 use shared_errors::Result;
 
 use crate::StoreHandle;
-use crate::cache_compaction::{
-    CacheCompaction, compact_if_due, mark_if_fragmented, report as report_compaction, seal,
-};
+use crate::cache_compaction::{compact, remove_compacted, seal};
 use crate::db::CacheFileStatus;
 use crate::error::{store_err, store_failure};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
@@ -28,6 +26,7 @@ const CACHE_OPERATION: &str = "cache_role";
 const CACHE_IDENTITY_OPERATION: &str = "cache_identity";
 const CACHE_PATH_SUBJECT: &str = "cache_path";
 const CACHE_ROLE_SUBJECT: &str = "cache_role";
+const COMPACTED_CACHE_FILE_NAME: &str = "compacted-cache.redb";
 const QUARANTINE_PREFIX: &str = "cache-quarantine-";
 static CLI_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
 static DAEMON_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
@@ -117,7 +116,6 @@ pub struct CacheCleanup {
     pub retained_active: usize,
     pub retained_invalid: usize,
     pub residues: Vec<CacheCleanupResidue>,
-    pub compaction: CacheCompaction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,49 +128,34 @@ pub fn open_cache_store(
     app_data_dir: &Path,
     instance: &CacheInstance,
 ) -> Result<(StoreHandle, CacheCleanup)> {
-    let (database, cleanup) = open_cache_store_report(app_data_dir, instance)?;
-    report_compaction(&cleanup.compaction)?;
-    Ok((database, cleanup))
-}
-
-pub fn open_cache_store_report(
-    app_data_dir: &Path,
-    instance: &CacheInstance,
-) -> Result<(StoreHandle, CacheCleanup)> {
     std::fs::create_dir_all(app_data_dir)
         .map_err(store_err("create_directory", CACHE_PATH_SUBJECT))?;
     let parent = canonical_parent(app_data_dir)?;
     let directory = open_private_directory(&parent)?;
     remove_retired_state_file(&directory)?;
-    let mut cleanup = cleanup_inactive(&directory, instance)?;
-    let (database, compaction) = open_cache_database(&directory, instance)?;
-    cleanup.compaction = compaction;
-    Ok((database, cleanup))
+    let cleanup = cleanup_inactive(&directory, instance)?;
+    Ok((open_cache_database(&directory, instance)?, cleanup))
 }
 
-fn open_cache_database(
-    directory: &File,
-    instance: &CacheInstance,
-) -> Result<(StoreHandle, CacheCompaction)> {
+fn open_cache_database(directory: &File, instance: &CacheInstance) -> Result<StoreHandle> {
     let name = instance.file_name();
     if let Some(file) = try_create_cache_file(directory, &name)? {
-        return Ok((initialize_new_cache(file, instance)?, CacheCompaction::NotDue));
+        return initialize_new_cache(file, instance);
     }
     let file = open_existing_cache_file(directory, &name)?;
     let identity = file_identity_from_file(&file)?;
-    let mut database = match crate::db::try_open_file(file)? {
+    let database = match crate::db::try_open_file(file)? {
         CacheFileStatus::Open(database) => database,
         CacheFileStatus::Active => {
             return Err(store_failure("open_cache", CACHE_OPERATION, "cache is open elsewhere"));
         }
         CacheFileStatus::Invalid | CacheFileStatus::Outdated => {
-            return Ok((rebuild_cache(directory, instance, identity)?, CacheCompaction::NotDue));
+            return rebuild_cache(directory, instance, identity);
         }
     };
     validate_identity(&database, instance)?;
     crate::db::ensure_cache_schema(&database)?;
-    let compaction = compact_if_due(&mut database)?;
-    Ok((database, compaction))
+    Ok(database)
 }
 
 fn initialize_new_cache(file: File, instance: &CacheInstance) -> Result<StoreHandle> {
@@ -231,26 +214,21 @@ fn file_length(file: &File) -> Result<u64> {
 }
 
 pub fn open_gui_cache_store(app_data_dir: &Path) -> Result<StoreHandle> {
-    let (database, compaction) = open_gui_cache_store_report(app_data_dir)?;
-    report_compaction(&compaction)?;
-    Ok(database)
+    open_cache_store(app_data_dir, &CacheInstance::gui()).map(|(cache, _)| cache)
 }
 
-pub fn settle_cache_store(
+pub fn seal_cache_store(cache: &StoreHandle) -> Result<()> {
+    seal(cache.begin_write().map_err(store_err("begin_write", CACHE_PATH_SUBJECT))?)
+}
+
+pub fn compact_cache_store(
     app_data_dir: &Path,
     instance: &CacheInstance,
-    database: &StoreHandle,
-) -> Result<()> {
-    seal(database)?;
-    let file_bytes = std::fs::metadata(app_data_dir.join(instance.file_name()))
-        .map_err(store_err("measure_cache", CACHE_PATH_SUBJECT))?
-        .len();
-    mark_if_fragmented(database, file_bytes)
-}
-
-pub fn open_gui_cache_store_report(app_data_dir: &Path) -> Result<(StoreHandle, CacheCompaction)> {
-    let (database, cleanup) = open_cache_store_report(app_data_dir, &CacheInstance::gui())?;
-    Ok((database, cleanup.compaction))
+    cache: &StoreHandle,
+) -> Result<bool> {
+    let compacted = app_data_dir.join(COMPACTED_CACHE_FILE_NAME);
+    remove_compacted(&compacted)?;
+    compact(cache, &app_data_dir.join(instance.file_name()), &compacted)
 }
 
 #[cfg(unix)]
@@ -355,13 +333,7 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
             .map_err(store_err("remove_quarantine", CACHE_PATH_SUBJECT))?;
         removed_inactive += 1;
     }
-    Ok(CacheCleanup {
-        removed_inactive,
-        retained_active,
-        retained_invalid,
-        residues,
-        compaction: CacheCompaction::NotDue,
-    })
+    Ok(CacheCleanup { removed_inactive, retained_active, retained_invalid, residues })
 }
 
 #[cfg(unix)]
@@ -451,7 +423,7 @@ fn quarantine_name() -> Result<String> {
     Err(store_failure("quarantine", CACHE_OPERATION, "cache cleanup requires unix"))
 }
 
-fn write_or_validate_identity(database: &Database, instance: &CacheInstance) -> Result<()> {
+fn write_or_validate_identity(database: &StoreHandle, instance: &CacheInstance) -> Result<()> {
     let write =
         database.begin_write().map_err(store_err("begin_write", CACHE_IDENTITY_TABLE.name()))?;
     let mut table = write
@@ -488,7 +460,7 @@ fn write_or_validate_identity(database: &Database, instance: &CacheInstance) -> 
     write.commit().map_err(store_err("commit", CACHE_IDENTITY_TABLE.name()))
 }
 
-fn validate_identity(database: &Database, instance: &CacheInstance) -> Result<()> {
+fn validate_identity(database: &StoreHandle, instance: &CacheInstance) -> Result<()> {
     let identity = read_identity(database)?;
     if identity == *instance {
         return Ok(());
@@ -500,11 +472,11 @@ fn validate_identity(database: &Database, instance: &CacheInstance) -> Result<()
     ))
 }
 
-pub(crate) fn cache_file_name(database: &Database) -> Result<String> {
+pub(crate) fn cache_file_name(database: &StoreHandle) -> Result<String> {
     Ok(read_identity(database)?.file_name())
 }
 
-fn read_identity(database: &Database) -> Result<CacheInstance> {
+fn read_identity(database: &StoreHandle) -> Result<CacheInstance> {
     let read =
         database.begin_read().map_err(store_err("begin_read", CACHE_IDENTITY_TABLE.name()))?;
     let table = read

@@ -28,10 +28,15 @@ pub struct StartedImport {
 
 pub struct ImportSession {
     import: Arc<GuestLayerImport>,
+    appending: Arc<tokio::sync::Mutex<()>>,
     last_used: Instant,
 }
 
 impl ImportSession {
+    fn is_replaceable(&self) -> bool {
+        self.last_used.elapsed() >= SESSION_REPLACEABLE_AFTER && self.appending.try_lock().is_ok()
+    }
+
     pub fn name(&self) -> &str {
         self.import.name()
     }
@@ -42,7 +47,9 @@ impl ImportSession {
 
     pub async fn discard(self, data_dir: &Path) -> Result<()> {
         let root = data_dir.to_path_buf();
+        let appended = self.appending.lock_owned().await;
         tokio::task::spawn_blocking(move || {
+            let _appended = appended;
             GuestLayerCache::new(&root)?.discard_import(&self.import)
         })
         .await
@@ -80,9 +87,9 @@ impl LayerImports {
             let existing = sessions
                 .iter()
                 .find(|(_, session)| session.name() == name)
-                .map(|(token, session)| (token.clone(), session.last_used.elapsed()));
-            if let Some((token, idle)) = existing {
-                if idle < SESSION_REPLACEABLE_AFTER {
+                .map(|(token, session)| (token.clone(), session.is_replaceable()));
+            if let Some((token, replaceable)) = existing {
+                if !replaceable {
                     return Err(refused(MicroVmRefusal::GuestLayerInUse));
                 }
                 sessions.remove(&token);
@@ -101,7 +108,11 @@ impl LayerImports {
         let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         self.live()?.insert(
             token.clone(),
-            ImportSession { import: Arc::new(import), last_used: Instant::now() },
+            ImportSession {
+                import: Arc::new(import),
+                appending: Arc::default(),
+                last_used: Instant::now(),
+            },
         );
         Ok(StartedImport { token, needed })
     }
@@ -124,16 +135,18 @@ impl LayerImports {
         if offset.checked_add(bytes.len() as u64).is_none_or(|end| end > max_blob_bytes) {
             return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_owned() });
         }
-        let import = {
+        let (import, appending) = {
             let mut sessions = self.live()?;
             let session = sessions
                 .get_mut(token)
                 .ok_or_else(|| Error::Validation { reason: UNKNOWN_SESSION.to_owned() })?;
             session.last_used = Instant::now();
-            Arc::clone(&session.import)
+            (Arc::clone(&session.import), Arc::clone(&session.appending))
         };
         let root = data_dir.to_path_buf();
+        let appending = appending.lock_owned().await;
         tokio::task::spawn_blocking(move || {
+            let _appending = appending;
             GuestLayerCache::new(&root)?.append_import(&import, &digest, offset, &bytes)
         })
         .await

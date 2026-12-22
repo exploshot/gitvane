@@ -1810,6 +1810,17 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn review_snapshot_head(
+        &self,
+        key: PullRequestSnapshotKey,
+    ) -> RuntimeFuture<Option<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let manifest = providers?.environment.store().read_pull_request_snapshot(key).await?;
+            Ok(manifest.map(|manifest| manifest.head_oid))
+        })
+    }
+
     pub fn review_snapshot_checks(
         &self,
         key: PullRequestSnapshotKey,
@@ -2554,8 +2565,15 @@ impl RepositoryRuntime {
         prefix: String,
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            issues?.link(path_text(&path)?, &connection_id, &prefix).await
+            let issues = issues?;
+            let repository = path_text(&path)?.to_owned();
+            session
+                .with_repository_lease(path, || async move {
+                    issues.link(&repository, &connection_id, &prefix).await
+                })
+                .await
         })
     }
 

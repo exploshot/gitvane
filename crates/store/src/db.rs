@@ -1,10 +1,13 @@
+use std::fmt;
 use std::fs::File;
+use std::ops::Deref;
 use std::path::Path;
+use std::sync::{OnceLock, RwLock};
 
 use redb::{Database, ReadableDatabase, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 use crate::schema::{
     ACCOUNT_EMAIL_LOGINS_CACHE_TABLE, AGENT_RUN_STATS_CACHE_TABLE,
     BRANCH_CLASSIFICATION_CACHE_TABLE, CACHE_IDENTITY_TABLE, CI_INSIGHTS_CACHE_TABLE,
@@ -15,7 +18,68 @@ use crate::schema::{
     RETIRED_BRANCH_HEALTH_CACHE_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY,
 };
 
-pub type StoreHandle = Database;
+pub struct StoreHandle {
+    opened: Database,
+    compacted: OnceLock<Database>,
+    writers: RwLock<()>,
+}
+
+impl StoreHandle {
+    pub fn begin_write(&self) -> Result<WriteTransaction, redb::TransactionError> {
+        let _admitted = self.writers.read().map_err(|_| {
+            redb::TransactionError::Storage(redb::StorageError::Io(std::io::Error::other(
+                WRITER_GATE_POISONED,
+            )))
+        })?;
+        self.current().begin_write()
+    }
+
+    pub(crate) fn replace_once(
+        &self,
+        compact: impl FnOnce(&Database) -> Result<Option<Database>, Error>,
+    ) -> Result<bool, Error> {
+        let refused = |detail| store_failure(REPLACE_OPERATION, META_TABLE.name(), detail);
+        let _writers_wait = self.writers.write().map_err(|_| refused(WRITER_GATE_POISONED))?;
+        if self.compacted.get().is_some() {
+            return Ok(false);
+        }
+        let Some(compacted) = compact(&self.opened)? else {
+            return Ok(false);
+        };
+        self.compacted.set(compacted).map_err(|_| refused(ALREADY_REPLACED))?;
+        Ok(true)
+    }
+
+    fn current(&self) -> &Database {
+        if let Some(compacted) = self.compacted.get() {
+            return compacted;
+        }
+        &self.opened
+    }
+}
+
+impl From<Database> for StoreHandle {
+    fn from(opened: Database) -> Self {
+        Self { opened, compacted: OnceLock::new(), writers: RwLock::new(()) }
+    }
+}
+
+impl Deref for StoreHandle {
+    type Target = Database;
+
+    fn deref(&self) -> &Database {
+        self.current()
+    }
+}
+
+impl fmt::Debug for StoreHandle {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StoreHandle")
+            .field("compacted", &self.compacted.get().is_some())
+            .finish_non_exhaustive()
+    }
+}
 
 pub(crate) enum CacheFileStatus {
     Open(StoreHandle),
@@ -24,6 +88,9 @@ pub(crate) enum CacheFileStatus {
     Outdated,
 }
 
+const REPLACE_OPERATION: &str = "replace_cache";
+const WRITER_GATE_POISONED: &str = "a cache writer panicked";
+const ALREADY_REPLACED: &str = "the cache was already compacted";
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -34,17 +101,17 @@ pub fn open_in_memory() -> Result<StoreHandle, Error> {
         .create_with_backend(redb::backends::InMemoryBackend::new())
         .map_err(store_err("create_in_memory", META_TABLE.name()))?;
     ensure_schema_version(&database)?;
-    Ok(database)
+    Ok(database.into())
 }
 
 pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
     let database = Database::create(path).map_err(store_err("create", META_TABLE.name()))?;
     ensure_schema_version(&database)?;
-    Ok(database)
+    Ok(database.into())
 }
 
 pub(crate) fn open_file(file: File) -> Result<StoreHandle, Error> {
-    create_from_file(file).map_err(store_err("open", META_TABLE.name()))
+    create_from_file(file).map(StoreHandle::from).map_err(store_err("open", META_TABLE.name()))
 }
 
 fn create_from_file(file: File) -> Result<Database, redb::DatabaseError> {
@@ -56,11 +123,11 @@ pub(crate) fn try_open_file(file: File) -> Result<CacheFileStatus, Error> {
     match create_from_file(file) {
         Ok(database) => match stored_schema_version(&database)? {
             StoredSchema::Version(found) if found == SCHEMA_VERSION => {
-                Ok(CacheFileStatus::Open(database))
+                Ok(CacheFileStatus::Open(database.into()))
             }
             StoredSchema::Version(_) => Ok(CacheFileStatus::Outdated),
             StoredSchema::Missing if table_count(&database)? == 0 => {
-                Ok(CacheFileStatus::Open(database))
+                Ok(CacheFileStatus::Open(database.into()))
             }
             StoredSchema::Missing => Ok(CacheFileStatus::Outdated),
             StoredSchema::Unreadable => Ok(CacheFileStatus::Invalid),

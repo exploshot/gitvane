@@ -240,7 +240,7 @@ fn state_of<'a>(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hung_restoration_times_out_without_blocking_the_other_entries() {
+async fn hung_restoration_times_out_without_blocking_the_other_entries_and_settles_when_it_ends() {
     let root = tempfile::tempdir().expect("root");
     let granted = open_for_restoration(root.path(), RESTORE_REPOSITORIES).await;
     let (release, gate) = mpsc::channel::<()>();
@@ -268,6 +268,16 @@ async fn hung_restoration_times_out_without_blocking_the_other_entries() {
         snapshot.rows.iter().filter(|row| row.state.phase() == RowPhase::Ready).count(),
         granted - 1
     );
+
+    let mut receiver = session.service().subscribe();
+    let recovered = receiver.wait_for(|snapshot| {
+        snapshot.rows.len() == granted
+            && snapshot.rows.iter().all(|row| row.state.phase() == RowPhase::Ready)
+    });
+    tokio::time::timeout(SETTLE_TIMEOUT, recovered)
+        .await
+        .expect("a late restoration settles its row")
+        .expect("snapshot channel open");
 }
 
 fn index_holds(repository: &std::path::Path, file: &str) -> bool {

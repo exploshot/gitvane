@@ -213,11 +213,12 @@ pub use sql::local_agent_reviews::{
 #[cfg(feature = "test-fixtures")]
 pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::team_docs::{
-    DocumentHolding, ForeignOwner, TeamLogHead, TeamLogRead, append_team_change_after,
-    claim_team_document, create_team_document, list_all_trusted_devices, list_team_changes,
-    list_trusted_devices, merge_team_snapshot, migrate_team_document, read_team_log,
-    rebind_team_documents, remember_team_peer_address, team_document_holding,
-    team_document_repository, team_peer_addresses, trust_device, untrust_device,
+    DocumentHolding, ForeignOwner, ReboundTeamDocuments, TeamLogHead, TeamLogRead,
+    append_team_change_after, claim_team_document, create_team_document, list_all_trusted_devices,
+    list_team_changes, list_team_documents_of, list_trusted_devices, merge_team_snapshot,
+    migrate_team_document, read_team_log, rebind_team_documents, remember_team_peer_address,
+    team_document_holding, team_document_repository, team_peer_addresses, trust_device,
+    untrust_device,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
@@ -249,16 +250,14 @@ pub use authorized_repository::{
     DurableGrantee, load_authorized_repositories, record_authorized_repository,
     rekey_authorized_repository, remove_authorized_repository, restore_authorized_repository,
 };
-pub use cache_compaction::{
-    CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
-};
+pub use cache_compaction::{CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT};
 pub use cache_engine::{
     CACHE_ENGINE_FILE_NAME, cache_engine_metrics, cache_engine_path, cache_engine_peer_metrics,
     compact_cache_engine, inspect_cache_engine, open_cache_engine, verify_cache_engine,
 };
 pub use cache_roles::{
-    CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, open_cache_store,
-    open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report, settle_cache_store,
+    CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, compact_cache_store,
+    open_cache_store, open_gui_cache_store, seal_cache_store,
 };
 pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
 pub use commit_graph::{

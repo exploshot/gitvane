@@ -997,6 +997,14 @@ fn submodule_history(git_dir: &Path) -> Result<SubmoduleHistory, Error> {
             walk.push(tip).map_err(history_error)?;
         }
     }
+    for name in repository.worktrees().map_err(history_error)?.iter() {
+        let name = name.map_err(history_error)?;
+        let admin = repository.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
+        let linked = Repository::open_bare(admin).map_err(history_error)?;
+        if let Some(tip) = target(&linked, HEAD_REFERENCE)? {
+            walk.push(tip).map_err(history_error)?;
+        }
+    }
     walk.hide_glob(REMOTE_REFS_GLOB).map_err(history_error)?;
     let unpushed = walk.next().transpose().map_err(history_error)?.is_some();
     Ok(SubmoduleHistory { head, unpushed })

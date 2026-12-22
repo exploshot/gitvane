@@ -10,7 +10,7 @@ use gitvane_core::team_document_endpoint::{
 };
 use providers::team_document_iroh::{DeviceId, TeamDocumentEndpoint, TeamDocumentReplica};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
-use store::SqlStore;
+use store::{ReboundTeamDocuments, SqlStore};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, OnceCell};
 use tokio::task::{JoinHandle, JoinSet};
@@ -20,7 +20,9 @@ use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceState, programme_document,
 };
 use workspace_runtime::team_document_sync::{document_repository, peer_routes};
-use workspace_runtime::team_identity::{create_graph_document, local_device};
+use workspace_runtime::team_identity::{
+    RebindPlan, create_graph_document, local_device, rebind_documents, rebind_plan,
+};
 
 use super::{RepositoryRuntime, RuntimeFuture, run_on};
 
@@ -361,6 +363,36 @@ impl RepositoryRuntime {
                 let admission = session.repository_scope().admit(&path)?;
                 create_graph_document(&session.store(), &local_key_vault(), &admission, &document)
                     .map(drop)
+            })
+            .await
+        })
+    }
+
+    pub fn team_document_rebind_plan(
+        &self,
+        path: PathBuf,
+        document: String,
+    ) -> RuntimeFuture<Option<RebindPlan>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+                let admission = session.repository_scope().admit(&path)?;
+                rebind_plan(&session.store(), &admission, &document)
+            })
+            .await
+        })
+    }
+
+    pub fn rebind_team_documents(
+        &self,
+        path: PathBuf,
+        confirmed: RebindPlan,
+    ) -> RuntimeFuture<ReboundTeamDocuments> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+                let admission = session.repository_scope().admit(&path)?;
+                rebind_documents(&session.store(), &admission, &confirmed)
             })
             .await
         })

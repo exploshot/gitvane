@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex, Weak};
 
-use redb::{Database, TableHandle};
+use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::CommitNode;
 
+use crate::StoreHandle;
 use crate::{COMMIT_GRAPH_CACHE_TABLE, get_commit_graph, put_commit_graph};
 
 const CACHE_MISS_OPERATION: &str = "reconstruct_cache_miss";
@@ -24,7 +25,7 @@ pub struct CommitGraphRead {
 }
 
 pub fn get_or_compute_commit_graph<F>(
-    database: &Database,
+    database: &StoreHandle,
     cache_key: &[u8],
     compute: F,
 ) -> Result<Vec<CommitNode>, Error>
@@ -40,7 +41,7 @@ where
 }
 
 pub fn get_or_compute_commit_graph_report<F>(
-    database: &Database,
+    database: &StoreHandle,
     cache_key: &[u8],
     compute: F,
 ) -> Result<CommitGraphRead, Error>

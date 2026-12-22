@@ -1,7 +1,8 @@
-use redb::{Database, ReadableTable, TableDefinition, WriteTransaction};
+use redb::{ReadableTable, TableDefinition, WriteTransaction};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 
+use crate::StoreHandle;
 use crate::commit_nodes::is_object_hex;
 use crate::error::store_err;
 use crate::schema::{
@@ -66,7 +67,7 @@ impl Family {
 }
 
 pub fn get_code_symbols(
-    database: &Database,
+    database: &StoreHandle,
     blob_oid: &str,
     chunker_version: u32,
 ) -> Result<Option<Vec<u8>>, Error> {
@@ -74,7 +75,7 @@ pub fn get_code_symbols(
 }
 
 pub fn put_code_symbols(
-    database: &Database,
+    database: &StoreHandle,
     blob_oid: &str,
     chunker_version: u32,
     shard: &[u8],
@@ -83,7 +84,7 @@ pub fn put_code_symbols(
 }
 
 pub fn get_code_postings(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     token: &str,
 ) -> Result<Option<Vec<u8>>, Error> {
@@ -91,7 +92,7 @@ pub fn get_code_postings(
 }
 
 pub fn put_code_postings(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     token: &str,
     shard: &[u8],
@@ -118,13 +119,13 @@ fn postings_key(repository_id: &str, token: &str) -> Result<Vec<u8>, Error> {
     Ok(key)
 }
 
-fn store(database: &Database, family: Family, key: &[u8], shard: &[u8]) -> Result<(), Error> {
+fn store(database: &StoreHandle, family: Family, key: &[u8], shard: &[u8]) -> Result<(), Error> {
     let transaction = database.begin_write().map_err(store_err("begin_write", SUBJECT))?;
     insert(&transaction, family, key, shard)?;
     transaction.commit().map_err(store_err("commit", SUBJECT))
 }
 
-fn touch(database: &Database, family: Family, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+fn touch(database: &StoreHandle, family: Family, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
     let transaction = database.begin_write().map_err(store_err("begin_write", SUBJECT))?;
     let Some(shard) = read_shard(&transaction, family, key)? else {
         return Ok(None);

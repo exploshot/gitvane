@@ -10,19 +10,28 @@ use serde::Serialize;
 use shared_errors::{Error, TeamDocumentRejection};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use store::ReboundTeamDocuments;
 use team_docs::DeviceId;
 use workspace_runtime::presence::PresenceHost;
 use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_name};
+use workspace_runtime::team_identity::{RebindPlan, rebind_documents, rebind_plan};
 
 const CREATE_ABOUT: &str = "Create a signed team document bound to this repository";
 const SYNC_ABOUT: &str = "Publish, push, fetch and merge a team document";
 const REBIND_ABOUT: &str = "Move every team document of the repository that held this one here, with \
      its trusted devices, after that repository was cloned again or moved";
+const REBIND_CONFIRM_HELP: &str =
+    "Confirm that the checkout that held the documents no longer exists";
 const DOCUMENT_HELP: &str = "Document identifier";
 const CREATE_COMMAND: &str = "team-document.create";
 const CREATE_COMPLETE: &str = "Created team document";
 const REBIND_COMMAND: &str = "team-document.rebind";
 const REBIND_COMPLETE: &str = "Moved to this repository: ";
+const REBIND_CONTESTED: &str = "Moved, but another repository also saved them; sync them with \
+     --take-ownership: ";
+const REBIND_LINE_SEPARATOR: &str = "\n";
+const REBIND_CONFIRM_HINT: &str = "pass --old-checkout-is-gone to confirm";
+const REBIND_UNREACHABLE: &str = "; checkouts GitVane cannot open now: ";
 const REBIND_UNCHANGED: &str = "This repository already holds ";
 const REBIND_SEPARATOR: &str = ", ";
 const SYNC_COMMAND: &str = "team-document.sync";
@@ -53,6 +62,8 @@ pub enum TeamDocumentCommand {
     Rebind {
         #[arg(help = DOCUMENT_HELP, value_parser = crate::parse_text)]
         document: String,
+        #[arg(long, help = REBIND_CONFIRM_HELP)]
+        old_checkout_is_gone: bool,
     },
     #[command(about = SYNC_ABOUT)]
     Sync {
@@ -87,6 +98,28 @@ pub enum TeamDocumentCommand {
     },
 }
 
+fn unconfirmed(plan: &RebindPlan) -> Failure {
+    let mut warning = format!(
+        "{} document(s) and {} trusted device(s) would move to {}; {REBIND_CONFIRM_HINT}",
+        plan.documents, plan.trusted_devices, plan.repository
+    );
+    if !plan.unreachable.is_empty() {
+        warning.push_str(REBIND_UNREACHABLE);
+        warning.push_str(&plan.unreachable.join(REBIND_SEPARATOR));
+    }
+    let error = Error::TeamDocument { reason: TeamDocumentRejection::RebindUnconfirmed };
+    Failure::LocalWithWarning { error: Box::new(error), warning }
+}
+
+fn rebound_text(rebound: &ReboundTeamDocuments) -> String {
+    [(REBIND_COMPLETE, &rebound.documents), (REBIND_CONTESTED, &rebound.contested)]
+        .into_iter()
+        .filter(|(_, documents)| !documents.is_empty())
+        .map(|(label, documents)| format!("{label}{}", documents.join(REBIND_SEPARATOR)))
+        .collect::<Vec<_>>()
+        .join(REBIND_LINE_SEPARATOR)
+}
+
 pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         TeamDocumentCommand::Create { document } => {
@@ -99,17 +132,19 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);
             Ok(Output::new(CREATE_COMMAND, &created, text)?)
         }
-        TeamDocumentCommand::Rebind { document } => {
+        TeamDocumentCommand::Rebind { document, old_checkout_is_gone } => {
             let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
             let admission = target.local()?.admission()?;
-            let rebound =
-                workspace_runtime::team_identity::rebind_documents(&store, &admission, &document)?;
-            let text = if rebound.documents.is_empty() {
-                format!("{REBIND_UNCHANGED}{document}")
-            } else {
-                format!("{REBIND_COMPLETE}{}", rebound.documents.join(REBIND_SEPARATOR))
+            let Some(plan) = rebind_plan(&store, &admission, &document)? else {
+                let unchanged = ReboundTeamDocuments::default();
+                let text = format!("{REBIND_UNCHANGED}{document}");
+                return Ok(Output::new(REBIND_COMMAND, &unchanged, text)?);
             };
-            Ok(Output::new(REBIND_COMMAND, &rebound, text)?)
+            if !old_checkout_is_gone {
+                return Err(unconfirmed(&plan));
+            }
+            let rebound = rebind_documents(&store, &admission, &plan)?;
+            Ok(Output::new(REBIND_COMMAND, &rebound, rebound_text(&rebound))?)
         }
         TeamDocumentCommand::Sync { document, on_remote, take_ownership } => {
             let request =

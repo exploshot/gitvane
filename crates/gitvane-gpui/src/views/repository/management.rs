@@ -6,6 +6,7 @@ use gpui::{App, ClipboardItem, Context, Div, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::team_identity::RebindPlan;
 use workspace_runtime::transport::TransportOperation;
 
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
@@ -16,7 +17,7 @@ use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
     ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, RequestPlan, SubtreeMode,
-    SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
+    SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
     branch_busy_blocker,
 };
 use crate::organisms::{
@@ -57,6 +58,10 @@ impl RepositoryView {
             },
             ManagementAction::CreateTeamDocument => match self.management.create_team_document() {
                 Ok(plan) => self.spawn_team_document_create(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::RebindTeamDocument => match self.management.rebind_team_document() {
+                Ok(plan) => self.spawn_team_document_rebind_plan(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::RenameRemote(index) => {
@@ -166,6 +171,11 @@ impl RepositoryView {
                 }
                 if let Some(lease_id) = self.management.take_lease_break() {
                     self.spawn_lease_break(lease_id, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(confirmed) = self.management.take_rebind() {
+                    self.spawn_team_document_rebind(confirmed, cx);
                     cx.notify();
                     return;
                 }
@@ -417,7 +427,7 @@ impl RepositoryView {
         }
     }
 
-    fn spawn_team_document_create(&mut self, plan: TeamDocumentCreatePlan, cx: &mut Context<Self>) {
+    fn spawn_team_document_create(&mut self, plan: TeamDocumentNamePlan, cx: &mut Context<Self>) {
         let RequestPlan { request, job, failure } = plan;
         let creating = self.runtime.create_team_document(self.path.clone(), request);
         self.spawn_tracked(job, creating, cx, move |view, outcome, cx| match outcome {
@@ -426,6 +436,39 @@ impl RepositoryView {
                 view.management.clear_drafts();
             }
             Err(error) => view.report_operation_error(failure, &error, cx),
+        });
+    }
+
+    fn spawn_team_document_rebind_plan(
+        &mut self,
+        plan: TeamDocumentNamePlan,
+        cx: &mut Context<Self>,
+    ) {
+        let RequestPlan { request, job, failure } = plan;
+        let planning = self.runtime.team_document_rebind_plan(self.path.clone(), request);
+        self.spawn_tracked(job, planning, cx, move |view, outcome, cx| match outcome {
+            Ok(Some(plan)) => {
+                view.management.request_rebind(plan);
+                cx.notify();
+            }
+            Ok(None) => view.announce(copy::TEAM_DOCUMENTS_ALREADY_BOUND, cx),
+            Err(error) => view.report_operation_error(failure, &error, cx),
+        });
+    }
+
+    fn spawn_team_document_rebind(&mut self, confirmed: RebindPlan, cx: &mut Context<Self>) {
+        let moving = self.runtime.rebind_team_documents(self.path.clone(), confirmed);
+        self.spawn_tracked(copy::JOB_REBINDING_TEAM_DOCUMENT, moving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(moved) => {
+                    let line = copy::team_documents_rebound(&moved.documents, &moved.contested);
+                    view.announce(line, cx);
+                    view.management.clear_drafts();
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::TEAM_DOCUMENT_REBIND_FAILED, &error, cx)
+                }
+            }
         });
     }
 

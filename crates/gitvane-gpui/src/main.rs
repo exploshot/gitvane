@@ -79,7 +79,7 @@ fn main() {
         Ok(runtime) => runtime,
         Err(error) => fail(STAGE_RUNTIME, error),
     };
-    let _entered = tokio_runtime.enter();
+    let entered = tokio_runtime.enter();
     let data_dir = match app_data_dir() {
         Ok(directory) => directory,
         Err(error) => fail(STAGE_DATA_DIR, error),
@@ -203,7 +203,7 @@ fn main() {
         cx.on_app_quit(move |_| {
             let stop_watch = account_watch.gitvane_stop_watch();
             let shutdown = (!fallback_gate.drained()).then(|| {
-                (fallback_remote.shutdown(), tokio::spawn(fallback_settler.clone().settle()))
+                (fallback_remote.shutdown(), tokio::spawn(fallback_settler.clone().seal()))
             });
             async move {
                 if let Err(error) = stop_watch.await {
@@ -331,6 +331,7 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
+            settler.clone().compact_after_start(handle.clone(), jobs.clone(), messages.clone(), cx);
             let drain = move || {
                 quit::drain(&quit_remote, &quit_runtime, settler.clone(), quit::QUIT_DRAIN_BUDGET)
             };
@@ -377,4 +378,6 @@ fn main() {
     {
         tracing::warn!(%error, "dashboard deactivation did not complete");
     }
+    drop(entered);
+    tokio_runtime.shutdown_timeout(quit::RUNTIME_SHUTDOWN_BUDGET);
 }

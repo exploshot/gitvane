@@ -70,7 +70,7 @@ use headers::{
     poll_interval as read_poll_interval, read_etag, read_first_numeric_header,
 };
 use jitter::{Jitter, SystemJitter};
-use list_pages::{ListPageCache, is_full_page};
+use list_pages::ListPageCache;
 use pagination::{
     DEFAULT_PAGE_SIZE, FIRST_PROVIDER_PAGE_NUMBER, FORGEJO_PAGE_SIZE, FORGEJO_PAGE_SIZE_PARAMETER,
     MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, Page, PageCursor, RateLimit, continues_by_count,
@@ -1102,20 +1102,20 @@ impl ApiClient {
         })?;
         Ok(match fetched {
             ConditionalFetch::Fresh { mut value, validator, server_at } => {
-                let items = value.items.len();
+                let full = self.is_full_page(value.items.len());
                 let validator = if first {
                     match (validator, &value.next) {
                         (Some(etag), Some(next)) => {
                             let now = self.clock.unix_seconds()?;
                             Some(self.list_pages.begin(&key, &url, etag, next, now)?)
                         }
-                        (validator, None) => validator.filter(|_| !is_full_page(items)),
+                        (validator, None) => validator.filter(|_| !full),
                         (None, Some(_)) => None,
                     }
                 } else {
                     if let Some(sweep) = &sweep {
                         let next = value.next.as_ref();
-                        self.list_pages.extend(sweep, &url, validator.clone(), next, items)?;
+                        self.list_pages.extend(sweep, &url, validator.clone(), next, full)?;
                     }
                     validator.filter(|_| value.next.is_none())
                 };
@@ -1572,7 +1572,7 @@ impl ApiClient {
                 &url,
                 reading_value(read_etag(&response.headers)),
                 page.next.as_ref(),
-                page.items.len(),
+                self.is_full_page(page.items.len()),
             )?;
             if let Some(next) = page.next.as_mut() {
                 next.set_fragment(Some(&sweep));
@@ -1654,7 +1654,7 @@ impl ApiClient {
             accept(item)?;
         }
         if response.status.is_success() {
-            let may_gain_a_successor = page.next.is_none() && is_full_page(page.items.len());
+            let may_gain_a_successor = page.next.is_none() && self.is_full_page(page.items.len());
             let validator = if response.body.len() <= MAX_CACHED_PAGE_BYTES && !may_gain_a_successor
             {
                 CachedValidator::from_headers(&response.headers, self.clock.unix_seconds()?)
@@ -1698,6 +1698,14 @@ impl ApiClient {
             None,
             visited_pages,
         )?))
+    }
+
+    fn is_full_page(&self, items: usize) -> bool {
+        let page_size = match self.scope().instance().kind() {
+            ProviderKind::GitHub | ProviderKind::GitLab => DEFAULT_PAGE_SIZE,
+            ProviderKind::Forgejo => FORGEJO_PAGE_SIZE,
+        };
+        items >= page_size as usize
     }
 
     pub(crate) fn page_query(&self) -> Vec<(&'static str, String)> {

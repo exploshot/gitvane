@@ -78,6 +78,9 @@ fn segments_of_two_writers_survive_and_merge_into_one() {
         .map(|blob| segment.blobs[blob].as_str())
         .collect();
     assert_eq!(named.len(), expected);
+
+    store.merge(namespace, &ids, 1).unwrap();
+    assert_eq!(store.view(namespace).unwrap().version(), view.version());
 }
 
 #[test]

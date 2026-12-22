@@ -42,6 +42,7 @@ pub struct CodeSegment {
 pub type CodePosting = (u32, u32);
 pub type CodePostings = BTreeMap<String, Vec<CodePosting>>;
 pub type StoredCodePostings = Vec<(String, Vec<CodePosting>)>;
+type PostingBuckets = BTreeMap<u32, StoredCodePostings>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeSegmentEntry {
@@ -111,61 +112,21 @@ impl CodeIndexStore {
         retired: &[u64],
         now_ms: i64,
     ) -> Result<bool> {
-        let blobs = ordinal(segment.blobs.len())?;
-        let mut buckets: BTreeMap<u32, StoredCodePostings> = BTreeMap::new();
-        for (term, entries) in postings {
-            buckets.entry(bucket(&term)).or_default().push((term, entries));
-        }
+        let buckets = bucketed(postings);
         self.engine.commit_optimistic(|snapshot| {
-            let (version, mut manifest) = manifest(snapshot, namespace)?;
-            manifest.segments.retain(|entry| !retired.contains(&entry.id));
-            let mut writes = WriteSet::new();
-            for id in retired {
-                delete_segments(&mut writes, &namespace.segment_key(*id))?;
-            }
-            if blobs > 0 {
-                let id = snapshot.commit_counter()?.get() + 1;
-                let key = namespace.segment_key(id);
-                writes.put(&CODE_INDEX_SEGMENTS, &key, segment)?;
-                for (bucket, stored) in &buckets {
-                    writes.put(&CODE_INDEX_POSTINGS, &key.clone().u32(*bucket), stored)?;
-                }
-                let bytes = writes.staged_bytes();
-                manifest.segments.push(CodeSegmentEntry { id, blobs, bytes });
-            }
-            let bytes = manifest.bytes();
-            writes.put_if(&CODE_INDEX_MANIFESTS, &namespace.key(), version, &manifest)?;
-            writes.put(&CODE_INDEX_USES, &namespace.key(), &now_ms)?;
-            evict_unused_repositories(snapshot, &mut writes, namespace, bytes)?;
-            Ok((writes, has_room(bytes)))
+            stage_segment(snapshot, namespace, segment, &buckets, retired, now_ms)
         })
     }
 
     pub fn merge(&self, namespace: CodeIndexNamespace, ids: &[u64], now_ms: i64) -> Result<bool> {
-        let view = self.view(namespace)?;
-        let mut merged = CodeSegment::default();
-        let mut postings = CodePostings::new();
-        for id in ids {
-            let segment = view.segment(*id)?;
-            let (blobs, chunks) = (ordinal(merged.blobs.len())?, ordinal(merged.chunks.len())?);
-            merged.blobs.extend(segment.blobs);
-            merged.chunks.extend(
-                segment
-                    .chunks
-                    .into_iter()
-                    .map(|chunk| CodeChunk { blob: chunk.blob.saturating_add(blobs), ..chunk }),
-            );
-            let stored =
-                view.snapshot.scan_prefix(&CODE_INDEX_POSTINGS, &namespace.segment_key(*id))?;
-            for (term, entries) in stored.into_iter().flat_map(|(_, record)| record.value) {
-                postings.entry(term).or_default().extend(
-                    entries
-                        .into_iter()
-                        .map(|(chunk, frequency)| (chunk.saturating_add(chunks), frequency)),
-                );
+        self.engine.commit_optimistic(|snapshot| {
+            let (_, manifest) = manifest(snapshot, namespace)?;
+            if !ids.iter().all(|id| manifest.segments.iter().any(|entry| entry.id == *id)) {
+                return Ok((WriteSet::new(), has_room(manifest.bytes())));
             }
-        }
-        self.append(namespace, &merged, postings, ids, now_ms)
+            let (merged, postings) = merged_segments(snapshot, namespace, ids)?;
+            stage_segment(snapshot, namespace, &merged, &bucketed(postings), ids, now_ms)
+        })
     }
 
     pub fn forget(&self, namespace: CodeIndexNamespace) -> Result<()> {
@@ -242,10 +203,7 @@ impl CodeIndexView {
     }
 
     pub fn segment(&self, id: u64) -> Result<CodeSegment> {
-        self.snapshot
-            .get(&CODE_INDEX_SEGMENTS, &self.namespace.segment_key(id))?
-            .map(|record| record.value)
-            .ok_or_else(|| store_failure("read", SUBJECT, SEGMENT_MISSING))
+        stored_segment(&self.snapshot, self.namespace, id)
     }
 
     pub fn postings(&self, id: u64, term: &str) -> Result<Vec<CodePosting>> {
@@ -268,6 +226,86 @@ fn manifest(
         || (RecordVersion::ABSENT, StoredCodeManifest::default()),
         |record| (record.version, record.value),
     ))
+}
+
+fn stored_segment(
+    snapshot: &Snapshot,
+    namespace: CodeIndexNamespace,
+    id: u64,
+) -> Result<CodeSegment> {
+    snapshot
+        .get(&CODE_INDEX_SEGMENTS, &namespace.segment_key(id))?
+        .map(|record| record.value)
+        .ok_or_else(|| store_failure("read", SUBJECT, SEGMENT_MISSING))
+}
+
+fn merged_segments(
+    snapshot: &Snapshot,
+    namespace: CodeIndexNamespace,
+    ids: &[u64],
+) -> Result<(CodeSegment, CodePostings)> {
+    let mut merged = CodeSegment::default();
+    let mut postings = CodePostings::new();
+    for id in ids {
+        let segment = stored_segment(snapshot, namespace, *id)?;
+        let (blobs, chunks) = (ordinal(merged.blobs.len())?, ordinal(merged.chunks.len())?);
+        merged.blobs.extend(segment.blobs);
+        merged.chunks.extend(
+            segment
+                .chunks
+                .into_iter()
+                .map(|chunk| CodeChunk { blob: chunk.blob.saturating_add(blobs), ..chunk }),
+        );
+        let stored = snapshot.scan_prefix(&CODE_INDEX_POSTINGS, &namespace.segment_key(*id))?;
+        for (term, entries) in stored.into_iter().flat_map(|(_, record)| record.value) {
+            postings.entry(term).or_default().extend(
+                entries
+                    .into_iter()
+                    .map(|(chunk, frequency)| (chunk.saturating_add(chunks), frequency)),
+            );
+        }
+    }
+    Ok((merged, postings))
+}
+
+fn stage_segment(
+    snapshot: &Snapshot,
+    namespace: CodeIndexNamespace,
+    segment: &CodeSegment,
+    buckets: &PostingBuckets,
+    retired: &[u64],
+    now_ms: i64,
+) -> Result<(WriteSet, bool)> {
+    let blobs = ordinal(segment.blobs.len())?;
+    let (version, mut manifest) = manifest(snapshot, namespace)?;
+    manifest.segments.retain(|entry| !retired.contains(&entry.id));
+    let mut writes = WriteSet::new();
+    for id in retired {
+        delete_segments(&mut writes, &namespace.segment_key(*id))?;
+    }
+    if blobs > 0 {
+        let id = snapshot.commit_counter()?.get() + 1;
+        let key = namespace.segment_key(id);
+        writes.put(&CODE_INDEX_SEGMENTS, &key, segment)?;
+        for (bucket, stored) in buckets {
+            writes.put(&CODE_INDEX_POSTINGS, &key.clone().u32(*bucket), stored)?;
+        }
+        let bytes = writes.staged_bytes();
+        manifest.segments.push(CodeSegmentEntry { id, blobs, bytes });
+    }
+    let bytes = manifest.bytes();
+    writes.put_if(&CODE_INDEX_MANIFESTS, &namespace.key(), version, &manifest)?;
+    writes.put(&CODE_INDEX_USES, &namespace.key(), &now_ms)?;
+    evict_unused_repositories(snapshot, &mut writes, namespace, bytes)?;
+    Ok((writes, has_room(bytes)))
+}
+
+fn bucketed(postings: CodePostings) -> PostingBuckets {
+    let mut buckets = PostingBuckets::new();
+    for (term, entries) in postings {
+        buckets.entry(bucket(&term)).or_default().push((term, entries));
+    }
+    buckets
 }
 
 fn ordinal(value: usize) -> Result<u32> {

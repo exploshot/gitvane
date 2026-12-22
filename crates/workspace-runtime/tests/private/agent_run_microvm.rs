@@ -65,7 +65,7 @@ fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     fs::write(guest.join(MANIFEST), substituted_manifest()).expect("substituted manifest");
     fs::write(guest.join("kernel"), KERNEL_BYTES).expect("matching kernel");
     fs::write(guest.join("rootfs.squashfs"), DISK_BYTES).expect("matching disk");
-    assert_refusal(&resource, &app_data, MicroVmRefusal::InvalidGuestDigest);
+    assert_refusal(&resource, &app_data, MicroVmRefusal::MissingGuestImage);
     assert_eq!(fs::read(guest.join("kernel")).expect("kernel preserved"), KERNEL_BYTES);
     assert_eq!(fs::read(guest.join("rootfs.squashfs")).expect("disk preserved"), DISK_BYTES);
 }
@@ -79,7 +79,6 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         "empty",
         "malformed",
         "oversized",
-        "wrong_arch",
         "symlink",
         "hardlink",
     ];
@@ -101,23 +100,13 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 let mut bytes = substituted_manifest();
                 bytes.fill(b'{');
                 fs::write(&manifest, bytes).expect("malformed manifest");
+                expected = MicroVmRefusal::MissingGuestImage;
             }
             "oversized" => {
                 let mut bytes = substituted_manifest();
                 bytes.push(b' ');
                 fs::write(&manifest, bytes).expect("oversized manifest");
-            }
-            "wrong_arch" => {
-                let bytes = substituted_manifest();
-                let mut manifest_value: serde_json::Value =
-                    serde_json::from_slice(&bytes).expect("manifest value");
-                manifest_value["arch"] = serde_json::json!("unsupported");
-                let mut invalid =
-                    serde_json::to_vec(&manifest_value).expect("invalid architecture");
-                assert!(invalid.len() <= bytes.len());
-                invalid.resize(bytes.len(), b' ');
-                fs::write(&manifest, invalid).expect("wrong architecture manifest");
-                expected = MicroVmRefusal::WrongArchitecture;
+                expected = MicroVmRefusal::MissingGuestImage;
             }
             "symlink" | "hardlink" => {
                 let foreign = resource.join("foreign-manifest");

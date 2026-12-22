@@ -924,6 +924,7 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
         .args(["agent", "run", "start", "--request"])
         .arg(serde_json::to_string(&request).unwrap())
         .env("GITVANE_DATA_DIR", &root)
+        .env("GITVANE_RESOURCE_DIR", &root)
         .output()
         .unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -960,6 +961,7 @@ async fn headless_controls_refuse_live_owner_and_resume_without_mutating() {
             .args(["agent", "run", action, &run_id.to_hex(), "--revision"])
             .arg(running.revision.to_string())
             .env("GITVANE_DATA_DIR", &fixture.root)
+            .env("GITVANE_RESOURCE_DIR", &fixture.root)
             .output()
             .unwrap();
         let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -978,6 +980,7 @@ async fn headless_controls_refuse_live_owner_and_resume_without_mutating() {
         .args(["agent", "run", "resume", &run_id.to_hex(), "--revision"])
         .arg(paused.revision.to_string())
         .env("GITVANE_DATA_DIR", &fixture.root)
+        .env("GITVANE_RESOURCE_DIR", &fixture.root)
         .output()
         .unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

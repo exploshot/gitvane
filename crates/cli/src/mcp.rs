@@ -230,7 +230,8 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 9] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 10] = [
+    "agent.run.attach",
     "remote-host.connect",
     "remote-host.reopen",
     "remote.worker.launch",

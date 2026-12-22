@@ -195,7 +195,7 @@ pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_w
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
-pub use git_environment::GitEnvironmentPolicy;
+pub use git_environment::{GitEnvironmentPolicy, remove_repository_location};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,

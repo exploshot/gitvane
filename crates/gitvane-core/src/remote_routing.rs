@@ -18,7 +18,7 @@ pub fn unsupported() -> Error {
     Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }
 }
 
-fn mismatch() -> Error {
+pub(crate) fn mismatch() -> Error {
     Error::RemoteTransport { reason: RESULT_MISMATCH }
 }
 

@@ -3277,6 +3277,30 @@ async fn dirty_process_exit_retains_worktree_with_typed_disposition() {
 }
 
 #[tokio::test]
+async fn a_starting_run_host_leaves_the_live_run_of_another_host_alone() {
+    let fixture = live_fixture().await;
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+    assert_eq!(started.state, RunState::Running);
+    let starting = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("starting services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
+    let report = starting.reconcile().await.expect("startup reconciliation");
+    assert_eq!(report.examined, 1);
+    let retained = fixture.store.get_agent_run(started.run_id).await.expect("run row").run;
+    assert_eq!(retained.state, RunState::Running);
+    fixture.services.cancel(started.run_id, retained.revision).await.expect("cancel own run");
+}
+
+#[tokio::test]
 async fn lost_handle_with_unknown_liveness_stays_blocked() {
     let fixture = live_fixture().await;
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");

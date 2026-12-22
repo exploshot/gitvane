@@ -336,7 +336,7 @@ impl RunServices {
         self
     }
 
-    pub(super) fn permits_run(&self, run_id: AgentRunId) -> Result<bool> {
+    pub fn permits_run(&self, run_id: AgentRunId) -> Result<bool> {
         match &self.command_run_ids {
             Some(ids) => Ok(ids.lock().map_err(|_| persistence())?.contains(&run_id)),
             None => Ok(true),

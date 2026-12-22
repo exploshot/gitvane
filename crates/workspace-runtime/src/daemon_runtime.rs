@@ -1,11 +1,18 @@
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::net::UnixStream;
 
 pub const SOCKET_NAME: &str = "gitvane.sock";
+pub const CONFIG_NAME: &str = "config.json";
+pub const CONFIG_VERSION: u16 = 1;
+pub const TOKEN_NAME: &str = "token";
+pub const TOKEN_BYTES: usize = 32;
+pub const SERVE_LOCAL_ARGUMENT: &str = "--serve-local";
 pub const RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
 pub const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
 pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -14,6 +21,7 @@ const RUNTIME_BASE_PREFIX: &str = "gv-";
 const RUNTIME_PARENT: &str = "/private/tmp";
 #[cfg(not(target_os = "macos"))]
 const RUNTIME_PARENT: &str = "/tmp";
+const RUN_HOST_NAME_BYTES: usize = 16;
 const MAX_DISCOVERY_CANDIDATES: usize = 64;
 const RUNTIME_OVERFLOW: &str = "too many daemon runtime directories to discover";
 const RUNTIME_UNTRUSTED: &str = "daemon runtime directory is not private";
@@ -63,6 +71,15 @@ pub fn runtime_base() -> PathBuf {
         None => Path::new(RUNTIME_PARENT)
             .join(format!("{RUNTIME_BASE_PREFIX}{}", rustix::process::geteuid().as_raw())),
     }
+}
+
+pub fn run_host_directory(common: &Path) -> PathBuf {
+    let digest = Sha256::digest(common.as_os_str().as_bytes());
+    let name = digest
+        .iter()
+        .take(RUN_HOST_NAME_BYTES)
+        .fold(RUNTIME_BASE_PREFIX.to_owned(), |name, byte| format!("{name}{byte:02x}"));
+    runtime_base().join(name)
 }
 
 pub fn explicit_runtime(requested: Option<&Path>) -> Option<PathBuf> {

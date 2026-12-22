@@ -462,6 +462,8 @@ pub enum Error {
     AgentRun { reason: AgentRunError },
     #[error("agent run host unavailable: {reason}")]
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
+    #[error("agent run host did not start; its log is {log:?}")]
+    AgentRunHostStart { log: std::path::PathBuf },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
     #[error("multiplan refused: {reason}")]

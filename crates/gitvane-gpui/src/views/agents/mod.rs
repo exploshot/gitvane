@@ -394,6 +394,7 @@ impl AgentsView {
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
         self.load_flow_link(run_id, cx);
+        self.load_model_pool(run_id, cx);
         let work = self.runs_backend.detail(run_id, None, None);
         let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
         self.runs_job(
@@ -594,6 +595,16 @@ impl AgentsView {
             work,
             move |view| view.model.settle_decision(&decided),
             |view, execution, _| view.model.apply_execution(execution),
+            cx,
+        );
+    }
+
+    fn load_model_pool(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        let work = self.runs_backend.model_pool(run_id);
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_MODEL_POOL_FAILED, copy::AGENT_MODEL_POOL_GROUP),
+            work,
+            move |view, pool, _| view.runs.apply_model_pool(run_id, pool),
             cx,
         );
     }

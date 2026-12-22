@@ -72,6 +72,7 @@ pub mod review_analysis_start;
 pub mod review_drafts;
 pub mod review_hotspots;
 pub mod review_marks;
+pub mod run_host;
 pub mod saved_pr_views;
 pub mod snapshot_quota;
 pub mod stack_commands;

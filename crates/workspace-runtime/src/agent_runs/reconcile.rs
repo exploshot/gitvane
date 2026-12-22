@@ -78,7 +78,8 @@ impl RunServices {
                 if owner_live {
                     live_agents.insert(record.run.run_id);
                 }
-                let lost_local_handle = !unavailable
+                let lost_local_handle = self.reconciled.load(Ordering::Acquire)
+                    && !unavailable
                     && owner_live
                     && matches!(
                         record.run.state,

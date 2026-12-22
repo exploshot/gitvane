@@ -164,6 +164,19 @@ fn repository_path(admission: &RepositoryAdmission) -> Result<String> {
         .ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))
 }
 
+fn admit_start(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+    request: &AgentRunRequest,
+) -> Result<()> {
+    if Path::new(&request.repository_path) == admission.canonical()
+        || Path::new(&services.admit_path(&request.repository_path)?) == admission.common()
+    {
+        return Ok(());
+    }
+    Err(refused())
+}
+
 async fn admitted_run(
     services: &RunServices,
     admission: &RepositoryAdmission,
@@ -183,15 +196,11 @@ pub async fn execute(
 ) -> Result<AgentRunResult> {
     match operation {
         AgentRunOperation::Start(request) => {
-            if Path::new(&request.repository_path) != admission.canonical() {
-                return Err(refused());
-            }
+            admit_start(services, admission, &request)?;
             services.submit_external_admitted(*request).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::StartInjected { request, credential } => {
-            if Path::new(&request.repository_path) != admission.canonical() {
-                return Err(refused());
-            }
+            admit_start(services, admission, &request)?;
             services
                 .submit_external_admitted_with_credential(
                     *request,

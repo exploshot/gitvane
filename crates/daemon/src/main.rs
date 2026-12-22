@@ -31,6 +31,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
 use workspace_runtime::agent_bus::{BusReconcileReport, BusService};
@@ -38,6 +39,7 @@ use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
 };
+use workspace_runtime::daemon_runtime::SERVE_LOCAL_ARGUMENT;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
@@ -52,6 +54,9 @@ const PROBE_ARGUMENT: &str = "--probe";
 const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
 const MAX_CONNECTIONS: usize = 32;
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+const IDLE_CHECKS_BEFORE_EXIT: u32 = 30;
+const IDLE_CHECK_FAILED: &str = "local run host could not check for running work";
 const SOCKET_MODE: u32 = 0o600;
 const APP_DATA_MODE: u32 = 0o700;
 const APP_DATA_MODE_BITS: u32 = 0o7777;
@@ -72,6 +77,23 @@ const TEST_LOCAL_TASK_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
 
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PROFILE: &str = "gitvane";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ServeMode {
+    Configured,
+    Local,
+    Owned,
+}
+
+impl ServeMode {
+    fn owned(self) -> bool {
+        self == Self::Owned
+    }
+
+    fn removes_runtime(self) -> bool {
+        self != Self::Configured
+    }
+}
 
 fn worker_backend(config_directory: &Path, owned: bool) -> Arc<dyn agents::ContainedWorkerBackend> {
     Arc::new(worker_backend::LazyWorkerBackend::new(config_directory.to_owned(), owned))
@@ -213,12 +235,17 @@ fn run_preparation() -> std::result::Result<(), shared_errors::DaemonBootstrapEr
 fn run() -> owned_runtime::Result<()> {
     let mut arguments = std::env::args_os().skip(1);
     let argument = arguments.next().ok_or(shared_errors::DaemonBootstrapError::InvalidMessage)?;
-    if argument == OWNED_ARGUMENT {
+    if argument == OWNED_ARGUMENT || argument == SERVE_LOCAL_ARGUMENT {
         let path = arguments.next().ok_or(shared_errors::DaemonBootstrapError::InvalidMessage)?;
         if arguments.next().is_some() {
             return Err(shared_errors::DaemonBootstrapError::InvalidMessage);
         }
-        return serve(PathBuf::from(path), true);
+        if argument == OWNED_ARGUMENT {
+            return serve(PathBuf::from(path), ServeMode::Owned);
+        }
+        rustix::process::setsid()
+            .map_err(|error| owned_runtime::io("detach_terminal", error.into()))?;
+        return serve(PathBuf::from(path), ServeMode::Local);
     }
     if arguments.next().is_some() {
         return Err(shared_errors::DaemonBootstrapError::InvalidMessage);
@@ -229,7 +256,7 @@ fn run() -> owned_runtime::Result<()> {
     if argument == VERSION_ARGUMENT {
         return write_version().map_err(owned_runtime::lifecycle);
     }
-    serve(PathBuf::from(argument), false)
+    serve(PathBuf::from(argument), ServeMode::Configured)
 }
 fn write_version() -> Result<()> {
     writeln!(std::io::stdout().lock(), "{}", env!("CARGO_PKG_VERSION")).map_err(|_| invalid())
@@ -253,12 +280,15 @@ fn write_probe() -> Result<()> {
     }
     std::io::stdout().lock().write_all(&encoded).map_err(|_| invalid())
 }
-fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
+fn serve(path: PathBuf, mode: ServeMode) -> owned_runtime::Result<()> {
+    let owned = mode.owned();
     let input =
         if owned { Some(owner_channel::OwnerChannel::retain(std::io::stdin())?) } else { None };
-    let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
+    let mut runtime = owned_runtime::Runtime::claim(&path, mode.removes_runtime())?;
     let startup = (|| -> owned_runtime::Result<_> {
-        runtime.claim_data()?;
+        if owned {
+            runtime.claim_data()?;
+        }
         runtime.inherit_data_lock_into_runtime_children()?;
         let credentials = Arc::new(host_transport::prepare()?);
         let workers = worker_catalog::host()?
@@ -278,7 +308,7 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
         Err(error) => return runtime.finish(Err(error)),
     };
     let outcome =
-        executor.block_on(serve_claimed(&mut runtime, &mut stop, owned, workers, credentials));
+        executor.block_on(serve_claimed(&mut runtime, &mut stop, mode, workers, credentials));
     drop(stop);
     finish_serving(runtime, executor, outcome)
 }
@@ -293,10 +323,11 @@ fn finish_serving(
 async fn serve_claimed(
     runtime: &mut owned_runtime::Runtime,
     stop: &mut owner_channel::Stop,
-    owned: bool,
+    mode: ServeMode,
     workers: WorkerHost,
     credentials: Arc<dyn git_engine::CredentialSource>,
 ) -> owned_runtime::Result<()> {
+    let owned = mode.owned();
     if stop.checkpoint().await? {
         return Ok(());
     }
@@ -322,7 +353,7 @@ async fn serve_claimed(
             repositories.push((label, Arc::new(scope.admit(&repository.path)?)));
         }
         let scheduler = GitScheduler::new(Default::default())?;
-        let cache_database = if owned {
+        let cache_database = if mode.removes_runtime() {
             Arc::new(store::open_in_memory()?)
         } else {
             let instance = store::CacheInstance::daemon()?;
@@ -330,7 +361,7 @@ async fn serve_claimed(
             Arc::new(database)
         };
         let graph_cache = GraphCacheService::new(Arc::clone(&cache_database))?;
-        let graph_cache = Arc::new(if owned {
+        let graph_cache = Arc::new(if mode.removes_runtime() {
             graph_cache
         } else {
             graph_cache.with_cache_engine(Arc::new(store::open_cache_engine(&config.path)?))
@@ -411,7 +442,7 @@ async fn serve_claimed(
     runtime.work_started();
     let mut connections = JoinSet::new();
     let build_window_task = tokio::spawn(build_window_tick::run(binding.clone()));
-    let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
+    let outcome = serve_listener(runtime, &binding, &mut connections, stop, mode).await;
     build_window_task.abort();
     run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
@@ -569,6 +600,7 @@ async fn serve_listener(
     binding: &DaemonReadBinding,
     connections: &mut JoinSet<Result<()>>,
     stop: &mut owner_channel::Stop,
+    mode: ServeMode,
 ) -> owned_runtime::Result<()> {
     if stop.checkpoint().await? {
         return Ok(());
@@ -612,12 +644,26 @@ async fn serve_listener(
     runtime.published()?;
     output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;
+    let mut idle_checks = 0;
+    let mut idle_ticks = tokio::time::interval(IDLE_CHECK_INTERVAL);
+    idle_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let outcome = loop {
         tokio::select! {
             result = stop.ended() => break result,
+            _ = idle_ticks.tick(), if mode == ServeMode::Local => {
+                idle_checks = if connections.is_empty() && !working(binding).await {
+                    idle_checks + 1
+                } else {
+                    0
+                };
+                if idle_checks >= IDLE_CHECKS_BEFORE_EXIT {
+                    break Ok(());
+                }
+            },
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _)) => {
+                        idle_checks = 0;
                         if connections.len() < MAX_CONNECTIONS {
                             let server = Arc::clone(&server);
                             connections.spawn(async move { server.serve_private_stream(stream).await });
@@ -638,6 +684,15 @@ async fn serve_listener(
     };
     drop(listener);
     outcome
+}
+async fn working(binding: &DaemonReadBinding) -> bool {
+    match binding.has_running_work().await {
+        Ok(working) => working,
+        Err(error) => {
+            eprintln!("{IDLE_CHECK_FAILED}: {error}");
+            true
+        }
+    }
 }
 fn incarnation() -> Result<RemoteIncarnationId> {
     let mut bytes = [0; ID_BYTES];

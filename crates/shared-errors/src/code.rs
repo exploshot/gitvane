@@ -322,6 +322,7 @@ define_error_codes! {
     Error::AgentRunHostUnavailable { reason: crate::RunHostUnavailableReason::StoreBusy } => "agent_run_host_busy", Busy,
     Error::AgentRunHostUnavailable { reason: crate::RunHostUnavailableReason::Starting } => "agent_run_host_starting", Unavailable,
     Error::AgentRunHostUnavailable { reason: crate::RunHostUnavailableReason::InitializationFailed } => "agent_run_host_unavailable", Unavailable,
+    Error::AgentRunHostStart { .. } => "agent_run_host_start_failed", Unavailable,
     Error::ConflictAgentRefused { .. } => "conflict_agent_refused", Refused,
     Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest } => "agent_history_invalid_request", InvalidInput,
     Error::AgentHistory { reason: AgentHistoryRejection::InvalidWindow } => "agent_history_invalid_window", InvalidInput,

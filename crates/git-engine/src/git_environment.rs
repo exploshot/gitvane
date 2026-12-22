@@ -366,7 +366,7 @@ fn wait_until_cancelled(
     }
 }
 
-fn remove_repository_location(command: &mut Command) {
+pub fn remove_repository_location(command: &mut Command) {
     remove_variables(command, &REPOSITORY_LOCATION_VARIABLES);
 }
 

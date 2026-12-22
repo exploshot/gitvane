@@ -3,8 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::agent_run_setup::submit_agent_run;
-use gitvane_core::model_providers::{AgentSetupGap, agent_settings_status, agent_setup_gaps};
-use shared_errors::{Error, Result, RunHostUnavailableReason};
+use gitvane_core::model_providers::{
+    AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
+};
+use gitvane_core::run_host;
+use shared_errors::{AgentRunError, Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_bus::{
     BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, MailboxMode,
@@ -17,6 +20,7 @@ use shared_types::agent_tooling::{
     GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
 };
 use shared_types::flow::FlowExecution;
+use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef,
@@ -31,6 +35,7 @@ use workspace_runtime::agent_environment::{
     environment_host_approval, environment_status, environment_target, prune_environment,
     rebuild_environment,
 };
+use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::app_data::app_data_dir;
@@ -58,6 +63,25 @@ fn host_unavailable() -> Error {
     Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::InitializationFailed }
 }
 
+async fn common_directory(services: &RunServices, run_id: AgentRunId) -> Result<PathBuf> {
+    Ok(PathBuf::from(services.get(run_id).await?.repository_id))
+}
+
+async fn settled_by_owner(
+    services: &RunServices,
+    run_id: AgentRunId,
+    outcome: Result<AgentRun>,
+    operation: AgentRunOperation,
+) -> Result<AgentRun> {
+    let Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) = &outcome else {
+        return outcome;
+    };
+    match run_host::connect(&common_directory(services, run_id).await?).await? {
+        Some(host) => host.control(operation).await,
+        None => outcome,
+    }
+}
+
 impl AgentRunBackend {
     pub fn new(
         handle: Handle,
@@ -65,6 +89,10 @@ impl AgentRunBackend {
         engine: Option<RepositoryRuntime>,
     ) -> Self {
         Self { handle, store, engine }
+    }
+
+    pub fn model_pool(&self, run_id: AgentRunId) -> RuntimeFuture<ModelPoolObservability> {
+        run_on(&self.handle, pool_observability(Arc::clone(&self.store), run_id))
     }
 
     pub fn flow_of(&self, run_id: AgentRunId) -> RuntimeFuture<Option<FlowExecution>> {
@@ -343,11 +371,25 @@ impl AgentRunBackend {
     }
 
     pub fn pause(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
-        self.with_services(move |services| async move { services.pause(run_id, revision).await })
+        self.with_services(move |services| async move {
+            let outcome = services.pause(run_id, revision).await;
+            let operation = AgentRunOperation::Pause { run_id, revision, expected_fence: None };
+            settled_by_owner(&services, run_id, outcome, operation).await
+        })
     }
 
     pub fn resume(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
-        self.with_services(move |services| async move { services.resume(run_id, revision).await })
+        self.with_services(move |services| async move {
+            if !services.permits_run(run_id)?
+                && let Some(host) =
+                    run_host::ensure(&common_directory(&services, run_id).await?).await?
+            {
+                let operation =
+                    AgentRunOperation::Resume { run_id, revision, expected_fence: None };
+                return host.control(operation).await;
+            }
+            services.resume(run_id, revision).await
+        })
     }
 
     pub fn rerun(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRun> {
@@ -358,7 +400,11 @@ impl AgentRunBackend {
     }
 
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
-        self.with_services(move |services| async move { services.cancel(run_id, revision).await })
+        self.with_services(move |services| async move {
+            let outcome = services.cancel(run_id, revision).await;
+            let operation = AgentRunOperation::Cancel { run_id, revision, expected_fence: None };
+            settled_by_owner(&services, run_id, outcome, operation).await
+        })
     }
 
     pub fn output(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRunOutput> {

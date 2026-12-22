@@ -2,7 +2,7 @@ use crate::GlobalArgs;
 use crate::commands::revision::resolve_revision;
 use crate::commands::{agent_bus, agent_conflict, agent_tool};
 use crate::data_dir;
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::{Local, Remote, Target};
 use crate::views;
 use clap::Subcommand;
@@ -19,7 +19,7 @@ use shared_types::agent_history::{
     PoolHistoryRetentionSweepStatus,
 };
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentRunStep,
     AgentWorktreeOwnershipSnapshot, IsolationClass, RunState,
 };
 use shared_types::agent_tooling::ModelField;
@@ -111,6 +111,8 @@ const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
 const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
 const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
+const ATTACH_ABOUT: &str =
+    "Follow a run until it ends or waits; interrupting detaches and leaves the run going";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
@@ -150,6 +152,7 @@ const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
 const EGRESS_DENIED_LABEL: &str = "egress-denied";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
+const ATTACH_COMMAND: &str = "agent.run.attach";
 const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
@@ -378,6 +381,13 @@ pub enum RunCommand {
         #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
     },
+    #[command(about = ATTACH_ABOUT)]
+    Attach {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to follow")]
+        run_id: String,
+        #[arg(long, help = "Report steps after this sequence number")]
+        after_step_sequence: Option<u64>,
+    },
     #[command(about = LIST_ABOUT)]
     List {
         #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
@@ -540,70 +550,56 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         }
     };
     let Target::Local(local) = target else {
-        return run_remote(command, target, json).await;
+        return run_remote(command, target, target, json).await;
     };
     if matches!(&command, RunCommand::Start { inject_credential: true, .. }) {
         return Err(Error::Validation { reason: INJECT_REMOTE_ONLY.to_owned() }.into());
     }
-    Box::pin(run_local(command, local, json)).await
+    Box::pin(run_local(command, target, local, json)).await
 }
 
-async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Output, Failure> {
-    if matches!(
-        &command,
-        RunCommand::Start { .. }
-            | RunCommand::Show { .. }
-            | RunCommand::Detail { .. }
-            | RunCommand::Output { .. }
-            | RunCommand::List { .. }
-            | RunCommand::Stats
-            | RunCommand::Replay { .. }
-            | RunCommand::Artifact { .. }
-            | RunCommand::Author { .. }
-            | RunCommand::Publish { .. }
-            | RunCommand::Session { .. }
-            | RunCommand::Owners { .. }
-            | RunCommand::OwnerField { .. }
-            | RunCommand::Pause { .. }
-            | RunCommand::Resume { .. }
-            | RunCommand::Cancel { .. }
-    ) {
-        let discovered = Remote::discover_for_repository(local.path()).await;
-        let discovered = match discovered {
-            Ok(discovered) => discovered,
-            Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
-                return stats_unavailable();
-            }
-            Err(error) => return Err(error),
-        };
-        match discovered {
-            Some(remote) => {
-                return run_remote(command, &Target::Remote(Box::new(remote)), json).await;
-            }
-            None if matches!(&command, RunCommand::Stats) => {
-                return stats_unavailable();
-            }
-            None if matches!(
-                &command,
-                RunCommand::Start { .. }
-                    | RunCommand::Author { run_id: None, .. }
-                    | RunCommand::Show { .. }
-                    | RunCommand::Output { .. }
-                    | RunCommand::List { .. }
-                    | RunCommand::Replay { .. }
-            ) =>
-            {
-                return Err(host_unavailable());
-            }
-            None => {}
+async fn run_on_host(
+    command: RunCommand,
+    source: &Target,
+    local: &Local,
+    json: bool,
+) -> Result<Output, Failure> {
+    let host =
+        Remote::launch_run_host(local.common_directory()).await?.ok_or_else(host_unavailable)?;
+    run_remote(command, &Target::Remote(Box::new(host)), source, json).await
+}
+
+async fn run_local(
+    command: RunCommand,
+    source: &Target,
+    local: &Local,
+    json: bool,
+) -> Result<Output, Failure> {
+    let discovered = match Remote::discover_for_repository(local.path()).await {
+        Ok(Some(remote)) => Ok(Some(remote)),
+        Ok(None) => Remote::run_host(local.common_directory()).await,
+        Err(error) => Err(error),
+    };
+    match discovered {
+        Ok(Some(remote)) => {
+            return run_remote(command, &Target::Remote(Box::new(remote)), source, json).await;
         }
+        Ok(None) if matches!(&command, RunCommand::Stats) => return stats_unavailable(),
+        Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
+            return stats_unavailable();
+        }
+        Ok(None) => {}
+        Err(error) => return Err(error),
+    }
+    if matches!(&command, RunCommand::Start { .. } | RunCommand::Author { run_id: None, .. }) {
+        return run_on_host(command, source, local, json).await;
     }
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let queued_cancel = match &command {
         RunCommand::Resume { run_id, .. } => {
             admit_run(local, store.as_ref(), run_id.clone()).await?;
-            return Err(host_unavailable());
+            return run_on_host(command, source, local, json).await;
         }
         RunCommand::Cancel { run_id, revision } | RunCommand::Pause { run_id, revision } => {
             let (_, record) = admit_run(local, store.as_ref(), run_id.clone()).await?;
@@ -626,7 +622,7 @@ async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Out
                     && record.run.state == RunState::Queued
                     && record.owner_instance_id.is_some()
             {
-                return Err(host_unavailable());
+                return run_on_host(command, source, local, json).await;
             }
             if matches!(&command, RunCommand::Cancel { .. }) && record.run.state == RunState::Queued
             {
@@ -695,7 +691,12 @@ async fn local_injected_credential(
     Ok(InjectedCredential::from_profile(&profile))
 }
 
-async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<Output, Failure> {
+async fn run_remote(
+    command: RunCommand,
+    target: &Target,
+    source: &Target,
+    json: bool,
+) -> Result<Output, Failure> {
     let (name, operation) = match command {
         RunCommand::Start { request, model, inject_credential } => {
             let request = Box::new(parse_run_request(&request, model)?);
@@ -727,6 +728,9 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
                 limit,
             },
         ),
+        RunCommand::Attach { run_id, after_step_sequence } => {
+            return attach(RunSource::Host(target), run_id, after_step_sequence).await;
+        }
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
         }
@@ -750,7 +754,7 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
         RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
-            let head = target
+            let head = source
                 .read(ReadOperation::Status {})
                 .await?
                 .into_status()?
@@ -845,6 +849,63 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
     }
+}
+
+enum RunSource<'source> {
+    Host(&'source Target),
+    Store(&'source RunServices),
+}
+
+impl RunSource<'_> {
+    async fn detail(
+        &self,
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+    ) -> Result<AgentRunDetail, Failure> {
+        match self {
+            Self::Store(services) => {
+                Ok(services.detail(run_id, after_step_sequence, None, PAGE_LIMIT).await?)
+            }
+            Self::Host(target) => {
+                let operation = AgentRunOperation::Detail {
+                    run_id,
+                    after_step_sequence,
+                    after_artifact_id: None,
+                    limit: PAGE_LIMIT,
+                };
+                match target.agent_run(operation).await? {
+                    AgentRunResult::Detail(detail) => Ok(*detail),
+                    _ => Err(result_mismatch(ATTACH_COMMAND)),
+                }
+            }
+        }
+    }
+}
+
+async fn attach(
+    source: RunSource<'_>,
+    run_id: String,
+    mut after_step_sequence: Option<u64>,
+) -> Result<Output, Failure> {
+    let run_id = run_id_value(run_id)?;
+    loop {
+        let detail = source.detail(run_id, after_step_sequence).await?;
+        for step in &detail.steps {
+            eprintln!("{}", step_line(step));
+            after_step_sequence = Some(step.sequence);
+        }
+        if detail.next_step_sequence.is_some() {
+            continue;
+        }
+        if agent_conflict::settled(&detail.run) || detail.run.state == RunState::Idle {
+            return bounded_output(ATTACH_COMMAND, &detail.run, run_detail_line(&detail));
+        }
+        tokio::time::sleep(agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL).await;
+    }
+}
+
+fn step_line(step: &AgentRunStep) -> String {
+    format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
 }
 
 fn list_output(page: AgentRunPage) -> Result<Output, Failure> {
@@ -998,6 +1059,10 @@ async fn run_with_services_mode(
             let detail =
                 services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
+        }
+        RunCommand::Attach { run_id, after_step_sequence } => {
+            admit_run(local, store.as_ref(), run_id.clone()).await?;
+            attach(RunSource::Store(services), run_id, after_step_sequence).await
         }
         RunCommand::List { cursor, limit } => {
             let page = services.list(repository, cursor, limit).await?;
@@ -1604,9 +1669,7 @@ fn detail_text(detail: &AgentRunDetail) -> String {
     }
     lines.extend(denial_lines);
     lines.extend(allowed_lines);
-    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
-        format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
-    }));
+    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(step_line));
     lines.extend(detail.artifacts.iter().take(MAX_HUMAN_ROWS).map(|artifact| {
         format!(
             "artifact\t{}\t{}\t{}",

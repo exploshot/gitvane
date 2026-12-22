@@ -619,7 +619,7 @@ fn execute_plan_registered(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    reclaim_recovery_journal(source)?;
+    reclaim_recovery_journal(source, environment)?;
     ensure_no_active_rebase_in(source)?;
     let upstream = if publication_only {
         validate_publication_plan(source, &plan)?
@@ -685,7 +685,7 @@ fn execute_plan_registered(
             .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
         return Err(discard_retained_sequencer(source, &path, error));
     }
-    finish_session(result, &path, source)
+    finish_session(result, &path, source, environment)
 }
 
 pub(crate) fn execute_rebase_with_reflog(
@@ -807,7 +807,7 @@ fn continue_registered(
     let result = run_session(source, &repository, &path, &mut session, environment, policy);
     let result = release_session(result.map_err(SessionFailure::into_error), operation_lock);
     drop(repository);
-    finish_session(result, &path, source)
+    finish_session(result, &path, source, environment)
 }
 
 fn run_session(
@@ -863,6 +863,7 @@ fn run_session(
                 repository,
                 session,
                 validated_oid(&execution.sequencer_head_oid)?,
+                environment,
             )?;
             if !session.publication_only && !session.post_rewrite_ran {
                 if let Err(error) = run_post_rewrite_hook(source, &session.rewritten, environment) {
@@ -881,6 +882,7 @@ fn finish_session(
     result: Result<RebaseExecution, Error>,
     path: &Path,
     source: &Repository,
+    environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
     let execution = result.map_err(|error| match error {
         Error::Rebase { step, detail, cause } => Error::Rebase {
@@ -892,7 +894,7 @@ fn finish_session(
     })?;
     if execution.pause.is_none() {
         complete_recovery_registration(source, path)?;
-        finish_completed_session(source, path)?;
+        finish_completed_session(source, path, environment)?;
     }
     Ok(execution)
 }
@@ -914,21 +916,29 @@ fn paused_execution(
     })
 }
 
-pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(), Error> {
+pub fn cleanup_rebase_session(
+    repo_path: &str,
+    pause: RebasePause,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let source = open_repository(repo_path)?;
     let registration_lock = lock_session(&source)?;
-    let result = cleanup_registered(&source, &pause);
+    let result = cleanup_registered(&source, &pause, environment);
     release_session(result, registration_lock)
 }
 
-fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Error> {
+fn cleanup_registered(
+    source: &Repository,
+    pause: &RebasePause,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let location = sequencer_location(source, &pause.sequencer_path)?;
     let directory = recovery_directory(source)?;
     let completed = directory.join(completed_registration_name(&location)?);
     if !path_is_missing(&completed)? {
         read_completed_registration(source, &completed)?;
-        remove_recovery_refs(source, &location)?;
-        return finish_completed_session(source, &location);
+        remove_recovery_refs(source, &location, environment)?;
+        return finish_completed_session(source, &location, environment);
     }
     let registered = directory.join(registration_name(&location)?);
     if path_is_missing(&location)? {
@@ -936,11 +946,17 @@ fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Er
             return Err(preserved_sequencer_error(invalid_sequencer_path(), &pause.sequencer_path));
         }
         read_recovery_registration(source, &registered)?;
-        remove_recovery_refs(source, &location)?;
+        remove_recovery_refs(source, &location, environment)?;
         return remove_journal_entry(&directory, &registered);
     }
     if !path_is_missing(&registered)? && sequencer_marker(&location)? != SequencerMarker::Present {
-        return cleanup_unusable_sequencer(source, &location, &registered, &pause.sequencer_path);
+        return cleanup_unusable_sequencer(
+            source,
+            &location,
+            &registered,
+            &pause.sequencer_path,
+            environment,
+        );
     }
     let path = validate_sequencer_path(source, &pause.sequencer_path)?;
     if path_is_missing(&directory.join(registration_name(&path)?))? {
@@ -960,9 +976,9 @@ fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Er
     }
     validate_sequencer_path(source, &pause.sequencer_path)?;
     complete_recovery_registration(source, &path)?;
-    remove_recovery_refs(source, &path)?;
+    remove_recovery_refs(source, &path, environment)?;
     drop(repository);
-    let result = finish_completed_session(source, &path);
+    let result = finish_completed_session(source, &path, environment);
     release_session(result, operation_lock)
 }
 
@@ -971,6 +987,7 @@ fn cleanup_unusable_sequencer(
     location: &Path,
     registered: &Path,
     value: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     read_recovery_registration(source, registered)
         .map_err(|error| preserved_sequencer_error(error, value))?;
@@ -978,8 +995,8 @@ fn cleanup_unusable_sequencer(
         return Err(preserved_sequencer_error(invalid_sequencer_path(), value));
     }
     complete_recovery_registration(source, location)?;
-    remove_recovery_refs(source, location)?;
-    finish_completed_session(source, location)
+    remove_recovery_refs(source, location, environment)?;
+    finish_completed_session(source, location, environment)
 }
 
 fn unusable_sequencer_entry(
@@ -1292,7 +1309,10 @@ fn preserved_sequencer_error(error: Error, value: &str) -> Error {
     )
 }
 
-fn reclaim_recovery_journal(source: &Repository) -> Result<(), Error> {
+fn reclaim_recovery_journal(
+    source: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let directory = recovery_directory(source)?;
     if !path_is_missing(&directory)? {
         validate_recovery_directory(&directory)?;
@@ -1308,7 +1328,7 @@ fn reclaim_recovery_journal(source: &Repository) -> Result<(), Error> {
             } else if is_completed_registration(&path) {
                 let registration = read_completed_registration(source, &path)?;
                 let sequencer = sequencer_location(source, &registration.sequencer_path)?;
-                finish_completed_session(source, &sequencer)?;
+                finish_completed_session(source, &sequencer, environment)?;
             }
         }
     }
@@ -1378,8 +1398,12 @@ fn complete_recovery_registration(source: &Repository, path: &Path) -> Result<()
     sync_recovery_directory(&directory)
 }
 
-fn finish_completed_session(source: &Repository, path: &Path) -> Result<(), Error> {
-    remove_recovery_refs(source, path)?;
+fn finish_completed_session(
+    source: &Repository,
+    path: &Path,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    remove_recovery_refs(source, path, environment)?;
     remove_sequencer_directory(path)?;
     let directory = recovery_directory(source)?;
     remove_journal_entry(&directory, &directory.join(completed_registration_name(path)?))
@@ -2676,12 +2700,17 @@ fn sequencer_recovery_ref(directory: &Path, suffix: &str) -> Result<String, Erro
     Ok(format!("{RECOVERY_REF_PREFIX}/{name}/{suffix}"))
 }
 
-fn remove_recovery_refs(source: &Repository, sequencer: &Path) -> Result<(), Error> {
+fn remove_recovery_refs(
+    source: &Repository,
+    sequencer: &Path,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     for suffix in RECOVERY_REF_SUFFIXES {
         let name = sequencer_recovery_ref(sequencer, suffix)?;
         match source.find_reference(&name) {
-            Ok(reference) => crate::ref_transaction::delete_reference(source, &reference)
-                .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?,
+            Ok(reference) => {
+                crate::ref_transaction::delete_reference(source, &reference, environment)?
+            }
             Err(error) if error.code() == git2::ErrorCode::NotFound => {}
             Err(error) => return Err(rebase_git_error(REBASE_EXECUTE_STEP, error)),
         }
@@ -2694,13 +2723,14 @@ fn persist_rebase_result(
     sequencer_repository: &Repository,
     session: &mut RebaseSession,
     head: Oid,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), SessionFailure> {
     let expected = validated_oid(&session.plan.head_oid)?;
     if source_branch(source_repository)? != session.source_branch {
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL).into());
     }
-    let mut transaction =
-        transaction(source_repository).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    let mut transaction = transaction(source_repository, environment)
+        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     transaction
         .lock_ref(DETACHED_HEAD_REF)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
@@ -2776,6 +2806,7 @@ fn persist_rebase_result(
                     sequencer_repository,
                     session,
                     rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL),
+                    environment,
                 );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -2785,6 +2816,7 @@ fn persist_rebase_result(
                     sequencer_repository,
                     session,
                     rebase_error(REBASE_CHECKOUT_STEP, error.to_string()),
+                    environment,
                 );
             }
         }
@@ -2796,6 +2828,7 @@ fn persist_rebase_result(
                 sequencer_repository,
                 session,
                 error,
+                environment,
             );
         }
     }
@@ -2807,6 +2840,7 @@ fn persist_rebase_result(
                 sequencer_repository,
                 session,
                 rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL),
+                environment,
             );
         }
         Err(error) => {
@@ -2815,10 +2849,11 @@ fn persist_rebase_result(
                 sequencer_repository,
                 session,
                 error,
+                environment,
             );
         }
     }
-    transaction.commit().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    transaction.commit()?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
     require_clean_source(source_repository).map_err(Into::into)
 }
@@ -2828,12 +2863,20 @@ fn rollback_checkout_failure(
     sequencer: &Repository,
     session: &mut RebaseSession,
     error: Error,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), SessionFailure> {
-    let path = sequencer.workdir().ok_or_else(invalid_sequencer_path)?;
-    remove_recovery_refs(source, path)?;
-    session.phase = SessionPhase::Replay;
-    write_rebase_session(sequencer, session)?;
-    Err(SessionFailure::SafeRefusal(error))
+    let cleanup = (|| {
+        let path = sequencer.workdir().ok_or_else(invalid_sequencer_path)?;
+        remove_recovery_refs(source, path, environment)?;
+        session.phase = SessionPhase::Replay;
+        write_rebase_session(sequencer, session)
+    })();
+    Err(match cleanup {
+        Ok(()) => SessionFailure::SafeRefusal(error),
+        Err(cleanup) => {
+            SessionFailure::Retained(crate::worktrees::with_rollback(error, Err(cleanup)))
+        }
+    })
 }
 
 fn preflight_rebase_checkout(

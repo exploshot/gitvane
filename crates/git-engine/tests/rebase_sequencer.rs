@@ -178,8 +178,12 @@ fn assert_session_cleanup_rejected(
     target: &Path,
     expected_detail: &str,
 ) {
-    let error = git_engine::cleanup_rebase_session(fixture_path(fixture), pause_for(input))
-        .expect_err("invalid retained sequencer path must be rejected");
+    let error = git_engine::cleanup_rebase_session(
+        fixture_path(fixture),
+        pause_for(input),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("invalid retained sequencer path must be rejected");
     match error {
         Error::Rebase { step, detail, .. } => {
             assert_eq!(step, REBASE_EXECUTE_STEP, "unexpected rejecting rebase step");
@@ -485,8 +489,12 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
             let pause = recoveries[0].execution.pause.clone().expect("conflict pause must exist");
             drop(sequencer_index);
             drop(sequencer_repository);
-            git_engine::cleanup_rebase_session(fixture_path(&fixture), pause)
-                .expect("explicit source-bound cleanup must remove retained conflict");
+            git_engine::cleanup_rebase_session(
+                fixture_path(&fixture),
+                pause,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect("explicit source-bound cleanup must remove retained conflict");
             assert!(!sequencer_path.exists(), "explicitly cleaned sequencer must be gone");
             assert!(
                 sequencer_recoveries(fixture_path(&fixture))

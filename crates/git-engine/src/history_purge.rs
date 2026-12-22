@@ -1658,7 +1658,7 @@ fn apply_ref_changes(
         }
         .map_err(|error| git_err(OPERATION, error))?;
     }
-    transaction.commit().map_err(|error| git_err(OPERATION, error))
+    transaction.commit()
 }
 
 fn run_git(

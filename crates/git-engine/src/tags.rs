@@ -91,10 +91,8 @@ pub fn delete_tag(
         .map_err(|err| git_err(DELETE_TAG, err))?;
     transaction.lock_ref(&name).map_err(|err| git_err(DELETE_TAG, err))?;
     repo.find_reference(&name).map_err(|err| git_err(DELETE_TAG, err))?;
-    transaction
-        .remove(&name)
-        .and_then(|()| transaction.commit())
-        .map_err(|err| git_err(DELETE_TAG, err))
+    transaction.remove(&name).map_err(|err| git_err(DELETE_TAG, err))?;
+    transaction.commit()
 }
 
 fn git_command(

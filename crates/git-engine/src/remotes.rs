@@ -1649,8 +1649,9 @@ fn remove_deleted_tracking_refs(
             continue;
         };
         match repo.find_reference(&tracking_ref) {
-            Ok(reference) => crate::ref_transaction::delete_reference(repo, &reference)
-                .map_err(|error| git_err(OP_PUSH, error))?,
+            Ok(reference) => {
+                crate::ref_transaction::delete_reference(repo, &reference, environment)?
+            }
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(OP_PUSH, error)),
         }

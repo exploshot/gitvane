@@ -88,6 +88,39 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
     assert!(!worktree_path.exists(), "worktree directory remains");
     let common_repository = Repository::open(common_repository_path).expect("common repository");
     assert_eq!(common_repository.worktrees().expect("list worktrees").len(), 0);
+    let hook = repository.path().join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    crate::common::script_fixture::write_executable(&hook, "#!/bin/sh\ncat > /dev/null\nexit 1\n");
+    let error = match create_local_check_worktree(path, &head_oid.to_string()) {
+        Err(error) => error,
+        Ok(_) => panic!("temporary reference deletion must be refused"),
+    };
+    assert!(matches!(&error, shared_errors::Error::WorktreeRollbackFailed { original, .. }
+        if matches!(original.as_ref(), shared_errors::Error::ReferenceTransactionHookRejected { .. })));
+    assert!(error.to_string().contains("refs/heads/gitvane/local-checks/"));
+    assert_eq!(repository.worktrees().unwrap().len(), 0);
+    let references = repository.references().unwrap().map(Result::unwrap).collect::<Vec<_>>();
+    assert!(references.len() > 1);
+    let temporary = references
+        .iter()
+        .filter(|reference| {
+            reference.name().unwrap().starts_with("refs/heads/gitvane/local-checks/")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(temporary.len(), 1);
+    let temporary_name = temporary[0].name().unwrap();
+    assert!(!repository.path().join(format!("{temporary_name}.lock")).exists());
+    std::fs::remove_file(hook).unwrap();
+    git_engine::delete_ref(
+        path,
+        &shared_types::RefDeleteRequest {
+            ref_name: temporary_name.to_owned(),
+            expected_old_oid: Some(head_oid.to_string()),
+            allow_protected: true,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 }
 
 #[test]

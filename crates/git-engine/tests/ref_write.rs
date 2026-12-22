@@ -27,7 +27,12 @@ fn set_ref_refuses_an_all_zero_new_oid_and_writes_nothing() {
         expected_old_oid: None,
         allow_protected: false,
     };
-    let error = set_ref(directory.to_str().unwrap(), &request).unwrap_err();
+    let error = set_ref(
+        directory.to_str().unwrap(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::Validation { .. }), "{error:?}");
     assert!(repo.find_reference(TARGET_REF).is_err());
 }
@@ -64,7 +69,8 @@ fn reference_transaction_rejection_preserves_set_and_delete() {
                 new_oid: oid.to_string(),
                 expected_old_oid: None,
                 allow_protected: false,
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         )
         .is_err()
     );
@@ -76,7 +82,8 @@ fn reference_transaction_rejection_preserves_set_and_delete() {
                 ref_name: TARGET_REF.into(),
                 expected_old_oid: Some(oid.to_string()),
                 allow_protected: false,
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         )
         .is_err()
     );
@@ -109,7 +116,12 @@ fn reference_transaction_reports_git_input_and_ignores_post_commit_exit() {
         expected_old_oid: None,
         allow_protected: false,
     };
-    set_ref(directory.to_str().unwrap(), &request).unwrap();
+    set_ref(
+        directory.to_str().unwrap(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     assert_eq!(repo.refname_to_id(TARGET_REF).unwrap(), oid);
     assert_eq!(
         std::fs::read_to_string(directory.join("hook-input")).unwrap(),
@@ -121,14 +133,75 @@ fn reference_transaction_reports_git_input_and_ignores_post_commit_exit() {
     );
     std::fs::remove_file(hooks.join("reference-transaction")).unwrap();
     std::fs::write(hooks.join("reference-transaction"), "exit 1").unwrap();
-    set_ref(directory.to_str().unwrap(), &request).unwrap();
+    set_ref(
+        directory.to_str().unwrap(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     std::fs::remove_file(hooks.join("reference-transaction")).unwrap();
-    set_ref(directory.to_str().unwrap(), &request).unwrap();
+    set_ref(
+        directory.to_str().unwrap(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    for prepared_success in [true, false] {
+        let hook = hooks.join("reference-transaction");
+        common::script_fixture::write_executable(
+            &hook,
+            &format!(
+                "#!/bin/sh\ncat > /dev/null\nrm relative-hooks/reference-transaction\nprintf '#!/gitvane-missing-interpreter\\n' > relative-hooks/reference-transaction\nchmod +x relative-hooks/reference-transaction\nexit {}\n",
+                if prepared_success { 0 } else { 1 }
+            ),
+        );
+        let error = set_ref(
+            directory.to_str().unwrap(),
+            &request,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err();
+        if prepared_success {
+            assert!(matches!(error, Error::Git { operation: "reference-transaction", .. }));
+        } else {
+            assert!(matches!(error, Error::WorktreeRollbackFailed { original, .. }
+                if matches!(*original, Error::ReferenceTransactionHookRejected { .. })));
+        }
+        assert_eq!(repo.refname_to_id(TARGET_REF).unwrap(), oid);
+        assert!(!repo.path().join(format!("{TARGET_REF}.lock")).exists());
+        std::fs::remove_file(hook).unwrap();
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn reference_transaction_uses_linked_worktree_hooks_path_and_environment() {
+    const ISOLATED: &str = "GITVANE_REF_HOOK_ENVIRONMENT_TEST";
+    if std::env::var_os(ISOLATED).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ref_write::reference_transaction_uses_linked_worktree_hooks_path_and_environment",
+                "--nocapture",
+            ])
+            .env(ISOLATED, "1")
+            .env("GIT_INDEX_FILE", "inherited-index")
+            .env("GIT_OBJECT_DIRECTORY", "inherited-objects")
+            .env("GIT_NAMESPACE", "inherited-namespace")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+            .env("GIT_CONFIG_VALUE_0", "caller-hooks")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
     let directory = scratch_repo_path("ref-hook-worktree");
     std::fs::create_dir_all(&directory).unwrap();
     let repo = Repository::init(&directory).unwrap();
@@ -143,7 +216,7 @@ fn reference_transaction_uses_linked_worktree_hooks_path_and_environment() {
     std::fs::create_dir(&hooks).unwrap();
     common::script_fixture::write_executable(
         &hooks.join("reference-transaction"),
-        "#!/bin/sh\ncat > hook-input\nprintf '%s' \"$GIT_DIR\" > hook-git-dir\nexit 1\n",
+        "#!/bin/sh\ncat > hook-input\nprintf '%s' \"$GIT_DIR\" > hook-git-dir\nprintf '%s' \"$GIT_INDEX_FILE$GIT_OBJECT_DIRECTORY$GIT_NAMESPACE$GIT_CONFIG_COUNT\" > hook-environment\nexit 1\n",
     );
     repo.config().unwrap().set_str("core.hooksPath", "local-hooks").unwrap();
     assert!(
@@ -154,7 +227,8 @@ fn reference_transaction_uses_linked_worktree_hooks_path_and_environment() {
                 new_oid: oid.to_string(),
                 expected_old_oid: None,
                 allow_protected: false,
-            }
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited
         )
         .is_err()
     );
@@ -167,4 +241,49 @@ fn reference_transaction_uses_linked_worktree_hooks_path_and_environment() {
         std::fs::read_to_string(linked_path.join("hook-git-dir")).unwrap(),
         linked.path().to_str().unwrap()
     );
+    assert_eq!(std::fs::read_to_string(linked_path.join("hook-environment")).unwrap(), "");
+    let caller_hooks = linked_path.join("caller-hooks");
+    std::fs::create_dir(&caller_hooks).unwrap();
+    common::script_fixture::write_executable(
+        &caller_hooks.join("reference-transaction"),
+        "#!/bin/sh\ncat > /dev/null\nprintf '%s' \"$GIT_INDEX_FILE$GIT_OBJECT_DIRECTORY$GIT_NAMESPACE:$GIT_CONFIG_COUNT\" > caller-environment\nexit 1\n",
+    );
+    assert!(matches!(
+        set_ref(
+            linked_path.to_str().unwrap(),
+            &RefSetRequest {
+                ref_name: TARGET_REF.to_owned(),
+                new_oid: oid.to_string(),
+                expected_old_oid: None,
+                allow_protected: false,
+            },
+            git_engine::GitEnvironmentPolicy::HonourCaller
+        ),
+        Err(Error::ReferenceTransactionHookRejected { .. })
+    ));
+    repo.branch("caller-kept", &repo.find_commit(oid).unwrap(), false).unwrap();
+    assert!(matches!(
+        git_engine::delete_branch(
+            linked_path.to_str().unwrap(),
+            &shared_types::BranchDeleteRequest {
+                branch_name: "caller-kept".to_owned(),
+                force: true,
+                expected_tip_oid: Some(oid.to_string()),
+            },
+            git_engine::GitEnvironmentPolicy::HonourCaller
+        ),
+        Err(Error::ReferenceTransactionHookRejected { .. })
+    ));
+    assert_eq!(repo.refname_to_id("refs/heads/caller-kept").unwrap(), oid);
+    repo.reference("refs/tags/caller-kept", oid, false, "seed").unwrap();
+    assert!(matches!(
+        git_engine::delete_tag(
+            linked_path.to_str().unwrap(),
+            "caller-kept",
+            git_engine::GitEnvironmentPolicy::HonourCaller
+        ),
+        Err(Error::ReferenceTransactionHookRejected { .. })
+    ));
+    assert_eq!(repo.refname_to_id("refs/tags/caller-kept").unwrap(), oid);
+    assert_eq!(std::fs::read_to_string(linked_path.join("caller-environment")).unwrap(), ":1");
 }

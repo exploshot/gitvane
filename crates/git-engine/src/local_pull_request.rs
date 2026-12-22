@@ -38,6 +38,7 @@ const INITIAL_REVISION: u64 = 0;
 const METADATA_AUTHOR: &str = "GitVane";
 const METADATA_EMAIL: &str = "local-pr@gitvane.invalid";
 const METADATA_MESSAGE: &str = "GitVane Local PR metadata";
+const SYMBOLIC_REF: &str = "local pull request reference is symbolic";
 const REFLOG_MESSAGE: &str = "GitVane Local PR update";
 const STATE_OPEN: &str = "open";
 const STATE_MERGED: &str = "merged";
@@ -73,7 +74,7 @@ fn update_local_pull_request_ref(
     }
     let observed = match repository.find_reference(name) {
         Ok(reference) if reference.symbolic_target().is_none() => reference.target(),
-        Ok(_) => return Err(git_err(operation, git2::Error::from_str(REFLOG_MESSAGE))),
+        Ok(_) => return Err(git_err(operation, git2::Error::from_str(SYMBOLIC_REF))),
         Err(error) if error.code() == ErrorCode::NotFound => None,
         Err(error) => return Err(git_err(OBSERVE_REF_OPERATION, error)),
     };
@@ -82,8 +83,8 @@ fn update_local_pull_request_ref(
     }
     transaction
         .set_target(name, new_oid, None, REFLOG_MESSAGE)
-        .and_then(|()| transaction.commit())
         .map_err(|error| git_err(operation, error))?;
+    transaction.commit()?;
     Ok(RefUpdateOutcome::Updated)
 }
 

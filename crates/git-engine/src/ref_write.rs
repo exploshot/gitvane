@@ -18,7 +18,11 @@ const MISSING_REF: &str = "reference does not exist";
 const ZERO_NEW_OID: &str = "new object id must not be all zeros; delete the reference instead";
 const SET_REFLOG: &str = "gv ref set";
 
-pub fn set_ref(repo_path: &str, request: &RefSetRequest) -> Result<RefWriteOutcome, Error> {
+pub fn set_ref(
+    repo_path: &str,
+    request: &RefSetRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<RefWriteOutcome, Error> {
     validated_ref_name(&request.ref_name, request.allow_protected)?;
     let new_oid = validated_oid(&request.new_oid)?;
     if new_oid.is_zero() {
@@ -27,14 +31,14 @@ pub fn set_ref(repo_path: &str, request: &RefSetRequest) -> Result<RefWriteOutco
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
-    let mut transaction = transaction(&repo).map_err(|err| git_err(SET_REF, err))?;
+    let mut transaction = transaction(&repo, environment).map_err(|err| git_err(SET_REF, err))?;
     transaction.lock_ref(&request.ref_name).map_err(|err| git_err(SET_REF, err))?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
     transaction
         .set_target(&request.ref_name, new_oid, None, SET_REFLOG)
-        .and_then(|()| transaction.commit())
         .map_err(|err| git_err(SET_REF, err))?;
+    transaction.commit()?;
     Ok(RefWriteOutcome {
         ref_name: request.ref_name.clone(),
         old_oid: current.map(|oid| oid.to_string()),
@@ -42,7 +46,11 @@ pub fn set_ref(repo_path: &str, request: &RefSetRequest) -> Result<RefWriteOutco
     })
 }
 
-pub fn delete_ref(repo_path: &str, request: &RefDeleteRequest) -> Result<RefWriteOutcome, Error> {
+pub fn delete_ref(
+    repo_path: &str,
+    request: &RefDeleteRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<RefWriteOutcome, Error> {
     if request.ref_name == HEAD_REF {
         return Err(Error::RefWriteProtected { ref_name: request.ref_name.clone() });
     }
@@ -50,15 +58,14 @@ pub fn delete_ref(repo_path: &str, request: &RefDeleteRequest) -> Result<RefWrit
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
-    let mut transaction = transaction(&repo).map_err(|err| git_err(DELETE_REF, err))?;
+    let mut transaction =
+        transaction(&repo, environment).map_err(|err| git_err(DELETE_REF, err))?;
     transaction.lock_ref(&request.ref_name).map_err(|err| git_err(DELETE_REF, err))?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
     let current = current.ok_or_else(|| Error::Validation { reason: MISSING_REF.to_owned() })?;
-    transaction
-        .remove(&request.ref_name)
-        .and_then(|()| transaction.commit())
-        .map_err(|err| git_err(DELETE_REF, err))?;
+    transaction.remove(&request.ref_name).map_err(|err| git_err(DELETE_REF, err))?;
+    transaction.commit()?;
     Ok(RefWriteOutcome {
         ref_name: request.ref_name.clone(),
         old_oid: Some(current.to_string()),

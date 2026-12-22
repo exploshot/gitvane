@@ -636,6 +636,7 @@ define_error_codes! {
     Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,
     Error::PushRejected { .. } => "push_rejected", Conflict,
     Error::PushHookRejected { .. } => "push_hook_rejected", Refused,
+    Error::ReferenceTransactionHookRejected { .. } => "reference_transaction_hook_rejected", Refused,
     Error::RemoteBranchDeleteRefused { .. } => "remote_branch_delete_refused", Refused,
     Error::MissingCredential { .. } => "missing_credential", Credential,
     Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,

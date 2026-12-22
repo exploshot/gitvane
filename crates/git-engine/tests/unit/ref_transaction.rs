@@ -39,7 +39,10 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
     let created = "refs/backup/third";
     transaction.lock_ref(created).unwrap();
     transaction.set_target(created, oid, Some(&signature), "create").unwrap();
-    assert!(transaction.commit().is_err());
+    assert!(matches!(
+        transaction.commit(),
+        Err(shared_errors::Error::ReferenceTransactionHookRejected { .. })
+    ));
     assert_eq!(repo.references_glob("refs/backup/*").unwrap().count(), 2);
     for name in names {
         assert_eq!(repo.refname_to_id(name).unwrap(), oid);
@@ -56,6 +59,56 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
     assert!(input.contains(&format!("{} {oid} {created}\n", "0".repeat(40))));
     assert!(repo.find_reference(created).is_err());
     assert!(!repo.path().join(format!("{created}.lock")).exists());
+    std::fs::remove_file(hook).unwrap();
+    let live = "refs/heads/live";
+    repo.reference(live, oid, false, "live seed").unwrap();
+    let live_log = std::fs::read(repo.path().join(format!("logs/{live}"))).unwrap();
+    repo.reference_symbolic("refs/heads/unborn", "refs/heads/not-created", false, "seed").unwrap();
+    assert!(
+        super::create_branch(&repo, "unborn", oid, GitEnvironmentPolicy::ScrubInherited).is_err()
+    );
+    assert_eq!(
+        repo.find_reference("refs/heads/unborn").unwrap().symbolic_target().unwrap(),
+        Some("refs/heads/not-created")
+    );
+    assert!(!repo.path().join("refs/heads/unborn.lock").exists());
+    for packed in [false, true] {
+        for (first, next) in [("feature", "feature/x"), ("feature/x", "feature")] {
+            let first = format!("refs/heads/{first}");
+            let next = format!("refs/heads/{next}");
+            repo.reference(&first, oid, false, "old lifetime").unwrap();
+            assert!(repo.reflog(&first).unwrap().len() > 0);
+            if packed {
+                repo.refdb().unwrap().compress().unwrap();
+                assert!(!repo.path().join(&first).exists());
+            }
+            super::delete_reference(
+                &repo,
+                &repo.find_reference(&first).unwrap(),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap();
+            assert!(!repo.path().join(format!("logs/{first}")).exists());
+            assert!(!repo.path().join(format!("{first}.lock")).exists());
+            repo.reference(&next, oid, false, "new lifetime").unwrap();
+            assert_eq!(repo.reflog(&next).unwrap().len(), 1);
+            super::delete_reference(
+                &repo,
+                &repo.find_reference(&next).unwrap(),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap();
+            repo.reference(&first, oid, false, "same name new lifetime").unwrap();
+            assert_eq!(repo.reflog(&first).unwrap().len(), 1);
+            super::delete_reference(
+                &repo,
+                &repo.find_reference(&first).unwrap(),
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap();
+            assert_eq!(std::fs::read(repo.path().join(format!("logs/{live}"))).unwrap(), live_log);
+        }
+    }
 }
 
 #[test]
@@ -66,14 +119,12 @@ fn ref_deletes_and_raw_transactions_cannot_bypass_writer() {
     struct Calls {
         deletes: usize,
         transactions: usize,
-        removes: usize,
     }
     impl<'ast> Visit<'ast> for Calls {
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
             match call.method.to_string().as_str() {
                 "delete" => self.deletes += 1,
                 "transaction" => self.transactions += 1,
-                "remove" => self.removes += 1,
                 _ => {}
             }
             syn::visit::visit_expr_method_call(self, call);
@@ -102,11 +153,21 @@ fn ref_deletes_and_raw_transactions_cannot_bypass_writer() {
             }
             total.deletes += calls.deletes;
             total.transactions += calls.transactions;
-            total.removes += calls.removes;
         }
     }
-    assert!(files > 1);
-    assert!(total.removes > 0);
+    let source_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let library =
+        syn::parse_file(&std::fs::read_to_string(source_root.join("lib.rs")).unwrap()).unwrap();
+    let root_modules = library
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(module) if module.content.is_none() => Some(module.ident.to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(!root_modules.is_empty());
+    assert!(files > root_modules.len(), "every declared root module plus lib.rs must be scanned");
     assert_eq!(writer_transactions, 1);
     assert_eq!(total.transactions, writer_transactions);
     assert_eq!(total.deletes, 0);

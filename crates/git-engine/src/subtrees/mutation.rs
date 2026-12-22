@@ -1126,8 +1126,11 @@ fn delete_subtree_fetch_ref(
     ref_name: &str,
 ) -> Result<(), Error> {
     match repo.find_reference(ref_name) {
-        Ok(reference) => crate::ref_transaction::delete_reference(repo, &reference)
-            .map_err(|err| git_err(operation, err)),
+        Ok(reference) => crate::ref_transaction::delete_reference(
+            repo,
+            &reference,
+            crate::GitEnvironmentPolicy::ScrubInherited,
+        ),
         Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
         Err(err) => Err(git_err(operation, err)),
     }

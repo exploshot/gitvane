@@ -16,7 +16,6 @@ const EXISTING_BRANCH_UNRELATED: &str = "existing branch shares no history with 
 const MERGE_COMMIT_REFUSED: &str = "merge commits cannot be picked into a stack layer";
 const ROOT_COMMIT_REFUSED: &str = "root commits cannot be picked into a stack layer";
 const EXISTING_BRANCH_NOT_AHEAD: &str = "existing branch has no commits above the layer below";
-const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
 const EMPTY_COMMIT_LIST: &str = "layer has no commits to pick";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,14 +163,13 @@ fn create_missing_branches(
             &layer.branch_name,
             &layer.tip.to_string(),
             false,
+            crate::GitEnvironmentPolicy::ScrubInherited,
         );
         if let Err(error) = outcome {
-            return Err(match delete_created_branches(repository, &created) {
-                Ok(()) => error,
-                Err(rollback) => {
-                    refusal(&layer.branch_name, format!("{error}; {ROLLBACK_FAILED}: {rollback}"))
-                }
-            });
+            return Err(crate::worktrees::with_rollback(
+                error,
+                delete_created_branches(repository, &created),
+            ));
         }
         created.push(&layer.branch_name);
     }
@@ -179,13 +177,24 @@ fn create_missing_branches(
 }
 
 fn delete_created_branches(repository: &Repository, created: &[&str]) -> Result<(), Error> {
+    let mut result = Ok(());
     for name in created {
-        repository
+        let cleanup = repository
             .find_branch(name, BranchType::Local)
-            .and_then(|branch| crate::ref_transaction::delete_branch(repository, &branch))
-            .map_err(|err| git_err(OPERATION, err))?;
+            .map_err(|error| git_err(OPERATION, error))
+            .and_then(|branch| {
+                crate::ref_transaction::delete_branch(
+                    repository,
+                    &branch,
+                    crate::GitEnvironmentPolicy::ScrubInherited,
+                )
+            });
+        result = match result {
+            Ok(()) => cleanup,
+            Err(error) => Err(crate::worktrees::with_rollback(error, cleanup)),
+        };
     }
-    Ok(())
+    result
 }
 
 fn refusal(branch_name: &str, detail: String) -> Error {

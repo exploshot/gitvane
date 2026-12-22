@@ -128,7 +128,8 @@ pub(super) fn stage_provisional(
             checked_ref_name(provisional_ref(operation_id, &branch_move.branch_name))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -137,7 +138,7 @@ pub(super) fn stage_provisional(
             .set_target(name, branch_move.target, None, REFLOG_MESSAGE)
             .map_err(|err| git_err(OPERATION, err))?;
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 pub(super) fn delete_provisional(
@@ -150,14 +151,15 @@ pub(super) fn delete_provisional(
     if names.is_empty() {
         return Ok(());
     }
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
     for name in &names {
         transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 pub(super) fn pick_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
@@ -235,7 +237,8 @@ pub(super) fn write_backups(
     if backups.is_empty() {
         return Ok(());
     }
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for (branch_name, _) in backups {
         let ref_name = checked_ref_name(backup_ref(operation_id, branch_name))?;
         transaction.lock_ref(&ref_name).map_err(|err| git_err(OPERATION, err))?;
@@ -248,7 +251,7 @@ pub(super) fn write_backups(
             .set_target(&backup_ref(operation_id, branch_name), *original, None, REFLOG_MESSAGE)
             .map_err(|err| git_err(OPERATION, err))?;
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 pub(super) fn delete_backups(
@@ -263,7 +266,8 @@ pub(super) fn delete_backups(
         .iter()
         .map(|branch_name| checked_ref_name(backup_ref(operation_id, branch_name)))
         .collect::<Result<_, _>>()?;
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -272,7 +276,7 @@ pub(super) fn delete_backups(
             transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
         }
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 pub(super) fn delete_abort_refs(
@@ -284,7 +288,8 @@ pub(super) fn delete_abort_refs(
         let scope = format!("{prefix}{}/", operation_id.as_str());
         names.extend(refs_under(repository, &scope)?.into_iter().map(|(name, _)| name));
     }
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -293,7 +298,7 @@ pub(super) fn delete_abort_refs(
             transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
         }
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 pub(super) fn abort_ref_residue_present(
@@ -313,7 +318,8 @@ pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Re
     if moves.is_empty() {
         return Ok(());
     }
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for branch_move in moves {
         transaction
             .lock_ref(&branch_ref(&branch_move.branch_name))
@@ -332,7 +338,7 @@ pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Re
             )
             .map_err(|err| git_err(OPERATION, err))?;
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 pub(super) fn write_pause_site(
@@ -345,7 +351,8 @@ pub(super) fn write_pause_site(
     let base_name = checked_ref_name(base_ref(operation_id, branch_name))?;
     let secondary_name = checked_ref_name(secondary_ref(operation_id, branch_name))?;
     let carry_name = checked_ref_name(carry_ref(operation_id, branch_name))?;
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&pick_name).map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&base_name).map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&carry_name).map_err(|err| git_err(OPERATION, err))?;
@@ -372,7 +379,7 @@ pub(super) fn write_pause_site(
         }
         None => {}
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 fn repause_ref(prefix: &str, operation_id: &StackOperationId, branch_name: &str) -> String {
@@ -458,7 +465,8 @@ pub(super) fn write_repause_intent(
         operation_id,
         branch_name,
     ))?;
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for (name, _) in &targets {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -467,7 +475,7 @@ pub(super) fn write_repause_intent(
             .set_target(name, *target, None, REFLOG_MESSAGE)
             .map_err(|err| git_err(OPERATION, err))?;
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))?;
+    transaction.commit()?;
     repository
         .reference(&base_name, intent.base, false, REFLOG_MESSAGE)
         .map_err(|err| git_err(OPERATION, err))?;
@@ -519,8 +527,11 @@ pub(super) fn delete_repause_intent(
 
 pub(super) fn delete_ref(repository: &Repository, ref_name: &str) -> Result<(), Error> {
     match repository.find_reference(ref_name) {
-        Ok(reference) => crate::ref_transaction::delete_reference(repository, &reference)
-            .map_err(|err| git_err(OPERATION, err)),
+        Ok(reference) => crate::ref_transaction::delete_reference(
+            repository,
+            &reference,
+            crate::GitEnvironmentPolicy::ScrubInherited,
+        ),
         Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
         Err(err) => Err(git_err(OPERATION, err)),
     }
@@ -935,7 +946,8 @@ pub(super) fn write_restore_point(
     for (branch_name, _) in originals {
         names.push(checked_ref_name(restore_ref(operation_id, branch_name))?);
     }
-    let mut transaction = transaction(repository).map_err(|err| git_err(OPERATION, err))?;
+    let mut transaction = transaction(repository, crate::GitEnvironmentPolicy::ScrubInherited)
+        .map_err(|err| git_err(OPERATION, err))?;
     for ref_name in &names {
         transaction.lock_ref(ref_name).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -944,7 +956,7 @@ pub(super) fn write_restore_point(
             .set_target(ref_name, *original, None, REFLOG_MESSAGE)
             .map_err(|err| git_err(OPERATION, err))?;
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit()
 }
 
 pub(super) fn restore_point(

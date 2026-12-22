@@ -306,6 +306,7 @@ fn roll_back(
                 force: true,
                 expected_tip_oid: Some(branch.tip_oid.clone()),
             },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )?;
     }
     Ok(())

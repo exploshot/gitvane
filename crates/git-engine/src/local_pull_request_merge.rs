@@ -27,6 +27,8 @@ pub const MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
+const UPDATE_MERGE_REFS: &str = "update_local_merge_refs";
+const REF_CHANGED: &str = "local merge reference changed while locked";
 const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
 const COMMIT_LOCAL_MERGE_OPERATION: &str = "commit_local_merge";
 const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
@@ -378,23 +380,34 @@ fn update_merge_refs(
     environment: GitEnvironmentPolicy,
 ) -> Result<RefTransactionOutcome, Error> {
     let result = (|| {
-        let mut transaction = crate::ref_transaction::RefTransaction::new(repository, environment)?;
+        let mut transaction = crate::ref_transaction::RefTransaction::new(repository, environment)
+            .map_err(|error| git_err(UPDATE_MERGE_REFS, error))?;
         let mut updates = [target, metadata];
         updates.sort_by_key(|update| update.reference);
         for update in &updates {
-            transaction.lock_ref(update.reference)?;
+            transaction
+                .lock_ref(update.reference)
+                .map_err(|error| git_err(UPDATE_MERGE_REFS, error))?;
         }
         for update in updates {
-            let reference = repository.find_reference(update.reference)?;
+            let reference = repository
+                .find_reference(update.reference)
+                .map_err(|error| git_err(UPDATE_MERGE_REFS, error))?;
             if reference.target() != Some(update.expected) {
-                return Err(git2::Error::from_str(MERGE_REFLOG_MESSAGE));
+                return Err(Error::Git {
+                    operation: UPDATE_MERGE_REFS,
+                    detail: REF_CHANGED.to_owned(),
+                });
             }
-            transaction.set_target(update.reference, update.next, None, MERGE_REFLOG_MESSAGE)?;
+            transaction
+                .set_target(update.reference, update.next, None, MERGE_REFLOG_MESSAGE)
+                .map_err(|error| git_err(UPDATE_MERGE_REFS, error))?;
         }
         transaction.commit()
     })();
     Ok(match result {
         Ok(()) => RefTransactionOutcome::Updated,
+        Err(error @ Error::ReferenceTransactionHookRejected { .. }) => return Err(error),
         Err(error) => RefTransactionOutcome::Rejected(error.to_string()),
     })
 }

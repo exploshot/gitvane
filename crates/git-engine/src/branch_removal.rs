@@ -29,8 +29,9 @@ pub fn remove_branch_and_worktree(
     repo_path: &str,
     base_ref: &str,
     request: &BranchRemovalRequest,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchRemovalOutcome, Error> {
-    remove_branch_and_worktree_with(repo_path, base_ref, request, || {})
+    remove_branch_and_worktree_with(repo_path, base_ref, request, || {}, environment)
 }
 
 pub fn remove_branch_and_worktree_with(
@@ -38,6 +39,7 @@ pub fn remove_branch_and_worktree_with(
     base_ref: &str,
     request: &BranchRemovalRequest,
     before_worktree_removal: impl FnOnce(),
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchRemovalOutcome, Error> {
     if base_ref.is_empty() || base_ref.chars().any(char::is_control) {
         return Err(rejected(BranchRemovalRejection::BaseRefMalformed));
@@ -133,7 +135,8 @@ pub fn remove_branch_and_worktree_with(
         }
     }
 
-    let mut transaction = transaction(&repository).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let mut transaction =
+        transaction(&repository, environment).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     transaction.lock_ref(&base_ref_name).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let transaction = lock_branch_if_tip(&repository, branch_name, current_tip, transaction)?;
 
@@ -176,7 +179,7 @@ pub fn remove_branch_and_worktree_with(
 
     require_clean_operation(&repository)?;
     let backup_ref = write_removal_backup(&repository, branch_name, current_tip)?;
-    prune_removal_backups(&repository, branch_name)?;
+    prune_removal_backups(&repository, branch_name, environment)?;
 
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
@@ -210,6 +213,7 @@ pub fn delete_branch_if_tip(
     repo_path: &str,
     branch_name: &str,
     backed_up_tip: Oid,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     if !local_branch_name_is_valid(branch_name).map_err(|err| git_err(REMOVE_OPERATION, err))? {
         return Err(rejected(BranchRemovalRejection::BranchNotFound {
@@ -217,7 +221,8 @@ pub fn delete_branch_if_tip(
         }));
     }
     let repository = open_repository(repo_path)?;
-    let transaction = transaction(&repository).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let transaction =
+        transaction(&repository, environment).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let transaction = lock_branch_if_tip(&repository, branch_name, backed_up_tip, transaction)?;
     delete_locked_branch(&repository, repo_path, branch_name, transaction)
 }
@@ -287,7 +292,7 @@ fn delete_locked_branch(
     }
 
     transaction.remove(&full_branch_ref).map_err(|err| git_err(REMOVE_OPERATION, err))?;
-    transaction.commit().map_err(|err| git_err(REMOVE_OPERATION, err))
+    transaction.commit()
 }
 
 pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchRemovalUndo, Error> {
@@ -391,7 +396,11 @@ fn next_backup_sequence(repository: &Repository, branch_name: &str) -> Result<u1
     })
 }
 
-fn prune_removal_backups(repository: &Repository, branch_name: &str) -> Result<(), Error> {
+fn prune_removal_backups(
+    repository: &Repository,
+    branch_name: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let scope = backup_scope(branch_name);
     let glob = format!("{scope}*");
     let references =
@@ -405,8 +414,7 @@ fn prune_removal_backups(repository: &Repository, branch_name: &str) -> Result<(
     }
     backups.sort_by_key(|left| std::cmp::Reverse(left.0));
     for (_, reference) in backups.into_iter().skip(BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH) {
-        crate::ref_transaction::delete_reference(repository, &reference)
-            .map_err(|err| git_err(REMOVE_OPERATION, err))?;
+        crate::ref_transaction::delete_reference(repository, &reference, environment)?;
     }
     Ok(())
 }

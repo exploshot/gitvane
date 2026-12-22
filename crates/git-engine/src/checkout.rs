@@ -118,12 +118,17 @@ pub fn checkout_branch(
     let old_oid = checkout_head_oid(&repo)?;
     let mut created = match remote {
         Some((local_name, upstream)) => {
-            let mut local =
-                repo.branch(&local_name, &commit, false).map_err(|err| git_err(CREATE, err))?;
+            let mut local = crate::ref_transaction::create_branch(
+                &repo,
+                &local_name,
+                commit.id(),
+                environment,
+            )?;
             if let Err(err) = local.set_upstream(Some(&upstream)) {
-                crate::ref_transaction::delete_branch(&repo, &local)
-                    .map_err(|cleanup| git_err(DELETE, cleanup))?;
-                return Err(git_err(CHECKOUT, err));
+                return Err(crate::worktrees::with_rollback(
+                    git_err(CHECKOUT, err),
+                    crate::ref_transaction::delete_branch(&repo, &local, environment),
+                ));
             }
             Some(local)
         }
@@ -131,12 +136,23 @@ pub fn checkout_branch(
     };
     if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target) {
         if let Some(local) = created.as_mut() {
-            crate::ref_transaction::delete_branch(&repo, local)
-                .map_err(|cleanup| git_err(DELETE, cleanup))?;
+            return Err(crate::worktrees::with_rollback(
+                err,
+                crate::ref_transaction::delete_branch(&repo, local, environment),
+            ));
         }
         return Err(err);
     }
-    repo.set_head(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
+    if let Err(error) = repo.set_head(&full_name) {
+        let original = git_err(CHECKOUT, error);
+        return Err(match created.as_ref() {
+            Some(branch) => crate::worktrees::with_rollback(
+                original,
+                crate::ref_transaction::delete_branch(&repo, branch, environment),
+            ),
+            None => original,
+        });
+    }
     drop(reservation_lock);
     run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
     Ok(CheckoutOutcome {
@@ -167,11 +183,22 @@ fn run_post_checkout_hook(
     crate::worktrees::run_post_checkout_hook(path, repo.path(), old_oid, new_oid, environment)
 }
 
-pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(), Error> {
+pub fn create_branch(
+    repo_path: &str,
+    request: &BranchCreateRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
-    create_branch_at_revision(repo_path, &repo, &request.branch_name, &request.start_point, false)
+    create_branch_at_revision(
+        repo_path,
+        &repo,
+        &request.branch_name,
+        &request.start_point,
+        false,
+        environment,
+    )
 }
 
 // see NGG-590
@@ -181,10 +208,15 @@ pub(crate) fn create_branch_at_revision(
     branch_name: &str,
     start_point: &str,
     force: bool,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let start_oid = crate::revision::resolve_revision(repo_path, start_point)?;
     let oid = validated_oid(&start_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CREATE, err))?;
+    if !force {
+        return crate::ref_transaction::create_branch(repo, branch_name, oid, environment)
+            .map(drop);
+    }
     repo.branch(branch_name, &commit, force).map_err(|err| {
         if err.code() == ErrorCode::Exists {
             Error::BranchMutationRefused {
@@ -198,7 +230,11 @@ pub(crate) fn create_branch_at_revision(
     Ok(())
 }
 
-pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(), Error> {
+pub fn delete_branch(
+    repo_path: &str,
+    request: &BranchDeleteRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
@@ -213,6 +249,7 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
         request,
         #[cfg(unix)]
         None,
+        environment,
     )
 }
 
@@ -222,6 +259,7 @@ pub(crate) fn delete_branch_after_worktree_removal(
     _reservation_lock: &std::fs::File,
     #[cfg(unix)] checkout: &Path,
     #[cfg(unix)] recovery: &crate::merge_cleanup::MergeCleanupRecovery,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
@@ -237,6 +275,7 @@ pub(crate) fn delete_branch_after_worktree_removal(
         request,
         #[cfg(unix)]
         Some(WorktreeRemovalContext { checkout, recovery }),
+        environment,
     )
 }
 
@@ -251,6 +290,7 @@ fn delete_branch_internal(
     repo: &Repository,
     request: &BranchDeleteRequest,
     #[cfg(unix)] removal: Option<WorktreeRemovalContext<'_>>,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     #[cfg(unix)]
     let recovery = removal.as_ref().map(|context| context.recovery);
@@ -307,12 +347,8 @@ fn delete_branch_internal(
             {
                 continue;
             }
-            #[cfg(unix)]
-            if recovery.is_some()
-                && worktree
-                    .branch_name
-                    .as_deref()
-                    .is_some_and(|branch| branch != request.branch_name)
+            if worktree.branch_name.as_deref().is_some_and(|branch| branch != request.branch_name)
+                || worktree.branch_name.is_none() && worktree.head_oid.is_some()
             {
                 continue;
             }
@@ -353,7 +389,7 @@ fn delete_branch_internal(
             detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
         });
     }
-    let mut transaction = transaction(repo).map_err(|err| git_err(DELETE, err))?;
+    let mut transaction = transaction(repo, environment).map_err(|err| git_err(DELETE, err))?;
     transaction.lock_ref(&branch_ref).map_err(|err| git_err(DELETE, err))?;
     let current = repo.find_reference(&branch_ref).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
@@ -370,7 +406,7 @@ fn delete_branch_internal(
         });
     }
     transaction.remove(&branch_ref).map_err(|err| git_err(DELETE, err))?;
-    transaction.commit().map_err(|err| git_err(DELETE, err))?;
+    transaction.commit()?;
     remove_branch_config(repo, &request.branch_name)?;
     Ok(())
 }

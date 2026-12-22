@@ -96,6 +96,11 @@ const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const TRUST_CTIME: &str = "core.trustctime=true";
 const IGNORE_CTIME: &str = "core.trustctime=false";
 const CONFIG: &str = "-c";
+const HOOK_NAME: &str = "reference-transaction";
+const HOOKS_DIRECTORY: &str = "hooks";
+const HOOK_ACTIVE: &str = "linked worktree cleanup cannot run with a reference-transaction hook";
+#[cfg(unix)]
+const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 const STAGING_PREFIX: &str = "gitvane-merge-cleanup-";
 #[cfg(unix)]
 const STAGING_ROOT_PREFIX: &str = "gitvane-merge-cleanup-staging-";
@@ -3504,6 +3509,35 @@ fn restore_pruned_admin(recovery: &PruneRecovery) -> Result<(), Error> {
     Ok(())
 }
 
+fn reference_transaction_hook_exists(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    let directory = match crate::git_environment::configured_hooks_path(repo, environment)? {
+        Some(path) if path.is_absolute() => path,
+        Some(path) => {
+            repo.workdir().ok_or_else(|| refused(HOOK_NAME, OPERATION_ACTIVE))?.join(path)
+        }
+        None => repo.commondir().join(HOOKS_DIRECTORY),
+    };
+    match std::fs::metadata(directory.join(HOOK_NAME)) {
+        Ok(metadata) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                Ok(metadata.is_file()
+                    && metadata.permissions().mode() & EXECUTABLE_PERMISSION_BITS != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                Ok(metadata.is_file())
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    }
+}
+
 fn recreate_branch(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
@@ -3513,7 +3547,6 @@ fn recreate_branch(
     let zero =
         crate::validation::repository_zero_oid(repo).map_err(|error| git_err(OPERATION, error))?;
     crate::ref_transaction::update(repo, environment, branch_ref, Some(tip), zero, OPERATION)
-        .map_err(|error| git_err(OPERATION, error))
 }
 
 pub fn validate_merge_cleanup_branch(
@@ -3881,6 +3914,9 @@ fn cleanup_branch_inner(
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
+    if bound.is_some() && reference_transaction_hook_exists(&repo, environment)? {
+        return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
+    }
     let mut prune_recovery = if let Some((path, missing)) = &bound {
         let registration = registered_worktree(&repo, path)?;
         if *missing && !registration.is_prunable(None).map_err(|error| git_err(OPERATION, error))? {
@@ -4162,9 +4198,9 @@ fn cleanup_branch_inner(
     };
     let deletion =
         crate::ref_transaction::update(&repo, environment, &branch_ref, None, tip, OPERATION)
-            .map_err(|error| match error.code() {
-                ErrorCode::Modified => refused(&candidate.branch_name, TIP_MOVED),
-                _ => git_err(OPERATION, error),
+            .map_err(|error| match error {
+                Error::RefOldValueMismatch { .. } => refused(&candidate.branch_name, TIP_MOVED),
+                error => error,
             });
     if let Err(error) = deletion {
         if let (Some((path, false)), Some((linked, backup, stage_dir))) = (&bound, &staged) {

@@ -74,7 +74,14 @@ fn assert_checkout_rollback(publication_only: bool) {
     preflight_rebase_checkout(&source, &sequencer, &session, result).unwrap();
     fs::write(source_directory.path().join(COLLIDER), COLLIDER_CONTENT).unwrap();
 
-    let error = persist_rebase_result(&source, &sequencer, &mut session, result).unwrap_err();
+    let error = persist_rebase_result(
+        &source,
+        &sequencer,
+        &mut session,
+        result,
+        crate::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     assert!(matches!(error, SessionFailure::SafeRefusal(_)));
     assert!(matches!(session.phase, SessionPhase::Replay));

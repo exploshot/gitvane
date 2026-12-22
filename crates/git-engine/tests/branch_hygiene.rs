@@ -542,6 +542,31 @@ fn cleanup_removes_contained_branch_with_commits_and_linked_worktree() {
         verdict: Box::new(classified.verdict.clone()),
         include_ignored: false,
     };
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(scratch.repo.path().join("hooks")).unwrap();
+        let hook = crate::common::script_fixture::write_executable(
+            &scratch.repo.path().join("hooks/reference-transaction"),
+            "#!/bin/sh\ncat > /dev/null\nexit 0\n",
+        );
+        let error = git_engine::cleanup_branch(
+            scratch.path(),
+            &candidate,
+            &condition,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::BranchMutationRefused { detail, .. } if detail.contains("reference-transaction hook"))
+        );
+        assert_eq!(
+            scratch.repo.refname_to_id(&format!("refs/heads/{LINKED_BRANCH}")).unwrap(),
+            branch_tip
+        );
+        assert!(std::path::Path::new(&linked.worktree.path).is_dir());
+        assert_eq!(scratch.repo.worktrees().unwrap().len(), 1);
+        std::fs::remove_file(hook).unwrap();
+    }
     let result = git_engine::cleanup_branch(
         scratch.path(),
         &candidate,

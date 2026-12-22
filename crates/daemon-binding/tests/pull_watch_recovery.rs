@@ -346,6 +346,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
             branch_name: first_branch.to_owned(),
             start_point: head_text.clone(),
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )?;
     let terminal = tokio::time::timeout(WAIT, async {
         loop {
@@ -370,6 +371,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
             branch_name: second_branch.to_owned(),
             start_point: head_text.clone(),
         },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
     )?;
     let expected_ref = format!("refs/heads/{second_branch}");
     let changed = tokio::time::timeout(WAIT, async {

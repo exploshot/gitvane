@@ -305,7 +305,7 @@ pub(super) fn fetch(
         prepare(repo, url)?;
     }
     let _staging_lock = lock_staging(repo)?;
-    remove_stale_staging(repo)?;
+    remove_stale_staging(repo, environment)?;
     let interactive = source.interactive_credentials();
     let before = references(repo)?;
     let mut nonce = [0_u8; 16];
@@ -340,15 +340,15 @@ pub(super) fn fetch(
     let transfer = run(&mut command, FETCH, cancelled, Some(&progress), interactive, None)
         .map_err(|error| classify_network_error(error, url));
     if let Err(error) = transfer {
-        remove_staging(repo, &stage)?;
-        if cancelled() {
+        let cleanup = remove_staging(repo, &stage, environment);
+        if cancelled() && cleanup.is_ok() {
             return Ok((outcome(), false));
         }
-        return Err(error);
+        return Err(crate::worktrees::with_rollback(error, cleanup));
     }
     source.authenticated();
     if cancelled() {
-        remove_staging(repo, &stage)?;
+        remove_staging(repo, &stage, environment)?;
         return Ok((outcome(), false));
     }
     let publication = (|| {
@@ -356,10 +356,13 @@ pub(super) fn fetch(
             checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
             checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
         }
-        publish_staging(repo, &stage, &mappings, request.prune, tag_policy)
+        publish_staging(repo, &stage, &mappings, request.prune, tag_policy, environment)
     })();
-    remove_staging(repo, &stage)?;
-    publication?;
+    let cleanup = remove_staging(repo, &stage, environment);
+    match publication {
+        Ok(()) => cleanup?,
+        Err(error) => return Err(crate::worktrees::with_rollback(error, cleanup)),
+    }
     let after = references(repo)?;
     let zero = crate::validation::repository_zero_oid(repo)
         .map_err(|error| Error::Git { operation: FETCH, detail: error.to_string() })?
@@ -433,21 +436,26 @@ fn staged_references(repo: &Repository, stage: &str) -> Result<BTreeMap<String, 
     Ok(all.into_iter().filter(|(name, _)| name.starts_with(&prefix)).collect())
 }
 
-fn remove_staging(repo: &Repository, stage: &str) -> Result<(), Error> {
+fn remove_staging(
+    repo: &Repository,
+    stage: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
     for (name, _) in staged_references(repo, stage)? {
         let reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
-        crate::ref_transaction::delete_reference(repo, &reference)
-            .map_err(|_| transport_failed())?;
+        crate::ref_transaction::delete_reference(repo, &reference, environment)?;
     }
     Ok(())
 }
 
-fn remove_stale_staging(repo: &Repository) -> Result<(), Error> {
+fn remove_stale_staging(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let prefix = format!("{STAGING_PREFIX}{PATH_SEPARATOR}");
     for (name, _) in references(repo)?.into_iter().filter(|(name, _)| name.starts_with(&prefix)) {
         let reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
-        crate::ref_transaction::delete_reference(repo, &reference)
-            .map_err(|_| transport_failed())?;
+        crate::ref_transaction::delete_reference(repo, &reference, environment)?;
     }
     Ok(())
 }
@@ -485,9 +493,12 @@ fn lock_staging(repo: &Repository) -> Result<File, Error> {
     }
 }
 
-fn sweep_stale_staging_if_idle(repo: &Repository) -> Result<(), Error> {
+fn sweep_stale_staging_if_idle(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
     if let Some(_lock) = try_lock_staging(repo)? {
-        remove_stale_staging(repo)?;
+        remove_stale_staging(repo, environment)?;
     }
     Ok(())
 }
@@ -498,6 +509,7 @@ fn publish_staging(
     mappings: &[StagedMapping],
     prune: bool,
     tag_policy: AutotagOption,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let staged = staged_references(repo, stage)?;
     let before = references(repo)?;
@@ -553,16 +565,14 @@ fn publish_staging(
         for name in before.keys().filter(|name| name.starts_with(&prefix)) {
             if !desired.contains_key(name) {
                 let reference = repo.find_reference(name).map_err(|_| transport_failed())?;
-                crate::ref_transaction::delete_reference(repo, &reference)
-                    .map_err(|_| transport_failed())?;
+                crate::ref_transaction::delete_reference(repo, &reference, environment)?;
             }
         }
     }
     for name in prune_exact {
         if before.contains_key(&name) && !desired.contains_key(&name) {
             let reference = repo.find_reference(&name).map_err(|_| transport_failed())?;
-            crate::ref_transaction::delete_reference(repo, &reference)
-                .map_err(|_| transport_failed())?;
+            crate::ref_transaction::delete_reference(repo, &reference, environment)?;
         }
     }
     for (name, oid) in desired {
@@ -971,7 +981,7 @@ fn advertise_prepared(
         prepare(repo, target.url)?;
     }
     if intent == RemoteIntent::Push {
-        sweep_stale_staging_if_idle(repo)?;
+        sweep_stale_staging_if_idle(repo, target.environment)?;
     }
     let interactive = source.interactive_credentials();
     let observed = advertised(repo, target, remote_name, advertised_ref, interactive, &policy)?;

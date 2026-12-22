@@ -302,6 +302,7 @@ struct AddRollback<'a> {
     admin_root_existed: bool,
     existed: bool,
     created_branch: bool,
+    environment: GitEnvironmentPolicy,
 }
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
@@ -525,14 +526,16 @@ fn add_worktree_with_placement_internal(
         admin_root_existed,
         existed,
         created_branch: false,
+        environment,
     };
     if let Some(BranchStart { start_point, force }) = reset_to {
-        match create_branch_at_start(&repo, repo_path, branch_name, start_point, force) {
+        match create_branch_at_start(&repo, repo_path, branch_name, start_point, force, environment)
+        {
             Ok(created) => rollback.created_branch = created,
             Err(err) => return Err(with_rollback(err, rollback_add(&repo, &rollback, true))),
         }
     }
-    let (branch, created_branch) = match find_or_create_branch(&repo, branch_name) {
+    let (branch, created_branch) = match find_or_create_branch(&repo, branch_name, environment) {
         Ok(branch) => branch,
         Err(err) => {
             return Err(with_rollback(err, rollback_add(&repo, &rollback, true)));
@@ -879,11 +882,10 @@ fn add_worktree_from_tracking_branch(
     ensure_worktree_name_available(repo, name)?;
     let commit = tracking.get().peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
     let mut local =
-        repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+        crate::ref_transaction::create_branch(repo, branch_name, commit.id(), environment)?;
     if let Err(err) = local.set_upstream(Some(upstream.as_str())) {
         let original = git_err(ADD_OPERATION, err);
-        let cleanup = crate::ref_transaction::delete_branch(repo, &local)
-            .map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
+        let cleanup = crate::ref_transaction::delete_branch(repo, &local, environment);
         return Err(with_rollback(original, cleanup));
     }
     match add_worktree_with_placement(
@@ -897,7 +899,7 @@ fn add_worktree_from_tracking_branch(
         Ok(state) => Ok(state),
         Err(err) => Err(with_rollback(
             err,
-            delete_created_branch_if_worktree_absent(repo, name, branch_name),
+            delete_created_branch_if_worktree_absent(repo, name, branch_name, environment),
         )),
     }
 }
@@ -930,7 +932,7 @@ fn add_worktree_detached_at_revision(
     ensure_worktree_name_available(repo, name)?;
     let commit = repo.find_commit(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
     let temp_branch_name = temporary_detach_branch_name()?;
-    repo.branch(&temp_branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    crate::ref_transaction::create_branch(repo, &temp_branch_name, commit.id(), environment)?;
     let state = match add_worktree_with_placement_internal(
         repo_path,
         name,
@@ -942,18 +944,25 @@ fn add_worktree_detached_at_revision(
         Err(err) => {
             let cleanup = if matches!(placement, AddPlacement::Agent(_)) {
                 prune_agent_worktree_registration(repo, name, Path::new(worktree_path))
-                    .and_then(|()| delete_created_branch(repo, &temp_branch_name))
+                    .and_then(|()| delete_created_branch(repo, &temp_branch_name, environment))
             } else {
-                delete_created_branch(repo, &temp_branch_name)
+                delete_created_branch(repo, &temp_branch_name, environment)
             };
             return Err(with_rollback(err, cleanup));
         }
     };
     let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
-    if let Err(error) = detach_worktree_head(repo, &git_dir, commit_oid, &temp_branch_name) {
+    if let Err(error) =
+        detach_worktree_head(repo, &git_dir, commit_oid, &temp_branch_name, environment)
+    {
         return Err(with_rollback(
             error,
-            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
+            rollback_detached_worktree(
+                repo_path,
+                &state.worktree.path,
+                &temp_branch_name,
+                environment,
+            ),
         ));
     }
     if post_checkout == PostCheckoutHook::Run {
@@ -977,7 +986,12 @@ fn add_worktree_detached_at_revision(
     final_state.map_err(|error| {
         with_rollback(
             error,
-            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
+            rollback_detached_worktree(
+                repo_path,
+                &state.worktree.path,
+                &temp_branch_name,
+                environment,
+            ),
         )
     })
 }
@@ -1104,16 +1118,18 @@ fn detach_worktree_head(
     git_dir: &Path,
     commit_oid: Oid,
     temp_branch_name: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let worktree_repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
     worktree_repo.set_head_detached(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
-    delete_created_branch(repo, temp_branch_name)
+    delete_created_branch(repo, temp_branch_name, environment)
 }
 
 fn rollback_detached_worktree(
     repo_path: &str,
     worktree_path: &str,
     temp_branch_name: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let mut failures = Vec::new();
@@ -1122,7 +1138,7 @@ fn rollback_detached_worktree(
     }
     match repo.find_branch(temp_branch_name, BranchType::Local) {
         Ok(_) => {
-            if let Err(error) = delete_created_branch(&repo, temp_branch_name) {
+            if let Err(error) = delete_created_branch(&repo, temp_branch_name, environment) {
                 failures.push(error.to_string());
             }
         }
@@ -1199,7 +1215,7 @@ fn rollback_add(
         }
     }
     if rollback.created_branch
-        && let Err(error) = delete_created_branch(repo, rollback.branch_name)
+        && let Err(error) = delete_created_branch(repo, rollback.branch_name, rollback.environment)
     {
         failures.push(error.to_string());
     }
@@ -1431,21 +1447,29 @@ fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error>
     std::fs::remove_dir(admin).map_err(prune_error)
 }
 
-fn delete_created_branch(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+fn delete_created_branch(
+    repo: &Repository,
+    branch_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     repo.find_branch(branch_name, BranchType::Local)
-        .and_then(|branch| crate::ref_transaction::delete_branch(repo, &branch))
         .map_err(|error| git_err(ADD_OPERATION, error))
+        .and_then(|branch| crate::ref_transaction::delete_branch(repo, &branch, environment))
 }
 
 fn delete_created_branch_if_worktree_absent(
     repo: &Repository,
     name: &str,
     branch_name: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     match repo.find_worktree(name) {
-        Ok(_) => Ok(()),
+        Ok(worktree) => Err(Error::WorktreeBranchCheckedOut {
+            branch_name: branch_name.to_owned(),
+            worktree_path: path_as_string(worktree.path(), ADD_OPERATION)?,
+        }),
         Err(error) if error.code() == ErrorCode::NotFound => {
-            delete_created_branch(repo, branch_name)
+            delete_created_branch(repo, branch_name, environment)
         }
         Err(error) => Err(git_err(ADD_OPERATION, error)),
     }
@@ -2632,6 +2656,7 @@ pub fn remove_worktree_with_branch(
     repo_path: &str,
     request: &WorktreeRemoveWithBranchRequest,
     force: u8,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     #[cfg(unix)]
@@ -2698,6 +2723,7 @@ pub fn remove_worktree_with_branch(
         Path::new(&removed.state.worktree.path),
         #[cfg(unix)]
         &removed.recovery,
+        environment,
     )
     .map_err(|err| Error::WorktreeRemovalPartiallySucceeded {
         worktree_path: removed.state.worktree.path.clone(),
@@ -4612,15 +4638,15 @@ pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<Worktr
 fn find_or_create_branch<'repo>(
     repo: &'repo Repository,
     branch_name: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(git2::Branch<'repo>, bool), Error> {
     match repo.find_branch(branch_name, BranchType::Local) {
         Ok(branch) => Ok((branch, false)),
         Err(err) if err.code() == ErrorCode::NotFound => {
             let head = repo.head().map_err(|err| git_err(BRANCH_OPERATION, err))?;
             let commit = head.peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?;
-            repo.branch(branch_name, &commit, false)
+            crate::ref_transaction::create_branch(repo, branch_name, commit.id(), environment)
                 .map(|branch| (branch, true))
-                .map_err(|err| git_err(BRANCH_OPERATION, err))
         }
         Err(err) => Err(git_err(BRANCH_OPERATION, err)),
     }
@@ -4632,6 +4658,7 @@ fn create_branch_at_start(
     branch_name: &str,
     start_point: &str,
     force: bool,
+    environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
     if force {
         require_worktree_branch_available(repo, branch_name)?;
@@ -4642,7 +4669,7 @@ fn create_branch_at_start(
         Err(error) => return Err(git_err(ADD_OPERATION, error)),
     };
     // NGG-590: creates the branch directly, unlike checkout::create_branch, so
-    create_branch_at_revision(repo_path, repo, branch_name, start_point, force)?;
+    create_branch_at_revision(repo_path, repo, branch_name, start_point, force, environment)?;
     Ok(created)
 }
 

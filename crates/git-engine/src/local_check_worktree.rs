@@ -211,18 +211,55 @@ pub fn create_local_check_worktree(
     })?;
     let _reservation = lock_common(&common_repository_path)?;
     let reference = repository
-        .reference(&reference_name, oid, true, REFLOG_MESSAGE)
+        .reference(&reference_name, oid, false, REFLOG_MESSAGE)
         .map_err(|error| git_err(CREATE_OPERATION, error))?;
-    let mut options = WorktreeAddOptions::new();
-    options.reference(Some(&reference));
-    let worktree = repository
-        .worktree(&name, &path, Some(&options))
-        .map_err(|error| git_err(CREATE_OPERATION, error))?;
-    let isolated = crate::repository::open_repository_from_worktree(&worktree, CREATE_OPERATION)?;
-    isolated.set_head_detached(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
-    repository
-        .find_reference(&reference_name)
-        .and_then(|reference| crate::ref_transaction::delete_reference(&repository, &reference))
-        .map_err(|error| git_err(CREATE_OPERATION, error))?;
+    let result = (|| {
+        let mut options = WorktreeAddOptions::new();
+        options.reference(Some(&reference));
+        let worktree = repository
+            .worktree(&name, &path, Some(&options))
+            .map_err(|error| git_err(CREATE_OPERATION, error))?;
+        let isolated =
+            crate::repository::open_repository_from_worktree(&worktree, CREATE_OPERATION)?;
+        isolated.set_head_detached(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
+        crate::ref_transaction::delete_reference(
+            &repository,
+            &reference,
+            crate::GitEnvironmentPolicy::ScrubInherited,
+        )
+    })();
+    if let Err(original) = result {
+        let registration = match repository.find_worktree(&name) {
+            Ok(worktree) => {
+                let mut options = WorktreePruneOptions::new();
+                options.valid(true).working_tree(false);
+                worktree.prune(Some(&mut options)).map_err(|error| git_err(REMOVE_OPERATION, error))
+            }
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+            Err(error) => Err(git_err(REMOVE_OPERATION, error)),
+        };
+        let original = crate::worktrees::with_rollback(original, registration);
+        let cleanup = match repository.find_reference(&reference_name) {
+            Ok(reference) => crate::ref_transaction::delete_reference(
+                &repository,
+                &reference,
+                crate::GitEnvironmentPolicy::ScrubInherited,
+            ),
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+            Err(error) => Err(git_err(REMOVE_OPERATION, error)),
+        };
+        let cleanup = cleanup.map_err(|error| Error::Repo {
+            operation: REMOVE_OPERATION,
+            path: Some(repository.path().join(&reference_name)),
+            detail: error.to_string(),
+        });
+        let original = crate::worktrees::with_rollback(original, cleanup);
+        let cleanup = directory.close().map_err(|error| Error::Repo {
+            operation: REMOVE_OPERATION,
+            path: Some(path),
+            detail: error.to_string(),
+        });
+        return Err(crate::worktrees::with_rollback(original, cleanup));
+    }
     Ok(LocalCheckWorktree { common_repository_path, path, name, directory })
 }

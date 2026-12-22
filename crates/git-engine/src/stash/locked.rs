@@ -21,8 +21,10 @@ impl<'repo> LockedStash<'repo> {
         repository: &'repo Repository,
         index: usize,
         expected_oid: &str,
+        environment: crate::GitEnvironmentPolicy,
     ) -> Result<Self, Error> {
-        let mut transaction = transaction(repository).map_err(|err| git_err(operation, err))?;
+        let mut transaction =
+            transaction(repository, environment).map_err(|err| git_err(operation, err))?;
         transaction.lock_ref(STASH_REF).map_err(|err| git_err(operation, err))?;
         let reflog = match repository.reflog(STASH_REF) {
             Ok(reflog) => reflog,
@@ -68,7 +70,7 @@ impl<'repo> LockedStash<'repo> {
         self.transaction
             .set_reflog(STASH_REF, self.reflog)
             .map_err(|err| git_err(self.operation, err))?;
-        self.transaction.commit().map_err(|err| git_err(self.operation, err))
+        self.transaction.commit()
     }
 }
 

@@ -228,7 +228,12 @@ fn pop_stash_restores_changes_and_removes_entry() {
     let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
 
     let request = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
-    let listing = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap();
+    let listing = git_engine::pop_stash(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     assert_eq!(fixture.read_readme(), STASH_BODY);
     assert!(listing.entries.is_empty(), "pop must remove the stash entry");
@@ -241,7 +246,12 @@ fn drop_stash_removes_entry_without_touching_worktree() {
     let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
 
     let request = StashDropRequest { index: 0, oid: entry.oid };
-    let listing = git_engine::drop_stash(&fixture.path_argument(), &request).unwrap();
+    let listing = git_engine::drop_stash(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     assert!(listing.entries.is_empty());
     assert_eq!(fixture.read_readme(), README_BODY, "drop must not touch the working tree");
@@ -260,7 +270,12 @@ fn drop_stash_rejects_stale_oid_when_another_stash_was_prepended() {
     assert_eq!(listing_before.entries.len(), 2, "expected both stashes to be present");
 
     let stale_request = StashDropRequest { index: 0, oid: first.oid.clone() };
-    let error = git_engine::drop_stash(&fixture.path_argument(), &stale_request).unwrap_err();
+    let error = git_engine::drop_stash(
+        &fixture.path_argument(),
+        &stale_request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     match error {
         Error::StashMutationRefused {
@@ -392,7 +407,12 @@ fn pop_stash_untracked_collision_reports_conflict_before_mutating() {
     write_file(fixture.directory.path(), UNTRACKED_FILE, WORKTREE_BODY);
 
     let pop_request = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
-    let error = git_engine::pop_stash(&fixture.path_argument(), &pop_request).unwrap_err();
+    let error = git_engine::pop_stash(
+        &fixture.path_argument(),
+        &pop_request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     match error {
         Error::StashMutationRefused {
@@ -463,7 +483,12 @@ fn pop_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
     commit_readme_change(&fixture, "advance head");
 
     let request = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
-    let error = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap_err();
+    let error = git_engine::pop_stash(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     match error {
         Error::StashMutationRefused {
@@ -499,7 +524,11 @@ impl ReinstateOp {
             }
             ReinstateOp::Pop => {
                 let request = StashPopRequest { index: 0, oid, reinstate_index: true };
-                git_engine::pop_stash(repo_path, &request)
+                git_engine::pop_stash(
+                    repo_path,
+                    &request,
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                )
             }
         }
     }
@@ -616,7 +645,12 @@ fn pop_stash_non_utf8_conflict_refuses_and_retains_the_exact_entry() {
 
     let request =
         StashPopRequest { index: entry.index, oid: entry.oid.clone(), reinstate_index: false };
-    let error = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap_err();
+    let error = git_engine::pop_stash(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, Error::Validation { reason } if reason.starts_with("stash conflict path is not valid UTF-8")),
         "unexpected refusal: {error:?}"

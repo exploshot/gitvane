@@ -30,17 +30,6 @@ impl GraphColumn {
     pub const ALL: [Self; theme::GRAPH_COLUMN_COUNT] =
         [Self::Refs, Self::Graph, Self::Message, Self::Author, Self::When, Self::Sha];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Refs => copy::GRAPH_COLUMN_REFS,
-            Self::Graph => copy::GRAPH_COLUMN_GRAPH,
-            Self::Message => copy::GRAPH_COLUMN_MESSAGE,
-            Self::Author => copy::GRAPH_COLUMN_AUTHOR,
-            Self::When => copy::GRAPH_COLUMN_WHEN,
-            Self::Sha => copy::GRAPH_COLUMN_SHA,
-        }
-    }
-
     pub fn minimum(self) -> f32 {
         theme::GRAPH_COLUMN_MIN_PX[self as usize]
     }

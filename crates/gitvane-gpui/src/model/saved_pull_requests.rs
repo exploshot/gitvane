@@ -266,38 +266,6 @@ impl ClauseField {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::State => copy::SAVED_FIELD_STATE,
-            Self::Author => copy::PR_FACET_AUTHOR,
-            Self::Label => copy::PR_FACET_LABEL,
-            Self::TitleContains => copy::SAVED_FIELD_TITLE,
-            Self::RepoPattern => copy::SAVED_FIELD_REPO_PATTERN,
-            Self::RepoId => copy::SAVED_FIELD_REPO_ID,
-            Self::HeadOid => copy::SAVED_FIELD_HEAD,
-            Self::Assignee => copy::PR_FACET_ASSIGNEE,
-            Self::ReviewRequested => copy::PR_GROUP_REVIEW,
-            Self::CiStatus => copy::SAVED_FIELD_CI,
-            Self::HasConflict => copy::SAVED_FIELD_CONFLICT,
-            Self::IsStacked => copy::SAVED_FIELD_STACKED,
-            Self::IsDraft => copy::SAVED_FIELD_DRAFT,
-            Self::StackedOnMyBranches => copy::SAVED_FIELD_STACKED_ON_MINE,
-            Self::ReviewedBy => copy::SAVED_FIELD_REVIEWED_BY,
-            Self::ApprovedBy => copy::SAVED_FIELD_APPROVED_BY,
-            Self::Involves => copy::SAVED_FIELD_INVOLVES,
-            Self::Base => copy::SAVED_FIELD_BASE,
-            Self::Head => copy::SAVED_FIELD_HEAD_BRANCH,
-            Self::Review => copy::SAVED_FIELD_REVIEW,
-            Self::HasAssignee => copy::SAVED_FIELD_HAS_ASSIGNEE,
-            Self::HasLabel => copy::SAVED_FIELD_HAS_LABEL,
-            Self::Created => copy::SAVED_FIELD_CREATED,
-            Self::Updated => copy::SAVED_FIELD_UPDATED,
-            Self::Merged => copy::SAVED_FIELD_MERGED,
-            Self::Closed => copy::SAVED_FIELD_CLOSED,
-            Self::Comments => copy::SAVED_FIELD_COMMENTS,
-        }
-    }
-
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::State => copy::SAVED_STATE_PLACEHOLDER,

@@ -2,7 +2,9 @@ use std::io::Write;
 use std::sync::Arc;
 
 use clap::Subcommand;
-use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
+use gitvane_core::model_providers::{
+    ModelProviderLoginPhase, ModelProviderLoginStatus, begin_login,
+};
 use shared_errors::Error;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
@@ -320,8 +322,8 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
     let root = model_root()?;
     match command {
         ModelAccountCommand::Connect { tool } => {
-            let status =
-                gitvane_core::model_providers::begin_login(store, &root, tool.into(), None).await?;
+            let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
+            let status = begin_login(store, &root, tool.into(), None, &helper).await?;
             match status.account_id.as_ref() {
                 Some(id) if status.phase == ModelProviderLoginPhase::Running => {
                     wait_for_login(id.clone()).await
@@ -337,9 +339,8 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .find(|profile| profile.id.as_str() == account_id)
                 .map(|profile| profile.tool)
                 .ok_or(Error::ModelProviderLoginFailed)?;
-            let status =
-                gitvane_core::model_providers::begin_login(store, &root, tool, Some(account_id))
-                    .await?;
+            let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
+            let status = begin_login(store, &root, tool, Some(account_id), &helper).await?;
             match status.account_id.as_ref() {
                 Some(id) if status.phase == ModelProviderLoginPhase::Running => {
                     wait_for_login(id.clone()).await

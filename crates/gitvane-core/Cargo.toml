@@ -42,7 +42,3 @@ sha2 = { workspace = true }
 syn = { workspace = true }
 serde_json = { workspace = true }
 store = { workspace = true, features = ["test-fixtures"] }
-
-[[test]]
-name = "model_provider_browser_login"
-harness = false

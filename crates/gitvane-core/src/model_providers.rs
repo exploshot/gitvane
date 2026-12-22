@@ -837,11 +837,11 @@ pub fn model_login_browser_helper() {
     let mut arguments = std::env::args_os().skip(1);
     let Some(raw) = arguments.next() else { return };
     let Some(raw) = raw.to_str() else { return };
-    if arguments.next().is_some()
-        || raw.len() > LOGIN_BROWSER_URL_MAX_BYTES
-        || !allowed_login_url(raw)
-    {
+    if arguments.next().is_some() || url::Url::parse(raw).is_err() {
         return;
+    }
+    if raw.len() > LOGIN_BROWSER_URL_MAX_BYTES || !allowed_login_url(raw) {
+        std::process::exit(1);
     }
     let result = (|| -> Result<()> {
         tokio::runtime::Builder::new_current_thread()
@@ -1005,6 +1005,7 @@ pub async fn begin_login(
     profile_root: &Path,
     tool: AccountToolKind,
     existing_id: Option<String>,
+    helper: &Path,
 ) -> Result<ModelProviderLoginStatus> {
     if !tool_available(tool)? {
         return Ok(ModelProviderLoginStatus {
@@ -1094,8 +1095,10 @@ pub async fn begin_login(
     jobs.insert(account_id.clone(), LoginJob { status: status.clone(), cancel });
     drop(jobs);
     let profile_root = profile_root.to_path_buf();
+    let helper = helper.to_path_buf();
     tokio::spawn(async move {
-        let result = run_login(tool, &profile_root, &directory, &account_id, receiver).await;
+        let result =
+            run_login(tool, &profile_root, &directory, &account_id, receiver, &helper).await;
         let (phase, failure) = match result {
             Ok(LoginExit::SignedIn) => (ModelProviderLoginPhase::SignedIn, None),
             Ok(LoginExit::Cancelled) => (ModelProviderLoginPhase::Cancelled, None),
@@ -1250,6 +1253,7 @@ async fn run_login(
     profile: &Path,
     account_id: &str,
     mut cancel: watch::Receiver<bool>,
+    helper: &Path,
 ) -> Result<LoginExit> {
     let (_, args, _) = login_program(tool);
     let program = tool_executable(tool)?.ok_or(Error::ModelProviderLoginUnavailable)?;
@@ -1265,13 +1269,7 @@ async fn run_login(
         &program,
         args,
         profile,
-        login_environment(
-            tool,
-            profile,
-            &program,
-            &browser.socket_path(),
-            &std::env::current_exe().map_err(|_| login_error())?,
-        )?,
+        login_environment(tool, profile, &program, &browser.socket_path(), helper)?,
     )?;
     let browser_url = browser.take_url();
     tokio::pin!(browser_url);

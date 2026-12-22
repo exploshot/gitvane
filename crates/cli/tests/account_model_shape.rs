@@ -123,12 +123,9 @@ async fn model_browser_helper_delivers_once_without_startup_or_secret_output() {
 
 #[test]
 fn leaked_browser_socket_environment_preserves_normal_cli_dispatch() {
-    for arguments in [
-        vec!["--help"],
-        vec!["--version"],
-        vec!["--help", "https://chatgpt.com/auth/login"],
-        vec!["https://evil.example/login"],
-    ] {
+    for arguments in
+        [vec!["--help"], vec!["--version"], vec!["--help", "https://chatgpt.com/auth/login"]]
+    {
         let ordinary = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
             .env_remove("GITVANE_BROWSER_SOCKET")
             .args(&arguments)
@@ -143,5 +140,25 @@ fn leaked_browser_socket_environment_preserves_normal_cli_dispatch() {
         assert_eq!(leaked.status.code(), ordinary.status.code());
         assert_eq!(leaked.stdout, ordinary.stdout);
         assert_eq!(leaked.stderr, ordinary.stderr);
+    }
+}
+
+#[test]
+fn leaked_browser_socket_environment_rejects_disallowed_urls_silently() {
+    for url in [
+        "https://evil.example/login",
+        "https://chatgpt.com:8443/auth/login",
+        "https://user@chatgpt.com/auth/login",
+        "http://chatgpt.com/auth/login",
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .env_clear()
+            .env("GITVANE_BROWSER_SOCKET", "/nonexistent-gitvane-browser-socket")
+            .arg(url)
+            .output()
+            .expect("refused URL helper");
+        assert_eq!(output.status.code(), Some(1), "{url}");
+        assert!(output.stdout.is_empty(), "{url}");
+        assert!(output.stderr.is_empty(), "{url}");
     }
 }

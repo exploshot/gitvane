@@ -214,9 +214,15 @@ async fn exercise_terminal_login() {
     let store = Arc::new(store::open_app_sql_store(&root_path).expect("store"));
     let profiles = root_path.join("profiles");
     for expected in [Phase::SignedIn, Phase::Cancelled, Phase::Failed] {
-        let status = begin_login(Arc::clone(&store), &profiles, AccountToolKind::Codex, None)
-            .await
-            .expect("begin");
+        let status = begin_login(
+            Arc::clone(&store),
+            &profiles,
+            AccountToolKind::Codex,
+            None,
+            &std::env::current_exe().expect("helper"),
+        )
+        .await
+        .expect("begin");
         let id = status.account_id.expect("account");
         timeout(Duration::from_secs(10), async {
             loop {

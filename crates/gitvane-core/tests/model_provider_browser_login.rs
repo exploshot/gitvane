@@ -1,41 +1,39 @@
 use gitvane_core::model_providers::{
-    ModelProviderLoginPhase as Phase, begin_login, cancel_login, model_login_browser_helper,
-    poll_login,
+    ModelProviderLoginPhase as Phase, begin_login, cancel_login, poll_login,
 };
 use shared_types::account_registry::AccountToolKind;
 use std::{io::Write, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 use tokio::time::{Duration, sleep, timeout};
 
-fn main() {
-    if let Some(socket) = std::env::var_os("GITVANE_BROWSER_SOCKET") {
-        let argument = std::env::args().nth(1).expect("browser URL");
-        if argument.ends_with("?invalid")
-            || argument.ends_with("?stalled")
-            || argument.ends_with("?refused")
-            || argument.ends_with("?output-invalid")
-        {
-            let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("connect");
-            if argument.ends_with("?refused") {
-                stream.write_all(b"https://evil.example/login").expect("refused host");
-            } else if argument.ends_with("?invalid") || argument.ends_with("?output-invalid") {
-                stream.write_all(&[0xff]).expect("invalid UTF-8");
-            } else {
-                std::thread::sleep(Duration::from_secs(5));
-            }
-            return;
-        }
-        model_login_browser_helper();
-        panic!("helper did not handle URL");
+#[test]
+fn browser_helper() {
+    let Some(argument) = std::env::var_os("GITVANE_TEST_BROWSER_URL") else { return };
+    let argument = argument.to_str().expect("browser URL");
+    let socket = std::env::var_os("GITVANE_BROWSER_SOCKET").expect("socket");
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("connect");
+    if argument.ends_with("?refused") {
+        stream.write_all(b"https://evil.example/login").expect("refused host");
+    } else if argument.ends_with("?invalid") || argument.ends_with("?output-invalid") {
+        stream.write_all(&[0xff]).expect("invalid UTF-8");
+    } else if argument.ends_with("?stalled") {
+        std::thread::sleep(Duration::from_secs(5));
+    } else {
+        stream.write_all(argument.as_bytes()).expect("URL");
     }
-    if let Some(root) = std::env::var_os("GITVANE_TEST_LOGIN_ROOT") {
-        let root = Path::new(&root);
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime")
-            .block_on(exercise_run_login(root));
-        return;
-    }
+}
+
+#[test]
+fn login_case() {
+    let Some(root) = std::env::var_os("GITVANE_TEST_LOGIN_ROOT") else { return };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(exercise_run_login(Path::new(&root)));
+}
+
+#[test]
+fn browser_login() {
     for case in ["manual", "refused", "invalid", "stalled", "output", "output-invalid"] {
         if case.starts_with("output") && !cfg!(target_os = "linux") {
             continue;
@@ -44,6 +42,15 @@ fn main() {
         let root = root.path().canonicalize().expect("root");
         let bin = root.join("bin");
         std::fs::create_dir(&bin).expect("bin");
+        let helper = bin.join("browser-helper");
+        let test_executable = std::env::current_exe().expect("test executable");
+        executable(
+            &helper,
+            &format!(
+                "#!/bin/sh\nGITVANE_TEST_BROWSER_URL=\"$1\" exec '{}' --exact browser_helper --nocapture\n",
+                test_executable.display()
+            ),
+        );
         let url = format!("https://claude.com/login?{case}");
         let script = if case.starts_with("output") {
             format!(
@@ -66,7 +73,9 @@ fn main() {
         )
         .expect("path");
         let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "login_case", "--nocapture"])
             .env_remove("GITVANE_BROWSER_SOCKET")
+            .env_remove("GITVANE_TEST_BROWSER_URL")
             .env("GITVANE_TEST_LOGIN_ROOT", &root)
             .env("XDG_RUNTIME_DIR", &root)
             .env("PATH", path)
@@ -86,8 +95,11 @@ async fn exercise_run_login(root: &Path) {
     let tool = if output_case { AccountToolKind::ClaudeCode } else { AccountToolKind::Codex };
     let store = Arc::new(store::open_app_sql_store(root).expect("store"));
     let profiles = root.join("profiles");
-    let id =
-        begin_login(store, &profiles, tool, None).await.expect("begin").account_id.expect("id");
+    let id = begin_login(store, &profiles, tool, None, &root.join("bin/browser-helper"))
+        .await
+        .expect("begin")
+        .account_id
+        .expect("id");
     let completed = timeout(Duration::from_secs(12), async {
         loop {
             let status = poll_login(&id).expect("poll");

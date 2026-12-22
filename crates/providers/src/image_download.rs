@@ -80,18 +80,13 @@ pub(crate) async fn bounded_body(
     if response.content_length().is_some_and(|length| length > limit as u64) {
         return Err(DownloadError::Rejected(fail(&format!("{subject} exceeds byte limit"))));
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| DownloadError::Transport(fail(&format!("{subject} body failed"))))?
-    {
-        if chunk.len() > limit - bytes.len() {
-            return Err(DownloadError::Rejected(fail(&format!("{subject} exceeds byte limit"))));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    crate::transport::bounded::read_capped(
+        &mut response,
+        limit,
+        |_| DownloadError::Transport(fail(&format!("{subject} body failed"))),
+        || DownloadError::Rejected(fail(&format!("{subject} exceeds byte limit"))),
+    )
+    .await
 }
 
 pub(crate) async fn description_png(bytes: Vec<u8>) -> Result<Vec<u8>> {

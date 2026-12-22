@@ -110,7 +110,9 @@ impl GithubAdapter {
         let request = GitHubPullRequestTimelineRequest::new(owner, name, number)?;
         let data = self
             .client()
-            .execute_github_query::<PullRequestTimeline>(request.variables(TIMELINE_ITEM_LIMIT)?)
+            .execute_github_query::<PullRequestTimeline>(
+                request.timeline_variables(TIMELINE_ITEM_LIMIT)?,
+            )
             .await?;
         let remote = data.repository.ok_or_else(|| wire::rejected("repository"))?;
         let database_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;

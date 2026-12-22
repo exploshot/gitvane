@@ -312,7 +312,7 @@ impl GithubAdapter {
         let request = GitHubHoverReviewRequest::new(owner, name, number)?;
         let data = self
             .client()
-            .execute_github_query::<PullRequestHoverReview>(request.variables())
+            .execute_github_query::<PullRequestHoverReview>(request.hover_review_variables())
             .await?;
         let remote = data.repository.ok_or_else(|| wire::rejected("repository"))?;
         let database_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;

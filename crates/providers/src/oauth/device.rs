@@ -8,7 +8,7 @@ use super::config::{
     GITHUB_DEVICE_CODE_URL, GITHUB_DEVICE_GRANT, GITHUB_TOKEN_URL, GITHUB_VERIFICATION_URL,
 };
 use super::form::{endpoint, post_form};
-use super::grant::{GrantedToken, provider_error_code};
+use super::grant::{GrantedToken, provider_error_code, sanitized};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
 use crate::transport::HttpTransport;
@@ -145,15 +145,6 @@ pub(crate) fn valid_user_code(user_code: &str) -> bool {
 
 pub fn next_interval(current: u64) -> u64 {
     current.saturating_add(SLOW_DOWN_INCREMENT_SECONDS)
-}
-
-pub const MAX_ERROR_CODE_BYTES: usize = 64;
-
-pub(crate) fn sanitized(code: &str) -> String {
-    code.chars()
-        .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
-        .take(MAX_ERROR_CODE_BYTES)
-        .collect()
 }
 
 pub async fn refresh_grant(

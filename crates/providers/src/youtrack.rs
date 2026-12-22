@@ -10,7 +10,7 @@ use tokio::sync::Semaphore;
 
 use crate::contract::auth::ApiToken;
 use crate::credential_store;
-use crate::feedback::FEEDBACK_ORIGIN as YOUTRACK_ORIGIN;
+use crate::feedback::{FEEDBACK_ORIGIN as YOUTRACK_ORIGIN, read_json_capped};
 use crate::issue_retry_after;
 use crate::wire;
 
@@ -144,7 +144,7 @@ fn normalized_origin(mut origin: Url) -> Result<Url> {
     Ok(origin)
 }
 
-async fn read_json(mut response: Response, origin: &Url) -> Result<Value> {
+async fn read_json(response: Response, origin: &Url) -> Result<Value> {
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Err(failure(ISSUE_NOT_FOUND)),
@@ -159,14 +159,7 @@ async fn read_json(mut response: Response, origin: &Url) -> Result<Value> {
         }
         _ => return Err(failure(CONNECTION_FAILED)),
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| failure(CONNECTION_FAILED))? {
-        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            return Err(failure(CONNECTION_FAILED));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| failure(CONNECTION_FAILED))
+    read_json_capped(response, MAX_RESPONSE_BYTES, || failure(CONNECTION_FAILED)).await
 }
 
 fn bounded_top(top: u32) -> Result<u32> {

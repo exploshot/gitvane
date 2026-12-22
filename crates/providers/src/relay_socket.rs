@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::{
 
 use crate::gitvane_account::RelayOrigin;
 use crate::oauth::secret::OAuthSecret;
+use crate::transport::bounded::read_capped;
 
 pub(crate) const MAX_UPGRADE_ERROR_BODY_BYTES: usize = 256;
 const MESSAGES_EXCEEDED_CLOSE_CODE: u16 = 4029;
@@ -280,13 +281,10 @@ async fn upgrade_failure(mut response: reqwest::Response) -> Result<Error> {
     if status == StatusCode::UNAUTHORIZED {
         return Ok(failure(RelayWatchError::Unauthorized));
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(http_failure)? {
-        if chunk.len() > MAX_UPGRADE_ERROR_BODY_BYTES - body.len() {
-            return Err(failure(RelayWatchError::MessageTooLarge));
-        }
-        body.extend_from_slice(&chunk);
-    }
+    let body = read_capped(&mut response, MAX_UPGRADE_ERROR_BODY_BYTES, http_failure, || {
+        failure(RelayWatchError::MessageTooLarge)
+    })
+    .await?;
     Ok(failure(match (status, body.as_slice()) {
         (StatusCode::TOO_MANY_REQUESTS, b"sync_sessions_exceeded") => {
             RelayWatchError::SessionsExceeded

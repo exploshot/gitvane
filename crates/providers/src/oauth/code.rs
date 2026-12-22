@@ -8,7 +8,7 @@ use super::config::{
     GITLAB_TOKEN_URL, OAUTH_CALLBACK_HOST, OAUTH_CALLBACK_SCHEME,
 };
 use super::form::{endpoint, post_form};
-use super::grant::{GrantedToken, provider_error_code};
+use super::grant::{GrantedToken, provider_error_code, sanitized};
 use super::pkce::{CHALLENGE_METHOD, PkcePair};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
@@ -206,13 +206,4 @@ pub async fn refresh_grant(
         }),
         None => GrantedToken::parse(&value),
     }
-}
-
-const MAX_ERROR_CODE_BYTES: usize = 64;
-
-fn sanitized(code: &str) -> String {
-    code.chars()
-        .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
-        .take(MAX_ERROR_CODE_BYTES)
-        .collect()
 }

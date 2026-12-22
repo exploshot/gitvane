@@ -7,10 +7,7 @@ use shared_types::{IssueComment, IssueDetails, IssueRelation, IssueSource};
 use crate::contract::dto::{UNCERTAIN_WRITE, WriteOutcome};
 use crate::contract::identity::{ProviderInstance, ProviderKind, RepositoryLocator};
 use crate::contract::time::Timestamp;
-use crate::transport::{
-    ApiClient,
-    pagination::{DEFAULT_PAGE_SIZE, PageCursor},
-};
+use crate::transport::{ApiClient, pagination::DEFAULT_PAGE_SIZE};
 use crate::wire;
 
 const MIN_ISSUE_NUMBER: u64 = 1;
@@ -28,19 +25,14 @@ const GITLAB_RELATED_MERGE_REQUEST: &str = "related_merge_request";
 const MAX_ISSUE_DETAIL_PAGES: usize = 20;
 
 pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<Vec<Value>> {
-    let query = [("per_page", DEFAULT_PAGE_SIZE.to_string())];
-    let mut cursor = PageCursor::First;
-    let mut rows = Vec::new();
-    for _ in 0..MAX_ISSUE_DETAIL_PAGES {
-        let page = client.page(path, &query, cursor).await?;
-        let next = page.cursor();
-        rows.extend(page.items);
-        match next {
-            Some(next) => cursor = next,
-            None => return Ok(rows),
-        }
-    }
-    Err(wire::rejected("issue detail pages"))
+    client
+        .collect_pages(
+            path,
+            &[("per_page", DEFAULT_PAGE_SIZE.to_string())],
+            MAX_ISSUE_DETAIL_PAGES,
+            || wire::rejected("issue detail pages"),
+        )
+        .await
 }
 
 pub fn attach_details(

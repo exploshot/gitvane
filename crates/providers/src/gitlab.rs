@@ -946,18 +946,11 @@ impl GitlabAdapter {
     }
 
     pub(crate) async fn all_pages(&self, path: &[&str]) -> Result<Vec<Value>> {
-        let mut cursor = PageCursor::First;
-        let mut items = Vec::new();
-        for _ in 0..MAX_GITLAB_REVIEW_NOTE_PAGES {
-            let page = self.client.page(path, &page_query(), cursor).await?;
-            let next = page.cursor();
-            items.extend(page.items);
-            match next {
-                Some(next) => cursor = next,
-                None => return Ok(items),
-            }
-        }
-        Err(Error::Validation { reason: GITLAB_PAGE_LIMIT.to_owned() })
+        self.client
+            .collect_pages(path, &page_query(), MAX_GITLAB_REVIEW_NOTE_PAGES, || {
+                Error::Validation { reason: GITLAB_PAGE_LIMIT.to_owned() }
+            })
+            .await
     }
 
     async fn discard_created_draft_notes(

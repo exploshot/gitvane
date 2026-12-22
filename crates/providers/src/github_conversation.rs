@@ -91,7 +91,9 @@ impl GithubAdapter {
         let request = GitHubConversationProbeRequest::new(owner, name, number)?;
         let response = self
             .client()
-            .execute_github_response::<PullRequestConversationProbe>(request.variables())
+            .execute_github_response::<PullRequestConversationProbe>(
+                request.conversation_probe_variables(),
+            )
             .await?;
         let server_at = server_date_seconds(&response.headers)?
             .ok_or_else(|| wire::rejected(SERVER_DATE_FIELD))?;
@@ -153,10 +155,17 @@ impl GithubAdapter {
         let mut cursor: Option<String> = None;
         let mut seen = HashSet::new();
         for _ in 0..MAX_CONVERSATION_PAGES {
-            let request = GitHubReviewThreadsRequest::new(owner, name, number, cursor.as_deref())?;
+            let request = GitHubReviewThreadsRequest::new_with_cursor(
+                owner,
+                name,
+                number,
+                cursor.as_deref(),
+            )?;
             let data = self
                 .client()
-                .execute_github_query::<PullRequestReviewThreads>(request.variables()?)
+                .execute_github_query::<PullRequestReviewThreads>(
+                    request.review_threads_variables()?,
+                )
                 .await?;
             let found = data.repository.ok_or_else(|| wire::rejected("repository"))?;
             let database_id = found.database_id.ok_or_else(|| wire::rejected("databaseId"))?;

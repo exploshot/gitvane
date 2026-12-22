@@ -10,6 +10,7 @@ use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
 
 use crate::contract::time::Timestamp;
+use crate::transport::bounded::read_capped;
 pub use agents::{LocalModelEndpoint, ModelVendor};
 
 const MAX_MODEL_BYTES: usize = 256;
@@ -202,17 +203,13 @@ impl ModelProbeTransport for ReqwestModelProbeTransport {
                 return Err(refused(AgentToolingRejection::ModelUnavailable));
             }
             let status = response.status();
-            let mut body = Vec::new();
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|_| refused(AgentToolingRejection::ModelUnavailable))?
-            {
-                if chunk.len() > MAX_PROBE_RESPONSE_BYTES.saturating_sub(body.len()) {
-                    return Err(refused(AgentToolingRejection::ModelUnavailable));
-                }
-                body.extend_from_slice(&chunk);
-            }
+            let body = read_capped(
+                &mut response,
+                MAX_PROBE_RESPONSE_BYTES,
+                |_| refused(AgentToolingRejection::ModelUnavailable),
+                || refused(AgentToolingRejection::ModelUnavailable),
+            )
+            .await?;
             Ok(ProbeReply { status, body })
         })
     }

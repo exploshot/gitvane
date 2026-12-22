@@ -386,7 +386,7 @@ pub fn preview_stack_submission_impl(
     let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
     let branches =
         validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect::<Vec<_>>();
-    let source = credentials.for_repository(Path::new(&repo_path));
+    let source = credentials.for_repository(Path::new(&repo_path), Arc::default());
     let settlement = workspace_runtime::credential_settlement::settle_credentials(
         source.as_ref(),
         git_engine::observe_remote_branch_tips(&repo_path, &remote, &branches, source.as_ref()),
@@ -958,7 +958,7 @@ pub fn confirm_stack_submission_impl(
     context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackSubmissionReceipt> {
     let repo_path = path_to_utf8_owned(canonical)?;
-    let repository_credentials = credentials.for_repository(canonical);
+    let repository_credentials = credentials.for_repository(canonical, Arc::default());
     let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
     let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
     repository_identity(&stack, &identity, CONFIRM_COMMAND)?;

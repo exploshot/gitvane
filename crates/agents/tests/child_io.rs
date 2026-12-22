@@ -36,7 +36,7 @@ fn child_exit_wakes_while_a_grandchild_keeps_stdout_open() {
     stdout.read_exact(&mut ready).unwrap();
     assert_eq!(&ready, b"ready");
     let started = Instant::now();
-    wait.wait(&[], &[], LIMIT).unwrap();
+    wait.wait(&[stdout.as_fd()], &[], LIMIT).unwrap();
     let elapsed = started.elapsed();
     assert!(elapsed >= Duration::from_millis(150));
     assert!(elapsed < Duration::from_secs(1));

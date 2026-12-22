@@ -3,7 +3,7 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizeMuslReleaseBuild, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
 import { HOOK_TESTS_LANE, MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -502,10 +502,6 @@ export class Ci {
     return sizeReleaseBuild(await this.engineCapacity(source))
   }
 
-  private async probedMuslReleaseCargoJobs(source: Directory): Promise<number> {
-    return sizeMuslReleaseBuild(await this.engineCapacity(source))
-  }
-
   private async fetchCargoRegistry(source: Directory): Promise<void> {
     const rustSource = dag.directory().withDirectory('/', source, { include: RUST_SOURCE })
     const digest = await rustSource.digest()
@@ -615,7 +611,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const crossCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
-    const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedMuslReleaseCargoJobs(source), cross ? target : undefined)
+    const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source), cross ? target : undefined)
     const verifierBins = merged ? ['--bin', 'verify_daemon_bundle', '--bin', DAEMON_BINARY] : ['--bin', 'verify_daemon_bundle']
     const nativeVerifier = (merged ? nativeContainer.with(withBuildCommit(buildCommit)) : nativeContainer)
       .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, ...verifierBins, '--target', nativeTarget])
@@ -654,7 +650,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async nativeDaemonProbeArtifacts(source: Directory, nativeTarget: string, buildCommit: string): Promise<{ verifier: File, daemon: File }> {
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const built = `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}`
-    const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedMuslReleaseCargoJobs(source))
+    const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source))
       .with(withBuildCommit(buildCommit))
       .withExec(['sh', '-ec', [
         `cargo build --locked --profile ${DAEMON_RELEASE_PROFILE} -p ${DAEMON_PACKAGE} --bin verify_daemon_bundle --bin ${DAEMON_BINARY} --target ${nativeTarget}`,

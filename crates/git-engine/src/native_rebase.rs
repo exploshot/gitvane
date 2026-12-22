@@ -338,22 +338,20 @@ pub fn continue_native_rebase(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
-    require_native_rebase(&repo)?;
-    run_with_policy(
-        &repo,
-        repo_path,
-        &[CONTINUE_FLAG],
-        false,
-        RebaseOrigin::recorded_in(&repo)?,
-        environment,
-        policy,
-    )?;
-    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
+    run_native_rebase_step(repo_path, CONTINUE_FLAG, environment, policy)
 }
 
 pub fn skip_native_rebase(
     repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<CommitOutcome, Error> {
+    run_native_rebase_step(repo_path, SKIP_FLAG, environment, policy)
+}
+
+fn run_native_rebase_step(
+    repo_path: &str,
+    flag: &str,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
@@ -362,7 +360,7 @@ pub fn skip_native_rebase(
     run_with_policy(
         &repo,
         repo_path,
-        &[SKIP_FLAG],
+        &[flag],
         false,
         RebaseOrigin::recorded_in(&repo)?,
         environment,

@@ -131,6 +131,11 @@ fn captured_dropped_entities() -> Result<Vec<RestackDroppedEntity>, Error> {
     })
 }
 
+fn with_dropped_entities(action: impl FnOnce() -> Result<StackOperation, Error>) -> RestackResult {
+    let (operation, dropped_entities) = capture_dropped_entities(action);
+    RestackResult { operation, dropped_entities }
+}
+
 pub fn apply_restack_with_drops<J: StackOperationJournal + ?Sized>(
     context: StackRestackContext<'_>,
     operation_id: &StackOperationId,
@@ -139,10 +144,9 @@ pub fn apply_restack_with_drops<J: StackOperationJournal + ?Sized>(
     cancellation: &dyn StackRestackCancellation,
     journal: &mut J,
 ) -> RestackResult {
-    let (operation, dropped_entities) = capture_dropped_entities(|| {
+    with_dropped_entities(|| {
         apply_restack_inner(context, operation_id, validated, preview, cancellation, journal)
-    });
-    RestackResult { operation, dropped_entities }
+    })
 }
 
 pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
@@ -152,10 +156,9 @@ pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> RestackResult {
-    let (operation, dropped_entities) = capture_dropped_entities(|| {
+    with_dropped_entities(|| {
         continue_restack_inner(context, validated, operation, branch_name, journal)
-    });
-    RestackResult { operation, dropped_entities }
+    })
 }
 
 pub fn skip_restack_node_with_drops<J: StackOperationJournal + ?Sized>(
@@ -165,10 +168,9 @@ pub fn skip_restack_node_with_drops<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> RestackResult {
-    let (operation, dropped_entities) = capture_dropped_entities(|| {
+    with_dropped_entities(|| {
         skip_restack_node_inner(context, validated, operation, branch_name, journal)
-    });
-    RestackResult { operation, dropped_entities }
+    })
 }
 
 pub trait StackRestackCancellation {

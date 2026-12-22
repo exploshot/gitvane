@@ -684,7 +684,7 @@ fn execute_plan_registered(
         let error = result
             .err()
             .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
-        return Err(discard_retained_sequencer(source, &path, error));
+        return Err(discard_sequencer(source, &path, error));
     }
     finish_session(result, &path, source, environment)
 }
@@ -1410,20 +1410,6 @@ fn finish_completed_session(
     remove_journal_entry(&directory, &directory.join(completed_registration_name(path)?))
 }
 
-fn discard_retained_sequencer(source: &Repository, path: &Path, error: Error) -> Error {
-    let discarded = remove_sequencer_directory(path).and_then(|()| {
-        let journal = recovery_directory(source)?;
-        remove_journal_entry(&journal, &journal.join(registration_name(path)?))
-    });
-    match discarded {
-        Ok(()) => error,
-        Err(discard_error) => rebase_error(
-            REBASE_EXECUTE_STEP,
-            format!("{error}; {discard_error}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
-        ),
-    }
-}
-
 fn remove_sequencer_directory(path: &Path) -> Result<(), Error> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1874,16 +1860,16 @@ impl SequencerRepository {
             .keep();
         #[cfg(unix)]
         if let Err(error) = register_sequencer_identity(&directory, descriptor, token) {
-            return Err(discard_sequencer(source_repository, directory, error));
+            return Err(discard_sequencer(source_repository, &directory, error));
         }
         if let Err(error) = register_recovery(source_repository, &directory) {
-            return Err(discard_sequencer(source_repository, directory, error));
+            return Err(discard_sequencer(source_repository, &directory, error));
         }
         #[cfg(not(unix))]
         let repository = match populate_sequencer(source_repository, &directory, upstream, session)
         {
             Ok(repository) => repository,
-            Err(error) => return Err(discard_sequencer(source_repository, directory, error)),
+            Err(error) => return Err(discard_sequencer(source_repository, &directory, error)),
         };
         Ok(Self { repository, directory })
     }
@@ -1953,10 +1939,10 @@ fn populate_sequencer(
     Ok(repository)
 }
 
-fn discard_sequencer(source: &Repository, path: PathBuf, error: Error) -> Error {
-    let discarded = remove_sequencer_directory(&path).and_then(|()| {
+fn discard_sequencer(source: &Repository, path: &Path, error: Error) -> Error {
+    let discarded = remove_sequencer_directory(path).and_then(|()| {
         let journal = recovery_directory(source)?;
-        remove_journal_entry(&journal, &journal.join(registration_name(&path)?))
+        remove_journal_entry(&journal, &journal.join(registration_name(path)?))
     });
     match discarded {
         Ok(()) => error,

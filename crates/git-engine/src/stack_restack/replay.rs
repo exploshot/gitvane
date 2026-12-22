@@ -746,13 +746,7 @@ pub(crate) fn commit_like(
     tree: Oid,
     parent: &Commit<'_>,
 ) -> Result<Oid, Error> {
-    let tree = repository.find_tree(tree).map_err(|err| git_err(OPERATION, err))?;
-    let message = original
-        .message_raw()
-        .map_err(|_| Error::Validation { reason: NON_UTF8_MESSAGE.to_string() })?;
-    repository
-        .commit(None, &original.author(), &original.committer(), message, &tree, &[parent])
-        .map_err(|err| git_err(OPERATION, err))
+    commit_like_with_parents(repository, original, tree, &[parent])
 }
 
 pub(super) fn merge_commit_like(
@@ -762,19 +756,21 @@ pub(super) fn merge_commit_like(
     primary_parent: &Commit<'_>,
     secondary_parent: &Commit<'_>,
 ) -> Result<Oid, Error> {
+    commit_like_with_parents(repository, original, tree, &[primary_parent, secondary_parent])
+}
+
+fn commit_like_with_parents(
+    repository: &Repository,
+    original: &Commit<'_>,
+    tree: Oid,
+    parents: &[&Commit<'_>],
+) -> Result<Oid, Error> {
     let tree = repository.find_tree(tree).map_err(|err| git_err(OPERATION, err))?;
     let message = original
         .message_raw()
         .map_err(|_| Error::Validation { reason: NON_UTF8_MESSAGE.to_string() })?;
     repository
-        .commit(
-            None,
-            &original.author(),
-            &original.committer(),
-            message,
-            &tree,
-            &[primary_parent, secondary_parent],
-        )
+        .commit(None, &original.author(), &original.committer(), message, &tree, parents)
         .map_err(|err| git_err(OPERATION, err))
 }
 

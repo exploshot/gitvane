@@ -710,18 +710,21 @@ fn update_ref(
 }
 
 fn checkout_result(repo: &Repository, result: Oid) -> Result<(), Error> {
-    let object = repo.find_object(result, None).map_err(|error| git_err(OPERATION, error))?;
-    let mut checkout = CheckoutBuilder::new();
-    checkout.safe();
-    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
-        .checkout_tree(&object, Some(&mut checkout))
-        .map_err(|error| git_err(OPERATION, error))
+    checkout_oid_with_strategy(repo, result, false)
 }
 
 fn restore_checkout(repo: &Repository, previous: Oid) -> Result<(), Error> {
-    let object = repo.find_object(previous, None).map_err(|error| git_err(OPERATION, error))?;
+    checkout_oid_with_strategy(repo, previous, true)
+}
+
+fn checkout_oid_with_strategy(repo: &Repository, target: Oid, force: bool) -> Result<(), Error> {
+    let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
-    checkout.force();
+    if force {
+        checkout.force();
+    } else {
+        checkout.safe();
+    }
     require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
         .checkout_tree(&object, Some(&mut checkout))
         .map_err(|error| git_err(OPERATION, error))
@@ -1609,19 +1612,9 @@ pub fn get_branch_integration_conflicts(
     request: &BranchIntegrationRequest,
     pause: Option<&RebasePause>,
 ) -> Result<Vec<MergeConflict>, Error> {
-    match (source_worktree_path, pause) {
-        (Some(source), Some(pause)) => {
-            require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
-            with_admitted_worktree(Path::new(source), OPERATION, || {
-                crate::get_merge_conflicts(sequencer_path)
-            })
-        }
-        (None, None) => {
-            require_merge_session(repo_path, sequencer_path, request)?;
-            crate::get_merge_conflicts(sequencer_path)
-        }
-        _ => Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
-    }
+    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, || {
+        crate::get_merge_conflicts(sequencer_path)
+    })
 }
 
 pub fn resolve_branch_integration_conflicts(
@@ -1632,16 +1625,27 @@ pub fn resolve_branch_integration_conflicts(
     pause: Option<&RebasePause>,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
+    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, || {
+        crate::resolve_merge_conflicts(sequencer_path, resolutions)
+    })
+}
+
+fn with_conflict_session<T>(
+    repo_path: &str,
+    source_worktree_path: Option<&str>,
+    sequencer_path: &str,
+    request: &BranchIntegrationRequest,
+    pause: Option<&RebasePause>,
+    action: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
     match (source_worktree_path, pause) {
         (Some(source), Some(pause)) => {
             require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
-            with_admitted_worktree(Path::new(source), OPERATION, || {
-                crate::resolve_merge_conflicts(sequencer_path, resolutions)
-            })
+            with_admitted_worktree(Path::new(source), OPERATION, action)
         }
         (None, None) => {
             require_merge_session(repo_path, sequencer_path, request)?;
-            crate::resolve_merge_conflicts(sequencer_path, resolutions)
+            action()
         }
         _ => Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
     }

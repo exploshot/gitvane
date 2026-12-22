@@ -1100,6 +1100,16 @@ fn validate_bound_repository(
     Ok(())
 }
 
+fn validate_repository_binding(repository: &Repository, path: &Path) -> Result<(), Error> {
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref() {
+            validate_bound_repository(repository, binding, path)?;
+        }
+        Ok(())
+    })
+}
+
 fn validate_bound_workdir(binding: &RepositoryBinding) -> Result<(), Error> {
     let resolved = binding
         .workdir
@@ -1541,13 +1551,7 @@ fn open_repository_at_inner(path: &Path) -> Result<Repository, Error> {
     if selection.is_some_and(|selection| selection.git_dir.is_some()) {
         repository.set_workdir(path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
     }
-    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
-        let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(&repository, binding, path)?;
-        }
-        Ok(())
-    })?;
+    validate_repository_binding(&repository, path)?;
     if let Some(index_file) = selection.and_then(|selection| selection.index_file.as_ref()) {
         let mut index = git2::Index::open(index_file).map_err(|error| Error::Repo {
             operation: INDEX_OPERATION,
@@ -1949,13 +1953,7 @@ pub(crate) fn open_repository_directory(
             git_err(operation, error)
         }
     })?;
-    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
-        let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(&repository, binding, path)?;
-        }
-        Ok(())
-    })?;
+    validate_repository_binding(&repository, path)?;
     Ok(repository)
 }
 
@@ -1974,13 +1972,7 @@ pub(crate) fn open_worktree_admin_repository(
     operation: &'static str,
 ) -> Result<Repository, Error> {
     let repository = Repository::open_bare(path).map_err(|error| git_err(operation, error))?;
-    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
-        let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(&repository, binding, path)?;
-        }
-        Ok(())
-    })?;
+    validate_repository_binding(&repository, path)?;
     Ok(repository)
 }
 

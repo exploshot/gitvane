@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git2::{MergeOptions, Oid, Repository, Signature};
+use git2::{MergeOptions, Oid, Repository};
 use tempfile::TempDir;
 
 const FILE_MODE: i32 = 0o100644;
@@ -38,16 +38,6 @@ impl Fixture {
             builder.insert(name, blob, FILE_MODE).expect("tree entry");
         }
         builder.write().expect("tree")
-    }
-
-    fn commit(&self, tree: Oid, parent: Option<Oid>) -> Oid {
-        let tree = self.repository.find_tree(tree).expect("commit tree");
-        let signature = Signature::now("NGG-406", "fixture@example.invalid").expect("signature");
-        let parent = parent.map(|oid| self.repository.find_commit(oid).expect("parent"));
-        let parents: Vec<_> = parent.iter().collect();
-        self.repository
-            .commit(None, &signature, &signature, "rename fixture", &tree, &parents)
-            .expect("commit")
     }
 
     fn merge(&self, trees: [Oid; 3], detection: Detection) -> git2::Index {

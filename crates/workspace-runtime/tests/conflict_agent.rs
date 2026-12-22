@@ -1,8 +1,8 @@
 use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentProposal,
-    ConflictAgentStages, ConflictBlob, ConflictResolution, ConflictResolutionChoice, MergeConflict,
-    StackId, StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackPause,
+    ConflictAgentStages, ConflictBlob, ConflictResolution, ConflictResolutionChoice, StackId,
+    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackPause,
     StackPauseReason,
 };
 use workspace_runtime::conflict_agent::{
@@ -234,17 +234,6 @@ fn paused_operation() -> StackOperation {
         merge_base_collapses: Vec::new(),
         created_at_unix_ms: 0,
         updated_at_unix_ms: 0,
-    }
-}
-
-fn conflict(path: &str) -> MergeConflict {
-    MergeConflict {
-        path: path.to_owned(),
-        ancestor: Some(blob("ancestor")),
-        ours: Some(blob("ours")),
-        theirs: Some(blob("theirs")),
-        hunks: Vec::new(),
-        editor: None,
     }
 }
 

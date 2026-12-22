@@ -19,6 +19,7 @@ use crate::theme;
 use gpui_base::v_flex;
 
 const DEPENDENCY_ADVISORY_PART: &str = "advisory";
+const DEPENDENCY_MANIFESTS_MORE_ID: &str = "dependencies-manifests-more";
 
 pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
     let palette = theme::palette();
@@ -129,7 +130,8 @@ fn advisory_card(
             layout::inline(layout::COMPACT)
                 .child(muted_text(copy::DEPENDENCY_ADVISORY_FIXED_IN))
                 .child(mono_text(SharedString::from(card.fixed_in.join(", ")), palette.success))
-        }));
+        }))
+        .children(card.link.as_ref().map(|link| meta_text(SharedString::from(link.host.clone()))));
     match &card.link {
         Some(_) => pressable(
             body,
@@ -145,6 +147,27 @@ fn changelog_line(line: &ChangelogLineView) -> AnyElement {
     let palette = theme::palette();
     let color = if line.security { palette.danger } else { palette.text_secondary };
     mono_text(SharedString::from(line.text.clone()), color).into_any_element()
+}
+
+fn manifest_section(
+    facts: &PackageFactsView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<Div> {
+    if facts.manifests.len() <= 1 {
+        return None;
+    }
+    let more = (facts.hidden_manifests > 0).then(|| {
+        pressable(
+            muted_text(copy::dependency_manifests_more(facts.hidden_manifests)),
+            DEPENDENCY_MANIFESTS_MORE_ID,
+            press(action_click(on_action, DependencyAction::ShowManifests)),
+        )
+        .into_any_element()
+    });
+    listed_section(
+        copy::DEPENDENCY_DATA_MANIFESTS,
+        facts.manifests.iter().map(|manifest| line(manifest)).chain(more).collect(),
+    )
 }
 
 fn policy_editor(
@@ -169,11 +192,7 @@ pub fn dependency_package_facts(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     v_flex()
-        .children(
-            (facts.manifests.len() > 1)
-                .then(|| lines(copy::DEPENDENCY_DATA_MANIFESTS, &facts.manifests))
-                .flatten(),
-        )
+        .children(manifest_section(facts, on_action))
         .children(listed_section(
             copy::DEPENDENCY_VERSIONS_TITLE,
             facts.versions.iter().map(version_row).collect(),

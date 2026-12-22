@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const FILE_SCHEME: &str = "file";
 pub const REMOTE_SCHEME: &str = "remote";
+const SECURE_WEB_SCHEME: &str = "https";
 pub const FILE_LOCAL_AUTHORITY: &str = "localhost";
 
 pub const REASON_INPUT_EMPTY: &str = "repository endpoint must not be empty";
@@ -299,6 +300,15 @@ fn normalized_segments<'a>(input: &str, path: &'a str) -> shared_errors::Result<
         segments.push(segment);
     }
     Ok(segments)
+}
+
+pub fn secure_web_url(address: &str) -> Option<url::Url> {
+    url::Url::parse(address).ok().filter(|url| {
+        url.scheme() == SECURE_WEB_SCHEME
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.host_str().is_some_and(|host| !host.is_empty())
+    })
 }
 
 fn refusal(input: &str, reason: &'static str) -> shared_errors::Error {

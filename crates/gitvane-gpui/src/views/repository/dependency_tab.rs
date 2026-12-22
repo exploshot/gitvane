@@ -629,6 +629,7 @@ impl RepositoryView {
                 None,
                 cx,
             ),
+            DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
             DependencyAction::PlanBump => self.plan_dependency_bump(BumpTarget::Latest, cx),
             DependencyAction::PlanWantedBump => self.plan_dependency_bump(BumpTarget::Wanted, cx),
             DependencyAction::ConfirmBump => self.confirm_dependency_bump(cx),

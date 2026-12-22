@@ -18,6 +18,7 @@ use gitvane_core::dependency_policy::{
     UpdateKind, UpdateStatus, compare_versions, is_wanted_update, severity_band,
 };
 use shared_errors::{Error, Result};
+use shared_types::endpoint::secure_web_url;
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
@@ -40,11 +41,10 @@ use super::dependency_facets::{
     PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
-    AdvisoryCardView, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField, PolicyTarget,
-    TimelineEntryView, VersionRowView, policy_card,
+    AdvisoryCardView, AdvisoryLink, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField,
+    PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
-use super::pull_requests::is_secure_web_address;
 use super::{LoadGate, Notice, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
@@ -52,6 +52,7 @@ use crate::model::insights::day_label;
 use crate::model::times::{epoch_seconds, fetched_label, relative_short};
 
 const MILLIS_PER_SECOND: i64 = 1000;
+const MANIFEST_PREVIEW_COUNT: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyStatus {
@@ -121,6 +122,7 @@ pub enum DependencyAction {
     OpenLocation(LocationKind),
     OpenUsage(usize),
     OpenAdvisory(usize),
+    ShowManifests,
     PlanBump,
     PlanWantedBump,
     ConfirmBump,
@@ -1399,6 +1401,7 @@ struct InventoryState {
     policies: Vec<DependencyPolicy>,
     cooldown: DependencyCooldown,
     overrides_open: bool,
+    manifests_open: bool,
     syncing: bool,
     cooldown_saving: bool,
     today: i64,
@@ -1618,12 +1621,13 @@ fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
         .collect()
 }
 
-fn advisory_link(finding: &AdvisoryFinding) -> Option<String> {
-    let secure = || finding.links.iter().filter(|link| is_secure_web_address(link));
-    secure()
-        .find(|link| link.contains(&finding.identifier.primary))
-        .or_else(|| secure().next())
-        .cloned()
+fn advisory_link(finding: &AdvisoryFinding) -> Option<AdvisoryLink> {
+    let secure = || finding.links.iter().filter_map(|link| secure_web_url(link));
+    let url = secure()
+        .find(|url| url.as_str().contains(&finding.identifier.primary))
+        .or_else(|| secure().next())?;
+    let host = url.host_str()?.to_owned();
+    Some(AdvisoryLink { address: url.into(), host })
 }
 
 fn inventory_row_view(
@@ -1875,6 +1879,10 @@ impl DependencyInsightsModel {
 
     pub fn grouping_by_risk(&self) -> bool {
         !self.inventory.flat
+    }
+
+    pub fn show_manifests(&mut self) {
+        self.inventory.manifests_open = true;
     }
 
     pub fn toggle_cooldown_overrides(&mut self) {
@@ -2346,6 +2354,7 @@ impl DependencyInsightsModel {
         let revisions = (state.loads.current(), state.compares.current(), head.clone());
         if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
             state.form = None;
+            state.manifests_open = false;
         }
         let detail = state
             .selected
@@ -2510,7 +2519,12 @@ impl DependencyInsightsModel {
             .collect();
         manifests.sort();
         manifests.dedup();
+        let total = manifests.len();
+        if !state.manifests_open {
+            manifests.truncate(MANIFEST_PREVIEW_COUNT);
+        }
         Some(PackageFactsView {
+            hidden_manifests: total - manifests.len(),
             manifests,
             versions,
             advisories: facts.findings.clone(),
@@ -2529,7 +2543,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn advisory_link(&self, index: usize) -> Option<String> {
-        self.selected_node()?.1.findings.get(index)?.link.clone()
+        Some(self.selected_node()?.1.findings.get(index)?.link.as_ref()?.address.clone())
     }
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {

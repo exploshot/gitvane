@@ -471,6 +471,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         summary: String::new(),
         links: vec![
             "http://example.com/RUSTSEC-1".to_owned(),
+            "https://RUSTSEC-1@evil.example/x".to_owned(),
             "https://example.com/RUSTSEC-1".to_owned(),
         ],
         source_licence: String::new(),

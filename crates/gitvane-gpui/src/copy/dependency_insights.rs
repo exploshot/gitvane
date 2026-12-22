@@ -261,6 +261,10 @@ pub fn dependency_changelog_security(version: &str, id: &str, severity: Option<&
     }
 }
 
+pub fn dependency_manifests_more(count: usize) -> String {
+    format!("and {count} more")
+}
+
 pub const DEPENDENCY_ADVISORY_FIXED_IN: &str = "fixed in";
 pub const DEPENDENCY_ADVISORY_OPEN_FAILED: &str = "Could not open the advisory in the browser";
 

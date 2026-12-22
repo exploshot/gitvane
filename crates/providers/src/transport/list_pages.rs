@@ -14,7 +14,7 @@ const POISONED_LIST_PAGE_CACHE: &str = "the list page validator cache lock is po
 
 #[derive(Debug, Clone)]
 pub struct ListPageSet {
-    validator: String,
+    sweep: String,
     pub pages: Vec<(Url, String)>,
     next: Option<Url>,
 }
@@ -48,18 +48,16 @@ impl ListPageCache {
     ) -> Result<String> {
         let mut sets = self.locked()?;
         sets.sweeps += 1;
-        let validator = format!("\"{LIST_VALIDATOR_PREFIX}-{stored_at}-{}\"", sets.sweeps);
-        let set = ListPageSet {
-            validator: validator.clone(),
-            pages: vec![(url.clone(), etag)],
-            next: Some(next.clone()),
-        };
+        let sweep = format!("{LIST_VALIDATOR_PREFIX}-{stored_at}-{}", sets.sweeps);
+        let validator = format!("\"{sweep}\"");
+        let set = ListPageSet { sweep, pages: vec![(url.clone(), etag)], next: Some(next.clone()) };
         sets.entries.insert(key.as_str(), set);
         Ok(validator)
     }
 
     pub fn extend(
         &self,
+        sweep: &str,
         url: &Url,
         etag: Option<String>,
         next: Option<&Url>,
@@ -69,7 +67,7 @@ impl ListPageCache {
         let Some(key) = sets
             .entries
             .ordered()
-            .find(|(_, set)| set.next.as_ref() == Some(url))
+            .find(|(_, set)| set.sweep == sweep && set.next.as_ref() == Some(url))
             .map(|(key, _)| key.to_owned())
         else {
             return Ok(());
@@ -92,7 +90,7 @@ impl ListPageCache {
             .locked()?
             .entries
             .get(key.as_str())
-            .filter(|set| set.validator == validator && set.next.is_none())
+            .filter(|set| set.sweep == validator.trim_matches('"') && set.next.is_none())
             .cloned())
     }
 }

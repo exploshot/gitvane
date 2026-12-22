@@ -1060,13 +1060,14 @@ impl ApiClient {
         &self,
         segments: &[&str],
         query: &[(&str, String)],
-        cursor: PageCursor,
+        mut cursor: PageCursor,
         validator: Option<&str>,
     ) -> Result<ConditionalFetch<Page<Value>>> {
         if validator.is_some() && cursor != PageCursor::First {
             return Err(invalid(VALIDATOR_ON_CONTINUED_PAGE));
         }
         let first = cursor == PageCursor::First;
+        let sweep = cursor.take_sweep();
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if validator.is_none() && self.is_github_file_route(segments) {
             let page = self.github_file_page(&endpoint, &url, visited_pages).await?;
@@ -1083,7 +1084,7 @@ impl ApiClient {
             self.page_from_response(&endpoint, &url, &response, None, visited_pages)
         })?;
         Ok(match fetched {
-            ConditionalFetch::Fresh { value, validator, server_at } => {
+            ConditionalFetch::Fresh { mut value, validator, server_at } => {
                 let items = value.items.len();
                 let validator = if first {
                     match (validator, &value.next) {
@@ -1095,9 +1096,16 @@ impl ApiClient {
                         (None, Some(_)) => None,
                     }
                 } else {
-                    self.list_pages.extend(&url, validator.clone(), value.next.as_ref(), items)?;
+                    if let Some(sweep) = &sweep {
+                        let next = value.next.as_ref();
+                        self.list_pages.extend(sweep, &url, validator.clone(), next, items)?;
+                    }
                     validator.filter(|_| value.next.is_none())
                 };
+                let carried = if first { validator.as_deref() } else { sweep.as_deref() };
+                if let (Some(next), Some(carried)) = (value.next.as_mut(), carried) {
+                    next.set_fragment(Some(carried.trim_matches('"')));
+                }
                 ConditionalFetch::Fresh { value, validator, server_at }
             }
             not_modified => not_modified,
@@ -1510,20 +1518,27 @@ impl ApiClient {
         &self,
         segments: &[&str],
         query: &[(&str, String)],
-        cursor: PageCursor,
+        mut cursor: PageCursor,
     ) -> Result<Page<Value>> {
+        let sweep = cursor.take_sweep();
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if self.is_github_file_route(segments) {
             return self.github_file_page(&endpoint, &url, visited_pages).await;
         }
         let response = self.request(Method::GET, url.clone(), None).await?;
-        let page = self.page_from_response(&endpoint, &url, &response, None, visited_pages)?;
-        self.list_pages.extend(
-            &url,
-            reading_value(read_etag(&response.headers)),
-            page.next.as_ref(),
-            page.items.len(),
-        )?;
+        let mut page = self.page_from_response(&endpoint, &url, &response, None, visited_pages)?;
+        if let Some(sweep) = sweep {
+            self.list_pages.extend(
+                &sweep,
+                &url,
+                reading_value(read_etag(&response.headers)),
+                page.next.as_ref(),
+                page.items.len(),
+            )?;
+            if let Some(next) = page.next.as_mut() {
+                next.set_fragment(Some(&sweep));
+            }
+        }
         Ok(page)
     }
 

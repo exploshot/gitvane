@@ -345,6 +345,33 @@ async fn a_two_page_list_is_not_modified_until_either_page_changes() {
 }
 
 #[tokio::test]
+async fn a_sweep_that_fails_on_page_two_is_refetched_by_the_next_poll() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        reply(StatusCode::NOT_FOUND, "{}", &[]),
+        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let repository = repository(&scope);
+    let fetch = |cursor, validator| {
+        adapter.discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, cursor, validator)
+    };
+
+    let ConditionalFetch::Fresh { value, validator, .. } =
+        fetch(PageCursor::First, None).await.unwrap()
+    else {
+        panic!("expected a fresh page");
+    };
+    assert!(fetch(value.cursor().unwrap(), None).await.is_err());
+    let polled = fetch(PageCursor::First, validator.as_deref()).await.unwrap();
+
+    assert!(matches!(polled, ConditionalFetch::Fresh { .. }));
+    assert_eq!(transport.requests.lock().unwrap().len(), 3);
+    assert_eq!(transport.request_header(2, IF_NONE_MATCH), validator);
+}
+
+#[tokio::test]
 async fn a_full_single_page_hands_out_no_validator() {
     let scope = scope();
     let thread = serde_json::from_str::<Value>(FULL).unwrap().as_array().unwrap()[0].clone();

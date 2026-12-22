@@ -99,8 +99,10 @@ pub enum TeamDocumentRejection {
     #[error("team document already exists")]
     DocumentExists,
     #[error(
-        "team document belongs to another repository; pass --take-ownership to \
-         gv team-document sync or sync-peer to move it"
+        "team document belongs to or was also saved by another repository; taking it \
+         over shares the reviews of both local repositories: enable the move option \
+         under Manage > Team documents, or pass --take-ownership to gv team-document \
+         sync or sync-peer"
     )]
     OwnedElsewhere,
 }

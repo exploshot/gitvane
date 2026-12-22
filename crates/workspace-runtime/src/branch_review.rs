@@ -10,7 +10,9 @@ use shared_types::{
     AnchorPathMapping, DiffFileStatus, DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor,
     ReviewAnchor,
 };
-use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
+use store::{
+    ForeignOwner, SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
+};
 use team_docs::{
     CommentMeta, KeyVault, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
     ThreadAnchor, Threads,
@@ -120,14 +122,14 @@ pub(crate) fn persist_scoped<S: Schema>(
     document: &TeamDocument<S>,
 ) -> Result<()> {
     let name = scoped_name::<S>(scope);
+    let trust_scope = trust_scope_at(path)?;
+    store::claim_team_document(store, &name, &trust_scope, ForeignOwner::Contest)?;
     merge_team_snapshot(store, &name, |stored| {
         for update in stored {
             document.merge(update)?;
         }
         document.snapshot()
-    })?;
-    store::claim_team_document(store, &name, &trust_scope_at(path)?, false)?;
-    Ok(())
+    })
 }
 
 fn human_meta() -> Result<CommentMeta> {

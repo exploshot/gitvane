@@ -10,6 +10,14 @@ use crate::sql::worker::SqlStore;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
+const CONTESTED_MARK: &str = "\0contested";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForeignOwner {
+    Keep,
+    Replace,
+    Contest,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TeamLogHead(RecordVersion);
@@ -155,21 +163,26 @@ pub fn claim_team_document(
     store: &SqlStore,
     document: &str,
     repository: &str,
-    take_ownership: bool,
+    foreign: ForeignOwner,
 ) -> Result<bool> {
     identifier(document)?;
     identifier(repository)?;
     let binding = RecordKey::new().text(document);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let expected = match snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)? {
-            None => RecordVersion::ABSENT,
+        let (expected, owner, held) = match snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)? {
+            None => (RecordVersion::ABSENT, repository.to_owned(), true),
             Some(record) if record.value == repository => return Ok((writes, true)),
-            Some(record) if take_ownership => record.version,
-            Some(_) => return Ok((writes, false)),
+            Some(record) => match foreign {
+                ForeignOwner::Replace => (record.version, repository.to_owned(), true),
+                ForeignOwner::Contest if !record.value.ends_with(CONTESTED_MARK) => {
+                    (record.version, format!("{}{CONTESTED_MARK}", record.value), false)
+                }
+                ForeignOwner::Keep | ForeignOwner::Contest => return Ok((writes, false)),
+            },
         };
-        writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, expected, &repository.to_owned())?;
-        Ok((writes, true))
+        writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, expected, &owner)?;
+        Ok((writes, held))
     })
 }
 

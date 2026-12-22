@@ -474,6 +474,8 @@ async fn a_peer_of_one_fork_cannot_reach_the_branch_review_of_the_other() {
     assert_eq!(commit_branch(&second, "fork"), shared_root);
     trust_for(&data_dir, &first, &[&server, &peer.device_id()]);
     let replica = open_replica(data_dir.clone(), &first, &server_vault);
+    let document = scoped_name("branch-review-threads", &shared_root, BRANCH);
+    replica.converge(document.clone(), server, None).await.unwrap();
 
     let scope = RepositoryScope::default();
     let identity = repository_identity_from_directory(&second).unwrap();
@@ -484,7 +486,6 @@ async fn a_peer_of_one_fork_cannot_reach_the_branch_review_of_the_other() {
     let review = BranchReview::open(Arc::clone(&store), vault, &admission, BRANCH).unwrap();
     review.open_thread("src/lib.rs", 1, "private").await.unwrap();
 
-    let document = scoped_name("branch-review-threads", &shared_root, BRANCH);
     let reviewed = store::list_team_changes(&store, &document).unwrap();
     assert!(!reviewed.is_empty());
     let empty = ThreadDocument::new(MERGE_PEER).unwrap().snapshot().unwrap();
@@ -495,4 +496,9 @@ async fn a_peer_of_one_fork_cannot_reach_the_branch_review_of_the_other() {
         Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch })
     ));
     assert_eq!(store::list_team_changes(&store, &document).unwrap(), reviewed);
+    let local = replica.converge(document, server, None).await;
+    assert!(matches!(
+        local,
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere })
+    ));
 }

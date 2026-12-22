@@ -11,6 +11,8 @@ pub const MANAGE_TEAM_DOCUMENTS: &str = "Team documents";
 pub const TEAM_DOCUMENTS_HINT: &str =
     "Create a graph document for this repository, or sync one through a remote";
 pub const TEAM_DOCUMENT_CREATE: &str = "Create document";
+pub const TEAM_DOCUMENT_TAKE_OWNERSHIP: &str =
+    "Move from another repository (shares both repositories' reviews)";
 pub const JOB_CREATING_TEAM_DOCUMENT: &str = "Creating team document";
 pub const TEAM_DOCUMENT_CREATE_FAILED: &str = "Could not create the team document";
 pub const TEAM_DOCUMENT_CREATED: &str = "Team document created";

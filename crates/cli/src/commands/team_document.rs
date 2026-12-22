@@ -24,9 +24,11 @@ const SYNC_COMPLETE: &str = "Synced team document";
 const SKIPPED_PREFIX: &str = "skipped team document refs: ";
 const SKIPPED_SEPARATOR: &str = "; ";
 const SERVE_COMMAND: &str = "team-document.serve";
-const TAKE_OWNERSHIP_HELP: &str = "Move the document from another repository to this one";
+const TAKE_OWNERSHIP_HELP: &str =
+    "Take the document from another repository; reviews of both repositories are then shared";
 const REFUSED_PREFIX: &str = "refused a peer request for ";
-const REFUSED_HINT: &str = ": this repository does not hold it; sync it from here first";
+const REFUSED_HINT: &str = ": this repository does not hold it alone; sync it from here first, or pass \
+     --take-ownership to gv team-document sync-peer to share both repositories' reviews";
 const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
 const ENDPOINT_PREFIX: &str = "iroh endpoint ";
 const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";

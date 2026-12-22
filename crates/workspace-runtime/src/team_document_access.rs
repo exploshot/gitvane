@@ -1,5 +1,5 @@
 use shared_errors::{Result, TeamDocumentRejection};
-use store::SqlStore;
+use store::{ForeignOwner, SqlStore};
 use team_docs::rejected;
 
 use crate::team_thread_mirror::names_thread_document;
@@ -38,7 +38,8 @@ pub(crate) fn claim_document(
     trust_scope: &str,
     take_ownership: bool,
 ) -> Result<()> {
-    if store::claim_team_document(store, document, trust_scope, take_ownership)? {
+    let foreign = if take_ownership { ForeignOwner::Replace } else { ForeignOwner::Keep };
+    if store::claim_team_document(store, document, trust_scope, foreign)? {
         Ok(())
     } else {
         Err(rejected(TeamDocumentRejection::OwnedElsewhere))

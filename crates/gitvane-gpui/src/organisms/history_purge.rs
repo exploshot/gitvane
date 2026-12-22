@@ -205,15 +205,11 @@ fn report_rows(report: &PurgeReport) -> Div {
         .child(option_row(copy::HISTORY_PURGE_REMOVED, report.blobs_removed.to_string()))
         .child(option_row(copy::HISTORY_PURGE_REDACTED, report.blobs_redacted.to_string()))
         .child(option_row(copy::HISTORY_PURGE_SIGNATURES, report.signatures_dropped.to_string()))
-        .child(section_title(copy::HISTORY_PURGE_MATCHED_PATHS))
-        .children(report.removed_paths.iter().map(|path| muted_row(path.clone())))
-        .children(
-            report
-                .removed_path_count
-                .checked_sub(report.removed_paths.len())
-                .filter(|remaining| *remaining > 0)
-                .map(|remaining| muted_row(copy::history_purge_paths_remainder(remaining))),
-        )
+        .children(copy::history_purge_paths(report).map(|(heading, paths)| {
+            layout::column(layout::COMPACT)
+                .child(section_title(heading))
+                .children(paths.into_iter().map(muted_row))
+        }))
         .child(section_title(copy::HISTORY_PURGE_AFFECTED_REFS))
         .children(report.refs_updated.iter().map(|change| {
             muted_row(copy::history_purge_ref_change(

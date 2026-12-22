@@ -68,7 +68,7 @@ pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;
 pub use review_comments::lines as provider_comment_lines;
-use shared_types::text_safety::is_bidi_control;
+pub use shared_types::text_safety::sanitize;
 pub use stage::{intent_to_add, render as path_action, staged, unstaged};
 pub use stash::applied as stash_applied;
 pub use stash::render as stashes;
@@ -99,22 +99,6 @@ pub fn short_sha(sha: &str) -> String {
 
 pub fn sanitized_line<const N: usize>(fields: [&str; N]) -> String {
     format!("{}\n", fields.map(sanitize).join(" "))
-}
-
-pub fn sanitize(value: &str) -> String {
-    let mut safe = String::new();
-    for character in value.chars() {
-        match character {
-            '\n' => safe.push_str("\\n"),
-            '\r' => safe.push_str("\\r"),
-            '\t' => safe.push_str("\\t"),
-            value if value.is_control() || is_bidi_control(value) => {
-                safe.extend(value.escape_unicode());
-            }
-            value => safe.push(value),
-        }
-    }
-    safe
 }
 
 pub fn bounded_report(value: &str, limit_bytes: usize) -> String {

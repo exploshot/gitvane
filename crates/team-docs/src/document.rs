@@ -231,7 +231,12 @@ pub(crate) fn new_doc(peer: u64) -> Result<LoroDoc> {
 }
 
 pub(crate) fn export_snapshot(doc: &LoroDoc) -> Result<Vec<u8>> {
-    doc.export(ExportMode::snapshot()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+    let bytes =
+        doc.export(ExportMode::snapshot()).map_err(|_| rejected(TeamDocumentRejection::Encode))?;
+    if bytes.len() > MAX_TEAM_DOCUMENT_BYTES {
+        return Err(rejected(TeamDocumentRejection::TooLarge));
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn export_updates(doc: &LoroDoc) -> Result<Vec<u8>> {
@@ -270,9 +275,7 @@ pub(crate) fn merge_verified(
     import_into(&scratch, &export_snapshot(live)?)?;
     import_into(&scratch, bytes)?;
     verify(&scratch)?;
-    if export_snapshot(&scratch)?.len() > MAX_TEAM_DOCUMENT_BYTES {
-        return Err(rejected(TeamDocumentRejection::TooLarge));
-    }
+    export_snapshot(&scratch)?;
     import_into(live, bytes)
 }
 

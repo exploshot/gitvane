@@ -339,3 +339,47 @@ fn oversize_provider_thread_is_skipped_and_the_rest_is_mirrored() -> Result<()> 
     assert_eq!(kept[0].comments[0].body, "ok");
     Ok(())
 }
+
+#[test]
+fn malformed_graph_content_is_refused_without_changing_live_document() -> Result<()> {
+    for (container, key, reason) in [
+        ("nodes", "", TeamDocumentRejection::InvalidIdentifier),
+        ("nodes", "a->b", TeamDocumentRejection::InvalidIdentifier),
+        ("edges", "a->a", TeamDocumentRejection::SelfEdge),
+        ("edges", "a->b->c", TeamDocumentRejection::InvalidIdentifier),
+        ("edges", "a", TeamDocumentRejection::MalformedEdge),
+    ] {
+        let local = team_docs::GraphDocument::new(LOCAL_PEER)?;
+        local.add_node("a")?;
+        local.add_node("b")?;
+        assert_eq!(local.nodes().len(), 2);
+        let before = local.snapshot()?;
+        let remote = remote_of(&before)?;
+        insert(&remote, container, key)?;
+        refused_with(local.merge(&update_of(&remote)?), reason);
+        assert_eq!(local.snapshot()?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn locally_grown_snapshot_over_the_cap_is_refused() -> Result<()> {
+    let local = team_docs::GraphDocument::new(LOCAL_PEER)?;
+    let mut state = 1_u64;
+    let identifier: String = (0..MAX_TEAM_DOCUMENT_BYTES * 2)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(b'a' + (state % 26) as u8)
+        })
+        .collect();
+    local.add_node(&identifier)?;
+    let updates = local.all_updates()?;
+    assert!(updates.len() > MAX_TEAM_DOCUMENT_BYTES);
+    assert!(matches!(
+        local.snapshot(),
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::TooLarge })
+    ));
+    Ok(())
+}

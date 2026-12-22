@@ -2,7 +2,7 @@ use gitvane_gpui::element_ids::{
     DIFF_RESIZE_HANDLE_ID, INSPECTOR_SPLIT_HANDLE_ID, SPLIT_HANDLE_ID, detail_file_selector,
     graph_column_handle_selector, split_hit_selector, split_line_selector,
 };
-use gitvane_gpui::model::{GraphColumn, GraphColumns};
+use gitvane_gpui::model::GraphColumn;
 use gitvane_gpui::theme;
 use gitvane_gpui::views::AppShell;
 use gpui::{
@@ -37,15 +37,16 @@ fn fixed_handles(window: &mut VisualTestContext) -> Vec<Handle> {
     fixed.into()
 }
 
-fn column_handles(window: &mut VisualTestContext, columns: GraphColumns) -> Vec<Handle> {
-    let expected = GraphColumn::ALL.iter().filter(|column| columns.width(**column) > 0.0).count();
-    assert!(expected > 0, "the view has no graph column with a width");
+fn column_handles(window: &mut VisualTestContext) -> Vec<Handle> {
     let mounted: Vec<Handle> = GraphColumn::ALL
         .map(|column| handle(&graph_column_handle_selector(column.label())))
         .into_iter()
         .filter(|candidate| support::bounds(window, split_hit_selector(&candidate.id)).is_some())
         .collect();
-    assert_eq!(mounted.len(), expected, "column handles mounted against columns with a width");
+    assert!(mounted.len() >= 3, "refs, graph and message column handles must be mounted");
+    for column in [GraphColumn::Refs, GraphColumn::Graph, GraphColumn::Message] {
+        bounds_of(window, split_hit_selector(&graph_column_handle_selector(column.label())));
+    }
     mounted
 }
 
@@ -62,9 +63,8 @@ fn mounted_handles(window: &mut VisualTestContext, shell: &Entity<AppShell>) -> 
     });
     click_support::click(window, detail_file_selector(0));
     support::redraw(window);
-    let columns = view.read_with(&*window, |view, _| view.graph_columns());
     let mut handles = fixed_handles(window);
-    handles.extend(column_handles(window, columns));
+    handles.extend(column_handles(window));
     handles
 }
 

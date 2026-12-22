@@ -41,6 +41,7 @@ const ENDPOINT_MISMATCH: &str =
 const CERTIFICATE_HOST_REFUSED: &str = "remote certificate host is not the pinned endpoint";
 const LOCAL_REMOTE_WITHOUT_TLS_PEER: &str =
     "a filesystem remote must not present a network certificate";
+const CA_LOCATION_MARKER: &str = "could not configure per-connection certificate trust from ";
 const SECRET_IS_NOT_UTF8: &str = "credential secret is not valid UTF-8";
 const CREDENTIAL_CONSTRUCTION_FAILED: &str = "credential could not be constructed";
 const DNS_FAILURE: [&str; 3] =
@@ -199,6 +200,12 @@ pub fn classify_remote_error(
     err: &git2::Error,
     url: &str,
 ) -> Error {
+    if err.class() == ErrorClass::Ssl
+        && err.code() == ErrorCode::Invalid
+        && err.message().contains(CA_LOCATION_MARKER)
+    {
+        return Error::Git { operation, detail: scrubbed_detail(err.message(), url) };
+    }
     let detail = scrubbed_detail(err.message(), url);
     let Some(endpoint) = endpoint else {
         return Error::Git { operation, detail };

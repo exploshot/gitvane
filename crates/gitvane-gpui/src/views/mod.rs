@@ -14,6 +14,7 @@ mod repository;
 mod review;
 mod scoped_view;
 mod settings;
+mod spaces;
 mod status_footer;
 
 pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
@@ -44,4 +45,5 @@ pub use settings::{
     AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied,
     SettingsClosed, SettingsView,
 };
+pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::StatusFooter;

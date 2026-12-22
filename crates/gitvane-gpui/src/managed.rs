@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::gitvane_account::account_service;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
     disconnect_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
@@ -46,6 +45,7 @@ use crate::model::{
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
+use crate::space_backend::SpaceBackend;
 
 const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
@@ -175,7 +175,7 @@ pub struct ManagedBackend {
     agent_status_loader: AgentStatusLoader,
     snapshot_usage_loader: SnapshotUsageLoader,
     sign_in: Option<Arc<SignInRegistry>>,
-    gitvane_account: std::result::Result<Arc<GitVaneAccountService>, String>,
+    gitvane_account: std::result::Result<SpaceBackend, String>,
     logins: Arc<LoginBook>,
 }
 
@@ -297,24 +297,32 @@ impl ManagedBackend {
     }
 
     pub fn with_gitvane_account(mut self) -> Self {
-        self.gitvane_account = account_service(BUILD_ACCOUNT_RELAY_URL)
-            .map(Arc::new)
-            .map_err(|error| error.to_string());
+        self.gitvane_account = SpaceBackend::from_environment(
+            self.handle.clone(),
+            Arc::clone(&self.store),
+            BUILD_ACCOUNT_RELAY_URL,
+        )
+        .map_err(|error| error.to_string());
         self
     }
 
     fn gitvane_service(&self) -> Result<Arc<GitVaneAccountService>> {
+        self.space_backend().map(|spaces| spaces.account())
+    }
+
+    pub fn space_backend(&self) -> Result<SpaceBackend> {
         self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
     }
 
     pub fn gitvane_watch(
         &self,
     ) -> RuntimeFuture<(RepositoryRuntime, workspace_runtime::gitvane_account::WatchHints)> {
-        let service = self.gitvane_service();
+        let spaces = self.space_backend();
         let engine = self.engine.clone();
         run_on(&self.handle, async move {
             let runtime = engine_runtime(engine)?;
-            let hints = runtime.start_watch(service?).await?;
+            let spaces = spaces?;
+            let hints = runtime.start_watch(spaces.account(), spaces.live()).await?;
             Ok((runtime, hints))
         })
     }
@@ -635,6 +643,7 @@ impl ManagedBackend {
                     })
                     .await
                 }
+                ManagedPage::TeamSpace => Ok(Vec::new()),
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;

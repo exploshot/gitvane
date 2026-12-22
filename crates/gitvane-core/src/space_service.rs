@@ -49,6 +49,13 @@ pub enum SpaceDeletion {
     LocalCopy,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryLink {
+    NotLinked,
+    Linked(SpaceId),
+    Unlinked,
+}
+
 pub struct JoinOffer {
     offer: SpaceOffer,
     replaces_stored: bool,
@@ -95,6 +102,10 @@ impl SpaceService {
 
     async fn identity(&self) -> Result<Arc<SpaceIdentity>> {
         space_identity(self.relay.vault()?).await
+    }
+
+    pub async fn device(&self) -> Result<DeviceId> {
+        Ok(self.identity().await?.device_id())
     }
 
     async fn replica(&self, space: SpaceId) -> Result<SpaceReplica> {
@@ -247,6 +258,20 @@ impl SpaceService {
     ) -> Result<LinkOutcome> {
         self.stored(move |store| {
             space_link::link(store, &path, space, clones_confirmed, moves_from)
+        })
+        .await
+    }
+
+    pub async fn repository_link(&self, path: String) -> Result<RepositoryLink> {
+        self.stored(move |store| {
+            let repository = trust_scope_at(&path)?;
+            if let Some(link) = store::get_space_link(store, &repository)? {
+                return Ok(RepositoryLink::Linked(SpaceId::from_bytes(link.space)));
+            }
+            Ok(match store::git_publishing_refusal(store, &repository)? {
+                Some(_) => RepositoryLink::Unlinked,
+                None => RepositoryLink::NotLinked,
+            })
         })
         .await
     }

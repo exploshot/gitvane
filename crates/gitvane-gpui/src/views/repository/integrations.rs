@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Context, Div, Entity};
 use shared_errors::Error;
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 use super::settings::stored;
@@ -16,7 +17,7 @@ use crate::model::{
 };
 use crate::organisms::{account_connect, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
-use crate::views::PullRequestPanel;
+use crate::views::{PullRequestPanel, SpacesView};
 use gpui_base::v_flex;
 
 trait FollowUps {
@@ -38,6 +39,7 @@ impl FollowUps for SetupFollowUps {
 pub(super) struct IntegrationsState {
     form: AccountForm,
     backend: Option<ManagedBackend>,
+    spaces: Option<Entity<SpacesView>>,
     pub(super) remaining: Option<TrackerConnection>,
     detection_generation: u64,
 }
@@ -47,6 +49,7 @@ impl IntegrationsState {
         Self {
             form: AccountForm::default(),
             backend: None,
+            spaces: None,
             remaining: None,
             detection_generation: 0,
         }
@@ -73,6 +76,15 @@ impl RepositoryView {
         if !self.open_deferred {
             self.load_attached_tracker_bindings(false, cx);
         }
+    }
+
+    pub fn attach_spaces(&mut self, spaces: Entity<SpacesView>, cx: &mut Context<Self>) {
+        cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
+        self.integrations.spaces = Some(spaces);
+    }
+
+    fn space_path(&self) -> Option<&str> {
+        self.path.to_str().filter(|path| !is_remote_endpoint(path))
     }
 
     pub(super) fn load_attached_tracker_bindings(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -121,6 +133,9 @@ impl RepositoryView {
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
+        if let (Some(spaces), Some(path)) = (&self.integrations.spaces, self.space_path()) {
+            spaces.update(cx, |spaces, cx| spaces.load_link(path.to_owned(), cx));
+        }
         let reading = self.runtime.provider_accounts();
         self.spawn_settings_read(
             copy::JOB_LOADING_ACCOUNTS,
@@ -172,6 +187,12 @@ impl RepositoryView {
             let on_action: ActionHandler<AccountAction> = Rc::new(move |action, cx: &mut App| {
                 entity.update(cx, |view, cx| view.integration_action(action, cx))
             });
+            let space_link = self
+                .integrations
+                .spaces
+                .as_ref()
+                .zip(self.space_path())
+                .and_then(|(spaces, path)| SpacesView::link_group(spaces, path, cx));
             let form = &self.integrations.form;
             let trackers = tracker_group(
                 &self.settings.tracker_rows(),
@@ -187,6 +208,7 @@ impl RepositoryView {
                     &on_action,
                 ))
                 .child(account_connect(form, form.visible(false), None, [], &on_action))
+                .children(space_link)
         })
     }
 

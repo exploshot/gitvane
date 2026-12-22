@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use gitvane_core::stack_convert::provider_kind_to_stored;
-use gitvane_core::team_document_endpoint::local_key_vault;
 use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
 use store::{RecordId, SqlStore};
@@ -30,11 +29,12 @@ pub async fn resolve_hint(store: &SqlStore, hint: WatchHint) -> Result<Option<Ve
 type WatchedRepositories = (Option<Vec<RecordId>>, Vec<(usize, RecordId)>);
 
 impl RepositoryRuntime {
-    pub async fn start_watch(&self, service: Arc<GitVaneAccountService>) -> Result<WatchHints> {
-        let providers = self.providers()?;
-        let store = Arc::clone(providers.environment.store());
-        let spaces = Arc::new(LiveSpaces::new(store, Arc::new(local_key_vault())));
-        service.start_watch(providers.sync, spaces).await
+    pub async fn start_watch(
+        &self,
+        service: Arc<GitVaneAccountService>,
+        spaces: Arc<LiveSpaces>,
+    ) -> Result<WatchHints> {
+        service.start_watch(self.providers()?.sync, spaces).await
     }
 
     pub fn watch_repositories(

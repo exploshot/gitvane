@@ -143,6 +143,7 @@ mod sidebar_focus;
 mod sidebar_layout;
 mod source_dialog;
 mod source_edit;
+mod spaces;
 mod stack;
 mod stack_lanes;
 mod stack_operation;
@@ -574,6 +575,10 @@ pub use source_dialog::{
     clone_directory_name, cloned_remote_uri, default_clone_folder,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
+pub use spaces::{
+    SpaceAction, SpaceDialog, SpaceMember, SpaceOverview, SpaceRow, SpaceSecret, SpaceState,
+    SpaceStep, SpacesModel,
+};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,

@@ -61,6 +61,7 @@ use crate::organisms::{
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
+use crate::views::SpacesView;
 use shared_types::durable::{KeyboardSettings, parse_syntax_color};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
@@ -182,6 +183,7 @@ pub struct SettingsView {
     engine: engine::EngineState,
     layers: layers::LayersState,
     models: model_providers::ModelProvidersState,
+    spaces: Option<Entity<SpacesView>>,
 }
 
 impl SettingsView {
@@ -231,6 +233,7 @@ impl SettingsView {
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
             models: model_providers::ModelProvidersState::default(),
+            spaces: None,
         };
         view.refresh_shortcuts(cx);
         view.refresh_saved_tabs(cx);
@@ -243,6 +246,11 @@ impl SettingsView {
         self.load_signing(cx);
         self.load_agent_status(cx);
         self.load_snapshot_usage(cx);
+    }
+
+    pub fn attach_spaces(&mut self, spaces: Entity<SpacesView>, cx: &mut Context<Self>) {
+        cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
+        self.spaces = Some(spaces);
     }
 
     fn load_signing(&mut self, cx: &mut Context<Self>) {
@@ -440,6 +448,11 @@ impl SettingsView {
         };
         if page == ManagedPage::GitAccounts {
             self.refresh_gitvane(cx);
+        }
+        if page == ManagedPage::TeamSpace
+            && let Some(spaces) = &self.spaces
+        {
+            spaces.update(cx, |spaces, cx| spaces.reload(cx));
         }
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let loading = backend.load(page, self.repository.as_deref(), self.model.scope());
@@ -1434,6 +1447,7 @@ impl SettingsView {
 
     fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let entries = match state {
+            _ if page == ManagedPage::TeamSpace => Vec::new(),
             ManagedState::Loading => {
                 vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
             }
@@ -1458,6 +1472,10 @@ impl SettingsView {
         };
         let section = match page {
             ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
+            ManagedPage::TeamSpace => Some(match &self.spaces {
+                Some(spaces) => SpacesView::page(spaces, cx),
+                None => muted_row(copy::SPACE_UNAVAILABLE),
+            }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
             ManagedPage::EngineRemotes => Some(self.engine_section(cx)),
             _ => None,

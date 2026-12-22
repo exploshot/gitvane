@@ -2,7 +2,10 @@ use std::path::Path;
 
 use shared_errors::Result;
 
-use super::{AGENT_RUN_KIND, AGENT_SESSION_KIND, HUMAN_KIND, RUN_RUNNING, accepting_mailbox};
+use super::{
+    AGENT_RUN_KIND, AGENT_SESSION_KIND, HUMAN_KIND, NOTE_THREAD_KIND, RUN_RUNNING,
+    accepting_mailbox,
+};
 use super::{
     AGENT_RUNS, BUS_DELIVERIES, BUS_GRANTS, BUS_MAILBOXES, BUS_MESSAGES, BUS_PRINCIPALS,
     BUS_THREADS, Tx, WriteSet, principal_key, stage_message, stage_new_principal, stage_run,
@@ -10,7 +13,6 @@ use super::{
 
 const FIXTURE_CHUNK: usize = 40;
 const BINDING_FIXTURE_CHUNK: usize = 1_000;
-const NOTE_THREAD_KIND: &str = "note";
 const FIXTURE_RUN_GROUP: &str = "group";
 const FIXTURE_REPOSITORY: &str = "repo";
 const FIXTURE_RUN_KIND: &str = "localTask";

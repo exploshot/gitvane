@@ -20,8 +20,8 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::space_admin::{
-    AccessCut, Removal, SpaceAccount, admit, confirm, create, join, paste, recover, recovery_key,
-    remove, resume, set_recovery, unlock,
+    AccessCut, Removal, SpaceAccount, admit, confirm, create, drop_removed_trust, join, paste,
+    recover, recovery_key, remove, removed_trusted, resume, set_recovery, unlock,
 };
 use workspace_runtime::space_link::link;
 use workspace_runtime::space_replica::SpaceReplica;
@@ -152,6 +152,31 @@ async fn a_removal_is_finished_after_a_stop_at_any_step_even_with_a_full_quota()
         }
         assert!(steps > 6, "{steps}");
     }
+}
+
+#[tokio::test]
+async fn manual_trust_is_dropped_only_for_a_removed_device() {
+    let team = Team::new();
+    let (gone, kept) = (identity(REMOVED).device_id(), identity(READER).device_id());
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    for device in [gone, kept] {
+        store::trust_device(&reader.store, REPOSITORY, &device.to_hex()).expect("trusted");
+    }
+    let mut log = team.log.clone();
+    let mut account = Account::new(&team.log);
+    let mut replica = owner.connect().await;
+    remove(&mut replica, &mut account, &mut log, Removal::Device(gone)).await.expect("removed");
+    reader.pull().await;
+
+    let mut replica = reader.connect().await;
+    let offered = removed_trusted(&mut replica).await.expect("offered");
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].device_id, gone.to_hex());
+    assert!(drop_removed_trust(&mut replica, kept).await.is_err());
+    let mut replica = reader.connect().await;
+    drop_removed_trust(&mut replica, gone).await.expect("dropped");
+    let trusted = store::list_trusted_devices(&reader.store, REPOSITORY).expect("trusted");
+    assert_eq!(trusted, [kept.to_hex()]);
 }
 
 #[tokio::test]

@@ -1,4 +1,8 @@
 use super::*;
+use crate::agent_run_remote::RunInstruction;
+use shared_errors::CompanionRejection;
+
+const MAX_PHONE_FINGERPRINT_BYTES: usize = 64;
 
 impl RunServices {
     pub async fn has_running_work(&self) -> Result<bool> {
@@ -409,6 +413,33 @@ impl RunServices {
         })
         .await
         .map_err(|_| persistence())?
+    }
+
+    pub async fn instruct(
+        &self,
+        bus: BusService,
+        instruction: RunInstruction,
+        admitted: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let RunInstruction { run_id, phone, body, idempotency_key } = instruction;
+        if phone.is_empty()
+            || phone.len() > MAX_PHONE_FINGERPRINT_BYTES
+            || !phone.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Error::Companion { reason: CompanionRejection::MalformedRequest });
+        }
+        bus.register_gui_human().await?;
+        let recipients = self
+            .get_run_bus_mailboxes(bus.clone(), run_id)
+            .await?
+            .into_iter()
+            .map(|mailbox| mailbox.principal_id)
+            .collect::<Vec<_>>();
+        if recipients.is_empty() {
+            return Err(Error::Companion { reason: CompanionRejection::RunNotListening });
+        }
+        admitted()?;
+        bus.steer_run(run_id, Some(&phone), recipients, body, idempotency_key).await
     }
 
     pub async fn set_run_bus_mailbox_mode(

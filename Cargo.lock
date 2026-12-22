@@ -3156,6 +3156,7 @@ dependencies = [
  "openssl",
  "providers",
  "providers-remote",
+ "qrcodegen",
  "reqwest",
  "review-analysis",
  "semver",
@@ -3192,6 +3193,7 @@ dependencies = [
  "jiff",
  "libc",
  "openssl",
+ "providers",
  "providers-remote",
  "redb",
  "rustix",
@@ -3201,6 +3203,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "team-docs",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -7754,6 +7757,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9072,6 +9081,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "url",
+ "zeroize",
 ]
 
 [[package]]

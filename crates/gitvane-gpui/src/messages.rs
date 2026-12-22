@@ -10,12 +10,14 @@ use gpui::{
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
+use tokio::sync::broadcast;
 
 use crate::atoms::{ScrollRegion, press, text_action};
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
 use crate::jobs::{is_endpoint_unsupported, is_superseded};
-use crate::model::{SyntaxFailure, WorktreeFailure, take_syntax_failures};
+use crate::model::{SyntaxFailure, WorktreeFailure, companion_action_line, take_syntax_failures};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
@@ -85,6 +87,35 @@ pub fn deliver_from_task(
     cx: &mut AsyncApp,
 ) {
     messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+}
+
+pub fn follow_companion_actions(
+    messages: Entity<MessageCentre>,
+    mut actions: broadcast::Receiver<CompanionActionRecord>,
+    cx: &App,
+) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        loop {
+            match actions.recv().await {
+                Ok(action) => {
+                    let severity = match action.outcome {
+                        CompanionOutcome::Failed { .. } => MessageSeverity::Warning,
+                        CompanionOutcome::Started | CompanionOutcome::Done => MessageSeverity::Info,
+                    };
+                    let title = copy::companion_action_title(action.capability, action.approve);
+                    let detail = Some(companion_action_line(&action));
+                    messages.update(cx, |messages, cx| {
+                        messages.push_severity(severity, title, detail, None, cx)
+                    });
+                }
+                Err(broadcast::error::RecvError::Lagged(missed)) => {
+                    tracing::warn!(missed, "companion actions were not shown");
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    })
+    .detach();
 }
 
 pub fn toast_dropped_pin(

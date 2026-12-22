@@ -31,6 +31,7 @@ pub(super) enum LoadKind {
     Stacks,
     Leases,
     SelectionCheck,
+    HistoryCheck,
     DependencyDetail,
     DependencyOrigin,
     DependencyExplore(ExploreKind),
@@ -135,6 +136,7 @@ impl RepositoryView {
             | LoadKind::Stacks
             | LoadKind::Leases
             | LoadKind::SelectionCheck
+            | LoadKind::HistoryCheck
             | LoadKind::DependencyDetail
             | LoadKind::DependencyOrigin
             | LoadKind::DependencyExplore(_) => {}

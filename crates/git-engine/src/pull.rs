@@ -6,7 +6,7 @@ use shared_types::{
 };
 
 use crate::{
-    checkout_filters::require_unfiltered_checkout,
+    checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
     git_environment::optional_config,
     merge::{abort_merge, fast_forward_merge, start_merge},
@@ -328,19 +328,26 @@ fn pull_branch_with_conflict_policy(
         if !head_matches(&repo, &branch_ref, previous)? {
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
         }
-        if has_local_changes {
-            let mut checkout = CheckoutBuilder::new();
-            checkout.dry_run().update_index(false);
-            match require_unfiltered_checkout(&repo, Some(target.as_object()), None, &checkout)?
-                .checkout_tree(target.as_object(), Some(&mut checkout))
-            {
-                Ok(()) => {}
-                Err(error)
-                    if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>
-                {
+        let filtered = requires_filters(&repo, target.as_object())?;
+        if filtered || has_local_changes {
+            if filtered {
+                if switch_would_overwrite(&repo, previous, target.id(), environment)? {
                     return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
                 }
-                Err(error) => return Err(git_err(PULL, error)),
+            } else {
+                let mut checkout = CheckoutBuilder::new();
+                checkout.dry_run().update_index(false);
+                match require_unfiltered_checkout(&repo, Some(target.as_object()), None, &checkout)?
+                    .checkout_tree(target.as_object(), Some(&mut checkout))
+                {
+                    Ok(()) => {}
+                    Err(error)
+                        if matches!(error.code(), ErrorCode::Conflict | ErrorCode::Uncommitted) =>
+                    {
+                        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+                    }
+                    Err(error) => return Err(git_err(PULL, error)),
+                }
             }
             if !fast_forward_merge(repo_path, &branch_ref, previous, target.id(), environment)? {
                 return Ok(refused(outcome, PullRefusalReason::HeadChanged));

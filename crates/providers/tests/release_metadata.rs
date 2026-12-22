@@ -286,6 +286,31 @@ fn crate_index(name: &str, releases: &[(&str, bool)]) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn ngg_4159_wanted_is_the_highest_stable_release_inside_the_range() {
+    let identity = identities()
+        .into_iter()
+        .find(|identity| {
+            identity.ecosystem == Ecosystem::CratesIo && identity.source.is_public_registry()
+        })
+        .expect("crate fixture");
+    let releases = [("1.2.0", false), ("1.4.0", false), ("1.3.0", false)];
+    let above = [("1.5.0-beta.1", false), ("2.0.0", false)];
+    let bytes = crate_index("public_crate", &[&releases[..], &above[..]].concat());
+    let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
+    let value = lookup_release(
+        &online_settings(),
+        &identity,
+        "^1.0.0",
+        TEST_INSTALLED,
+        &RegistryReleaseTransport::new(http),
+    )
+    .await
+    .expect("metadata");
+    assert_eq!(value.latest_within_constraint.as_deref(), Some("1.4.0"));
+    assert_eq!(value.latest_stable_overall.as_deref(), Some("2.0.0"));
+}
+
+#[tokio::test]
 async fn crates_metadata_excludes_yanked_and_prerelease_versions() {
     let identity = identities()
         .into_iter()

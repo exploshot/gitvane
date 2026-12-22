@@ -307,25 +307,50 @@ fn watch_impact_names_only_the_checkout_a_change_touches() {
     fixture.repo.worktree(LINKED_WORKTREE_NAME, &linked, None).unwrap();
     let git_dir = main.join(".git");
     let watch = git_engine::repository_watch_relevance(fixture.path()).unwrap();
+    let late = outside.path().canonicalize().unwrap().join("late");
+    fixture.repo.worktree("late", &late, None).unwrap();
     let cases = [
-        (main.join(TRACKED), false, true, Some(&main)),
-        (git_dir.join("index"), false, true, Some(&main)),
-        (linked.join(TRACKED), false, false, Some(&linked)),
-        (git_dir.join("worktrees/linked/index"), false, false, Some(&linked)),
-        (git_dir.join("worktrees/linked/HEAD"), true, false, None),
-        (git_dir.join("refs/heads/feature"), true, false, None),
-        (main.join("target/output.o"), false, false, None),
+        (main.join(TRACKED), false, false, true, Some(&main)),
+        (git_dir.join("index"), false, false, true, Some(&main)),
+        (git_dir.join("HEAD"), true, false, true, Some(&main)),
+        (linked.join(TRACKED), false, false, false, Some(&linked)),
+        (git_dir.join("worktrees/linked/index"), false, false, false, Some(&linked)),
+        (git_dir.join("worktrees/linked/HEAD"), true, false, false, Some(&linked)),
+        (git_dir.join("worktrees/late/index"), false, false, false, Some(&late)),
+        (git_dir.join("worktrees/late/HEAD"), true, false, false, None),
+        (git_dir.join("refs/heads/feature"), true, false, false, None),
+        (git_dir.join("config"), true, true, false, None),
+        (main.join("target/output.o"), false, false, false, None),
     ];
     let mut touched = 0;
-    for (path, repository, current, checkout) in cases {
+    for (path, repository, every_checkout, current, checkout) in cases {
         let impact = watch.impact(std::slice::from_ref(&path)).unwrap();
         let expected = git_engine::RepositoryWatchImpact {
             repository,
+            every_checkout,
             current,
             checkouts: checkout.into_iter().cloned().collect(),
         };
         assert_eq!(impact, expected, "{}", path.display());
         touched += impact.checkouts.len();
     }
-    assert_eq!(touched, 4);
+    assert_eq!(touched, 7);
+}
+
+#[test]
+fn a_checkout_token_follows_its_head_and_config_but_not_other_refs() {
+    let fixture = Fixture::new();
+    let token = || git_engine::get_checkout_change_token(fixture.path()).unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let quiet = token();
+
+    fixture.repo.branch("other", &head, false).unwrap();
+    assert_eq!(token(), quiet);
+
+    fixture.repo.config().unwrap().set_str("core.excludesFile", "ignored").unwrap();
+    let configured = token();
+    assert_ne!(configured, quiet);
+
+    fixture.commit("moved");
+    assert_ne!(token(), configured);
 }

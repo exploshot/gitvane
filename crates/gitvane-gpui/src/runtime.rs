@@ -182,7 +182,7 @@ use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
-    RevealOutcome, index_page, reveal_window, unreachable_commits,
+    RevealOutcome, index_page, open_index, reveal_window, unreachable_commits,
 };
 use workspace_runtime::jobs::{JobLane, MutationInterruption, ReadStarted, announcing_start};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
@@ -224,6 +224,7 @@ use workspace_runtime::pull_request_offline::{
 };
 
 mod branch_review;
+pub mod companion;
 pub mod jira_media;
 mod local_review;
 mod pull_request_checkout;
@@ -2760,15 +2761,19 @@ impl RepositoryRuntime {
         run_started_on(&self.handle, async move {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
-            let branches = read_retried(
-                &session,
-                &path,
-                ReadOperation::BranchRefs {},
-                ReadResult::into_branches,
-            )
-            .await?;
-            clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
-            let (remotes, stashes, progress) = tokio::join!(
+            let branches = async {
+                let branches = read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::BranchRefs {},
+                    ReadResult::into_branches,
+                )
+                .await;
+                clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
+                branches
+            };
+            let (branches, remotes, stashes, progress) = tokio::join!(
+                branches,
                 read_retried(
                     &session,
                     &path,
@@ -2789,6 +2794,7 @@ impl RepositoryRuntime {
                 ),
             );
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
+            let branches = branches?;
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;
@@ -2829,19 +2835,9 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn load_listings(
-        &self,
-        path: PathBuf,
-        known_worktrees: Option<Listing<Vec<Worktree>>>,
-    ) -> ReadFuture<DeferredListings> {
+    pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
-            let worktrees = async {
-                match known_worktrees {
-                    Some(known) => known,
-                    None => read_worktree_listing(&session, &path).await,
-                }
-            };
             let (tags, worktrees, submodules) = tokio::join!(
                 in_background_lane(read_listing(
                     &session,
@@ -2849,7 +2845,7 @@ impl RepositoryRuntime {
                     ReadOperation::Tags {},
                     ReadResult::into_tags
                 )),
-                worktrees,
+                read_worktree_listing(&session, &path),
                 in_background_lane(read_listing(
                     &session,
                     &path,
@@ -3371,18 +3367,14 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
-    pub fn graph_page_with_baseline(
+    pub fn graph_page(
         &self,
         path: PathBuf,
         request: PageRequest,
         clock: Option<StartupClock>,
-    ) -> RuntimeFuture<(GraphPage, Option<Listing<Vec<Worktree>>>)> {
+    ) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let baseline = match request.cursor {
-                None => Some(read_worktree_listing(&session, &path).await),
-                Some(_) => None,
-            };
             let read = |operation: ReadOperation| {
                 let name = operation.command_name();
                 let loading = session.load(path.clone(), operation);
@@ -3405,7 +3397,7 @@ impl RepositoryRuntime {
             if let Some(clock) = clock {
                 clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
             }
-            Ok((page, baseline))
+            Ok(page)
         })
     }
 
@@ -3455,6 +3447,18 @@ impl RepositoryRuntime {
     {
         let session = Arc::clone(&self.session);
         async move { session.with_repository_lease(path, work).await }
+    }
+
+    pub fn history_snapshot(
+        &self,
+        path: PathBuf,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            open_index(&read, seed_filter.as_ref()).await
+        })
     }
 
     pub fn unreachable_commits(
@@ -4344,17 +4348,13 @@ impl RepositoryRuntime {
         path: PathBuf,
         head: String,
         identity: DependencyIdentity,
+        target: BumpTarget,
     ) -> RuntimeFuture<DependencyBumpPlan> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.load(path.clone(), operation);
-            fetch_dependency_bump_plan(
-                &read,
-                DependencyRevision::try_new(head)?,
-                identity,
-                BumpTarget::Latest,
-            )
-            .await
+            fetch_dependency_bump_plan(&read, DependencyRevision::try_new(head)?, identity, target)
+                .await
         })
     }
 

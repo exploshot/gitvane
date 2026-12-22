@@ -5,7 +5,7 @@ use shared_types::agent_bus::{
     BusConversationEntry, BusConversationPage, BusConversationReceipt, BusDelivery, BusDeliveryId,
     BusDeliverySummary, BusMailbox, BusMessage, BusMessageKind, BusPage, BusPageRequest,
     BusPrincipalId, BusPrincipalKind, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
-    BusThreadId, DeliveryState, MailboxMode, SendBusMessageRequest,
+    BusThreadId, DeliveryState, MailboxMode, PHONE_PRINCIPAL_PREFIX, SendBusMessageRequest,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 #[cfg(feature = "test-support")]
@@ -285,6 +285,36 @@ impl BusService {
         let message = self.store.sent_bus_message(human.0.clone(), outcome.message_id.0).await?;
         self.notify(&human.0)?;
         Ok(message)
+    }
+
+    pub async fn steer_run(
+        &self,
+        run_id: AgentRunId,
+        phone: Option<&str>,
+        recipients: Vec<BusPrincipalId>,
+        body: String,
+        idempotency_key: String,
+    ) -> Result<()> {
+        let human = self.gui_human()?;
+        let sender = match phone {
+            Some(fingerprint) => {
+                let phone = format!("{PHONE_PRINCIPAL_PREFIX}{fingerprint}");
+                BusPrincipalId(self.store.register_human(phone).await?)
+            }
+            None => human.clone(),
+        };
+        let thread_id = steer_thread(run_id);
+        self.store.open_note_thread(thread_id.0.clone()).await?;
+        let request = SendBusMessageRequest {
+            thread_id,
+            recipients,
+            kind: BusMessageKind::Note,
+            body,
+            idempotency_key,
+            parent_message_id: None,
+        };
+        self.send(sender, request).await?;
+        self.notify(&human.0)
     }
 
     pub async fn send(
@@ -1131,7 +1161,7 @@ fn conversation_page_from_rows(
                     })
                 })
                 .collect::<Result<_>>()?;
-            if row.message.sender == *human {
+            if row.message.provenance == BusProvenance::Human {
                 Ok(BusConversationEntry {
                     message: row.message,
                     review_ref: row.review_ref,

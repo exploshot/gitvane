@@ -10,6 +10,7 @@ mod server;
 
 pub use client::{RemoteClient, shutdown_driver};
 pub use connection::{AuthSecret, Cancellation, TransportLimits};
+pub use host_paths::HostPaths;
 pub use server::{ReadHandler, RemoteServer};
 
 mod events;

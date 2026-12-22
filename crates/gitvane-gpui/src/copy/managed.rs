@@ -142,6 +142,7 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::EngineRemotes => "Engine and remotes",
+        ManagedPage::Companion => "Phone companion",
         ManagedPage::About => "About and storage",
     }
 }

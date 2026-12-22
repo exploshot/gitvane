@@ -7,7 +7,9 @@ use crate::agent_run_ownership::{
 use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
+use shared_errors::{
+    AgentRunError, CompanionRejection, Error, InvalidRequestSite, Result, RunHostUnavailableReason,
+};
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentRunDetail, AgentRunLog, AgentRunLogCursor,
 };
@@ -21,6 +23,15 @@ use std::sync::Arc;
 
 pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
 const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunInstruction {
+    pub run_id: AgentRunId,
+    pub phone: String,
+    pub body: String,
+    pub idempotency_key: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
@@ -105,6 +116,10 @@ pub enum AgentRunOperation {
         revision: u64,
         expected_fence: Option<u64>,
     },
+    Steer {
+        revision: u64,
+        instruction: RunInstruction,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,6 +151,7 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Pause { .. })
                 | (Self::Run(_), AgentRunOperation::Resume { .. })
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
+                | (Self::Run(_), AgentRunOperation::Steer { .. })
                 | (Self::Detail(_), AgentRunOperation::Detail { .. })
                 | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
                 | (Self::List(_), AgentRunOperation::List { .. })
@@ -351,6 +367,17 @@ pub async fn execute(
             let revision =
                 controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.cancel(run_id, revision).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Steer { revision, instruction } => {
+            let run = granted_run(services, admission, instruction.run_id).await?;
+            if run.revision != revision {
+                return Err(Error::Companion { reason: CompanionRejection::StateChanged });
+            }
+            let bus = services.bus().cloned().ok_or(Error::AgentRunHostUnavailable {
+                reason: RunHostUnavailableReason::InitializationFailed,
+            })?;
+            services.instruct(bus, instruction, || Ok(())).await?;
+            Ok(AgentRunResult::Run(run))
         }
     }
 }

@@ -13,6 +13,7 @@ pub mod agent_history;
 pub mod agent_lease;
 pub mod agent_run_metrics;
 pub mod agent_runtime;
+pub mod companion;
 pub mod conflict_agent;
 pub mod relay_space;
 pub mod review_target;
@@ -386,8 +387,8 @@ pub use durable::{
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
     KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
-    StoreIdentity, SurfaceDensity, SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab,
-    WorktreeSettings,
+    StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession,
+    WorkspaceTab, WorktreeSettings, ascii_relay_url, team_relay_url_valid,
 };
 
 pub use signing::{

@@ -339,7 +339,12 @@ pub fn read_locations(
 ) -> Result<DependencyLocations> {
     let entry = index.revision(path, revision.as_str())?;
     let read = index.full(path, &entry, cache)?;
-    let direct = read.direct.iter().find(|row| same_declaration(&row.identity, identity));
+    let direct = read.direct.iter().find(|row| {
+        same_declaration(&row.identity, identity)
+            && identity.version.as_deref().is_none_or(|wanted| {
+                row.resolved.as_ref().is_some_and(|resolved| resolved.version == wanted)
+            })
+    });
     let (lockfile, name, version, manifest, resolved_span) = match direct {
         Some(row) => {
             let resolved = row.resolved.as_ref();

@@ -1,37 +1,57 @@
 #![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 
+use futures_util::future::join_all;
 use futures_util::{SinkExt, StreamExt};
-use gitvane_core::run_host::{self, RunHost};
+use gitvane_core::agent_run_setup::build_local_run_services;
+use gitvane_core::companion::{CompanionHost, allow_companion};
+use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::run_host::{self, RunHost, RunOwners};
+use providers::companion_iroh::CompanionService;
+use providers::transport::SpendCaller;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
     RunState,
 };
+use shared_types::companion::{
+    CompanionAction, CompanionCapability, CompanionDevice, CompanionReply, CompanionRequest,
+};
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DAEMON_ARTIFACT_SCHEMA_VERSION, DaemonArtifactTarget,
 };
+use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_protocol::{
     REMOTE_PROTOCOL_VERSION, ServerVersionRefusal, ServerVersionRefusalKind,
 };
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use team_docs::DeviceId;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::daemon_runtime::{
     FINISH_SIGNAL_PROTOCOL, SOCKET_NAME, TOKEN_BYTES, TOKEN_NAME, run_host_directory,
 };
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::repository_operation::RepositoryOperation;
 
 const DEADLINE: Duration = Duration::from_secs(60);
 const OLDER_VERSION: u16 = FINISH_SIGNAL_PROTOCOL - 1;
 const POLL: Duration = Duration::from_millis(20);
 const TASK_REF: &str = "run-host-fixture";
-const SHELL_SCRIPT: &str = "trap 'exit 0' TERM; while :; do /bin/sleep 1; done";
+const REPLIES: usize = 4;
+const REQUEST_MARK: &[u8] = b"agentRun";
+const WATCHES: usize = 40;
+const RUN_OUTPUT: &str = "seen-on-the-phone";
+const SHELL_SCRIPT: &str =
+    "trap 'exit 0' TERM; echo seen-on-the-phone; while :; do /bin/sleep 1; done";
 
 fn target() -> DaemonArtifactTarget {
     if cfg!(target_os = "macos") {
@@ -140,9 +160,8 @@ fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_an
 
         let other = run_host::connect(&common).await.unwrap().unwrap();
         let running = wait_for(&other, &common, run_id, RunState::Running).await;
-        let cancel =
-            AgentRunOperation::Cancel { run_id, revision: running.revision, expected_fence: None };
-        other.control(&common, cancel).await.unwrap();
+        a_silent_configured_daemon_does_not_hide_the_host(&root.join("run"), &common, run_id).await;
+        a_phone_watches_and_cancels(&root.join("data"), &linked, &running).await;
         wait_for(&other, &common, run_id, RunState::Cancelled).await;
         drop(other);
 
@@ -154,6 +173,123 @@ fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_an
         older_host_is_replaced_after_it_ends(&common).await;
         assert!(run_host::stop(&common).await.unwrap().is_some());
     });
+}
+
+async fn a_silent_configured_daemon_does_not_hide_the_host(
+    base: &Path,
+    common: &Path,
+    run_id: AgentRunId,
+) {
+    let host = run_host_directory(common);
+    let silent = base.join("gv-silent");
+    std::fs::DirBuilder::new().mode(0o700).create(&silent).unwrap();
+    std::fs::copy(host.join(TOKEN_NAME), silent.join(TOKEN_NAME)).unwrap();
+    let listener = UnixListener::bind(silent.join(SOCKET_NAME)).unwrap();
+    let relay = tokio::spawn(relay_until_asked(listener, host.join(SOCKET_NAME)));
+
+    let probe = RepositoryOperation::AgentRun(AgentRunOperation::Show { run_id });
+    let owner = RunOwners::default().shared(common).await;
+    assert!(owner.serving(&probe).await.unwrap().is_some());
+
+    relay.abort();
+    std::fs::remove_dir_all(silent).unwrap();
+}
+
+async fn relay_until_asked(listener: UnixListener, host: PathBuf) {
+    loop {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut upgrade = None;
+        let keep = |request: &Request, response: Response| {
+            upgrade = Some(request.clone());
+            Ok(response)
+        };
+        let Ok(mut caller) = tokio_tungstenite::accept_hdr_async(stream, keep).await else {
+            continue;
+        };
+        let Some(upgrade) = upgrade else { continue };
+        let upstream = UnixStream::connect(&host).await.unwrap();
+        let (mut served, _) = tokio_tungstenite::client_async(upgrade, upstream).await.unwrap();
+        loop {
+            tokio::select! {
+                sent = caller.next() => {
+                    let Some(Ok(message)) = sent else { break };
+                    let data = message.clone().into_data();
+                    if data.windows(REQUEST_MARK.len()).any(|window| window == REQUEST_MARK) {
+                        break;
+                    }
+                    served.send(message).await.unwrap();
+                }
+                answered = served.next() => {
+                    let Some(Ok(message)) = answered else { break };
+                    caller.send(message).await.unwrap();
+                }
+            }
+        }
+    }
+}
+
+async fn a_phone_watches_and_cancels(data: &Path, linked: &Path, run: &AgentRun) {
+    let (run_id, revision) = (run.run_id, run.revision);
+    let store = Arc::new(store::open_app_sql_store(data).unwrap());
+    let profile = RecentRepositoryProfile::Development;
+    let reopener = Arc::new(UnsupportedRemoteReopener);
+    let session = DashboardSession::open(Arc::clone(&store), profile, reopener).unwrap();
+    session.open_repository(linked.to_path_buf()).await.unwrap();
+    let (scope, scheduler) = (session.repository_scope(), session.scheduler());
+    let services =
+        build_local_run_services(Arc::clone(&store), scope, scheduler, Ok(None), None).unwrap();
+    let providers = ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli).unwrap();
+    let host = CompanionHost::new(
+        Arc::new(session),
+        Arc::new(move || Ok(Arc::clone(&services))),
+        Arc::new(providers),
+    );
+    let phone = DeviceId::from_bytes([1; 32]);
+    let device = CompanionDevice {
+        id: phone.to_hex(),
+        fingerprint: phone.fingerprint(),
+        name: "Phone".to_owned(),
+        paired_at_ms: 1,
+        last_active_ms: None,
+        capabilities: BTreeSet::new(),
+    };
+    store::pair_companion_device(&store, &device).unwrap();
+    for capability in [CompanionCapability::ReadToolOutput, CompanionCapability::CancelRuns] {
+        allow_companion(&store, &device.id, capability, true).unwrap();
+    }
+
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    let watch = |_| host.answer(phone, CompanionRequest::WatchRun { run_id }, replies.clone());
+    let watches = join_all((0..WATCHES).map(watch));
+    let seen_by_all = async {
+        let mut seen = 0;
+        while seen < WATCHES {
+            if let CompanionReply::LiveOutput { text } = queued.recv().await.unwrap()
+                && text.contains(RUN_OUTPUT)
+            {
+                seen += 1;
+            }
+        }
+        assert!(run_host::connect(Path::new(&run.repository_id)).await.unwrap().is_some());
+    };
+    tokio::select! {
+        ended = watches => panic!("{ended:?}"),
+        seen = tokio::time::timeout(DEADLINE, seen_by_all) => seen.unwrap(),
+    }
+
+    let act = async |sequence, action| {
+        let (replies, _queued) = mpsc::channel(REPLIES);
+        host.answer(phone, CompanionRequest::Act { sequence, action }, replies).await
+    };
+    let text = "Stop waiting".to_owned();
+    let step = CompanionAction::TriggerAgentStep { run_id, revision, text };
+    let refused = act(1, step.clone()).await.unwrap_err();
+    assert_eq!(refused.code(), "companion_capability_missing");
+    allow_companion(&store, &device.id, CompanionCapability::SteerRuns, true).unwrap();
+    let answered = act(2, step).await.unwrap_err();
+    assert_eq!(answered.code(), "companion_run_not_listening");
+
+    act(3, CompanionAction::CancelRun { run_id, revision }).await.unwrap();
 }
 
 async fn crash(runtime: &Path) -> i32 {

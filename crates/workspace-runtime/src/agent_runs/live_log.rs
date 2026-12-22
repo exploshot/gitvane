@@ -111,7 +111,9 @@ impl LiveLog {
             .ok()
             .and_then(|start| state.text.get(start..))
             .ok_or_else(|| Error::Validation { reason: CURSOR_INVALID.to_owned() })?;
-        let text = unread[..unread.floor_char_boundary(CHUNK_BYTES)].to_owned();
+        let chunk = &unread[..unread.floor_char_boundary(CHUNK_BYTES)];
+        let lines = chunk.rfind('\n').map_or(chunk.len(), |end| end + 1);
+        let text = chunk[..lines].to_owned();
         Ok(AgentRunLog {
             next: AgentRunLogCursor { attempt: self.attempt, offset: from + text.len() as u64 },
             skipped_bytes: from - requested,

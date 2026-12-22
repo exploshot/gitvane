@@ -5,9 +5,9 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    CACHE_ENGINE_UNAVAILABLE, DESCRIPTOR_LIMIT_RAISE_FAILED, ISSUE_CACHE_RECONCILE_FAILED,
-    LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, RUN_HOST_FAILED,
-    WINDOW_BOUNDS_RESTORE_FAILED,
+    CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
+    ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
+    RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -15,7 +15,9 @@ use gitvane_gpui::copy::{
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::managed::ManagedBackend;
-use gitvane_gpui::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use gitvane_gpui::messages::{
+    MessageCentre, MessageSeverity, deliver_from_task, follow_companion_actions,
+};
 use gitvane_gpui::molecules::requested_decorations;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, CacheSettler, QuitGate};
@@ -188,6 +190,10 @@ fn main() {
         PullRequestRuntime::new(handle.clone(), environment)
             .with_repositories(repository_runtime.clone()),
     );
+    let managed_backend = match pull_requests.companion() {
+        Ok(companion) => managed_backend.with_companion(companion),
+        Err(error) => fail(STAGE_PROVIDERS, error),
+    };
     let scheduler = session.scheduler();
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
@@ -275,6 +281,18 @@ fn main() {
                         Some(detail),
                         cx,
                     );
+                }
+            })
+            .detach();
+            let companion = managed_backend.resume_companion();
+            let companion_messages = messages.clone();
+            if let Some(actions) = managed_backend.companion_actions() {
+                follow_companion_actions(messages.clone(), actions, cx);
+            }
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                if let Err(error) = companion.await {
+                    let detail = Some(error.to_string());
+                    deliver_from_task(&companion_messages, COMPANION_RESUME_FAILED, detail, cx);
                 }
             })
             .detach();

@@ -1006,9 +1006,25 @@ impl GuiBusStore {
     }
 
     pub async fn register_gui_human(&self) -> Result<String> {
+        self.register_human(bus::GUI_PRINCIPAL_ID.to_owned()).await
+    }
+
+    pub async fn register_human(&self, human_id: String) -> Result<String> {
         let now_ms = self.clock.now_ms()?;
         let durable = self.store.durable_handle();
-        self.store.with_writer_state(move |_| bus::register_gui_human(&durable, now_ms)).await
+        self.store
+            .with_writer_state(move |_| {
+                bus::register_human(&durable, &human_id, now_ms).map(|()| human_id)
+            })
+            .await
+    }
+
+    pub async fn open_note_thread(&self, thread_id: String) -> Result<()> {
+        let now_ms = self.clock.now_ms()?;
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::open_note_thread(&durable, &thread_id, now_ms))
+            .await
     }
 
     pub async fn review_bridge(

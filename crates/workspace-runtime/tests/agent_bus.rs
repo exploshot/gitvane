@@ -1,4 +1,5 @@
 use shared_errors::{AgentBusRejection, Error};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
     SendBusMessageRequest,
@@ -597,4 +598,27 @@ async fn startup_reconciliation_expires_stale_leases() {
     let expired = fixture.service.reconcile_startup().await.expect("startup reconcile");
     assert_eq!(expired, 1);
     assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn an_instruction_from_a_phone_opens_the_run_thread_and_shows_the_phone() {
+    let fixture = fixture();
+    let service = &fixture.service;
+    service.register_gui_human().await.expect("gui human");
+    let run_id = AgentRunId::generate().expect("run id");
+    service
+        .steer_run(
+            run_id,
+            Some("ab12"),
+            vec![principal(RECIPIENT)],
+            "go on".to_owned(),
+            "key".to_owned(),
+        )
+        .await
+        .expect("steer");
+
+    let shown = service.gui_run_conversation(run_id, &[], None).await.expect("conversation").rows;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].message.sender, principal("phone-ab12"));
+    assert_eq!(shown[0].receipts.len(), 1);
 }

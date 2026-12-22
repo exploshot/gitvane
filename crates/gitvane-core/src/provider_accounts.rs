@@ -314,7 +314,7 @@ pub fn connect_transport(request: &ProviderConnectRequest) -> Result<Arc<dyn Htt
 }
 
 pub async fn prepare_connection(
-    request: ProviderConnectRequest,
+    mut request: ProviderConnectRequest,
     transport: Arc<dyn HttpTransport>,
     caller: SpendCaller,
 ) -> Result<PreparedConnection> {
@@ -329,7 +329,7 @@ pub async fn prepare_connection(
         }
         _ => AuthScheme::Bearer,
     };
-    let token = ApiToken::from_secret(request.token.into_bytes())?;
+    let token = ApiToken::from_secret(std::mem::take(&mut *request.token).into_bytes())?;
     let credential = BoundCredential::new(scope, api, scheme, token)?;
     let (client, login) = ApiClient::new(credential, transport, caller)?.authenticate().await?;
     let adapter =

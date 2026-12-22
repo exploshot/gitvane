@@ -645,13 +645,29 @@ pub fn allow_git_publishing(store: &SqlStore, repository: &str) -> Result<()> {
     })
 }
 
-pub fn share_space_programmes(store: &SqlStore, space: &SpaceKey, shared: bool) -> Result<()> {
+pub fn answer_programme_question(store: &SqlStore, space: &SpaceKey, shared: bool) -> Result<()> {
+    share_programmes(store, shared, |_, held| {
+        held.state == LinkState::Active && held.link.space == *space
+    })
+}
+
+pub fn share_repository_programmes(store: &SqlStore, repository: &str, shared: bool) -> Result<()> {
+    identifier(repository)?;
+    let key = RecordKey::new().text(repository);
+    share_programmes(store, shared, |linked, held| *linked == key && held.is_active())
+}
+
+fn share_programmes(
+    store: &SqlStore,
+    shared: bool,
+    concerns: impl Fn(&RecordKey, &LinkRecord) -> bool,
+) -> Result<()> {
     let state =
         if shared { LinkState::ActiveWithProgrammes } else { LinkState::ActiveProgrammesDeclined };
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         for (repository, held) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
-            if held.value.is_active() && held.value.link.space == *space {
+            if concerns(&repository, &held.value) {
                 let answered = LinkRecord { state, ..held.value };
                 writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &answered)?;
             }

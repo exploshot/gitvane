@@ -87,6 +87,7 @@ use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
     ShownAnalysis,
 };
+use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
@@ -289,6 +290,14 @@ impl PullRequestRuntime {
             repositories: None,
             team_documents,
         }
+    }
+
+    pub fn companion(&self) -> Result<CompanionRuntime> {
+        Ok(CompanionRuntime::new(
+            self.repositories()?,
+            Arc::clone(&self.team_documents),
+            Arc::clone(&self.environment),
+        ))
     }
 
     pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {

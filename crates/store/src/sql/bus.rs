@@ -28,7 +28,8 @@ const CLAIM_OPERATION: &str = "store_claim_bus_delivery";
 const PAGE_OPERATION: &str = "store_bus_page";
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
 const READ_OPERATION: &str = "store_read_bus_delivery";
-const GUI_PRINCIPAL_ID: &str = "gui-human";
+pub(crate) const GUI_PRINCIPAL_ID: &str = "gui-human";
+const NOTE_THREAD_KIND: &str = "note";
 const HUMAN_KIND: &str = "human";
 const REVIEW_THREAD_KIND: &str = "review_thread";
 const REVIEW_KIND: &str = "review";
@@ -823,24 +824,44 @@ fn clock_transaction<T>(
     })?
 }
 
-pub(crate) fn register_gui_human(durable: &DurableEngine, now_ms: i64) -> Result<String> {
+pub(crate) fn register_human(durable: &DurableEngine, human_id: &str, now_ms: i64) -> Result<()> {
     durable.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        match get_principal(snapshot, GUI_PRINCIPAL_ID)? {
+        match get_principal(snapshot, human_id)? {
             Some(record) => {
                 if record.value.kind != HUMAN_KIND || record.value.retired_at_ms.is_some() {
                     return Err(grant_denied());
                 }
             }
             None => {
-                stage_new_principal(
-                    &mut writes,
-                    &new_principal(GUI_PRINCIPAL_ID, HUMAN_KIND, now_ms),
-                )?;
+                stage_new_principal(&mut writes, &new_principal(human_id, HUMAN_KIND, now_ms))?;
             }
         }
-        stage_mailbox_if_absent(snapshot, &mut writes, GUI_PRINCIPAL_ID, now_ms)?;
-        Ok((writes, GUI_PRINCIPAL_ID.to_owned()))
+        stage_mailbox_if_absent(snapshot, &mut writes, human_id, now_ms)?;
+        Ok((writes, ()))
+    })
+}
+
+pub(crate) fn open_note_thread(
+    durable: &DurableEngine,
+    thread_id: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let key = principal_key(thread_id);
+    durable.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if snapshot.get(&BUS_THREADS, &key)?.is_none() {
+            let thread = StoredBusThread {
+                id: thread_id.to_owned(),
+                kind: NOTE_THREAD_KIND.to_owned(),
+                repository_id: None,
+                review_ref: None,
+                created_at_ms: now_ms,
+                closed_at_ms: None,
+            };
+            writes.put_if(&BUS_THREADS, &key, RecordVersion::ABSENT, &thread)?;
+        }
+        Ok((writes, ()))
     })
 }
 
@@ -1445,7 +1466,7 @@ fn conversation_row(
     human_id: &str,
     message: StoredBusMessage,
 ) -> Result<Option<StoredBusConversationRow>> {
-    let sent_by_human = message.sender_id == human_id;
+    let sent_by_human = message.provenance == HUMAN_KIND;
     let mut deliveries: Vec<StoredBusDeliveryRow> = message_deliveries(snapshot, &message.id)?
         .into_iter()
         .map(|record| record.value)

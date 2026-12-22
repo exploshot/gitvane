@@ -16,6 +16,7 @@ pub mod cherry_pick;
 pub mod clone;
 pub mod code;
 pub mod commit;
+pub mod companion;
 pub mod conflicts;
 pub mod dependency;
 pub mod device;
@@ -213,6 +214,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
     "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const DEVICE_ABOUT: &str = "Show device identity and manage trusted devices";
+const COMPANION_ABOUT: &str = "Pair phones and manage what each paired phone may do";
 const SPACE_ABOUT: &str = "Share reviews through end-to-end encrypted spaces";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
@@ -254,6 +256,11 @@ pub enum Command {
     Device {
         #[command(subcommand)]
         command: device::DeviceCommand,
+    },
+    #[command(about = COMPANION_ABOUT)]
+    Companion {
+        #[command(subcommand)]
+        command: companion::CompanionCommand,
     },
     #[command(about = SPACE_ABOUT)]
     Space {
@@ -837,6 +844,7 @@ where
         Command::Checks { command } => return Box::pin(checks::run(command, global)).await,
         Command::Multiplan { command } => return Box::pin(multiplan::run(command, global)).await,
         Command::Device { command } => return device::run(command, global).await,
+        Command::Companion { command } => return Box::pin(companion::run(command, global)).await,
         Command::Account { command } => return Box::pin(account::run(command)).await,
         Command::Space { command } => return Box::pin(space::run(command, global)).await,
         Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
@@ -1006,6 +1014,7 @@ async fn dispatch(
         Command::Checks { command } => Box::pin(checks::run(command, global)).await,
         Command::Multiplan { command } => Box::pin(multiplan::run(command, global)).await,
         Command::Device { command } => device::run_on_target(command, target),
+        Command::Companion { command } => Box::pin(companion::run(command, global)).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             Box::pin(insights::run_ci(number, global)).await
         }

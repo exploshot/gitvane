@@ -325,7 +325,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         deployment: ProviderDeployment::SelfHosted,
         api_origin: format!("{}/api/v3", fixture.origin),
         web_origin: fixture.origin.clone(),
-        token: PROVIDER_TOKEN.to_owned(),
+        token: PROVIDER_TOKEN.to_owned().into(),
         token_kind: ProviderTokenKind::PersonalAccess,
         proxy: None,
         trusted_root_pem: None,

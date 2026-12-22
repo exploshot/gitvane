@@ -1,6 +1,8 @@
 use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
-    agent_tooling::ToolApprovalScope, pull_request_snapshot::PullRequestSnapshotManifest,
+    agent_tooling::ToolApprovalScope,
+    companion::{CompanionActionRecord, CompanionDevice},
+    pull_request_snapshot::PullRequestSnapshotManifest,
     repository_insights::HistorySizeReport,
 };
 
@@ -291,6 +293,12 @@ pub const TEAM_SPACE_DOCUMENTS: Keyspace<StoredSpaceDocument> =
 
 pub const TEAM_SPACE_LINKS: Keyspace<LinkRecord> =
     Keyspace::new("durable.team_space_links", &[0x3E, 0x09], 1, DurabilityClass::Synced);
+
+pub const COMPANION_DEVICES: Keyspace<CompanionDevice> =
+    Keyspace::new("durable.companion_devices", &[0x3E, 0x0A], 1, DurabilityClass::Synced);
+
+pub const COMPANION_ACTIONS: Keyspace<CompanionActionRecord> =
+    Keyspace::new("durable.companion_actions", &[0x3E, 0x0B], 1, DurabilityClass::Synced);
 
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
     Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);
@@ -896,6 +904,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         TEAM_SPACE_ENTRIES.descriptor(),
         TEAM_SPACE_DOCUMENTS.descriptor(),
         TEAM_SPACE_LINKS.descriptor(),
+        COMPANION_DEVICES.descriptor(),
+        COMPANION_ACTIONS.descriptor(),
         LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
         CONFLICT_AGENT_DRAFTS.descriptor(),
         CONFLICT_AGENT_DRAFT_BY_OPERATION.descriptor(),
@@ -1119,6 +1129,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     TEAM_SPACE_ENTRIES.prefix(),
     TEAM_SPACE_DOCUMENTS.prefix(),
     TEAM_SPACE_LINKS.prefix(),
+    COMPANION_DEVICES.prefix(),
+    COMPANION_ACTIONS.prefix(),
     LOCAL_TASK_LAUNCH_PROFILE.prefix(),
     CONFLICT_AGENT_DRAFTS.prefix(),
     CONFLICT_AGENT_DRAFT_BY_OPERATION.prefix(),

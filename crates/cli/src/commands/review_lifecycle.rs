@@ -8,7 +8,7 @@ use gitvane_core::cli_provider::{
 use gitvane_core::review_drafts::{
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
-    plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
+    load_review_draft_impl, plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
     resolve_planned_review_draft_anchors,
 };
 use providers::contract::time::SystemClock;
@@ -30,10 +30,16 @@ use super::review::parse_payload;
 
 const INVALID_ANCHOR_HASH: &str = "review anchor hash request is invalid";
 const INVALID_RECONCILIATION: &str = "review reconciliation payload is invalid";
+const NO_OPEN_DRAFT: &str = "the pull request has no open review draft\n";
 const RECONCILE_SUBMISSION_COMMAND: &str = "review.draft.reconcile-submission";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DraftLifecycleCommand {
+    #[command(about = "Show the open review draft of a pull request and its revision")]
+    Show {
+        #[arg(long, value_parser = crate::parse_text, help = "Stored pull request of the draft")]
+        pull_request_id: String,
+    },
     #[command(about = "Delete a comment from a review draft")]
     DeleteComment {
         #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
@@ -80,6 +86,22 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let common = local.admission()?.common().to_path_buf();
     match command {
+        DraftLifecycleCommand::Show { pull_request_id } => {
+            let draft = load_review_draft_impl(&sql, &pull_request_id).await?;
+            let text = match &draft {
+                Some(draft) => {
+                    require_draft_for_checkout_impl(&sql, &common, &draft.id).await?;
+                    format!(
+                        "{} {} ({} comments)\n",
+                        views::sanitize(&draft.id),
+                        draft.revision,
+                        draft.comments.len()
+                    )
+                }
+                None => NO_OPEN_DRAFT.to_owned(),
+            };
+            Output::new("review.draft.show", &draft, text)
+        }
         DraftLifecycleCommand::DeleteComment { review_draft_id, comment_id } => {
             let sql = Arc::clone(&sql);
             let deleted = local

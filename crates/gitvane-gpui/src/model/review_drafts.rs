@@ -511,7 +511,7 @@ impl ReviewDrafts {
         if let Some(composer) = self.composer.as_mut() {
             composer.saving = false;
         }
-        let draft = outcome.inspect_err(|_| self.reload_pending = true)?;
+        let draft = outcome?;
         self.composer = None;
         self.inline.take_if(|edit| {
             !draft

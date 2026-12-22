@@ -178,6 +178,14 @@ async fn a_stale_revision_save_is_refused_and_both_comments_are_kept() {
             expected
         );
     }
+
+    let mut rival = draft.clone();
+    rival.id = store::RecordId::generate().expect("draft id");
+    store
+        .save_review_draft(rival.clone(), Vec::new(), None)
+        .await
+        .expect_err("a second open draft for the pull request is refused");
+    assert!(store.find_review_draft(rival.id).await.expect("draft read").is_none());
 }
 
 #[tokio::test]

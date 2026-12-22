@@ -22,6 +22,8 @@ const REPOSITORY_CONFLICT: &str =
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
 const REVISION_CONFLICT: &str =
     "the review draft or its comments changed since they were read; reload it before saving";
+const LIVE_DRAFT_CONFLICT: &str =
+    "the pull request already has an open review draft; reload it before saving";
 const REVISION_OPERATION: &str = "revision";
 const LIST_LIMIT_UNREPRESENTABLE: &str = "review draft list limit is unrepresentable as usize";
 
@@ -56,19 +58,37 @@ pub fn review_draft_revision(
 
 pub(crate) fn require_revision(
     snapshot: &Snapshot,
-    id: &RecordId,
+    draft: &ReviewDraftRecord,
     expected: Option<&str>,
 ) -> Result<()> {
+    let id = &draft.id;
     let current = match find(snapshot, id)? {
-        Some(draft) => {
-            Some(review_draft_revision(&draft, &draft_comment::stored_for_draft(snapshot, id)?)?)
+        Some(stored) => {
+            Some(review_draft_revision(&stored, &draft_comment::stored_for_draft(snapshot, id)?)?)
         }
-        None => None,
+        None => {
+            require_no_live_draft(snapshot, &draft.pull_request_id)?;
+            None
+        }
     };
     if current.as_deref() != expected {
         return Err(Error::Validation { reason: format!("{REVISION_CONFLICT}: {id}") });
     }
     Ok(())
+}
+
+fn require_no_live_draft(snapshot: &Snapshot, pull_request_id: &RecordId) -> Result<()> {
+    match stored_for_pull_request(snapshot, pull_request_id)?.iter().find(|stored| {
+        matches!(
+            stored.record.state,
+            OutboxState::Queued | OutboxState::Sending | OutboxState::Uncertain
+        )
+    }) {
+        Some(live) => {
+            Err(Error::Validation { reason: format!("{LIVE_DRAFT_CONFLICT}: {}", live.record.id) })
+        }
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn find_stored(snapshot: &Snapshot, id: &RecordId) -> Result<Option<StoredReviewDraft>> {

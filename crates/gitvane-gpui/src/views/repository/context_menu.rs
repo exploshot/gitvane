@@ -70,6 +70,7 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
         if opened {
             self.inspect_ref_target(cx);
+            self.inspect_folder_target(cx);
             self.sync_context_review(cx);
         }
     }
@@ -180,6 +181,23 @@ impl RepositoryView {
             ContextMenu::resolve_rebase,
             cx,
         );
+    }
+
+    fn inspect_folder_target(&mut self, cx: &mut Context<Self>) {
+        let candidates = self
+            .context
+            .target()
+            .map(ContextTarget::unmerged_candidates)
+            .filter(|branches| !branches.is_empty());
+        if let Some(branches) = candidates {
+            let reading = self.runtime.unmerged_branches(self.path.clone(), branches);
+            self.await_inspection(
+                reading,
+                copy::CONTEXT_INSPECT_FAILED,
+                ContextMenu::resolve_unmerged,
+                cx,
+            );
+        }
     }
 
     fn await_inspection<T: 'static>(

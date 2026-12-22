@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use gitvane_gpui::model::{
     BranchContext, BranchWorktree, CommandKind, ContextCommand, ContextEffect, ContextMenu,
-    ContextTarget, Inspection, Listing, OperationRefusal, PrimaryRef, RefView, RepositoryData,
-    ReviewLookup, ReviewTarget, TipCommit, effect, items,
+    ContextTarget, FolderDeletion, Inspection, Listing, OperationRefusal, PrimaryRef, RefView,
+    RepositoryData, ReviewLookup, ReviewTarget, TipCommit, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
@@ -438,6 +438,46 @@ fn checked_out_in_worktree(branch_name: &str) -> Worktree {
         prunable: false,
         is_current: false,
         unavailable_reason: None,
+    }
+}
+
+#[test]
+fn a_folder_delete_waits_for_the_merge_check_and_leaves_unmerged_branches_out() {
+    let mut menu = ContextMenu::default();
+    menu.open(ContextTarget::Folder {
+        prefix: "topic/".to_owned(),
+        folders: Vec::new(),
+        deletion: Some(FolderDeletion {
+            remote: None,
+            branches: vec![
+                branch("topic/merged", false, HEAD_OID),
+                branch("topic/open", false, FEATURE_OID),
+            ],
+            skipped: 0,
+            unmerged: Inspection::Inspecting,
+        }),
+    });
+    let delete_enabled = |menu: &ContextMenu| {
+        items(menu.target().expect("folder"), None)
+            .into_iter()
+            .find(|item| item.command == ContextCommand::DeleteFolderBranches)
+            .map(|item| item.enabled)
+    };
+    assert_eq!(delete_enabled(&menu), Some(false));
+
+    menu.resolve_unmerged(
+        menu.generation(),
+        Inspection::Ready(vec!["refs/heads/topic/open".to_owned()]),
+    );
+
+    assert_eq!(delete_enabled(&menu), Some(true));
+    match effect(menu.target().expect("folder"), ContextCommand::DeleteFolderBranches, None) {
+        Ok(ContextEffect::DeleteLocalBranches(requests)) => {
+            let names: Vec<&str> =
+                requests.iter().map(|request| request.branch_name.as_str()).collect();
+            assert_eq!(names, vec!["topic/merged"]);
+        }
+        other => panic!("unexpected effect {other:?}"),
     }
 }
 

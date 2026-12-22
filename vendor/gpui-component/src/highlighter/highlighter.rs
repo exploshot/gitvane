@@ -24,6 +24,8 @@ const MAX_INJECTION_LANGUAGE_BYTES: usize = 64;
 /// Matches past it keep host highlighting but get no injected tokens.
 const MAX_NON_COMBINED_INJECTION_PARSES: usize = 512;
 const INJECTION_PARSE_TIMEOUT: Duration = Duration::from_millis(20);
+const VARIABLE_CAPTURE: &str = "variable";
+const LOCALS_CAPTURE_PREFIX: &str = "local.";
 
 /// A syntax highlighter that supports incremental parsing, multiline text,
 /// and caching of highlight results.
@@ -302,6 +304,10 @@ struct HighlightSummary {
     end: usize,
     min_start: usize,
     max_end: usize,
+}
+
+fn is_fallback_capture(name: &str) -> bool {
+    name == VARIABLE_CAPTURE || name.starts_with(LOCALS_CAPTURE_PREFIX)
 }
 
 /// The highlight item, the range is offset of the token in the tree.
@@ -1113,9 +1119,10 @@ impl SyntaxHighlighter {
                     // case:
                     // last_range: 213..220, last_highlight_name: Some("property")
                     // last_range: 213..220, last_highlight_name: Some("string")
+                    let kept_name = last_highlight_name.filter(|name| !is_fallback_capture(name));
                     highlights.push(HighlightItem::new(
                         node_range,
-                        last_highlight_name.unwrap_or(highlight_name),
+                        kept_name.unwrap_or(highlight_name),
                     ));
                 } else {
                     highlights.push(HighlightItem::new(node_range, highlight_name.clone()));

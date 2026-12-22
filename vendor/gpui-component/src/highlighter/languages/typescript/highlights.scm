@@ -52,15 +52,15 @@
 ; Special identifiers
 ;--------------------
 
-((identifier) @type
- (#match? @type "^[A-Z]"))
-
 ([
   (identifier)
   (shorthand_property_identifier)
   (shorthand_property_identifier_pattern)
  ] @constant
- (#match? @constant "^_*[A-Z_][A-Z\\d_]*$"))
+ (#match? @constant "^_*[A-Z][A-Z\\d_]+$"))
+
+((identifier) @type
+ (#match? @type "^[A-Z]"))
 
 ((identifier) @variable.builtin
  (#match? @variable.builtin "^(arguments|module|console|window|document)$")
@@ -211,9 +211,6 @@
 (type_identifier) @type
 (predefined_type) @type.builtin
 
-((identifier) @type
- (#match? @type "^[A-Z]"))
-
 (type_arguments
   "<" @punctuation.bracket
   ">" @punctuation.bracket)
@@ -240,4 +237,7 @@
   "readonly"
   "override"
   "satisfies"
+  "is"
+  "infer"
+  "asserts"
 ] @keyword

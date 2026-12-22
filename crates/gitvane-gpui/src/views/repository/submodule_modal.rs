@@ -28,6 +28,11 @@ impl RepositoryView {
             SubmoduleModalAction::Select(index) => {
                 self.management.history_mut().select(index);
             }
+            SubmoduleModalAction::LoadMore => {
+                if self.management.history_mut().grow() {
+                    self.load_submodule_history(cx);
+                }
+            }
             SubmoduleModalAction::Manage(action) => self.management_action(action, cx),
         }
         cx.notify();
@@ -38,9 +43,11 @@ impl RepositoryView {
             return;
         };
         let Some(head) = self.management.submodule_history_head() else {
+            self.management.apply_history(&path, Vec::new(), false);
             return;
         };
-        let reading = self.runtime.submodule_history(self.path.clone(), path.clone(), head);
+        let limit = self.management.history().limit();
+        let reading = self.runtime.submodule_history(self.path.clone(), path.clone(), head, limit);
         self.spawn_tracked(
             copy::JOB_LOADING_SUBMODULE_HISTORY,
             reading,

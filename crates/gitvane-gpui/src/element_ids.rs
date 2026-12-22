@@ -1335,6 +1335,7 @@ pub const SUBMODULE_MODAL_EMPTY_SELECTOR: &str = "submodule-modal-empty";
 pub const SUBMODULE_MODAL_CLOSE_ID: &str = "submodule-modal-close";
 pub const SUBMODULE_MODAL_FIND_ID: &str = "submodule-modal-find";
 pub const SUBMODULE_MODAL_LIST_ID: &str = "submodule-modal-list";
+pub const SUBMODULE_MODAL_MORE_ID: &str = "submodule-modal-more";
 pub const SUBMODULE_MODAL_CHECKOUT_ID: &str = "submodule-modal-checkout";
 const SUBMODULE_MODAL_COPY_PREFIX: &str = "submodule-modal-copy-";
 const SUBMODULE_MODAL_ACTION_PREFIX: &str = "submodule-modal-action-";

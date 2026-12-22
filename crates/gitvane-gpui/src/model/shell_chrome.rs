@@ -90,8 +90,17 @@ pub struct RemoteHealthBoard {
 }
 
 impl RemoteHealthBoard {
-    pub fn apply(&mut self, event: &RemoteRepositoryEvent) {
+    fn unwatched(&self) -> Vec<String> {
+        self.observed
+            .iter()
+            .filter(|(_, health)| **health == RemoteHealth::NotWatching)
+            .map(|(endpoint, _)| endpoint.clone())
+            .collect()
+    }
+
+    pub fn apply(&mut self, event: &RemoteRepositoryEvent) -> Vec<String> {
         let endpoint = event.endpoint();
+        let mut recovered = self.unwatched();
         match event.event() {
             RemoteRepositoryEventKind::Reconnecting => {
                 self.observed.insert(endpoint.to_owned(), RemoteHealth::Reconnecting);
@@ -113,6 +122,9 @@ impl RemoteHealthBoard {
             RemoteRepositoryEventKind::Invalidated { .. }
             | RemoteRepositoryEventKind::StagingJobRegistered { .. } => {}
         }
+        recovered
+            .retain(|endpoint| self.observed.get(endpoint) != Some(&RemoteHealth::NotWatching));
+        recovered
     }
 
     pub fn rewatched(&mut self, endpoint: &str) {

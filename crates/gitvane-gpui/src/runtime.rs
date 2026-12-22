@@ -10,7 +10,6 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
@@ -225,7 +224,6 @@ mod review_drafts;
 pub(crate) mod review_hotspots;
 mod team_document;
 
-const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
@@ -2463,6 +2461,28 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn unmerged_branches(
+        &self,
+        path: PathBuf,
+        branches: Vec<BranchRef>,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut unmerged = Vec::new();
+            for branch in branches {
+                let operation = ReadOperation::ContextTarget {
+                    commit_oid: branch.target_sha,
+                    branch_name: Some(branch.name),
+                };
+                let state = session.load(path.clone(), operation).await?.into_context_target()?;
+                if state.branch_merged == Some(false) {
+                    unmerged.push(branch.full_name);
+                }
+            }
+            Ok(unmerged)
+        })
+    }
+
     pub fn rebase_availability(
         &self,
         path: PathBuf,
@@ -2517,17 +2537,13 @@ impl RepositoryRuntime {
         path: PathBuf,
         submodule_path: String,
         head: String,
+        limit: u32,
     ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let operation = ReadOperation::SubmoduleHistory {
-                submodule_path,
-                head,
-                limit: COMMIT_LIST_PAGE_LIMIT,
-            };
+            let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
             let page = session.load(path, operation).await?.into_log_page()?;
-            let more = page.has_more || page.truncation.is_some();
-            Ok((page.nodes, more))
+            Ok((page.nodes, page.has_more))
         })
     }
 
@@ -4597,13 +4613,6 @@ impl RepositoryRuntime {
                 .load(path, ReadOperation::ReviewFiles { base_oid, head_oid })
                 .await?
                 .into_review_files()
-        })
-    }
-
-    pub fn settle(&self, wait: Duration) -> RuntimeFuture<()> {
-        run_on(&self.handle, async move {
-            tokio::time::sleep(wait).await;
-            Ok(())
         })
     }
 

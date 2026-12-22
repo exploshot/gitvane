@@ -245,7 +245,7 @@ pub use constellation::{
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
-    ContextMenu, ContextTarget, Inspection, Picker, PrimaryRef, RefView, TipCommit,
+    ContextMenu, ContextTarget, FolderDeletion, Inspection, Picker, PrimaryRef, RefView, TipCommit,
     apply_patch_plan, effect, items, submit,
 };
 pub use conversation::{ConversationComment, conversation_comments};
@@ -296,9 +296,9 @@ pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_sources::{ParsedSources, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
-    CAPTURE_KINDS, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind, SyntaxLanguage, TextRun,
-    changed_word_ranges, record_syntax_failure, syntax_emphases, syntax_language,
-    take_syntax_failures, text_emphases, text_runs, word_emphasis,
+    CAPTURE_KINDS, EMBEDDED_CAPTURE, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind,
+    SyntaxLanguage, TextRun, changed_word_ranges, record_syntax_failure, syntax_emphases,
+    syntax_language, take_syntax_failures, text_emphases, text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -84,6 +85,8 @@ pub const CAPTURE_KINDS: [(&str, SyntaxKind); 21] = [
     ("attribute", SyntaxKind::Attribute),
     ("tag", SyntaxKind::Tag),
 ];
+
+pub const EMBEDDED_CAPTURE: &str = "embedded";
 
 thread_local! {
     static HIGHLIGHTERS: RefCell<HashMap<SyntaxLanguage, SyntaxHighlighter>> =
@@ -220,17 +223,18 @@ impl SideSyntax {
             record_syntax_failure(SyntaxFailure::Oversize(self.language));
             return vec![Vec::new(); self.lines.len()];
         }
-        let captures = HIGHLIGHTERS.with_borrow_mut(|cache| {
+        let mut captures = HIGHLIGHTERS.with_borrow_mut(|cache| {
             cache
                 .entry(self.language)
                 .or_insert_with(|| SyntaxHighlighter::new(self.language))
                 .capture_names(&Rope::from_str(&self.text))
         });
+        captures.sort_by_key(|(range, _)| (range.start, Reverse(range.end)));
         let mut kinds: Vec<Option<SyntaxKind>> = vec![None; self.text.len()];
         for (range, name) in captures {
-            if let Some(kind) = SyntaxKind::of_capture(&name) {
-                kinds[range.start.min(self.text.len())..range.end.min(self.text.len())]
-                    .fill(Some(kind));
+            let kind = SyntaxKind::of_capture(&name);
+            if kind.is_some() || name == EMBEDDED_CAPTURE {
+                kinds[range.start.min(self.text.len())..range.end.min(self.text.len())].fill(kind);
             }
         }
         self.lines

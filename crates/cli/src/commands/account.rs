@@ -462,6 +462,7 @@ pub enum KindArg {
     GitHub,
     #[value(name = "gitlab", alias = "git-lab")]
     GitLab,
+    Forgejo,
 }
 
 impl From<KindArg> for ProviderKind {
@@ -469,6 +470,7 @@ impl From<KindArg> for ProviderKind {
         match value {
             KindArg::GitHub => Self::GitHub,
             KindArg::GitLab => Self::GitLab,
+            KindArg::Forgejo => Self::Forgejo,
         }
     }
 }

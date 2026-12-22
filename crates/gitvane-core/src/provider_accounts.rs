@@ -458,7 +458,7 @@ pub struct SavedAccountUnavailable {
 
 pub fn account_compatibility(account: &ProviderAccount) -> Result<Option<ProviderCompatibility>> {
     match account.kind {
-        identity::ProviderKind::GitHub => Ok(None),
+        identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo => Ok(None),
         identity::ProviderKind::GitLab => providers::gitlab::account_compatibility(
             account.deployment,
             account.server_version.as_deref(),

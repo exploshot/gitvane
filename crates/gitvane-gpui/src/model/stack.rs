@@ -867,7 +867,7 @@ fn linked_pull_request<'a>(
     rows: &'a [PullRequestRowView],
 ) -> Option<&'a PullRequestRowView> {
     rows.iter().filter(|row| row.is_open()).find(|row| {
-        row.head.as_ref().is_some_and(|head| head.branch == node.branch_name)
+        row.head.as_ref().is_some_and(|head| head.branch.as_ref() == Some(&node.branch_name))
             || node
                 .provider_binding
                 .as_ref()

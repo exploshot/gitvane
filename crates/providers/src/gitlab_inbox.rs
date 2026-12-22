@@ -1,10 +1,11 @@
+use reqwest::Url;
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 use crate::contract::{
     capability::CapabilityOutcome,
-    identity::{ProviderKind, RemoteRepositoryId},
+    identity::{AccountScope, ProviderKind, RemoteRepositoryId},
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
         inbox_page_bound, recent_since,
@@ -63,10 +64,7 @@ impl GitlabAdapter {
         cursor.verify(self.scope(), bucket, state)?;
         let account_id =
             wire::positive_number_field(self.scope().account().as_str(), ACCOUNT_ID_FIELD)?;
-        let current_page = match cursor.checkpoint() {
-            None => FIRST_PROVIDER_PAGE_NUMBER,
-            Some(checkpoint) => parse_inbox_page(checkpoint, state)?,
-        };
+        let current_page = inbox_page_number(&cursor)?;
         let segments = [MERGE_REQUESTS_SEGMENT];
         let query = inbox_query(bucket, &account_id, state, self.client().clock.as_ref())?;
         let page = self.client().numbered_page(&segments, &query, current_page).await?;
@@ -83,29 +81,38 @@ impl GitlabAdapter {
             }
         }
         reject_duplicate_items(items.iter().map(|inbox| &inbox.item))?;
-        let next = match page.next {
-            None => None,
-            Some(next_url) => {
-                let next_page = extract_page_number(&next_url)?;
-                if next_page <= current_page {
-                    return Err(invalid(REPEATED_INBOX_PAGE));
-                }
-                let page_bound = inbox_page_bound(state);
-                let is_truncation_cursor =
-                    current_page == page_bound && next_page == page_bound + 1;
-                if next_page > page_bound && !is_truncation_cursor {
-                    return Err(invalid(INVALID_INBOX_PAGE));
-                }
-                Some(PullRequestInboxCursor::next(
-                    self.scope(),
-                    bucket,
-                    state,
-                    &next_page.to_string(),
-                )?)
-            }
-        };
+        let next = page
+            .next
+            .map(|url| following_inbox_cursor(self.scope(), bucket, state, current_page, &url))
+            .transpose()?;
         Ok(CapabilityOutcome::Available(PullRequestInboxPage::new(items, next, page.rate_limit)?))
     }
+}
+
+pub(crate) fn inbox_page_number(cursor: &PullRequestInboxCursor) -> Result<u32> {
+    match cursor.checkpoint() {
+        None => Ok(FIRST_PROVIDER_PAGE_NUMBER),
+        Some(checkpoint) => parse_inbox_page(checkpoint, cursor.state()),
+    }
+}
+
+pub(crate) fn following_inbox_cursor(
+    scope: &AccountScope,
+    bucket: PrInboxBucket,
+    state: PrInboxStateScope,
+    current_page: u32,
+    next_url: &Url,
+) -> Result<PullRequestInboxCursor> {
+    let next_page = extract_page_number(next_url)?;
+    if next_page <= current_page {
+        return Err(invalid(REPEATED_INBOX_PAGE));
+    }
+    let page_bound = inbox_page_bound(state);
+    let is_truncation_cursor = current_page == page_bound && next_page == page_bound + 1;
+    if next_page > page_bound && !is_truncation_cursor {
+        return Err(invalid(INVALID_INBOX_PAGE));
+    }
+    PullRequestInboxCursor::next(scope, bucket, state, &next_page.to_string())
 }
 
 fn parse_inbox_page(checkpoint: &str, state: PrInboxStateScope) -> Result<u32> {

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 use crate::contract::time::Clock;
@@ -197,11 +197,12 @@ impl PullRequestInboxCursor {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PullRequestInboxPage {
     items: Vec<PullRequestInboxItem>,
     next: Option<PullRequestInboxCursor>,
     rate_limit: RateLimit,
+    row_error: Option<Error>,
 }
 
 impl PullRequestInboxPage {
@@ -213,7 +214,15 @@ impl PullRequestInboxPage {
         if items.len() > MAX_PULL_REQUESTS_PER_PAGE {
             return Err(invalid(INBOX_PAGE_TOO_LARGE));
         }
-        Ok(Self { items, next, rate_limit })
+        Ok(Self { items, next, rate_limit, row_error: None })
+    }
+
+    pub fn with_row_error(self, row_error: Option<Error>) -> Self {
+        Self { row_error, ..self }
+    }
+
+    pub fn row_error(&self) -> Option<&Error> {
+        self.row_error.as_ref()
     }
 
     pub fn without_rate_limit(self) -> Self {

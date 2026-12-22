@@ -166,7 +166,7 @@ mod github_merge {
         let mut row = model.selected_row().expect("selected PR").clone();
         row.provider_kind = Some(ProviderKind::GitHub);
         row.detail.draft = false;
-        row.head = Some(PullRequestHead { oid: "abc".into(), branch: "topic".into() });
+        row.head = Some(PullRequestHead { oid: "abc".into(), branch: Some("topic".into()) });
         row
     }
 

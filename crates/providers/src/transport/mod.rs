@@ -72,8 +72,9 @@ use headers::{
 use jitter::{Jitter, SystemJitter};
 use list_pages::{ListPageCache, is_full_page};
 use pagination::{
-    DEFAULT_PAGE_SIZE, FIRST_PROVIDER_PAGE_NUMBER, MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, Page,
-    PageCursor, RateLimit, next_page,
+    DEFAULT_PAGE_SIZE, FIRST_PROVIDER_PAGE_NUMBER, FORGEJO_PAGE_SIZE, FORGEJO_PAGE_SIZE_PARAMETER,
+    MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, Page, PageCursor, RateLimit, continues_by_count,
+    next_page, total_count,
 };
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
@@ -259,6 +260,8 @@ const READ_POST_COMMIT_FAULT: &str =
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
 const GITHUB_LIST_FIELDS: [&str; 4] = ["check_runs", "jobs", "workflow_runs", "items"];
+const FORGEJO_LIST_FIELDS: [&str; 1] = ["data"];
+const SINGLE_ROW_PAGE: &str = "1";
 const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
@@ -1311,7 +1314,7 @@ impl ApiClient {
         let login = crate::wire::text(
             &value,
             match self.scope().instance().kind() {
-                ProviderKind::GitHub => "login",
+                ProviderKind::GitHub | ProviderKind::Forgejo => "login",
                 ProviderKind::GitLab => "username",
             },
         )?;
@@ -1526,6 +1529,22 @@ impl ApiClient {
         Ok(CapabilityOutcome::Available(response.body))
     }
 
+    pub(crate) async fn text(&self, segments: &[&str]) -> Result<Vec<u8>> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response =
+            self.request_expecting(Method::GET, url.clone(), None, BodyExpectation::Opaque).await?;
+        self.check_status(&url, &response)?;
+        Ok(response.body)
+    }
+
+    pub(crate) async fn listed_total(&self, segments: &[&str]) -> Result<Option<u64>> {
+        let query = [(FORGEJO_PAGE_SIZE_PARAMETER, SINGLE_ROW_PAGE.to_owned())];
+        let url = self.credential.origin().resolve(segments, &query)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        self.check_status(&url, &response)?;
+        total_count(&response.headers)
+    }
+
     pub async fn page(
         &self,
         segments: &[&str],
@@ -1681,6 +1700,15 @@ impl ApiClient {
         )?))
     }
 
+    pub(crate) fn page_query(&self) -> Vec<(&'static str, String)> {
+        match self.scope().instance().kind() {
+            ProviderKind::GitHub | ProviderKind::GitLab => crate::github::page_query(),
+            ProviderKind::Forgejo => {
+                vec![(FORGEJO_PAGE_SIZE_PARAMETER, FORGEJO_PAGE_SIZE.to_string())]
+            }
+        }
+    }
+
     fn page_url(
         &self,
         segments: &[&str],
@@ -1719,10 +1747,10 @@ impl ApiClient {
         self.check_status(url, response)?;
         let current_page = page_number(url)?;
         visited_pages.insert(current_page);
-        let next = next_page(&response.headers, self.credential.origin())?
+        let linked = next_page(&response.headers, self.credential.origin())?
             .map(|link| self.following_url(endpoint, link, alternate_path))
             .transpose()?;
-        if let Some(next) = &next {
+        if let Some(next) = &linked {
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
                 return Err(Error::ProviderPageRepeated);
@@ -1732,13 +1760,25 @@ impl ApiClient {
             }
         }
         let value = self.decode_response(response, url, Method::GET.as_str())?;
-        let listed = GITHUB_LIST_FIELDS.iter().find(|field| {
-            self.scope().instance().kind() == ProviderKind::GitHub && value.get(**field).is_some()
-        });
-        let items = match listed {
+        let kind = self.scope().instance().kind();
+        let fields: &[&str] = match kind {
+            ProviderKind::GitHub => &GITHUB_LIST_FIELDS,
+            ProviderKind::Forgejo => &FORGEJO_LIST_FIELDS,
+            ProviderKind::GitLab => &[],
+        };
+        let listed = fields.iter().find(|field| value.get(**field).is_some());
+        let mut items = match listed {
             Some(field) => crate::wire::list(&value, field)?.clone(),
             None => crate::wire::root_list(&value, "items")?.clone(),
         };
+        let counted = linked.is_none()
+            && kind == ProviderKind::Forgejo
+            && continues_by_count(&response.headers, url.path(), current_page, items.len())?;
+        let next =
+            if counted { Some(numbered_page_url(endpoint, current_page + 1)) } else { linked };
+        if kind == ProviderKind::Forgejo {
+            items.retain(|item| !item.is_null());
+        }
         Ok(Page {
             items,
             next,
@@ -1819,7 +1859,9 @@ impl ApiClient {
         }
         self.check_write_status(&url, &response, self.call(None))
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
-        if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
+        let may_be_empty = response.status == StatusCode::NO_CONTENT
+            || self.scope().instance().kind() == ProviderKind::Forgejo;
+        if may_be_empty && response.body.is_empty() {
             return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
         }
         match self.decode_response(&response, &url, &operation) {
@@ -2414,7 +2456,7 @@ impl ApiClient {
                 headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
                 headers.insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
             }
-            ProviderKind::GitLab => {
+            ProviderKind::GitLab | ProviderKind::Forgejo => {
                 headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
             }
         }
@@ -2745,7 +2787,8 @@ fn oversized_detail(bytes_read: u64) -> String {
 }
 
 fn oversized_response(bytes_read: u64) -> TransportFault {
-    TransportFault::with_error(ConnectionFailure::Protocol, invalid(&oversized_detail(bytes_read)))
+    let error = Error::ProviderResponseOversized { reason: oversized_detail(bytes_read) };
+    TransportFault::with_error(ConnectionFailure::Protocol, error)
 }
 
 fn decode_body(response: &HttpResponse, context: &str) -> Result<Value> {

@@ -210,8 +210,11 @@ pub fn repo_pr_comments(count: i64) -> String {
     if count == 1 { "1 comment".to_owned() } else { format!("{count} comments") }
 }
 
-pub fn repo_pr_branches(head: &str, base: &str) -> String {
-    format!("{head} → {base}")
+pub fn repo_pr_branches(head: Option<&str>, base: &str) -> String {
+    match head {
+        Some(head) => format!("{head} → {base}"),
+        None => format!("No branch → {base}"),
+    }
 }
 pub const REPO_PR_SELECT_PROMPT: &str = "Select a pull request";
 pub const REPO_PR_SELECT_DETAIL: &str =

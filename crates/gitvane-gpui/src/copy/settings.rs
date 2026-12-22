@@ -286,7 +286,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
 pub fn page_description(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => {
-            "Connect or disconnect GitHub and GitLab accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
+            "Connect or disconnect GitHub, GitLab and Forgejo accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
         }
         ManagedPage::TeamSpace => super::SPACE_PAGE_DESCRIPTION,
         ManagedPage::ModelProviders => "Manage model providers and their connections.",

@@ -50,7 +50,7 @@ pub const PR_SHOW_ALL: &str = "Show all";
 pub const PR_FILTER_EMPTY: &str = "No pull requests match this view";
 pub const PR_NO_ACCOUNT: &str = "No provider account connected";
 pub const PR_NO_ACCOUNT_DETAIL: &str =
-    "Connect a GitHub or GitLab account to see your pull requests.";
+    "Connect a GitHub, GitLab or Forgejo account to see your pull requests.";
 pub const PR_OPEN_ACCOUNTS: &str = "Open accounts settings";
 pub const PR_REFRESH: &str = "Sync";
 pub const PR_VIEW_EMPTY: &str = "No pull requests yet";

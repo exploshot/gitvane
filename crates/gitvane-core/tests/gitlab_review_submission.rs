@@ -189,7 +189,8 @@ mod reconcile_tests {
     use std::sync::{Arc, Mutex};
 
     use gitvane_core::provider_adapter::{
-        Adapter, ReviewPresence, ReviewSubmission, reconcile_review,
+        Adapter, ProviderCommentWrite, ReviewPresence, ReviewSubmission, reconcile_review,
+        submit_review, write_review_comment,
     };
     use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
     use providers::contract::dto::{DiffSide, DraftComment, ReviewVerdict};
@@ -203,7 +204,7 @@ mod reconcile_tests {
     use reqwest::header::{DATE, HeaderMap, HeaderValue};
     use reqwest::{Method, Request, StatusCode};
     use serde_json::{Value, json};
-    use shared_types::provider::ProviderRepository;
+    use shared_types::provider::{ProviderRepository, ProviderStartPendingRequest};
 
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const OTHER_HEAD: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -273,6 +274,7 @@ mod reconcile_tests {
         });
         let (api, web) = match kind {
             ProviderKind::GitLab => ("https://gitlab.com/api/v4", "https://gitlab.com"),
+            ProviderKind::Forgejo => ("https://codeberg.org/api/v1", "https://codeberg.org"),
             ProviderKind::GitHub => ("https://api.github.com", "https://github.com"),
         };
         let instance = ProviderInstance::new(
@@ -579,5 +581,68 @@ mod reconcile_tests {
             &fixture,
             &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, DRAFT_NOTES_PATH],
         );
+    }
+
+    // see NGG-4244
+    #[tokio::test]
+    async fn a_forgejo_draft_stays_local_until_one_submit_sends_all_of_it() {
+        let repository = || {
+            response(json!({"id": TARGET_PROJECT_ID, "full_name": "group/project", "fork": false,
+                "html_url": "https://codeberg.org/group/project"}))
+        };
+        let branch = |name: &str, head: &str| {
+            json!({"repo": {"id": TARGET_PROJECT_ID, "full_name": "group/project"},
+                "ref": name, "sha": head})
+        };
+        let before_send = |reviews: Value| {
+            let pull = response(json!({"id": 900, "number": 7, "title": "Review", "body": "",
+                "state": "open", "user": {"login": "author"},
+                "head": branch(SOURCE_BRANCH, HEAD), "base": branch("main", BASE),
+                "html_url": "https://codeberg.org/group/project/pulls/7",
+                "created_at": CREATED, "updated_at": CREATED}));
+            vec![repository(), pull, repository(), response(reviews)]
+        };
+        let review = |state: &str| {
+            json!({"id": 5, "user": {"id": 1, "login": USERNAME}, "state": state,
+                "body": SUMMARY_BODY, "commit_id": HEAD})
+        };
+        let draft = || {
+            let mut draft = submission(ReviewVerdict::ChangesRequested, SUMMARY_BODY, INLINE_BODY);
+            let first = draft.comments[0].clone();
+            draft.comments.push(DraftComment { side: DiffSide::Original, ..first });
+            draft
+        };
+
+        let unsent = fixture(ProviderKind::Forgejo, Vec::new());
+        let start = ProviderCommentWrite::StartPending(ProviderStartPendingRequest {
+            repository: unsent.repository.clone(),
+            number: 7,
+            expected_head: HEAD.into(),
+            body: Some(SUMMARY_BODY.into()),
+        });
+        assert!(write_review_comment(&unsent.adapter, true, start).await.is_err());
+        assert!(unsent.transport.requests.lock().unwrap().is_empty());
+
+        let mut replies = before_send(json!([]));
+        replies.push(response(review("REQUEST_CHANGES")));
+        let sent = fixture(ProviderKind::Forgejo, replies);
+        let receipt = submit_review(&sent.adapter, true, &sent.repository, draft()).await.unwrap();
+        assert!(receipt.confirmed);
+        let requests = sent.transport.requests.lock().unwrap();
+        let writes: Vec<_> =
+            requests.iter().filter(|request| request.method() != Method::GET).collect();
+        assert_eq!(writes.len(), 1);
+        let body: Value =
+            serde_json::from_slice(writes[0].body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["event"], "REQUEST_CHANGES");
+        assert_eq!(body["body"], SUMMARY_BODY);
+        assert_eq!(body["comments"].as_array().unwrap().len(), 2);
+        drop(requests);
+
+        let held = fixture(ProviderKind::Forgejo, before_send(json!([review("PENDING")])));
+        assert!(submit_review(&held.adapter, true, &held.repository, draft()).await.is_err());
+        let requests = held.transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(requests.iter().all(|request| request.method() == Method::GET));
     }
 }

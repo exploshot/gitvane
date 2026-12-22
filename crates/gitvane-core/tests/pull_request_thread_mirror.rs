@@ -1,5 +1,4 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::pull_request_snapshots::snapshot_source;
@@ -9,12 +8,10 @@ use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-};
+use providers::transport::{ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Request, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
@@ -22,15 +19,10 @@ use store::{
 };
 use workspace_runtime::pull_request_snapshot::DeltaSource;
 
-const API_ORIGIN: &str = "https://gitlab.com/api/v4";
-const WEB_ORIGIN: &str = "https://gitlab.com";
-const CANONICAL_ORIGIN: &str = "https://gitlab.com:443";
-const HOST: &str = "gitlab.com";
 const ACCOUNT_ID: &str = "1";
 const REMOTE_REPOSITORY_ID: &str = "42";
 const FULL_PATH: &str = "group/project";
 const LOGIN: &str = "viewer";
-const CREDENTIAL: &str = "keychain:gitlab.com/1";
 const TOKEN: &str = "fixture-token-never-live";
 const ETAG: &str = "\"discussions-v1\"";
 const ETAG_HEADER: &str = "etag";
@@ -38,15 +30,43 @@ const DATE_HEADER: &str = "date";
 const SERVER_DATE: &str = "Tue, 15 Dec 2026 12:00:00 GMT";
 const NUMBER: u64 = 7;
 const EXPECTED_UPSERTS: usize = 1;
+const HEAD_OID: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
+const TIMESTAMP: &str = "2026-12-01T10:00:00Z";
+const GITLAB: Host = Host {
+    kind: ProviderKind::GitLab,
+    stored: StoredProviderKind::GitLab,
+    name: "gitlab.com",
+    api_origin: "https://gitlab.com/api/v4",
+};
+const GITHUB: Host = Host {
+    kind: ProviderKind::GitHub,
+    stored: StoredProviderKind::GitHub,
+    name: "github.com",
+    api_origin: "https://api.github.com",
+};
 
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
+#[derive(Clone, Copy)]
+struct Host {
+    kind: ProviderKind,
+    stored: StoredProviderKind,
+    name: &'static str,
+    api_origin: &'static str,
 }
 
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+impl Host {
+    fn web_origin(self) -> String {
+        format!("https://{}", self.name)
+    }
+}
+
+struct RoutedTransport(Vec<(&'static str, HttpResponse)>);
+
+impl HttpTransport for RoutedTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
         Box::pin(async move {
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+            let path = request.url().path();
+            let reply = self.0.iter().find(|(suffix, _)| path.ends_with(suffix));
+            Ok(reply.expect("unexpected provider request").1.clone())
         })
     }
 }
@@ -59,7 +79,15 @@ impl SubmissionConnection for Connection {
     }
 }
 
-fn discussions_reply() -> TransportResult {
+fn reply(body: &Value) -> HttpResponse {
+    HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(body).unwrap(),
+    }
+}
+
+fn discussions_reply() -> HttpResponse {
     let body = json!([{
         "id": "aaaa1111",
         "notes": [{
@@ -72,37 +100,39 @@ fn discussions_reply() -> TransportResult {
             "resolved": false
         }]
     }]);
-    let mut headers = HeaderMap::new();
-    headers.append(
+    let mut reply = reply(&body);
+    reply.headers.append(
         HeaderName::from_bytes(ETAG_HEADER.as_bytes()).unwrap(),
         HeaderValue::from_str(ETAG).unwrap(),
     );
-    headers.append(
+    reply.headers.append(
         HeaderName::from_bytes(DATE_HEADER.as_bytes()).unwrap(),
         HeaderValue::from_str(SERVER_DATE).unwrap(),
     );
-    Ok(HttpResponse { status: StatusCode::OK, headers, body: serde_json::to_vec(&body).unwrap() })
+    reply
 }
 
-fn connection() -> Arc<dyn SubmissionConnection> {
+fn connection(
+    host: Host,
+    replies: Vec<(&'static str, HttpResponse)>,
+) -> Arc<dyn SubmissionConnection> {
     let instance = ProviderInstance::new(
-        ProviderKind::GitLab,
+        host.kind,
         Deployment::Cloud,
-        InstanceOrigin::parse(API_ORIGIN).unwrap(),
-        InstanceOrigin::parse(WEB_ORIGIN).unwrap(),
+        InstanceOrigin::parse(host.api_origin).unwrap(),
+        InstanceOrigin::parse(&host.web_origin()).unwrap(),
     );
     let scope = AccountScope::new(instance, AccountId::new(ACCOUNT_ID).unwrap());
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
-        AuthScheme::default_for(ProviderKind::GitLab),
+        AuthScheme::default_for(host.kind),
         ApiToken::new(TOKEN).unwrap(),
     )
     .unwrap();
-    let transport =
-        Arc::new(ScriptedTransport { replies: Mutex::new(VecDeque::from([discussions_reply()])) });
+    let transport = Arc::new(RoutedTransport(replies));
     let adapter = Adapter::for_kind(
-        ProviderKind::GitLab,
+        host.kind,
         ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
     )
     .unwrap();
@@ -111,16 +141,21 @@ fn connection() -> Arc<dyn SubmissionConnection> {
 
 async fn seeded_store(
     directory: &tempfile::TempDir,
+    host: Host,
 ) -> (Arc<store::SqlStore>, PullRequestSnapshotKey) {
     let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
     let account = ProviderAccountRecord {
         id: RecordId::generate().unwrap(),
-        provider_kind: StoredProviderKind::GitLab,
+        provider_kind: host.stored,
         deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse(HOST).unwrap(),
-        origin: CANONICAL_ORIGIN.to_owned(),
+        host: ProviderHost::parse(host.name).unwrap(),
+        origin: format!("{}:443", host.web_origin()),
         remote_account_id: ACCOUNT_ID.to_owned(),
-        credential_reference: CredentialReference::parse(CREDENTIAL).unwrap(),
+        credential_reference: CredentialReference::parse(&format!(
+            "keychain:{}/{ACCOUNT_ID}",
+            host.name
+        ))
+        .unwrap(),
         login: Some(LOGIN.to_owned()),
     };
     sql.upsert_provider_account(account.clone()).await.unwrap();
@@ -142,8 +177,9 @@ async fn seeded_store(
 #[tokio::test]
 async fn a_rejected_thread_mirror_commits_the_comments_without_a_validator_and_is_reported() {
     let directory = tempfile::tempdir().unwrap();
-    let (sql, key) = seeded_store(&directory).await;
-    let source = snapshot_source(&sql, directory.path(), connection(), &key).await.unwrap();
+    let (sql, key) = seeded_store(&directory, GITLAB).await;
+    let connection = connection(GITLAB, vec![("/discussions", discussions_reply())]);
+    let source = snapshot_source(&sql, directory.path(), connection, &key).await.unwrap();
     sql.close().await.unwrap();
 
     let delta = source.threads_since(None).await.unwrap();
@@ -152,4 +188,45 @@ async fn a_rejected_thread_mirror_commits_the_comments_without_a_validator_and_i
     assert!(delta.mark.validator.is_none());
     assert!(source.take_mirror_failure().await.is_some());
     assert!(source.take_mirror_failure().await.is_none());
+}
+
+#[tokio::test]
+async fn a_finished_job_leaves_only_its_newest_status_in_the_snapshot() {
+    let branch = |name: &str| json!({"ref": name, "sha": HEAD_OID, "repo": {"id": 42, "full_name": FULL_PATH}});
+    let status = |id: u64, context: &str, state: &str| {
+        json!({"id": id, "context": context, "state": state,
+            "created_at": TIMESTAMP, "updated_at": TIMESTAMP})
+    };
+    let repository = json!({"id": 42, "full_name": FULL_PATH, "fork": false,
+        "default_branch": "main", "html_url": "https://github.com/group/project",
+        "permissions": {"pull": true, "push": false, "admin": false}});
+    let pull = json!({"id": 900, "number": NUMBER, "title": "title", "body": "", "state": "open",
+        "draft": false, "user": {"login": LOGIN}, "head": branch("topic"), "base": branch("main"),
+        "html_url": "https://github.com/group/project/pull/7",
+        "created_at": TIMESTAMP, "updated_at": TIMESTAMP});
+    let statuses = json!([
+        status(2, "build", "pending"),
+        status(3, "build", "success"),
+        status(4, "lint", "success"),
+        status(1, "build", "pending"),
+    ]);
+    let replies = vec![
+        ("/repos/group/project", reply(&repository)),
+        ("/pulls/7", reply(&pull)),
+        ("/check-runs", reply(&json!({"total_count": 0, "check_runs": []}))),
+        ("/statuses", reply(&statuses)),
+    ];
+    let directory = tempfile::tempdir().unwrap();
+    let (sql, key) = seeded_store(&directory, GITHUB).await;
+    let source =
+        snapshot_source(&sql, directory.path(), connection(GITHUB, replies), &key).await.unwrap();
+
+    let delta = source.checks(HEAD_OID.to_owned(), None).await.unwrap();
+
+    let kept: Vec<(&str, Option<&str>)> = delta
+        .upserts
+        .iter()
+        .map(|check| (check.id.as_str(), check.body.conclusion.as_deref()))
+        .collect();
+    assert_eq!(kept, [("3", Some("success")), ("4", Some("success"))]);
 }

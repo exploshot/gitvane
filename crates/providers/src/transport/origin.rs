@@ -22,6 +22,7 @@ const INVALID_GITLAB_API_ORIGIN: &str = "GitLab API origin must end in /api/v4";
 const GITLAB_REST_SUFFIX: &str = "/api/v4";
 const GITLAB_GRAPHQL_SUFFIX: &str = "/api/graphql";
 pub const GHES_REST_SUFFIX: &str = "/api/v3";
+pub const FORGEJO_REST_SUFFIX: &str = "/api/v1";
 const GHES_GRAPHQL_SUFFIX: &str = "/api/graphql";
 const INVALID_GHES_API_ORIGIN: &str = "GitHub Enterprise Server API origin must end in /api/v3";
 

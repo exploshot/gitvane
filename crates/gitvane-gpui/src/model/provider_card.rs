@@ -193,7 +193,7 @@ impl CardView {
                             (
                                 copy::PROVIDER_CARD_BRANCHES,
                                 plain([copy::repo_pr_branches(
-                                    &request.source_branch,
+                                    request.source_branch.as_deref(),
                                     &request.target_branch,
                                 )]),
                             ),
@@ -223,6 +223,7 @@ impl CardView {
         let source = match issue.source {
             ProviderKind::GitHub => copy::ISSUES_SOURCE_GITHUB,
             ProviderKind::GitLab => copy::ISSUES_SOURCE_GITLAB,
+            ProviderKind::Forgejo => copy::ISSUES_SOURCE_FORGEJO,
         };
         Self {
             target: CardTarget::Issue,

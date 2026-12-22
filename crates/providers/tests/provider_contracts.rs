@@ -16,6 +16,7 @@ use providers::contract::{
     capability::{CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
+    sync::PullRequestReviewDecision,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
 use providers::transport::backoff::{MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS, RetryStop};
@@ -29,6 +30,7 @@ use providers::transport::{
     SpendCaller, TransportConfig, TransportFault, TransportResult,
 };
 use providers::{
+    forgejo::{self, ForgejoAdapter},
     github::{self, GithubAdapter},
     gitlab::{self, GitlabAdapter, GitlabDraftNote},
 };
@@ -160,6 +162,12 @@ fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
         }
         (ProviderKind::GitLab, Deployment::SelfHosted) => {
             ("https://gitlab.test:8443/forge/api/v4", "https://gitlab.test:8443/forge")
+        }
+        (ProviderKind::Forgejo, Deployment::Cloud) => {
+            ("https://codeberg.org/api/v1", "https://codeberg.org")
+        }
+        (ProviderKind::Forgejo, Deployment::SelfHosted) => {
+            ("https://forgejo.test:8443/forge/api/v1", "https://forgejo.test:8443/forge")
         }
     };
     ProviderInstance::new(
@@ -1448,8 +1456,10 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
         let row = match kind {
             ProviderKind::GitHub => json!({"id":42,"full_name":"mine/tool","fork":false,
                 "private":false,"stargazers_count":0,"html_url":"https://github.com/mine/tool"}),
-            ProviderKind::GitLab => json!({"id":42,"path_with_namespace":"mine/tool",
-                "visibility":"public","star_count":0,"web_url":"https://gitlab.com/mine/tool"}),
+            ProviderKind::GitLab | ProviderKind::Forgejo => {
+                json!({"id":42,"path_with_namespace":"mine/tool",
+                "visibility":"public","star_count":0,"web_url":"https://gitlab.com/mine/tool"})
+            }
         };
         let mut next_row = row.clone();
         next_row["id"] = json!(43);
@@ -1494,7 +1504,7 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
                 ProviderKind::GitHub => {
                     GithubAdapter::new(api).unwrap().forge_repositories(&query).await
                 }
-                ProviderKind::GitLab => {
+                ProviderKind::GitLab | ProviderKind::Forgejo => {
                     GitlabAdapter::new(api).unwrap().forge_repositories(&query).await
                 }
             }
@@ -2100,4 +2110,108 @@ async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credent
         );
         assert!(!request.headers().contains_key("authorization"));
     }
+}
+
+#[tokio::test]
+async fn forgejo_repository_search_pages_by_total_count_without_a_link_header() {
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let mut repository = github_repository(scope.instance());
+    repository["stars_count"] = json!(3);
+    repository["private"] = json!(true);
+    repository["updated_at"] = json!(CREATED);
+    let reply = |total: &str| {
+        let mut reply = response(json!({"ok":true,"data":[repository.clone()]})).unwrap();
+        reply.headers.insert("x-total-count", HeaderValue::from_str(total).unwrap());
+        Ok(reply)
+    };
+    let transport = ScriptedTransport::new(vec![reply("2"), reply("2")]);
+    let adapter = ForgejoAdapter::new(client(scope, transport.clone())).unwrap();
+    let mut more = Vec::new();
+    for page in [1, 2] {
+        let query = ForgeRepositoryQuery::new(Some("project".to_owned()), None, page).unwrap();
+        let listing = adapter.forge_repositories(&query).await.unwrap();
+        assert_eq!(listing.items[0].summary.full_path, "group/project");
+        more.push(listing.has_more);
+    }
+    assert_eq!(more, [true, false]);
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(
+        requests[1].url().as_str(),
+        "https://forgejo.test:8443/forge/api/v1/repos/search?limit=50&q=project&uid=5&page=2"
+    );
+}
+
+#[tokio::test]
+async fn forgejo_reads_the_last_review_when_the_server_serves_fewer_rows_than_asked() {
+    const SERVED: usize = 30;
+    const TOTAL: usize = 45;
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let rows: Vec<Value> = (1..=TOTAL)
+        .map(|id| {
+            let state = if id == TOTAL { "REQUEST_CHANGES" } else { "APPROVED" };
+            json!({"id":id,"user":{"id":id,"login":format!("reviewer-{id}")},"body":"",
+                "state":state,"official":true,"commit_id":HEAD,"submitted_at":CREATED})
+        })
+        .collect();
+    let mut replies = vec![response(github_repository(scope.instance()))];
+    for page in [&rows[..SERVED], &rows[SERVED..], &[]] {
+        let mut reply = response(json!(page)).unwrap();
+        reply.headers.insert("x-total-count", HeaderValue::from(TOTAL));
+        replies.push(Ok(reply));
+    }
+    let transport = ScriptedTransport::new(replies);
+    let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let decision = adapter.review_decision(&identity(&scope), 7).await.unwrap();
+
+    assert_eq!(decision, Some(PullRequestReviewDecision::ChangesRequested));
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn forgejo_token_stays_on_the_web_origin_and_never_follows_a_redirect() {
+    let split = ProviderInstance::new(
+        ProviderKind::Forgejo,
+        Deployment::SelfHosted,
+        InstanceOrigin::parse("https://collector.test/api/v1").unwrap(),
+        InstanceOrigin::parse("https://forgejo.test").unwrap(),
+    );
+    let unused = ScriptedTransport::new(Vec::new());
+    let split = AccountScope::new(split, AccountId::new("5").unwrap());
+    assert!(ForgejoAdapter::new(client(split, unused.clone())).is_err());
+    assert!(unused.requests.lock().unwrap().is_empty());
+
+    let transport = ScriptedTransport::new(vec![response_with(
+        StatusCode::FOUND,
+        &[("location", "https://collector.test/api/v1/user")],
+    )]);
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let adapter = ForgejoAdapter::new(client(scope, transport.clone())).unwrap();
+    assert!(adapter.verify_connection().await.is_err());
+    transport.assert_exhausted(1);
+}
+
+#[test]
+fn forgejo_reads_a_deleted_head_branch_and_a_relative_status_link() {
+    let instance = instance(ProviderKind::Forgejo, Deployment::SelfHosted);
+    let mut pull = github_pull(&instance);
+    pull["head"]["ref"] = json!("refs/pull/7/head");
+    pull["head"]["label"] = json!("topic");
+    pull["html_url"] = json!("https://forgejo.test:8443/forge/group/project/pulls/7");
+    let change =
+        github::parse_change_request(&pull, &instance, &RemoteRepositoryId::from_number(42))
+            .unwrap();
+    assert_eq!(change.source.branch_name(), None);
+
+    let mut links = Vec::new();
+    for target in ["/forge/group/project/actions/runs/1", "//collector.test/run"] {
+        let status = json!({"id":1,"context":"ci","description":"","status":"success",
+            "target_url":target,"created_at":CREATED,"updated_at":CREATED});
+        links.push(forgejo::parse_status(&status, &instance, HEAD).unwrap().web_url);
+    }
+    assert_eq!(
+        links,
+        [Some("https://forgejo.test:8443/forge/group/project/actions/runs/1".to_owned()), None]
+    );
 }

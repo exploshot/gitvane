@@ -8,9 +8,7 @@ use crate::contract::{
     identity::{RemoteRepositoryId, RepositoryIdentity},
     time::Timestamp,
 };
-use crate::github::{
-    GithubAdapter, borrow_path, login_or_ghost, page_query, parse_review, positive_number,
-};
+use crate::github::{GithubAdapter, borrow_path, login_or_ghost, parse_review, positive_number};
 use crate::github_graphql::{
     PullRequestConversationProbe, PullRequestReviewThreads, ReviewThreadComments,
     pull_request_conversation_probe, pull_request_review_threads, review_thread_comments,
@@ -35,7 +33,7 @@ const PULL_REQUEST_UPDATED_FIELD: &str = "pullRequest.updatedAt";
 const MAX_SERVER_CLOCK_SKEW_SECONDS: i64 = 300;
 const SERVER_DATE_FIELD: &str = "Date";
 
-fn truncated(subject: &'static str, retrieved: usize) -> Error {
+pub(crate) fn truncated(subject: &'static str, retrieved: usize) -> Error {
     Error::ProviderConversationTruncated { subject, retrieved }
 }
 
@@ -272,7 +270,7 @@ impl GithubAdapter {
         Err(truncated(THREAD_COMMENTS_SUBJECT, thread.comments.len()))
     }
 
-    async fn collect_pages<T>(
+    pub(crate) async fn collect_pages<T>(
         &self,
         path: &[String],
         parse: impl Fn(&Value) -> Result<T>,
@@ -280,7 +278,8 @@ impl GithubAdapter {
         let mut items = Vec::new();
         let mut cursor = PageCursor::First;
         for _ in 0..MAX_CONVERSATION_PAGES {
-            let page = self.client().page(&borrow_path(path), &page_query(), cursor).await?;
+            let page =
+                self.client().page(&borrow_path(path), &self.client().page_query(), cursor).await?;
             let following = page.cursor();
             for value in &page.items {
                 items.push(parse(value)?);
@@ -294,7 +293,7 @@ impl GithubAdapter {
     }
 }
 
-fn parse_issue_comment(value: &Value) -> Result<GithubReviewComment> {
+pub(crate) fn parse_issue_comment(value: &Value) -> Result<GithubReviewComment> {
     Ok(GithubReviewComment {
         comment: ReviewComment {
             id: wire::count(value, "id")?.to_string(),

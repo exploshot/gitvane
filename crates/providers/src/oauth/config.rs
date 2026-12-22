@@ -37,6 +37,9 @@ pub const GITLAB_READ_ONLY_SCOPES: [&str; 1] = ["read_api"];
 
 pub const MAX_CLIENT_ID_BYTES: usize = 255;
 
+pub const UNSUPPORTED_SIGN_IN: &str = "this provider is connected with an access token";
+const NO_CLIENT_ID_VARIABLE: &str = "";
+const NO_CLIENT_ID: &str = "";
 const INVALID_CLIENT_ID: &str = "provider OAuth client identifier is invalid";
 
 const BUILD_GITHUB_CLIENT_ID: Option<&str> = option_env!("GITVANE_GITHUB_CLIENT_ID");
@@ -53,6 +56,9 @@ impl OAuthClientConfig {
     }
 
     pub fn new(kind: ProviderKind, client_id: &str) -> Result<Self> {
+        if kind == ProviderKind::Forgejo {
+            return Err(unsupported_sign_in());
+        }
         let client_id = client_id.trim();
         let acceptable = !client_id.is_empty()
             && client_id.len() <= MAX_CLIENT_ID_BYTES
@@ -80,11 +86,16 @@ impl OAuthClientConfig {
     }
 }
 
+pub fn unsupported_sign_in() -> Error {
+    Error::Validation { reason: UNSUPPORTED_SIGN_IN.to_owned() }
+}
+
 pub fn scopes_for(kind: ProviderKind, profile: ProviderScopeProfile) -> Vec<String> {
     let scopes: &[&str] = match (kind, profile) {
         (ProviderKind::GitHub, _) => &GITHUB_SCOPES,
         (ProviderKind::GitLab, ProviderScopeProfile::Full) => &GITLAB_SCOPES,
         (ProviderKind::GitLab, ProviderScopeProfile::ReadOnly) => &GITLAB_READ_ONLY_SCOPES,
+        (ProviderKind::Forgejo, _) => &[],
     };
     scopes.iter().map(|scope| (*scope).to_owned()).collect()
 }
@@ -93,6 +104,7 @@ pub fn client_id_variable(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => GITHUB_CLIENT_ID_VARIABLE,
         ProviderKind::GitLab => GITLAB_CLIENT_ID_VARIABLE,
+        ProviderKind::Forgejo => NO_CLIENT_ID_VARIABLE,
     }
 }
 
@@ -124,6 +136,7 @@ pub fn api_origin(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => "https://api.github.com",
         ProviderKind::GitLab => "https://gitlab.com/api/v4",
+        ProviderKind::Forgejo => "https://codeberg.org/api/v1",
     }
 }
 
@@ -131,6 +144,7 @@ pub fn web_origin(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => "https://github.com",
         ProviderKind::GitLab => "https://gitlab.com",
+        ProviderKind::Forgejo => "https://codeberg.org",
     }
 }
 
@@ -164,6 +178,7 @@ fn build_client_id(kind: ProviderKind) -> Option<&'static str> {
     match kind {
         ProviderKind::GitHub => BUILD_GITHUB_CLIENT_ID,
         ProviderKind::GitLab => BUILD_GITLAB_CLIENT_ID,
+        ProviderKind::Forgejo => None,
     }
 }
 
@@ -171,5 +186,6 @@ fn default_client_id(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => GITHUB_REGISTERED_CLIENT_ID,
         ProviderKind::GitLab => GITLAB_REGISTERED_CLIENT_ID,
+        ProviderKind::Forgejo => NO_CLIENT_ID,
     }
 }

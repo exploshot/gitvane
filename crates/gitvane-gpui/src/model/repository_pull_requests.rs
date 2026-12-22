@@ -1076,10 +1076,9 @@ impl RepositoryPullRequestsModel {
             .iter()
             .find(|row| {
                 row.detail.state == Some(PrQueryState::Open)
-                    && row
-                        .head
-                        .as_ref()
-                        .is_some_and(|head| head.branch == head_branch && head.oid == head_oid)
+                    && row.head.as_ref().is_some_and(|head| {
+                        head.branch.as_deref() == Some(head_branch) && head.oid == head_oid
+                    })
             })
             .map_or(ReviewLookup::Absent, |row| {
                 ReviewLookup::Open(Box::new(ReviewTarget::from_row(row)))

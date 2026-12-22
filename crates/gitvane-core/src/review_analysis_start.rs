@@ -294,6 +294,9 @@ fn capture_source(source: ReviewComparisonBaseSource) -> ProviderReviewCandidate
             ProviderReviewCandidateSource::GithubPinnedCompare
         }
         ReviewComparisonBaseSource::GitlabDiffRefs => ProviderReviewCandidateSource::GitlabDiffRefs,
+        ReviewComparisonBaseSource::ForgejoMergeBase => {
+            ProviderReviewCandidateSource::ForgejoMergeBase
+        }
     }
 }
 
@@ -301,6 +304,7 @@ fn candidate_metadata(capture: &CapturedReview) -> String {
     let source = match capture.comparison_candidate.source {
         ReviewComparisonBaseSource::GithubPinnedCompare => "githubPinnedCompare",
         ReviewComparisonBaseSource::GitlabDiffRefs => "gitlabDiffRefs",
+        ReviewComparisonBaseSource::ForgejoMergeBase => "forgejoMergeBase",
     };
     match &capture.selected_version {
         Some(version) => {

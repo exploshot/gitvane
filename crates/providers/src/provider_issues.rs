@@ -7,10 +7,7 @@ use shared_types::{IssueComment, IssueDetails, IssueRelation, IssueSource};
 use crate::contract::dto::{UNCERTAIN_WRITE, WriteOutcome};
 use crate::contract::identity::{ProviderInstance, ProviderKind, RepositoryLocator};
 use crate::contract::time::Timestamp;
-use crate::transport::{
-    ApiClient,
-    pagination::{DEFAULT_PAGE_SIZE, PageCursor},
-};
+use crate::transport::{ApiClient, pagination::PageCursor};
 use crate::wire;
 
 const MIN_ISSUE_NUMBER: u64 = 1;
@@ -33,7 +30,7 @@ pub struct IssueRows {
 }
 
 pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> {
-    let query = [("per_page", DEFAULT_PAGE_SIZE.to_string())];
+    let query = client.page_query();
     let mut cursor = PageCursor::First;
     let mut items = Vec::new();
     for _ in 0..MAX_ISSUE_DETAIL_PAGES {
@@ -46,6 +43,16 @@ pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> 
         }
     }
     Ok(IssueRows { items, complete: false })
+}
+
+pub(crate) async fn comment_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> {
+    match client.scope().instance().kind() {
+        ProviderKind::Forgejo => {
+            let items = wire::root_list(&client.get(path).await?, "comments")?.clone();
+            Ok(IssueRows { items, complete: true })
+        }
+        ProviderKind::GitHub | ProviderKind::GitLab => issue_rows(client, path).await,
+    }
 }
 
 pub fn attach_details(
@@ -110,6 +117,19 @@ fn comment(
     })
 }
 
+pub fn linked_reference(
+    value: &Value,
+    instance: &ProviderInstance,
+) -> Result<Option<(IssueRelation, bool)>> {
+    if instance.kind() == ProviderKind::Forgejo {
+        return crate::forgejo::linked_reference(value, instance);
+    }
+    match github_reference(value, instance)? {
+        Some(relation) => Ok(Some((relation, github_reference_is_pull(value)?))),
+        None => Ok(None),
+    }
+}
+
 pub fn github_reference(
     value: &Value,
     instance: &ProviderInstance,
@@ -121,20 +141,27 @@ pub fn github_reference(
     if wire::text(source, "type")? != GITHUB_REFERENCE_TYPE {
         return Ok(None);
     }
-    let issue = wire::object(source, "issue")?;
+    referenced_issue(wire::object(source, "issue")?, instance, GITHUB_CROSS_REFERENCE).map(Some)
+}
+
+pub(crate) fn referenced_issue(
+    issue: &Value,
+    instance: &ProviderInstance,
+    relationship: &str,
+) -> Result<IssueRelation> {
     if wire::count(issue, "number")? < MIN_ISSUE_NUMBER {
         return Err(wire::rejected("number"));
     }
     let raw_url = wire::text(issue, "html_url")?;
     let url = Url::parse(&raw_url).map_err(|_| wire::rejected("html_url"))?;
     instance.web_origin().accept(&url)?;
-    Ok(Some(IssueRelation {
-        source: IssueSource::GitHub,
+    Ok(IssueRelation {
+        source: IssueSource::from(instance.kind()),
         id: raw_url.clone(),
         title: wire::text(issue, "title")?,
-        relationship: GITHUB_CROSS_REFERENCE.to_owned(),
+        relationship: relationship.to_owned(),
         web_url: Some(raw_url),
-    }))
+    })
 }
 
 pub fn github_reference_is_pull(value: &Value) -> Result<bool> {
@@ -207,6 +234,7 @@ pub fn github_issue(
 ) -> Result<Option<ProviderIssue>> {
     match value.get(GITHUB_PULL_REQUEST_MARKER) {
         Some(marker) if marker.is_object() => return Ok(None),
+        Some(Value::Null) if instance.kind() == ProviderKind::Forgejo => {}
         Some(_) => return Err(wire::rejected(GITHUB_PULL_REQUEST_MARKER)),
         None => {}
     }
@@ -248,8 +276,9 @@ fn issue(
     let number = wire::count(value, number_field)?;
     let raw_url = wire::text(value, url_field)?;
     let web_url = checked_issue_url(instance, locator, number, &raw_url, url_field)?;
-    let assignee_field = if instance.kind() == ProviderKind::GitHub { "login" } else { "username" };
-    let assignees = match value.get("assignees") {
+    let github_shaped = instance.kind() != ProviderKind::GitLab;
+    let assignee_field = if github_shaped { "login" } else { "username" };
+    let assignees = match value.get("assignees").filter(|assignees| !assignees.is_null()) {
         Some(_) => wire::list(value, "assignees")?
             .iter()
             .map(|person| wire::text(person, assignee_field))
@@ -263,7 +292,7 @@ fn issue(
     let assignee = assignees.first().cloned();
     let labels = match value.get("labels") {
         None => Vec::new(),
-        Some(_) if instance.kind() == ProviderKind::GitHub => wire::list(value, "labels")?
+        Some(_) if github_shaped => wire::list(value, "labels")?
             .iter()
             .map(|label| wire::text(label, "name"))
             .collect::<Result<Vec<_>>>()?,
@@ -278,16 +307,13 @@ fn issue(
             .collect::<Result<Vec<_>>>()?,
     };
     let state = match (instance.kind(), wire::text(value, "state")?.as_str()) {
-        (ProviderKind::GitHub, ISSUE_OPEN) | (ProviderKind::GitLab, ISSUE_OPENED) => {
-            ProviderRequestState::Open
-        }
+        (ProviderKind::GitHub | ProviderKind::Forgejo, ISSUE_OPEN)
+        | (ProviderKind::GitLab, ISSUE_OPENED) => ProviderRequestState::Open,
         (_, ISSUE_CLOSED) => ProviderRequestState::Closed,
         _ => return Err(wire::rejected("state")),
     };
-    let description_field =
-        if instance.kind() == ProviderKind::GitHub { "body" } else { "description" };
-    let comment_field =
-        if instance.kind() == ProviderKind::GitHub { "comments" } else { "user_notes_count" };
+    let description_field = if github_shaped { "body" } else { "description" };
+    let comment_field = if github_shaped { "comments" } else { "user_notes_count" };
     let description = wire::prose(value, description_field)?;
     Ok(ProviderIssue {
         number,

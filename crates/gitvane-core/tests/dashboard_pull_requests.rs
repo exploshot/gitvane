@@ -31,6 +31,7 @@ fn account(connection_id: &str, kind: ProviderKind, login: &str) -> ProviderAcco
     let (api_origin, web_origin) = match kind {
         ProviderKind::GitHub => (GITHUB_API, GITHUB_WEB),
         ProviderKind::GitLab => (GITLAB_API, GITLAB_WEB),
+        ProviderKind::Forgejo => ("https://codeberg.org/api/v1", "https://codeberg.org"),
     };
     ProviderAccountView {
         connection_id: connection_id.to_owned(),

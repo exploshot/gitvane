@@ -347,6 +347,7 @@ fn change_request_url(
     let kind = match account.provider_kind {
         StoredProviderKind::GitHub => ProviderKind::GitHub,
         StoredProviderKind::GitLab => ProviderKind::GitLab,
+        StoredProviderKind::Forgejo => ProviderKind::Forgejo,
     };
     let unreadable = || team_docs::rejected(TeamDocumentRejection::Encode);
     let mut url = Url::parse(&account.origin).map_err(|_| unreadable())?;

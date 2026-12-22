@@ -1,5 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
+use shared_types::forge_repository::CODEBERG_HOST;
 use shared_types::provider::{ProviderAccount, ProviderKind};
 use url::Url;
 
@@ -55,6 +56,8 @@ fn classify(host: &str) -> Option<ProviderKind> {
         Some(ProviderKind::GitHub)
     } else if host == GITLAB_HOST {
         Some(ProviderKind::GitLab)
+    } else if host == CODEBERG_HOST {
+        Some(ProviderKind::Forgejo)
     } else {
         None
     }

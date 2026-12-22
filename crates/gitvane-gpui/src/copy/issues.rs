@@ -83,6 +83,7 @@ pub const ISSUE_DETAILS_CLOSE: &str = "Close details";
 pub const ISSUES_SOURCE_ALL: &str = "All sources";
 pub const ISSUES_SOURCE_GITHUB: &str = "GitHub";
 pub const ISSUES_SOURCE_GITLAB: &str = "GitLab";
+pub const ISSUES_SOURCE_FORGEJO: &str = "Forgejo";
 pub const ISSUES_SOURCE_YOUTRACK: &str = "YouTrack";
 pub const ISSUES_SOURCE_JIRA: &str = "Jira";
 pub const ISSUES_SOURCE_UNKNOWN: &str = "Unknown source";

@@ -18,6 +18,7 @@ use crate::oauth::device::{
 };
 use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, insert_json_client_headers};
 use crate::oauth::secret::OAuthSecret;
+use crate::relay_session::{MessagePace, MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
 use crate::transport::HttpTransport;
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
@@ -200,11 +201,17 @@ fn checked_device_id(id: &str) -> Result<Uuid> {
 pub struct RelayClient {
     transport: Arc<dyn HttpTransport>,
     origin: RelayOrigin,
+    pacer: MessagePacer,
 }
 
 impl RelayClient {
     pub fn new(transport: Arc<dyn HttpTransport>, origin: RelayOrigin) -> Self {
-        Self { transport, origin }
+        Self { transport, origin, pacer: MessagePacer::new(SPACE_MESSAGE_PACE) }
+    }
+
+    pub fn paced(mut self, pace: MessagePace) -> Self {
+        self.pacer = MessagePacer::new(pace);
+        self
     }
 
     pub async fn watch(
@@ -219,9 +226,8 @@ impl RelayClient {
         &self,
         token: &OAuthSecret,
         limits: &git_engine::network_timeouts::NetworkTimeouts,
-    ) -> Result<crate::relay_session::RelaySession> {
-        use crate::relay_session::{RelaySession, SPACE_MESSAGE_PACE};
-        RelaySession::connect(&self.origin, token, limits, SPACE_MESSAGE_PACE).await
+    ) -> Result<RelaySession> {
+        RelaySession::connect(&self.origin, token, limits, self.pacer.clone()).await
     }
 
     pub(crate) async fn send(

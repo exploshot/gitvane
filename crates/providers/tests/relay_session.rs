@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use git_engine::network_timeouts::NetworkTimeouts;
-use providers::gitvane_account::RelayOrigin;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{
     BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_QUEUED_EVENTS, MAX_REPLACE_SEQS, MessagePace,
@@ -17,8 +16,11 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::gitvane_account_relay::client;
+
 const TOKEN: &str = "test-device-token";
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+const WATCHING: &str = r#"{"ev":"watching"}"#;
 const SPACE: &str = "07070707-0707-0707-0707-070707070707";
 const OTHER_SPACE: &str = "08080808-0808-0808-0808-080808080808";
 const BLOB: &[u8] = b"entry";
@@ -29,6 +31,8 @@ type Server = WebSocketStream<TcpStream>;
 enum Step {
     Read(String),
     Say(String),
+    Pause(Duration),
+    ReadPing,
 }
 
 fn read(text: &str) -> Step {
@@ -51,8 +55,14 @@ fn hash() -> BlobHash {
     BlobHash::parse(&hash_text()).unwrap()
 }
 
-fn limits() -> NetworkTimeouts {
-    NetworkTimeouts::from_overrides(Some("1000"), Some("1000")).unwrap()
+fn limits(server_milliseconds: i32) -> NetworkTimeouts {
+    NetworkTimeouts { connect_milliseconds: 1000, server_milliseconds }
+}
+
+async fn listen() -> (TcpListener, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}/", listener.local_addr().unwrap());
+    (listener, origin)
 }
 
 async fn next_text(socket: &mut Server) -> serde_json::Value {
@@ -60,33 +70,44 @@ async fn next_text(socket: &mut Server) -> serde_json::Value {
     serde_json::from_str(message.to_text().unwrap()).unwrap()
 }
 
-async fn fixture_with(steps: Vec<Step>, pace: MessagePace) -> (RelaySession, JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin =
-        RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        assert_eq!(next_text(&mut socket).await, serde_json::json!({"op": "watch"}));
-        socket.send(Message::Text(r#"{"ev":"watching"}"#.into())).await.unwrap();
-        for step in steps {
-            match step {
-                Step::Read(expected) => assert_eq!(
-                    next_text(&mut socket).await,
-                    serde_json::from_str::<serde_json::Value>(&expected).unwrap()
-                ),
-                Step::Say(text) => socket.send(Message::Text(text.into())).await.unwrap(),
+async fn serve(listener: &TcpListener, first_reply: &str, steps: Vec<Step>) {
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+    assert_eq!(next_text(&mut socket).await, serde_json::json!({"op": "watch"}));
+    socket.send(Message::Text(first_reply.into())).await.unwrap();
+    for step in steps {
+        match step {
+            Step::Read(expected) => assert_eq!(
+                next_text(&mut socket).await,
+                serde_json::from_str::<serde_json::Value>(&expected).unwrap()
+            ),
+            Step::Say(text) => socket.send(Message::Text(text.into())).await.unwrap(),
+            Step::Pause(delay) => tokio::time::sleep(delay).await,
+            Step::ReadPing => {
+                assert!(matches!(socket.next().await.unwrap().unwrap(), Message::Ping(_)));
             }
         }
-        while socket.next().await.is_some() {}
-    });
+    }
+    while socket.next().await.is_some() {}
+}
+
+async fn start(
+    first_reply: &str,
+    steps: Vec<Step>,
+    server_milliseconds: i32,
+    pace: MessagePace,
+) -> (Result<RelaySession, Error>, JoinHandle<()>) {
+    let (listener, origin) = listen().await;
+    let first_reply = first_reply.to_owned();
+    let server = tokio::spawn(async move { serve(&listener, &first_reply, steps).await });
     let token = OAuthSecret::new(TOKEN).unwrap();
-    let session = RelaySession::connect(&origin, &token, &limits(), pace).await.unwrap();
+    let session = client(&origin).paced(pace).session(&token, &limits(server_milliseconds)).await;
     (session, server)
 }
 
 async fn fixture(steps: Vec<Step>) -> (RelaySession, JoinHandle<()>) {
-    fixture_with(steps, SPACE_MESSAGE_PACE).await
+    let (session, server) = start(WATCHING, steps, 1000, SPACE_MESSAGE_PACE).await;
+    (session.unwrap(), server)
 }
 
 async fn next(session: &mut RelaySession) -> Option<RelaySessionEvent> {
@@ -320,22 +341,110 @@ async fn oversized_requests_are_refused_without_ending_the_session() {
         space_error(session.replace(space(), BLOB, &seqs, claim).await),
         RelaySpaceError::TooLarge
     );
+    for seqs in [&[][..], &[2, 2][..]] {
+        assert_eq!(
+            space_error(session.replace(space(), BLOB, seqs, claim).await),
+            RelaySpaceError::Malformed
+        );
+    }
     assert_eq!(session.get(space(), &hash()).await.unwrap(), BLOB);
     server.abort();
 }
 
 #[tokio::test]
-async fn messages_are_paced() {
+async fn messages_are_paced_across_the_sessions_of_one_client() {
     let pace = MessagePace { messages: 2, window: Duration::from_secs(2) };
+    let (listener, origin) = listen().await;
+    let server = tokio::spawn(async move {
+        serve(&listener, WATCHING, vec![read(&get_request()), say(blob_reply())]).await;
+        serve(&listener, WATCHING, Vec::new()).await;
+    });
+    let relay = client(&origin).paced(pace);
+    let token = OAuthSecret::new(TOKEN).unwrap();
     let started = tokio::time::Instant::now();
-    let (mut session, server) = fixture_with(
-        vec![read(&get_request()), say(blob_reply()), read(&get_request()), say(blob_reply())],
-        pace,
-    )
-    .await;
-    session.get(space(), &hash()).await.unwrap();
+    let mut first = relay.session(&token, &limits(1000)).await.unwrap();
+    first.get(space(), &hash()).await.unwrap();
     assert!(started.elapsed() < pace.window);
-    session.get(space(), &hash()).await.unwrap();
+    drop(first);
+    relay.session(&token, &limits(1000)).await.unwrap();
     assert!(started.elapsed() >= pace.window);
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_ended_session_answers_without_waiting_for_the_pace() {
+    let pace = MessagePace { messages: 2, window: Duration::from_secs(60) };
+    let reply = r#"{"ev":"error","code":"not_found"}"#;
+    let steps = vec![read(&get_request()), say(reply)];
+    let (session, server) = start(WATCHING, steps, 1000, pace).await;
+    let mut session = session.unwrap();
+    space_error(session.get(space(), &hash()).await);
+    let hash = hash();
+    let ended = tokio::time::timeout(TEST_TIMEOUT, session.get(space(), &hash)).await;
+    assert_ended(ended.unwrap());
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_refused_watch_is_a_watch_error() {
+    for (code, expected) in [
+        ("unauthorized", RelayWatchError::Unauthorized),
+        ("sync_messages_exceeded", RelayWatchError::MessagesExceeded),
+        ("malformed_message", RelayWatchError::WatchNotSupported),
+    ] {
+        let reply = format!(r#"{{"ev":"error","code":"{code}"}}"#);
+        let (session, server) = start(&reply, Vec::new(), 1000, SPACE_MESSAGE_PACE).await;
+        assert!(matches!(session, Err(Error::RelayWatch { reason }) if reason == expected));
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_between_requests_is_a_watch_error() {
+    let reply = r#"{"ev":"error","code":"unauthorized"}"#;
+    let (mut session, server) = fixture(vec![say(reply)]).await;
+    assert_eq!(next(&mut session).await, Some(watching()));
+    assert!(matches!(
+        session.next_event().await,
+        Err(Error::RelayWatch { reason: RelayWatchError::Unauthorized })
+    ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_reply_slower_than_the_idle_limit_is_awaited() {
+    let steps =
+        vec![read(&get_request()), Step::Pause(Duration::from_millis(700)), say(blob_reply())];
+    let (session, server) = start(WATCHING, steps, 300, SPACE_MESSAGE_PACE).await;
+    assert_eq!(session.unwrap().get(space(), &hash()).await.unwrap(), BLOB);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_cancelled_next_event_still_pings() {
+    let steps = vec![Step::ReadPing, say(r#"{"ev":"error","code":"lagged"}"#)];
+    let (session, server) = start(WATCHING, steps, 600, SPACE_MESSAGE_PACE).await;
+    let mut session = session.unwrap();
+    assert_eq!(next(&mut session).await, Some(watching()));
+    let mut received = None;
+    for _ in 0..30 {
+        let attempt = tokio::time::timeout(Duration::from_millis(100), session.next_event());
+        if let Ok(event) = attempt.await {
+            received = event.unwrap();
+            break;
+        }
+    }
+    assert_eq!(received, Some(lagged()));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_blob_of_the_largest_size_is_received() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let data = vec![7; MAX_ENTRY_BYTES];
+    let reply =
+        format!(r#"{{"ev":"blob","hash":"{}","data":"{}"}}"#, hash_text(), STANDARD.encode(&data));
+    let (mut session, server) = fixture(vec![read(&get_request()), say(reply)]).await;
+    assert_eq!(session.get(space(), &hash()).await.unwrap(), data);
     server.abort();
 }

@@ -19,8 +19,14 @@ fn space() -> SpaceId {
     SpaceId::from_bytes([7; 16])
 }
 
+const DEVICE_TOKEN: &str = "fixture-device-token-never-live";
+
 fn token() -> OAuthSecret {
-    OAuthSecret::new("fixture-device-token-never-live").unwrap()
+    OAuthSecret::new(DEVICE_TOKEN).unwrap()
+}
+
+fn bearer() -> String {
+    format!("Bearer {DEVICE_TOKEN}")
 }
 
 fn listener() -> (TcpListener, String) {
@@ -101,6 +107,7 @@ async fn space_api_calls_the_relay_routes() {
     assert_eq!(requests.len(), lines.len());
     for (request, line) in requests.iter().zip(&lines) {
         assert!(request.starts_with(line), "{request}");
+        assert!(request.contains(&bearer()), "{line} has no bearer");
     }
     assert!(requests[4].ends_with(r#"{"role":"writer"}"#));
     assert!(requests[5].ends_with(&format!(r#"{{"token":"{INVITE}"}}"#)));
@@ -126,6 +133,8 @@ async fn every_device_page_is_read() {
         ]
     );
     let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| request.contains(&bearer())));
     assert!(requests[1].starts_with(&format!("GET /v1/spaces/{SPACE}/devices?after={FIRST} ")));
 }
 

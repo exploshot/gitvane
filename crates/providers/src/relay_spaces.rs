@@ -1,5 +1,8 @@
+use std::collections::BTreeMap;
+
 use reqwest::{Method, StatusCode};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::{DeserializeOwned, Error as _};
+use serde::{Deserialize, Deserializer};
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::text_safety::is_bidi_control;
 use team_docs::{DeviceId, SpaceId};
@@ -23,75 +26,51 @@ pub enum RelayRole {
     Reader,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct RelaySpace {
+    #[serde(deserialize_with = "space_field")]
     pub id: SpaceId,
     pub role: RelayRole,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RelayMember {
+    #[serde(rename = "account_id", deserialize_with = "account_field")]
     pub account: Uuid,
+    #[serde(deserialize_with = "member_text_field")]
     pub provider: String,
+    #[serde(deserialize_with = "member_text_field")]
     pub subject: String,
     pub role: RelayRole,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RelaySpaceDevice {
+    #[serde(deserialize_with = "device_key_field")]
     pub endpoint_key: Option<DeviceId>,
+    #[serde(rename = "account_id", deserialize_with = "account_field")]
     pub account: Uuid,
     pub active: bool,
 }
 
 #[derive(Deserialize)]
-struct WireCreated {
-    id: String,
+struct Created {
+    #[serde(deserialize_with = "space_field")]
+    id: SpaceId,
 }
 
 #[derive(Deserialize)]
-struct WireSpace {
-    id: String,
-    role: RelayRole,
-}
-
-#[derive(Deserialize)]
-struct WireMember {
-    account_id: String,
-    provider: String,
-    subject: String,
-    role: RelayRole,
-}
-
-#[derive(Deserialize)]
-struct WireDevice {
-    endpoint_key: Option<String>,
-    account_id: String,
-    active: bool,
-}
-
-#[derive(Deserialize)]
-struct WireDevices {
-    devices: Vec<WireDevice>,
+struct DevicePage {
+    devices: Vec<RelaySpaceDevice>,
     next: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct WireInvite {
+struct Invite {
     token: String,
 }
 
-#[derive(Serialize)]
-struct InviteRequest {
-    role: &'static str,
-}
-
-#[derive(Serialize)]
-struct AcceptRequest<'a> {
-    token: &'a str,
-}
-
-pub(crate) fn canonical_id(text: &str) -> Result<Uuid> {
+fn canonical_id(text: &str) -> Result<Uuid> {
     let id = Uuid::parse_str(text).map_err(|_| malformed())?;
     if text != id.hyphenated().to_string() {
         return Err(malformed());
@@ -103,22 +82,42 @@ pub(crate) fn space_uuid(space: SpaceId) -> String {
     Uuid::from_bytes(*space.as_bytes()).hyphenated().to_string()
 }
 
-fn space_id(text: &str) -> Result<SpaceId> {
-    canonical_id(text).map(|id| SpaceId::from_bytes(id.into_bytes()))
+fn account_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Uuid, D::Error> {
+    canonical_id(&String::deserialize(deserializer)?).map_err(D::Error::custom)
 }
 
-fn malformed() -> Error {
-    Error::RelaySpace { reason: RelaySpaceError::Malformed }
+pub(crate) fn space_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<SpaceId, D::Error> {
+    account_field(deserializer).map(|id| SpaceId::from_bytes(id.into_bytes()))
 }
 
-fn member_text(text: String) -> Result<String> {
+fn device_key_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<DeviceId>, D::Error> {
+    Option::<String>::deserialize(deserializer)?
+        .map(|key| DeviceId::from_hex(&key))
+        .transpose()
+        .map_err(D::Error::custom)
+}
+
+fn member_text_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
     let acceptable = !text.is_empty()
         && text.len() <= MAX_MEMBER_TEXT_BYTES
         && !text.chars().any(|character| character.is_control() || is_bidi_control(character));
     if !acceptable {
-        return Err(malformed());
+        return Err(D::Error::custom(malformed()));
     }
     Ok(text)
+}
+
+pub(crate) fn malformed() -> Error {
+    Error::RelaySpace { reason: RelaySpaceError::Malformed }
 }
 
 fn require_status(reply: Reply, status: StatusCode) -> Result<Reply> {
@@ -149,15 +148,11 @@ impl RelayClient {
     pub async fn create_space(&self, token: &OAuthSecret) -> Result<SpaceId> {
         let reply =
             self.space_call(Method::POST, SPACES_PATH, token, None, StatusCode::CREATED).await?;
-        space_id(&decoded::<WireCreated>(reply)?.id)
+        Ok(decoded::<Created>(reply)?.id)
     }
 
     pub async fn list_spaces(&self, token: &OAuthSecret) -> Result<Vec<RelaySpace>> {
-        let reply = self.space_call(Method::GET, SPACES_PATH, token, None, StatusCode::OK).await?;
-        decoded::<Vec<WireSpace>>(reply)?
-            .into_iter()
-            .map(|space| Ok(RelaySpace { id: space_id(&space.id)?, role: space.role }))
-            .collect()
+        decoded(self.space_call(Method::GET, SPACES_PATH, token, None, StatusCode::OK).await?)
     }
 
     pub async fn delete_space(&self, token: &OAuthSecret, space: SpaceId) -> Result<()> {
@@ -172,18 +167,7 @@ impl RelayClient {
         space: SpaceId,
     ) -> Result<Vec<RelayMember>> {
         let path = format!("{SPACES_PATH}/{}/members", space_uuid(space));
-        let reply = self.space_call(Method::GET, &path, token, None, StatusCode::OK).await?;
-        decoded::<Vec<WireMember>>(reply)?
-            .into_iter()
-            .map(|member| {
-                Ok(RelayMember {
-                    account: canonical_id(&member.account_id)?,
-                    provider: member_text(member.provider)?,
-                    subject: member_text(member.subject)?,
-                    role: member.role,
-                })
-            })
-            .collect()
+        decoded(self.space_call(Method::GET, &path, token, None, StatusCode::OK).await?)
     }
 
     pub async fn remove_member(
@@ -204,30 +188,18 @@ impl RelayClient {
     ) -> Result<Vec<RelaySpaceDevice>> {
         let base = format!("{SPACES_PATH}/{}/devices", space_uuid(space));
         let mut devices = Vec::new();
+        let mut path = base.clone();
         let mut after: Option<Uuid> = None;
         for _ in 0..MAX_SPACE_DEVICE_PAGES {
-            let path = match after {
-                Some(cursor) => format!("{base}?after={cursor}"),
-                None => base.clone(),
-            };
             let reply = self.space_call(Method::GET, &path, token, None, StatusCode::OK).await?;
-            let page: WireDevices = decoded(reply)?;
-            for device in page.devices {
-                let endpoint_key = device
-                    .endpoint_key
-                    .map(|key| DeviceId::from_hex(&key).map_err(|_| malformed()))
-                    .transpose()?;
-                devices.push(RelaySpaceDevice {
-                    endpoint_key,
-                    account: canonical_id(&device.account_id)?,
-                    active: device.active,
-                });
-            }
+            let page: DevicePage = decoded(reply)?;
+            devices.extend(page.devices);
             let Some(next) = page.next else { return Ok(devices) };
             let next = canonical_id(&next)?;
             if after.is_some_and(|previous| next <= previous) {
                 return Err(malformed());
             }
+            path = format!("{base}?after={next}");
             after = Some(next);
         }
         Err(Error::RelaySpace { reason: RelaySpaceError::TooLarge })
@@ -235,11 +207,10 @@ impl RelayClient {
 
     pub async fn create_invite(&self, token: &OAuthSecret, space: SpaceId) -> Result<OAuthSecret> {
         let path = format!("{SPACES_PATH}/{}/invites", space_uuid(space));
-        let body =
-            serde_json::to_vec(&InviteRequest { role: INVITED_ROLE }).map_err(|_| malformed())?;
+        let body = invite_body("role", INVITED_ROLE)?;
         let reply =
             self.space_call(Method::POST, &path, token, Some(body), StatusCode::CREATED).await?;
-        OAuthSecret::new(&decoded::<WireInvite>(reply)?.token).map_err(|_| malformed())
+        OAuthSecret::new(&decoded::<Invite>(reply)?.token).map_err(|_| malformed())
     }
 
     pub async fn accept_invite(
@@ -247,11 +218,14 @@ impl RelayClient {
         token: &OAuthSecret,
         invite: &OAuthSecret,
     ) -> Result<SpaceId> {
-        let body = serde_json::to_vec(&AcceptRequest { token: invite.expose() })
-            .map_err(|_| malformed())?;
+        let body = invite_body("token", invite.expose())?;
         let reply = self
             .space_call(Method::POST, INVITE_ACCEPT_PATH, token, Some(body), StatusCode::OK)
             .await?;
-        space_id(&decoded::<WireCreated>(reply)?.id)
+        Ok(decoded::<Created>(reply)?.id)
     }
+}
+
+fn invite_body(field: &str, value: &str) -> Result<Vec<u8>> {
+    serde_json::to_vec(&BTreeMap::from([(field, value)])).map_err(|_| malformed())
 }

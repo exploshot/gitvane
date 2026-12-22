@@ -38,6 +38,14 @@ type Stream = WebSocketStream<reqwest::Upgraded>;
 pub(crate) struct RelaySocket {
     stream: Stream,
     idle_limit: Duration,
+    deadline: Option<Instant>,
+    ping_sent: bool,
+}
+
+enum Received {
+    Text(Utf8Bytes),
+    Closed,
+    Control,
 }
 
 impl RelaySocket {
@@ -46,6 +54,7 @@ impl RelaySocket {
         token: &OAuthSecret,
         limits: &NetworkTimeouts,
         max_message_bytes: usize,
+        hello: Option<&str>,
     ) -> Result<Self> {
         let connect_limit = checked_limit(limits.connect_milliseconds)?;
         let idle_limit = checked_limit(limits.server_milliseconds)?;
@@ -89,11 +98,16 @@ impl RelaySocket {
             }
             validate_upgrade(response.headers(), &key)?;
             let upgraded = response.upgrade().await.map_err(http_failure)?;
-            Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, Some(config)).await)
+            let mut stream =
+                WebSocketStream::from_raw_socket(upgraded, Role::Client, Some(config)).await;
+            if let Some(hello) = hello {
+                stream.send(Message::Text(hello.into())).await.map_err(socket_failure)?;
+            }
+            Ok(stream)
         })
         .await
         .map_err(|_| failure(RelayWatchError::ConnectTimeout))??;
-        Ok(Self { stream, idle_limit })
+        Ok(Self { stream, idle_limit, deadline: None, ping_sent: false })
     }
 
     pub(crate) fn idle_limit(&self) -> Duration {
@@ -116,51 +130,75 @@ impl RelaySocket {
 
     pub(crate) async fn receive(&mut self) -> Result<Option<Utf8Bytes>> {
         let heartbeat = self.idle_limit / 2;
-        let mut deadline = Instant::now() + heartbeat;
-        let mut ping_sent = false;
         loop {
-            let message = match timeout_at(deadline, self.stream.next()).await {
-                Ok(message) => message,
-                Err(_) if !ping_sent => {
-                    deadline += heartbeat;
+            let deadline = *self.deadline.get_or_insert_with(|| Instant::now() + heartbeat);
+            match timeout_at(deadline, self.stream.next()).await {
+                Ok(message) => match self.read(message).await? {
+                    Received::Text(text) => return Ok(Some(text)),
+                    Received::Closed => return Ok(None),
+                    Received::Control => {}
+                },
+                Err(_) if !self.ping_sent => {
+                    let deadline = Instant::now() + heartbeat;
+                    self.deadline = Some(deadline);
+                    self.ping_sent = true;
                     timeout_at(deadline, self.stream.send(Message::Ping(Vec::new().into())))
                         .await
                         .map_err(|_| failure(RelayWatchError::IdleTimeout))?
                         .map_err(socket_failure)?;
-                    ping_sent = true;
-                    continue;
                 }
                 Err(_) => return Err(failure(RelayWatchError::IdleTimeout)),
-            };
-            deadline = Instant::now() + heartbeat;
-            ping_sent = false;
-            match message {
-                None => return Ok(None),
-                Some(Ok(Message::Close(frame))) => {
-                    if let Some(frame) = frame {
-                        match frame.code {
-                            CloseCode::Normal | CloseCode::Away | CloseCode::Restart => {}
-                            CloseCode::Size => {
-                                return Err(failure(RelayWatchError::MessageTooLarge));
-                            }
-                            code if u16::from(code) == MESSAGES_EXCEEDED_CLOSE_CODE => {
-                                return Err(failure(RelayWatchError::MessagesExceeded));
-                            }
-                            _ => return Err(failure(RelayWatchError::Rejected)),
-                        }
-                    }
-                    self.flush(deadline).await?;
-                    return Ok(None);
-                }
-                Some(Err(SocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake))) => {
-                    return Ok(None);
-                }
-                Some(Err(error)) => return Err(socket_failure(error)),
-                Some(Ok(Message::Text(text))) => return Ok(Some(text)),
-                Some(Ok(Message::Ping(_))) => self.flush(deadline).await?,
-                Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(_)) => return Err(failure(RelayWatchError::MalformedMessage)),
             }
+        }
+    }
+
+    pub(crate) async fn next_message(&mut self) -> Result<Option<Utf8Bytes>> {
+        loop {
+            let message = self.stream.next().await;
+            match self.read(message).await? {
+                Received::Text(text) => return Ok(Some(text)),
+                Received::Closed => return Ok(None),
+                Received::Control => {}
+            }
+        }
+    }
+
+    async fn read(
+        &mut self,
+        message: Option<std::result::Result<Message, SocketError>>,
+    ) -> Result<Received> {
+        let deadline = Instant::now() + self.idle_limit / 2;
+        self.deadline = Some(deadline);
+        self.ping_sent = false;
+        match message {
+            None => Ok(Received::Closed),
+            Some(Ok(Message::Close(frame))) => {
+                if let Some(frame) = frame {
+                    match frame.code {
+                        CloseCode::Normal | CloseCode::Away | CloseCode::Restart => {}
+                        CloseCode::Size => {
+                            return Err(failure(RelayWatchError::MessageTooLarge));
+                        }
+                        code if u16::from(code) == MESSAGES_EXCEEDED_CLOSE_CODE => {
+                            return Err(failure(RelayWatchError::MessagesExceeded));
+                        }
+                        _ => return Err(failure(RelayWatchError::Rejected)),
+                    }
+                }
+                self.flush(deadline).await?;
+                Ok(Received::Closed)
+            }
+            Some(Err(SocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake))) => {
+                Ok(Received::Closed)
+            }
+            Some(Err(error)) => Err(socket_failure(error)),
+            Some(Ok(Message::Text(text))) => Ok(Received::Text(text)),
+            Some(Ok(Message::Ping(_))) => {
+                self.flush(deadline).await?;
+                Ok(Received::Control)
+            }
+            Some(Ok(Message::Pong(_))) => Ok(Received::Control),
+            Some(Ok(_)) => Err(failure(RelayWatchError::MalformedMessage)),
         }
     }
 

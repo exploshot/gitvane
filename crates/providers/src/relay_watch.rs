@@ -37,20 +37,17 @@ impl WireEvent {
             serde_json::from_str(text).map_err(|_| failure(RelayWatchError::MalformedMessage))?;
         match wire.ev.as_str() {
             "watching" => Ok(Some(RelayWatchEvent::Watching)),
-            "hint" => Ok(repository_hint(text)?.map(RelayWatchEvent::Hint)),
+            "hint" => {
+                let hint: WireHint = serde_json::from_str(text)
+                    .map_err(|_| failure(RelayWatchError::MalformedMessage))?;
+                Ok(repository_hint(&hint.provider, hint.repo).map(RelayWatchEvent::Hint))
+            }
             "error" => {
                 let error: WireError = serde_json::from_str(text)
                     .map_err(|_| failure(RelayWatchError::MalformedMessage))?;
                 match error.code.as_str() {
                     "lagged" | "watch_lagged" => Ok(Some(RelayWatchEvent::Lagged)),
-                    "sync_messages_exceeded" => Err(failure(RelayWatchError::MessagesExceeded)),
-                    "pool_exhausted" => Err(failure(RelayWatchError::PoolExhausted)),
-                    "internal" => Err(failure(RelayWatchError::Internal)),
-                    "unauthorized" => Err(failure(RelayWatchError::Unauthorized)),
-                    "malformed_message" if !watching => {
-                        Err(failure(RelayWatchError::WatchNotSupported))
-                    }
-                    _ => Err(failure(RelayWatchError::Rejected)),
+                    code => Err(failure(refusal(code, watching))),
                 }
             }
             "" => Err(failure(RelayWatchError::MalformedMessage)),
@@ -59,15 +56,24 @@ impl WireEvent {
     }
 }
 
-pub(crate) fn repository_hint(text: &str) -> Result<Option<RepositoryHint>> {
-    let hint: WireHint =
-        serde_json::from_str(text).map_err(|_| failure(RelayWatchError::MalformedMessage))?;
-    let kind = match hint.provider.as_str() {
+pub(crate) fn repository_hint(provider: &str, repo: i64) -> Option<RepositoryHint> {
+    let kind = match provider {
         "github" => ProviderKind::GitHub,
         "gitlab" => ProviderKind::GitLab,
-        _ => return Ok(None),
+        _ => return None,
     };
-    Ok(Some(RepositoryHint { kind, remote_id: hint.repo.to_string() }))
+    Some(RepositoryHint { kind, remote_id: repo.to_string() })
+}
+
+pub(crate) fn refusal(code: &str, watching: bool) -> RelayWatchError {
+    match code {
+        "sync_messages_exceeded" => RelayWatchError::MessagesExceeded,
+        "pool_exhausted" => RelayWatchError::PoolExhausted,
+        "internal" => RelayWatchError::Internal,
+        "unauthorized" => RelayWatchError::Unauthorized,
+        "malformed_message" if !watching => RelayWatchError::WatchNotSupported,
+        _ => RelayWatchError::Rejected,
+    }
 }
 
 pub struct RelayWatch {
@@ -81,9 +87,9 @@ impl RelayWatch {
         token: &OAuthSecret,
         limits: &NetworkTimeouts,
     ) -> Result<Self> {
-        let mut socket =
-            RelaySocket::connect(origin, token, limits, MAX_WATCH_MESSAGE_BYTES).await?;
-        socket.send(WATCH.to_owned(), socket.idle_limit()).await?;
+        let socket =
+            RelaySocket::connect(origin, token, limits, MAX_WATCH_MESSAGE_BYTES, Some(WATCH))
+                .await?;
         Ok(Self { socket: Some(socket), watching: false })
     }
 

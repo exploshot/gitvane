@@ -1060,7 +1060,7 @@ impl Render for GraphHost {
             card_anchor: Default::default(),
             card_pinned: self.pinned,
             card_copied: false,
-            issue_card: None,
+            issue_card_open: false,
             cursor: None,
             issue_binding: ReferenceBinding::default(),
             insights: None,

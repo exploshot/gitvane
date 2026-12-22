@@ -154,6 +154,10 @@ impl CommitCard {
         self.hovering.is_some()
     }
 
+    pub fn pointed(&self) -> Option<&str> {
+        self.hovering.as_deref()
+    }
+
     pub fn hovered(&self) -> Option<&str> {
         self.hovering.as_deref().or(self.open.as_deref())
     }

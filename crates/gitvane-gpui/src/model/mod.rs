@@ -360,7 +360,7 @@ pub use inspection::{
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
-pub use issue_ranges::{issue_key_texts, issue_ranges};
+pub use issue_ranges::{comment_issue_ranges, issue_key_texts, issue_ranges};
 pub use issues::{
     IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
     IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,

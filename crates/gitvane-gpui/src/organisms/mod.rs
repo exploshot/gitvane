@@ -127,8 +127,7 @@ pub use commit_detail::{
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
-    CommitSelect, GraphIssueCard, RefAct, UncommittedSelect, WorktreeOpen, commit_graph,
-    commit_rows_scope,
+    CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;

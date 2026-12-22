@@ -259,6 +259,7 @@ impl Render for GapHost {
             dependencies: None,
             agent_markers: None,
             on_thread: None,
+            tickets: None,
             review_mark: None,
         };
         let layout: LayoutAction = Rc::new(|_, _| {});

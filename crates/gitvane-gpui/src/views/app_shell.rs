@@ -895,6 +895,7 @@ impl AppShell {
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(&key, cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
+            ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::StepReview(target) => this.step_review(&key, target.clone(), cx),
             ReviewEvent::OpenPreview { common, number } => {
@@ -1229,6 +1230,13 @@ impl AppShell {
 
     fn reveal_preview(&mut self, view: EntityId, cx: &mut Context<Self>) {
         if let Some(index) = self.tab_of_view(view) {
+            self.select_tab(index, cx);
+        }
+    }
+
+    fn show_repository(&mut self, repository: &Entity<RepositoryView>, cx: &mut Context<Self>) {
+        let shown = self.tabs.tabs().iter().position(|tab| tab.view() == Some(repository));
+        if let Some(index) = shown {
             self.select_tab(index, cx);
         }
     }

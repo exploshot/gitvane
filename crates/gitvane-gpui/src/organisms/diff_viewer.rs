@@ -11,10 +11,10 @@ use shared_types::{DiffLineOrigin, DiffSide};
 
 use crate::atoms::{
     AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow,
-    RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top,
-    flow_width_px, flow_window, focus_ring, hscrollbar, icon_button, jump_to_row, muted_text,
-    press, press_if, pressable, range_background, ranged, scrolled_rows, secondary_button,
-    text_input, virtual_list,
+    LineLayers, RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list,
+    flow_top, flow_width_px, flow_window, focus_ring, hscrollbar, icon_button, jump_to_row,
+    muted_text, press, press_if, pressable, range_background, ranged, scrolled_rows,
+    secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +24,7 @@ use crate::element_ids::{
     DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
     DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID,
     INSPECTION_LIST_SELECTOR, KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id,
-    diff_context_id, diff_line_id, diff_line_selector, hunk_revert_id,
+    diff_context_id, diff_line_id, diff_line_selector, diff_ticket_id, hunk_revert_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
@@ -33,8 +33,8 @@ use crate::model::{
     RangeGesture, RowHeights, ThreadColumn,
 };
 use crate::molecules::{
-    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
-    context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, TicketLinks,
+    blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
     image_compare, inline_thread, inspection_row, review_mark_toggle, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
@@ -157,6 +157,7 @@ pub struct DiffViewer<'a> {
     pub dependencies: Option<DependencyLens<'a>>,
     pub agent_markers: Option<AgentMarkers<'a>>,
     pub on_thread: Option<&'a ThreadAction>,
+    pub tickets: Option<TicketLinks<'a>>,
     pub review_mark: Option<ReviewMarkControl<'a>>,
     pub relation: Option<&'static str>,
 }
@@ -345,13 +346,17 @@ fn body_line(
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
     });
+    let wrap = props.tickets.and_then(|tickets| {
+        let id = || diff_ticket_id((cell, view.file), view.old_lineno, view.new_lineno);
+        tickets.comment_wrap(id, &view.text, &view.emphasis)
+    });
     let content = decorated_diff_line(
         numbers,
         origin,
         chosen,
         view.text.clone(),
         &view.emphasis,
-        decoration,
+        LineLayers { tokens: decoration, wrap },
         line_flow(props),
     )
     .when(in_range, |row| row.bg(rgb(range_background(origin))))
@@ -451,7 +456,11 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
         }
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
-            let content = block_slice(*slice, block.rows, inline_thread(block, props.on_thread));
+            let content = block_slice(
+                *slice,
+                block.rows,
+                inline_thread(block, props.on_thread, props.tickets),
+            );
             thread_columns(block.column(model.layout()), content).into_any_element()
         }
         DiffRow::Thread { .. } => div().into_any_element(),

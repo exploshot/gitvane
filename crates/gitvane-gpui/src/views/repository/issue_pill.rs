@@ -1,7 +1,8 @@
 use gitvane_core::issue_references::parse_issue_references;
 use std::rc::Rc;
 
-use gpui::{Context, Entity, Pixels, Point};
+use gpui::prelude::*;
+use gpui::{App, Context, Deferred, Entity, Pixels, Point, SharedString};
 use shared_errors::Error;
 use shared_types::TrackerIssueOutcome;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -10,7 +11,11 @@ use super::RepositoryView;
 use crate::copy;
 use crate::jobs::{is_live_duplicate, retry_superseded};
 use crate::model::{CardTarget, CardView, PillCardBody, RepositorySubview};
-use crate::molecules::{IssueClick, SourcePick, SourcePicker};
+use crate::molecules::{
+    DismissHandler, IssueClick, IssueOpen, SourcePick, SourcePicker, TicketHover, hovercard_host,
+    issue_hovercard, issue_hovercard_loading, keyed_hover,
+};
+use crate::theme;
 use crate::views::CardOpened;
 
 const ISSUE_SOURCES_EMPTY: &str = "no tracker returned an outcome for this issue";
@@ -159,6 +164,68 @@ impl RepositoryView {
         self.card.dismiss();
         self.blame_card.dismiss();
         self.pill_card.dismiss();
+    }
+
+    pub(crate) fn point_ticket(
+        &mut self,
+        keys: &[SharedString],
+        over: Option<usize>,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(key) = over.and_then(|index| keys.get(index)) {
+            return self.hover_pill_card(key, true, pointer, cx);
+        }
+        let left = self
+            .pill_card
+            .pointed()
+            .filter(|key| keys.iter().any(|shown| shown.as_ref() == *key))
+            .map(str::to_owned);
+        if let Some(key) = left {
+            self.hover_pill_card(&key, false, pointer, cx);
+        }
+    }
+
+    pub(crate) fn ticket_hover(entity: &Entity<Self>) -> TicketHover {
+        let entity = entity.clone();
+        Rc::new(move |keys: &[SharedString], over, pointer, cx: &mut App| {
+            entity.update(cx, |view, cx| view.point_ticket(keys, over, pointer, cx));
+        })
+    }
+
+    pub(crate) fn issue_card_host(
+        &self,
+        entity: &Entity<Self>,
+        on_open: &IssueOpen,
+        on_dismiss: Option<DismissHandler>,
+    ) -> Option<Deferred> {
+        let key = self.pill_card.open()?.to_owned();
+        let panel = match self.issue_pill_card() {
+            Some(card) => {
+                let open = Rc::clone(on_open);
+                let target = card.target.clone();
+                let clicked = key.clone();
+                issue_hovercard(
+                    &card,
+                    self.issue_pill_sources(entity).as_ref(),
+                    Box::new(move |_, window, cx| {
+                        let click = IssueClick::OpenCard(target.clone());
+                        open(&clicked, click, window.mouse_position(), cx)
+                    }),
+                )
+                .into_any_element()
+            }
+            None => issue_hovercard_loading().into_any_element(),
+        };
+        let on_hover = keyed_hover(&Self::hover_action(entity, Self::hover_pill_card), &key);
+        let anchor = self.pill_card.anchor();
+        Some(hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, anchor, on_hover, on_dismiss))
+    }
+
+    pub(crate) fn dismiss_ticket_card(&mut self, cx: &mut Context<Self>) {
+        if self.dismiss_issue_card() {
+            cx.notify();
+        }
     }
 
     pub(super) fn hover_pill_card(
@@ -311,7 +378,7 @@ impl RepositoryView {
         self.pill_card.dismiss()
     }
 
-    pub(super) fn issue_pill_card(&self) -> Option<CardView> {
+    fn issue_pill_card(&self) -> Option<CardView> {
         let body = self.issue_pill.ready(self.pill_card.open()?)?;
         let branches = match body {
             PillCardBody::Tracker(issue) => self.issues.branches_mentioning(&issue.issue_id),
@@ -322,7 +389,7 @@ impl RepositoryView {
 }
 
 impl RepositoryView {
-    pub(super) fn issue_pill_sources(&self, entity: &Entity<Self>) -> Option<SourcePicker> {
+    fn issue_pill_sources(&self, entity: &Entity<Self>) -> Option<SourcePicker> {
         let key = self.pill_card.open()?.to_owned();
         let items = self.issue_pill.sources(&key, |id| self.issues.connection_label(id));
         if items.len() < 2 {

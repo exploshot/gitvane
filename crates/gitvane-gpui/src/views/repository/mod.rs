@@ -106,8 +106,8 @@ use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
     InsightsToggleAction, OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice,
-    SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host, find_bar, find_key,
-    hunk_actions, menu_row, mode_pill, overflow_menu, segmented_control, switcher_button,
+    SwitcherPanel, TicketLinks, centre_bar, centre_tab, choice_row, dropdown_host, find_bar,
+    find_key, hunk_actions, menu_row, mode_pill, overflow_menu, segmented_control, switcher_button,
     switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
 use crate::organisms::{
@@ -115,11 +115,11 @@ use crate::organisms::{
     CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
     CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ConflictScrolls, ContextHost,
     DependencyLens, DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction,
-    GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, LayoutAction,
-    LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions,
-    SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
+    GraphInsightsProps, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction,
+    MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor,
+    StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
     compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
@@ -5131,6 +5131,8 @@ impl RepositoryView {
             view.local_review_action(LocalReviewAction::SelectTab(LocalReviewTab::Agent), cx)
         });
         let dependency_card = self.dependency_card_host(cx);
+        let (_, on_issue, _) = self.card_actions(&entity);
+        let on_ticket = Self::ticket_hover(&entity);
         let on_hunk_step: HunkStepAction = Self::bind(&entity, Self::step_diff_hunk);
         let viewer = DiffViewer {
             model: self.shown_diff(),
@@ -5176,6 +5178,11 @@ impl RepositoryView {
                 on_open: &on_open_agent_tab,
             }),
             on_thread: None,
+            tickets: Some(TicketLinks {
+                binding: self.settings.issue_binding(),
+                on_open: &on_issue,
+                on_hover: &on_ticket,
+            }),
             review_mark: None,
             relation: self
                 .range_files()
@@ -5781,7 +5788,6 @@ impl RepositoryView {
         };
         let card = self.commit_card_view();
         let branch = self.branch_card_view();
-        let pill = self.issue_pill_card();
         let (on_card_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_card_hover: CardHover = Self::hover_action(&entity, Self::hover_commit_card);
         let on_card_dismiss: DismissHandler = Self::view_action(&entity, Self::dismiss_commit_card);
@@ -5821,12 +5827,7 @@ impl RepositoryView {
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
-                issue_card: self.pill_card.open().map(|key| GraphIssueCard {
-                    body: pill.as_ref(),
-                    sources: self.issue_pill_sources(&entity),
-                    key,
-                    anchor: self.pill_card.anchor(),
-                }),
+                issue_card_open: self.pill_card.open().is_some(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
                 open_pending: self.ref_actions_pending(),
@@ -6164,6 +6165,9 @@ impl Render for RepositoryView {
                 }
             }
         }
+        let entity = cx.entity();
+        let (_, on_issue, _) = self.card_actions(&entity);
+        let issue_card = self.issue_card_host(&entity, &on_issue, None);
         let view =
             div()
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -6210,7 +6214,8 @@ impl Render for RepositoryView {
                 .children(self.worktrees_modal(cx))
                 .children(self.submodule_modal(cx))
                 .children(self.revision_browser_modal(cx))
-                .children(self.context_panel(window, cx));
+                .children(self.context_panel(window, cx))
+                .children(issue_card);
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

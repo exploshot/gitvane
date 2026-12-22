@@ -48,9 +48,9 @@ pub use button::{
 pub use confirm_keys::{ConfirmHint, ConfirmKeys, KeyAction};
 pub use count_badge::{CountStyle, count_badge, count_pill};
 pub use diff_line::{
-    LineDecoration, LineFlow, RangeAction, TokenHover, decorated_diff_line, diff_line,
-    gutter_background, line_background, line_bar, line_foreground, range_background, ranged,
-    scrolling_diff_line,
+    LineDecoration, LineFlow, LineLayers, RangeAction, TextWrap, TokenHover, decorated_diff_line,
+    diff_line, gutter_background, line_background, line_bar, line_foreground, range_background,
+    ranged, scrolling_diff_line,
 };
 pub use flow_list::{
     HScroll, flow_leading_px, flow_list, flow_rows, flow_top, flow_width_px, flow_window,

@@ -1,3 +1,5 @@
+use std::fmt::Debug;
+
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, PackageId, RunControl,
@@ -952,6 +954,12 @@ pub fn diff_context_id(intent: ContextIntent, file: usize, gap: usize) -> Shared
 
 pub fn diff_agent_marker_id(suggestion: &str) -> SharedString {
     SharedString::from(format!("diff-agent-marker-{suggestion}"))
+}
+
+pub const DIFF_TICKET_TEXT_ID: &str = "diff-ticket-text";
+
+pub fn diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u32>) -> SharedString {
+    SharedString::from(format!("diff-ticket-{scope:?}-{old:?}-{new:?}"))
 }
 
 pub fn diff_line_id(anchor: LineAnchor) -> SharedString {

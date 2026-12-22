@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
@@ -40,24 +41,26 @@ use crate::messages::{
 };
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
-    BlameCommit, BlameModel, CanvasBounds, CheckDetail, CheckLog, CiInsightsBody, CommentRef,
-    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
-    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction,
-    InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel,
-    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
-    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
-    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
+    BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckDetail, CheckLog, CiInsightsBody,
+    CommentRef, CommentTarget, CommitCard, ComposerSurface, ConstellationSession,
+    DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DraftComposer,
+    DraftRecoveryAction, InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
+    RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
+    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
+    thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
 };
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, ThreadAction, ThreadIntent,
-    draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    CardReview, DismissHandler, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick,
+    IssueOpen, ThreadAction, ThreadIntent, TicketLinks, draft_editor, hovercard_host, keyed_hover,
+    preview_runtime_hovercard,
 };
 use crate::organisms::{
     BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
@@ -133,6 +136,7 @@ pub enum ReviewEvent {
     OpenPreview { common: PathBuf, number: u64 },
     Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
+    ShowRepository(Entity<RepositoryView>),
 }
 
 struct UnsentReview {
@@ -2820,6 +2824,20 @@ impl ReviewView {
         self.refresh_check_log(cx);
     }
 
+    fn ticket_open(repository: &Entity<RepositoryView>, review: &Entity<Self>) -> IssueOpen {
+        let repository = repository.clone();
+        let review = review.clone();
+        Rc::new(move |key: &str, click: IssueClick, pointer: Point<Pixels>, cx: &mut App| {
+            let stays =
+                matches!(click, IssueClick::Card | IssueClick::OpenCard(CardTarget::Link(_)));
+            repository.update(cx, |view, cx| view.open_issue(key, click, pointer, cx));
+            if !stays {
+                let shown = ReviewEvent::ShowRepository(repository.clone());
+                review.update(cx, |_, cx| cx.emit(shown));
+            }
+        })
+    }
+
     pub fn attach_repository(
         &mut self,
         repository: Entity<RepositoryView>,
@@ -3494,8 +3512,26 @@ impl Render for ReviewView {
         let picture_of = |email: &str| self.model.picture_of(email);
         let head = self.model.blame_target().map(|target| target.revision);
         let blame_card = self.blame_card_host(cx);
+        let ticketed = self.repository.as_ref().and_then(WeakEntity::upgrade).map(|repository| {
+            let (prefixes, provider_path) = repository.read(cx).shared_issue_binding();
+            let on_open = Self::ticket_open(&repository, &entity);
+            let on_hover = RepositoryView::ticket_hover(&repository);
+            (repository, prefixes, provider_path, on_open, on_hover)
+        });
+        let tickets = ticketed.as_ref().map(|(_, prefixes, provider_path, on_open, on_hover)| {
+            let binding = ReferenceBinding { prefixes, provider_path: provider_path.as_deref() };
+            TicketLinks { binding, on_open, on_hover }
+        });
+        let ticket_card = ticketed.as_ref().and_then(|(repository, _, _, on_open, _)| {
+            let dismissed = repository.clone();
+            let dismiss: DismissHandler = Rc::new(move |cx: &mut App| {
+                dismissed.update(cx, |view, cx| view.dismiss_ticket_card(cx));
+            });
+            repository.read(cx).issue_card_host(repository, on_open, Some(dismiss))
+        });
         let diff = diff_viewer(
             &DiffViewer {
+                tickets,
                 model: self.model.diff(),
                 scroll: &self.scroll,
                 hunk_action: hunk_action.as_ref(),
@@ -3772,6 +3808,7 @@ impl Render for ReviewView {
                     hunks: &|unit: usize| self.card_hunks.get(&unit),
                     review: &|unit: &WalkUnit| self.card_review(unit),
                     commenting: self.drafts.can_comment(),
+                    tickets,
                 },
                 &on_canvas,
             )
@@ -3908,6 +3945,7 @@ impl Render for ReviewView {
         .children(preview_card)
         .children(dependency_card)
         .children(blame_card)
+        .children(ticket_card)
         .children(check_log_dialog)
     }
 }

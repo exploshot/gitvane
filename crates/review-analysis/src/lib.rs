@@ -702,7 +702,7 @@ fn ranges_for_hunk(
 }
 
 struct FileDraft {
-    unreadable_import: bool,
+    unreadable_import: Option<String>,
     previous_path: Option<String>,
     line_coverage: ReviewFileLineCoverage,
     section_anchors: Vec<Vec<ReviewAnchor>>,
@@ -849,7 +849,7 @@ fn build_file(
     }
     let change_kind = file_change_kind(path_classification, &sections);
     Ok(FileDraft {
-        unreadable_import: module_scopes.iter().any(|scope| scope.unreadable_import),
+        unreadable_import: module_scopes.iter().find_map(|scope| scope.unreadable_import.clone()),
         previous_path: inventory_file.previous_path.clone(),
         line_coverage: inventory_file.line_coverage,
         section_anchors,
@@ -1008,16 +1008,15 @@ struct AssemblyContext<'a, 'source> {
 }
 
 fn unreadable_import_notice(drafts: &[FileDraft]) -> String {
-    let mut paths = drafts
-        .iter()
-        .filter(|draft| draft.unreadable_import)
-        .map(|draft| draft.facts.path.as_str());
-    let Some(first) = paths.next() else {
+    let mut unreadable = drafts.iter().filter_map(|draft| {
+        draft.unreadable_import.as_deref().map(|cause| (draft.facts.path.as_str(), cause))
+    });
+    let Some((path, cause)) = unreadable.next() else {
         return String::new();
     };
-    match paths.count() {
-        0 => format!(" {UNREADABLE_IMPORT_SUMMARY} {first}."),
-        more => format!(" {UNREADABLE_IMPORT_SUMMARY} {first} and {more} more files."),
+    match unreadable.count() {
+        0 => format!(" {UNREADABLE_IMPORT_SUMMARY} {path} ({cause})."),
+        more => format!(" {UNREADABLE_IMPORT_SUMMARY} {path} ({cause}) and {more} more files."),
     }
 }
 

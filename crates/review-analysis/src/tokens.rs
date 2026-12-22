@@ -163,7 +163,7 @@ pub(crate) struct HunkTokens {
 pub(crate) struct RustLineScope {
     external_modules: Vec<(String, Vec<String>)>,
     imports: Vec<(String, Vec<String>)>,
-    pub(crate) unreadable_import: bool,
+    pub(crate) unreadable_import: Option<String>,
     lex_state: RustLexState,
 }
 
@@ -1016,7 +1016,7 @@ fn record_rust_import(
                 line.imports.push((specifier, scope));
             }
         }
-        Err(_) => line.unreadable_import = true,
+        Err(error) => line.unreadable_import = Some(error.to_string()),
     }
     Ok(())
 }
@@ -1045,7 +1045,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
         scopes.push(RustLineScope {
             external_modules: Vec::new(),
             imports: Vec::new(),
-            unreadable_import: false,
+            unreadable_import: None,
             lex_state: state,
         });
         let line_index = scopes.len() - 1;

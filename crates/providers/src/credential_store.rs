@@ -362,6 +362,7 @@ where
 {
     let account_key = key(service, account);
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+    let give_up_at = Instant::now() + deadline;
     {
         let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
         if kind != AccessKind::Mutation {
@@ -411,7 +412,7 @@ where
                 mutation_pending: kind == AccessKind::Mutation,
                 workers: workers + 1,
                 pending: true,
-                deadline_at: Instant::now() + deadline,
+                deadline_at: give_up_at,
                 reason: Slow,
                 retry_at: Instant::now(),
                 cached: None,
@@ -444,6 +445,10 @@ where
                     }
                     gate.pending = false;
                     gate.cached = cached;
+                    if let Err(Error::CredentialStoreUnavailable { reason }) = &result {
+                        gate.reason = *reason;
+                        gate.retry_at = Instant::now() + cooldown(*reason);
+                    }
                     drop(sender.send(result));
                     GATE_SETTLED.notify_all();
                 }
@@ -464,7 +469,7 @@ where
         GATE_SETTLED.notify_all();
         return Err(unavailable(Unrecognised));
     }
-    let reason = match receiver.recv_timeout(deadline) {
+    match receiver.recv_timeout(give_up_at.saturating_duration_since(Instant::now())) {
         Ok(Ok(bytes)) => {
             let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
             if let Some(gate) =
@@ -474,19 +479,9 @@ where
                 gate.retry_at = Instant::now();
                 gate.cached = None;
             }
-            return Ok(bytes);
+            Ok(bytes)
         }
-        Ok(Err(Error::CredentialStoreUnavailable { reason })) => reason,
-        Ok(Err(error)) => return Err(error),
-        Err(_) => {
-            drop(receiver);
-            Slow
-        }
-    };
-    let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
-    if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation) {
-        gate.reason = reason;
-        gate.retry_at = Instant::now() + cooldown(reason);
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(unavailable(Slow)),
     }
-    Err(unavailable(reason))
 }

@@ -202,6 +202,37 @@ fn a_read_beside_a_running_read_waits_for_it() {
     first.join().expect("join first reader").expect("first read");
 }
 
+const REFUSED_ACCOUNT: &str = "refused-account";
+
+#[test]
+fn a_read_waiting_on_a_refused_read_gets_the_refusal_without_asking_again() {
+    let _serial = RETRY_TESTS.lock().unwrap();
+    let (release, held) = mpsc::channel::<()>();
+    let (started, running) = mpsc::channel::<()>();
+    let first = std::thread::spawn(move || {
+        read_with(SERVICE, REFUSED_ACCOUNT, move || {
+            started.send(()).expect("signal first read");
+            held.recv().expect("release first read");
+            Err(keyring::Error::NoEntry)
+        })
+    });
+    running.recv_timeout(CREDENTIAL_STORE_DEADLINE).expect("first read started");
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(STALE_SETTLE);
+        release.send(()).expect("release first read");
+    });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let second = reason_of(read_with(SERVICE, REFUSED_ACCOUNT, move || {
+        counted.fetch_add(1, Ordering::Relaxed);
+        Ok(None)
+    }));
+    assert_eq!(second, CredentialStoreUnavailableReason::Unrecognised);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    releaser.join().expect("join releaser");
+    assert_eq!(reason_of(first.join().expect("join first reader")), second);
+}
+
 const SLOW_KEYCHAIN_ACCOUNT: &str = "slow-keychain-account";
 const SLOW_READ_LATENCY: Duration = TEST_DEADLINE.saturating_add(WAIT_MARGIN);
 

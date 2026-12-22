@@ -191,6 +191,7 @@ pub(super) const SEARCHES: [SearchSpec; 21] = [
         write: |view, text, _, cx| {
             let cursor = view.searches.get(REPO_PR_SEARCH_ID).map(|search| search.cursor(cx));
             view.repository_pull_requests.edit_query(text, cursor);
+            view.pr_suggestions_scroll.scroll_to_item(0);
             view.debounce_repository_pull_request_search(cx);
             cx.notify();
         },

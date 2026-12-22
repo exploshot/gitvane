@@ -181,6 +181,7 @@ impl RepositoryView {
             RepositoryPullRequestsAction::OpenLocal(id) => self.open_local_review(id, cx),
             RepositoryPullRequestsAction::PickSuggestion(label) => {
                 if self.repository_pull_requests.accept_suggestion(&label) {
+                    self.pr_suggestions_scroll.scroll_to_item(0);
                     self.walk_repository_pull_request_search(cx);
                     self.focus_search(REPO_PR_SEARCH_ID, cx);
                 }
@@ -988,6 +989,7 @@ impl RepositoryView {
             KEY_DOWN => model.step_suggestion(HighlightStep::Next),
             KEY_UP => model.step_suggestion(HighlightStep::Previous),
             KEY_ENTER | KEY_TAB if model.accept_highlighted_suggestion() => {
+                self.pr_suggestions_scroll.scroll_to_item(0);
                 self.walk_repository_pull_request_search(cx);
                 self.focus_search(REPO_PR_SEARCH_ID, cx);
             }

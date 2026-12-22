@@ -789,6 +789,12 @@ impl SavedPullRequests {
         }
     }
 
+    pub fn reclaim_list(&mut self) {
+        if self.focused().is_none() && !self.rows(SavedKind::View).is_empty() {
+            self.focus(Some(SavedField::List));
+        }
+    }
+
     pub fn text(&self, field: SavedField) -> Option<&str> {
         match (field, self.draft.as_ref().or(self.editor.as_ref())) {
             (SavedField::List, _) => None,

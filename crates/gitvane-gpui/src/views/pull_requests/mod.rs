@@ -762,7 +762,6 @@ impl PullRequestPanel {
     }
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.saved.release_list();
         self.selected = Some(key.to_owned());
         self.bar.reset();
         self.refresh_merge_options(false, cx);
@@ -1440,6 +1439,17 @@ impl Render for PullRequestPanel {
                 },
             )
         });
+        let nav = nav.map(|nav| {
+            nav.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.saved.reclaim_list();
+                    window.focus(&this.focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+        });
         let split_handle = |id: &'static str, side: SplitSide| {
             split_pane_handle(
                 id,
@@ -1462,7 +1472,11 @@ impl Render for PullRequestPanel {
             .when(self.search_focused(window, cx), |view| view.key_context(TAB_OWNER_CONTEXT))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.saved.release_list();
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
             )
             .on_mouse_move(
                 cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),

@@ -98,7 +98,10 @@ pub fn space_dialog(
     let confirm = lines.confirm.map(|line| {
         let toggling = press(action_click(on_action, SpaceAction::ToggleConfirmed));
         layout::inline(layout::NORMAL)
-            .child(toggle(SPACE_DIALOG_CONFIRM_ID, dialog.confirmed, toggling))
+            .child(
+                toggle(SPACE_DIALOG_CONFIRM_ID, dialog.confirmed, toggling)
+                    .debug_selector(|| SPACE_DIALOG_CONFIRM_ID.to_owned()),
+            )
             .child(layout::flexible().child(meta_text(line)))
     });
     let body = v_flex()

@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use gitvane_core::issue_references::{IssueReference, parse_issue_references};
 use gpui_base::input::Rope;
 use gpui_component::highlighter::{LanguageRegistry, SyntaxHighlighter};
-use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
+use shared_types::{DiffHunk, DiffLine, DiffLineOrigin, DiffSide};
 
 use crate::theme;
 
@@ -305,6 +305,7 @@ impl<T: Clone> TextCache<T> {
 pub struct Emphasis {
     side: Option<(Arc<SideSyntax>, usize)>,
     old_side: Option<(Arc<SideSyntax>, usize)>,
+    shifted: Option<(SyntaxLanguage, Arc<[SyntaxRange]>)>,
     pub changed: Option<Range<usize>>,
     runs: TextCache<TextRun>,
     comments: TextCache<IssueReference>,
@@ -321,6 +322,28 @@ impl Emphasis {
         (source.0.text.get(span)? == text).then(|| Self {
             side: Some((Arc::clone(&source.0), index)),
             old_side: None,
+            shifted: None,
+            changed: self.changed.clone(),
+            runs: TextCache::default(),
+            comments: TextCache::default(),
+        })
+    }
+
+    pub(super) fn sourced_tabbed(
+        &self,
+        source: &SourceSyntax,
+        line: u32,
+        raw: &str,
+    ) -> Option<Self> {
+        let index = usize::try_from(line).ok()?.checked_sub(1)?;
+        let span = source.0.lines.get(index)?.clone();
+        (source.0.text.get(span)? == raw).then(|| Self {
+            side: None,
+            old_side: None,
+            shifted: Some((
+                source.0.language,
+                Arc::from(tab_shifted(source.0.line(index), raw, theme::DIFF_TAB_WIDTH)),
+            )),
             changed: self.changed.clone(),
             runs: TextCache::default(),
             comments: TextCache::default(),
@@ -331,6 +354,7 @@ impl Emphasis {
         Self {
             side: self.old_side.clone(),
             old_side: None,
+            shifted: None,
             changed: self.changed.clone(),
             runs: TextCache::default(),
             comments: TextCache::default(),
@@ -338,10 +362,16 @@ impl Emphasis {
     }
 
     pub fn language(&self) -> Option<SyntaxLanguage> {
+        if let Some((language, _)) = &self.shifted {
+            return Some(*language);
+        }
         self.side.as_ref().map(|(side, _)| side.language)
     }
 
     pub fn syntax(&self) -> &[SyntaxRange] {
+        if let Some((_, shifted)) = &self.shifted {
+            return shifted;
+        }
         match &self.side {
             Some((side, index)) => side.line(*index),
             None => &[],
@@ -432,6 +462,83 @@ pub fn syntax_emphases(
             Emphasis { side, old_side, ..Emphasis::default() }
         })
         .collect()
+}
+
+fn tab_shifted(ranges: &[SyntaxRange], raw: &str, tab_width: usize) -> Vec<SyntaxRange> {
+    let mut map = Vec::with_capacity(raw.len() + 1);
+    let mut expanded = 0usize;
+    for byte in raw.bytes() {
+        map.push(expanded);
+        expanded += if byte == b'\t' { tab_width } else { 1 };
+    }
+    map.push(expanded);
+    ranges
+        .iter()
+        .filter_map(|entry| {
+            let start = *map.get(entry.range.start)?;
+            let end = *map.get(entry.range.end)?;
+            Some(SyntaxRange { range: start..end, kind: entry.kind })
+        })
+        .collect()
+}
+
+fn apply_cached_sources(
+    lines: &[DiffLine],
+    base: Vec<Emphasis>,
+    sources: [Option<SourceSyntax>; 2],
+) -> (Vec<Emphasis>, bool) {
+    let mut changed = false;
+    let applied = lines
+        .iter()
+        .zip(base)
+        .map(|(line, emphasis)| {
+            let side =
+                if line.origin == DiffLineOrigin::Deletion { DiffSide::Old } else { DiffSide::New };
+            let lineno = match side {
+                DiffSide::Old => line.old_lineno,
+                DiffSide::New => line.new_lineno,
+            };
+            let source = match side {
+                DiffSide::Old => sources[0].clone(),
+                DiffSide::New => sources[1].clone(),
+            };
+            let raw = line.content.trim_end_matches(['\r', '\n']);
+            match lineno
+                .zip(source)
+                .and_then(|(lineno, source)| emphasis.sourced_tabbed(&source, lineno, raw))
+            {
+                Some(sourced) if sourced != emphasis => {
+                    changed = true;
+                    sourced
+                }
+                _ => emphasis,
+            }
+        })
+        .collect();
+    (applied, changed)
+}
+
+pub fn sourced_emphases(
+    language: Option<SyntaxLanguage>,
+    lines: &[DiffLine],
+    text: fn(&DiffLine) -> Cow<'_, str>,
+    mut whole_file: impl FnMut(SyntaxLanguage, DiffSide) -> Option<SourceSyntax>,
+) -> Vec<Emphasis> {
+    let fallback = syntax_emphases(language, lines, text);
+    let Some(language) = language else {
+        return fallback;
+    };
+    let sources = [whole_file(language, DiffSide::Old), whole_file(language, DiffSide::New)];
+    apply_cached_sources(lines, fallback, sources).0
+}
+
+pub fn recolor_sourced(
+    lines: &[DiffLine],
+    emphases: Vec<Emphasis>,
+    sources: [Option<SourceSyntax>; 2],
+) -> Option<Vec<Emphasis>> {
+    let (applied, changed) = apply_cached_sources(lines, emphases, sources);
+    changed.then_some(applied)
 }
 
 pub fn syntax_language(path: &str) -> Option<SyntaxLanguage> {

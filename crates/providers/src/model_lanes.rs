@@ -15,6 +15,7 @@ use shared_types::account_registry::ACCOUNT_KEYCHAIN_SCHEME;
 use shared_types::agent_tooling::ModelField;
 
 use crate::model_tooling::{LimitEvent, classify_limit};
+use crate::transport::bounded::read_capped;
 
 pub use agents::ModelRunOutcome;
 
@@ -148,13 +149,11 @@ impl ModelHttpTransport for ReqwestModelHttpTransport {
             }
             let status = response.status();
             let headers = response.headers().clone();
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-                if chunk.len() > MAX_MODEL_RESPONSE_BYTES.saturating_sub(body.len()) {
-                    return Err(rejected(AgentToolingRejection::ProtocolRejected));
-                }
-                body.extend_from_slice(&chunk);
-            }
+            let body =
+                read_capped(&mut response, MAX_MODEL_RESPONSE_BYTES, transport_error, || {
+                    rejected(AgentToolingRejection::ProtocolRejected)
+                })
+                .await?;
             let latency_ms = u64::try_from(started.elapsed().as_millis())
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
             Ok(ModelHttpReply { status, headers, body, latency_ms })

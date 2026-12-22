@@ -13,10 +13,11 @@ use shared_errors::{Error, Result};
 use crate::credential_store;
 use crate::credential_store::{Keychain, SystemKeychain};
 use crate::oauth::device::{
-    ACCESS_DENIED, AUTHORIZATION_PENDING, EXPIRED_TOKEN, SLOW_DOWN, checked_lifetime, sanitized,
+    ACCESS_DENIED, AUTHORIZATION_PENDING, EXPIRED_TOKEN, SLOW_DOWN, checked_lifetime,
     valid_user_code,
 };
 use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, insert_json_client_headers};
+use crate::oauth::grant::sanitized;
 use crate::oauth::secret::OAuthSecret;
 use crate::relay_session::{MessagePace, MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
 use crate::transport::HttpTransport;

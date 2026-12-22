@@ -26,6 +26,7 @@ pub use writes::{
 
 use crate::contract::auth::ApiToken;
 use crate::issue_retry_after;
+use crate::transport::bounded::read_capped;
 use crate::wire;
 use reqwest::{Client, Response, StatusCode, header::AUTHORIZATION, redirect::Policy};
 use serde_json::Value;
@@ -608,13 +609,13 @@ async fn read_body(mut response: Response) -> std::result::Result<Value, Tracker
     if response.content_length().is_some_and(|length| length > MAX_RESPONSE_BYTES as u64) {
         return Err(TrackerUnavailableReason::InvalidResponse);
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| TrackerUnavailableReason::Network)? {
-        if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
-            return Err(TrackerUnavailableReason::InvalidResponse);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = read_capped(
+        &mut response,
+        MAX_RESPONSE_BYTES,
+        |_| TrackerUnavailableReason::Network,
+        || TrackerUnavailableReason::InvalidResponse,
+    )
+    .await?;
     serde_json::from_slice(&bytes).map_err(|_| TrackerUnavailableReason::InvalidResponse)
 }
 

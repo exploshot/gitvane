@@ -350,13 +350,32 @@ pub struct GitHubSyncRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitHubHoverReviewRequest {
+pub struct GitHubPullRequestRefRequest {
     repository: GitHubSyncRequest,
     number: u32,
 }
 
-impl GitHubHoverReviewRequest {
-    pub(crate) fn variables(&self) -> pull_request_hover_review::Variables {
+impl GitHubPullRequestRefRequest {
+    pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
+        Ok(Self {
+            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
+            number: crate::contract::sync::checked_pr_number(number)?,
+        })
+    }
+
+    pub(crate) fn new_with_cursor(
+        owner: &str,
+        name: &str,
+        number: u64,
+        cursor: Option<&str>,
+    ) -> Result<Self> {
+        Ok(Self {
+            repository: GitHubSyncRequest::new(owner, name, cursor, PullRequestSyncPass::Full)?,
+            number: crate::contract::sync::checked_pr_number(number)?,
+        })
+    }
+
+    pub(crate) fn hover_review_variables(&self) -> pull_request_hover_review::Variables {
         pull_request_hover_review::Variables {
             owner: self.repository.owner().to_owned(),
             name: self.repository.name().to_owned(),
@@ -364,22 +383,10 @@ impl GitHubHoverReviewRequest {
         }
     }
 
-    pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
-        Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
-            number: crate::contract::sync::checked_pr_number(number)?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitHubPullRequestTimelineRequest {
-    repository: GitHubSyncRequest,
-    number: u32,
-}
-
-impl GitHubPullRequestTimelineRequest {
-    pub(crate) fn variables(&self, limit: usize) -> Result<pull_request_timeline::Variables> {
+    pub(crate) fn timeline_variables(
+        &self,
+        limit: usize,
+    ) -> Result<pull_request_timeline::Variables> {
         Ok(pull_request_timeline::Variables {
             owner: self.repository.owner().to_owned(),
             name: self.repository.name().to_owned(),
@@ -388,22 +395,9 @@ impl GitHubPullRequestTimelineRequest {
         })
     }
 
-    pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
-        Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
-            number: crate::contract::sync::checked_pr_number(number)?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitHubConversationProbeRequest {
-    repository: GitHubSyncRequest,
-    number: u32,
-}
-
-impl GitHubConversationProbeRequest {
-    pub(crate) fn variables(&self) -> pull_request_conversation_probe::Variables {
+    pub(crate) fn conversation_probe_variables(
+        &self,
+    ) -> pull_request_conversation_probe::Variables {
         pull_request_conversation_probe::Variables {
             owner: self.repository.owner().to_owned(),
             name: self.repository.name().to_owned(),
@@ -411,13 +405,24 @@ impl GitHubConversationProbeRequest {
         }
     }
 
-    pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
-        Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
-            number: crate::contract::sync::checked_pr_number(number)?,
+    pub(crate) fn review_threads_variables(
+        &self,
+    ) -> Result<pull_request_review_threads::Variables> {
+        Ok(pull_request_review_threads::Variables {
+            owner: self.repository.owner().to_owned(),
+            name: self.repository.name().to_owned(),
+            number: i64::from(self.number),
+            cursor: self.repository.cursor().map(str::to_owned),
+            thread_size: to_graphql_int(REVIEW_THREADS_PAGE_SIZE)?,
+            comment_size: to_graphql_int(REVIEW_THREAD_COMMENTS_PAGE_SIZE)?,
         })
     }
 }
+
+pub type GitHubHoverReviewRequest = GitHubPullRequestRefRequest;
+pub type GitHubPullRequestTimelineRequest = GitHubPullRequestRefRequest;
+pub type GitHubConversationProbeRequest = GitHubPullRequestRefRequest;
+pub type GitHubReviewThreadsRequest = GitHubPullRequestRefRequest;
 
 fn checked_cursor(cursor: &str) -> Result<String> {
     if cursor.is_empty()
@@ -449,32 +454,6 @@ impl GitHubThreadCommentsRequest {
             thread_id: self.thread_id.clone(),
             cursor: Some(self.cursor.clone()),
             comment_size: to_graphql_int(REVIEW_THREAD_COMMENTS_PAGE_SIZE)?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitHubReviewThreadsRequest {
-    repository: GitHubSyncRequest,
-    number: u32,
-}
-
-impl GitHubReviewThreadsRequest {
-    pub(crate) fn variables(&self) -> Result<pull_request_review_threads::Variables> {
-        Ok(pull_request_review_threads::Variables {
-            owner: self.repository.owner().to_owned(),
-            name: self.repository.name().to_owned(),
-            number: i64::from(self.number),
-            cursor: self.repository.cursor().map(str::to_owned),
-            thread_size: to_graphql_int(REVIEW_THREADS_PAGE_SIZE)?,
-            comment_size: to_graphql_int(REVIEW_THREAD_COMMENTS_PAGE_SIZE)?,
-        })
-    }
-
-    pub(crate) fn new(owner: &str, name: &str, number: u64, cursor: Option<&str>) -> Result<Self> {
-        Ok(Self {
-            repository: GitHubSyncRequest::new(owner, name, cursor, PullRequestSyncPass::Full)?,
-            number: crate::contract::sync::checked_pr_number(number)?,
         })
     }
 }
@@ -1516,6 +1495,27 @@ impl ApiClient {
             }
         }
         Ok(page)
+    }
+
+    pub(crate) async fn collect_pages(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        max_pages: usize,
+        limit_error: impl FnOnce() -> Error,
+    ) -> Result<Vec<Value>> {
+        let mut cursor = PageCursor::First;
+        let mut items = Vec::new();
+        for _ in 0..max_pages {
+            let page = self.page(segments, query, cursor).await?;
+            let next = page.cursor();
+            items.extend(page.items);
+            match next {
+                Some(next) => cursor = next,
+                None => return Ok(items),
+            }
+        }
+        Err(limit_error())
     }
 
     fn is_github_file_route(&self, segments: &[&str]) -> bool {

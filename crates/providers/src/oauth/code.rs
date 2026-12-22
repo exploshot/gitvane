@@ -9,7 +9,7 @@ use super::config::{
 };
 use super::device::sanitized;
 use super::form::{endpoint, post_form};
-use super::grant::{GrantedToken, provider_error_code};
+use super::grant::{GrantedToken, provider_error_code, sanitized};
 use super::pkce::{CHALLENGE_METHOD, PkcePair};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;

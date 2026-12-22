@@ -5,6 +5,7 @@ use serde_json::Value;
 use shared_errors::{Error, RateLimitKind, Result};
 
 use crate::contract::time::{Clock, SystemClock};
+use crate::transport::bounded::read_capped;
 use crate::transport::diagnostics::CredentialSource;
 use crate::transport::rate_limit::{RateLimitStatus, ledger_for};
 
@@ -67,16 +68,13 @@ pub(crate) async fn read_bytes(mut response: Response, limit: usize) -> Result<V
     if response.content_length().is_some_and(|length| length > limit as u64) {
         return Err(failure("issue tracker response exceeds its limit"));
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) =
-        response.chunk().await.map_err(|_| failure("issue tracker response interrupted"))?
-    {
-        if chunk.len() > limit - bytes.len() {
-            return Err(failure("issue tracker response exceeds its limit"));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    read_capped(
+        &mut response,
+        limit,
+        |_| failure("issue tracker response interrupted"),
+        || failure("issue tracker response exceeds its limit"),
+    )
+    .await
 }
 
 pub async fn read_json(response: Response, limit: usize) -> Result<Value> {

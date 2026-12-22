@@ -4,6 +4,22 @@ use shared_errors::{Error, Result};
 
 const EMPTY_CAPACITY: &str = "a bounded provider cache needs a positive capacity";
 
+pub(crate) async fn read_capped<E>(
+    response: &mut reqwest::Response,
+    max_bytes: usize,
+    on_chunk_error: impl Fn(reqwest::Error) -> E,
+    on_oversize: impl Fn() -> E,
+) -> std::result::Result<Vec<u8>, E> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(&on_chunk_error)? {
+        if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+            return Err(on_oversize());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 pub struct BoundedFifoMap<V> {
     capacity: usize,
     order: VecDeque<String>,

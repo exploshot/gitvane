@@ -13,6 +13,8 @@ use shared_types::{
 };
 use tokio::sync::Semaphore;
 
+use crate::transport::bounded::read_capped;
+
 pub const FEEDBACK_ORIGIN: &str = "https://aethercrystal.youtrack.cloud";
 pub const FEEDBACK_FORM_UUID: &str = "fdd71457-992d-4f27-9644-85d2f2dd0766";
 // see NGG-286
@@ -87,19 +89,21 @@ fn client() -> Result<Client> {
         .map_err(|_| failure(CONNECTION_FAILED))
 }
 
-async fn read_json(mut response: Response, uncertain: bool) -> Result<Value> {
+async fn read_json(response: Response, uncertain: bool) -> Result<Value> {
     let error = || if uncertain { submission_uncertain() } else { failure(CONNECTION_FAILED) };
     if !response.status().is_success() {
         return Err(error());
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| error())? {
-        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            return Err(error());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| error())
+    read_json_capped(response, MAX_RESPONSE_BYTES, error).await
+}
+
+pub(crate) async fn read_json_capped(
+    mut response: Response,
+    max_bytes: usize,
+    on_error: impl Fn() -> Error,
+) -> Result<Value> {
+    let bytes = read_capped(&mut response, max_bytes, |_| on_error(), || on_error()).await?;
+    serde_json::from_slice(&bytes).map_err(|_| on_error())
 }
 
 pub fn valid_reporter_email(email: &str) -> bool {

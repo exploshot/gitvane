@@ -90,14 +90,7 @@ pub async fn post_form(
             detail: OVERSIZED_RESPONSE.to_owned(),
         });
     }
-    if response.status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(Error::ProviderResponse {
-            provider: provider.to_owned(),
-            status_code: response.status.as_u16(),
-            detail: UNAVAILABLE_RESPONSE.to_owned(),
-        });
-    }
-    if response.status.is_server_error() {
+    if response.status == StatusCode::TOO_MANY_REQUESTS || response.status.is_server_error() {
         return Err(Error::ProviderResponse {
             provider: provider.to_owned(),
             status_code: response.status.as_u16(),

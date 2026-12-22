@@ -133,7 +133,11 @@ impl DeviceKey {
     fn from_secret(secret: &[u8]) -> Result<Self> {
         let bytes: [u8; KEY_BYTES] =
             secret.try_into().map_err(|_| rejected(TeamDocumentRejection::KeyMalformed))?;
-        Ok(Self { signing: SigningKey::from_bytes(&bytes) })
+        Ok(Self::from_seed(&bytes))
+    }
+
+    pub(crate) fn from_seed(seed: &[u8; KEY_BYTES]) -> Self {
+        Self { signing: SigningKey::from_bytes(seed) }
     }
 
     pub fn device_id(&self) -> DeviceId {

@@ -15,6 +15,8 @@ pub mod agent_run_metrics;
 pub mod agent_runtime;
 pub mod conflict_agent;
 pub mod review_target;
+pub mod relay_space;
+pub use relay_space::{SpaceDevice, SpaceRole, SpaceStatus};
 pub use conflict_agent::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentNodeIdentity,
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,

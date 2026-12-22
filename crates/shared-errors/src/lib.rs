@@ -330,6 +330,8 @@ pub enum Error {
     StackCandidateStale,
     #[error("{reason}")]
     RelayWatch { reason: RelayWatchError },
+    #[error("{reason}")]
+    RelaySpace { reason: RelaySpaceError },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -1486,3 +1488,5 @@ pub use code::{
 
 mod relay_watch;
 pub use relay_watch::RelayWatchError;
+mod relay_space;
+pub use relay_space::{RELAY_SPACE_CODES, RelaySpaceError};

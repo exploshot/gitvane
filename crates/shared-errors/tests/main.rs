@@ -8,6 +8,8 @@ mod agent_tooling;
 mod code;
 #[path = "invalid_request_site.rs"]
 mod invalid_request_site;
+#[path = "relay_space.rs"]
+mod relay_space;
 #[path = "lease_settlement.rs"]
 mod lease_settlement;
 #[path = "microvm.rs"]

@@ -1,7 +1,7 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
     Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
-    RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
+    RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
     TransportCause,
 };
 
@@ -207,6 +207,8 @@ define_error_codes! {
     Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
     Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,
     Error::RelayWatch { .. } => "relay_watch", Transport,
+    Error::RelaySpace { reason: RelaySpaceError::Unauthorized } => "relay_space_unauthorized", Credential,
+    Error::RelaySpace { .. } => "relay_space", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,
@@ -449,6 +451,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::ThreadLineZero } => "team_document_thread_line_zero", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::OutsideRunScope } => "team_document_outside_run_scope", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::DocumentExists } => "team_document_exists", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::ReusedOperationId } => "team_document_reused_operation_id", Conflict,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

@@ -1,0 +1,230 @@
+use crate::support::*;
+use crate::vectors;
+use hpke::aead::ChaCha20Poly1305;
+use hpke::kdf::HkdfSha256;
+use hpke::kem::X25519HkdfSha256;
+use hpke::{Deserializable, Kem, OpModeR};
+use shared_errors::RelaySpaceError;
+use shared_types::SpaceRole;
+use team_docs::{
+    Acceptance, AdmissionCode, DeviceCode, RecordId, RecoveryKey, Seat, SpaceChange, SpaceEntry,
+    SpaceIdentity, SpaceKeys, UpdateForm,
+};
+
+fn seal_as(keys: &SpaceKeys, author: u8) -> Vec<u8> {
+    SpaceEntry::seal(keys, &identity(author), &document(), UpdateForm::Difference, &updates())
+        .unwrap()
+}
+
+#[test]
+fn the_rfc_9180_a2_vector_opens() {
+    let secret = <X25519HkdfSha256 as Kem>::PrivateKey::from_bytes(&hex(
+        "8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb",
+    ))
+    .unwrap();
+    let encapped = <X25519HkdfSha256 as Kem>::EncappedKey::from_bytes(&hex(
+        "1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a",
+    ))
+    .unwrap();
+    let ciphertext = hex(concat!(
+        "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db",
+        "21993c62ce81883d2dd1b51a28",
+    ));
+    let opened = hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
+        &OpModeR::Base,
+        &secret,
+        &encapped,
+        &hex("4f6465206f6e2061204772656369616e2055726e"),
+        &ciphertext,
+        &hex("436f756e742d30"),
+    )
+    .unwrap();
+    assert_eq!(opened, b"Beauty is truth, truth beauty");
+}
+
+#[test]
+fn the_key_agreement_key_is_derived_from_the_seed_under_its_own_label() {
+    assert_eq!(identity(OWNER).kem_public().as_slice(), hex(vectors::OWNER_KEM_PUBLIC));
+    assert_eq!(identity(WRITER).kem_public().as_slice(), hex(vectors::WRITER_KEM_PUBLIC));
+}
+
+#[test]
+fn the_fixed_epoch_record_is_opened_by_both_devices() {
+    for seed in [OWNER, WRITER] {
+        let devices = keys_of(seed).devices();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].role, SpaceRole::Admin);
+        assert_eq!(devices[1].role, SpaceRole::Writer);
+        assert_eq!(devices[1].label, "writer desk");
+    }
+}
+
+#[test]
+fn a_recovery_code_has_a_version_a_checksum_and_its_own_keys() {
+    let checksum = vectors::RECOVERY_CHECKSUM;
+    let code = format!("gvr-01{}{checksum}", "88".repeat(32));
+    let key = RecoveryKey::from_code(&code).unwrap();
+    assert_eq!(key.to_code().as_str(), code);
+    let identity = SpaceIdentity::of_recovery(&key).unwrap();
+    assert_eq!(identity.device_id().as_bytes().as_slice(), hex(vectors::RECOVERY_DEVICE));
+    assert_eq!(identity.kem_public().as_slice(), hex(vectors::RECOVERY_KEM_PUBLIC));
+    let mistyped = format!("gvr-01{}{checksum}", "89".repeat(32));
+    assert_eq!(reason(RecoveryKey::from_code(&mistyped)), RelaySpaceError::Malformed);
+    let newer = format!("gvr-02{}{checksum}", "88".repeat(32));
+    assert_eq!(reason(RecoveryKey::from_code(&newer)), RelaySpaceError::UnsupportedVersion);
+}
+
+#[test]
+fn a_removed_device_cannot_follow_and_its_late_entry_is_refused() {
+    let mut owner = keys_of(OWNER);
+    let mut writer = keys_of(WRITER);
+    let record = remove_writer(&owner);
+    owner.accept(&identity(OWNER), &record).unwrap();
+    let refused = writer.accept(&identity(WRITER), &record);
+    assert_eq!(reason(refused), RelaySpaceError::DeviceRemoved);
+    let after = seal_as(&owner, OWNER);
+    assert_eq!(reason(SpaceEntry::open(&after, &writer)), RelaySpaceError::UnknownEpoch);
+    let late = seal_as(&writer, WRITER);
+    assert_eq!(reason(SpaceEntry::open(&late, &owner)), RelaySpaceError::UnknownAuthor);
+}
+
+#[test]
+fn a_new_device_reads_old_entries_through_the_chain() {
+    let mut owner = keys_of(OWNER);
+    let old = seal_as(&owner, WRITER);
+    let first = admit(&owner, STRANGER, Seat::NewMember);
+    owner.accept(&identity(OWNER), &first).unwrap();
+    let second = admit(&owner, NEWCOMER, Seat::Owner);
+    owner.accept(&identity(OWNER), &second).unwrap();
+    let admission =
+        AdmissionCode::new("https://relay.example", space(), owner.head(), Some("token")).unwrap();
+    let admission = AdmissionCode::decode(&admission.encode().unwrap()).unwrap();
+    assert_eq!(admission.invite(), Some("token"));
+    let genesis = genesis();
+    let log = [genesis.as_slice(), first.as_slice(), second.as_slice()];
+    let joined = SpaceKeys::join(&admission, &identity(NEWCOMER), log).unwrap();
+    assert_eq!(joined.epoch_number(), 2);
+    assert!(SpaceEntry::open(&old, &joined).is_ok());
+    let gap = [genesis.as_slice(), second.as_slice()];
+    let refused = SpaceKeys::join(&admission, &identity(NEWCOMER), gap);
+    assert_eq!(reason(refused), RelaySpaceError::BrokenChain);
+    let refused = SpaceKeys::join(&admission, &identity(0x44), log);
+    assert_eq!(reason(refused), RelaySpaceError::NotAdmitted);
+}
+
+#[test]
+fn an_altered_chain_is_refused() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let record = admit(&keys, NEWCOMER, Seat::NewMember);
+    let mut flipped = record.clone();
+    flipped[COMMITMENT_AT] ^= 1;
+    assert_eq!(reason(keys.accept(&owner, &flipped)), RelaySpaceError::Unauthentic);
+    let wrong_commitment = resign(&flipped, OWNER);
+    assert_eq!(reason(keys.accept(&owner, &wrong_commitment)), RelaySpaceError::Unauthentic);
+    let mut unlinked = record.clone();
+    unlinked[LINK_AT].fill(9);
+    let unlinked = resign(&unlinked, OWNER);
+    assert_eq!(reason(keys.accept(&owner, &unlinked)), RelaySpaceError::BrokenChain);
+    let mut by_writer = record.clone();
+    by_writer[AUTHOR_AT].copy_from_slice(device(WRITER).device_id().as_bytes());
+    let by_writer = resign(&by_writer, WRITER);
+    assert_eq!(reason(keys.accept(&owner, &by_writer)), RelaySpaceError::NotAdmin);
+    let code = code_of(NEWCOMER);
+    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    let refused = keys.propose(&identity(WRITER), &[change]);
+    assert_eq!(reason(refused), RelaySpaceError::NotAdmin);
+    assert_eq!(keys.epoch_number(), 0);
+}
+
+#[test]
+fn the_same_record_twice_is_one_and_a_second_child_is_a_fork() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let record = admit(&keys, NEWCOMER, Seat::NewMember);
+    let rival = remove_writer(&keys);
+    assert_eq!(keys.accept(&owner, &record).unwrap(), Acceptance::Advanced);
+    assert_eq!(keys.accept(&owner, &record).unwrap(), Acceptance::Unchanged);
+    assert_eq!(reason(keys.accept(&owner, &rival)), RelaySpaceError::ForeignBranch);
+    assert_eq!(keys.head(), RecordId::of(&record));
+}
+
+#[test]
+fn a_change_that_lost_a_race_is_applied_to_the_winners_list() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let code = code_of(NEWCOMER);
+    let change = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    let winner = remove_writer(&keys);
+    let loser = keys.propose(&owner, &[change]).unwrap();
+    keys.accept(&owner, &winner).unwrap();
+    assert_eq!(reason(keys.accept(&owner, &loser)), RelaySpaceError::ForeignBranch);
+    let repeated = keys.propose(&owner, &[change]).unwrap();
+    keys.accept(&owner, &repeated).unwrap();
+    let devices: Vec<String> = keys.devices().into_iter().map(|listed| listed.device_id).collect();
+    assert_eq!(devices.len(), 2);
+    assert!(devices.contains(&device(NEWCOMER).device_id().to_hex()));
+    assert!(!devices.contains(&device(WRITER).device_id().to_hex()));
+}
+
+#[test]
+fn a_recovery_device_can_admit_a_replacement_and_rotate_itself() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let first = RecoveryKey::generate().unwrap();
+    let recovery = SpaceIdentity::of_recovery(&first).unwrap();
+    let code = DeviceCode::new(&recovery, "recovery").unwrap();
+    let record = keys.propose(&owner, &[SpaceChange::Recovery(Some(&code))]).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    let genesis = genesis();
+    let log = [genesis.as_slice(), record.as_slice()];
+    let unlocked = SpaceKeys::pinned(space(), keys.head(), &recovery, log).unwrap();
+    let replacement = code_of(NEWCOMER);
+    let next = SpaceIdentity::of_recovery(&RecoveryKey::generate().unwrap()).unwrap();
+    let next = DeviceCode::new(&next, "recovery").unwrap();
+    let rotated = unlocked
+        .propose(
+            &recovery,
+            &[
+                SpaceChange::Admit { code: &replacement, seat: Seat::Owner },
+                SpaceChange::Recovery(Some(&next)),
+            ],
+        )
+        .unwrap();
+    keys.accept(&owner, &rotated).unwrap();
+    let devices = keys.devices();
+    assert_eq!(devices.len(), 4);
+    let recoveries: Vec<_> =
+        devices.iter().filter(|listed| listed.role == SpaceRole::Recovery).collect();
+    assert_eq!(recoveries.len(), 1);
+    assert_eq!(recoveries[0].device_id, next.device().to_hex());
+}
+
+#[test]
+fn a_change_may_not_remove_the_last_admin_or_add_a_device_twice() {
+    let owner = identity(OWNER);
+    let keys = keys_of(OWNER);
+    let last = SpaceChange::RemoveDevice(device(OWNER).device_id());
+    assert_eq!(reason(keys.propose(&owner, &[last])), RelaySpaceError::NoAdminLeft);
+    let code = code_of(WRITER);
+    let again = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    assert_eq!(reason(keys.propose(&owner, &[again])), RelaySpaceError::DuplicateDevice);
+    let absent = SpaceChange::RemoveDevice(device(STRANGER).device_id());
+    assert_eq!(reason(keys.propose(&owner, &[absent])), RelaySpaceError::UnknownDevice);
+}
+
+#[test]
+fn an_altered_or_oversized_code_is_refused() {
+    let encoded = code_of(NEWCOMER).encode().unwrap();
+    assert_eq!(DeviceCode::decode(&encoded).unwrap().label(), "newcomer");
+    let mut altered = encoded.into_bytes();
+    let last = altered.len() - 1;
+    altered[last] = if altered[last] == b'0' { b'1' } else { b'0' };
+    let altered = String::from_utf8(altered).unwrap();
+    assert_eq!(reason(DeviceCode::decode(&altered)), RelaySpaceError::Unauthentic);
+    let oversized = format!("gvd-{}", "0".repeat(4096));
+    assert_eq!(reason(DeviceCode::decode(&oversized)), RelaySpaceError::TooLarge);
+    let label = "x".repeat(65);
+    let refused = DeviceCode::new(&identity(NEWCOMER), &label);
+    assert_eq!(reason(refused), RelaySpaceError::TooLarge);
+}

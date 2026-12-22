@@ -102,4 +102,6 @@ pub enum TeamDocumentRejection {
     OutsideRunScope,
     #[error("team document already exists")]
     DocumentExists,
+    #[error("team document update reuses an operation id")]
+    ReusedOperationId,
 }

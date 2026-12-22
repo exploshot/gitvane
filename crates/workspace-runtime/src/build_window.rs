@@ -5,7 +5,7 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use shared_errors::{AgentRunError, Error, MultiplanRejection, Result};
-use shared_types::agent_runtime::{AgentRun, AgentRunId, RunState};
+use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeState};
 use shared_types::multiplan::{
     MultiplanBuildState, MultiplanBuildWindow, MultiplanPr, MultiplanPrStatus, MultiplanSnapshot,
@@ -292,17 +292,23 @@ async fn last_attempt(store: &store::SqlStore, execution: &FlowExecution) -> Res
     let mut ended_at_ms = execution.updated_at_ms;
     let (mut cancelled, mut failed) = (false, false);
     for run_id in run_ids {
-        let run = match store.get_agent_run(AgentRunId::try_from(run_id)?).await {
-            Ok(record) => record.run,
+        let record = match store.get_agent_run(AgentRunId::try_from(run_id)?).await {
+            Ok(record) => record,
             Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
             Err(error) => return Err(error),
         };
-        ended_at_ms = ended_at_ms.max(run.updated_at_ms);
-        match run.state {
-            RunState::Queued | RunState::WaitingForAccount | RunState::Paused => {
+        ended_at_ms = ended_at_ms.max(record.run.updated_at_ms);
+        match record.run.state {
+            RunState::Queued
+            | RunState::WaitingForAccount
+            | RunState::Preparing
+            | RunState::Running
+            | RunState::Pausing
+            | RunState::Paused
+            | RunState::Cancelling => {
                 return Ok(LastAttempt::Going);
             }
-            RunState::Cancelled if !flow_timed_out(execution, &run) => cancelled = true,
+            RunState::Cancelled if !flow_timed_out(execution, &record) => cancelled = true,
             RunState::Cancelled | RunState::Failed | RunState::RecoveryBlocked => failed = true,
             _ => {}
         }
@@ -314,9 +320,11 @@ async fn last_attempt(store: &store::SqlStore, execution: &FlowExecution) -> Res
     })
 }
 
-fn flow_timed_out(execution: &FlowExecution, run: &AgentRun) -> bool {
-    let waited_ms = u128::from(run.updated_at_ms.abs_diff(run.created_at_ms));
-    execution.state == FlowExecutionState::Unavailable && waited_ms >= RUN_WAIT.as_millis()
+fn flow_timed_out(execution: &FlowExecution, record: &store::AgentRunRecord) -> bool {
+    execution.state == FlowExecutionState::Unavailable
+        && record.ended_at_ms.is_some_and(|ended_at_ms| {
+            u128::from(ended_at_ms.abs_diff(record.run.created_at_ms)) >= RUN_WAIT.as_millis()
+        })
 }
 
 async fn start_unbuilt<F>(

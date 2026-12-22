@@ -35,7 +35,7 @@ the status pipe after a start and reaps a child that failed to exec.
 
 NGG-4351: `apply.c` applies the hunks of a removal too, so a deletion needs the
 whole working file to match, and applying to the working directory refuses to
-overwrite an ignored file.
+overwrite an ignored file or a file that stands where a directory is needed.
 
 The git-engine dependency enables vendored-libgit2 so pkg-config cannot silently
 replace these fixes with an unpatched system library. Remove these fixes only

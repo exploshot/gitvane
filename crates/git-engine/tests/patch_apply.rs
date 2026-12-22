@@ -325,3 +325,30 @@ fn reverting_a_deletion_keeps_the_ignored_file_at_that_path() {
     assert!(matches!(failure, Error::PatchConflict { .. }), "{failure:?}");
     assert_eq!(read_file(&scratch, ALPHA), ALPHA_LOCAL);
 }
+
+const BLOCKER: &str = "config";
+const BLOCKED: &str = "config/app.yml";
+const BLOCKED_PATCH: &str = "diff --git a/config/app.yml b/config/app.yml\n\
+new file mode 100644\n\
+--- /dev/null\n\
++++ b/config/app.yml\n\
+@@ -0,0 +1 @@\n\
++added\n";
+
+#[test]
+fn a_file_in_place_of_a_parent_directory_stops_the_patch_and_the_revert() {
+    let scratch = scratch("patch-blocked-parent", &[(BLOCKED, ALPHA_BASE), (BETA, BETA_BASE)]);
+    let old = head_oid(&scratch);
+    let new = commit_step(&scratch, Some(BLOCKED), None);
+    std::fs::remove_dir(scratch.path.join(BLOCKER)).expect("empty directory must be removable");
+    write_file(&scratch.path, BLOCKER, ALPHA_LOCAL);
+    let range = HunkRange { old_start: 1, old_lines: 3, new_start: 0, new_lines: 0 };
+
+    let reverted = revert_hunk(repo_argument(&scratch), Some(&old), &new, BLOCKED, range);
+    let applied = apply_patch(repo_argument(&scratch), request(BLOCKED_PATCH));
+
+    for outcome in [reverted, applied] {
+        assert!(matches!(outcome, Err(Error::PatchConflict { .. })), "{outcome:?}");
+    }
+    assert_eq!(read_file(&scratch, BLOCKER), ALPHA_LOCAL);
+}

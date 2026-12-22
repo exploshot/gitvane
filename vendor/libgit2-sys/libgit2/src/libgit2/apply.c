@@ -62,10 +62,23 @@ typedef struct {
 	bool *from_postimage;
 	git_hashset_str links_added;
 	git_hashset_str links_removed;
+	git_hashset_str files_removed;
 
 	git_str prefix;
 	git_str fullpath;
 } apply_context;
+
+static git_hashset_str *apply_context_removed(
+	apply_context *ctx,
+	const git_diff_delta *delta)
+{
+	if (delta->status != GIT_DELTA_DELETED &&
+	    delta->status != GIT_DELTA_RENAMED)
+		return NULL;
+
+	return delta->old_file.mode == GIT_FILEMODE_LINK ?
+		&ctx->links_removed : &ctx->files_removed;
+}
 
 static int apply_context_init(
 	apply_context *ctx,
@@ -74,6 +87,7 @@ static int apply_context_init(
 	git_apply_location_t location)
 {
 	const git_diff_delta *delta;
+	git_hashset_str *removed;
 	size_t i, count = git_diff_num_deltas(diff);
 	int error;
 
@@ -111,10 +125,8 @@ static int apply_context_init(
 	for (i = 0; i < count; i++) {
 		delta = git_diff_get_delta(diff, i);
 
-		if ((delta->status == GIT_DELTA_DELETED ||
-		     delta->status == GIT_DELTA_RENAMED) &&
-		    delta->old_file.mode == GIT_FILEMODE_LINK &&
-		    (error = git_hashset_str_add(&ctx->links_removed,
+		if ((removed = apply_context_removed(ctx, delta)) != NULL &&
+		    (error = git_hashset_str_add(removed,
 				delta->old_file.path)) < 0)
 			return error;
 	}
@@ -180,13 +192,33 @@ static int apply_context_is_link(
 	return 0;
 }
 
+/*
+ * A file that stands where the patch needs a directory is not part of
+ * the patch, so checkout would not see it; unless the patch removes it,
+ * the patch does not apply.
+ */
+static int apply_context_is_file(apply_context *ctx, const char *path)
+{
+	struct stat st;
+
+	if (!ctx->workdir ||
+	    git_hashset_str_contains(&ctx->files_removed, path))
+		return 0;
+
+	if (git_str_joinpath(&ctx->fullpath, ctx->workdir, path) < 0)
+		return -1;
+
+	return p_lstat(ctx->fullpath.ptr, &st) == 0 &&
+		!S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode);
+}
+
 static int apply_context_check(
 	apply_context *ctx,
 	const char *path,
 	bool postimage)
 {
 	const char *c;
-	int is_link;
+	int is_link, is_file;
 
 	for (c = strchr(path, '/'); c; c = strchr(c + 1, '/')) {
 		git_str_clear(&ctx->prefix);
@@ -206,6 +238,18 @@ static int apply_context_check(
 		else if (is_link)
 			return apply_err(
 				"reading from '%s' beyond a symbolic link",
+				path);
+
+		if (!postimage)
+			continue;
+
+		if ((is_file = apply_context_is_file(ctx,
+				ctx->prefix.ptr)) < 0)
+			return is_file;
+
+		if (is_file)
+			return apply_err(
+				"affected file '%s' is beyond a file",
 				path);
 	}
 
@@ -261,7 +305,7 @@ static int apply_context_check_delta(
 }
 
 /*
- * A delta that the caller skips does not remove its symlink; if we
+ * A delta that the caller skips does not remove its old path; if we
  * assumed it did, recheck the deltas that are applied.
  */
 static void apply_context_skip(
@@ -269,15 +313,13 @@ static void apply_context_skip(
 	const git_diff_delta *delta,
 	size_t i)
 {
+	git_hashset_str *removed = apply_context_removed(ctx, delta);
+
 	ctx->skipped[i] = true;
 
-	if (git_hashset_str_contains(&ctx->links_removed,
-			delta->old_file.path) &&
-	    (delta->status == GIT_DELTA_DELETED ||
-	     delta->status == GIT_DELTA_RENAMED) &&
-	    delta->old_file.mode == GIT_FILEMODE_LINK) {
-		git_hashset_str_remove(&ctx->links_removed,
-			delta->old_file.path);
+	if (removed &&
+	    git_hashset_str_contains(removed, delta->old_file.path)) {
+		git_hashset_str_remove(removed, delta->old_file.path);
 		ctx->revalidate = true;
 	}
 }
@@ -307,6 +349,7 @@ static void apply_context_dispose(apply_context *ctx)
 	git_index_free(ctx->index);
 	git_hashset_str_dispose(&ctx->links_added);
 	git_hashset_str_dispose(&ctx->links_removed);
+	git_hashset_str_dispose(&ctx->files_removed);
 	git__free(ctx->skipped);
 	git__free(ctx->from_postimage);
 	git_str_dispose(&ctx->prefix);

@@ -773,10 +773,13 @@ fn publish_result(
         checkout_result(repo, result)?;
     }
     if let Err(error) = update_ref(repo, branch_ref, previous, result) {
-        if current {
-            restore_checkout(repo, result, previous)?;
+        if !current {
+            return Err(error);
         }
-        return Err(error);
+        return Err(match restore_checkout(repo, result, previous) {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        });
     }
     Ok(())
 }

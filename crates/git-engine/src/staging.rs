@@ -633,10 +633,40 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
     for entry in &entries {
         checkout.path(entry.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
     }
+    for blocker in files_at_parent_paths(&repo, &entries)? {
+        checkout.path(blocker).map_err(|err| staging_err("restore_paths", err))?;
+    }
     require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
         .checkout_index(Some(&mut index), Some(&mut checkout))
         .map_err(|err| staging_err("restore_paths", err))?;
     Ok(paths.to_vec())
+}
+
+fn files_at_parent_paths<'entries>(
+    repo: &Repository,
+    entries: &'entries BTreeSet<Vec<u8>>,
+) -> Result<Vec<&'entries Path>, Error> {
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+    let parents: BTreeSet<_> = entries
+        .iter()
+        .flat_map(|entry| Path::new(OsStr::from_bytes(entry)).ancestors().skip(1))
+        .collect();
+    let mut blockers = Vec::new();
+    for parent in parents {
+        match std::fs::symlink_metadata(workdir.join(parent)) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => blockers.push(parent),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(snapshot_io(error)),
+        }
+    }
+    Ok(blockers)
 }
 
 pub fn discard_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {

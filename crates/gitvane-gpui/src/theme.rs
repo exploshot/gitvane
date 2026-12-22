@@ -899,6 +899,7 @@ pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const GRAPH_ROW_CACHE_LIMIT: usize = 2048;
 pub const REVIEW_PARSED_FILES_CAPACITY: usize = 64;
 pub const SYNTAX_SIDE_BYTES_LIMIT: usize = 262_144;
+pub const SYNTAX_SOURCES_CAPACITY: usize = 64;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
 pub const PR_FILTER_POPOVER_WIDTH_PX: f32 = 520.0;

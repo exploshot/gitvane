@@ -80,6 +80,8 @@ pub const DIFF_CONTEXT_INVALID: &str =
 pub const DIFF_CONTEXT_REFUSED: &str = "That context cannot be expanded or reduced here.";
 pub const DIFF_CONTEXT_FAILED: &str = "Could not load context. Try again.";
 pub const JOB_LOADING_CONTEXT: &str = "Loading context";
+pub const JOB_LOADING_HIGHLIGHTING: &str = "Loading highlighting";
+pub const HIGHLIGHT_SOURCE_FAILED: &str = "Highlighting could not read a file";
 
 pub fn diff_context_count(count: u32) -> String {
     format!("{count} {DIFF_CONTEXT_UNCHANGED}")

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -60,7 +61,7 @@ use crate::model::{
     card_thread_block, is_image_path, issue_key_texts, parse_hunk, place, state_pill,
     wrapping_step,
 };
-use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_language, text_emphases};
+use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_emphases, syntax_language};
 use crate::theme;
 
 fn thread_write_unavailable() -> Error {
@@ -1882,7 +1883,8 @@ fn thread_rows(
             anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
         let language = head.path.as_deref().and_then(syntax_language);
         let hunk_emphases = hunk.as_deref().map_or_else(Vec::new, |lines| {
-            text_emphases(language, lines.iter().map(|line| line.text.as_str()))
+            let sided: Vec<DiffLine> = lines.iter().map(HunkLine::to_diff).collect();
+            syntax_emphases(language, &sided, |line| Cow::Borrowed(line.content.as_str()))
         });
         threads.push(ReviewThread {
             id: head.thread_id.clone(),

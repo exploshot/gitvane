@@ -253,6 +253,20 @@ impl SideSyntax {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSyntax(Arc<SideSyntax>);
+
+impl SourceSyntax {
+    pub fn parse(language: SyntaxLanguage, text: &str) -> Option<Self> {
+        if text.len() > theme::SYNTAX_SIDE_BYTES_LIMIT || !language_resolves(language) {
+            return None;
+        }
+        let side = SideSyntax::new(language, text.lines().map(Cow::Borrowed));
+        side.ranges.get_or_init(|| side.highlight());
+        Some(Self(Arc::new(side)))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct RunCache(OnceLock<(String, Vec<TextRun>)>);
 
@@ -275,6 +289,17 @@ pub struct Emphasis {
 impl Emphasis {
     pub fn with_changed(self, changed: Option<Range<usize>>) -> Self {
         Self { changed, runs: RunCache::default(), ..self }
+    }
+
+    pub(super) fn sourced(&self, source: &SourceSyntax, line: u32, text: &str) -> Option<Self> {
+        let index = usize::try_from(line).ok()?.checked_sub(1)?;
+        let span = source.0.lines.get(index)?.clone();
+        (source.0.text.get(span)? == text).then(|| Self {
+            side: Some((Arc::clone(&source.0), index)),
+            old_side: None,
+            changed: self.changed.clone(),
+            runs: RunCache::default(),
+        })
     }
 
     pub fn on_old_side(&self) -> Self {

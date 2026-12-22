@@ -19,6 +19,7 @@ use super::detail::{FileEntry, FileStats, LineCounts, StatusCode};
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
+use crate::model::diff_sources::{ParsedSources, SourceColors, SourceRequest};
 use crate::model::diff_syntax::{
     Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
@@ -720,6 +721,7 @@ pub struct DiffModel {
     gutter_px: Cell<f32>,
     range: LineRange,
     tokens: TokenCache,
+    sources: SourceColors,
 }
 
 impl Default for DiffModel {
@@ -749,6 +751,7 @@ impl Default for DiffModel {
             gutter_px: Cell::new(0.0),
             range: LineRange::default(),
             tokens: TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+            sources: SourceColors::default(),
         }
     }
 }
@@ -1111,8 +1114,23 @@ impl DiffModel {
     }
 
     fn laid_out(&mut self, files: &[Arc<DiffFile>]) -> Vec<DiffRow> {
-        let rows = flatten(files, &self.contexts, self.layout, self.anchoring, &mut self.tokens);
+        let mut rows =
+            flatten(files, &self.contexts, self.layout, self.anchoring, &mut self.tokens);
+        self.sources.recolor(&mut rows, files, self.gate.current());
         weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref())
+    }
+
+    pub fn source_requests(&mut self) -> Vec<SourceRequest> {
+        self.sources.pending(&self.files, self.gate.current())
+    }
+
+    pub fn apply_sources(&mut self, outcome: Result<ParsedSources>) -> DiffEffect {
+        let admitted = outcome.and_then(|parsed| self.sources.admit(parsed));
+        self.reflow();
+        match admitted {
+            Ok(()) => DiffEffect::Applied,
+            Err(error) => DiffEffect::Failed(error.to_string()),
+        }
     }
 
     pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {

@@ -436,7 +436,10 @@ impl Language {
             #[cfg(feature = "tree-sitter-javascript")]
             Self::JavaScript => (
                 tree_sitter_javascript::LANGUAGE,
-                include_str!("languages/javascript/highlights.scm"),
+                concat!(
+                    include_str!("languages/javascript/highlights.scm"),
+                    include_str!("languages/javascript/jsx.scm")
+                ),
                 include_str!("languages/javascript/injections.scm"),
                 tree_sitter_javascript::LOCALS_QUERY,
             ),
@@ -542,7 +545,10 @@ impl Language {
             #[cfg(feature = "tree-sitter-tsx")]
             Self::Tsx => (
                 tree_sitter_typescript::LANGUAGE_TSX,
-                include_str!("languages/typescript/highlights.scm"),
+                concat!(
+                    include_str!("languages/typescript/highlights.scm"),
+                    include_str!("languages/javascript/jsx.scm")
+                ),
                 "",
                 tree_sitter_typescript::LOCALS_QUERY,
             ),

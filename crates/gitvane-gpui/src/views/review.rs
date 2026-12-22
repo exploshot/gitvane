@@ -2117,6 +2117,7 @@ impl ReviewView {
                         |view: &mut Self| view.model.diff_mut(),
                         cx,
                     );
+                    view.load_sources(path, cx);
                 }
                 Ok(DiffEffect::Failed(detail)) => view.messages.update(cx, |messages, cx| {
                     messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
@@ -2124,6 +2125,22 @@ impl ReviewView {
                 Ok(_) => {}
                 Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
             }
+        });
+    }
+
+    fn load_sources(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let requests = self.model.diff_mut().source_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let loading = self.runtime.diff_sources(path, requests);
+        self.spawn_tracked(copy::JOB_LOADING_HIGHLIGHTING, loading, cx, |view, outcome, cx| {
+            if let DiffEffect::Failed(detail) = view.model.diff_mut().apply_sources(outcome) {
+                view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx)
+                });
+            }
+            cx.notify();
         });
     }
 

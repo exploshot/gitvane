@@ -40,6 +40,7 @@ mod diff;
 mod diff_context;
 mod diff_pane;
 mod diff_range;
+mod diff_sources;
 mod diff_syntax;
 mod diff_threads;
 mod edge_router;
@@ -289,8 +290,9 @@ pub use diff::{
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
+pub use diff_sources::{ParsedSources, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
-    CAPTURE_KINDS, Emphasis, SyntaxFailure, SyntaxKind, SyntaxLanguage, TextRun,
+    CAPTURE_KINDS, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind, SyntaxLanguage, TextRun,
     changed_word_ranges, record_syntax_failure, syntax_emphases, syntax_language,
     take_syntax_failures, text_emphases, text_runs, word_emphasis,
 };

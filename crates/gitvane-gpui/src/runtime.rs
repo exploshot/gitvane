@@ -200,10 +200,10 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision,
-    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
+    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
     PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
-    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome,
-    StackPlan, commit_range, conversation_comments,
+    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin,
+    SourceRequest, SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -595,6 +595,26 @@ pub fn run_started_on<T: Send + 'static>(
     task: impl Future<Output = Result<T>> + Send + 'static,
 ) -> ReadFuture<T> {
     spawned(handle, task, true)
+}
+
+async fn source_text(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    origin: SourceOrigin,
+) -> Result<Option<String>> {
+    Ok(match origin {
+        SourceOrigin::Blob(object) => {
+            let read = ReadOperation::ReadObject { object, content: true };
+            Some(session.load(path, read).await?.into_read_object()?.pretty)
+        }
+        SourceOrigin::WorkingFile(file) => {
+            let read = ReadOperation::WorkingFile { path: file };
+            match session.load(path, read).await?.into_working_file()? {
+                WorkingFileRead::Editable { content, .. } => Some(content),
+                WorkingFileRead::Unavailable { .. } => None,
+            }
+        }
+    })
 }
 
 async fn read_superseding(
@@ -4442,6 +4462,24 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session.load(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
+        })
+    }
+
+    pub fn diff_sources(
+        &self,
+        path: PathBuf,
+        requests: Vec<SourceRequest>,
+    ) -> RuntimeFuture<ParsedSources> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut parsed = Vec::with_capacity(requests.len());
+            for SourceRequest { key, language, origin } in requests {
+                let text = source_text(&session, path.clone(), origin).await;
+                let source =
+                    text.map(|text| text.and_then(|text| SourceSyntax::parse(language, &text)));
+                parsed.push((key, source));
+            }
+            Ok(parsed)
         })
     }
 

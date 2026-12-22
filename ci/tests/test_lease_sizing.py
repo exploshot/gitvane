@@ -1,13 +1,11 @@
 import contextlib
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import shlex
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -274,21 +272,6 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('await runCargo(() => shard.stdout())', shards)
         self.assertIn('await runCargo(() => serialContainer.stdout())', shards)
 
-    def test_exec_measurement_reports_peak_memory_and_preserves_a_failed_exit(self):
-        source = (ROOT / 'ci/src/index.ts').read_text()
-        self.assertIn("const CARGO_SNAPSHOT = [...MEASURE_EXEC, 'python3',", source)
-        self.assertIn("const LANE_POPULATION = [...MEASURE_EXEC, 'python3',", source)
-        result = subprocess.run([sys.executable, str(ROOT / 'tools/ci/measure_exec.py'),
-                                 sys.executable, '-c', 'raise SystemExit(7)'],
-                                capture_output=True, text=True, env={'NGG_CI_LANE': 'fixture'})
-        self.assertEqual(result.returncode, 7)
-        records = [json.loads(line.removeprefix('ci_lane_memory '))
-                   for line in result.stderr.splitlines() if line.startswith('ci_lane_memory ')]
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]['lane'], 'fixture')
-        self.assertGreater(records[0]['max_child_rss_bytes'], 0)
-        self.assertIn('exec_cgroup_memory_peak', records[0])
-
     def test_leased_engine_requires_memory_before_any_engine_call(self):
         gate = load('lease_required_gate', 'tools/ci/gate.py')
         command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.']
@@ -333,7 +316,6 @@ class LeaseSizingTests(unittest.TestCase):
             base = Path(directory).resolve()
             temp = base / 'a' / 'tmp'
             temp.mkdir(parents=True)
-            # only the fixture tree counts: a .git above it on a development machine must not matter
             inside = lambda path: real(path) and Path(path).is_relative_to(base)
             with mock.patch.object(gate.tempfile, 'gettempdir', return_value=str(temp)), \
                     mock.patch.object(gate.os.path, 'lexists', inside):

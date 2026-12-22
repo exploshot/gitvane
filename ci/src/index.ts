@@ -117,8 +117,7 @@ const RUSTC_TOKENS_PATH = '/var/cache/ngg-rustc-tokens'
 const RUSTC_TOKENS_VOLUME = 'ngg-rustc-tokens'
 const RUSTC_TOKENS_WRAPPER = '/src/tools/ci/rustc_tokens.py'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
-const MEASURE_EXEC = ['python3', '/src/tools/ci/measure_exec.py']
-const CARGO_SNAPSHOT = [...MEASURE_EXEC, 'python3', '/src/tools/ci/cargo_test_targets.py']
+const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
 const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const EXECUTED_DIRECTORY = '/tmp/executed'
@@ -263,7 +262,7 @@ const MICROVM_MEASUREMENT_TEST = 'agents_integration'
 const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
 const E2E_FIXTURE_PACKAGE = 'git-engine'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
-const LANE_POPULATION = [...MEASURE_EXEC, 'python3', '/src/tools/ci/lane_population.py']
+const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_TARGETS = ['python3', '/src/tools/ci/lane_targets.py']
 const VENDOR_PINS_SCRIPT = 'tools/ci/vendor_pins.py'
 const VENDOR_PINS_ARCHIVES = `${CARGO_REGISTRY_PATH}/vendor-pin-archives`
@@ -594,7 +593,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const nativeBuilder = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source))
-      .withExec([...MEASURE_EXEC, 'cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle', '--target', nativeTarget])
+      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle', '--target', nativeTarget])
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL])
     const base = cross
       ? this.withCargoTargetCache(this.muslCrossContainer(nativeBuilder, nativeTarget, target), `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`)
@@ -1433,7 +1432,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const validated = base.withExec([...LANE_TARGETS, ...gates.map(gate => `${gate.packageName}:${gate.testTargets.join(',')}`)])
     return this.rustTestContainer(validated)
       .withEnvVariable(PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT)
-      .withExec([...MEASURE_EXEC, 'python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, ...gates.map(gate => gate.packageName)])
+      .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, ...gates.map(gate => gate.packageName)])
       .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
 
@@ -1474,7 +1473,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withBuildCommit(buildCommit))
       .withEnvVariable(CI_LANE_VARIABLE, RUST_LANE)
     const prepared = this.rustTestContainer(rust
-      .withExec([...MEASURE_EXEC, 'python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST]))
       .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
     const clippy = (): Promise<string> => clippyProduction(lint.withExec(CLIPPY_ALL_TARGETS)).stdout()
@@ -1703,9 +1702,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const builder = this.withCargoTargetCache(base, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)
       .with(withBuildCommit(buildCommit))
       .with(withDevGuestPins(devGuestPins))
-      .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
+      .withExec(['cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec([...MEASURE_EXEC, 'cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
+      .withExec(['cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
       .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
       .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', `target/${output}/verify_daemon_bundle`, `target/${output}/${DAEMON_BINARY}`])
     const bundle = builder.directory(DAEMON_MACOS_OUTPUT)
@@ -1819,7 +1818,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`)
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--target', target, '--features', features])
+      .withExec(['cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--target', target, '--features', features])
       .withExec(['sh', '-ec', `file target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
     const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
     const binaryPath = `target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE}`
@@ -1855,7 +1854,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .withExec([...MEASURE_EXEC, 'cargo', 'build', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
+      .withExec(['cargo', 'build', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
       .withExec(['sh', '-ec', `file target/${GPUI_PROFILE}/${GPUI_PACKAGE} | grep -E 'ELF 64-bit LSB.*${architecture}'`])
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)

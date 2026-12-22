@@ -260,7 +260,7 @@ pub(super) fn child_stopped(pid: Pid) -> Result<Option<i32>, Error> {
         )
     };
     if result == -1 {
-        // an exited child that is not reaped yet counts as "no child" here, see NGG-3720
+        // see NGG-3720
         return match std::io::Error::last_os_error().raw_os_error() {
             Some(libc::ECHILD) => Ok(None),
             _ => Err(transport_failed()),

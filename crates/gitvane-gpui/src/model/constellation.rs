@@ -14,7 +14,7 @@ use crate::model::node_canvas::{
     MINIMAP_WIDTH_PX, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
 use crate::model::review_drafts::line_in;
-use crate::model::{Emphasis, syntax_emphases, syntax_language};
+use crate::model::{DiffModel, Emphasis, sourced_emphases, syntax_language};
 use crate::theme;
 
 pub const ZOOM_MIN: f32 = 0.2;
@@ -79,9 +79,13 @@ pub struct CardHunk {
 }
 
 impl CardHunk {
-    pub fn new(path: &str, lines: Vec<DiffLine>) -> Self {
-        let emphases =
-            syntax_emphases(syntax_language(path), &lines, |line| diff_text(&line.content));
+    pub fn new(path: &str, lines: Vec<DiffLine>, diff: &DiffModel) -> Self {
+        let emphases = sourced_emphases(
+            syntax_language(path),
+            &lines,
+            |line| diff_text(&line.content),
+            |language, side| diff.cached_source(language, path, side),
+        );
         Self { path: path.to_owned(), lines, emphases }
     }
 }

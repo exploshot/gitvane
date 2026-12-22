@@ -309,8 +309,9 @@ pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_sources::{ParsedSources, ReviewRevisions, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
     CAPTURE_KINDS, EMBEDDED_CAPTURE, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind,
-    SyntaxLanguage, TextRun, changed_word_ranges, record_syntax_failure, syntax_emphases,
-    syntax_language, take_syntax_failures, text_emphases, text_runs, word_emphasis,
+    SyntaxLanguage, TextRun, changed_word_ranges, record_syntax_failure, sourced_emphases,
+    syntax_emphases, syntax_language, take_syntax_failures, text_emphases, text_runs,
+    word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};

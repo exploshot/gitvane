@@ -23,7 +23,7 @@ use crate::model::diff_context::{
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
 use crate::model::diff_sources::{ParsedSources, ReviewRevisions, SourceColors, SourceRequest};
 use crate::model::diff_syntax::{
-    Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
+    Emphasis, SourceSyntax, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
 use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
 use crate::model::excalidraw::drawing_preview;
@@ -1322,6 +1322,15 @@ impl DiffModel {
 
     pub fn set_review(&mut self, review: ReviewRevisions) {
         self.sources.set_review(review);
+    }
+
+    pub fn cached_source(
+        &self,
+        language: SyntaxLanguage,
+        path: &str,
+        side: DiffSide,
+    ) -> Option<SourceSyntax> {
+        self.sources.cached(language, path, side)
     }
 
     pub fn source_requests(&mut self) -> Vec<SourceRequest> {

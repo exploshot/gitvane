@@ -59,7 +59,7 @@ use crate::model::{
     ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
     card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
-use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_emphases, syntax_language};
+use crate::model::{Before, Emphasis, SyntaxLanguage, sourced_emphases, syntax_language};
 use crate::theme;
 
 fn thread_write_unavailable() -> Error {
@@ -1355,6 +1355,7 @@ impl ProviderReviewModel {
             self.target.can_write == Some(true),
             &self.target.avatar_origin,
             self.target.reference_urls.as_deref(),
+            &self.diff,
         ))
     }
 
@@ -1952,6 +1953,7 @@ fn thread_rows(
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
     reference_urls: Option<&ReferenceUrls>,
+    diff: &DiffModel,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut threads: Vec<ReviewThread> = Vec::new();
@@ -1998,9 +2000,18 @@ fn thread_rows(
         let raw_original: Option<Vec<String>> =
             anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
         let language = head.path.as_deref().and_then(syntax_language);
+        let path = head.path.as_deref();
         let hunk_emphases = hunk.as_deref().map_or_else(Vec::new, |lines| {
             let sided: Vec<DiffLine> = lines.iter().map(HunkLine::to_diff).collect();
-            syntax_emphases(language, &sided, |line| Cow::Borrowed(line.content.as_str()))
+            sourced_emphases(
+                language,
+                &sided,
+                |line| Cow::Borrowed(line.content.as_str()),
+                |language, side| {
+                    let path = path?;
+                    diff.cached_source(language, path, side)
+                },
+            )
         });
         threads.push(ReviewThread {
             id: head.thread_id.clone(),

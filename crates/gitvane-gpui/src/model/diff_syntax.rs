@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use gitvane_core::issue_references::{IssueReference, parse_issue_references};
 use gpui_base::input::Rope;
 use gpui_component::highlighter::{LanguageRegistry, SyntaxHighlighter};
-use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
+use shared_types::{DiffHunk, DiffLine, DiffLineOrigin, DiffSide};
 
 use crate::theme;
 
@@ -430,6 +430,34 @@ pub fn syntax_emphases(
                 }
             };
             Emphasis { side, old_side, ..Emphasis::default() }
+        })
+        .collect()
+}
+
+pub fn sourced_emphases(
+    language: Option<SyntaxLanguage>,
+    lines: &[DiffLine],
+    text: fn(&DiffLine) -> Cow<'_, str>,
+    mut whole_file: impl FnMut(SyntaxLanguage, DiffSide) -> Option<SourceSyntax>,
+) -> Vec<Emphasis> {
+    let fallback = syntax_emphases(language, lines, text);
+    let Some(language) = language else {
+        return fallback;
+    };
+    lines
+        .iter()
+        .zip(fallback)
+        .map(|(line, emphasis)| {
+            let side =
+                if line.origin == DiffLineOrigin::Deletion { DiffSide::Old } else { DiffSide::New };
+            let lineno = match side {
+                DiffSide::Old => line.old_lineno,
+                DiffSide::New => line.new_lineno,
+            };
+            lineno
+                .zip(whole_file(language, side))
+                .and_then(|(lineno, source)| emphasis.sourced(&source, lineno, &text(line)))
+                .unwrap_or(emphasis)
         })
         .collect()
 }

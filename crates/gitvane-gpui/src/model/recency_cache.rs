@@ -21,6 +21,10 @@ impl<K: PartialEq, V: Clone> RecencyCache<K, V> {
         self.entries.back().map(|(_, value)| value.clone())
     }
 
+    pub fn peek(&self, key: &K) -> Option<V> {
+        self.entries.iter().find(|(held, _)| held == key).map(|(_, value)| value.clone())
+    }
+
     pub fn admit(&mut self, key: K, value: V) {
         self.entries.retain(|(held, _)| *held != key);
         if self.entries.len() >= self.capacity {

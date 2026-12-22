@@ -4070,7 +4070,7 @@ impl Render for ReviewView {
                         };
                         let hunk = match held.remove(&unit) {
                             Some(hunk) if hunk.path == node.path && hunk.lines == lines => hunk,
-                            _ => CardHunk::new(&node.path, lines),
+                            _ => CardHunk::new(&node.path, lines, self.model.diff()),
                         };
                         Some(((unit, rows), (unit, hunk)))
                     })

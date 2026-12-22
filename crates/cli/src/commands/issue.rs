@@ -8,6 +8,7 @@ use gitvane_core::issue_trackers::{
     TrackerWrite, TrackerWriteOutcome,
 };
 use gitvane_core::provider_commands::{self, ProviderIssueBrowserSource};
+use providers::issue_tracker::TrackerIssueQuery;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState, ProviderRepository};
@@ -952,24 +953,26 @@ async fn run_sourced_tracker(
             .await
         }
         TrackerCommand::Assigned { connection_id, project_key, offset } => {
-            let result = issue_trackers::list_assigned_admitted(
+            let result = issue_trackers::list_issues_admitted(
                 service,
                 repo_path,
                 connection_id,
                 project_key,
                 offset,
+                TrackerIssueQuery::Assigned,
                 &bindings,
             )
             .await?;
             Output::new("issue.tracker.assigned", &result, issue_list_text(&result))
         }
         TrackerCommand::Open { connection_id, project_key, offset } => {
-            let result = issue_trackers::list_open_admitted(
+            let result = issue_trackers::list_issues_admitted(
                 service,
                 repo_path,
                 connection_id,
                 project_key,
                 offset,
+                TrackerIssueQuery::Open,
                 &bindings,
             )
             .await?;

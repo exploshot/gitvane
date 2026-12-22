@@ -1001,6 +1001,7 @@ async fn flow_check_cancellation_waits_for_guest_teardown_and_removes_worktree()
             checks,
             Some(guest.as_ref()),
             &CheckProgress { cancellation: receiver },
+            None,
         )
         .await
     });

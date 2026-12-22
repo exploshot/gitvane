@@ -25,8 +25,7 @@ use shared_types::{
 use crate::flow_execution::FlowProgress;
 use crate::local_checks::{
     LocalCheckGuest, LocalCheckMutationGate, resolve_local_check_programs,
-    run_flow_check_suite_contained, run_flow_check_suite_contained_with_gate,
-    run_local_check_suite_contained,
+    run_flow_check_suite_contained, run_local_check_suite_contained,
 };
 use crate::local_review_threads::ReviewThreads;
 use crate::mutations::{
@@ -542,31 +541,18 @@ async fn run_checks_inner(
     let definitions = store.list_local_check_definitions(repository_identity.clone()).await?;
     let checks = resolve_local_check_programs(definitions, guest);
     let outcome = match progress {
-        Some(progress) => match gate {
-            Some(gate) => {
-                run_flow_check_suite_contained_with_gate(
-                    repo_path,
-                    request.id.as_str(),
-                    request.expected_head_oid.as_str(),
-                    checks,
-                    guest,
-                    progress,
-                    gate,
-                )
-                .await?
-            }
-            None => {
-                run_flow_check_suite_contained(
-                    repo_path,
-                    request.id.as_str(),
-                    request.expected_head_oid.as_str(),
-                    checks,
-                    guest,
-                    progress,
-                )
-                .await?
-            }
-        },
+        Some(progress) => {
+            run_flow_check_suite_contained(
+                repo_path,
+                request.id.as_str(),
+                request.expected_head_oid.as_str(),
+                checks,
+                guest,
+                progress,
+                gate,
+            )
+            .await?
+        }
         None => {
             run_local_check_suite_contained(
                 repo_path,
